@@ -16,6 +16,41 @@ const SANITIZED_ENV_KEYS = [
   'CLAUDE_CODE_USE_FOUNDRY',
 ] as const;
 
+/**
+ * Exec-environment hijack vectors. A remote-triggered coding run (M7) must not
+ * inherit these — they can silently rewrite what a shell / build / git actually
+ * executes (an agent that can set `GIT_SSH_COMMAND` or `NODE_OPTIONS` is a
+ * machine-takeover primitive). Ported from OpenClaw's host-env-security policy
+ * (MIT). Applied to every run — hardening the shared executor, not just coding.
+ */
+const UNSAFE_ENV_KEYS = [
+  'NODE_OPTIONS',
+  'BASH_ENV',
+  'ENV',
+  'PROMPT_COMMAND',
+  'PS4',
+  'GIT_SSH',
+  'GIT_SSH_COMMAND',
+  'GIT_EXTERNAL_DIFF',
+  'GIT_PAGER',
+  'PYTHONSTARTUP',
+  'PYTHONPATH',
+  'PERL5LIB',
+  'RUBYOPT',
+  'RUBYLIB',
+] as const;
+const UNSAFE_ENV_PREFIXES = ['LD_', 'DYLD_', 'BASH_FUNC_', 'GIT_CONFIG', 'NPM_CONFIG_', 'YARN_', 'TF_VAR_'];
+
+/** Remove exec-hijack env vars (exact keys + prefixes). Returns a fresh object. */
+export function stripUnsafeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { ...env };
+  for (const key of UNSAFE_ENV_KEYS) delete out[key];
+  for (const key of Object.keys(out)) {
+    if (UNSAFE_ENV_PREFIXES.some((p) => key.startsWith(p))) delete out[key];
+  }
+  return out;
+}
+
 export interface ClaudeCodeExecutorOptions {
   /** CLI binary to invoke. Default: `"claude"` (must be on PATH). */
   command?: string;
@@ -43,7 +78,7 @@ interface ClaudeJsonResult {
 /** One line of `--output-format stream-json` output. */
 interface StreamLine {
   type?: string;
-  event?: { type?: string; delta?: { text?: string } };
+  event?: { type?: string; delta?: { text?: string }; content_block?: { type?: string; name?: string } };
   result?: string;
   session_id?: string;
   total_cost_usd?: number;
@@ -104,6 +139,7 @@ export class ClaudeCodeExecutor implements AgentExecutor {
 
       const child = spawn(this.command, args, {
         env,
+        cwd: input.cwd,
         stdio: ['ignore', 'pipe', 'pipe'],
         signal: controller.signal,
       });
@@ -173,7 +209,7 @@ export class ClaudeCodeExecutor implements AgentExecutor {
       else input.signal.addEventListener('abort', onAbort, { once: true });
     }
 
-    const child = spawn(this.command, args, { env, stdio: ['ignore', 'pipe', 'pipe'], signal: controller.signal });
+    const child = spawn(this.command, args, { env, cwd: input.cwd, stdio: ['ignore', 'pipe', 'pipe'], signal: controller.signal });
     let stderr = '';
     child.stderr?.on('data', (chunk: Buffer) => {
       stderr += chunk.toString();
@@ -198,6 +234,15 @@ export class ClaudeCodeExecutor implements AgentExecutor {
         if (evt.type === 'stream_event' && evt.event?.type === 'content_block_delta') {
           const text = evt.event.delta?.text;
           if (typeof text === 'string' && text.length > 0) yield { type: 'delta', text };
+        } else if (
+          evt.type === 'stream_event' &&
+          evt.event?.type === 'content_block_start' &&
+          evt.event.content_block?.type === 'tool_use'
+        ) {
+          // Agentic (coding) runs: surface each tool call so the phone can show a
+          // tool-use timeline. `phase:'end'` (via tool_result correlation) is a follow-up.
+          const name = evt.event.content_block.name;
+          if (typeof name === 'string' && name.length > 0) yield { type: 'tool_call', name, phase: 'start' };
         } else if (evt.type === 'result') {
           if (evt.is_error) {
             throw new Error(`Claude Code reported an error: ${evt.result ?? evt.subtype ?? 'unknown'}`);
@@ -236,6 +281,8 @@ export class ClaudeCodeExecutor implements AgentExecutor {
       const model = input.model ?? this.defaultModel;
       if (model) args.push('--model', model);
     }
+    if (input.permissionMode) args.push('--permission-mode', input.permissionMode);
+    if (input.allowedTools?.length) args.push('--allowedTools', input.allowedTools.join(','));
     args.push(input.userPrompt);
     return args;
   }
@@ -245,6 +292,8 @@ export class ClaudeCodeExecutor implements AgentExecutor {
     if (input.systemPrompt) args.push('--append-system-prompt', input.systemPrompt);
     const model = input.model ?? this.defaultModel;
     if (model) args.push('--model', model);
+    if (input.permissionMode) args.push('--permission-mode', input.permissionMode);
+    if (input.allowedTools?.length) args.push('--allowedTools', input.allowedTools.join(','));
     if (input.mcp) {
       args.push('--mcp-config', input.mcp.configPath, '--strict-mcp-config');
       if (input.mcp.allowedTools?.length) {
@@ -260,8 +309,9 @@ export class ClaudeCodeExecutor implements AgentExecutor {
   private buildEnv(): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { ...process.env };
     for (const key of SANITIZED_ENV_KEYS) delete env[key];
-    if (this.oauthToken) env['CLAUDE_CODE_OAUTH_TOKEN'] = this.oauthToken;
-    return env;
+    const safe = stripUnsafeEnv(env);
+    if (this.oauthToken) safe['CLAUDE_CODE_OAUTH_TOKEN'] = this.oauthToken;
+    return safe;
   }
 
   private parse(stdout: string): ExecutorResult {

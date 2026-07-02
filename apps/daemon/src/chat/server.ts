@@ -106,6 +106,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
         const input = await buildChatInput();
         for await (const ev of executor.runStream!({ ...input, signal: ac.signal })) {
           if (ev.type === 'delta') send({ type: 'delta', text: ev.text });
+          else if (ev.type === 'tool_call') send({ type: 'tool_call', name: ev.name, phase: ev.phase });
           else send({ type: 'done', sessionId: ev.sessionId ?? sessionId, costUsd: ev.costUsd });
         }
       } catch (err) {
