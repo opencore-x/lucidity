@@ -25,11 +25,18 @@ export interface ExecutorRunInput {
   sessionId?: string;
   /** Resume an existing chat session by id (subsequent turns); systemPrompt/model are already bound. */
   resume?: string;
+  /** Working directory for the run (the target repo for a coding turn, M7). */
+  cwd?: string;
+  /** Permission mode (`--permission-mode`), e.g. `"auto"` for agentic coding runs (M7). */
+  permissionMode?: 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions';
+  /** Tools to pre-approve (`--allowedTools`), the static first filter before auto mode. */
+  allowedTools?: string[];
 }
 
 /** Streaming event from {@link AgentExecutor.runStream}. */
 export type ExecutorStreamEvent =
   | { type: 'delta'; text: string }
+  | { type: 'tool_call'; name: string; phase: 'start' | 'end' }
   | { type: 'done'; text: string; sessionId?: string; costUsd?: number };
 
 export interface ExecutorResult {

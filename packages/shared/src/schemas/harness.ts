@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SENDER_KINDS, HARNESS_REQUEST_KINDS } from '../constants.js';
+import { SENDER_KINDS, HARNESS_REQUEST_KINDS, APPROVAL_DECISIONS } from '../constants.js';
 
 /**
  * The Lucid harness wire contract (M6). One shape that every transport speaks:
@@ -40,11 +40,42 @@ export const JournalRequestSchema = HarnessRequestBase.extend({
   before: z.string().optional(),
 });
 
+// Drive Claude Code in a repo on the user's machine (M7). `repoId` is resolved
+// server-side through the daemon's allowlist to an absolute path — the phone
+// never sends a filesystem path.
+export const CodeRequestSchema = HarnessRequestBase.extend({
+  kind: z.literal('code'),
+  repoId: z.string().min(1),
+  prompt: z.string().min(1).max(8000),
+});
+
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   AskRequestSchema,
   BriefingRequestSchema,
   JournalRequestSchema,
+  CodeRequestSchema,
 ]);
+
+// ---- Approval control channel (M7 permission bridge) ----------------------
+
+// Engine → phone: a mutating/risky tool call that Claude Code's auto mode
+// escalated (via a PreToolUse hook). `id` correlates the response; `requestId`
+// ties it to the parent `code` turn.
+export const ApprovalRequestSchema = z.object({
+  type: z.literal('approval_request'),
+  id: z.uuidv7(),
+  requestId: z.uuidv7(),
+  toolName: z.string(),
+  toolInput: z.record(z.string(), z.unknown()).optional(),
+  cwd: z.string().optional(),
+});
+
+// Phone → engine: the human's decision, echoed back to the hook.
+export const ApprovalResponseSchema = z.object({
+  type: z.literal('approval_response'),
+  id: z.uuidv7(),
+  decision: z.enum(APPROVAL_DECISIONS),
+});
 
 // ---- Journal entries -------------------------------------------------------
 

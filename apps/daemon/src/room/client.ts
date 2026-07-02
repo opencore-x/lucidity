@@ -29,6 +29,7 @@ export interface DispatchDeps {
 
 function sendStreamEvent(send: (obj: unknown) => void, requestId: string, ev: ExecutorStreamEvent): void {
   if (ev.type === 'delta') send({ type: 'delta', requestId, text: ev.text });
+  else if (ev.type === 'tool_call') send({ type: 'tool_call', requestId, name: ev.name, phase: ev.phase });
   else send({ type: 'done', requestId, text: ev.text, sessionId: ev.sessionId, costUsd: ev.costUsd });
 }
 
@@ -68,9 +69,13 @@ export async function dispatchRequest(raw: string, deps: DispatchDeps): Promise<
         const reply = await harness.briefing(input);
         send({ requestId: req.id, kind: 'briefing', text: reply.text, costUsd: reply.costUsd });
       }
-    } else {
+    } else if (req.kind === 'journal') {
       const result = await harness.journal({ limit: req.limit, before: req.before });
       send({ requestId: req.id, kind: 'journal', entries: result.entries, nextBefore: result.nextBefore });
+    } else {
+      // code (M7): execution (worktree + auto mode + permission bridge) lands in
+      // later tasks. Reject clearly for now so the phone shows an error, not a hang.
+      send({ type: 'error', requestId: req.id, message: 'Coding is not enabled on this daemon yet.' });
     }
   } catch (err) {
     send({ type: 'error', requestId: req.id, message: err instanceof Error ? err.message : String(err) });

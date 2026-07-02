@@ -6,6 +6,7 @@ import {
   PROJECT_ACCESS_VALUES,
   SENDER_KINDS,
   HARNESS_REQUEST_KINDS,
+  APPROVAL_DECISIONS,
 } from './constants.js';
 import {
   TaskSchema,
@@ -54,7 +55,10 @@ import {
   AskRequestSchema,
   BriefingRequestSchema,
   JournalRequestSchema,
+  CodeRequestSchema,
   HarnessRequestSchema,
+  ApprovalRequestSchema,
+  ApprovalResponseSchema,
   JournalEntrySchema,
   AskResponseSchema,
   BriefingResponseSchema,
@@ -107,8 +111,14 @@ export type HarnessRequestKind = (typeof HARNESS_REQUEST_KINDS)[number];
 export type AskRequest = z.input<typeof AskRequestSchema>;
 export type BriefingRequest = z.input<typeof BriefingRequestSchema>;
 export type JournalRequest = z.input<typeof JournalRequestSchema>;
+export type CodeRequest = z.input<typeof CodeRequestSchema>;
 export type HarnessRequest = z.infer<typeof HarnessRequestSchema>;
 export type HarnessRequestInput = z.input<typeof HarnessRequestSchema>;
+
+// Approval control channel (M7 permission bridge)
+export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number];
+export type ApprovalRequest = z.infer<typeof ApprovalRequestSchema>;
+export type ApprovalResponse = z.infer<typeof ApprovalResponseSchema>;
 
 export type JournalEntry = z.infer<typeof JournalEntrySchema>;
 export type AskResponse = z.infer<typeof AskResponseSchema>;
