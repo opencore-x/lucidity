@@ -1,65 +1,47 @@
 import * as React from 'react';
-import {
-  View,
-  ScrollView,
-  Text,
-  TextInput,
-  Pressable,
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-} from 'react-native';
+import { View, Text, Pressable, ActivityIndicator } from 'react-native';
 import { Stack } from 'expo-router';
-import Markdown from 'react-native-markdown-display';
-import { ArrowUp } from 'lucide-react-native';
+import { Host, ZStack, VStack, HStack, ScrollView, Text as UIText } from '@expo/ui/swift-ui';
+import { frame, padding, foregroundStyle, background, font, scrollDismissesKeyboard, shapes } from '@expo/ui/swift-ui/modifiers';
+import { MarkdownView } from '@/components/native/MarkdownView';
+import { LucidComposer } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
+import { COLORS } from '@/lib/theme';
 import { layout } from '@/lib/layout';
 import { useLucidAsk, type AskMessage } from '@/hooks/useLucidAsk';
 
 const ACCENT = '#0A84FF';
 const MUTED = '#8E8E93';
 
-function markdownStyles(textColor: string, codeBg: string) {
-  return {
-    body: { color: textColor, fontSize: 16, lineHeight: 24 },
-    text: { color: textColor },
-    heading1: { color: textColor, fontSize: 22, lineHeight: 30, fontWeight: '700' as const, marginTop: 6, marginBottom: 6 },
-    heading2: { color: textColor, fontSize: 19, lineHeight: 26, fontWeight: '700' as const, marginTop: 6, marginBottom: 4 },
-    heading3: { color: textColor, fontSize: 17, lineHeight: 24, fontWeight: '600' as const, marginTop: 4, marginBottom: 4 },
-    link: { color: ACCENT },
-    code_inline: { color: textColor, backgroundColor: codeBg, borderRadius: 4, paddingHorizontal: 4 },
-    fence: { color: textColor, backgroundColor: codeBg, borderRadius: 8, padding: 12 },
-    code_block: { color: textColor, backgroundColor: codeBg, borderRadius: 8, padding: 12 },
-    blockquote: { backgroundColor: codeBg, borderColor: MUTED, borderLeftWidth: 3, paddingHorizontal: 12 },
-  };
-}
+const fullWidthLeading = frame({ maxWidth: Infinity, alignment: 'leading' });
 
 function UserBubble({ text }: { text: string }) {
   return (
-    <View style={{ alignSelf: 'flex-end', maxWidth: '85%', backgroundColor: ACCENT, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 9, marginVertical: 4 }}>
-      <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 22 }}>{text}</Text>
-    </View>
+    <HStack modifiers={[frame({ maxWidth: Infinity, alignment: 'trailing' })]}>
+      <UIText
+        modifiers={[
+          foregroundStyle('#FFFFFF'),
+          font({ size: 16 }),
+          padding({ horizontal: 14, vertical: 9 }),
+          background(ACCENT, shapes.roundedRectangle({ cornerRadius: 18 })),
+        ]}>
+        {text}
+      </UIText>
+    </HStack>
   );
 }
 
-function LucidBubble({ msg, mdStyle }: { msg: AskMessage; mdStyle: ReturnType<typeof markdownStyles> }) {
-  return (
-    <View style={{ alignSelf: 'flex-start', maxWidth: '92%', marginVertical: 4, paddingHorizontal: 2 }}>
-      {msg.state === 'streaming' && !msg.text ? (
-        <View style={[layout.row, { paddingVertical: 6 }]}>
-          <ActivityIndicator size="small" color={MUTED} />
-          <Text style={{ color: MUTED, fontSize: 15 }}>Lucid is thinking…</Text>
-        </View>
-      ) : msg.state === 'error' ? (
-        <Text style={{ color: '#FF6B6B', fontSize: 15, lineHeight: 21 }}>{msg.text}</Text>
-      ) : (
-        <Markdown style={mdStyle}>{msg.text}</Markdown>
-      )}
-    </View>
-  );
+function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
+  if (msg.state === 'streaming' && !msg.text) {
+    return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>Lucid is thinking…</UIText>;
+  }
+  if (msg.state === 'error') {
+    return <UIText modifiers={[foregroundStyle('#FF6B6B'), font({ size: 15 }), fullWidthLeading]}>{msg.text}</UIText>;
+  }
+  return <MarkdownView content={msg.text} dark={dark} />;
 }
 
-function StatusBanner({
+function ConnectionBar({
   status,
   closeCode,
   onReconnect,
@@ -73,18 +55,18 @@ function StatusBanner({
   border: string;
 }) {
   if (status === 'open') return null;
-  let label = 'Connecting to Lucid…';
-  let showRetry = false;
-  if (status === 'closed') {
-    label = closeCode === 4401 ? 'Not authorized — try signing in again.' : 'Disconnected from Lucid.';
-    showRetry = true;
-  }
+  const connecting = status === 'connecting';
+  const label = connecting
+    ? 'Connecting to Lucid…'
+    : closeCode === 4401
+      ? 'Not authorized — sign in again.'
+      : 'Not connected to Lucid.';
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: bg, borderBottomWidth: 1, borderBottomColor: border }}>
-      {status === 'connecting' ? <ActivityIndicator size="small" color={MUTED} /> : null}
+      {connecting ? <ActivityIndicator size="small" color={MUTED} /> : null}
       <Text style={{ color: MUTED, fontSize: 13 }}>{label}</Text>
-      {showRetry ? (
-        <Pressable onPress={onReconnect} hitSlop={8}>
+      {!connecting ? (
+        <Pressable onPress={onReconnect} hitSlop={12}>
           <Text style={{ color: ACCENT, fontSize: 13, fontWeight: '600' }}>Reconnect</Text>
         </Pressable>
       ) : null}
@@ -94,73 +76,36 @@ function StatusBanner({
 
 export default function AskLucidScreen() {
   const { colorScheme } = useColorScheme();
-  const colors = useThemeColors();
+  const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const dark = colorScheme === 'dark';
-  const textColor = dark ? '#E5E5E7' : '#1C1C1E';
-  const codeBg = dark ? '#2C2C2E' : '#F2F2F7';
-  const inputBg = dark ? '#1C1C1E' : '#F2F2F7';
+  const colors = useThemeColors();
 
   const { messages, status, sending, closeCode, send, reconnect } = useLucidAsk();
-  const [draft, setDraft] = React.useState('');
-  const scrollRef = React.useRef<ScrollView>(null);
-  const mdStyle = React.useMemo(() => markdownStyles(textColor, codeBg), [textColor, codeBg]);
-
-  const onSend = () => {
-    const t = draft.trim();
-    if (!t || sending) return;
-    send(t);
-    setDraft('');
-  };
-
-  const canSend = draft.trim().length > 0 && !sending;
 
   return (
-    <>
+    <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
       <Stack.Screen options={{ title: 'Lucid' }} />
-      <View style={[layout.flex1, { backgroundColor: colors.background }]}>
-        <StatusBanner status={status} closeCode={closeCode} onReconnect={reconnect} bg={colors.card} border={colors.border} />
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <ScrollView
-            ref={scrollRef}
-            contentInsetAdjustmentBehavior="automatic"
-            contentContainerStyle={{ padding: 16, flexGrow: 1 }}
-            keyboardDismissMode="interactive"
-            onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}>
-            {messages.length === 0 ? (
-              <View style={[layout.center, { paddingVertical: 80 }]}>
-                <Text style={{ color: MUTED, fontSize: 16, textAlign: 'center', paddingHorizontal: 24 }}>
+      <ConnectionBar status={status} closeCode={closeCode} onReconnect={reconnect} bg={colors.card} border={colors.border} />
+      <Host style={{ flex: 1 }} colorScheme={scheme}>
+        {/* ZStack so the scroll content sits behind the translucent glass composer;
+            SwiftUI floats the bottom-aligned composer above the keyboard natively. */}
+        <ZStack alignment="bottom" modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
+          <ScrollView modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity }), scrollDismissesKeyboard('interactively')]}>
+            <VStack spacing={12} alignment="leading" modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 16, top: 16, bottom: 96 })]}>
+              {messages.length === 0 ? (
+                <UIText modifiers={[foregroundStyle(MUTED), font({ size: 16 }), frame({ maxWidth: Infinity, alignment: 'center' }), padding({ vertical: 80, horizontal: 24 })]}>
                   Ask Lucid about your day — your tasks, what to focus on, or a quick briefing.
-                </Text>
-              </View>
-            ) : (
-              messages.map((m) =>
-                m.role === 'user' ? (
-                  <UserBubble key={m.id} text={m.text} />
-                ) : (
-                  <LucidBubble key={m.id} msg={m} mdStyle={mdStyle} />
-                ),
-              )
-            )}
+                </UIText>
+              ) : (
+                messages.map((m) =>
+                  m.role === 'user' ? <UserBubble key={m.id} text={m.text} /> : <LucidBubble key={m.id} msg={m} dark={dark} />,
+                )
+              )}
+            </VStack>
           </ScrollView>
-
-          <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 12, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.background }}>
-            <TextInput
-              value={draft}
-              onChangeText={setDraft}
-              placeholder="Ask Lucid…"
-              placeholderTextColor={MUTED}
-              multiline
-              style={{ flex: 1, maxHeight: 120, minHeight: 40, backgroundColor: inputBg, borderRadius: 20, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, fontSize: 16, color: textColor }}
-            />
-            <Pressable
-              onPress={onSend}
-              disabled={!canSend}
-              style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: canSend ? ACCENT : colors.border }}>
-              <ArrowUp size={22} color="#FFFFFF" />
-            </Pressable>
-          </View>
-        </KeyboardAvoidingView>
-      </View>
-    </>
+          <LucidComposer placeholder="Ask Lucid…" onSubmit={send} disabled={sending} />
+        </ZStack>
+      </Host>
+    </View>
   );
 }

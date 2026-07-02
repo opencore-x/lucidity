@@ -1,0 +1,75 @@
+import * as React from 'react';
+import { HStack, Button, Image, TextField, useNativeState } from '@expo/ui/swift-ui';
+import {
+  frame,
+  padding,
+  glassEffect,
+  buttonStyle,
+  textFieldStyle,
+  background,
+  shapes,
+} from '@expo/ui/swift-ui/modifiers';
+import { useColorScheme } from '@/hooks/useColorScheme';
+
+const ICON_BLUE = '#0A84FF';
+const MUTED_GRAY = '#8E8E93';
+const SURFACE = { light: '#FFFFFF', dark: '#1C1C1E' } as const;
+
+/**
+ * A persistent floating glass composer for the Ask Lucid chat — the same SwiftUI
+ * pattern as {@link import('./TaskComposer.js').TaskComposer} (glass HStack, multiline
+ * TextField, ▲ submit) so SwiftUI's keyboard avoidance floats it above the keyboard,
+ * but WITHOUT the task composer's ✕ / close-on-blur (a chat input stays put).
+ *
+ * Rendered as the bottom-aligned child of a `Host` ZStack. Clears itself after a
+ * send by resetting the observable text state (keeps focus, so the keyboard stays
+ * up for the next message).
+ */
+export function LucidComposer({
+  placeholder,
+  onSubmit,
+  disabled = false,
+}: {
+  placeholder: string;
+  onSubmit: (text: string) => void;
+  disabled?: boolean;
+}) {
+  const { colorScheme } = useColorScheme();
+  const scheme = colorScheme === 'dark' ? 'dark' : 'light';
+  const textState = useNativeState('');
+  const valueRef = React.useRef('');
+
+  const submit = () => {
+    const v = valueRef.current.trim();
+    if (!v || disabled) return;
+    onSubmit(v);
+    valueRef.current = '';
+    textState.value = '';
+  };
+
+  return (
+    <HStack
+      spacing={8}
+      alignment="center"
+      modifiers={[
+        frame({ maxWidth: Infinity }),
+        padding({ horizontal: 16, vertical: 12 }),
+        background(SURFACE[scheme], shapes.roundedRectangle({ cornerRadius: 22 })),
+        glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 22 }),
+        padding({ leading: 8, trailing: 8, bottom: 6 }),
+      ]}>
+      <TextField
+        text={textState}
+        placeholder={placeholder}
+        axis="vertical"
+        onTextChange={(t) => {
+          valueRef.current = t;
+        }}
+        modifiers={[textFieldStyle('plain'), frame({ maxWidth: Infinity })]}
+      />
+      <Button onPress={submit} modifiers={[buttonStyle('plain')]}>
+        <Image systemName="arrow.up.circle.fill" size={28} color={disabled ? MUTED_GRAY : ICON_BLUE} />
+      </Button>
+    </HStack>
+  );
+}

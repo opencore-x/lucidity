@@ -1,6 +1,15 @@
 import { Stack } from 'expo-router';
-import { LARGE_TITLE_SCREEN_OPTIONS } from '@/lib/headerConfig';
 
+// A chat screen wants an opaque, compact header (not the transparent large title
+// the other tabs use) so the pinned composer + scroll content lay out below it.
 export default function AskLayout() {
-  return <Stack screenOptions={LARGE_TITLE_SCREEN_OPTIONS} />;
+  return (
+    <Stack
+      screenOptions={{
+        headerLargeTitle: false,
+        headerShadowVisible: false,
+        headerTitleStyle: { fontWeight: 'bold', fontSize: 19 },
+      }}
+    />
+  );
 }
