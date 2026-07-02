@@ -2,7 +2,7 @@ import * as React from 'react';
 import { View, Text, Pressable, ActivityIndicator } from 'react-native';
 import { Stack } from 'expo-router';
 import { Host, ZStack, VStack, HStack, ScrollView, Text as UIText } from '@expo/ui/swift-ui';
-import { frame, padding, foregroundStyle, background, font, scrollDismissesKeyboard, shapes } from '@expo/ui/swift-ui/modifiers';
+import { frame, padding, foregroundStyle, background, font, scrollDismissesKeyboard, defaultScrollAnchor, shapes } from '@expo/ui/swift-ui/modifiers';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import { LucidComposer } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -80,17 +80,26 @@ export default function AskLucidScreen() {
   const dark = colorScheme === 'dark';
   const colors = useThemeColors();
 
-  const { messages, status, sending, closeCode, send, reconnect } = useLucidAsk();
+  const { messages, status, sending, closeCode, send, briefing, reconnect } = useLucidAsk();
+
+  const headerRight = React.useCallback(() => {
+    const disabled = sending || status !== 'open';
+    return (
+      <Pressable onPress={briefing} disabled={disabled} hitSlop={8}>
+        <Text style={{ color: disabled ? MUTED : ACCENT, fontSize: 17 }}>Briefing</Text>
+      </Pressable>
+    );
+  }, [briefing, sending, status]);
 
   return (
     <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
-      <Stack.Screen options={{ title: 'Lucid' }} />
+      <Stack.Screen options={{ title: 'Lucid', headerRight }} />
       <ConnectionBar status={status} closeCode={closeCode} onReconnect={reconnect} bg={colors.card} border={colors.border} />
       <Host style={{ flex: 1 }} colorScheme={scheme}>
         {/* ZStack so the scroll content sits behind the translucent glass composer;
             SwiftUI floats the bottom-aligned composer above the keyboard natively. */}
         <ZStack alignment="bottom" modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
-          <ScrollView modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity }), scrollDismissesKeyboard('interactively')]}>
+          <ScrollView modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity }), defaultScrollAnchor('bottom'), scrollDismissesKeyboard('interactively')]}>
             <VStack spacing={12} alignment="leading" modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 16, top: 16, bottom: 96 })]}>
               {messages.length === 0 ? (
                 <UIText modifiers={[foregroundStyle(MUTED), font({ size: 16 }), frame({ maxWidth: Infinity, alignment: 'center' }), padding({ vertical: 80, horizontal: 24 })]}>

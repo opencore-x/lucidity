@@ -113,12 +113,21 @@ export class LucidRoomClient {
 
   /** Send a one-shot streamed ask. Returns the request id. */
   ask(prompt: string, cb: AskCallbacks): string {
+    return this.enqueue({ kind: 'ask', prompt }, cb);
+  }
+
+  /** Request today's briefing (streamed). Returns the request id. */
+  briefing(cb: AskCallbacks): string {
+    return this.enqueue({ kind: 'briefing' }, cb);
+  }
+
+  private enqueue(body: Record<string, unknown>, cb: AskCallbacks): string {
     const id = uuidv7();
     this.pending.set(id, cb);
     this.buffers.set(id, '');
     this.armTimeout(id);
 
-    const payload = JSON.stringify({ id, kind: 'ask', prompt, stream: true });
+    const payload = JSON.stringify({ id, stream: true, ...body });
     if (this.ws && this.status === 'open') {
       this.ws.send(payload);
     } else {

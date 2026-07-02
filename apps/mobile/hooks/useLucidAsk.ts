@@ -2,7 +2,7 @@ import * as React from 'react';
 import Constants from 'expo-constants';
 import { useAuth } from '@clerk/clerk-expo';
 import { useEnvStore } from '@/stores/envStore';
-import { LucidRoomClient, roomWsUrl, type RoomStatus } from '@/lib/roomClient';
+import { LucidRoomClient, roomWsUrl, type RoomStatus, type AskCallbacks } from '@/lib/roomClient';
 
 export interface AskMessage {
   id: string;
@@ -51,16 +51,13 @@ export function useLucidAsk() {
 
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
 
-  const send = React.useCallback((prompt: string) => {
-    const client = clientRef.current;
-    const trimmed = prompt.trim();
-    if (!client || !trimmed) return;
-
+  // Append a user turn + a streaming Lucid turn, and pipe the invoked stream into it.
+  const runTurn = React.useCallback((userLabel: string, invoke: (cb: AskCallbacks) => void) => {
     const userId = `u-${Date.now()}`;
     const lucidId = `l-${Date.now()}`;
     setMessages((prev) => [
       ...prev,
-      { id: userId, role: 'user', text: trimmed },
+      { id: userId, role: 'user', text: userLabel },
       { id: lucidId, role: 'lucid', text: '', state: 'streaming' },
     ]);
     setCloseCode(null);
@@ -68,17 +65,33 @@ export function useLucidAsk() {
     const patch = (fn: (m: AskMessage) => AskMessage) =>
       setMessages((prev) => prev.map((m) => (m.id === lucidId ? fn(m) : m)));
 
-    client.ask(trimmed, {
+    invoke({
       onDelta: (t) => patch((m) => ({ ...m, text: m.text + t })),
       onDone: (full) => patch((m) => ({ ...m, text: full || m.text, state: 'done' })),
       onError: (msg) => patch((m) => ({ ...m, text: m.text || msg, state: 'error' })),
     });
   }, []);
 
+  const send = React.useCallback(
+    (prompt: string) => {
+      const client = clientRef.current;
+      const trimmed = prompt.trim();
+      if (!client || !trimmed) return;
+      runTurn(trimmed, (cb) => client.ask(trimmed, cb));
+    },
+    [runTurn],
+  );
+
+  const briefing = React.useCallback(() => {
+    const client = clientRef.current;
+    if (!client) return;
+    runTurn('📋 Today’s briefing', (cb) => client.briefing(cb));
+  }, [runTurn]);
+
   const reconnect = React.useCallback(() => {
     setCloseCode(null);
     void clientRef.current?.connect();
   }, []);
 
-  return { messages, status, sending, closeCode, send, reconnect };
+  return { messages, status, sending, closeCode, send, briefing, reconnect };
 }
