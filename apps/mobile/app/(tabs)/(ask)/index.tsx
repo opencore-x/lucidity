@@ -124,7 +124,7 @@ export default function AskLucidScreen() {
   const dark = colorScheme === 'dark';
   const colors = useThemeColors();
 
-  const { messages, status, sending, closeCode, repos, activeSession, setActiveSession, openSessions, inProgress, submit, briefing, reconnect } =
+  const { messages, status, sending, closeCode, repos, activeSession, setActiveSession, openSessions, inProgress, submit, briefing, reconnect, closeSession } =
     useLucidAsk();
   const [showWheel, setShowWheel] = React.useState(false);
   const wheelItems = React.useMemo(
@@ -167,6 +167,11 @@ export default function AskLucidScreen() {
                   <Text numberOfLines={1} style={{ color: isActive ? '#FFFFFF' : COLORS[scheme].foreground, fontSize: 13, fontWeight: isActive ? '600' : '400' }}>
                     {key ? `📁 ${key}` : '💬 Chat'}
                   </Text>
+                  {isActive ? (
+                    <Pressable onPress={() => closeSession(key)} hitSlop={10} style={{ marginLeft: 3, marginRight: -2 }}>
+                      <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '500', opacity: 0.8 }}>×</Text>
+                    </Pressable>
+                  ) : null}
                 </Pressable>
               );
             })}
