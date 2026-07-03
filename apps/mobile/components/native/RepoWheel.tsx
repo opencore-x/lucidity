@@ -18,7 +18,7 @@ import { X } from 'lucide-react-native';
  * fast-follow. With only a repo or two the fan is sparse (add repos to see the full arc).
  */
 
-const ITEM_H = 48;
+const ITEM_H = 44;
 const TICK_GREEN = '#34C759';
 
 export interface WheelItemData {
@@ -41,11 +41,11 @@ function Item({
 }) {
   const style = useAnimatedStyle(() => {
     const d = (index * ITEM_H - scrollY.value) / ITEM_H; // 0 = centred on the anchor
-    const rotateX = interpolate(d, [-4.5, 0, 4.5], [58, 0, -58], Extrapolation.CLAMP);
-    const scale = interpolate(Math.abs(d), [0, 4], [1, 0.56], Extrapolation.CLAMP);
-    const opacity = interpolate(Math.abs(d), [0, 1, 4.5], [1, 0.92, 0.1], Extrapolation.CLAMP);
-    const translateX = interpolate(Math.abs(d), [0, 4.5], [0, -22], Extrapolation.CLAMP);
-    return { opacity, transform: [{ perspective: 780 }, { translateX }, { rotateX: `${rotateX}deg` }, { scale }] };
+    const rotateX = interpolate(d, [-6, 0, 6], [76, 0, -76], Extrapolation.CLAMP);
+    const scale = interpolate(Math.abs(d), [0, 5.5], [1.12, 0.45], Extrapolation.CLAMP);
+    const opacity = interpolate(Math.abs(d), [0, 1.5, 6], [1, 0.95, 0.05], Extrapolation.CLAMP);
+    const translateX = interpolate(Math.abs(d), [0, 6], [0, -46], Extrapolation.CLAMP);
+    return { opacity, transform: [{ perspective: 620 }, { translateX }, { rotateX: `${rotateX}deg` }, { scale }] };
   });
 
   // Left-anchored so items shrink toward the left margin (curl left) instead of drifting right.
