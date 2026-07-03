@@ -64,11 +64,23 @@ export async function dispatchRequest(raw: string, deps: DispatchDeps): Promise<
 
   try {
     if (req.kind === 'ask') {
-      const input = { ...(await askContext()), prompt: req.prompt, signal, resume: req.resume };
+      const base = { ...(await askContext()), prompt: req.prompt, signal };
       if (req.stream) {
-        for await (const ev of harness.askStream(input)) sendStreamEvent(send, req.id, ev);
+        const pump = async (resume: string | undefined): Promise<boolean> => {
+          let sawOutput = false;
+          for await (const ev of harness.askStream({ ...base, resume })) {
+            sawOutput = true;
+            sendStreamEvent(send, req.id, ev);
+          }
+          return sawOutput;
+        };
+        // Self-heal a dead resume handle: Claude Code's --resume fails silently
+        // (no result event) when the session id is stale/pruned or predates a cwd
+        // change. A resumed stream that yields nothing → retry once fresh so the
+        // turn still lands and a new session id is captured. Mirrors runCodeTurn.
+        if (!(await pump(req.resume)) && req.resume) await pump(undefined);
       } else {
-        const reply = await harness.ask(input);
+        const reply = await harness.ask({ ...base, resume: req.resume });
         send({ requestId: req.id, kind: 'ask', text: reply.text, sessionId: reply.sessionId, costUsd: reply.costUsd });
       }
     } else if (req.kind === 'briefing') {
