@@ -13,6 +13,7 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 
 const ICON_BLUE = '#0A84FF';
 const MUTED_GRAY = '#8E8E93';
+const STOP_RED = '#FF3B30';
 const SURFACE = { light: '#FFFFFF', dark: '#1C1C1E' } as const;
 
 /**
@@ -23,23 +24,31 @@ const SURFACE = { light: '#FFFFFF', dark: '#1C1C1E' } as const;
  *
  * Rendered as the bottom-aligned child of a `Host` ZStack. Clears itself after a
  * send by resetting the observable text state (keeps focus, so the keyboard stays
- * up for the next message).
+ * up for the next message). While a reply is streaming, the send button becomes a
+ * stop button (if `onStop` is given) so a turn can be cancelled mid-flight.
  */
 export function LucidComposer({
   placeholder,
   onSubmit,
+  onStop,
   disabled = false,
 }: {
   placeholder: string;
   onSubmit: (text: string) => void;
+  onStop?: () => void;
   disabled?: boolean;
 }) {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const textState = useNativeState('');
   const valueRef = React.useRef('');
+  const canStop = disabled && !!onStop;
 
   const submit = () => {
+    if (canStop) {
+      onStop?.();
+      return;
+    }
     const v = valueRef.current.trim();
     if (!v || disabled) return;
     onSubmit(v);
@@ -68,7 +77,11 @@ export function LucidComposer({
         modifiers={[textFieldStyle('plain'), frame({ maxWidth: Infinity })]}
       />
       <Button onPress={submit} modifiers={[buttonStyle('plain')]}>
-        <Image systemName="arrow.up.circle.fill" size={28} color={disabled ? MUTED_GRAY : ICON_BLUE} />
+        <Image
+          systemName={canStop ? 'stop.circle.fill' : 'arrow.up.circle.fill'}
+          size={28}
+          color={canStop ? STOP_RED : disabled ? MUTED_GRAY : ICON_BLUE}
+        />
       </Button>
     </HStack>
   );

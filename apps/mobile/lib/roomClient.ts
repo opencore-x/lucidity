@@ -27,6 +27,8 @@ export interface AskCallbacks {
   onRepos?: (repos: { id: string }[]) => void;
   /** A `clone` turn finished — the new repo's id, ready to pick (#78). */
   onCloneResult?: (repoId: string) => void;
+  /** The user stopped this turn — daemon confirmed the run was aborted. */
+  onCancelled?: () => void;
 }
 
 export interface RoomClientOptions {
@@ -51,7 +53,13 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
   const t = m.type;
   if (
     typeof m.requestId === 'string' &&
-    (t === 'delta' || t === 'done' || t === 'error' || t === 'tool_call' || t === 'code_result' || t === 'clone_result')
+    (t === 'delta' ||
+      t === 'done' ||
+      t === 'error' ||
+      t === 'tool_call' ||
+      t === 'code_result' ||
+      t === 'clone_result' ||
+      t === 'cancelled')
   ) {
     return m as unknown as HarnessStreamEvent;
   }
@@ -188,6 +196,15 @@ export class LucidRoomClient {
     this.enqueue({ kind: 'repos' }, { onDelta: () => {}, onDone: () => {}, onError: () => {}, onRepos: cb });
   }
 
+  /** Stop an in-flight turn (the composer's stop button). Fire-and-forget — the
+   *  daemon replies with a `cancelled` event that finishes `requestId` as usual. */
+  cancel(requestId: string): void {
+    if (!this.pending.has(requestId)) return;
+    const payload = JSON.stringify({ id: uuidv7(), kind: 'cancel', targetId: requestId });
+    if (this.ws && this.status === 'open') this.ws.send(payload);
+    else this.outbox.push(payload);
+  }
+
   private enqueue(body: Record<string, unknown>, cb: AskCallbacks, timeoutMs?: number): string {
     const id = uuidv7();
     this.pending.set(id, cb);
@@ -290,6 +307,9 @@ export class LucidRoomClient {
       const full = ev.text || this.buffers.get(ev.requestId) || '';
       this.finish(ev.requestId);
       cb.onDone(full, { sessionId: ev.sessionId, costUsd: ev.costUsd });
+    } else if (ev.type === 'cancelled') {
+      this.finish(ev.requestId);
+      cb.onCancelled?.();
     } else if (ev.type === 'error') {
       const retryable = (ev as unknown as { retryable?: boolean }).retryable === true;
       const rec = this.sent.get(ev.requestId);

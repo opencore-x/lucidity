@@ -10,7 +10,9 @@ export interface AskMessage {
   id: string;
   role: 'user' | 'lucid';
   text: string;
-  state?: 'streaming' | 'done' | 'error';
+  state?: 'streaming' | 'done' | 'error' | 'cancelled';
+  /** The room request id backing a streaming turn, so the stop button can cancel it. */
+  requestId?: string;
   /** Coding turns (M7): tools invoked, in order, + the resulting diff/branch. */
   tools?: string[];
   diff?: string;
@@ -130,7 +132,7 @@ export function useLucidAsk() {
   // the invoked stream into THAT session (captured session + lucidId), so a turn
   // finishes in the session it began in even if you've switched away.
   const runTurn = React.useCallback(
-    (session: string, userLabel: string, invoke: (cb: AskCallbacks) => void) => {
+    (session: string, userLabel: string, invoke: (cb: AskCallbacks) => string) => {
       const userId = `u-${Date.now()}`;
       const lucidId = `l-${Date.now()}`;
       setSessions((prev) => ({
@@ -149,7 +151,7 @@ export function useLucidAsk() {
           [session]: (prev[session] ?? []).map((m) => (m.id === lucidId ? fn(m) : m)),
         }));
 
-      invoke({
+      const requestId = invoke({
         onDelta: (t) => patch((m) => ({ ...m, text: m.text + t })),
         onToolCall: (name, phase) => {
           if (phase === 'start') patch((m) => ({ ...m, tools: [...(m.tools ?? []), name] }));
@@ -159,8 +161,10 @@ export function useLucidAsk() {
           patch((m) => ({ ...m, text: full || m.text, state: 'done' }));
           if (meta.sessionId) setSessionIds((prev) => ({ ...prev, [session]: meta.sessionId as string }));
         },
+        onCancelled: () => patch((m) => ({ ...m, state: 'cancelled' })),
         onError: (msg) => patch((m) => ({ ...m, text: m.text || msg, state: 'error' })),
       });
+      patch((m) => ({ ...m, requestId }));
     },
     [],
   );
@@ -189,6 +193,16 @@ export function useLucidAsk() {
     setCloseCode(null);
     clientRef.current?.reconnect();
   }, []);
+
+  // Stop the active session's in-flight turn (composer's stop button).
+  const stop = React.useCallback(
+    (session: string) => {
+      const client = clientRef.current;
+      const streaming = (sessions[session] ?? []).find((m) => m.role === 'lucid' && m.state === 'streaming');
+      if (client && streaming?.requestId) client.cancel(streaming.requestId);
+    },
+    [sessions],
+  );
 
   // Close a session tab: drop its transcript + resume handle. A repo session
   // disappears and we fall back to Chat; closing Chat itself just clears it (it's
@@ -241,6 +255,7 @@ export function useLucidAsk() {
     submit,
     briefing,
     reconnect,
+    stop,
     closeSession,
     cloneRepo,
   };
