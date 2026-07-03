@@ -26,7 +26,7 @@ const SPREAD = 8; //        rows visible each side of the focus
 const DEG_PER_ITEM = 5; //  arc angle per row → edge tilt = SPREAD*DEG_PER_ITEM = 40°. Raise for more wrap.
 const TILT_GAIN = 1; //     1 = pure tangent tilt; <1 softens, >1 exaggerates, negative = mirror the slant
 const R = 280; //           arc radius px → edge bow ≈ 65px of leftward curve (↑ R = less bow)
-const DRUM_PER_ITEM = 5; // 3D cylinder recede per row (0 = flat 2D arc)
+const DRUM_PER_ITEM = 0; // 3D cylinder recede per row (0 = flat 2D arc — one clean curve, not two)
 const PERSPECTIVE = 900; // 700 = more extreme, 1000 = flatter
 const FONT_SIZE = 17; //    small = elegant, more items fit
 const PAD_LEFT = 52; //     indent from the left edge
