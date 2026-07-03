@@ -37,7 +37,10 @@ const registry = new RoomRegistry();
 // Render imposes no idle WS timeout, but app-level ping/pong is still required to
 // reap half-open sockets. We track each peer's raw `ws` socket for the sweep.
 const liveSockets = new Set<NodeWebSocket>();
-const DEFAULT_HEARTBEAT_MS = 30_000;
+// 15s so a half-open daemon socket (network dropped without a close) is reaped and
+// removed from the registry quickly — after which a phone request fast-fails
+// instead of being delivered to a dead socket and timing out.
+const DEFAULT_HEARTBEAT_MS = 15_000;
 
 interface Aliveable {
   isAlive?: boolean;
@@ -55,6 +58,21 @@ function trackForHeartbeat(raw: NodeWebSocket | undefined): void {
 
 function roleFromQuery(value: string | undefined): Role | null {
   return value === 'phone' || value === 'daemon' ? value : null;
+}
+
+/**
+ * Peek ONLY at the envelope `id` of a phone request so an undeliverable message
+ * can be answered with a correlated error. Content (prompt/reply) is never read —
+ * E2E opacity holds; this reads just the correlation id, like a routing header.
+ */
+function requestIdOf(data: string | ArrayBuffer | Uint8Array): string | null {
+  if (typeof data !== 'string') return null;
+  try {
+    const obj = JSON.parse(data) as { id?: unknown };
+    return typeof obj.id === 'string' ? obj.id : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -96,7 +114,23 @@ export function createRoomHandler(
         if (raw) raw.isAlive = true;
         // Opaque bridge to the counterpart. evt.data is forwarded untouched; a
         // Node `ws` Buffer is already a Uint8Array, so it satisfies send().
-        registry.forward(userId, role, evt.data as string | ArrayBuffer | Uint8Array);
+        const data = evt.data as string | ArrayBuffer | Uint8Array;
+        const delivered = registry.forward(userId, role, data);
+        // Daemon offline (e.g. mid-reconnect after an API restart): fail the phone
+        // FAST with a correlated error instead of letting it wait out its timeout.
+        if (!delivered && role === 'phone') {
+          const requestId = requestIdOf(data);
+          if (requestId) {
+            ws.send(
+              JSON.stringify({
+                type: 'error',
+                requestId,
+                retryable: true, // daemon likely mid-reconnect → the phone resends once shortly
+                message: 'Your Mac (the Lucid daemon) isn’t connected right now — it should be back in a few seconds.',
+              }),
+            );
+          }
+        }
       },
 
       onClose() {
