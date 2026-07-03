@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { AppState } from 'react-native';
 import Constants from 'expo-constants';
 import { useAuth } from '@clerk/clerk-expo';
 import { useEnvStore } from '@/stores/envStore';
@@ -48,6 +49,16 @@ export function useLucidAsk() {
     void client.connect();
     return () => client.close();
   }, [url]);
+
+  // Re-dial when the app returns to the foreground (the #1 real drop: backgrounded
+  // long enough that the socket went stale). Auto-reconnect handles the rest.
+  React.useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      const client = clientRef.current;
+      if (state === 'active' && client && client.getStatus() !== 'open') client.reconnect();
+    });
+    return () => sub.remove();
+  }, []);
 
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
 

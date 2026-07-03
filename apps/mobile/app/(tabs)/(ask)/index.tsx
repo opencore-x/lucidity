@@ -1,8 +1,9 @@
 import * as React from 'react';
 import { View, Text, Pressable, ActivityIndicator } from 'react-native';
 import { Stack } from 'expo-router';
-import { Host, ZStack, VStack, HStack, ScrollView, Text as UIText } from '@expo/ui/swift-ui';
-import { frame, padding, foregroundStyle, background, font, scrollDismissesKeyboard, defaultScrollAnchor, shapes } from '@expo/ui/swift-ui/modifiers';
+import * as Clipboard from 'expo-clipboard';
+import { Host, ZStack, VStack, HStack, ScrollView, Button, Image, Text as UIText } from '@expo/ui/swift-ui';
+import { frame, padding, foregroundStyle, background, font, buttonStyle, scrollDismissesKeyboard, defaultScrollAnchor, shapes } from '@expo/ui/swift-ui/modifiers';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import { LucidComposer } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -32,13 +33,34 @@ function UserBubble({ text }: { text: string }) {
 }
 
 function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
+  const [copied, setCopied] = React.useState(false);
+
   if (msg.state === 'streaming' && !msg.text) {
     return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>Lucid is thinking…</UIText>;
   }
   if (msg.state === 'error') {
     return <UIText modifiers={[foregroundStyle('#FF6B6B'), font({ size: 15 }), fullWidthLeading]}>{msg.text}</UIText>;
   }
-  return <MarkdownView content={msg.text} dark={dark} />;
+
+  const onCopy = () => {
+    void Clipboard.setStringAsync(msg.text); // copy the raw markdown source, not the rendered view
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  return (
+    <VStack alignment="leading" spacing={4} modifiers={[fullWidthLeading]}>
+      <MarkdownView content={msg.text} dark={dark} />
+      {msg.state === 'done' ? (
+        <Button onPress={onCopy} modifiers={[buttonStyle('plain')]}>
+          <HStack spacing={4} alignment="center">
+            <Image systemName={copied ? 'checkmark' : 'doc.on.doc'} size={12} color={MUTED} />
+            <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 })]}>{copied ? 'Copied' : 'Copy'}</UIText>
+          </HStack>
+        </Button>
+      ) : null}
+    </VStack>
+  );
 }
 
 function ConnectionBar({
@@ -67,7 +89,7 @@ function ConnectionBar({
       <Text style={{ color: MUTED, fontSize: 13 }}>{label}</Text>
       {!connecting ? (
         <Pressable onPress={onReconnect} hitSlop={12}>
-          <Text style={{ color: ACCENT, fontSize: 13, fontWeight: '600' }}>Reconnect</Text>
+          <Text style={{ color: ACCENT, fontSize: 13, fontWeight: '600' }}>Retry</Text>
         </Pressable>
       ) : null}
     </View>
