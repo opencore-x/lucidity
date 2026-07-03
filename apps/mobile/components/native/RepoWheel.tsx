@@ -21,6 +21,14 @@ import { X } from 'lucide-react-native';
 const ITEM_H = 44;
 const TICK_GREEN = '#34C759';
 
+// ─────────────── Wheel curve — the knobs to tune ───────────────
+const CURVE_X = 130; // px the edge items curl LEFT (↑ = more pronounced arc). This is THE curve dial.
+const DRUM_DEG = 80; // 3D tilt of edge items, degrees (↑ = more cylinder/drum look)
+const SPREAD = 6; //    rows that fan out each side before the edge (↑ = flatter + more items visible)
+const CENTER_SCALE = 1.15; // size of the focused item
+const EDGE_SCALE = 0.4; //   size of the far items
+// ───────────────────────────────────────────────────────────────
+
 export interface WheelItemData {
   id: string; // '' = Chat
   label: string;
@@ -40,12 +48,13 @@ function Item({
   onPress: () => void;
 }) {
   const style = useAnimatedStyle(() => {
-    const d = (index * ITEM_H - scrollY.value) / ITEM_H; // 0 = centred on the anchor
-    const rotateX = interpolate(d, [-6, 0, 6], [76, 0, -76], Extrapolation.CLAMP);
-    const scale = interpolate(Math.abs(d), [0, 5.5], [1.12, 0.45], Extrapolation.CLAMP);
-    const opacity = interpolate(Math.abs(d), [0, 1.5, 6], [1, 0.95, 0.05], Extrapolation.CLAMP);
-    const translateX = interpolate(Math.abs(d), [0, 6], [0, -46], Extrapolation.CLAMP);
-    return { opacity, transform: [{ perspective: 620 }, { translateX }, { rotateX: `${rotateX}deg` }, { scale }] };
+    const d = (index * ITEM_H - scrollY.value) / ITEM_H; // rows from the focus (0 = centred)
+    const t = Math.min(Math.abs(d) / SPREAD, 1); //         0 at centre → 1 at the edge
+    const rotateX = interpolate(d, [-SPREAD, 0, SPREAD], [DRUM_DEG, 0, -DRUM_DEG], Extrapolation.CLAMP);
+    const translateX = -CURVE_X * t * t; //                 quadratic → a real arc (not a faint V)
+    const scale = interpolate(t, [0, 1], [CENTER_SCALE, EDGE_SCALE], Extrapolation.CLAMP);
+    const opacity = interpolate(t, [0, 0.2, 1], [1, 0.92, 0.05], Extrapolation.CLAMP);
+    return { opacity, transform: [{ perspective: 600 }, { translateX }, { rotateX: `${rotateX}deg` }, { scale }] };
   });
 
   // Left-anchored so items shrink toward the left margin (curl left) instead of drifting right.
