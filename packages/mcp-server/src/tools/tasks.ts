@@ -141,6 +141,14 @@ export function registerTaskTools(server: McpServer) {
         .describe('Filter by task status'),
       project_id: z.string().optional().describe('Filter by project ID'),
       milestone_id: z.string().optional().describe('Filter by milestone ID'),
+      project: z
+        .string()
+        .optional()
+        .describe('Alias for project_id (project_id takes precedence)'),
+      milestone: z
+        .string()
+        .optional()
+        .describe('Alias for milestone_id (milestone_id takes precedence)'),
       task_number: z
         .number()
         .optional()
@@ -180,11 +188,13 @@ export function registerTaskTools(server: McpServer) {
         .optional()
         .describe('Number of results to skip (default 0)'),
     },
-    async ({ status, project_id, milestone_id, task_number, root_only, due_before, due_after, created_after, created_before, sort_by, limit, offset }) => {
+    async ({ status, project_id, milestone_id, project, milestone, task_number, root_only, due_before, due_after, created_after, created_before, sort_by, limit, offset }) => {
+      const projectFilter = project_id ?? project;
+      const milestoneFilter = milestone_id ?? milestone;
       const params = new URLSearchParams();
       if (status) params.set('status', status);
-      if (project_id) params.set('project_id', project_id);
-      if (milestone_id) params.set('milestone_id', milestone_id);
+      if (projectFilter) params.set('project_id', projectFilter);
+      if (milestoneFilter) params.set('milestone_id', milestoneFilter);
       if (task_number !== undefined) params.set('task_number', String(task_number));
       if (root_only) params.set('root_only', 'true');
       if (due_before) params.set('due_before', due_before);
