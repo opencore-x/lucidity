@@ -56,6 +56,7 @@ import {
   BriefingRequestSchema,
   JournalRequestSchema,
   CodeRequestSchema,
+  RepoListRequestSchema,
   HarnessRequestSchema,
   ApprovalRequestSchema,
   ApprovalResponseSchema,
@@ -63,6 +64,7 @@ import {
   AskResponseSchema,
   BriefingResponseSchema,
   JournalResponseSchema,
+  RepoListResponseSchema,
   HarnessResponseSchema,
   HarnessStreamEventSchema,
   HarnessMessageSchema,
@@ -112,6 +114,8 @@ export type AskRequest = z.input<typeof AskRequestSchema>;
 export type BriefingRequest = z.input<typeof BriefingRequestSchema>;
 export type JournalRequest = z.input<typeof JournalRequestSchema>;
 export type CodeRequest = z.input<typeof CodeRequestSchema>;
+export type RepoListRequest = z.input<typeof RepoListRequestSchema>;
+export type RepoListResponse = z.infer<typeof RepoListResponseSchema>;
 export type HarnessRequest = z.infer<typeof HarnessRequestSchema>;
 export type HarnessRequestInput = z.input<typeof HarnessRequestSchema>;
 
