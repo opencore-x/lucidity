@@ -190,6 +190,24 @@ export function useLucidAsk() {
     clientRef.current?.reconnect();
   }, []);
 
+  // Close a session tab: drop its transcript + resume handle. A repo session
+  // disappears and we fall back to Chat; closing Chat itself just clears it (it's
+  // the home tab and always present). The in-flight turn, if any, finishes on the
+  // Mac untouched — we only stop showing it.
+  const closeSession = React.useCallback((key: string) => {
+    setSessions((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setSessionIds((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setActiveSession((cur) => (cur === key ? CHAT_SESSION : cur));
+  }, []);
+
   return {
     messages,
     status,
@@ -203,5 +221,6 @@ export function useLucidAsk() {
     submit,
     briefing,
     reconnect,
+    closeSession,
   };
 }
