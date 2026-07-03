@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View, Text, Pressable, ActivityIndicator } from 'react-native';
+import { View, Text, Pressable, ScrollView as RNScrollView, ActivityIndicator } from 'react-native';
 import { Stack } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { Host, ZStack, VStack, HStack, ScrollView, Button, Image, Text as UIText } from '@expo/ui/swift-ui';
@@ -14,6 +14,7 @@ import { useLucidAsk, type AskMessage } from '@/hooks/useLucidAsk';
 
 const ACCENT = '#0A84FF';
 const MUTED = '#8E8E93';
+const YELLOW = '#FFCC00'; // in-progress dot
 
 const fullWidthLeading = frame({ maxWidth: Infinity, alignment: 'leading' });
 
@@ -123,13 +124,16 @@ export default function AskLucidScreen() {
   const dark = colorScheme === 'dark';
   const colors = useThemeColors();
 
-  const { messages, status, sending, closeCode, repos, activeSession, setActiveSession, submit, briefing, reconnect } =
+  const { messages, status, sending, closeCode, repos, activeSession, setActiveSession, openSessions, inProgress, submit, briefing, reconnect } =
     useLucidAsk();
   const [showWheel, setShowWheel] = React.useState(false);
   const wheelItems = React.useMemo(
     () => [{ id: '', label: '💬 Chat' }, ...repos.map((r) => ({ id: r.id, label: r.id }))],
     [repos],
   );
+  // A background session (not the one you're viewing) is working → dot on the ⊕.
+  const bgBusy = React.useMemo(() => Array.from(inProgress).some((k) => k !== activeSession), [inProgress, activeSession]);
+  const busyList = React.useMemo(() => Array.from(inProgress), [inProgress]);
 
   const headerRight = React.useCallback(() => {
     const disabled = sending || status !== 'open';
@@ -145,14 +149,35 @@ export default function AskLucidScreen() {
       <Stack.Screen options={{ title: activeSession ? activeSession : 'Lucid', headerRight, headerShown: !showWheel }} />
       <ConnectionBar status={status} closeCode={closeCode} onReconnect={reconnect} bg={colors.card} border={colors.border} />
       {repos.length > 0 ? (
-        <Pressable
-          onPress={() => setShowWheel(true)}
-          style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 8, backgroundColor: colors.card, borderBottomWidth: 1, borderBottomColor: colors.border }}>
-          <Text style={{ color: COLORS[scheme].foreground, fontSize: 14, fontWeight: '600' }}>
-            {activeSession ? `📁 ${activeSession}` : '💬 Chat'}
-          </Text>
-          <Text style={{ color: MUTED, fontSize: 13 }}>▾</Text>
-        </Pressable>
+        <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: colors.card, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+          <RNScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ flex: 1 }}
+            contentContainerStyle={{ alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 7 }}>
+            {openSessions.map((key) => {
+              const isActive = key === activeSession;
+              const busy = inProgress.has(key);
+              return (
+                <Pressable
+                  key={key || 'chat'}
+                  onPress={() => setActiveSession(key)}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 11, paddingVertical: 5, borderRadius: 14, backgroundColor: isActive ? ACCENT : 'transparent', borderWidth: 1, borderColor: isActive ? ACCENT : colors.border }}>
+                  {busy ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: YELLOW }} /> : null}
+                  <Text numberOfLines={1} style={{ color: isActive ? '#FFFFFF' : COLORS[scheme].foreground, fontSize: 13, fontWeight: isActive ? '600' : '400' }}>
+                    {key ? `📁 ${key}` : '💬 Chat'}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </RNScrollView>
+          <Pressable onPress={() => setShowWheel(true)} hitSlop={8} style={{ paddingHorizontal: 14, paddingVertical: 8 }}>
+            <Text style={{ color: ACCENT, fontSize: 22, fontWeight: '400' }}>⊕</Text>
+            {bgBusy ? (
+              <View style={{ position: 'absolute', top: 7, right: 11, width: 8, height: 8, borderRadius: 4, backgroundColor: YELLOW, borderWidth: 1, borderColor: colors.card }} />
+            ) : null}
+          </Pressable>
+        </View>
       ) : null}
       <Host style={{ flex: 1 }} colorScheme={scheme}>
         {/* ZStack so the scroll content sits behind the translucent glass composer;
@@ -182,6 +207,7 @@ export default function AskLucidScreen() {
         <RepoWheel
           items={wheelItems}
           active={activeSession}
+          busy={busyList}
           onPick={(id) => {
             setActiveSession(id);
             setShowWheel(false);
