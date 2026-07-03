@@ -1,7 +1,7 @@
 import type { AgentExecutor } from '@lucidity/runtime';
 import type { RepoEntry } from '../config.js';
 import { resolveRepo } from './repos.js';
-import { createWorktree, diffWorktree, removeWorktree, type Worktree } from './worktree.js';
+import { createWorktree, diffWorktree, commitWorktree, removeWorktree, type Worktree } from './worktree.js';
 
 export interface CodeTurnRequest {
   id: string;
@@ -50,6 +50,7 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
     return;
   }
 
+  let committed = false;
   try {
     for await (const ev of executor.runStream({
       userPrompt: req.prompt,
@@ -64,6 +65,9 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
         send({ type: 'tool_call', requestId: req.id, name: ev.name, phase: ev.phase });
       } else if (ev.type === 'done') {
         const diff = await diffWorktree(wt).catch(() => '');
+        // Commit onto the lucid/<id> branch so the work persists — the user can
+        // `git checkout` it on the Mac. Apply/merge from the phone is a follow-up (#280).
+        if (diff.trim()) committed = await commitWorktree(wt, `Lucid: ${req.prompt.slice(0, 72)}`).catch(() => false);
         send({ type: 'code_result', requestId: req.id, branch, diff, summary: ev.text });
         send({ type: 'done', requestId: req.id, text: ev.text, sessionId: ev.sessionId, costUsd: ev.costUsd });
       }
@@ -71,6 +75,7 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
   } catch (err) {
     send({ type: 'error', requestId: req.id, message: msg(err) });
   } finally {
-    await removeWorktree(repo.root, wt);
+    // Keep the branch only if we committed something worth checking out.
+    await removeWorktree(repo.root, wt, { keepBranch: committed });
   }
 }

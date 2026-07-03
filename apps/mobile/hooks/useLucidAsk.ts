@@ -10,6 +10,10 @@ export interface AskMessage {
   role: 'user' | 'lucid';
   text: string;
   state?: 'streaming' | 'done' | 'error';
+  /** Coding turns (M7): tools invoked, in order, + the resulting diff/branch. */
+  tools?: string[];
+  diff?: string;
+  branch?: string;
 }
 
 /** Resolve the REST API base the same way api/client.ts does (env toggle → build config → default). */
@@ -78,6 +82,10 @@ export function useLucidAsk() {
 
     invoke({
       onDelta: (t) => patch((m) => ({ ...m, text: m.text + t })),
+      onToolCall: (name, phase) => {
+        if (phase === 'start') patch((m) => ({ ...m, tools: [...(m.tools ?? []), name] }));
+      },
+      onCodeResult: (diff, branch) => patch((m) => ({ ...m, diff, branch })),
       onDone: (full) => patch((m) => ({ ...m, text: full || m.text, state: 'done' })),
       onError: (msg) => patch((m) => ({ ...m, text: m.text || msg, state: 'error' })),
     });
@@ -99,10 +107,20 @@ export function useLucidAsk() {
     runTurn('📋 Today’s briefing', (cb) => client.briefing(cb));
   }, [runTurn]);
 
+  const code = React.useCallback(
+    (repoId: string, prompt: string) => {
+      const client = clientRef.current;
+      const p = prompt.trim();
+      if (!client || !p || !repoId) return;
+      runTurn(`📁 ${repoId} · ${p}`, (cb) => client.code(repoId, p, cb));
+    },
+    [runTurn],
+  );
+
   const reconnect = React.useCallback(() => {
     setCloseCode(null);
     clientRef.current?.reconnect();
   }, []);
 
-  return { messages, status, sending, closeCode, send, briefing, reconnect };
+  return { messages, status, sending, closeCode, send, briefing, code, reconnect };
 }

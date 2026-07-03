@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View, Text, Pressable, ActivityIndicator } from 'react-native';
+import { View, Text, Pressable, TextInput, ActivityIndicator } from 'react-native';
 import { Stack } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { Host, ZStack, VStack, HStack, ScrollView, Button, Image, Text as UIText } from '@expo/ui/swift-ui';
@@ -34,28 +34,48 @@ function UserBubble({ text }: { text: string }) {
 
 function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
   const [copied, setCopied] = React.useState(false);
+  const hasTools = !!msg.tools && msg.tools.length > 0;
+  const working = msg.state === 'streaming';
 
-  if (msg.state === 'streaming' && !msg.text) {
-    return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>Lucid is thinking…</UIText>;
-  }
   if (msg.state === 'error') {
     return <UIText modifiers={[foregroundStyle('#FF6B6B'), font({ size: 15 }), fullWidthLeading]}>{msg.text}</UIText>;
   }
+  if (working && !msg.text && !hasTools) {
+    return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>Lucid is thinking…</UIText>;
+  }
 
+  // Copy the diff for a coding turn, else the raw markdown reply.
+  const copyText = msg.diff ?? msg.text;
   const onCopy = () => {
-    void Clipboard.setStringAsync(msg.text); // copy the raw markdown source, not the rendered view
+    void Clipboard.setStringAsync(copyText);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
+  const diffForDisplay = msg.diff && msg.diff.length > 6000 ? msg.diff.slice(0, 6000) + '\n…(truncated — Copy for the full diff)' : msg.diff;
 
   return (
-    <VStack alignment="leading" spacing={4} modifiers={[fullWidthLeading]}>
-      <MarkdownView content={msg.text} dark={dark} />
-      {msg.state === 'done' ? (
+    <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading]}>
+      {hasTools ? (
+        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12, design: 'monospaced' }), fullWidthLeading]}>
+          {`🔧 ${msg.tools!.join(' · ')}${working ? '…' : ''}`}
+        </UIText>
+      ) : null}
+      {msg.text ? <MarkdownView content={msg.text} dark={dark} /> : null}
+      {msg.diff ? (
+        <>
+          <UIText modifiers={[foregroundStyle(ACCENT), font({ size: 12 }), fullWidthLeading]}>
+            {msg.diff.trim() ? `✓ committed to ${msg.branch}` : 'No changes were needed.'}
+          </UIText>
+          {msg.diff.trim() ? <MarkdownView content={'```diff\n' + diffForDisplay + '\n```'} dark={dark} /> : null}
+        </>
+      ) : null}
+      {msg.state === 'done' && copyText ? (
         <Button onPress={onCopy} modifiers={[buttonStyle('plain')]}>
           <HStack spacing={4} alignment="center">
             <Image systemName={copied ? 'checkmark' : 'doc.on.doc'} size={12} color={MUTED} />
-            <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 })]}>{copied ? 'Copied' : 'Copy'}</UIText>
+            <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 })]}>
+              {copied ? 'Copied' : msg.diff ? 'Copy diff' : 'Copy'}
+            </UIText>
           </HStack>
         </Button>
       ) : null}
@@ -102,7 +122,9 @@ export default function AskLucidScreen() {
   const dark = colorScheme === 'dark';
   const colors = useThemeColors();
 
-  const { messages, status, sending, closeCode, send, briefing, reconnect } = useLucidAsk();
+  const { messages, status, sending, closeCode, send, briefing, code, reconnect } = useLucidAsk();
+  const [repo, setRepo] = React.useState('');
+  const inputBg = dark ? '#1C1C1E' : '#F2F2F7';
 
   const headerRight = React.useCallback(() => {
     const disabled = sending || status !== 'open';
@@ -113,10 +135,32 @@ export default function AskLucidScreen() {
     );
   }, [briefing, sending, status]);
 
+  // With a repo set, the composer sends a coding turn; otherwise a normal ask.
+  const onSubmit = React.useCallback(
+    (text: string) => {
+      const r = repo.trim();
+      if (r) code(r, text);
+      else send(text);
+    },
+    [repo, code, send],
+  );
+
   return (
     <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
       <Stack.Screen options={{ title: 'Lucid', headerRight }} />
       <ConnectionBar status={status} closeCode={closeCode} onReconnect={reconnect} bg={colors.card} border={colors.border} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.card, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+        <Text style={{ fontSize: 15 }}>📁</Text>
+        <TextInput
+          value={repo}
+          onChangeText={setRepo}
+          placeholder="repo id to code in (optional)"
+          placeholderTextColor={MUTED}
+          autoCapitalize="none"
+          autoCorrect={false}
+          style={{ flex: 1, height: 30, backgroundColor: inputBg, borderRadius: 8, paddingHorizontal: 10, fontSize: 14, color: COLORS[scheme].foreground }}
+        />
+      </View>
       <Host style={{ flex: 1 }} colorScheme={scheme}>
         {/* ZStack so the scroll content sits behind the translucent glass composer;
             SwiftUI floats the bottom-aligned composer above the keyboard natively. */}
@@ -134,7 +178,11 @@ export default function AskLucidScreen() {
               )}
             </VStack>
           </ScrollView>
-          <LucidComposer placeholder="Ask Lucid…" onSubmit={send} disabled={sending} />
+          <LucidComposer
+            placeholder={repo.trim() ? `What should Lucid change in ${repo.trim()}?` : 'Ask Lucid…'}
+            onSubmit={onSubmit}
+            disabled={sending}
+          />
         </ZStack>
       </Host>
     </View>
