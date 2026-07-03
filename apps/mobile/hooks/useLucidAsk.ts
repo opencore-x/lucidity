@@ -90,7 +90,7 @@ export function useLucidAsk() {
 
   const reconnect = React.useCallback(() => {
     setCloseCode(null);
-    void clientRef.current?.connect();
+    clientRef.current?.reconnect();
   }, []);
 
   return { messages, status, sending, closeCode, send, briefing, reconnect };

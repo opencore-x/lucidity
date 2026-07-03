@@ -145,6 +145,30 @@ export class LucidRoomClient {
     this.setStatus('closed');
   }
 
+  /**
+   * Force a fresh dial — recovers even from a wedged `connecting` state (e.g. the
+   * server restarted and the old socket never resolved). Detaches the stale
+   * socket's handlers so its late events can't clobber the new connection.
+   */
+  reconnect(): void {
+    this.closedByUser = false;
+    const stale = this.ws;
+    this.ws = null;
+    if (stale) {
+      stale.onopen = null;
+      stale.onmessage = null;
+      stale.onerror = null;
+      stale.onclose = null;
+      try {
+        stale.close();
+      } catch {
+        // ignore — already closing
+      }
+    }
+    this.status = 'idle';
+    void this.connect();
+  }
+
   private handleMessage(raw: string): void {
     let json: unknown;
     try {
