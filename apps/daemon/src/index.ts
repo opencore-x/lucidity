@@ -16,6 +16,7 @@ import { createVault } from './vault.js';
 import { startRoomClient } from './room/client.js';
 import { createSessionJournalSource } from './room/journalSource.js';
 import { runCodeTurn } from './coding/runCodeTurn.js';
+import { listAllowlist } from './coding/discover.js';
 
 const KNOWN_JOBS = ['briefing', 'weekly-review'] as const;
 
@@ -139,11 +140,14 @@ async function main(): Promise<void> {
     harness,
     vault,
     signal: roomController.signal,
-    // Coding (M7) is enabled only when the config lists allowlisted repos.
-    codeHandler: config.repos.length
-      ? (req, ctx) =>
-          runCodeTurn(req, { repos: config.repos, executor, send: ctx.send, signal: ctx.signal, model: config.model })
-      : undefined,
+    // Coding (M7/#78) is enabled when the config declares explicit repos OR
+    // trusted roots. Each turn resolves against the LIVE allowlist so a repo
+    // cloned into a root is codeable without a restart.
+    codeHandler:
+      config.repos.length || config.repoRoots.length
+        ? (req, ctx) =>
+            runCodeTurn(req, { repos: listAllowlist(config), executor, send: ctx.send, signal: ctx.signal, model: config.model })
+        : undefined,
   });
 
   const tz = config.timezone ? ` ${config.timezone}` : '';

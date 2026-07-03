@@ -45,8 +45,14 @@ export interface DaemonConfig {
   weeklyReviewDay: number;
   /** Weekly-review time, 24h `HH:MM`. Default: `18:00`. */
   weeklyReviewTime: string;
-  /** Repos Lucid is allowed to code in (M7). Empty = coding disabled. */
+  /** Explicit repo allowlist (M7). Usually empty now — prefer `repoRoots`. */
   repos: RepoEntry[];
+  /** Trusted parent dirs; git repos under them are discovered live for the picker
+   *  (#78). `~` expands. A repo appears just by being cloned into one. */
+  repoRoots: string[];
+  /** Where phone-initiated clones land (#78). `~` expands. Defaults to the first
+   *  `repoRoots` entry. Unset with no roots → phone cloning is disabled. */
+  workspaceRoot?: string;
 }
 
 const EXAMPLE = `{
@@ -163,11 +169,24 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
   }
 
   const repos = parseRepos(obj['repos'], configPath);
+  const repoRoots = parseRoots(obj['repoRoots'], configPath);
+  const workspaceRaw = typeof obj['workspaceRoot'] === 'string' && obj['workspaceRoot'] ? obj['workspaceRoot'] : undefined;
+  const workspaceRoot = workspaceRaw ? expandHome(workspaceRaw) : repoRoots[0];
 
   return {
     apiKey, apiUrl, briefingTime, model, timezone, oauthToken, delivery, vaultPath, notesPath, reflect, chatPort,
-    weeklyReview, weeklyReviewDay, weeklyReviewTime, repos,
+    weeklyReview, weeklyReviewDay, weeklyReviewTime, repos, repoRoots, workspaceRoot,
   };
+}
+
+/** Parse the optional `repoRoots`: an array of trusted parent dirs, `~`-expanded. */
+export function parseRoots(value: unknown, configPath: string = CONFIG_PATH): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) fail(`${configPath}: "repoRoots" must be an array of directory paths.`);
+  return value.map((raw, i) => {
+    if (typeof raw !== 'string' || !raw.trim()) fail(`${configPath}: repoRoots[${i}] must be a non-empty string.`);
+    return expandHome(raw);
+  });
 }
 
 /** Parse the optional `repos` allowlist: an array of `{ id, path }`, paths `~`-expanded. */
