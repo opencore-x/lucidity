@@ -1,11 +1,12 @@
 import * as React from 'react';
-import { View, Text, Pressable, ScrollView as RNScrollView, ActivityIndicator } from 'react-native';
+import { View, Text, Pressable, ActivityIndicator } from 'react-native';
 import { Stack } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { Host, ZStack, VStack, HStack, ScrollView, Button, Image, Text as UIText } from '@expo/ui/swift-ui';
 import { frame, padding, foregroundStyle, background, font, buttonStyle, scrollDismissesKeyboard, defaultScrollAnchor, shapes } from '@expo/ui/swift-ui/modifiers';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import { LucidComposer } from '@/components/native/LucidComposer';
+import { RepoWheel } from '@/components/native/RepoWheel';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import { layout } from '@/lib/layout';
@@ -15,16 +16,6 @@ const ACCENT = '#0A84FF';
 const MUTED = '#8E8E93';
 
 const fullWidthLeading = frame({ maxWidth: Infinity, alignment: 'leading' });
-
-function RepoChip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
-  return (
-    <Pressable
-      onPress={onPress}
-      style={{ paddingHorizontal: 12, paddingVertical: 5, borderRadius: 15, backgroundColor: active ? ACCENT : 'transparent', borderWidth: 1, borderColor: active ? ACCENT : MUTED }}>
-      <Text style={{ color: active ? '#FFFFFF' : MUTED, fontSize: 13, fontWeight: active ? '600' : '400' }}>{label}</Text>
-    </Pressable>
-  );
-}
 
 function UserBubble({ text }: { text: string }) {
   return (
@@ -134,6 +125,11 @@ export default function AskLucidScreen() {
 
   const { messages, status, sending, closeCode, repos, send, briefing, code, reconnect } = useLucidAsk();
   const [repo, setRepo] = React.useState('');
+  const [showWheel, setShowWheel] = React.useState(false);
+  const wheelItems = React.useMemo(
+    () => [{ id: '', label: '💬 Chat' }, ...repos.map((r) => ({ id: r.id, label: r.id }))],
+    [repos],
+  );
 
   const headerRight = React.useCallback(() => {
     const disabled = sending || status !== 'open';
@@ -156,19 +152,17 @@ export default function AskLucidScreen() {
 
   return (
     <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
-      <Stack.Screen options={{ title: 'Lucid', headerRight }} />
+      <Stack.Screen options={{ title: repo ? repo : 'Lucid', headerRight, headerShown: !showWheel }} />
       <ConnectionBar status={status} closeCode={closeCode} onReconnect={reconnect} bg={colors.card} border={colors.border} />
       {repos.length > 0 ? (
-        <RNScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={{ backgroundColor: colors.card, borderBottomWidth: 1, borderBottomColor: colors.border }}
-          contentContainerStyle={{ alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 7 }}>
-          <RepoChip label="💬 Chat" active={!repo} onPress={() => setRepo('')} />
-          {repos.map((r) => (
-            <RepoChip key={r.id} label={`📁 ${r.id}`} active={repo === r.id} onPress={() => setRepo(r.id)} />
-          ))}
-        </RNScrollView>
+        <Pressable
+          onPress={() => setShowWheel(true)}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 8, backgroundColor: colors.card, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+          <Text style={{ color: COLORS[scheme].foreground, fontSize: 14, fontWeight: '600' }}>
+            {repo ? `📁 ${repo}` : '💬 Chat'}
+          </Text>
+          <Text style={{ color: MUTED, fontSize: 13 }}>▾</Text>
+        </Pressable>
       ) : null}
       <Host style={{ flex: 1 }} colorScheme={scheme}>
         {/* ZStack so the scroll content sits behind the translucent glass composer;
@@ -194,6 +188,17 @@ export default function AskLucidScreen() {
           />
         </ZStack>
       </Host>
+      {showWheel ? (
+        <RepoWheel
+          items={wheelItems}
+          active={repo}
+          onPick={(id) => {
+            setRepo(id);
+            setShowWheel(false);
+          }}
+          onClose={() => setShowWheel(false)}
+        />
+      ) : null}
     </View>
   );
 }
