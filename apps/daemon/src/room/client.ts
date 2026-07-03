@@ -24,6 +24,11 @@ export type CodeHandler = (
   ctx: { send: (obj: unknown) => void; signal?: AbortSignal },
 ) => Promise<void>;
 
+export type CloneHandler = (
+  req: { id: string; url: string },
+  ctx: { send: (obj: unknown) => void; signal?: AbortSignal },
+) => Promise<void>;
+
 export interface DispatchDeps {
   harness: LucidHarness;
   askContext: () => Promise<AskContext>;
@@ -34,6 +39,8 @@ export interface DispatchDeps {
   signal?: AbortSignal;
   /** Handle a `code` turn (M7). Absent → coding stays disabled. */
   codeHandler?: CodeHandler;
+  /** Handle a `clone` turn (#78). Absent → phone cloning stays disabled. */
+  cloneHandler?: CloneHandler;
   /** Allowlisted repo ids, for the phone's repo picker (`repos` request). */
   repoIds?: string[];
 }
@@ -97,6 +104,9 @@ export async function dispatchRequest(raw: string, deps: DispatchDeps): Promise<
       send({ requestId: req.id, kind: 'journal', entries: result.entries, nextBefore: result.nextBefore });
     } else if (req.kind === 'repos') {
       send({ requestId: req.id, kind: 'repos', repos: (deps.repoIds ?? []).map((id) => ({ id })) });
+    } else if (req.kind === 'clone') {
+      if (deps.cloneHandler) await deps.cloneHandler({ id: req.id, url: req.url }, { send, signal });
+      else send({ type: 'error', requestId: req.id, message: 'Cloning is not enabled on this daemon yet.' });
     } else if (deps.codeHandler) {
       await deps.codeHandler({ id: req.id, repoId: req.repoId, prompt: req.prompt, resume: req.resume }, { send, signal });
     } else {
@@ -116,6 +126,8 @@ export interface RoomClientOptions {
   logger?: (msg: string) => void;
   /** Handle `code` turns (M7). Absent → coding disabled. */
   codeHandler?: CodeHandler;
+  /** Handle `clone` turns (#78). Absent → phone cloning disabled. */
+  cloneHandler?: CloneHandler;
 }
 
 export interface RoomClientHandle {
@@ -137,7 +149,7 @@ export function roomUrl(apiUrl: string): string {
  * halts reconnection. Also stops automatically if `signal` aborts.
  */
 export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
-  const { config, harness, vault, signal, codeHandler } = opts;
+  const { config, harness, vault, signal, codeHandler, cloneHandler } = opts;
   const log = opts.logger ?? ((m: string) => console.error(`[room] ${m}`));
   const url = roomUrl(config.apiUrl);
   const askContext = () => loadAskContext(config, vault);
@@ -180,6 +192,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         send,
         signal,
         codeHandler,
+        cloneHandler,
         // Live allowlist (#78): explicit entries + repos discovered under the
         // trusted roots, recomputed per message so a freshly-cloned repo appears
         // with no restart. Only advertise ids that resolve to a git checkout, so a

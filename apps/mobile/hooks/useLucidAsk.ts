@@ -208,6 +208,26 @@ export function useLucidAsk() {
     setActiveSession((cur) => (cur === key ? CHAT_SESSION : cur));
   }, []);
 
+  // Clone a repo from a git URL (#78). Streams progress to `onProgress`; on success
+  // refreshes the picker, opens the new repo session, and calls `onDone(repoId)`.
+  const cloneRepo = React.useCallback(
+    (url: string, handlers: { onProgress: (t: string) => void; onDone: (repoId: string) => void; onError: (m: string) => void }) => {
+      const client = clientRef.current;
+      if (!client) return;
+      client.clone(url, {
+        onDelta: handlers.onProgress,
+        onCloneResult: (repoId) => {
+          client.listRepos(setRepos); // new repo now discoverable
+          setActiveSession(repoId); // open it as a tab
+          handlers.onDone(repoId);
+        },
+        onDone: () => {},
+        onError: handlers.onError,
+      });
+    },
+    [],
+  );
+
   return {
     messages,
     status,
@@ -222,5 +242,6 @@ export function useLucidAsk() {
     briefing,
     reconnect,
     closeSession,
+    cloneRepo,
   };
 }

@@ -59,12 +59,20 @@ export const RepoListRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('repos'),
 });
 
+// Clone a new repo from the phone (#78). The phone sends a git URL — never a path;
+// the daemon clones into its configured workspaceRoot and it becomes pickable.
+export const CloneRepoRequestSchema = HarnessRequestBase.extend({
+  kind: z.literal('clone'),
+  url: z.string().min(1).max(2000),
+});
+
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   AskRequestSchema,
   BriefingRequestSchema,
   JournalRequestSchema,
   CodeRequestSchema,
   RepoListRequestSchema,
+  CloneRepoRequestSchema,
 ]);
 
 // ---- Approval control channel (M7 permission bridge) ----------------------
@@ -168,6 +176,13 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     branch: z.string(),
     diff: z.string(),
     summary: z.string().optional(),
+  }),
+  z.object({
+    // The result of a `clone` turn (#78): the new repo's id, once cloned into the
+    // workspace root, so the phone can refresh the picker and open it.
+    type: z.literal('clone_result'),
+    requestId: z.uuidv7(),
+    repoId: z.string(),
   }),
   z.object({ type: z.literal('error'), requestId: z.uuidv7(), message: z.string() }),
 ]);

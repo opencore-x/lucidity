@@ -25,6 +25,8 @@ export interface AskCallbacks {
   onCodeResult?: (diff: string, branch: string) => void;
   /** The daemon's allowlisted repos (answer to a `repos` request). */
   onRepos?: (repos: { id: string }[]) => void;
+  /** A `clone` turn finished — the new repo's id, ready to pick (#78). */
+  onCloneResult?: (repoId: string) => void;
 }
 
 export interface RoomClientOptions {
@@ -49,7 +51,7 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
   const t = m.type;
   if (
     typeof m.requestId === 'string' &&
-    (t === 'delta' || t === 'done' || t === 'error' || t === 'tool_call' || t === 'code_result')
+    (t === 'delta' || t === 'done' || t === 'error' || t === 'tool_call' || t === 'code_result' || t === 'clone_result')
   ) {
     return m as unknown as HarnessStreamEvent;
   }
@@ -175,6 +177,12 @@ export class LucidRoomClient {
     return this.enqueue({ kind: 'code', repoId, prompt, resume }, cb, CODE_FIRST_TOKEN_TIMEOUT);
   }
 
+  /** Clone a repo from a git URL (#78). Streams progress via `onDelta`; `onCloneResult`
+   *  fires with the new repo id, then `onDone`. Slower, so a longer first-token timeout. */
+  clone(url: string, cb: AskCallbacks): string {
+    return this.enqueue({ kind: 'clone', url }, cb, CODE_FIRST_TOKEN_TIMEOUT);
+  }
+
   /** Fetch the daemon's allowlisted repos, for the repo picker. */
   listRepos(cb: (repos: { id: string }[]) => void): void {
     this.enqueue({ kind: 'repos' }, { onDelta: () => {}, onDone: () => {}, onError: () => {}, onRepos: cb });
@@ -275,6 +283,9 @@ export class LucidRoomClient {
     } else if (ev.type === 'code_result') {
       this.clearTimeout(ev.requestId);
       cb.onCodeResult?.(ev.diff, ev.branch);
+    } else if (ev.type === 'clone_result') {
+      this.clearTimeout(ev.requestId);
+      cb.onCloneResult?.(ev.repoId);
     } else if (ev.type === 'done') {
       const full = ev.text || this.buffers.get(ev.requestId) || '';
       this.finish(ev.requestId);
