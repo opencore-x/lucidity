@@ -50,7 +50,10 @@ Create `~/.lucidity/config.json` (chmod 600 — it holds your key):
   "weeklyReview": true,             // optional; run the weekly review
   "weeklyReviewDay": "sun",         // optional; sun..sat or 0-6
   "weeklyReviewTime": "18:00",      // optional; 24h HH:MM
-  "chatPort": 4849                  // optional; loopback chat-server port
+  "chatPort": 4849,                 // optional; loopback chat-server port
+  "repos": [                        // optional; repos Lucid may code in (M7). Empty/absent = coding OFF.
+    { "id": "lucidity", "path": "~/Projects/opencore/lucidity" }
+  ]
 }
 ```
 
@@ -89,6 +92,31 @@ Jobs serialize on a per-lane queue (never two `claude` runs on one lane at once)
 via `~/.lucidity/chat-token`). Each turn streams Lucid's reply; the conversation resumes across turns via
 `claude -p --resume`, and Lucid sees your persona + memory + a snapshot of today's tasks. Local-only by design
 (free chat must run where your Claude subscription is); phone chat is a future Pro-tier feature.
+
+## Coding in your repos (M7)
+
+Lucid can make code changes in repos on this machine, driven from the phone. **You grant access with the
+`repos` allowlist** in `config.json` — a list mapping a short `id` → an absolute path:
+
+```jsonc
+"repos": [
+  { "id": "lucidity", "path": "~/Projects/opencore/lucidity" },
+  { "id": "polaroid", "path": "~/Projects/opencore-x/polaroid" }
+]
+```
+
+The phone sends only the **`id`** (never a filesystem path); the daemon resolves it to the path from this
+allowlist. Only listed repos are reachable — nothing else on the machine is touchable. **Empty or absent →
+coding is disabled.**
+
+Each coding turn:
+- runs Claude Code in **auto mode** (`claude -p --permission-mode auto`) inside a throwaway **`git worktree`**
+  on a fresh `lucid/<id>` branch off HEAD — so your real checkout, working changes, and `main` are never touched;
+- streams its tool use to the phone and, on completion, returns a **diff** to review;
+- removes the worktree afterward. (Applying the diff / opening a PR from the phone is a follow-up.)
+
+> Auto mode auto-approves the common edit/build case and blocks genuinely risky actions (force-push, `rm -rf`,
+> pushing to `main`, etc.); escalating the rare block to the phone for approval is a follow-up.
 
 ## Where everything lives (`~/.lucidity/`)
 

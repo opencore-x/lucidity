@@ -8,6 +8,14 @@ export const CONFIG_PATH = join(CONFIG_DIR, 'config.json');
 export const RUNS_DIR = join(CONFIG_DIR, 'runs');
 export const LOGS_DIR = join(CONFIG_DIR, 'logs');
 
+/** An allowlisted repo Lucid may code in (M7). The phone sends the `id`, never a path. */
+export interface RepoEntry {
+  /** Short name the phone selects, e.g. `"lucidity"`. */
+  id: string;
+  /** Absolute path to the repo on this machine. `~` expands. */
+  path: string;
+}
+
 export interface DaemonConfig {
   /** Lucidity API key, `luc_…`. */
   apiKey: string;
@@ -37,6 +45,8 @@ export interface DaemonConfig {
   weeklyReviewDay: number;
   /** Weekly-review time, 24h `HH:MM`. Default: `18:00`. */
   weeklyReviewTime: string;
+  /** Repos Lucid is allowed to code in (M7). Empty = coding disabled. */
+  repos: RepoEntry[];
 }
 
 const EXAMPLE = `{
@@ -152,10 +162,30 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
     fail(`${CONFIG_PATH}: "weeklyReviewTime" must be 24h "HH:MM" (got "${weeklyReviewTime}").`);
   }
 
+  const repos = parseRepos(obj['repos'], configPath);
+
   return {
     apiKey, apiUrl, briefingTime, model, timezone, oauthToken, delivery, vaultPath, notesPath, reflect, chatPort,
-    weeklyReview, weeklyReviewDay, weeklyReviewTime,
+    weeklyReview, weeklyReviewDay, weeklyReviewTime, repos,
   };
+}
+
+/** Parse the optional `repos` allowlist: an array of `{ id, path }`, paths `~`-expanded. */
+export function parseRepos(value: unknown, configPath: string = CONFIG_PATH): RepoEntry[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) fail(`${configPath}: "repos" must be an array of { id, path }.`);
+  const seen = new Set<string>();
+  return value.map((raw, i) => {
+    if (typeof raw !== 'object' || raw === null) fail(`${configPath}: repos[${i}] must be an object with id + path.`);
+    const entry = raw as Record<string, unknown>;
+    const id = entry['id'];
+    const path = entry['path'];
+    if (typeof id !== 'string' || !id.trim()) fail(`${configPath}: repos[${i}].id must be a non-empty string.`);
+    if (typeof path !== 'string' || !path.trim()) fail(`${configPath}: repos[${i}].path must be a non-empty string.`);
+    if (seen.has(id)) fail(`${configPath}: duplicate repo id "${id}".`);
+    seen.add(id);
+    return { id, path: expandHome(path) };
+  });
 }
 
 function expandHome(p: string): string {

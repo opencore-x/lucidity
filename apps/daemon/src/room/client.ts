@@ -17,6 +17,11 @@ import { loadAskContext, loadBriefingContext, type AskContext, type BriefingCont
  * we use the `ws` package — Node's global WebSocket can't set request headers).
  */
 
+export type CodeHandler = (
+  req: { id: string; repoId: string; prompt: string },
+  ctx: { send: (obj: unknown) => void; signal?: AbortSignal },
+) => Promise<void>;
+
 export interface DispatchDeps {
   harness: LucidHarness;
   askContext: () => Promise<AskContext>;
@@ -25,6 +30,8 @@ export interface DispatchDeps {
   send: (obj: unknown) => void;
   /** Aborts in-flight model runs on daemon shutdown. */
   signal?: AbortSignal;
+  /** Handle a `code` turn (M7). Absent → coding stays disabled. */
+  codeHandler?: CodeHandler;
 }
 
 function sendStreamEvent(send: (obj: unknown) => void, requestId: string, ev: ExecutorStreamEvent): void {
@@ -72,9 +79,9 @@ export async function dispatchRequest(raw: string, deps: DispatchDeps): Promise<
     } else if (req.kind === 'journal') {
       const result = await harness.journal({ limit: req.limit, before: req.before });
       send({ requestId: req.id, kind: 'journal', entries: result.entries, nextBefore: result.nextBefore });
+    } else if (deps.codeHandler) {
+      await deps.codeHandler({ id: req.id, repoId: req.repoId, prompt: req.prompt }, { send, signal });
     } else {
-      // code (M7): execution (worktree + auto mode + permission bridge) lands in
-      // later tasks. Reject clearly for now so the phone shows an error, not a hang.
       send({ type: 'error', requestId: req.id, message: 'Coding is not enabled on this daemon yet.' });
     }
   } catch (err) {
@@ -89,6 +96,8 @@ export interface RoomClientOptions {
   /** Daemon-shutdown signal; aborts in-flight runs and stops reconnecting. */
   signal?: AbortSignal;
   logger?: (msg: string) => void;
+  /** Handle `code` turns (M7). Absent → coding disabled. */
+  codeHandler?: CodeHandler;
 }
 
 export interface RoomClientHandle {
@@ -110,7 +119,7 @@ export function roomUrl(apiUrl: string): string {
  * halts reconnection. Also stops automatically if `signal` aborts.
  */
 export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
-  const { config, harness, vault, signal } = opts;
+  const { config, harness, vault, signal, codeHandler } = opts;
   const log = opts.logger ?? ((m: string) => console.error(`[room] ${m}`));
   const url = roomUrl(config.apiUrl);
   const askContext = () => loadAskContext(config, vault);
@@ -146,7 +155,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     });
     ws.on('message', (data: Buffer | ArrayBuffer | Buffer[]) => {
       const raw = Array.isArray(data) ? Buffer.concat(data).toString() : data.toString();
-      void dispatchRequest(raw, { harness, askContext, briefingContext, send, signal }).catch((err) => {
+      void dispatchRequest(raw, { harness, askContext, briefingContext, send, signal, codeHandler }).catch((err) => {
         log(`dispatch error: ${err instanceof Error ? err.message : String(err)}`);
       });
     });

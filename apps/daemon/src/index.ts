@@ -15,6 +15,7 @@ import { runChatCli } from './chat/client.js';
 import { createVault } from './vault.js';
 import { startRoomClient } from './room/client.js';
 import { createSessionJournalSource } from './room/journalSource.js';
+import { runCodeTurn } from './coding/runCodeTurn.js';
 
 const KNOWN_JOBS = ['briefing', 'weekly-review'] as const;
 
@@ -133,7 +134,17 @@ async function main(): Promise<void> {
     persona: vault.readPersona(),
     journalSource: createSessionJournalSource(join(config.vaultPath, 'sessions')),
   });
-  const roomClient = startRoomClient({ config, harness, vault, signal: roomController.signal });
+  const roomClient = startRoomClient({
+    config,
+    harness,
+    vault,
+    signal: roomController.signal,
+    // Coding (M7) is enabled only when the config lists allowlisted repos.
+    codeHandler: config.repos.length
+      ? (req, ctx) =>
+          runCodeTurn(req, { repos: config.repos, executor, send: ctx.send, signal: ctx.signal, model: config.model })
+      : undefined,
+  });
 
   const tz = config.timezone ? ` ${config.timezone}` : '';
   const next = briefingJob.nextRun();
