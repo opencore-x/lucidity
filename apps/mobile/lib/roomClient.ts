@@ -169,9 +169,10 @@ export class LucidRoomClient {
     return this.enqueue({ kind: 'briefing' }, cb);
   }
 
-  /** Ask Lucid to code in an allowlisted repo (M7). Slower, so a longer first-token timeout. */
-  code(repoId: string, prompt: string, cb: AskCallbacks): string {
-    return this.enqueue({ kind: 'code', repoId, prompt }, cb, CODE_FIRST_TOKEN_TIMEOUT);
+  /** Ask Lucid to code in an allowlisted repo (M7). Slower, so a longer first-token
+   *  timeout. Pass `resume` (a prior Claude session id) to continue that repo session. */
+  code(repoId: string, prompt: string, cb: AskCallbacks, resume?: string): string {
+    return this.enqueue({ kind: 'code', repoId, prompt, resume }, cb, CODE_FIRST_TOKEN_TIMEOUT);
   }
 
   /** Fetch the daemon's allowlisted repos, for the repo picker. */

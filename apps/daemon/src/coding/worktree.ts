@@ -18,12 +18,29 @@ async function git(cwd: string, args: string[]): Promise<string> {
 }
 
 /**
- * Create a throwaway linked worktree on a fresh branch off HEAD. The user's real
- * checkout is untouched — Lucid runs entirely in this separate directory.
+ * Create a linked worktree for a coding turn. The user's real checkout is
+ * untouched — Lucid runs entirely in this separate directory.
+ *
+ * `existing: true` re-attaches the session's branch (carrying prior turns' commits
+ * forward — continuity of files); otherwise it (re)creates the branch off HEAD for
+ * a fresh session. If re-attaching fails (branch pruned/never existed), it falls
+ * back to a fresh branch so a turn never hard-fails on a missing session branch.
  */
-export async function createWorktree(repoRoot: string, branch: string): Promise<Worktree> {
+export async function createWorktree(
+  repoRoot: string,
+  branch: string,
+  opts: { existing?: boolean } = {},
+): Promise<Worktree> {
   const dir = mkdtempSync(join(tmpdir(), 'lucid-wt-'));
-  await git(repoRoot, ['worktree', 'add', '-b', branch, dir, 'HEAD']);
+  if (opts.existing) {
+    try {
+      await git(repoRoot, ['worktree', 'add', dir, branch]);
+      return { path: dir, branch };
+    } catch {
+      // Branch gone — fall through and start it fresh off HEAD.
+    }
+  }
+  await git(repoRoot, ['worktree', 'add', '-B', branch, dir, 'HEAD']);
   return { path: dir, branch };
 }
 
