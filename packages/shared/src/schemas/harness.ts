@@ -66,6 +66,14 @@ export const CloneRepoRequestSchema = HarnessRequestBase.extend({
   url: z.string().min(1).max(2000),
 });
 
+// Stop an in-flight request (the phone's stop button). `targetId` is the original
+// request's `id`; the daemon aborts its executor run and replies with a
+// `cancelled` stream event correlated to that same id.
+export const CancelRequestSchema = HarnessRequestBase.extend({
+  kind: z.literal('cancel'),
+  targetId: z.uuidv7(),
+});
+
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   AskRequestSchema,
   BriefingRequestSchema,
@@ -73,6 +81,7 @@ export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   CodeRequestSchema,
   RepoListRequestSchema,
   CloneRepoRequestSchema,
+  CancelRequestSchema,
 ]);
 
 // ---- Approval control channel (M7 permission bridge) ----------------------
@@ -185,6 +194,8 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     repoId: z.string(),
   }),
   z.object({ type: z.literal('error'), requestId: z.uuidv7(), message: z.string() }),
+  // A `cancel` request successfully stopped this in-flight turn.
+  z.object({ type: z.literal('cancelled'), requestId: z.uuidv7() }),
 ]);
 
 // ---- Message (forward-compat: chat + M4 agent turns) ----------------------

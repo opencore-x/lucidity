@@ -43,12 +43,29 @@ export interface DispatchDeps {
   cloneHandler?: CloneHandler;
   /** Allowlisted repo ids, for the phone's repo picker (`repos` request). */
   repoIds?: string[];
+  /** In-flight requests keyed by request id, so a `cancel` message can abort one (stop button). */
+  inFlight?: Map<string, AbortController>;
 }
 
 function sendStreamEvent(send: (obj: unknown) => void, requestId: string, ev: ExecutorStreamEvent): void {
   if (ev.type === 'delta') send({ type: 'delta', requestId, text: ev.text });
   else if (ev.type === 'tool_call') send({ type: 'tool_call', requestId, name: ev.name, phase: ev.phase });
   else send({ type: 'done', requestId, text: ev.text, sessionId: ev.sessionId, costUsd: ev.costUsd });
+}
+
+/** Aborts when EITHER input signal aborts. `AbortSignal.any` needs Node 20+; this works on the floor (Node 18). */
+function combineSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  const controller = new AbortController();
+  if (a.aborted || b.aborted) {
+    controller.abort();
+  } else {
+    const abort = () => controller.abort();
+    a.addEventListener('abort', abort, { once: true });
+    b.addEventListener('abort', abort, { once: true });
+  }
+  return controller.signal;
 }
 
 /**
@@ -58,7 +75,7 @@ function sendStreamEvent(send: (obj: unknown) => void, requestId: string, ev: Ex
  * a mid-run failure becomes a correlated `error` stream event.
  */
 export async function dispatchRequest(raw: string, deps: DispatchDeps): Promise<void> {
-  const { harness, askContext, briefingContext, send, signal } = deps;
+  const { harness, askContext, briefingContext, send, signal: outerSignal, inFlight } = deps;
 
   let json: unknown;
   try {
@@ -69,6 +86,21 @@ export async function dispatchRequest(raw: string, deps: DispatchDeps): Promise<
   const parsed = HarnessRequestSchema.safeParse(json);
   if (!parsed.success) return;
   const req = parsed.data;
+
+  if (req.kind === 'cancel') {
+    const controller = inFlight?.get(req.targetId);
+    if (controller) {
+      controller.abort();
+      send({ type: 'cancelled', requestId: req.targetId });
+    }
+    return;
+  }
+
+  // Own abort controller per request, combined with the daemon-shutdown signal, so a
+  // `cancel` message (stop button) can kill just this run without affecting others.
+  const ownController = new AbortController();
+  const signal = combineSignals(outerSignal, ownController.signal);
+  inFlight?.set(req.id, ownController);
 
   try {
     if (req.kind === 'ask') {
@@ -114,6 +146,8 @@ export async function dispatchRequest(raw: string, deps: DispatchDeps): Promise<
     }
   } catch (err) {
     send({ type: 'error', requestId: req.id, message: err instanceof Error ? err.message : String(err) });
+  } finally {
+    inFlight?.delete(req.id);
   }
 }
 
@@ -159,6 +193,9 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   let socket: WebSocket | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let attempt = 0;
+  // Survives reconnects — an in-flight run outlives a dropped socket, so a `cancel`
+  // sent after re-dialing must still be able to find and abort it.
+  const inFlight = new Map<string, AbortController>();
 
   function scheduleReconnect(): void {
     if (stopped || reconnectTimer) return;
@@ -193,6 +230,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         signal,
         codeHandler,
         cloneHandler,
+        inFlight,
         // Live allowlist (#78): explicit entries + repos discovered under the
         // trusted roots, recomputed per message so a freshly-cloned repo appears
         // with no restart. Only advertise ids that resolve to a git checkout, so a

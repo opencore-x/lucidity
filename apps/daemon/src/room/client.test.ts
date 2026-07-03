@@ -35,6 +35,7 @@ function harness(overrides: Partial<LucidHarness> = {}): { deps: DispatchDeps; s
     askContext: async () => ({ user: { name: 'Ankit' } }),
     briefingContext: async () => ({ user: { name: 'Ankit', email: 'a@b.c' }, tasks: [] }),
     send: (obj) => sent.push(obj),
+    inFlight: new Map(),
   };
   return { deps, sent };
 }
@@ -89,6 +90,32 @@ test('invalid JSON and schema-invalid requests are dropped (no reply)', async ()
   await dispatchRequest('not json', deps);
   await dispatchRequest(JSON.stringify({ id: 'not-a-uuid', kind: 'ask', prompt: 'hi' }), deps);
   await dispatchRequest(JSON.stringify({ id: rid(6), kind: 'unknown' }), deps);
+  assert.equal(sent.length, 0);
+});
+
+test('cancel aborts the in-flight request\'s signal and replies cancelled', async () => {
+  const { deps, sent } = harness({
+    askStream: (input) => {
+      assert.equal(input.signal?.aborted, false);
+      return (async function* () {
+        input.signal?.addEventListener('abort', () => {}, { once: true });
+        yield { type: 'delta', text: 'wo' } as ExecutorStreamEvent;
+        // Simulate the phone cancelling mid-stream.
+        await dispatchRequest(JSON.stringify({ id: rid(8), kind: 'cancel', targetId: rid(7) }), deps);
+        assert.equal(input.signal?.aborted, true);
+      })();
+    },
+  });
+  await dispatchRequest(JSON.stringify({ id: rid(7), kind: 'ask', prompt: 'hi', stream: true }), deps);
+  assert.deepEqual(sent, [
+    { type: 'delta', requestId: rid(7), text: 'wo' },
+    { type: 'cancelled', requestId: rid(7) },
+  ]);
+});
+
+test('cancel with an unknown targetId is a no-op', async () => {
+  const { deps, sent } = harness();
+  await dispatchRequest(JSON.stringify({ id: rid(9), kind: 'cancel', targetId: rid(10) }), deps);
   assert.equal(sent.length, 0);
 });
 
