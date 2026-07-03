@@ -49,11 +49,17 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
   prompt: z.string().min(1).max(8000),
 });
 
+// List the repos this daemon will code in (its allowlist ids) — powers the phone's repo picker.
+export const RepoListRequestSchema = HarnessRequestBase.extend({
+  kind: z.literal('repos'),
+});
+
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   AskRequestSchema,
   BriefingRequestSchema,
   JournalRequestSchema,
   CodeRequestSchema,
+  RepoListRequestSchema,
 ]);
 
 // ---- Approval control channel (M7 permission bridge) ----------------------
@@ -116,10 +122,16 @@ export const JournalResponseSchema = HarnessResponseBase.extend({
   nextBefore: z.string().optional(),
 });
 
+export const RepoListResponseSchema = HarnessResponseBase.extend({
+  kind: z.literal('repos'),
+  repos: z.array(z.object({ id: z.string() })),
+});
+
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
   AskResponseSchema,
   BriefingResponseSchema,
   JournalResponseSchema,
+  RepoListResponseSchema,
 ]);
 
 // ---- Streaming events (over SSE) ------------------------------------------

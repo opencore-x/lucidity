@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View, Text, Pressable, TextInput, ActivityIndicator } from 'react-native';
+import { View, Text, Pressable, ScrollView as RNScrollView, ActivityIndicator } from 'react-native';
 import { Stack } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { Host, ZStack, VStack, HStack, ScrollView, Button, Image, Text as UIText } from '@expo/ui/swift-ui';
@@ -15,6 +15,16 @@ const ACCENT = '#0A84FF';
 const MUTED = '#8E8E93';
 
 const fullWidthLeading = frame({ maxWidth: Infinity, alignment: 'leading' });
+
+function RepoChip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={{ paddingHorizontal: 12, paddingVertical: 5, borderRadius: 15, backgroundColor: active ? ACCENT : 'transparent', borderWidth: 1, borderColor: active ? ACCENT : MUTED }}>
+      <Text style={{ color: active ? '#FFFFFF' : MUTED, fontSize: 13, fontWeight: active ? '600' : '400' }}>{label}</Text>
+    </Pressable>
+  );
+}
 
 function UserBubble({ text }: { text: string }) {
   return (
@@ -122,9 +132,8 @@ export default function AskLucidScreen() {
   const dark = colorScheme === 'dark';
   const colors = useThemeColors();
 
-  const { messages, status, sending, closeCode, send, briefing, code, reconnect } = useLucidAsk();
+  const { messages, status, sending, closeCode, repos, send, briefing, code, reconnect } = useLucidAsk();
   const [repo, setRepo] = React.useState('');
-  const inputBg = dark ? '#1C1C1E' : '#F2F2F7';
 
   const headerRight = React.useCallback(() => {
     const disabled = sending || status !== 'open';
@@ -149,18 +158,18 @@ export default function AskLucidScreen() {
     <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
       <Stack.Screen options={{ title: 'Lucid', headerRight }} />
       <ConnectionBar status={status} closeCode={closeCode} onReconnect={reconnect} bg={colors.card} border={colors.border} />
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.card, borderBottomWidth: 1, borderBottomColor: colors.border }}>
-        <Text style={{ fontSize: 15 }}>📁</Text>
-        <TextInput
-          value={repo}
-          onChangeText={setRepo}
-          placeholder="repo id to code in (optional)"
-          placeholderTextColor={MUTED}
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={{ flex: 1, height: 30, backgroundColor: inputBg, borderRadius: 8, paddingHorizontal: 10, fontSize: 14, color: COLORS[scheme].foreground }}
-        />
-      </View>
+      {repos.length > 0 ? (
+        <RNScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={{ backgroundColor: colors.card, borderBottomWidth: 1, borderBottomColor: colors.border }}
+          contentContainerStyle={{ alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 7 }}>
+          <RepoChip label="💬 Chat" active={!repo} onPress={() => setRepo('')} />
+          {repos.map((r) => (
+            <RepoChip key={r.id} label={`📁 ${r.id}`} active={repo === r.id} onPress={() => setRepo(r.id)} />
+          ))}
+        </RNScrollView>
+      ) : null}
       <Host style={{ flex: 1 }} colorScheme={scheme}>
         {/* ZStack so the scroll content sits behind the translucent glass composer;
             SwiftUI floats the bottom-aligned composer above the keyboard natively. */}

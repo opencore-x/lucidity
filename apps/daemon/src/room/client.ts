@@ -32,6 +32,8 @@ export interface DispatchDeps {
   signal?: AbortSignal;
   /** Handle a `code` turn (M7). Absent → coding stays disabled. */
   codeHandler?: CodeHandler;
+  /** Allowlisted repo ids, for the phone's repo picker (`repos` request). */
+  repoIds?: string[];
 }
 
 function sendStreamEvent(send: (obj: unknown) => void, requestId: string, ev: ExecutorStreamEvent): void {
@@ -79,6 +81,8 @@ export async function dispatchRequest(raw: string, deps: DispatchDeps): Promise<
     } else if (req.kind === 'journal') {
       const result = await harness.journal({ limit: req.limit, before: req.before });
       send({ requestId: req.id, kind: 'journal', entries: result.entries, nextBefore: result.nextBefore });
+    } else if (req.kind === 'repos') {
+      send({ requestId: req.id, kind: 'repos', repos: (deps.repoIds ?? []).map((id) => ({ id })) });
     } else if (deps.codeHandler) {
       await deps.codeHandler({ id: req.id, repoId: req.repoId, prompt: req.prompt }, { send, signal });
     } else {
@@ -155,7 +159,15 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     });
     ws.on('message', (data: Buffer | ArrayBuffer | Buffer[]) => {
       const raw = Array.isArray(data) ? Buffer.concat(data).toString() : data.toString();
-      void dispatchRequest(raw, { harness, askContext, briefingContext, send, signal, codeHandler }).catch((err) => {
+      void dispatchRequest(raw, {
+        harness,
+        askContext,
+        briefingContext,
+        send,
+        signal,
+        codeHandler,
+        repoIds: config.repos.map((r) => r.id),
+      }).catch((err) => {
         log(`dispatch error: ${err instanceof Error ? err.message : String(err)}`);
       });
     });

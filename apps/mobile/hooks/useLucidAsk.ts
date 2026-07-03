@@ -38,6 +38,7 @@ export function useLucidAsk() {
   const [messages, setMessages] = React.useState<AskMessage[]>([]);
   const [status, setStatus] = React.useState<RoomStatus>('idle');
   const [closeCode, setCloseCode] = React.useState<number | null>(null);
+  const [repos, setRepos] = React.useState<{ id: string }[]>([]);
   const clientRef = React.useRef<LucidRoomClient | null>(null);
 
   const url = React.useMemo(() => roomWsUrl(resolveApiUrl()), []);
@@ -63,6 +64,11 @@ export function useLucidAsk() {
     });
     return () => sub.remove();
   }, []);
+
+  // Load the daemon's allowlisted repos (for the picker) whenever the socket opens.
+  React.useEffect(() => {
+    if (status === 'open') clientRef.current?.listRepos(setRepos);
+  }, [status]);
 
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
 
@@ -122,5 +128,5 @@ export function useLucidAsk() {
     clientRef.current?.reconnect();
   }, []);
 
-  return { messages, status, sending, closeCode, send, briefing, code, reconnect };
+  return { messages, status, sending, closeCode, repos, send, briefing, code, reconnect };
 }

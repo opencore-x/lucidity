@@ -23,6 +23,8 @@ export interface AskCallbacks {
   onToolCall?: (name: string, phase: 'start' | 'end') => void;
   /** The diff produced by a coding turn, committed to `branch`. */
   onCodeResult?: (diff: string, branch: string) => void;
+  /** The daemon's allowlisted repos (answer to a `repos` request). */
+  onRepos?: (repos: { id: string }[]) => void;
 }
 
 export interface RoomClientOptions {
@@ -56,7 +58,7 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
 
 function asResponse(m: Record<string, unknown>): HarnessResponse | null {
   const k = m.kind;
-  if (typeof m.requestId === 'string' && (k === 'ask' || k === 'briefing' || k === 'journal')) {
+  if (typeof m.requestId === 'string' && (k === 'ask' || k === 'briefing' || k === 'journal' || k === 'repos')) {
     return m as unknown as HarnessResponse;
   }
   return null;
@@ -165,6 +167,11 @@ export class LucidRoomClient {
   /** Ask Lucid to code in an allowlisted repo (M7). Slower, so a longer first-token timeout. */
   code(repoId: string, prompt: string, cb: AskCallbacks): string {
     return this.enqueue({ kind: 'code', repoId, prompt }, cb, CODE_FIRST_TOKEN_TIMEOUT);
+  }
+
+  /** Fetch the daemon's allowlisted repos, for the repo picker. */
+  listRepos(cb: (repos: { id: string }[]) => void): void {
+    this.enqueue({ kind: 'repos' }, { onDelta: () => {}, onDone: () => {}, onError: () => {}, onRepos: cb });
   }
 
   private enqueue(body: Record<string, unknown>, cb: AskCallbacks, timeoutMs?: number): string {
@@ -278,6 +285,8 @@ export class LucidRoomClient {
     if (resp.kind === 'ask' || resp.kind === 'briefing') {
       const sessionId = 'sessionId' in resp ? resp.sessionId : undefined;
       cb.onDone(resp.text, { sessionId, costUsd: resp.costUsd });
+    } else if (resp.kind === 'repos') {
+      cb.onRepos?.(resp.repos);
     }
   }
 

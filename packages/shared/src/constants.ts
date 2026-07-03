@@ -35,7 +35,7 @@ export const SENDER_KINDS = ['human', 'agent'] as const;
 // The capabilities Lucid exposes over the harness, satisfied identically by both
 // transports — the local daemon gateway (free) and the hosted Pro server. `code`
 // (M7) drives Claude Code in a repo on the user's machine.
-export const HARNESS_REQUEST_KINDS = ['ask', 'briefing', 'journal', 'code'] as const;
+export const HARNESS_REQUEST_KINDS = ['ask', 'briefing', 'journal', 'code', 'repos'] as const;
 
 // The phone's answer to an approval request during a `code` turn (M7 permission
 // bridge): a mutating/risky tool call auto mode escalated to the human.
