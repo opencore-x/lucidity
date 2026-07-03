@@ -123,8 +123,8 @@ export default function AskLucidScreen() {
   const dark = colorScheme === 'dark';
   const colors = useThemeColors();
 
-  const { messages, status, sending, closeCode, repos, send, briefing, code, reconnect } = useLucidAsk();
-  const [repo, setRepo] = React.useState('');
+  const { messages, status, sending, closeCode, repos, activeSession, setActiveSession, submit, briefing, reconnect } =
+    useLucidAsk();
   const [showWheel, setShowWheel] = React.useState(false);
   const wheelItems = React.useMemo(
     () => [{ id: '', label: '💬 Chat' }, ...repos.map((r) => ({ id: r.id, label: r.id }))],
@@ -140,26 +140,16 @@ export default function AskLucidScreen() {
     );
   }, [briefing, sending, status]);
 
-  // With a repo set, the composer sends a coding turn; otherwise a normal ask.
-  const onSubmit = React.useCallback(
-    (text: string) => {
-      const r = repo.trim();
-      if (r) code(r, text);
-      else send(text);
-    },
-    [repo, code, send],
-  );
-
   return (
     <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
-      <Stack.Screen options={{ title: repo ? repo : 'Lucid', headerRight, headerShown: !showWheel }} />
+      <Stack.Screen options={{ title: activeSession ? activeSession : 'Lucid', headerRight, headerShown: !showWheel }} />
       <ConnectionBar status={status} closeCode={closeCode} onReconnect={reconnect} bg={colors.card} border={colors.border} />
       {repos.length > 0 ? (
         <Pressable
           onPress={() => setShowWheel(true)}
           style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 8, backgroundColor: colors.card, borderBottomWidth: 1, borderBottomColor: colors.border }}>
           <Text style={{ color: COLORS[scheme].foreground, fontSize: 14, fontWeight: '600' }}>
-            {repo ? `📁 ${repo}` : '💬 Chat'}
+            {activeSession ? `📁 ${activeSession}` : '💬 Chat'}
           </Text>
           <Text style={{ color: MUTED, fontSize: 13 }}>▾</Text>
         </Pressable>
@@ -182,8 +172,8 @@ export default function AskLucidScreen() {
             </VStack>
           </ScrollView>
           <LucidComposer
-            placeholder={repo.trim() ? `What should Lucid change in ${repo.trim()}?` : 'Ask Lucid…'}
-            onSubmit={onSubmit}
+            placeholder={activeSession ? `What should Lucid change in ${activeSession}?` : 'Ask Lucid…'}
+            onSubmit={submit}
             disabled={sending}
           />
         </ZStack>
@@ -191,9 +181,9 @@ export default function AskLucidScreen() {
       {showWheel ? (
         <RepoWheel
           items={wheelItems}
-          active={repo}
+          active={activeSession}
           onPick={(id) => {
-            setRepo(id);
+            setActiveSession(id);
             setShowWheel(false);
           }}
           onClose={() => setShowWheel(false)}
