@@ -4,6 +4,7 @@ import Constants from 'expo-constants';
 import { useAuth } from '@clerk/clerk-expo';
 import { useEnvStore } from '@/stores/envStore';
 import { LucidRoomClient, roomWsUrl, type RoomStatus, type AskCallbacks } from '@/lib/roomClient';
+import { loadSessions, saveSessions } from '@/lib/sessionStore';
 
 export interface AskMessage {
   id: string;
@@ -43,10 +44,14 @@ export function useLucidAsk() {
   // started in, so a background session keeps streaming while you view another.
   const [sessions, setSessions] = React.useState<Record<string, AskMessage[]>>({});
   const [activeSession, setActiveSession] = React.useState<string>(CHAT_SESSION);
+  // Claude Code session id per session (captured from each turn's done event) — the
+  // resume handle for continuity. Persisted; not yet sent back (that's the next step).
+  const [sessionIds, setSessionIds] = React.useState<Record<string, string>>({});
   const [status, setStatus] = React.useState<RoomStatus>('idle');
   const [closeCode, setCloseCode] = React.useState<number | null>(null);
   const [repos, setRepos] = React.useState<{ id: string }[]>([]);
   const clientRef = React.useRef<LucidRoomClient | null>(null);
+  const hydratedRef = React.useRef(false);
 
   const url = React.useMemo(() => roomWsUrl(resolveApiUrl()), []);
 
@@ -77,8 +82,48 @@ export function useLucidAsk() {
     if (status === 'open') clientRef.current?.listRepos(setRepos);
   }, [status]);
 
+  // Hydrate persisted sessions once on mount…
+  React.useEffect(() => {
+    let alive = true;
+    void loadSessions().then((data) => {
+      if (alive && data) {
+        setSessions(data.sessions);
+        setSessionIds(data.sessionIds);
+        if (data.activeSession) setActiveSession(data.activeSession);
+      }
+      hydratedRef.current = true;
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // …then persist (debounced) on any change, once hydration is done.
+  React.useEffect(() => {
+    if (!hydratedRef.current) return;
+    const t = setTimeout(() => void saveSessions({ sessions, sessionIds, activeSession }), 600);
+    return () => clearTimeout(t);
+  }, [sessions, sessionIds, activeSession]);
+
   const messages = sessions[activeSession] ?? EMPTY;
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
+
+  // Sessions with a live streaming turn (drives the in-progress dot).
+  const inProgress = React.useMemo(() => {
+    const s = new Set<string>();
+    for (const [key, msgs] of Object.entries(sessions)) {
+      if (msgs.some((m) => m.role === 'lucid' && m.state === 'streaming')) s.add(key);
+    }
+    return s;
+  }, [sessions]);
+
+  // Tabs to show: Chat is always present, plus any session with history + the active one.
+  const openSessions = React.useMemo(() => {
+    const keys = new Set<string>([CHAT_SESSION]);
+    for (const [key, msgs] of Object.entries(sessions)) if (msgs.length) keys.add(key);
+    keys.add(activeSession);
+    return Array.from(keys);
+  }, [sessions, activeSession]);
 
   // Append a user turn + a streaming Lucid turn to `session`'s transcript, then pipe
   // the invoked stream into THAT session (captured session + lucidId), so a turn
@@ -109,7 +154,10 @@ export function useLucidAsk() {
           if (phase === 'start') patch((m) => ({ ...m, tools: [...(m.tools ?? []), name] }));
         },
         onCodeResult: (diff, branch) => patch((m) => ({ ...m, diff, branch })),
-        onDone: (full) => patch((m) => ({ ...m, text: full || m.text, state: 'done' })),
+        onDone: (full, meta) => {
+          patch((m) => ({ ...m, text: full || m.text, state: 'done' }));
+          if (meta.sessionId) setSessionIds((prev) => ({ ...prev, [session]: meta.sessionId as string }));
+        },
         onError: (msg) => patch((m) => ({ ...m, text: m.text || msg, state: 'error' })),
       });
     },
@@ -139,5 +187,18 @@ export function useLucidAsk() {
     clientRef.current?.reconnect();
   }, []);
 
-  return { messages, status, sending, closeCode, repos, activeSession, setActiveSession, submit, briefing, reconnect };
+  return {
+    messages,
+    status,
+    sending,
+    closeCode,
+    repos,
+    activeSession,
+    setActiveSession,
+    openSessions,
+    inProgress,
+    submit,
+    briefing,
+    reconnect,
+  };
 }

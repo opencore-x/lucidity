@@ -20,6 +20,7 @@ import { X } from 'lucide-react-native';
 
 const ITEM_H = 36;
 const TICK_GREEN = '#34C759';
+const BUSY_YELLOW = '#FFCC00'; // a session with a live streaming turn
 
 // ─────────────── Curved-arc wheel — ONE circle ───────────────
 // Every row is pinned to a single circle of radius R centred to the LEFT of
@@ -53,14 +54,17 @@ function Item({
   scrollY,
   label,
   active,
+  busy,
   onPress,
 }: {
   index: number;
   scrollY: SharedValue<number>;
   label: string;
   active: boolean;
+  busy: boolean;
   onPress: () => void;
 }) {
+  const dotColor = busy ? BUSY_YELLOW : active ? TICK_GREEN : null;
   const style = useAnimatedStyle(() => {
     const d = (index * ITEM_H - scrollY.value) / ITEM_H; // signed rows from focus (0 = centred)
     const dc = Math.max(-SPREAD, Math.min(SPREAD, d)); //   clamp to the visible fan
@@ -101,7 +105,7 @@ function Item({
   return (
     <Animated.View style={[{ height: ITEM_H, justifyContent: 'center', transformOrigin: 'left center' }, style]}>
       <Pressable onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }} hitSlop={8}>
-        {active ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: TICK_GREEN }} /> : null}
+        {dotColor ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dotColor }} /> : null}
         <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: FONT_SIZE, fontWeight: '600', letterSpacing: -0.2 }}>
           {label}
         </Text>
@@ -113,11 +117,13 @@ function Item({
 export function RepoWheel({
   items,
   active,
+  busy,
   onPick,
   onClose,
 }: {
   items: WheelItemData[];
   active: string;
+  busy?: string[]; // session ids with a live streaming turn → yellow dot
   onPick: (id: string) => void;
   onClose: () => void;
 }) {
@@ -169,6 +175,7 @@ export function RepoWheel({
             scrollY={scrollY}
             label={it.label}
             active={active === it.id}
+            busy={!!busy?.includes(it.id)}
             onPress={() => onPick(it.id)}
           />
         ))}
