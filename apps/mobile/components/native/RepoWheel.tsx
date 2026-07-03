@@ -18,16 +18,19 @@ import { X } from 'lucide-react-native';
  * fast-follow. With only a repo or two the fan is sparse (add repos to see the full arc).
  */
 
-const ITEM_H = 44;
+const ITEM_H = 38;
 const TICK_GREEN = '#34C759';
 
-// ─────────────── Wheel curve — the knobs to tune ───────────────
-const CURVE_X = 130; // px the edge items curl LEFT (↑ = more pronounced arc). This is THE curve dial.
-const DRUM_DEG = 80; // 3D tilt of edge items, degrees (↑ = more cylinder/drum look)
-const SPREAD = 6; //    rows that fan out each side before the edge (↑ = flatter + more items visible)
-const CENTER_SCALE = 1.15; // size of the focused item
-const EDGE_SCALE = 0.4; //   size of the far items
-// ───────────────────────────────────────────────────────────────
+// ─────────────── Wheel look — the knobs to tune ───────────────
+const TILT_DEG = -12; //  ← THE angle. A constant slant on EVERY item (flip sign to tilt the other way).
+const CURVE_X = 42; //     px of gentle left bow toward the edges (subtle — the tilt does the work)
+const DRUM_DEG = 52; //    3D cylinder recede at top/bottom (↑ = more drum)
+const SPREAD = 8; //       rows visible each side of the focus (↑ = smaller-feeling, more items)
+const FONT_SIZE = 18; //   text size (small = elegant, more items fit)
+const PAD_LEFT = 52; //    indent from the left edge (items sit away from the edge)
+const CENTER_SCALE = 1.0;
+const EDGE_SCALE = 0.5;
+// ──────────────────────────────────────────────────────────────
 
 export interface WheelItemData {
   id: string; // '' = Chat
@@ -51,18 +54,21 @@ function Item({
     const d = (index * ITEM_H - scrollY.value) / ITEM_H; // rows from the focus (0 = centred)
     const t = Math.min(Math.abs(d) / SPREAD, 1); //         0 at centre → 1 at the edge
     const rotateX = interpolate(d, [-SPREAD, 0, SPREAD], [DRUM_DEG, 0, -DRUM_DEG], Extrapolation.CLAMP);
-    const translateX = -CURVE_X * t * t; //                 quadratic → a real arc (not a faint V)
+    const translateX = -CURVE_X * t * t; //                 gentle left bow toward the edges
     const scale = interpolate(t, [0, 1], [CENTER_SCALE, EDGE_SCALE], Extrapolation.CLAMP);
-    const opacity = interpolate(t, [0, 0.2, 1], [1, 0.92, 0.05], Extrapolation.CLAMP);
-    return { opacity, transform: [{ perspective: 600 }, { translateX }, { rotateX: `${rotateX}deg` }, { scale }] };
+    const opacity = interpolate(t, [0, 0.25, 1], [1, 0.85, 0.05], Extrapolation.CLAMP);
+    // rotateZ is CONSTANT → every item (including the focused one) sits at the same slant.
+    return {
+      opacity,
+      transform: [{ perspective: 800 }, { translateX }, { rotateX: `${rotateX}deg` }, { rotateZ: `${TILT_DEG}deg` }, { scale }],
+    };
   });
 
-  // Left-anchored so items shrink toward the left margin (curl left) instead of drifting right.
   return (
-    <Animated.View style={[{ height: ITEM_H, justifyContent: 'center', transformOrigin: 'left center' }, style]}>
-      <Pressable onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }} hitSlop={8}>
-        {active ? <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: TICK_GREEN }} /> : null}
-        <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 24, fontWeight: '600', letterSpacing: -0.4 }}>
+    <Animated.View style={[{ height: ITEM_H, justifyContent: 'center' }, style]}>
+      <Pressable onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }} hitSlop={8}>
+        {active ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: TICK_GREEN }} /> : null}
+        <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: FONT_SIZE, fontWeight: '600', letterSpacing: -0.2 }}>
           {label}
         </Text>
       </Pressable>
@@ -121,7 +127,7 @@ export function RepoWheel({
         snapToInterval={ITEM_H}
         decelerationRate="fast"
         contentOffset={{ x: 0, y: initialIndex * ITEM_H }}
-        contentContainerStyle={{ paddingTop: pad, paddingBottom: pad, paddingLeft: 30 }}>
+        contentContainerStyle={{ paddingTop: pad, paddingBottom: pad, paddingLeft: PAD_LEFT }}>
         {ordered.map((it, i) => (
           <Item
             key={it.id || 'chat'}
