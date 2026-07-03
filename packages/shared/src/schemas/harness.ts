@@ -143,6 +143,15 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     sessionId: z.string().optional(),
     costUsd: z.number().optional(),
   }),
+  z.object({
+    // The result of a `code` turn (M7): the diff produced in the worktree, ready
+    // for the phone to review (Apply/Discard). Sent after the model's `done`.
+    type: z.literal('code_result'),
+    requestId: z.uuidv7(),
+    branch: z.string(),
+    diff: z.string(),
+    summary: z.string().optional(),
+  }),
   z.object({ type: z.literal('error'), requestId: z.uuidv7(), message: z.string() }),
 ]);
 
