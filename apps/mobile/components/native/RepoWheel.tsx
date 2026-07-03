@@ -18,7 +18,7 @@ import { X } from 'lucide-react-native';
  * fast-follow. With only a repo or two the fan is sparse (add repos to see the full arc).
  */
 
-const ITEM_H = 54;
+const ITEM_H = 48;
 const TICK_GREEN = '#34C759';
 
 export interface WheelItemData {
@@ -41,18 +41,19 @@ function Item({
 }) {
   const style = useAnimatedStyle(() => {
     const d = (index * ITEM_H - scrollY.value) / ITEM_H; // 0 = centred on the anchor
-    const rotateX = interpolate(d, [-4, 0, 4], [74, 0, -74], Extrapolation.CLAMP);
-    const scale = interpolate(Math.abs(d), [0, 3.5], [1, 0.5], Extrapolation.CLAMP);
-    const opacity = interpolate(Math.abs(d), [0, 0.6, 3.6], [1, 0.85, 0.1], Extrapolation.CLAMP);
-    const translateX = interpolate(Math.abs(d), [0, 4], [0, -36], Extrapolation.CLAMP);
-    return { opacity, transform: [{ perspective: 720 }, { translateX }, { rotateX: `${rotateX}deg` }, { scale }] };
+    const rotateX = interpolate(d, [-4.5, 0, 4.5], [58, 0, -58], Extrapolation.CLAMP);
+    const scale = interpolate(Math.abs(d), [0, 4], [1, 0.56], Extrapolation.CLAMP);
+    const opacity = interpolate(Math.abs(d), [0, 1, 4.5], [1, 0.92, 0.1], Extrapolation.CLAMP);
+    const translateX = interpolate(Math.abs(d), [0, 4.5], [0, -22], Extrapolation.CLAMP);
+    return { opacity, transform: [{ perspective: 780 }, { translateX }, { rotateX: `${rotateX}deg` }, { scale }] };
   });
 
+  // Left-anchored so items shrink toward the left margin (curl left) instead of drifting right.
   return (
-    <Animated.View style={[{ height: ITEM_H, justifyContent: 'center' }, style]}>
+    <Animated.View style={[{ height: ITEM_H, justifyContent: 'center', transformOrigin: 'left center' }, style]}>
       <Pressable onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }} hitSlop={8}>
         {active ? <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: TICK_GREEN }} /> : null}
-        <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 25, fontWeight: '600', letterSpacing: -0.4 }}>
+        <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 24, fontWeight: '600', letterSpacing: -0.4 }}>
           {label}
         </Text>
       </Pressable>
@@ -71,7 +72,9 @@ export function RepoWheel({
   onPick: (id: string) => void;
   onClose: () => void;
 }) {
-  const scrollY = useSharedValue(0);
+  // Open centred on the active session so it isn't top-heavy (items fan above + below).
+  const initialIndex = React.useMemo(() => Math.max(0, items.findIndex((it) => it.id === active)), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const scrollY = useSharedValue(initialIndex * ITEM_H);
   const onScroll = useAnimatedScrollHandler((e) => {
     scrollY.value = e.contentOffset.y;
   });
@@ -108,6 +111,7 @@ export function RepoWheel({
         showsVerticalScrollIndicator={false}
         snapToInterval={ITEM_H}
         decelerationRate="fast"
+        contentOffset={{ x: 0, y: initialIndex * ITEM_H }}
         contentContainerStyle={{ paddingTop: pad, paddingBottom: pad, paddingLeft: 30 }}>
         {ordered.map((it, i) => (
           <Item
