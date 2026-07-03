@@ -57,6 +57,8 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
 
 const DEFAULT_FIRST_TOKEN_TIMEOUT = 30_000;
 
+const MAX_RECONNECT_ATTEMPTS = 6;
+
 export class LucidRoomClient {
   private ws: WebSocket | null = null;
   private status: RoomStatus = 'idle';
@@ -65,6 +67,12 @@ export class LucidRoomClient {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private outbox: string[] = [];
   private closedByUser = false;
+  // Auto-reconnect state: a dropped socket heals itself with capped backoff, so
+  // there's no manual "Reconnect" in the common case. After MAX_RECONNECT_ATTEMPTS
+  // it gives up (status 'closed') and the UI offers a last-resort Retry.
+  private connecting = false;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private attempt = 0;
 
   constructor(private readonly opts: RoomClientOptions) {}
 
@@ -73,16 +81,19 @@ export class LucidRoomClient {
   }
 
   async connect(): Promise<void> {
-    if (this.status === 'open' || this.status === 'connecting') return;
-    this.closedByUser = false;
+    if (this.closedByUser || this.ws || this.connecting) return;
+    this.connecting = true;
     this.setStatus('connecting');
     let token: string | null = null;
     try {
       token = await this.opts.getToken();
     } catch {
-      // fall through with no token → the room will reject and we surface it via onClose
+      // fall through with no token → the room rejects and we surface it via onClose
     }
-    if (this.closedByUser) return;
+    if (this.closedByUser) {
+      this.connecting = false;
+      return;
+    }
 
     const ws = new (WebSocket as unknown as RNWebSocketCtor)(
       this.opts.url,
@@ -90,8 +101,10 @@ export class LucidRoomClient {
       token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
     );
     this.ws = ws;
+    this.connecting = false;
 
     ws.onopen = () => {
+      this.attempt = 0;
       this.setStatus('open');
       const out = this.outbox;
       this.outbox = [];
@@ -105,10 +118,30 @@ export class LucidRoomClient {
     };
     ws.onclose = (e: WebSocketCloseEvent) => {
       this.ws = null;
-      this.setStatus('closed');
       this.failAll('Disconnected from Lucid.');
       if (typeof e?.code === 'number') this.opts.onClose?.(e.code);
+      if (this.closedByUser) {
+        this.setStatus('closed');
+        return;
+      }
+      this.scheduleReconnect();
     };
+  }
+
+  /** Auto-reconnect with capped backoff; gives up (status 'closed') after MAX_RECONNECT_ATTEMPTS. */
+  private scheduleReconnect(): void {
+    if (this.closedByUser || this.reconnectTimer) return;
+    if (this.attempt >= MAX_RECONNECT_ATTEMPTS) {
+      this.setStatus('closed'); // gave up → UI offers a last-resort Retry
+      return;
+    }
+    this.setStatus('connecting'); // "Reconnecting…" — passive, no button
+    const delay = Math.min(1000 * 2 ** this.attempt, 15_000) + Math.floor(Math.random() * 500);
+    this.attempt++;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      void this.connect();
+    }, delay);
   }
 
   /** Send a one-shot streamed ask. Returns the request id. */
@@ -132,7 +165,9 @@ export class LucidRoomClient {
       this.ws.send(payload);
     } else {
       this.outbox.push(payload);
-      if (this.status !== 'connecting') void this.connect();
+      // A user send is a retry intent: if auto-reconnect had given up, start fresh.
+      if (this.status === 'closed') this.reconnect();
+      else void this.connect();
     }
     return id;
   }
@@ -140,6 +175,10 @@ export class LucidRoomClient {
   close(): void {
     this.closedByUser = true;
     this.clearAllTimers();
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     this.ws?.close();
     this.ws = null;
     this.setStatus('closed');
@@ -152,6 +191,11 @@ export class LucidRoomClient {
    */
   reconnect(): void {
     this.closedByUser = false;
+    this.attempt = 0;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     const stale = this.ws;
     this.ws = null;
     if (stale) {
@@ -165,6 +209,7 @@ export class LucidRoomClient {
         // ignore — already closing
       }
     }
+    this.connecting = false;
     this.status = 'idle';
     void this.connect();
   }
