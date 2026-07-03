@@ -25,6 +25,9 @@ function resolveApiUrl(): string {
   );
 }
 
+const CHAT_SESSION = ''; // the general (no-repo) Chat session
+const EMPTY: AskMessage[] = []; // stable ref for sessions with no transcript yet
+
 /**
  * Drives the "Ask Lucid" screen: holds one {@link LucidRoomClient}, a transcript
  * of user/lucid turns, and the socket status. Each `send` appends the user turn
@@ -35,7 +38,11 @@ export function useLucidAsk() {
   const getTokenRef = React.useRef(getToken);
   getTokenRef.current = getToken;
 
-  const [messages, setMessages] = React.useState<AskMessage[]>([]);
+  // One transcript per session, keyed by session id: '' = the general Chat, any
+  // other key = a repo id (a coding session). Turns patch the session they were
+  // started in, so a background session keeps streaming while you view another.
+  const [sessions, setSessions] = React.useState<Record<string, AskMessage[]>>({});
+  const [activeSession, setActiveSession] = React.useState<string>(CHAT_SESSION);
   const [status, setStatus] = React.useState<RoomStatus>('idle');
   const [closeCode, setCloseCode] = React.useState<number | null>(null);
   const [repos, setRepos] = React.useState<{ id: string }[]>([]);
@@ -70,63 +77,67 @@ export function useLucidAsk() {
     if (status === 'open') clientRef.current?.listRepos(setRepos);
   }, [status]);
 
+  const messages = sessions[activeSession] ?? EMPTY;
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
 
-  // Append a user turn + a streaming Lucid turn, and pipe the invoked stream into it.
-  const runTurn = React.useCallback((userLabel: string, invoke: (cb: AskCallbacks) => void) => {
-    const userId = `u-${Date.now()}`;
-    const lucidId = `l-${Date.now()}`;
-    setMessages((prev) => [
-      ...prev,
-      { id: userId, role: 'user', text: userLabel },
-      { id: lucidId, role: 'lucid', text: '', state: 'streaming' },
-    ]);
-    setCloseCode(null);
+  // Append a user turn + a streaming Lucid turn to `session`'s transcript, then pipe
+  // the invoked stream into THAT session (captured session + lucidId), so a turn
+  // finishes in the session it began in even if you've switched away.
+  const runTurn = React.useCallback(
+    (session: string, userLabel: string, invoke: (cb: AskCallbacks) => void) => {
+      const userId = `u-${Date.now()}`;
+      const lucidId = `l-${Date.now()}`;
+      setSessions((prev) => ({
+        ...prev,
+        [session]: [
+          ...(prev[session] ?? []),
+          { id: userId, role: 'user', text: userLabel },
+          { id: lucidId, role: 'lucid', text: '', state: 'streaming' },
+        ],
+      }));
+      setCloseCode(null);
 
-    const patch = (fn: (m: AskMessage) => AskMessage) =>
-      setMessages((prev) => prev.map((m) => (m.id === lucidId ? fn(m) : m)));
+      const patch = (fn: (m: AskMessage) => AskMessage) =>
+        setSessions((prev) => ({
+          ...prev,
+          [session]: (prev[session] ?? []).map((m) => (m.id === lucidId ? fn(m) : m)),
+        }));
 
-    invoke({
-      onDelta: (t) => patch((m) => ({ ...m, text: m.text + t })),
-      onToolCall: (name, phase) => {
-        if (phase === 'start') patch((m) => ({ ...m, tools: [...(m.tools ?? []), name] }));
-      },
-      onCodeResult: (diff, branch) => patch((m) => ({ ...m, diff, branch })),
-      onDone: (full) => patch((m) => ({ ...m, text: full || m.text, state: 'done' })),
-      onError: (msg) => patch((m) => ({ ...m, text: m.text || msg, state: 'error' })),
-    });
-  }, []);
+      invoke({
+        onDelta: (t) => patch((m) => ({ ...m, text: m.text + t })),
+        onToolCall: (name, phase) => {
+          if (phase === 'start') patch((m) => ({ ...m, tools: [...(m.tools ?? []), name] }));
+        },
+        onCodeResult: (diff, branch) => patch((m) => ({ ...m, diff, branch })),
+        onDone: (full) => patch((m) => ({ ...m, text: full || m.text, state: 'done' })),
+        onError: (msg) => patch((m) => ({ ...m, text: m.text || msg, state: 'error' })),
+      });
+    },
+    [],
+  );
 
-  const send = React.useCallback(
+  // Submit into the active session: a repo session codes in that repo; Chat asks.
+  const submit = React.useCallback(
     (prompt: string) => {
       const client = clientRef.current;
-      const trimmed = prompt.trim();
-      if (!client || !trimmed) return;
-      runTurn(trimmed, (cb) => client.ask(trimmed, cb));
+      const p = prompt.trim();
+      if (!client || !p) return;
+      if (activeSession) runTurn(activeSession, p, (cb) => client.code(activeSession, p, cb));
+      else runTurn(CHAT_SESSION, p, (cb) => client.ask(p, cb));
     },
-    [runTurn],
+    [activeSession, runTurn],
   );
 
   const briefing = React.useCallback(() => {
     const client = clientRef.current;
     if (!client) return;
-    runTurn('📋 Today’s briefing', (cb) => client.briefing(cb));
-  }, [runTurn]);
-
-  const code = React.useCallback(
-    (repoId: string, prompt: string) => {
-      const client = clientRef.current;
-      const p = prompt.trim();
-      if (!client || !p || !repoId) return;
-      runTurn(`📁 ${repoId} · ${p}`, (cb) => client.code(repoId, p, cb));
-    },
-    [runTurn],
-  );
+    runTurn(activeSession, '📋 Briefing', (cb) => client.briefing(cb));
+  }, [activeSession, runTurn]);
 
   const reconnect = React.useCallback(() => {
     setCloseCode(null);
     clientRef.current?.reconnect();
   }, []);
 
-  return { messages, status, sending, closeCode, repos, send, briefing, code, reconnect };
+  return { messages, status, sending, closeCode, repos, activeSession, setActiveSession, submit, briefing, reconnect };
 }
