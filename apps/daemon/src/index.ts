@@ -16,6 +16,7 @@ import { createVault } from './vault.js';
 import { startRoomClient } from './room/client.js';
 import { createSessionJournalSource } from './room/journalSource.js';
 import { runCodeTurn } from './coding/runCodeTurn.js';
+import { cloneRepo } from './coding/cloneRepo.js';
 import { listAllowlist } from './coding/discover.js';
 
 const KNOWN_JOBS = ['briefing', 'weekly-review'] as const;
@@ -148,6 +149,10 @@ async function main(): Promise<void> {
         ? (req, ctx) =>
             runCodeTurn(req, { repos: listAllowlist(config), executor, send: ctx.send, signal: ctx.signal, model: config.model })
         : undefined,
+    // Phone-initiated clone (#78) is enabled when a workspace root is configured.
+    cloneHandler: config.workspaceRoot
+      ? (req, ctx) => cloneRepo(req, { workspaceRoot: config.workspaceRoot, send: ctx.send, signal: ctx.signal })
+      : undefined,
   });
 
   const tz = config.timezone ? ` ${config.timezone}` : '';

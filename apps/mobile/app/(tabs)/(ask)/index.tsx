@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View, Text, Pressable, ScrollView as RNScrollView, ActivityIndicator } from 'react-native';
+import { View, Text, Pressable, ScrollView as RNScrollView, ActivityIndicator, Modal, TextInput } from 'react-native';
 import { Stack } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { Host, ZStack, VStack, HStack, ScrollView, Button, Image, Text as UIText } from '@expo/ui/swift-ui';
@@ -118,17 +118,106 @@ function ConnectionBar({
   );
 }
 
+function CloneRepoSheet({
+  visible,
+  onClose,
+  cloneRepo,
+  colors,
+  scheme,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  cloneRepo: (url: string, h: { onProgress: (t: string) => void; onDone: (id: string) => void; onError: (m: string) => void }) => void;
+  colors: { card: string; border: string };
+  scheme: 'dark' | 'light';
+}) {
+  const [url, setUrl] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  const [progress, setProgress] = React.useState('');
+  const [error, setError] = React.useState('');
+  const fg = COLORS[scheme].foreground;
+
+  const reset = () => {
+    setUrl('');
+    setBusy(false);
+    setProgress('');
+    setError('');
+  };
+  const close = () => {
+    reset();
+    onClose();
+  };
+  const start = () => {
+    const u = url.trim();
+    if (!u || busy) return;
+    setBusy(true);
+    setError('');
+    setProgress('');
+    cloneRepo(u, {
+      onProgress: (t) => setProgress((p) => (p + t).slice(-1500)),
+      onDone: () => close(), // hook already opened the new session
+      onError: (m) => {
+        setBusy(false);
+        setError(m);
+      },
+    });
+  };
+
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={close}>
+      <Pressable onPress={busy ? undefined : close} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: 22 }}>
+        <Pressable onPress={() => {}} style={{ backgroundColor: colors.card, borderRadius: 16, borderWidth: 1, borderColor: colors.border, padding: 18, gap: 12 }}>
+          <Text style={{ color: fg, fontSize: 17, fontWeight: '600' }}>Clone a repo</Text>
+          <TextInput
+            value={url}
+            onChangeText={setUrl}
+            editable={!busy}
+            placeholder="https://github.com/owner/repo.git"
+            placeholderTextColor={MUTED}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            onSubmitEditing={start}
+            style={{ color: fg, fontSize: 15, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10 }}
+          />
+          {error ? <Text style={{ color: '#FF6B6B', fontSize: 13 }}>{error}</Text> : null}
+          {busy && progress ? (
+            <Text numberOfLines={4} style={{ color: MUTED, fontSize: 12, fontFamily: 'Menlo' }}>
+              {progress.trim()}
+            </Text>
+          ) : null}
+          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 18, marginTop: 2 }}>
+            {busy ? <ActivityIndicator size="small" color={MUTED} /> : null}
+            <Pressable onPress={close} disabled={busy} hitSlop={8}>
+              <Text style={{ color: busy ? MUTED : ACCENT, fontSize: 16 }}>Cancel</Text>
+            </Pressable>
+            <Pressable onPress={start} disabled={busy || !url.trim()} hitSlop={8}>
+              <Text style={{ color: busy || !url.trim() ? MUTED : ACCENT, fontSize: 16, fontWeight: '600' }}>Clone</Text>
+            </Pressable>
+          </View>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
 export default function AskLucidScreen() {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const dark = colorScheme === 'dark';
   const colors = useThemeColors();
 
-  const { messages, status, sending, closeCode, repos, activeSession, setActiveSession, openSessions, inProgress, submit, briefing, reconnect, closeSession } =
+  const { messages, status, sending, closeCode, repos, activeSession, setActiveSession, openSessions, inProgress, submit, briefing, reconnect, closeSession, cloneRepo } =
     useLucidAsk();
   const [showWheel, setShowWheel] = React.useState(false);
+  const [cloneOpen, setCloneOpen] = React.useState(false);
+  const NEW_REPO = '__new__';
   const wheelItems = React.useMemo(
-    () => [{ id: '', label: '💬 Chat' }, ...repos.map((r) => ({ id: r.id, label: r.id }))],
+    () => [
+      { id: '', label: '💬 Chat' },
+      ...repos.map((r) => ({ id: r.id, label: r.id })),
+      { id: NEW_REPO, label: '＋ New repo…' },
+    ],
     [repos],
   );
   // A background session (not the one you're viewing) is working → dot on the ⊕.
@@ -214,12 +303,20 @@ export default function AskLucidScreen() {
           active={activeSession}
           busy={busyList}
           onPick={(id) => {
-            setActiveSession(id);
             setShowWheel(false);
+            if (id === NEW_REPO) setCloneOpen(true);
+            else setActiveSession(id);
           }}
           onClose={() => setShowWheel(false)}
         />
       ) : null}
+      <CloneRepoSheet
+        visible={cloneOpen}
+        onClose={() => setCloneOpen(false)}
+        cloneRepo={cloneRepo}
+        colors={colors}
+        scheme={scheme}
+      />
     </View>
   );
 }
