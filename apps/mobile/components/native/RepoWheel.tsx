@@ -21,15 +21,24 @@ import { X } from 'lucide-react-native';
 const ITEM_H = 36;
 const TICK_GREEN = '#34C759';
 
-// ─────────────── Curved-arc wheel — tuned knobs ───────────────
-const SPREAD = 8; //        rows visible each side of the focus
+// ─────────────── Curved-arc wheel — ONE circle ───────────────
+// Every row is pinned to a single circle of radius R centred to the LEFT of
+// the text column: the row's left edge sits ON the circle (translateX/Y) and
+// its baseline points along the local radius (rotateZ = θ). Positions and
+// angles come from the same circle, so the list reads as one ribbon.
+const SPREAD = 8; //        rows in the fan each side of the focus (~10–15 clearly visible)
 const DEG_PER_ITEM = 5; //  arc angle per row → edge tilt = SPREAD*DEG_PER_ITEM = 40°. Raise for more wrap.
-const TILT_GAIN = 1; //     1 = pure tangent tilt; <1 softens, >1 exaggerates, negative = mirror the slant
-const R = 280; //           arc radius px → edge bow ≈ 65px of leftward curve (↑ R = less bow)
-const DRUM_PER_ITEM = 0; // 3D cylinder recede per row (0 = flat 2D arc — one clean curve, not two)
-const PERSPECTIVE = 900; // 700 = more extreme, 1000 = flatter
+const RAD_PER_ITEM = (DEG_PER_ITEM * Math.PI) / 180;
+// R is DERIVED, never hand-tuned: arc length per row must equal scroll distance
+// per row (ITEM_H = R·Δθ). A free-floating R makes circular spacing fight the
+// linear layout — that's what split the wheel into two curves.
+const R = ITEM_H / RAD_PER_ITEM; // ≈ 412.5px @ 36px rows, 5°/row. Edge bow = R(1−cos40°) ≈ 96px.
+const DRUM_PER_ITEM = 0; // optional 3D recede per row (deg). Up to ~2 is safe now: rotateX
+//                          pivots about the row's own left-centre line (transformOrigin),
+//                          squishing text vertically without bending a second curve.
+const PERSPECTIVE = 900; // only matters when DRUM_PER_ITEM > 0
 const FONT_SIZE = 17; //    small = elegant, more items fit
-const PAD_LEFT = 52; //     indent from the left edge
+const PAD_LEFT = 64; //     indent from the left edge — gives the ~96px edge bow room to breathe
 const CENTER_SCALE = 1.0;
 const EDGE_SCALE = 0.62; // keep edges readable
 // ──────────────────────────────────────────────────────────────
@@ -57,29 +66,40 @@ function Item({
     const dc = Math.max(-SPREAD, Math.min(SPREAD, d)); //   clamp to the visible fan
     const a = Math.abs(dc) / SPREAD; //                     0 at centre → 1 at the edge
 
-    const theta = dc * DEG_PER_ITEM; //                     arc angle for this row (degrees)
-    const rad = (theta * Math.PI) / 180;
+    const theta = dc * DEG_PER_ITEM; //                     row's angle on the circle (degrees)
+    const rad = dc * RAD_PER_ITEM;
 
-    const translateX = -R * (1 - Math.cos(rad)); //         exact circular bow (edges recede left)
-    const rotateZ = theta * TILT_GAIN; //                   PROGRESSIVE tangent tilt (odd in d) — the arc
-    const rotateX = -dc * DRUM_PER_ITEM; //                 3D cylinder recede
+    // Circle centred at (−R, 0) relative to the focused row's left edge:
+    //   x(θ) = −R·(1 − cosθ)      y(θ) = R·sinθ
+    // Rows are laid out linearly at dc·ITEM_H, so translateY re-projects
+    // linear layout Y onto circular Y. rotateZ = θ aligns the baseline with
+    // the local radius of the SAME circle → position + tilt = one arc.
+    const translateX = -R * (1 - Math.cos(rad));
+    const translateY = R * Math.sin(rad) - dc * ITEM_H;
+    const rotateZ = theta; //                               must be exactly θ — any gain ≠ 1 splits the curves again
+    const rotateX = -dc * DRUM_PER_ITEM; //                 3D cylinder recede (0 = flat)
     const scale = interpolate(a, [0, 1], [CENTER_SCALE, EDGE_SCALE], Extrapolation.CLAMP);
-    const opacity = interpolate(a, [0, 0.35, 1], [1, 0.9, 0.12], Extrapolation.CLAMP);
+    const opacity = interpolate(a, [0, 0.35, 0.9, 1], [1, 0.9, 0.2, 0], Extrapolation.CLAMP);
 
     return {
       opacity,
       transform: [
-        { perspective: PERSPECTIVE }, // must be first for 3D rotates to render
-        { translateX }, //             place on the arc first…
-        { rotateX: `${rotateX}deg` }, // …recede in 3D…
-        { rotateZ: `${rotateZ}deg` }, // …then the progressive tangent tilt…
-        { scale }, //                  …then shrink
+        { perspective: PERSPECTIVE }, // first, so any 3D rotateX renders with depth
+        { translateX }, //             move the left-edge anchor onto the circle…
+        { translateY },
+        { rotateZ: `${rotateZ}deg` }, // …pivot the row about that anchor (transformOrigin: left center)…
+        { rotateX: `${rotateX}deg` }, // …optional drum recede about the row's own baseline…
+        { scale }, //                  …shrink toward the anchor so the left edge stays ON the arc
       ],
     };
   });
 
+  // transformOrigin puts the pivot at the row's LEFT edge: rotateZ fans the text
+  // around the exact point that translateX/Y pinned to the circle, and scale
+  // shrinks toward it. Default centre-pivot rotation swings the left edge by
+  // (w/2)·sinθ (~±96px at the 40° edges) — the hidden second curve.
   return (
-    <Animated.View style={[{ height: ITEM_H, justifyContent: 'center' }, style]}>
+    <Animated.View style={[{ height: ITEM_H, justifyContent: 'center', transformOrigin: 'left center' }, style]}>
       <Pressable onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }} hitSlop={8}>
         {active ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: TICK_GREEN }} /> : null}
         <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: FONT_SIZE, fontWeight: '600', letterSpacing: -0.2 }}>
