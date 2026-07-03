@@ -68,6 +68,7 @@ const DEFAULT_FIRST_TOKEN_TIMEOUT = 30_000;
 const CODE_FIRST_TOKEN_TIMEOUT = 90_000; // coding turns can plan for a while before the first tool call
 
 const MAX_RECONNECT_ATTEMPTS = 6;
+const RETRY_DELAY_MS = 2_500; // room says daemon offline → wait for it to re-dial, then resend once
 
 export class LucidRoomClient {
   private ws: WebSocket | null = null;
@@ -75,6 +76,10 @@ export class LucidRoomClient {
   private readonly pending = new Map<string, AskCallbacks>();
   private readonly buffers = new Map<string, string>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  // Payloads kept so a request that lands while the daemon is mid-reconnect (room
+  // replies with a retryable error) can auto-resend ONCE — self-healing.
+  private readonly sent = new Map<string, { payload: string; timeoutMs?: number }>();
+  private readonly retried = new Set<string>();
   private outbox: string[] = [];
   private closedByUser = false;
   // Auto-reconnect state: a dropped socket heals itself with capped backoff, so
@@ -181,6 +186,7 @@ export class LucidRoomClient {
     this.armTimeout(id, timeoutMs);
 
     const payload = JSON.stringify({ id, stream: true, ...body });
+    this.sent.set(id, { payload, timeoutMs });
     if (this.ws && this.status === 'open') {
       this.ws.send(payload);
     } else {
@@ -273,6 +279,24 @@ export class LucidRoomClient {
       this.finish(ev.requestId);
       cb.onDone(full, { sessionId: ev.sessionId, costUsd: ev.costUsd });
     } else if (ev.type === 'error') {
+      const retryable = (ev as unknown as { retryable?: boolean }).retryable === true;
+      const rec = this.sent.get(ev.requestId);
+      if (retryable && rec && !this.retried.has(ev.requestId)) {
+        // Daemon was mid-reconnect. Resend once after a beat instead of failing —
+        // keep the turn "streaming" so the UI doesn't flash an error.
+        this.retried.add(ev.requestId);
+        this.clearTimeout(ev.requestId);
+        setTimeout(() => {
+          if (!this.pending.has(ev.requestId)) return; // finished/cancelled meanwhile
+          this.armTimeout(ev.requestId, rec.timeoutMs);
+          if (this.ws && this.status === 'open') this.ws.send(rec.payload);
+          else {
+            this.outbox.push(rec.payload);
+            void this.connect();
+          }
+        }, RETRY_DELAY_MS);
+        return;
+      }
       this.finish(ev.requestId);
       cb.onError(ev.message);
     }
@@ -312,6 +336,8 @@ export class LucidRoomClient {
     this.clearTimeout(id);
     this.pending.delete(id);
     this.buffers.delete(id);
+    this.sent.delete(id);
+    this.retried.delete(id);
   }
 
   private failAll(message: string): void {
@@ -319,6 +345,8 @@ export class LucidRoomClient {
     this.clearAllTimers();
     this.pending.clear();
     this.buffers.clear();
+    this.sent.clear();
+    this.retried.clear();
   }
 
   private clearAllTimers(): void {
