@@ -164,16 +164,17 @@ export function useLucidAsk() {
     [],
   );
 
-  // Submit into the active session: a repo session codes in that repo; Chat asks.
+  // Submit into the active session: a repo session codes in that repo; Chat asks —
+  // resuming Chat's prior Claude session so the thread has memory (continuity).
   const submit = React.useCallback(
     (prompt: string) => {
       const client = clientRef.current;
       const p = prompt.trim();
       if (!client || !p) return;
       if (activeSession) runTurn(activeSession, p, (cb) => client.code(activeSession, p, cb));
-      else runTurn(CHAT_SESSION, p, (cb) => client.ask(p, cb));
+      else runTurn(CHAT_SESSION, p, (cb) => client.ask(p, cb, sessionIds[CHAT_SESSION]));
     },
-    [activeSession, runTurn],
+    [activeSession, runTurn, sessionIds],
   );
 
   const briefing = React.useCallback(() => {

@@ -64,7 +64,7 @@ export async function dispatchRequest(raw: string, deps: DispatchDeps): Promise<
 
   try {
     if (req.kind === 'ask') {
-      const input = { ...(await askContext()), prompt: req.prompt, signal };
+      const input = { ...(await askContext()), prompt: req.prompt, signal, resume: req.resume };
       if (req.stream) {
         for await (const ev of harness.askStream(input)) sendStreamEvent(send, req.id, ev);
       } else {

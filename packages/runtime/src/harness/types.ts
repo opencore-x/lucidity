@@ -21,6 +21,8 @@ export interface AskInput {
   model?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** Claude Code session id to --resume, for conversation continuity across turns. */
+  resume?: string;
 }
 
 export interface BriefingInput {
