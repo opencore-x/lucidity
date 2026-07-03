@@ -18,18 +18,20 @@ import { X } from 'lucide-react-native';
  * fast-follow. With only a repo or two the fan is sparse (add repos to see the full arc).
  */
 
-const ITEM_H = 38;
+const ITEM_H = 36;
 const TICK_GREEN = '#34C759';
 
-// ─────────────── Wheel look — the knobs to tune ───────────────
-const TILT_DEG = -12; //  ← THE angle. A constant slant on EVERY item (flip sign to tilt the other way).
-const CURVE_X = 42; //     px of gentle left bow toward the edges (subtle — the tilt does the work)
-const DRUM_DEG = 52; //    3D cylinder recede at top/bottom (↑ = more drum)
-const SPREAD = 8; //       rows visible each side of the focus (↑ = smaller-feeling, more items)
-const FONT_SIZE = 18; //   text size (small = elegant, more items fit)
-const PAD_LEFT = 52; //    indent from the left edge (items sit away from the edge)
+// ─────────────── Curved-arc wheel — tuned knobs ───────────────
+const SPREAD = 8; //        rows visible each side of the focus
+const DEG_PER_ITEM = 5; //  arc angle per row → edge tilt = SPREAD*DEG_PER_ITEM = 40°. Raise for more wrap.
+const TILT_GAIN = 1; //     1 = pure tangent tilt; <1 softens, >1 exaggerates, negative = mirror the slant
+const R = 280; //           arc radius px → edge bow ≈ 65px of leftward curve (↑ R = less bow)
+const DRUM_PER_ITEM = 5; // 3D cylinder recede per row (0 = flat 2D arc)
+const PERSPECTIVE = 900; // 700 = more extreme, 1000 = flatter
+const FONT_SIZE = 17; //    small = elegant, more items fit
+const PAD_LEFT = 52; //     indent from the left edge
 const CENTER_SCALE = 1.0;
-const EDGE_SCALE = 0.5;
+const EDGE_SCALE = 0.62; // keep edges readable
 // ──────────────────────────────────────────────────────────────
 
 export interface WheelItemData {
@@ -51,16 +53,28 @@ function Item({
   onPress: () => void;
 }) {
   const style = useAnimatedStyle(() => {
-    const d = (index * ITEM_H - scrollY.value) / ITEM_H; // rows from the focus (0 = centred)
-    const t = Math.min(Math.abs(d) / SPREAD, 1); //         0 at centre → 1 at the edge
-    const rotateX = interpolate(d, [-SPREAD, 0, SPREAD], [DRUM_DEG, 0, -DRUM_DEG], Extrapolation.CLAMP);
-    const translateX = -CURVE_X * t * t; //                 gentle left bow toward the edges
-    const scale = interpolate(t, [0, 1], [CENTER_SCALE, EDGE_SCALE], Extrapolation.CLAMP);
-    const opacity = interpolate(t, [0, 0.25, 1], [1, 0.85, 0.05], Extrapolation.CLAMP);
-    // rotateZ is CONSTANT → every item (including the focused one) sits at the same slant.
+    const d = (index * ITEM_H - scrollY.value) / ITEM_H; // signed rows from focus (0 = centred)
+    const dc = Math.max(-SPREAD, Math.min(SPREAD, d)); //   clamp to the visible fan
+    const a = Math.abs(dc) / SPREAD; //                     0 at centre → 1 at the edge
+
+    const theta = dc * DEG_PER_ITEM; //                     arc angle for this row (degrees)
+    const rad = (theta * Math.PI) / 180;
+
+    const translateX = -R * (1 - Math.cos(rad)); //         exact circular bow (edges recede left)
+    const rotateZ = theta * TILT_GAIN; //                   PROGRESSIVE tangent tilt (odd in d) — the arc
+    const rotateX = -dc * DRUM_PER_ITEM; //                 3D cylinder recede
+    const scale = interpolate(a, [0, 1], [CENTER_SCALE, EDGE_SCALE], Extrapolation.CLAMP);
+    const opacity = interpolate(a, [0, 0.35, 1], [1, 0.9, 0.12], Extrapolation.CLAMP);
+
     return {
       opacity,
-      transform: [{ perspective: 800 }, { translateX }, { rotateX: `${rotateX}deg` }, { rotateZ: `${TILT_DEG}deg` }, { scale }],
+      transform: [
+        { perspective: PERSPECTIVE }, // must be first for 3D rotates to render
+        { translateX }, //             place on the arc first…
+        { rotateX: `${rotateX}deg` }, // …recede in 3D…
+        { rotateZ: `${rotateZ}deg` }, // …then the progressive tangent tilt…
+        { scale }, //                  …then shrink
+      ],
     };
   });
 
