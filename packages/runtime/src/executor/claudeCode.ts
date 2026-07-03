@@ -41,6 +41,14 @@ const UNSAFE_ENV_KEYS = [
 ] as const;
 const UNSAFE_ENV_PREFIXES = ['LD_', 'DYLD_', 'BASH_FUNC_', 'GIT_CONFIG', 'NPM_CONFIG_', 'YARN_', 'TF_VAR_'];
 
+/**
+ * Conversational runs (ask / briefing / chat) answer from pre-fetched context and
+ * must NOT touch the filesystem — otherwise "create a file X" would have `claude -p`
+ * write into the daemon's cwd. Only coding runs (which set `permissionMode`) or
+ * explicit MCP-agentic runs get file/exec tools. Applied when neither is set.
+ */
+const CONVERSATIONAL_DISALLOWED_TOOLS = 'Bash,Write,Edit,MultiEdit,NotebookEdit';
+
 /** Remove exec-hijack env vars (exact keys + prefixes). Returns a fresh object. */
 export function stripUnsafeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = { ...env };
@@ -283,6 +291,7 @@ export class ClaudeCodeExecutor implements AgentExecutor {
     }
     if (input.permissionMode) args.push('--permission-mode', input.permissionMode);
     if (input.allowedTools?.length) args.push('--allowedTools', input.allowedTools.join(','));
+    if (!input.permissionMode && !input.mcp) args.push('--disallowedTools', CONVERSATIONAL_DISALLOWED_TOOLS);
     args.push(input.userPrompt);
     return args;
   }
@@ -294,6 +303,7 @@ export class ClaudeCodeExecutor implements AgentExecutor {
     if (model) args.push('--model', model);
     if (input.permissionMode) args.push('--permission-mode', input.permissionMode);
     if (input.allowedTools?.length) args.push('--allowedTools', input.allowedTools.join(','));
+    if (!input.permissionMode && !input.mcp) args.push('--disallowedTools', CONVERSATIONAL_DISALLOWED_TOOLS);
     if (input.mcp) {
       args.push('--mcp-config', input.mcp.configPath, '--strict-mcp-config');
       if (input.mcp.allowedTools?.length) {
