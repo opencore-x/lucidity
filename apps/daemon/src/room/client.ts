@@ -5,6 +5,7 @@ import type { DaemonConfig } from '../config.js';
 import type { Vault } from '../vault.js';
 import { loadAskContext, loadBriefingContext, type AskContext, type BriefingContext } from './context.js';
 import { resolveRepo } from '../coding/repos.js';
+import { listAllowlist } from '../coding/discover.js';
 
 /**
  * The daemon's outbound client to the hosted room (#255). It dials
@@ -179,12 +180,14 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         send,
         signal,
         codeHandler,
-        // Only advertise repos that still resolve to a git checkout, so a stale
-        // or renamed config entry drops out of the picker instead of appearing
-        // selectable and then failing when the phone taps it.
-        repoIds: config.repos
-          .filter((r) => resolveRepo(r.id, config.repos))
-          .map((r) => r.id),
+        // Live allowlist (#78): explicit entries + repos discovered under the
+        // trusted roots, recomputed per message so a freshly-cloned repo appears
+        // with no restart. Only advertise ids that resolve to a git checkout, so a
+        // stale entry drops out instead of failing when the phone taps it.
+        repoIds: (() => {
+          const allow = listAllowlist(config);
+          return allow.filter((r) => resolveRepo(r.id, allow)).map((r) => r.id);
+        })(),
       }).catch((err) => {
         log(`dispatch error: ${err instanceof Error ? err.message : String(err)}`);
       });
