@@ -42,6 +42,9 @@ function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
   if (msg.state === 'error') {
     return <UIText modifiers={[foregroundStyle('#FF6B6B'), font({ size: 15 }), fullWidthLeading]}>{msg.text}</UIText>;
   }
+  if (msg.state === 'cancelled' && !msg.text && !hasTools) {
+    return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>Stopped.</UIText>;
+  }
   if (working && !msg.text && !hasTools) {
     return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>Lucid is thinking…</UIText>;
   }
@@ -71,7 +74,10 @@ function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
           {msg.diff.trim() ? <MarkdownView content={'```diff\n' + diffForDisplay + '\n```'} dark={dark} /> : null}
         </>
       ) : null}
-      {msg.state === 'done' && copyText ? (
+      {msg.state === 'cancelled' ? (
+        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 }), fullWidthLeading]}>Stopped</UIText>
+      ) : null}
+      {(msg.state === 'done' || msg.state === 'cancelled') && copyText ? (
         <Button onPress={onCopy} modifiers={[buttonStyle('plain')]}>
           <HStack spacing={4} alignment="center">
             <Image systemName={copied ? 'checkmark' : 'doc.on.doc'} size={12} color={MUTED} />
@@ -207,7 +213,7 @@ export default function AskLucidScreen() {
   const dark = colorScheme === 'dark';
   const colors = useThemeColors();
 
-  const { messages, status, sending, closeCode, repos, activeSession, setActiveSession, openSessions, inProgress, submit, briefing, reconnect, closeSession, cloneRepo } =
+  const { messages, status, sending, closeCode, repos, activeSession, setActiveSession, openSessions, inProgress, submit, briefing, reconnect, stop, closeSession, cloneRepo } =
     useLucidAsk();
   const [showWheel, setShowWheel] = React.useState(false);
   const [cloneOpen, setCloneOpen] = React.useState(false);
@@ -293,6 +299,7 @@ export default function AskLucidScreen() {
           <LucidComposer
             placeholder={activeSession ? `What should Lucid change in ${activeSession}?` : 'Ask Lucid…'}
             onSubmit={submit}
+            onStop={() => stop(activeSession)}
             disabled={sending}
           />
         </ZStack>
