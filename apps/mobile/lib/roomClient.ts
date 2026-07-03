@@ -159,9 +159,9 @@ export class LucidRoomClient {
     }, delay);
   }
 
-  /** Send a one-shot streamed ask. Returns the request id. */
-  ask(prompt: string, cb: AskCallbacks): string {
-    return this.enqueue({ kind: 'ask', prompt }, cb);
+  /** Send a streamed ask. Pass `resume` (a prior Claude session id) to continue that thread. */
+  ask(prompt: string, cb: AskCallbacks, resume?: string): string {
+    return this.enqueue({ kind: 'ask', prompt, resume }, cb);
   }
 
   /** Request today's briefing (streamed). Returns the request id. */

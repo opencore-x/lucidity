@@ -24,6 +24,8 @@ const HarnessRequestBase = z.object({
 export const AskRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('ask'),
   prompt: z.string().min(1).max(8000),
+  /** Claude Code session id to continue (conversation continuity via --resume). */
+  resume: z.string().optional(),
 });
 
 // Today's briefing. The engine derives the content from the user's tasks, so no

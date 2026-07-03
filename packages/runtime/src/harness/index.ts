@@ -75,6 +75,7 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
         model: input.model,
         timeoutMs: input.timeoutMs,
         signal: input.signal,
+        resume: input.resume,
       });
       return { text: result.text, sessionId: result.sessionId, costUsd: result.costUsd };
     },
@@ -88,6 +89,7 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
         model: input.model,
         timeoutMs: input.timeoutMs,
         signal: input.signal,
+        resume: input.resume,
       });
     },
 
