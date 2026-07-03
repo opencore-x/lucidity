@@ -19,7 +19,7 @@ import { resolveRepo } from '../coding/repos.js';
  */
 
 export type CodeHandler = (
-  req: { id: string; repoId: string; prompt: string },
+  req: { id: string; repoId: string; prompt: string; resume?: string },
   ctx: { send: (obj: unknown) => void; signal?: AbortSignal },
 ) => Promise<void>;
 
@@ -85,7 +85,7 @@ export async function dispatchRequest(raw: string, deps: DispatchDeps): Promise<
     } else if (req.kind === 'repos') {
       send({ requestId: req.id, kind: 'repos', repos: (deps.repoIds ?? []).map((id) => ({ id })) });
     } else if (deps.codeHandler) {
-      await deps.codeHandler({ id: req.id, repoId: req.repoId, prompt: req.prompt }, { send, signal });
+      await deps.codeHandler({ id: req.id, repoId: req.repoId, prompt: req.prompt, resume: req.resume }, { send, signal });
     } else {
       send({ type: 'error', requestId: req.id, message: 'Coding is not enabled on this daemon yet.' });
     }

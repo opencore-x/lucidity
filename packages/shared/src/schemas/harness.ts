@@ -49,6 +49,9 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('code'),
   repoId: z.string().min(1),
   prompt: z.string().min(1).max(8000),
+  /** Claude Code session id to continue — threads both the conversation (--resume)
+   *  and the files (re-attach the session's lucid/<repoId> branch) across turns. */
+  resume: z.string().optional(),
 });
 
 // List the repos this daemon will code in (its allowlist ids) — powers the phone's repo picker.

@@ -7,6 +7,13 @@ export interface CodeTurnRequest {
   id: string;
   repoId: string;
   prompt: string;
+  /** Claude Code session id to continue this repo session (conversation + files). */
+  resume?: string;
+}
+
+/** A git branch segment from a repo id — keeps the session branch name valid + stable. */
+function branchForRepo(repoId: string): string {
+  return `lucid/${repoId.replace(/[^A-Za-z0-9._-]/g, '-')}`;
 }
 
 export interface RunCodeTurnDeps {
@@ -23,10 +30,13 @@ function msg(e: unknown): string {
 }
 
 /**
- * Run one coding turn (M7). Resolves the repo via the allowlist, spins a throwaway
- * `git worktree` on a `lucid/<id>` branch off HEAD, runs Claude Code there in auto
- * mode (streaming narration + tool_call events), and on completion returns the diff.
- * The worktree is always removed at the end — v1 shows the diff; Apply/Discard is #280.
+ * Run one coding turn (M7). Resolves the repo via the allowlist, attaches a
+ * `git worktree` on the session's stable `lucid/<repoId>` branch (created off HEAD
+ * on the first turn; re-attached on resume so prior turns' commits are present),
+ * runs Claude Code there in auto mode (streaming narration + tool_call events), and
+ * on completion returns the diff. `req.resume` threads the conversation via
+ * `--resume`; the session branch threads the files. The worktree is torn down each
+ * turn but the branch is kept (it IS the session's persistent state).
  */
 export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): Promise<void> {
   const { repos, executor, send, signal, model } = deps;
@@ -41,22 +51,22 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
     return;
   }
 
-  const branch = `lucid/${req.id.slice(0, 8)}`;
+  const branch = branchForRepo(req.repoId);
   let wt: Worktree;
   try {
-    wt = await createWorktree(repo.root, branch);
+    wt = await createWorktree(repo.root, branch, { existing: Boolean(req.resume) });
   } catch (err) {
     send({ type: 'error', requestId: req.id, message: `Could not prepare a worktree: ${msg(err)}` });
     return;
   }
 
-  let committed = false;
   try {
     for await (const ev of executor.runStream({
       userPrompt: req.prompt,
       cwd: wt.path,
       permissionMode: 'auto',
       model,
+      resume: req.resume,
       signal,
     })) {
       if (ev.type === 'delta') {
@@ -65,9 +75,10 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
         send({ type: 'tool_call', requestId: req.id, name: ev.name, phase: ev.phase });
       } else if (ev.type === 'done') {
         const diff = await diffWorktree(wt).catch(() => '');
-        // Commit onto the lucid/<id> branch so the work persists — the user can
-        // `git checkout` it on the Mac. Apply/merge from the phone is a follow-up (#280).
-        if (diff.trim()) committed = await commitWorktree(wt, `Lucid: ${req.prompt.slice(0, 72)}`).catch(() => false);
+        // Commit onto the session's lucid/<repoId> branch so each turn's work
+        // persists and the next turn (which re-attaches this branch) sees it. The
+        // user can `git checkout` it on the Mac. Apply/merge from the phone is #280.
+        if (diff.trim()) await commitWorktree(wt, `Lucid: ${req.prompt.slice(0, 72)}`).catch(() => false);
         send({ type: 'code_result', requestId: req.id, branch, diff, summary: ev.text });
         send({ type: 'done', requestId: req.id, text: ev.text, sessionId: ev.sessionId, costUsd: ev.costUsd });
       }
@@ -75,7 +86,8 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
   } catch (err) {
     send({ type: 'error', requestId: req.id, message: msg(err) });
   } finally {
-    // Keep the branch only if we committed something worth checking out.
-    await removeWorktree(repo.root, wt, { keepBranch: committed });
+    // Always keep the branch — it's the session's persistent state that the next
+    // turn re-attaches. Only the (throwaway) worktree directory is removed.
+    await removeWorktree(repo.root, wt, { keepBranch: true });
   }
 }

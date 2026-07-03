@@ -45,7 +45,8 @@ export function useLucidAsk() {
   const [sessions, setSessions] = React.useState<Record<string, AskMessage[]>>({});
   const [activeSession, setActiveSession] = React.useState<string>(CHAT_SESSION);
   // Claude Code session id per session (captured from each turn's done event) — the
-  // resume handle for continuity. Persisted; not yet sent back (that's the next step).
+  // resume handle for continuity. Persisted and sent back on the next turn (Chat via
+  // ask+resume, a repo session via code+resume) so the thread has memory.
   const [sessionIds, setSessionIds] = React.useState<Record<string, string>>({});
   const [status, setStatus] = React.useState<RoomStatus>('idle');
   const [closeCode, setCloseCode] = React.useState<number | null>(null);
@@ -171,7 +172,8 @@ export function useLucidAsk() {
       const client = clientRef.current;
       const p = prompt.trim();
       if (!client || !p) return;
-      if (activeSession) runTurn(activeSession, p, (cb) => client.code(activeSession, p, cb));
+      if (activeSession)
+        runTurn(activeSession, p, (cb) => client.code(activeSession, p, cb, sessionIds[activeSession]));
       else runTurn(CHAT_SESSION, p, (cb) => client.ask(p, cb, sessionIds[CHAT_SESSION]));
     },
     [activeSession, runTurn, sessionIds],
