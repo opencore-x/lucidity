@@ -33,16 +33,32 @@ export async function diffWorktree(wt: Worktree): Promise<string> {
   return git(wt.path, ['diff', '--cached']);
 }
 
-/** Remove the worktree and delete its branch. Best-effort — never throws. */
-export async function removeWorktree(repoRoot: string, wt: Worktree): Promise<void> {
+/** Commit the staged changes onto the worktree's branch. Returns false if nothing to commit. */
+export async function commitWorktree(wt: Worktree, message: string): Promise<boolean> {
+  try {
+    await git(wt.path, ['commit', '-m', message, '--no-verify']);
+    return true;
+  } catch {
+    return false; // nothing staged / empty commit
+  }
+}
+
+/**
+ * Remove the worktree directory. By default also deletes the branch; pass
+ * `keepBranch` to preserve it (the changes were committed and are worth keeping).
+ * Best-effort — never throws.
+ */
+export async function removeWorktree(repoRoot: string, wt: Worktree, opts: { keepBranch?: boolean } = {}): Promise<void> {
   try {
     await git(repoRoot, ['worktree', 'remove', '--force', wt.path]);
   } catch {
     // ignore — already gone
   }
-  try {
-    await git(repoRoot, ['branch', '-D', wt.branch]);
-  } catch {
-    // ignore — branch may not exist
+  if (!opts.keepBranch) {
+    try {
+      await git(repoRoot, ['branch', '-D', wt.branch]);
+    } catch {
+      // ignore — branch may not exist
+    }
   }
 }

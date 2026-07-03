@@ -19,6 +19,10 @@ export interface AskCallbacks {
   onDelta: (text: string) => void;
   onDone: (full: string, meta: { sessionId?: string; costUsd?: number }) => void;
   onError: (message: string) => void;
+  /** A tool the agent invoked during a coding turn (M7). */
+  onToolCall?: (name: string, phase: 'start' | 'end') => void;
+  /** The diff produced by a coding turn, committed to `branch`. */
+  onCodeResult?: (diff: string, branch: string) => void;
 }
 
 export interface RoomClientOptions {
@@ -41,7 +45,10 @@ type RNWebSocketCtor = new (
 
 function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
   const t = m.type;
-  if (typeof m.requestId === 'string' && (t === 'delta' || t === 'done' || t === 'error' || t === 'tool_call')) {
+  if (
+    typeof m.requestId === 'string' &&
+    (t === 'delta' || t === 'done' || t === 'error' || t === 'tool_call' || t === 'code_result')
+  ) {
     return m as unknown as HarnessStreamEvent;
   }
   return null;
@@ -56,6 +63,7 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
 }
 
 const DEFAULT_FIRST_TOKEN_TIMEOUT = 30_000;
+const CODE_FIRST_TOKEN_TIMEOUT = 90_000; // coding turns can plan for a while before the first tool call
 
 const MAX_RECONNECT_ATTEMPTS = 6;
 
@@ -154,11 +162,16 @@ export class LucidRoomClient {
     return this.enqueue({ kind: 'briefing' }, cb);
   }
 
-  private enqueue(body: Record<string, unknown>, cb: AskCallbacks): string {
+  /** Ask Lucid to code in an allowlisted repo (M7). Slower, so a longer first-token timeout. */
+  code(repoId: string, prompt: string, cb: AskCallbacks): string {
+    return this.enqueue({ kind: 'code', repoId, prompt }, cb, CODE_FIRST_TOKEN_TIMEOUT);
+  }
+
+  private enqueue(body: Record<string, unknown>, cb: AskCallbacks, timeoutMs?: number): string {
     const id = uuidv7();
     this.pending.set(id, cb);
     this.buffers.set(id, '');
-    this.armTimeout(id);
+    this.armTimeout(id, timeoutMs);
 
     const payload = JSON.stringify({ id, stream: true, ...body });
     if (this.ws && this.status === 'open') {
@@ -242,6 +255,12 @@ export class LucidRoomClient {
       this.clearTimeout(ev.requestId); // first/any token → not unreachable
       this.buffers.set(ev.requestId, (this.buffers.get(ev.requestId) ?? '') + ev.text);
       cb.onDelta(ev.text);
+    } else if (ev.type === 'tool_call') {
+      this.clearTimeout(ev.requestId);
+      cb.onToolCall?.(ev.name, ev.phase);
+    } else if (ev.type === 'code_result') {
+      this.clearTimeout(ev.requestId);
+      cb.onCodeResult?.(ev.diff, ev.branch);
     } else if (ev.type === 'done') {
       const full = ev.text || this.buffers.get(ev.requestId) || '';
       this.finish(ev.requestId);
@@ -250,7 +269,6 @@ export class LucidRoomClient {
       this.finish(ev.requestId);
       cb.onError(ev.message);
     }
-    // 'tool_call' is ignored in v1.
   }
 
   private dispatchResponse(resp: HarnessResponse): void {
@@ -263,8 +281,8 @@ export class LucidRoomClient {
     }
   }
 
-  private armTimeout(id: string): void {
-    const ms = this.opts.firstTokenTimeoutMs ?? DEFAULT_FIRST_TOKEN_TIMEOUT;
+  private armTimeout(id: string, override?: number): void {
+    const ms = override ?? this.opts.firstTokenTimeoutMs ?? DEFAULT_FIRST_TOKEN_TIMEOUT;
     const timer = setTimeout(() => {
       const cb = this.pending.get(id);
       this.finish(id);
