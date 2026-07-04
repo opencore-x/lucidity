@@ -34,6 +34,23 @@ function resolveApiUrl(): string {
 const CHAT_SESSION = ''; // the general (no-repo) Chat session
 const EMPTY: AskMessage[] = []; // stable ref for sessions with no transcript yet
 
+// A persisted transcript can hold a turn frozen mid-stream — the app was killed (or
+// Fast Refresh tore the socket down) while Lucid was still replying. No live socket
+// backs it after a reload, so it would spin the thinking animation forever and its
+// stop button would cancel a requestId the daemon finished long ago. Demote any such
+// orphaned 'streaming' turn to a terminal state as we hydrate, so it can't get stuck.
+function healOrphanedTurns(sessions: Record<string, AskMessage[]>): Record<string, AskMessage[]> {
+  const out: Record<string, AskMessage[]> = {};
+  for (const [key, msgs] of Object.entries(sessions)) {
+    out[key] = msgs.map((m) =>
+      m.role === 'lucid' && m.state === 'streaming'
+        ? { ...m, state: 'error', text: m.text || 'Interrupted — this reply was lost on reload.', requestId: undefined }
+        : m,
+    );
+  }
+  return out;
+}
+
 /**
  * Drives the "Ask Lucid" screen: holds one {@link LucidRoomClient}, a transcript
  * of user/lucid turns, and the socket status. Each `send` appends the user turn
@@ -105,7 +122,7 @@ export function useLucidAsk() {
     let alive = true;
     void loadSessions().then((data) => {
       if (alive && data) {
-        setSessions(data.sessions);
+        setSessions(healOrphanedTurns(data.sessions));
         setSessionIds(data.sessionIds);
         if (data.activeSession) setActiveSession(data.activeSession);
       }
