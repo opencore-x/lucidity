@@ -19,6 +19,7 @@ const rid = (n: number) => `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0'
 const baseConfig = (port: number): DaemonConfig => ({
   apiKey: 'luc_test',
   apiUrl: `http://127.0.0.1:${port}`,
+  machineName: 'Test Machine',
   briefingTime: '08:00',
   delivery: 'stdout',
   vaultPath: '/tmp/lucid-nonexistent-vault',

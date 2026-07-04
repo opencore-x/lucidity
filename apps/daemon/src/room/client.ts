@@ -170,11 +170,13 @@ export interface RoomClientHandle {
 
 const MAX_BACKOFF_MS = 30_000;
 
-/** Build the daemon's room URL from the API base, upgrading the scheme to ws/wss. */
-export function roomUrl(apiUrl: string): string {
+/** Build the daemon's room URL from the API base, upgrading the scheme to ws/wss.
+ *  `machine` is advertised to the server for the phone's presence UI. */
+export function roomUrl(apiUrl: string, machine?: string): string {
   const u = new URL('/api/room', apiUrl);
   u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
   u.searchParams.set('role', 'daemon');
+  if (machine) u.searchParams.set('machine', machine);
   return u.toString();
 }
 
@@ -185,7 +187,7 @@ export function roomUrl(apiUrl: string): string {
 export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   const { config, harness, vault, signal, codeHandler, cloneHandler } = opts;
   const log = opts.logger ?? ((m: string) => console.error(`[room] ${m}`));
-  const url = roomUrl(config.apiUrl);
+  const url = roomUrl(config.apiUrl, config.machineName);
   const askContext = () => loadAskContext(config, vault);
   const briefingContext = () => loadBriefingContext(config, vault);
 

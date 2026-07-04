@@ -108,3 +108,37 @@ test('room entry is freed when both peers leave', () => {
   reg.leave('u1', 'daemon', daemon);
   assert.deepEqual(reg.stats(), { users: 0, phones: 0, daemons: 0, paired: 0 });
 });
+
+test('presence reflects daemon connection + machine name', () => {
+  const reg = new RoomRegistry();
+  const phone = fakeSocket();
+  reg.join('u1', 'phone', phone);
+  // Phone alone: daemon offline, no machine.
+  assert.deepEqual(reg.presence('u1'), { daemonConnected: false, machine: null });
+
+  const daemon = fakeSocket();
+  reg.join('u1', 'daemon', daemon, 'Mac Mini');
+  assert.deepEqual(reg.presence('u1'), { daemonConnected: true, machine: 'Mac Mini' });
+
+  // Daemon leaves → offline again, machine cleared.
+  reg.leave('u1', 'daemon', daemon);
+  assert.deepEqual(reg.presence('u1'), { daemonConnected: false, machine: null });
+});
+
+test('peer returns the counterpart socket for server-originated sends', () => {
+  const reg = new RoomRegistry();
+  const phone = fakeSocket();
+  const daemon = fakeSocket();
+  reg.join('u1', 'phone', phone);
+  reg.join('u1', 'daemon', daemon, 'Mac Mini');
+  assert.equal(reg.peer('u1', 'phone'), phone);
+  assert.equal(reg.peer('u1', 'daemon'), daemon);
+  assert.equal(reg.peer('nobody', 'phone'), undefined);
+});
+
+test('a blank machine name is normalized to undefined (offline shows no name)', () => {
+  const reg = new RoomRegistry();
+  const daemon = fakeSocket();
+  reg.join('u1', 'daemon', daemon, '   ');
+  assert.equal(reg.presence('u1').machine, null);
+});

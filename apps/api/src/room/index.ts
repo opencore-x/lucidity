@@ -75,6 +75,16 @@ function requestIdOf(data: string | ArrayBuffer | Uint8Array): string | null {
   }
 }
 
+/** Push the current daemon presence to a user's phone, if one is connected. Called
+ *  when the phone joins (so it learns immediately) and whenever the daemon
+ *  joins/leaves (so the phone updates live). Server-originated — not forwarded. */
+function pushPresence(userId: string): void {
+  const phone = registry.peer(userId, 'phone');
+  if (!phone) return;
+  const { daemonConnected, machine } = registry.presence(userId);
+  phone.send(JSON.stringify({ type: 'presence', daemonConnected, machine }));
+}
+
 /**
  * Build the `/api/room` handler. Authentication runs at the handshake (before the
  * peer is bridged): the daemon presents `Authorization: Bearer luc_…`, the phone
@@ -89,6 +99,9 @@ export function createRoomHandler(
     const user = await authenticate(c);
     const userId = user?.id ?? null; // null → closed in onOpen with a policy code
     const role = roleFromQuery(c.req.query('role'));
+    // The daemon advertises its machine name (e.g. "Mac Mini") so the phone's
+    // presence UI can name it. Read at the handshake, like `role`.
+    const machine = c.req.query('machine');
 
     // Captured so a late close from a superseded connection can't evict the live one.
     let joined: WSContext<NodeWebSocket> | null = null;
@@ -103,9 +116,12 @@ export function createRoomHandler(
           ws.close(4400, 'role query must be "phone" or "daemon"');
           return;
         }
-        registry.join(userId, role, ws);
+        registry.join(userId, role, ws, machine);
         joined = ws;
         trackForHeartbeat(ws.raw);
+        // Presence transparency: a joining phone learns the daemon's state
+        // immediately; a joining daemon updates whatever phone is watching.
+        pushPresence(userId);
       },
 
       onMessage(evt, ws) {
@@ -134,11 +150,17 @@ export function createRoomHandler(
       },
 
       onClose() {
-        if (userId && role && joined) registry.leave(userId, role, joined);
+        if (userId && role && joined) {
+          registry.leave(userId, role, joined);
+          pushPresence(userId); // daemon dropped → tell the phone it's offline
+        }
       },
 
       onError() {
-        if (userId && role && joined) registry.leave(userId, role, joined);
+        if (userId && role && joined) {
+          registry.leave(userId, role, joined);
+          pushPresence(userId);
+        }
       },
     };
   });
