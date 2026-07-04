@@ -2,7 +2,7 @@ import * as React from 'react';
 import { View, Text, Pressable, ScrollView as RNScrollView, ActivityIndicator, Modal, TextInput } from 'react-native';
 import { Stack } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
-import { Host, ZStack, VStack, ScrollView, Text as UIText } from '@expo/ui/swift-ui';
+import { Host, ZStack, VStack, HStack, ScrollView, Image, Text as UIText } from '@expo/ui/swift-ui';
 import {
   frame,
   padding,
@@ -14,10 +14,12 @@ import {
   shapes,
   contentShape,
   onLongPressGesture,
+  symbolEffect,
 } from '@expo/ui/swift-ui/modifiers';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import { LucidComposer } from '@/components/native/LucidComposer';
 import { RepoWheel } from '@/components/native/RepoWheel';
+import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import { layout } from '@/lib/layout';
@@ -26,7 +28,6 @@ import { useLucidAsk, type AskMessage } from '@/hooks/useLucidAsk';
 const ACCENT = '#0A84FF';
 const MUTED = '#8E8E93';
 const YELLOW = '#FFCC00'; // in-progress dot
-const WARN = '#FF9F0A'; // amber — a state that needs attention on the Mac
 
 const fullWidthLeading = frame({ maxWidth: Infinity, alignment: 'leading' });
 
@@ -141,7 +142,24 @@ function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
     return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>Stopped.</UIText>;
   }
   if (working && !msg.text && !hasTools) {
-    return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>{`${thinkingWord}…`}</UIText>;
+    // Real animated icon: a native SF Symbol that shimmers via `variableColor`,
+    // inline with the rotating word — no floating overlay to mis-align over the text.
+    return (
+      <HStack spacing={7} modifiers={[fullWidthLeading]}>
+        <Image
+          systemName="sparkles"
+          size={16}
+          color={ACCENT}
+          modifiers={[
+            symbolEffect(
+              { effect: 'variableColor', fillStyle: 'cumulative', playbackStyle: 'reversing', inactiveLayers: 'dim' },
+              { options: { repeat: 'continuous' } },
+            ),
+          ]}
+        />
+        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{`${thinkingWord}…`}</UIText>
+      </HStack>
+    );
   }
 
   const diffForDisplay = msg.diff && msg.diff.length > 6000 ? msg.diff.slice(0, 6000) + '\n…(truncated)' : msg.diff;
@@ -179,62 +197,6 @@ function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
       ) : null}
       <CopiedNote copied={copied} />
     </VStack>
-  );
-}
-
-function ConnectionBar({
-  status,
-  closeCode,
-  daemonConnected,
-  machine,
-  onReconnect,
-  bg,
-  border,
-}: {
-  status: string;
-  closeCode: number | null;
-  daemonConnected: boolean;
-  machine: string | null;
-  onReconnect: () => void;
-  bg: string;
-  border: string;
-}) {
-  // Fully healthy — our socket is up AND the daemon is in the room. No bar.
-  if (status === 'open' && daemonConnected) return null;
-
-  // Each distinct failure point gets its own transparent, machine-named state.
-  let label: string;
-  let spinner = false;
-  let retry = false;
-  let dot: string | null = null;
-  if (status === 'connecting') {
-    label = `Connecting to ${machine ?? 'Lucid'}…`;
-    spinner = true;
-  } else if (status === 'open') {
-    // Our socket is up, but the daemon isn't connected — the Mac is off/asleep or
-    // the daemon isn't running. A phone retry won't help; it must come back on the Mac.
-    label = `${machine ?? 'Your Mac'} is offline — start the Lucid daemon`;
-    dot = WARN;
-  } else if (closeCode === 4401) {
-    label = 'Not signed in — sign in again';
-    retry = true;
-    dot = WARN;
-  } else {
-    label = `Can’t reach Lucid — same Wi‑Fi as ${machine ?? 'your Mac'}?`;
-    retry = true;
-    dot = '#FF6B6B';
-  }
-
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: bg, borderBottomWidth: 1, borderBottomColor: border }}>
-      {spinner ? <ActivityIndicator size="small" color={MUTED} /> : dot ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: dot }} /> : null}
-      <Text style={{ color: MUTED, fontSize: 13 }}>{label}</Text>
-      {retry ? (
-        <Pressable onPress={onReconnect} hitSlop={12}>
-          <Text style={{ color: ACCENT, fontSize: 13, fontWeight: '600' }}>Retry</Text>
-        </Pressable>
-      ) : null}
-    </View>
   );
 }
 
@@ -329,6 +291,8 @@ export default function AskLucidScreen() {
 
   const { messages, status, sending, closeCode, daemonConnected, machine, repos, activeSession, setActiveSession, openSessions, inProgress, submit, reconnect, stop, closeSession, cloneRepo } =
     useLucidAsk();
+  // Debounced so a brief socket flap (e.g. the daemon restarting) doesn't flash the toast.
+  const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode));
   const [showWheel, setShowWheel] = React.useState(false);
   const [cloneOpen, setCloneOpen] = React.useState(false);
   const NEW_REPO = '__new__';
@@ -347,7 +311,6 @@ export default function AskLucidScreen() {
   return (
     <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
       <Stack.Screen options={{ title: activeSession ? activeSession : 'Lucid', headerShown: !showWheel }} />
-      <ConnectionBar status={status} closeCode={closeCode} daemonConnected={daemonConnected} machine={machine} onReconnect={reconnect} bg={colors.card} border={colors.border} />
       {openSessions.length > 1 || repos.length > 0 ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: colors.card, borderBottomWidth: 1, borderBottomColor: colors.border }}>
           <RNScrollView
@@ -409,6 +372,9 @@ export default function AskLucidScreen() {
           />
         </ZStack>
       </Host>
+      {/* Connection status as a floating Liquid Glass toast — absolutely positioned just
+          above the composer (rides up with the keyboard), so it never shifts the layout. */}
+      <ConnectionToast state={connState} machine={machine} onReconnect={reconnect} colorScheme={scheme} />
       {showWheel ? (
         <RepoWheel
           items={wheelItems}
