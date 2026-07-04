@@ -47,7 +47,19 @@ const UNSAFE_ENV_PREFIXES = ['LD_', 'DYLD_', 'BASH_FUNC_', 'GIT_CONFIG', 'NPM_CO
  * write into the daemon's cwd. Only coding runs (which set `permissionMode`) or
  * explicit MCP-agentic runs get file/exec tools. Applied when neither is set.
  */
-const CONVERSATIONAL_DISALLOWED_TOOLS = 'Bash,Write,Edit,MultiEdit,NotebookEdit';
+// Passed as separate args (--disallowedTools is variadic in Claude Code 2.x).
+// MultiEdit is gone in 2.x (folded into Edit) — including it just logs a warning.
+const CONVERSATIONAL_DISALLOWED_TOOLS = ['Bash', 'Write', 'Edit', 'NotebookEdit'];
+
+/** Feed the prompt to `claude --print` over stdin, not as a positional arg — the
+ *  variadic `--disallowedTools` would otherwise swallow a trailing prompt. */
+function writePromptToStdin(child: ReturnType<typeof spawn>, prompt: string): void {
+  const stdin = child.stdin;
+  if (!stdin) return;
+  stdin.on('error', () => {}); // ignore EPIPE if the CLI exits before we finish writing
+  stdin.write(prompt);
+  stdin.end();
+}
 
 /** Remove exec-hijack env vars (exact keys + prefixes). Returns a fresh object. */
 export function stripUnsafeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -148,9 +160,10 @@ export class ClaudeCodeExecutor implements AgentExecutor {
       const child = spawn(this.command, args, {
         env,
         cwd: input.cwd,
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: ['pipe', 'pipe', 'pipe'],
         signal: controller.signal,
       });
+      writePromptToStdin(child, input.userPrompt);
 
       let stdout = '';
       let stderr = '';
@@ -217,7 +230,8 @@ export class ClaudeCodeExecutor implements AgentExecutor {
       else input.signal.addEventListener('abort', onAbort, { once: true });
     }
 
-    const child = spawn(this.command, args, { env, cwd: input.cwd, stdio: ['ignore', 'pipe', 'pipe'], signal: controller.signal });
+    const child = spawn(this.command, args, { env, cwd: input.cwd, stdio: ['pipe', 'pipe', 'pipe'], signal: controller.signal });
+    writePromptToStdin(child, input.userPrompt);
     let stderr = '';
     child.stderr?.on('data', (chunk: Buffer) => {
       stderr += chunk.toString();
@@ -291,8 +305,9 @@ export class ClaudeCodeExecutor implements AgentExecutor {
     }
     if (input.permissionMode) args.push('--permission-mode', input.permissionMode);
     if (input.allowedTools?.length) args.push('--allowedTools', input.allowedTools.join(','));
-    if (!input.permissionMode && !input.mcp) args.push('--disallowedTools', CONVERSATIONAL_DISALLOWED_TOOLS);
-    args.push(input.userPrompt);
+    if (!input.permissionMode && !input.mcp) args.push('--disallowedTools', ...CONVERSATIONAL_DISALLOWED_TOOLS);
+    // Prompt goes on stdin, never as a positional arg: --disallowedTools is variadic
+    // in Claude Code 2.x and would otherwise swallow the trailing prompt as deny rules.
     return args;
   }
 
@@ -303,16 +318,15 @@ export class ClaudeCodeExecutor implements AgentExecutor {
     if (model) args.push('--model', model);
     if (input.permissionMode) args.push('--permission-mode', input.permissionMode);
     if (input.allowedTools?.length) args.push('--allowedTools', input.allowedTools.join(','));
-    if (!input.permissionMode && !input.mcp) args.push('--disallowedTools', CONVERSATIONAL_DISALLOWED_TOOLS);
     if (input.mcp) {
       args.push('--mcp-config', input.mcp.configPath, '--strict-mcp-config');
       if (input.mcp.allowedTools?.length) {
         args.push('--allowedTools', input.mcp.allowedTools.join(','));
       }
     }
-    // Prompt as the trailing positional arg. Fine for controlled prompts;
-    // switch to stdin for arbitrary/large input in later chunks.
-    args.push(input.userPrompt);
+    // --disallowedTools is variadic — keep it last so it can't swallow a later flag,
+    // and pass the prompt on stdin (below) rather than as a trailing positional.
+    if (!input.permissionMode && !input.mcp) args.push('--disallowedTools', ...CONVERSATIONAL_DISALLOWED_TOOLS);
     return args;
   }
 
