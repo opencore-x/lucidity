@@ -169,7 +169,10 @@ export class LucidRoomClient {
     ws.onclose = (e: WebSocketCloseEvent) => {
       this.ws = null;
       this.stopKeepalive();
-      this.failAll('Disconnected from Lucid.');
+      // Quietly end any in-flight turns on a drop — the connection toast now owns all
+      // disconnect messaging, so no red "Disconnected from Lucid." line in the transcript.
+      // They stay recoverable: a late event within the grace window still revives them.
+      this.failAll('');
       if (typeof e?.code === 'number') this.opts.onClose?.(e.code);
       if (this.closedByUser) {
         this.setStatus('closed');
@@ -196,14 +199,16 @@ export class LucidRoomClient {
     }
   }
 
-  /** Auto-reconnect with capped backoff; gives up (status 'closed') after MAX_RECONNECT_ATTEMPTS. */
+  /** Auto-reconnect with capped backoff — forever. After MAX_RECONNECT_ATTEMPTS misses
+   *  we surface the degraded 'closed' state (the UI offers a Retry affordance), but we
+   *  KEEP retrying at the capped interval so the socket self-heals the moment the
+   *  network/server returns. A dropped connection must never become permanently dead —
+   *  that was the "Can't reach Lucid" that stuck until a manual retry. */
   private scheduleReconnect(): void {
     if (this.closedByUser || this.reconnectTimer) return;
-    if (this.attempt >= MAX_RECONNECT_ATTEMPTS) {
-      this.setStatus('closed'); // gave up → UI offers a last-resort Retry
-      return;
-    }
-    this.setStatus('connecting'); // "Reconnecting…" — passive, no button
+    // 'connecting' → passive spinner while we're still within the fast retries;
+    // 'closed' → degraded (show Retry) once we've missed enough, but we keep trying.
+    this.setStatus(this.attempt >= MAX_RECONNECT_ATTEMPTS ? 'closed' : 'connecting');
     const delay = Math.min(1000 * 2 ** this.attempt, 15_000) + Math.floor(Math.random() * 500);
     this.attempt++;
     this.reconnectTimer = setTimeout(() => {

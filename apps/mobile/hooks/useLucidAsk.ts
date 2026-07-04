@@ -34,19 +34,19 @@ function resolveApiUrl(): string {
 const CHAT_SESSION = ''; // the general (no-repo) Chat session
 const EMPTY: AskMessage[] = []; // stable ref for sessions with no transcript yet
 
-// A persisted transcript can hold a turn frozen mid-stream — the app was killed (or
-// Fast Refresh tore the socket down) while Lucid was still replying. No live socket
-// backs it after a reload, so it would spin the thinking animation forever and its
-// stop button would cancel a requestId the daemon finished long ago. Demote any such
-// orphaned 'streaming' turn to a terminal state as we hydrate, so it can't get stuck.
+// Strip transient turns from a persisted transcript on hydrate. Two kinds can't
+// survive a reload and shouldn't be restored:
+//  - a turn frozen mid-stream ('streaming') — no live socket backs it, so it would
+//    spin the thinking animation forever and its stop button would cancel a request
+//    the daemon finished long ago;
+//  - a past error turn ('error') — a stale connection/timeout failure (e.g. an old
+//    "Disconnected from Lucid.") that got saved into the message text; the live
+//    connection toast owns that state now, so it's pure noise on relaunch.
+// Both are dropped; done/cancelled turns (real history) are kept.
 function healOrphanedTurns(sessions: Record<string, AskMessage[]>): Record<string, AskMessage[]> {
   const out: Record<string, AskMessage[]> = {};
   for (const [key, msgs] of Object.entries(sessions)) {
-    out[key] = msgs.map((m) =>
-      m.role === 'lucid' && m.state === 'streaming'
-        ? { ...m, state: 'error', text: m.text || 'Interrupted — this reply was lost on reload.', requestId: undefined }
-        : m,
-    );
+    out[key] = msgs.filter((m) => !(m.role === 'lucid' && (m.state === 'streaming' || m.state === 'error')));
   }
   return out;
 }
