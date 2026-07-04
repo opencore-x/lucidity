@@ -111,7 +111,7 @@ export function ConnectionToast({
       entering={FadeInUp.duration(220)}
       exiting={FadeOutDown.duration(180)}
       pointerEvents="box-none"
-      style={{ position: 'absolute', bottom, left: 16, right: 16, alignItems: 'center' }}>
+      style={{ position: 'absolute', bottom, left: 16, right: 16, alignItems: 'flex-start' }}>
       <Host matchContents colorScheme={colorScheme}>
         <HStack spacing={8} modifiers={[padding({ horizontal: 14, vertical: 9 }), glassEffect({ glass: { variant: 'regular' }, shape: 'capsule' })]}>
           {icon}
