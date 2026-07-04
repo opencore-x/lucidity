@@ -2,8 +2,19 @@ import * as React from 'react';
 import { View, Text, Pressable, ScrollView as RNScrollView, ActivityIndicator, Modal, TextInput } from 'react-native';
 import { Stack } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
-import { Host, ZStack, VStack, HStack, ScrollView, Button, Image, Text as UIText } from '@expo/ui/swift-ui';
-import { frame, padding, foregroundStyle, background, font, buttonStyle, scrollDismissesKeyboard, defaultScrollAnchor, shapes } from '@expo/ui/swift-ui/modifiers';
+import { Host, ZStack, VStack, ScrollView, Text as UIText } from '@expo/ui/swift-ui';
+import {
+  frame,
+  padding,
+  foregroundStyle,
+  background,
+  font,
+  scrollDismissesKeyboard,
+  defaultScrollAnchor,
+  shapes,
+  contentShape,
+  onLongPressGesture,
+} from '@expo/ui/swift-ui/modifiers';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import { LucidComposer } from '@/components/native/LucidComposer';
 import { RepoWheel } from '@/components/native/RepoWheel';
@@ -18,29 +29,57 @@ const YELLOW = '#FFCC00'; // in-progress dot
 
 const fullWidthLeading = frame({ maxWidth: Infinity, alignment: 'leading' });
 
+/** Copy `text` on a long press (no button/icon), with a small "Copied" note that fades after a beat. */
+function useCopyOnLongPress(text: string) {
+  const [copied, setCopied] = React.useState(false);
+  const modifiers = text
+    ? [contentShape(shapes.rectangle()), onLongPressGesture(() => {
+        void Clipboard.setStringAsync(text);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      })]
+    : [];
+  return { copied, modifiers };
+}
+
+function CopiedNote({ copied }: { copied: boolean }) {
+  if (!copied) return null;
+  return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 11 })]}>Copied</UIText>;
+}
+
 function UserBubble({ text }: { text: string }) {
+  const { copied, modifiers } = useCopyOnLongPress(text);
   return (
-    <HStack modifiers={[frame({ maxWidth: Infinity, alignment: 'trailing' })]}>
+    <VStack alignment="trailing" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'trailing' })]}>
       <UIText
         modifiers={[
           foregroundStyle('#FFFFFF'),
           font({ size: 16 }),
           padding({ horizontal: 14, vertical: 9 }),
           background(ACCENT, shapes.roundedRectangle({ cornerRadius: 18 })),
+          ...modifiers,
         ]}>
         {text}
       </UIText>
-    </HStack>
+      <CopiedNote copied={copied} />
+    </VStack>
   );
 }
 
 function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
-  const [copied, setCopied] = React.useState(false);
   const hasTools = !!msg.tools && msg.tools.length > 0;
   const working = msg.state === 'streaming';
+  // Copy the diff for a coding turn, else the raw markdown reply.
+  const copyText = msg.diff ?? msg.text;
+  const { copied, modifiers: copyModifiers } = useCopyOnLongPress(copyText);
 
   if (msg.state === 'error') {
-    return <UIText modifiers={[foregroundStyle('#FF6B6B'), font({ size: 15 }), fullWidthLeading]}>{msg.text}</UIText>;
+    return (
+      <VStack alignment="leading" spacing={2} modifiers={[fullWidthLeading, ...copyModifiers]}>
+        <UIText modifiers={[foregroundStyle('#FF6B6B'), font({ size: 15 }), fullWidthLeading]}>{msg.text}</UIText>
+        <CopiedNote copied={copied} />
+      </VStack>
+    );
   }
   if (msg.state === 'cancelled' && !msg.text && !hasTools) {
     return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>Stopped.</UIText>;
@@ -49,17 +88,10 @@ function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
     return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>Lucid is thinking…</UIText>;
   }
 
-  // Copy the diff for a coding turn, else the raw markdown reply.
-  const copyText = msg.diff ?? msg.text;
-  const onCopy = () => {
-    void Clipboard.setStringAsync(copyText);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
-  const diffForDisplay = msg.diff && msg.diff.length > 6000 ? msg.diff.slice(0, 6000) + '\n…(truncated — Copy for the full diff)' : msg.diff;
+  const diffForDisplay = msg.diff && msg.diff.length > 6000 ? msg.diff.slice(0, 6000) + '\n…(truncated)' : msg.diff;
 
   return (
-    <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading]}>
+    <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading, ...copyModifiers]}>
       {hasTools ? (
         <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12, design: 'monospaced' }), fullWidthLeading]}>
           {`🔧 ${msg.tools!.join(' · ')}${working ? '…' : ''}`}
@@ -77,16 +109,7 @@ function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
       {msg.state === 'cancelled' ? (
         <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 }), fullWidthLeading]}>Stopped</UIText>
       ) : null}
-      {(msg.state === 'done' || msg.state === 'cancelled') && copyText ? (
-        <Button onPress={onCopy} modifiers={[buttonStyle('plain')]}>
-          <HStack spacing={4} alignment="center">
-            <Image systemName={copied ? 'checkmark' : 'doc.on.doc'} size={12} color={MUTED} />
-            <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 })]}>
-              {copied ? 'Copied' : msg.diff ? 'Copy diff' : 'Copy'}
-            </UIText>
-          </HStack>
-        </Button>
-      ) : null}
+      <CopiedNote copied={copied} />
     </VStack>
   );
 }
@@ -220,7 +243,7 @@ export default function AskLucidScreen() {
   const NEW_REPO = '__new__';
   const wheelItems = React.useMemo(
     () => [
-      { id: '', label: '💬 Chat' },
+      { id: '', label: 'Lucid' },
       ...repos.map((r) => ({ id: r.id, label: r.id })),
       { id: NEW_REPO, label: '＋ New repo…' },
     ],
@@ -260,7 +283,7 @@ export default function AskLucidScreen() {
                   style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 11, paddingVertical: 5, borderRadius: 14, backgroundColor: isActive ? ACCENT : 'transparent', borderWidth: 1, borderColor: isActive ? ACCENT : colors.border }}>
                   {busy ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: YELLOW }} /> : null}
                   <Text numberOfLines={1} style={{ color: isActive ? '#FFFFFF' : COLORS[scheme].foreground, fontSize: 13, fontWeight: isActive ? '600' : '400' }}>
-                    {key ? `📁 ${key}` : '💬 Chat'}
+                    {key ? key : 'Lucid'}
                   </Text>
                   {isActive ? (
                     <Pressable onPress={() => closeSession(key)} hitSlop={10} style={{ marginLeft: 3, marginRight: -2 }}>

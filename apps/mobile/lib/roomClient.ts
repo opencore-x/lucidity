@@ -80,6 +80,16 @@ const CODE_FIRST_TOKEN_TIMEOUT = 90_000; // coding turns can plan for a while be
 const MAX_RECONNECT_ATTEMPTS = 6;
 const RETRY_DELAY_MS = 2_500; // room says daemon offline → wait for it to re-dial, then resend once
 
+// How long a "gave up" request (timeout or disconnect) stays recoverable before we
+// truly forget it. The daemon keeps running `claude -p` independent of the phone's
+// socket (only an explicit `cancel` stops it), and the room's registry forwards by
+// last-writer-wins — so a request that outlives a screen-lock/reconnect still
+// reaches whichever socket is live when its reply is sent. A push notification on
+// completion would be the complete fix for the "phone was fully offline right when
+// the reply landed" gap this can't cover, but that needs the paid Apple Developer
+// Program (not yet enrolled) — this client-side grace window is the interim.
+const LOST_GRACE_MS = 10 * 60 * 1000;
+
 export class LucidRoomClient {
   private ws: WebSocket | null = null;
   private status: RoomStatus = 'idle';
@@ -90,6 +100,11 @@ export class LucidRoomClient {
   // replies with a retryable error) can auto-resend ONCE — self-healing.
   private readonly sent = new Map<string, { payload: string; timeoutMs?: number }>();
   private readonly retried = new Set<string>();
+  // Requests the client gave up on (timeout or disconnect) but kept alive — see
+  // `markLost`. Not deleted from `pending`/`buffers`/`sent` so a late-arriving real
+  // reply can still land and correct the UI instead of being silently dropped.
+  private readonly lost = new Set<string>();
+  private readonly lostTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private outbox: string[] = [];
   private closedByUser = false;
   // Auto-reconnect state: a dropped socket heals itself with capped backoff, so
@@ -290,6 +305,7 @@ export class LucidRoomClient {
   private dispatchStream(ev: HarnessStreamEvent): void {
     const cb = this.pending.get(ev.requestId);
     if (!cb) return;
+    this.recoverIfLost(ev.requestId); // proof of life — this request wasn't actually dead
     if (ev.type === 'delta') {
       this.clearTimeout(ev.requestId); // first/any token → not unreachable
       this.buffers.set(ev.requestId, (this.buffers.get(ev.requestId) ?? '') + ev.text);
@@ -337,6 +353,7 @@ export class LucidRoomClient {
   private dispatchResponse(resp: HarnessResponse): void {
     const cb = this.pending.get(resp.requestId);
     if (!cb) return;
+    this.recoverIfLost(resp.requestId);
     this.finish(resp.requestId);
     if (resp.kind === 'ask' || resp.kind === 'briefing') {
       const sessionId = 'sessionId' in resp ? resp.sessionId : undefined;
@@ -350,8 +367,9 @@ export class LucidRoomClient {
     const ms = override ?? this.opts.firstTokenTimeoutMs ?? DEFAULT_FIRST_TOKEN_TIMEOUT;
     const timer = setTimeout(() => {
       const cb = this.pending.get(id);
-      this.finish(id);
-      cb?.onError("Lucid didn't respond. Is your Mac (the Lucid daemon) running and signed in to the same account?");
+      if (!cb) return;
+      this.clearTimeout(id);
+      this.markLost(id, cb, "Lucid didn't respond. Is your Mac (the Lucid daemon) running and signed in to the same account?");
     }, ms);
     this.timers.set(id, timer);
   }
@@ -370,20 +388,57 @@ export class LucidRoomClient {
     this.buffers.delete(id);
     this.sent.delete(id);
     this.retried.delete(id);
+    this.lost.delete(id);
+    const lt = this.lostTimers.get(id);
+    if (lt) {
+      clearTimeout(lt);
+      this.lostTimers.delete(id);
+    }
+  }
+
+  /**
+   * The client gave up on `id` (first-token timeout, or the socket dropped) without
+   * daemon confirmation either way. Surfaces the error now (honest UX — don't hide
+   * the stall) but keeps `id` in `pending`/`buffers` for `LOST_GRACE_MS`: the room
+   * forwards by last-writer-wins, so if the daemon is still working and the phone
+   * reconnects before it replies, the real event still lands and `recoverIfLost`
+   * un-does this — turning a false "didn't respond" into the actual answer.
+   */
+  private markLost(id: string, cb: AskCallbacks, message: string): void {
+    if (this.lost.has(id)) return; // already in limbo (e.g. a second disconnect)
+    this.lost.add(id);
+    cb.onError(message);
+    const timer = setTimeout(() => {
+      if (!this.lost.has(id)) return; // recovered meanwhile
+      this.finish(id);
+    }, LOST_GRACE_MS);
+    this.lostTimers.set(id, timer);
+  }
+
+  /** A real event arrived for `id` — it wasn't actually dead. Clears the grace timer;
+   *  callers still run their normal handling afterward. */
+  private recoverIfLost(id: string): void {
+    if (!this.lost.delete(id)) return;
+    const t = this.lostTimers.get(id);
+    if (t) {
+      clearTimeout(t);
+      this.lostTimers.delete(id);
+    }
   }
 
   private failAll(message: string): void {
-    for (const [, cb] of this.pending) cb.onError(message);
-    this.clearAllTimers();
-    this.pending.clear();
-    this.buffers.clear();
-    this.sent.clear();
-    this.retried.clear();
+    for (const [id, cb] of this.pending) {
+      if (this.lost.has(id)) continue; // already given up on from an earlier failure
+      this.clearTimeout(id);
+      this.markLost(id, cb, message);
+    }
   }
 
   private clearAllTimers(): void {
     for (const [, t] of this.timers) clearTimeout(t);
     this.timers.clear();
+    for (const [, t] of this.lostTimers) clearTimeout(t);
+    this.lostTimers.clear();
   }
 
   private setStatus(status: RoomStatus): void {
