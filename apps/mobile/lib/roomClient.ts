@@ -38,6 +38,8 @@ export interface RoomClientOptions {
   onStatus?: (status: RoomStatus) => void;
   /** Raw close code (e.g. 4401 unauthorized) for diagnostics. */
   onClose?: (code: number) => void;
+  /** Daemon presence pushed by the server: is the Mac's daemon connected, and its name. */
+  onPresence?: (daemonConnected: boolean, machine: string | null) => void;
   /** Ms to wait for a first token before declaring the daemon unreachable. */
   firstTokenTimeoutMs?: number;
 }
@@ -77,6 +79,12 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
 const DEFAULT_FIRST_TOKEN_TIMEOUT = 30_000;
 const CODE_FIRST_TOKEN_TIMEOUT = 90_000; // coding turns can plan for a while before the first tool call
 
+// The room server pings every 15s and terminates a socket that doesn't answer.
+// React Native's WebSocket doesn't reliably auto-pong protocol pings, so we send a
+// tiny app-level keepalive well under that window — the server marks a socket alive
+// on ANY inbound frame. Without this the phone gets reaped every ~15-30s and flaps.
+const KEEPALIVE_MS = 10_000;
+
 const MAX_RECONNECT_ATTEMPTS = 6;
 const RETRY_DELAY_MS = 2_500; // room says daemon offline → wait for it to re-dial, then resend once
 
@@ -112,6 +120,7 @@ export class LucidRoomClient {
   // it gives up (status 'closed') and the UI offers a last-resort Retry.
   private connecting = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
   private attempt = 0;
 
   constructor(private readonly opts: RoomClientOptions) {}
@@ -149,6 +158,7 @@ export class LucidRoomClient {
       const out = this.outbox;
       this.outbox = [];
       for (const payload of out) ws.send(payload);
+      this.startKeepalive();
     };
     ws.onmessage = (e: WebSocketMessageEvent) => {
       this.handleMessage(typeof e.data === 'string' ? e.data : String(e.data));
@@ -158,6 +168,7 @@ export class LucidRoomClient {
     };
     ws.onclose = (e: WebSocketCloseEvent) => {
       this.ws = null;
+      this.stopKeepalive();
       this.failAll('Disconnected from Lucid.');
       if (typeof e?.code === 'number') this.opts.onClose?.(e.code);
       if (this.closedByUser) {
@@ -166,6 +177,23 @@ export class LucidRoomClient {
       }
       this.scheduleReconnect();
     };
+  }
+
+  /** Send a tiny keepalive on an interval so the server's heartbeat never reaps us.
+   *  The frame has no `id`/`kind`: the server marks the socket alive and the daemon
+   *  drops it as an unrecognized request. */
+  private startKeepalive(): void {
+    this.stopKeepalive();
+    this.keepaliveTimer = setInterval(() => {
+      if (this.ws && this.status === 'open') this.ws.send('{"t":"ka"}');
+    }, KEEPALIVE_MS);
+  }
+
+  private stopKeepalive(): void {
+    if (this.keepaliveTimer) {
+      clearInterval(this.keepaliveTimer);
+      this.keepaliveTimer = null;
+    }
   }
 
   /** Auto-reconnect with capped backoff; gives up (status 'closed') after MAX_RECONNECT_ATTEMPTS. */
@@ -241,6 +269,7 @@ export class LucidRoomClient {
 
   close(): void {
     this.closedByUser = true;
+    this.stopKeepalive();
     this.clearAllTimers();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -290,6 +319,12 @@ export class LucidRoomClient {
     }
     if (typeof json !== 'object' || json === null) return;
     const msg = json as Record<string, unknown>;
+
+    // Server-pushed daemon presence (not tied to a request).
+    if (msg.type === 'presence') {
+      this.opts.onPresence?.(msg.daemonConnected === true, typeof msg.machine === 'string' ? msg.machine : null);
+      return;
+    }
 
     const ev = asStreamEvent(msg);
     if (ev) {

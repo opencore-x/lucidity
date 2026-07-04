@@ -26,8 +26,40 @@ import { useLucidAsk, type AskMessage } from '@/hooks/useLucidAsk';
 const ACCENT = '#0A84FF';
 const MUTED = '#8E8E93';
 const YELLOW = '#FFCC00'; // in-progress dot
+const WARN = '#FF9F0A'; // amber — a state that needs attention on the Mac
 
 const fullWidthLeading = frame({ maxWidth: Infinity, alignment: 'leading' });
+
+// Original set, in the spirit of (not copied from) Claude Code's rotating spinner
+// verbs — a plain "Thinking…" the whole time a turn is unpredictaby long reads as
+// stuck; cycling a few playful words in Lucid's own voice feels alive instead.
+const THINKING_WORDS = [
+  'Thinking',
+  'Mulling',
+  'Pondering',
+  'Sifting',
+  'Weighing it up',
+  'Chewing on it',
+  'Piecing it together',
+  'Untangling',
+  'Working it out',
+  'Turning it over',
+];
+
+function useThinkingWord(active: boolean): string {
+  const [word, setWord] = React.useState(() => THINKING_WORDS[Math.floor(Math.random() * THINKING_WORDS.length)]!);
+  React.useEffect(() => {
+    if (!active) return;
+    const id = setInterval(() => {
+      setWord((prev) => {
+        const rest = THINKING_WORDS.filter((w) => w !== prev);
+        return rest[Math.floor(Math.random() * rest.length)]!;
+      });
+    }, 1800);
+    return () => clearInterval(id);
+  }, [active]);
+  return word;
+}
 
 /** Copy `text` on a long press (no button/icon), with a small "Copied" note that fades after a beat. */
 function useCopyOnLongPress(text: string) {
@@ -66,12 +98,36 @@ function UserBubble({ text }: { text: string }) {
   );
 }
 
+type ToolMark = { name: string; afterChars: number };
+type Segment = { type: 'text'; text: string } | { type: 'tools'; names: string[] };
+
+/** Interleave narration and tool calls in the order they actually happened (like
+ *  the Claude Code CLI), instead of collapsing every tool call above the reply.
+ *  Consecutive tool calls with no narration between them merge into one line. */
+function buildSegments(text: string, tools: ToolMark[]): Segment[] {
+  const segments: Segment[] = [];
+  let cursor = 0;
+  for (const t of [...tools].sort((a, b) => a.afterChars - b.afterChars)) {
+    const cut = Math.min(Math.max(t.afterChars, cursor), text.length);
+    if (cut > cursor) {
+      segments.push({ type: 'text', text: text.slice(cursor, cut) });
+      cursor = cut;
+    }
+    const last = segments[segments.length - 1];
+    if (last?.type === 'tools') last.names.push(t.name);
+    else segments.push({ type: 'tools', names: [t.name] });
+  }
+  if (cursor < text.length) segments.push({ type: 'text', text: text.slice(cursor) });
+  return segments;
+}
+
 function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
   const working = msg.state === 'streaming';
   // Copy the diff for a coding turn, else the raw markdown reply.
   const copyText = msg.diff ?? msg.text;
   const { copied, modifiers: copyModifiers } = useCopyOnLongPress(copyText);
+  const thinkingWord = useThinkingWord(working && !msg.text && !hasTools);
 
   if (msg.state === 'error') {
     return (
@@ -85,19 +141,31 @@ function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
     return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>Stopped.</UIText>;
   }
   if (working && !msg.text && !hasTools) {
-    return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>Lucid is thinking…</UIText>;
+    return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>{`${thinkingWord}…`}</UIText>;
   }
 
   const diffForDisplay = msg.diff && msg.diff.length > 6000 ? msg.diff.slice(0, 6000) + '\n…(truncated)' : msg.diff;
+  const segments = buildSegments(msg.text, msg.tools ?? []);
 
   return (
     <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading, ...copyModifiers]}>
-      {hasTools ? (
-        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12, design: 'monospaced' }), fullWidthLeading]}>
-          {`🔧 ${msg.tools!.join(' · ')}${working ? '…' : ''}`}
-        </UIText>
-      ) : null}
-      {msg.text ? <MarkdownView content={msg.text} dark={dark} /> : null}
+      {segments.map((seg, i) =>
+        seg.type === 'tools' ? (
+          // One row per call — Claude Code/Codex/Gemini's own style — instead of a
+          // wrench emoji with every name mashed onto one middot-joined line.
+          <VStack key={`tools-${i}`} alignment="leading" spacing={2} modifiers={[fullWidthLeading]}>
+            {seg.names.map((name, j) => (
+              <UIText
+                key={j}
+                modifiers={[foregroundStyle(MUTED), font({ size: 12, design: 'monospaced' }), fullWidthLeading]}>
+                {`●  ${name}${working && i === segments.length - 1 && j === seg.names.length - 1 ? '…' : ''}`}
+              </UIText>
+            ))}
+          </VStack>
+        ) : (
+          <MarkdownView key={`text-${i}`} content={seg.text} dark={dark} />
+        ),
+      )}
       {msg.diff ? (
         <>
           <UIText modifiers={[foregroundStyle(ACCENT), font({ size: 12 }), fullWidthLeading]}>
@@ -117,28 +185,51 @@ function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
 function ConnectionBar({
   status,
   closeCode,
+  daemonConnected,
+  machine,
   onReconnect,
   bg,
   border,
 }: {
   status: string;
   closeCode: number | null;
+  daemonConnected: boolean;
+  machine: string | null;
   onReconnect: () => void;
   bg: string;
   border: string;
 }) {
-  if (status === 'open') return null;
-  const connecting = status === 'connecting';
-  const label = connecting
-    ? 'Connecting to Lucid…'
-    : closeCode === 4401
-      ? 'Not authorized — sign in again.'
-      : 'Not connected to Lucid.';
+  // Fully healthy — our socket is up AND the daemon is in the room. No bar.
+  if (status === 'open' && daemonConnected) return null;
+
+  // Each distinct failure point gets its own transparent, machine-named state.
+  let label: string;
+  let spinner = false;
+  let retry = false;
+  let dot: string | null = null;
+  if (status === 'connecting') {
+    label = `Connecting to ${machine ?? 'Lucid'}…`;
+    spinner = true;
+  } else if (status === 'open') {
+    // Our socket is up, but the daemon isn't connected — the Mac is off/asleep or
+    // the daemon isn't running. A phone retry won't help; it must come back on the Mac.
+    label = `${machine ?? 'Your Mac'} is offline — start the Lucid daemon`;
+    dot = WARN;
+  } else if (closeCode === 4401) {
+    label = 'Not signed in — sign in again';
+    retry = true;
+    dot = WARN;
+  } else {
+    label = `Can’t reach Lucid — same Wi‑Fi as ${machine ?? 'your Mac'}?`;
+    retry = true;
+    dot = '#FF6B6B';
+  }
+
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: bg, borderBottomWidth: 1, borderBottomColor: border }}>
-      {connecting ? <ActivityIndicator size="small" color={MUTED} /> : null}
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: bg, borderBottomWidth: 1, borderBottomColor: border }}>
+      {spinner ? <ActivityIndicator size="small" color={MUTED} /> : dot ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: dot }} /> : null}
       <Text style={{ color: MUTED, fontSize: 13 }}>{label}</Text>
-      {!connecting ? (
+      {retry ? (
         <Pressable onPress={onReconnect} hitSlop={12}>
           <Text style={{ color: ACCENT, fontSize: 13, fontWeight: '600' }}>Retry</Text>
         </Pressable>
@@ -236,7 +327,7 @@ export default function AskLucidScreen() {
   const dark = colorScheme === 'dark';
   const colors = useThemeColors();
 
-  const { messages, status, sending, closeCode, repos, activeSession, setActiveSession, openSessions, inProgress, submit, briefing, reconnect, stop, closeSession, cloneRepo } =
+  const { messages, status, sending, closeCode, daemonConnected, machine, repos, activeSession, setActiveSession, openSessions, inProgress, submit, reconnect, stop, closeSession, cloneRepo } =
     useLucidAsk();
   const [showWheel, setShowWheel] = React.useState(false);
   const [cloneOpen, setCloneOpen] = React.useState(false);
@@ -253,20 +344,11 @@ export default function AskLucidScreen() {
   const bgBusy = React.useMemo(() => Array.from(inProgress).some((k) => k !== activeSession), [inProgress, activeSession]);
   const busyList = React.useMemo(() => Array.from(inProgress), [inProgress]);
 
-  const headerRight = React.useCallback(() => {
-    const disabled = sending || status !== 'open';
-    return (
-      <Pressable onPress={briefing} disabled={disabled} hitSlop={8}>
-        <Text style={{ color: disabled ? MUTED : ACCENT, fontSize: 17 }}>Briefing</Text>
-      </Pressable>
-    );
-  }, [briefing, sending, status]);
-
   return (
     <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
-      <Stack.Screen options={{ title: activeSession ? activeSession : 'Lucid', headerRight, headerShown: !showWheel }} />
-      <ConnectionBar status={status} closeCode={closeCode} onReconnect={reconnect} bg={colors.card} border={colors.border} />
-      {repos.length > 0 ? (
+      <Stack.Screen options={{ title: activeSession ? activeSession : 'Lucid', headerShown: !showWheel }} />
+      <ConnectionBar status={status} closeCode={closeCode} daemonConnected={daemonConnected} machine={machine} onReconnect={reconnect} bg={colors.card} border={colors.border} />
+      {openSessions.length > 1 || repos.length > 0 ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: colors.card, borderBottomWidth: 1, borderBottomColor: colors.border }}>
           <RNScrollView
             horizontal

@@ -13,8 +13,11 @@ export interface AskMessage {
   state?: 'streaming' | 'done' | 'error' | 'cancelled';
   /** The room request id backing a streaming turn, so the stop button can cancel it. */
   requestId?: string;
-  /** Coding turns (M7): tools invoked, in order, + the resulting diff/branch. */
-  tools?: string[];
+  /** Coding turns (M7): tools invoked, each anchored to the `text` offset at the
+   *  moment it started, so the UI can interleave narration and tool calls in the
+   *  order they actually happened (like the Claude Code CLI), plus the resulting
+   *  diff/branch. */
+  tools?: { name: string; afterChars: number }[];
   diff?: string;
   branch?: string;
 }
@@ -53,6 +56,11 @@ export function useLucidAsk() {
   const [status, setStatus] = React.useState<RoomStatus>('idle');
   const [closeCode, setCloseCode] = React.useState<number | null>(null);
   const [repos, setRepos] = React.useState<{ id: string }[]>([]);
+  // Daemon presence pushed by the server: is the Mac's daemon connected, and its
+  // name. `machine` sticks once learned (so we can name it even while reconnecting);
+  // `daemonConnected` resets whenever our own socket isn't open (we can't know then).
+  const [daemonConnected, setDaemonConnected] = React.useState(false);
+  const [machine, setMachine] = React.useState<string | null>(null);
   const clientRef = React.useRef<LucidRoomClient | null>(null);
   const hydratedRef = React.useRef(false);
 
@@ -62,8 +70,15 @@ export function useLucidAsk() {
     const client = new LucidRoomClient({
       url,
       getToken: () => getTokenRef.current(),
-      onStatus: setStatus,
+      onStatus: (s) => {
+        setStatus(s);
+        if (s !== 'open') setDaemonConnected(false); // stale once our socket drops
+      },
       onClose: setCloseCode,
+      onPresence: (connected, m) => {
+        setDaemonConnected(connected);
+        if (m) setMachine(m); // remember the name across reconnects
+      },
     });
     clientRef.current = client;
     void client.connect();
@@ -154,22 +169,31 @@ export function useLucidAsk() {
       // A message can bounce back from 'error' if the client had given up (timeout /
       // disconnect) but the daemon was actually still working and a real event shows
       // up after a reconnect (see LucidRoomClient's lost/recover bookkeeping). In that
-      // case `text` holds the stale "didn't respond" placeholder, not real content —
-      // drop it instead of appending onto it.
-      const freshText = (m: AskMessage) => (m.state === 'error' ? '' : m.text);
+      // case `text`/`tools` hold the stale "didn't respond" placeholder, not real
+      // content — drop them instead of appending onto them.
+      const recovered = (m: AskMessage): AskMessage => (m.state === 'error' ? { ...m, text: '', tools: [] } : m);
 
       const requestId = invoke({
-        onDelta: (t) => patch((m) => ({ ...m, text: freshText(m) + t, state: 'streaming' })),
+        onDelta: (t) => patch((m) => {
+          const r = recovered(m);
+          return { ...r, text: r.text + t, state: 'streaming' };
+        }),
         onToolCall: (name, phase) => {
           if (phase === 'start')
-            patch((m) => ({ ...m, text: freshText(m), tools: [...(m.tools ?? []), name], state: 'streaming' }));
+            patch((m) => {
+              const r = recovered(m);
+              return { ...r, tools: [...(r.tools ?? []), { name, afterChars: r.text.length }], state: 'streaming' };
+            });
         },
-        onCodeResult: (diff, branch) => patch((m) => ({ ...m, diff, branch, state: 'streaming' })),
+        onCodeResult: (diff, branch) => patch((m) => ({ ...recovered(m), diff, branch, state: 'streaming' })),
         onDone: (full, meta) => {
-          patch((m) => ({ ...m, text: full || freshText(m), state: 'done' }));
+          patch((m) => {
+            const r = recovered(m);
+            return { ...r, text: full || r.text, state: 'done' };
+          });
           if (meta.sessionId) setSessionIds((prev) => ({ ...prev, [session]: meta.sessionId as string }));
         },
-        onCancelled: () => patch((m) => ({ ...m, text: freshText(m), state: 'cancelled' })),
+        onCancelled: () => patch((m) => ({ ...recovered(m), state: 'cancelled' })),
         onError: (msg) => patch((m) => ({ ...m, text: m.text || msg, state: 'error' })),
       });
       patch((m) => ({ ...m, requestId }));
@@ -255,6 +279,8 @@ export function useLucidAsk() {
     status,
     sending,
     closeCode,
+    daemonConnected,
+    machine,
     repos,
     activeSession,
     setActiveSession,

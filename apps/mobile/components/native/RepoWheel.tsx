@@ -128,7 +128,16 @@ export function RepoWheel({
   onClose: () => void;
 }) {
   // Open centred on the active session so it isn't top-heavy (items fan above + below).
-  const initialIndex = React.useMemo(() => Math.max(0, items.findIndex((it) => it.id === active)), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // But if the active session sits within the fan's edge zone (e.g. the default
+  // "Lucid" session at index 0 on first launch), centering ON it pins the wheel to
+  // one end with nothing to fan out on the other side — fall back to the middle of
+  // the list instead, so the arc reads well the very first time it opens.
+  const initialIndex = React.useMemo(() => {
+    const activeIndex = items.findIndex((it) => it.id === active);
+    const mid = Math.floor((items.length - 1) / 2);
+    if (activeIndex < 0) return mid;
+    return activeIndex < SPREAD || activeIndex > items.length - 1 - SPREAD ? mid : activeIndex;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const scrollY = useSharedValue(initialIndex * ITEM_H);
   const onScroll = useAnimatedScrollHandler((e) => {
     scrollY.value = e.contentOffset.y;

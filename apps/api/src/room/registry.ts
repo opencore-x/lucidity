@@ -20,6 +20,15 @@ export interface PeerSocket {
 interface RoomPeers {
   phone?: PeerSocket;
   daemon?: PeerSocket;
+  /** Human-friendly name of the daemon's machine (e.g. "Mac Mini"), for the phone's
+   *  presence UI. Set when the daemon joins, cleared when it leaves. */
+  daemonMachine?: string;
+}
+
+/** What the phone needs to render a transparent connection state. */
+export interface Presence {
+  daemonConnected: boolean;
+  machine: string | null;
 }
 
 export interface RoomStats {
@@ -46,13 +55,14 @@ export class RoomRegistry {
    * stale connection from a prior session), it is closed and replaced —
    * last-writer-wins, so a reconnecting phone/daemon cleanly takes over.
    */
-  join(userId: string, role: Role, socket: PeerSocket): void {
+  join(userId: string, role: Role, socket: PeerSocket, machine?: string): void {
     const r = this.room(userId);
     const existing = r[role];
     if (existing && existing !== socket) {
       existing.close(4409, 'replaced by a newer connection');
     }
     r[role] = socket;
+    if (role === 'daemon') r.daemonMachine = machine?.trim() || undefined;
   }
 
   /**
@@ -63,8 +73,23 @@ export class RoomRegistry {
   leave(userId: string, role: Role, socket: PeerSocket): void {
     const r = this.rooms.get(userId);
     if (!r) return;
-    if (r[role] === socket) delete r[role];
+    if (r[role] === socket) {
+      delete r[role];
+      if (role === 'daemon') delete r.daemonMachine;
+    }
     if (!r.phone && !r.daemon) this.rooms.delete(userId);
+  }
+
+  /** The peer socket for (userId, role), if connected — lets the server push a
+   *  server-originated frame (e.g. presence) to one side without forwarding. */
+  peer(userId: string, role: Role): PeerSocket | undefined {
+    return this.rooms.get(userId)?.[role];
+  }
+
+  /** Daemon presence + machine name for a user's phone to render. */
+  presence(userId: string): Presence {
+    const r = this.rooms.get(userId);
+    return { daemonConnected: !!r?.daemon, machine: r?.daemonMachine ?? null };
   }
 
   /**

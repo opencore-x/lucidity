@@ -1,4 +1,4 @@
-import { homedir } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { DELIVERY_CHANNELS, isDeliveryChannel, type DeliveryChannel } from './delivery/index.js';
@@ -21,6 +21,9 @@ export interface DaemonConfig {
   apiKey: string;
   /** API base URL. Default: `http://localhost:3001`. */
   apiUrl: string;
+  /** Friendly machine name shown in the phone's presence UI (e.g. "Mac Mini").
+   *  Default: the OS hostname. */
+  machineName: string;
   /** Daily briefing time, 24h `HH:MM`. Default: `08:00`. */
   briefingTime: string;
   /** Optional model alias/id for the executor (e.g. `haiku` to stay frugal). */
@@ -129,6 +132,9 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
 
   const apiUrl = typeof obj['apiUrl'] === 'string' && obj['apiUrl'] ? obj['apiUrl'] : 'http://localhost:3001';
 
+  const machineName =
+    typeof obj['machineName'] === 'string' && obj['machineName'].trim() ? obj['machineName'].trim() : hostname();
+
   const briefingTime = typeof obj['briefingTime'] === 'string' && obj['briefingTime'] ? obj['briefingTime'] : '08:00';
   if (!isValidTime(briefingTime)) {
     fail(`${CONFIG_PATH}: "briefingTime" must be 24h "HH:MM" (got "${briefingTime}").`);
@@ -174,8 +180,8 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
   const workspaceRoot = workspaceRaw ? expandHome(workspaceRaw) : repoRoots[0];
 
   return {
-    apiKey, apiUrl, briefingTime, model, timezone, oauthToken, delivery, vaultPath, notesPath, reflect, chatPort,
-    weeklyReview, weeklyReviewDay, weeklyReviewTime, repos, repoRoots, workspaceRoot,
+    apiKey, apiUrl, machineName, briefingTime, model, timezone, oauthToken, delivery, vaultPath, notesPath, reflect,
+    chatPort, weeklyReview, weeklyReviewDay, weeklyReviewTime, repos, repoRoots, workspaceRoot,
   };
 }
 

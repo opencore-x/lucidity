@@ -105,6 +105,16 @@ export const ApprovalResponseSchema = z.object({
   decision: z.enum(APPROVAL_DECISIONS),
 });
 
+// Server → phone presence: whether this user's daemon is connected to the room, and
+// its friendly machine name. Pushed when the phone joins and whenever the daemon
+// joins/leaves, so the phone can name the machine and distinguish "my socket is
+// down" from "the daemon is offline". Server-originated — not part of the opaque bridge.
+export const RoomPresenceSchema = z.object({
+  type: z.literal('presence'),
+  daemonConnected: z.boolean(),
+  machine: z.string().nullable(),
+});
+
 // ---- Journal entries -------------------------------------------------------
 
 // One past run in Lucid's journal — a briefing, weekly review, or ask. Sourced
