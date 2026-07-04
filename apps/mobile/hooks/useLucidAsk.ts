@@ -151,17 +151,25 @@ export function useLucidAsk() {
           [session]: (prev[session] ?? []).map((m) => (m.id === lucidId ? fn(m) : m)),
         }));
 
+      // A message can bounce back from 'error' if the client had given up (timeout /
+      // disconnect) but the daemon was actually still working and a real event shows
+      // up after a reconnect (see LucidRoomClient's lost/recover bookkeeping). In that
+      // case `text` holds the stale "didn't respond" placeholder, not real content —
+      // drop it instead of appending onto it.
+      const freshText = (m: AskMessage) => (m.state === 'error' ? '' : m.text);
+
       const requestId = invoke({
-        onDelta: (t) => patch((m) => ({ ...m, text: m.text + t })),
+        onDelta: (t) => patch((m) => ({ ...m, text: freshText(m) + t, state: 'streaming' })),
         onToolCall: (name, phase) => {
-          if (phase === 'start') patch((m) => ({ ...m, tools: [...(m.tools ?? []), name] }));
+          if (phase === 'start')
+            patch((m) => ({ ...m, text: freshText(m), tools: [...(m.tools ?? []), name], state: 'streaming' }));
         },
-        onCodeResult: (diff, branch) => patch((m) => ({ ...m, diff, branch })),
+        onCodeResult: (diff, branch) => patch((m) => ({ ...m, diff, branch, state: 'streaming' })),
         onDone: (full, meta) => {
-          patch((m) => ({ ...m, text: full || m.text, state: 'done' }));
+          patch((m) => ({ ...m, text: full || freshText(m), state: 'done' }));
           if (meta.sessionId) setSessionIds((prev) => ({ ...prev, [session]: meta.sessionId as string }));
         },
-        onCancelled: () => patch((m) => ({ ...m, state: 'cancelled' })),
+        onCancelled: () => patch((m) => ({ ...m, text: freshText(m), state: 'cancelled' })),
         onError: (msg) => patch((m) => ({ ...m, text: m.text || msg, state: 'error' })),
       });
       patch((m) => ({ ...m, requestId }));

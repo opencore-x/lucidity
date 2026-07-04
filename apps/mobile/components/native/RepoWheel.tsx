@@ -12,7 +12,7 @@ import { X } from 'lucide-react-native';
 
 /**
  * The fan-wheel session picker (M6 #284): a curved "cylinder" list of sessions —
- * 💬 Chat + one per allowlisted repo. Each item's rotateX / scale / opacity / x-shift
+ * Lucid + one per allowlisted repo. Each item's rotateX / scale / opacity / x-shift
  * is driven by its distance from the scroll centre, so the list bends around an arc.
  * First cut — the feel gets tuned over device passes. Random/A–Z reorders; search is a
  * fast-follow. With only a repo or two the fan is sparse (add repos to see the full arc).
