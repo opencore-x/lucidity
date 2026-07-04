@@ -1,5 +1,5 @@
 import { projects, projectMembers, tasks, eq, and, or, isNull, inArray, sql } from '@lucidity/db';
-import type { SQL } from 'drizzle-orm';
+import type { SQL } from '@lucidity/db';
 import { db } from './db.js';
 import { forbiddenError, notFoundError } from './errors.js';
 import {
