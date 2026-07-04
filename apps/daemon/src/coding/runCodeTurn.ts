@@ -1,7 +1,8 @@
-import type { AgentExecutor } from '@lucidity/runtime';
+import type { AgentExecutor, ExecutorStreamEvent } from '@lucidity/runtime';
 import type { RepoEntry } from '../config.js';
 import { resolveRepo } from './repos.js';
 import { ensureSessionWorktree, diffWorktree, commitWorktree, type Worktree } from './worktree.js';
+import { consumeResumed, RESUME_FIRST_OUTPUT_MS } from '../streamDeadline.js';
 
 export interface CodeTurnRequest {
   id: string;
@@ -61,39 +62,38 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
   }
 
   const runStream = executor.runStream.bind(executor);
-  // Drive one Claude Code run into the phone. Returns whether it produced anything —
-  // a resumed run whose session id is unknown ends silently (no output, no done), the
-  // signal we use to self-heal below.
-  async function drive(resume: string | undefined): Promise<{ sawOutput: boolean }> {
-    let sawOutput = false;
-    for await (const ev of runStream({ userPrompt: req.prompt, cwd: wt.path, permissionMode: 'auto', model, resume, signal })) {
-      if (ev.type === 'delta') {
-        sawOutput = true;
-        send({ type: 'delta', requestId: req.id, text: ev.text });
-      } else if (ev.type === 'tool_call') {
-        sawOutput = true;
-        send({ type: 'tool_call', requestId: req.id, name: ev.name, phase: ev.phase });
-      } else if (ev.type === 'done') {
-        sawOutput = true;
-        const diff = await diffWorktree(wt).catch(() => '');
-        // Commit onto the session's lucid/<repoId> branch so each turn's work
-        // persists and the next turn (reusing this worktree) builds on it. The
-        // user can `git checkout` it on the Mac. Apply/merge from the phone is #280.
-        if (diff.trim()) await commitWorktree(wt, `Lucid: ${req.prompt.slice(0, 72)}`).catch(() => false);
-        send({ type: 'code_result', requestId: req.id, branch: wt.branch, diff, summary: ev.text });
-        send({ type: 'done', requestId: req.id, text: ev.text, sessionId: ev.sessionId, costUsd: ev.costUsd });
-      }
+  // Route one run event to the phone. A `done` also snapshots + commits the diff.
+  const handle = async (ev: ExecutorStreamEvent): Promise<void> => {
+    if (ev.type === 'delta') {
+      send({ type: 'delta', requestId: req.id, text: ev.text });
+    } else if (ev.type === 'tool_call') {
+      send({ type: 'tool_call', requestId: req.id, name: ev.name, phase: ev.phase });
+    } else if (ev.type === 'done') {
+      const diff = await diffWorktree(wt).catch(() => '');
+      // Commit onto the session's lucid/<repoId> branch so each turn's work
+      // persists and the next turn (reusing this worktree) builds on it. The
+      // user can `git checkout` it on the Mac. Apply/merge from the phone is #280.
+      if (diff.trim()) await commitWorktree(wt, `Lucid: ${req.prompt.slice(0, 72)}`).catch(() => false);
+      send({ type: 'code_result', requestId: req.id, branch: wt.branch, diff, summary: ev.text });
+      send({ type: 'done', requestId: req.id, text: ev.text, sessionId: ev.sessionId, costUsd: ev.costUsd });
     }
-    return { sawOutput };
-  }
+  };
+  const run = (resume: string | undefined, sig: AbortSignal | undefined) =>
+    runStream({ userPrompt: req.prompt, cwd: wt.path, permissionMode: 'auto', model, resume, signal: sig });
 
   try {
-    const first = await drive(req.resume);
     // Self-heal a dead resume handle (session pruned, or predating the stable-path
-    // migration — its history lived under a now-gone cwd). Retry as a fresh
-    // conversation in the SAME worktree so files are preserved; the new turn
-    // captures a fresh session id the phone will resume cleanly from here on.
-    if (!first.sawOutput && req.resume) await drive(undefined);
+    // migration — its history lived under a now-gone cwd). Such a handle *hangs*
+    // silently, so bound the resumed attempt with a first-output deadline; if it
+    // yields nothing in time, retry as a fresh conversation in the SAME worktree so
+    // files are preserved and a resumable session id is captured. A user cancel
+    // (`signal.aborted`) must not retry.
+    const resumed = req.resume
+      ? await consumeResumed((sig) => run(req.resume, sig), handle, { signal, deadlineMs: RESUME_FIRST_OUTPUT_MS })
+      : false;
+    if (!resumed && !signal?.aborted) {
+      for await (const ev of run(undefined, signal)) await handle(ev);
+    }
   } catch (err) {
     send({ type: 'error', requestId: req.id, message: msg(err) });
   }
