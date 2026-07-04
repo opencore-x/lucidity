@@ -119,6 +119,54 @@ test('cancel with an unknown targetId is a no-op', async () => {
   assert.equal(sent.length, 0);
 });
 
+test('ask (stream) with a dead --resume that HANGS → first-output deadline retries fresh', async () => {
+  const { deps, sent } = harness({
+    askStream: (input) => {
+      if (input.resume) {
+        // A dead resume handle: emits nothing and never completes on its own — it
+        // ends only when the deadline aborts our signal. The old empty-stream
+        // self-heal would hang here forever.
+        return (async function* () {
+          await new Promise<void>((resolve) => {
+            if (input.signal?.aborted) return resolve();
+            input.signal?.addEventListener('abort', () => resolve(), { once: true });
+          });
+        })();
+      }
+      return streamOf([
+        { type: 'delta', text: 'fresh' },
+        { type: 'done', text: 'fresh', sessionId: 's-new', costUsd: 0.01 },
+      ]);
+    },
+  });
+  deps.resumeDeadlineMs = 20;
+  await dispatchRequest(JSON.stringify({ id: rid(11), kind: 'ask', prompt: 'hi', stream: true, resume: 'dead' }), deps);
+  assert.deepEqual(sent, [
+    { type: 'delta', requestId: rid(11), text: 'fresh' },
+    { type: 'done', requestId: rid(11), text: 'fresh', sessionId: 's-new', costUsd: 0.01 },
+  ]);
+});
+
+test('ask (stream) with a live --resume streams it and does NOT retry fresh', async () => {
+  const calls: (string | undefined)[] = [];
+  const { deps, sent } = harness({
+    askStream: (input) => {
+      calls.push(input.resume);
+      return streamOf([
+        { type: 'delta', text: 'r' },
+        { type: 'done', text: 'r', sessionId: 's', costUsd: 0 },
+      ]);
+    },
+  });
+  deps.resumeDeadlineMs = 50;
+  await dispatchRequest(JSON.stringify({ id: rid(12), kind: 'ask', prompt: 'hi', stream: true, resume: 'good' }), deps);
+  assert.deepEqual(calls, ['good']); // only the resumed attempt ran — no fresh retry
+  assert.deepEqual(sent, [
+    { type: 'delta', requestId: rid(12), text: 'r' },
+    { type: 'done', requestId: rid(12), text: 'r', sessionId: 's', costUsd: 0 },
+  ]);
+});
+
 test('roomUrl upgrades http→ws and https→wss and sets role=daemon', () => {
   assert.equal(roomUrl('http://localhost:3001'), 'ws://localhost:3001/api/room?role=daemon');
   assert.equal(roomUrl('https://api.lucidity.my'), 'wss://api.lucidity.my/api/room?role=daemon');

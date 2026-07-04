@@ -6,6 +6,7 @@ import type { Vault } from '../vault.js';
 import { loadAskContext, loadBriefingContext, type AskContext, type BriefingContext } from './context.js';
 import { resolveRepo } from '../coding/repos.js';
 import { listAllowlist } from '../coding/discover.js';
+import { combineSignals, consumeResumed, RESUME_FIRST_OUTPUT_MS } from '../streamDeadline.js';
 
 /**
  * The daemon's outbound client to the hosted room (#255). It dials
@@ -45,27 +46,14 @@ export interface DispatchDeps {
   repoIds?: string[];
   /** In-flight requests keyed by request id, so a `cancel` message can abort one (stop button). */
   inFlight?: Map<string, AbortController>;
+  /** First-output deadline (ms) for a resumed run before it's treated as a dead handle. Test seam. */
+  resumeDeadlineMs?: number;
 }
 
 function sendStreamEvent(send: (obj: unknown) => void, requestId: string, ev: ExecutorStreamEvent): void {
   if (ev.type === 'delta') send({ type: 'delta', requestId, text: ev.text });
   else if (ev.type === 'tool_call') send({ type: 'tool_call', requestId, name: ev.name, phase: ev.phase });
   else send({ type: 'done', requestId, text: ev.text, sessionId: ev.sessionId, costUsd: ev.costUsd });
-}
-
-/** Aborts when EITHER input signal aborts. `AbortSignal.any` needs Node 20+; this works on the floor (Node 18). */
-function combineSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal | undefined {
-  if (!a) return b;
-  if (!b) return a;
-  const controller = new AbortController();
-  if (a.aborted || b.aborted) {
-    controller.abort();
-  } else {
-    const abort = () => controller.abort();
-    a.addEventListener('abort', abort, { once: true });
-    b.addEventListener('abort', abort, { once: true });
-  }
-  return controller.signal;
 }
 
 /**
@@ -106,19 +94,22 @@ export async function dispatchRequest(raw: string, deps: DispatchDeps): Promise<
     if (req.kind === 'ask') {
       const base = { ...(await askContext()), prompt: req.prompt, signal };
       if (req.stream) {
-        const pump = async (resume: string | undefined): Promise<boolean> => {
-          let sawOutput = false;
-          for await (const ev of harness.askStream({ ...base, resume })) {
-            sawOutput = true;
-            sendStreamEvent(send, req.id, ev);
-          }
-          return sawOutput;
-        };
+        const onEvent = (ev: ExecutorStreamEvent) => sendStreamEvent(send, req.id, ev);
         // Self-heal a dead resume handle: Claude Code's --resume fails silently
         // (no result event) when the session id is stale/pruned or predates a cwd
-        // change. A resumed stream that yields nothing → retry once fresh so the
-        // turn still lands and a new session id is captured. Mirrors runCodeTurn.
-        if (!(await pump(req.resume)) && req.resume) await pump(undefined);
+        // change — and it *hangs* rather than ending, so we bound the resumed
+        // attempt with a first-output deadline. Yields nothing in time → retry once
+        // fresh so the turn still lands and a new session id is captured. A user
+        // cancel (`signal.aborted`) must not retry. Mirrors runCodeTurn.
+        const resumed = req.resume
+          ? await consumeResumed((sig) => harness.askStream({ ...base, resume: req.resume, signal: sig }), onEvent, {
+              signal,
+              deadlineMs: deps.resumeDeadlineMs ?? RESUME_FIRST_OUTPUT_MS,
+            })
+          : false;
+        if (!resumed && !signal?.aborted) {
+          for await (const ev of harness.askStream({ ...base, resume: undefined })) onEvent(ev);
+        }
       } else {
         const reply = await harness.ask({ ...base, resume: req.resume });
         send({ requestId: req.id, kind: 'ask', text: reply.text, sessionId: reply.sessionId, costUsd: reply.costUsd });
