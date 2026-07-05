@@ -18,7 +18,7 @@ import {
   symbolEffect,
 } from '@expo/ui/swift-ui/modifiers';
 import { MarkdownView } from '@/components/native/MarkdownView';
-import { LucidComposer } from '@/components/native/LucidComposer';
+import { LucidComposer, type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { RepoWheel } from '@/components/native/RepoWheel';
 import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
@@ -308,6 +308,7 @@ export default function AskLucidScreen() {
   // Debounced so a brief socket flap (e.g. the daemon restarting) doesn't flash the toast.
   const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode));
   const [diagOpen, setDiagOpen] = React.useState(false);
+  const composerRef = React.useRef<LucidComposerHandle>(null);
   const [showWheel, setShowWheel] = React.useState(false);
   const [cloneOpen, setCloneOpen] = React.useState(false);
   const NEW_REPO = '__new__';
@@ -330,7 +331,9 @@ export default function AskLucidScreen() {
           // Status dot on the LEFT (tap → room diagnostics); a bare + on the RIGHT opens a new
           // session. iOS 26 glasses both header items automatically, so neither adds its own chrome.
           headerLeft: () => <DiagDot onPress={() => setDiagOpen(true)} getSnapshot={getSnapshot} />,
-          headerRight: () => <HeaderNewTabButton onPress={() => setShowWheel(true)} scheme={scheme} />,
+          // Blur the native composer first (RN Keyboard.dismiss can't resign a SwiftUI field)
+          // so the fan wheel opens in full, not squeezed above the keyboard.
+          headerRight: () => <HeaderNewTabButton onPress={() => { composerRef.current?.dismissKeyboard(); setShowWheel(true); }} scheme={scheme} />,
         }}
       />
       {openSessions.length > 1 || repos.length > 0 ? (
@@ -381,6 +384,7 @@ export default function AskLucidScreen() {
             </VStack>
           </ScrollView>
           <LucidComposer
+            ref={composerRef}
             placeholder={activeSession ? `What should Lucid change in ${activeSession}?` : 'Ask Lucid…'}
             onSubmit={submit}
             onStop={() => stop(activeSession)}

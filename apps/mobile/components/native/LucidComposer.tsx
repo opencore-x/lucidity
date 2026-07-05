@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { HStack, Button, Image, TextField, useNativeState } from '@expo/ui/swift-ui';
+import { HStack, Button, Image, TextField, useNativeState, type TextFieldRef } from '@expo/ui/swift-ui';
 import {
   frame,
   padding,
@@ -26,23 +26,29 @@ const SURFACE = { light: '#FFFFFF', dark: '#1C1C1E' } as const;
  * send by resetting the observable text state (keeps focus, so the keyboard stays
  * up for the next message). While a reply is streaming, the send button becomes a
  * stop button (if `onStop` is given) so a turn can be cancelled mid-flight.
+ *
+ * Exposes `dismissKeyboard()` via ref — the SwiftUI TextField owns the keyboard, so RN's
+ * `Keyboard.dismiss()` can't resign it; callers (e.g. opening the fan wheel) blur it here.
  */
-export function LucidComposer({
-  placeholder,
-  onSubmit,
-  onStop,
-  disabled = false,
-}: {
-  placeholder: string;
-  onSubmit: (text: string) => void;
-  onStop?: () => void;
-  disabled?: boolean;
-}) {
+export type LucidComposerHandle = { dismissKeyboard: () => void };
+
+export const LucidComposer = React.forwardRef<
+  LucidComposerHandle,
+  {
+    placeholder: string;
+    onSubmit: (text: string) => void;
+    onStop?: () => void;
+    disabled?: boolean;
+  }
+>(function LucidComposer({ placeholder, onSubmit, onStop, disabled = false }, ref) {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const textState = useNativeState('');
   const valueRef = React.useRef('');
+  const fieldRef = React.useRef<TextFieldRef>(null);
   const canStop = disabled && !!onStop;
+
+  React.useImperativeHandle(ref, () => ({ dismissKeyboard: () => void fieldRef.current?.blur() }), []);
 
   const submit = () => {
     if (canStop) {
@@ -68,6 +74,7 @@ export function LucidComposer({
         padding({ leading: 8, trailing: 8, bottom: 6 }),
       ]}>
       <TextField
+        ref={fieldRef}
         text={textState}
         placeholder={placeholder}
         axis="vertical"
@@ -85,4 +92,4 @@ export function LucidComposer({
       </Button>
     </HStack>
   );
-}
+});
