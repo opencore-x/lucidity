@@ -8,7 +8,9 @@ import Animated, {
   Extrapolation,
   type SharedValue,
 } from 'react-native-reanimated';
-import { X } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Host, Button, Image } from '@expo/ui/swift-ui';
+import { buttonStyle, frame, glassEffect } from '@expo/ui/swift-ui/modifiers';
 
 /**
  * The fan-wheel session picker (M6 #284): a curved "cylinder" list of sessions —
@@ -144,6 +146,7 @@ export function RepoWheel({
   });
   const { height } = Dimensions.get('window');
   const pad = height / 2 - ITEM_H / 2;
+  const insets = useSafeAreaInsets();
 
   // Sort toggle (Random / A–Z) hidden for now — restore this state + memo and the segmented
   // control in the header below to bring it back.
@@ -169,9 +172,6 @@ export function RepoWheel({
           ))}
         </View>
         */}
-        <Pressable onPress={onClose} hitSlop={14}>
-          <X size={22} color="#FFFFFF" />
-        </Pressable>
       </View>
 
       <Animated.ScrollView
@@ -194,6 +194,21 @@ export function RepoWheel({
           />
         ))}
       </Animated.ScrollView>
+
+      {/* Liquid-glass dismiss — bottom-right for one-handed reach. Chevron-down instead of ✕. */}
+      <View style={{ position: 'absolute', right: 20, bottom: insets.bottom + 20, zIndex: 3 }}>
+        <Host matchContents colorScheme="dark">
+          <Button
+            onPress={onClose}
+            modifiers={[
+              buttonStyle('plain'),
+              frame({ width: 52, height: 52 }),
+              glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' }),
+            ]}>
+            <Image systemName="chevron.down" size={22} color="#FFFFFF" />
+          </Button>
+        </Host>
+      </View>
     </View>
   );
 }
