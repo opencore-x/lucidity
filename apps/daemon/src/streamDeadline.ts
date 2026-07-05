@@ -28,7 +28,8 @@ export function combineSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal | 
  *
  * This gives the resumed attempt `deadlineMs` to produce its first event. Once one
  * arrives the deadline is cancelled and the run proceeds to completion untouched; if
- * none does, the attempt is aborted so the stream ends and `sawOutput` stays false —
+ * none does, the attempt is aborted — which makes the underlying stream THROW an
+ * AbortError rather than end quietly. We catch that and return with `sawOutput` false,
  * turning the hang into the same empty-stream signal the caller already retries on.
  *
  * `signal` is the turn's own cancel signal (stop button / shutdown). If the user
@@ -54,6 +55,14 @@ export async function consumeResumed<T>(
       sawOutput = true;
       await onEvent(ev);
     }
+  } catch (err) {
+    // Aborting the attempt — our first-output deadline firing, or the user's `signal`
+    // linked in — makes the underlying stream THROW an AbortError rather than simply end.
+    // Swallow that so we return `sawOutput` (false) and the caller self-heals: a dead
+    // resume handle retries fresh; a user cancel is caught by the caller's own
+    // `signal.aborted` guard (no retry, no error). Anything NOT from our abort is a
+    // genuine failure and must propagate.
+    if (!attempt.signal.aborted) throw err;
   } finally {
     if (timer) clearTimeout(timer);
     opts.signal?.removeEventListener('abort', link);
