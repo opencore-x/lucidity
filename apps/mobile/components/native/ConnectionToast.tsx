@@ -8,10 +8,11 @@ import { buttonStyle, glassEffect, padding, font } from '@expo/ui/swift-ui/modif
 const WARN = '#FF9F0A';
 const DANGER = '#FF6B6B';
 
-// Roughly the composer's height + the floating tab bar's clearance, so the toast lands
-// just above the "Ask Lucid…" input rather than on top of it. Tuned by eye, not exact.
+// Roughly the composer's height, so the toast lands just above the "Ask Lucid…" input
+// rather than on top of it. `insets.bottom` already accounts for the native tab bar, so
+// no extra tab-bar clearance is added — otherwise it double-counts and the toast floats
+// too far above the input when the keyboard is down. Tuned by eye, not exact.
 const COMPOSER_CLEARANCE = 72;
-const TAB_BAR_CLEARANCE = 60;
 const GAP = 8;
 
 /** Track the keyboard height so the toast rides just above the composer, which itself
@@ -82,8 +83,8 @@ export function ConnectionToast({
   if (state === 'healthy') return null;
 
   // Sit just above the composer: above the keyboard when it's up, else above the
-  // floating tab bar. The composer itself hugs whichever of those it's over.
-  const bottom = (keyboard > 0 ? keyboard : insets.bottom + TAB_BAR_CLEARANCE) + COMPOSER_CLEARANCE + GAP;
+  // tab bar's safe area. The composer itself hugs whichever of those it's over.
+  const bottom = (keyboard > 0 ? keyboard : insets.bottom) + COMPOSER_CLEARANCE + GAP;
 
   let label: string;
   let icon: React.ReactNode;
