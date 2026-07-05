@@ -15,6 +15,40 @@ import type { HarnessStreamEvent, HarnessResponse } from '@lucidity/shared';
 
 export type RoomStatus = 'idle' | 'connecting' | 'open' | 'closed';
 
+export type RoomDiagKind =
+  | 'connect' | 'open' | 'close' | 'reconnect' | 'keepalive' | 'pong'
+  | 'presence' | 'send' | 'timeout' | 'lost' | 'recover' | 'retry' | 'error' | 'dead';
+
+/** One connection-lifecycle event for the dev diagnostics panel. */
+export interface RoomDiagEvent {
+  at: number; // Date.now() when it happened
+  kind: RoomDiagKind;
+  detail?: string;
+}
+
+/** A point-in-time view of the socket's internals — what the diagnostics panel renders. */
+export interface RoomSnapshot {
+  status: RoomStatus;
+  /** The room WebSocket URL this client is actually dialing — reveals an env/room mismatch
+   *  (e.g. env says localhost but the socket is still on prod because it hasn't re-dialed). */
+  url: string;
+  /** Server-pushed daemon presence — is the Mac in THIS room? A socket can be `open` while
+   *  this is false (wrong room, or daemon offline): the usual "green dot but Mac offline". */
+  daemonConnected: boolean;
+  machine: string | null;
+  attempt: number;
+  closeCode: number | null;
+  pending: number;
+  lost: number;
+  outbox: number;
+  lastInboundAt: number | null;
+  lastPongAt: number | null;
+  lastOpenAt: number | null;
+  keepalivesSinceProof: number;
+  pongsSeen: number;
+  counters: Record<string, number>;
+}
+
 export interface AskCallbacks {
   onDelta: (text: string) => void;
   onDone: (full: string, meta: { sessionId?: string; costUsd?: number }) => void;
@@ -42,6 +76,8 @@ export interface RoomClientOptions {
   onPresence?: (daemonConnected: boolean, machine: string | null) => void;
   /** Ms to wait for a first token before declaring the daemon unreachable. */
   firstTokenTimeoutMs?: number;
+  /** Diagnostics tap (dev transparency panel) — fires on every connection lifecycle event. */
+  onDiag?: (e: RoomDiagEvent) => void;
 }
 
 // RN's WebSocket accepts an options bag (headers) as the 3rd arg; the DOM lib type doesn't model it.
@@ -84,6 +120,12 @@ const CODE_FIRST_TOKEN_TIMEOUT = 90_000; // coding turns can plan for a while be
 // tiny app-level keepalive well under that window — the server marks a socket alive
 // on ANY inbound frame. Without this the phone gets reaped every ~15-30s and flaps.
 const KEEPALIVE_MS = 10_000;
+// Treat the socket as half-open (and force a fresh dial) after this many keepalives go
+// unanswered — but only once we've seen at least one echo, so an older server that doesn't
+// echo (or a genuinely idle chat) is never falsely reconnected. 3 × 10s ≈ 30s of silence.
+const DEAD_AFTER_KEEPALIVES = 3;
+// Rolling in-memory diagnostics log cap (dev transparency panel).
+const DIAG_LOG_MAX = 300;
 
 const MAX_RECONNECT_ATTEMPTS = 6;
 const RETRY_DELAY_MS = 2_500; // room says daemon offline → wait for it to re-dial, then resend once
@@ -122,6 +164,22 @@ export class LucidRoomClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
   private attempt = 0;
+  // — Diagnostics / liveness (dev transparency + half-open detection) —
+  private readonly diagLog: RoomDiagEvent[] = [];
+  private readonly counters: Record<string, number> = {};
+  private lastInboundAt: number | null = null;
+  private lastPongAt: number | null = null;
+  private lastOpenAt: number | null = null;
+  private lastCloseCode: number | null = null;
+  // Keepalives sent since the last proof of life (any inbound frame). Drives the half-open
+  // watchdog; reset to 0 on every inbound frame and on a fresh open.
+  private keepalivesSinceProof = 0;
+  // How many keepalive echoes we've ever seen — proves the server echoes, which is what
+  // makes acting on "silence = dead" safe (vs. an older server that never echoes).
+  private pongsSeen = 0;
+  // Server-pushed daemon presence, mirrored for the diagnostics snapshot.
+  private daemonConnected = false;
+  private daemonMachine: string | null = null;
 
   constructor(private readonly opts: RoomClientOptions) {}
 
@@ -129,9 +187,44 @@ export class LucidRoomClient {
     return this.status;
   }
 
+  /** A point-in-time view of the connection's internals — for the dev diagnostics panel. */
+  snapshot(): RoomSnapshot {
+    return {
+      status: this.status,
+      url: this.opts.url,
+      daemonConnected: this.daemonConnected,
+      machine: this.daemonMachine,
+      attempt: this.attempt,
+      closeCode: this.lastCloseCode,
+      pending: this.pending.size,
+      lost: this.lost.size,
+      outbox: this.outbox.length,
+      lastInboundAt: this.lastInboundAt,
+      lastPongAt: this.lastPongAt,
+      lastOpenAt: this.lastOpenAt,
+      keepalivesSinceProof: this.keepalivesSinceProof,
+      pongsSeen: this.pongsSeen,
+      counters: { ...this.counters },
+    };
+  }
+
+  /** The rolling connection-event log (oldest first), capped at DIAG_LOG_MAX. */
+  getDiagLog(): readonly RoomDiagEvent[] {
+    return this.diagLog;
+  }
+
+  private diag(kind: RoomDiagKind, detail?: string): void {
+    this.counters[kind] = (this.counters[kind] ?? 0) + 1;
+    const e: RoomDiagEvent = { at: Date.now(), kind, detail };
+    this.diagLog.push(e);
+    if (this.diagLog.length > DIAG_LOG_MAX) this.diagLog.shift();
+    this.opts.onDiag?.(e);
+  }
+
   async connect(): Promise<void> {
     if (this.closedByUser || this.ws || this.connecting) return;
     this.connecting = true;
+    this.diag('connect');
     this.setStatus('connecting');
     let token: string | null = null;
     try {
@@ -154,6 +247,9 @@ export class LucidRoomClient {
 
     ws.onopen = () => {
       this.attempt = 0;
+      this.keepalivesSinceProof = 0;
+      this.lastOpenAt = Date.now();
+      this.diag('open');
       this.setStatus('open');
       const out = this.outbox;
       this.outbox = [];
@@ -169,6 +265,9 @@ export class LucidRoomClient {
     ws.onclose = (e: WebSocketCloseEvent) => {
       this.ws = null;
       this.stopKeepalive();
+      this.daemonConnected = false; // socket down → the Mac's presence in this room is unknown
+      if (typeof e?.code === 'number') this.lastCloseCode = e.code;
+      this.diag('close', typeof e?.code === 'number' ? String(e.code) : undefined);
       // Quietly end any in-flight turns on a drop — the connection toast now owns all
       // disconnect messaging, so no red "Disconnected from Lucid." line in the transcript.
       // They stay recoverable: a late event within the grace window still revives them.
@@ -188,7 +287,21 @@ export class LucidRoomClient {
   private startKeepalive(): void {
     this.stopKeepalive();
     this.keepaliveTimer = setInterval(() => {
-      if (this.ws && this.status === 'open') this.ws.send('{"t":"ka"}');
+      if (!this.ws || this.status !== 'open') return;
+      // Half-open watchdog: if the server has proven it echoes (pongsSeen > 0) yet a run of
+      // our keepalives has gone unanswered with no other inbound, the socket is dead in a
+      // way iOS never surfaced as a close — force a fresh dial instead of sitting wedged
+      // reading 'open'. Guarded on pongsSeen so a non-echoing/older server (or an idle chat
+      // that legitimately has no inbound) is never falsely reconnected.
+      if (this.pongsSeen > 0 && this.keepalivesSinceProof >= DEAD_AFTER_KEEPALIVES) {
+        this.diag('dead', `${this.keepalivesSinceProof} keepalives unanswered`);
+        this.stopKeepalive();
+        this.reconnect();
+        return;
+      }
+      this.ws.send('{"t":"ka"}');
+      this.keepalivesSinceProof++;
+      this.diag('keepalive');
     }, KEEPALIVE_MS);
   }
 
@@ -211,6 +324,7 @@ export class LucidRoomClient {
     this.setStatus(this.attempt >= MAX_RECONNECT_ATTEMPTS ? 'closed' : 'connecting');
     const delay = Math.min(1000 * 2 ** this.attempt, 15_000) + Math.floor(Math.random() * 500);
     this.attempt++;
+    this.diag('reconnect', `#${this.attempt} in ${delay}ms`);
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       void this.connect();
@@ -261,6 +375,7 @@ export class LucidRoomClient {
 
     const payload = JSON.stringify({ id, stream: true, ...body });
     this.sent.set(id, { payload, timeoutMs });
+    this.diag('send', typeof body.kind === 'string' ? body.kind : undefined);
     if (this.ws && this.status === 'open') {
       this.ws.send(payload);
     } else {
@@ -325,9 +440,28 @@ export class LucidRoomClient {
     if (typeof json !== 'object' || json === null) return;
     const msg = json as Record<string, unknown>;
 
+    // Any inbound frame is proof the socket is alive → reset the half-open watchdog.
+    this.lastInboundAt = Date.now();
+    this.keepalivesSinceProof = 0;
+    this.counters['recv'] = (this.counters['recv'] ?? 0) + 1;
+
+    // Keepalive echo (`{"t":"kb"}`) from the server — proof of life RN can't observe at the
+    // protocol level. Not tied to a request; just updates liveness + diagnostics.
+    if (msg.t === 'kb') {
+      this.lastPongAt = Date.now();
+      this.pongsSeen++;
+      this.diag('pong');
+      return;
+    }
+
     // Server-pushed daemon presence (not tied to a request).
     if (msg.type === 'presence') {
-      this.opts.onPresence?.(msg.daemonConnected === true, typeof msg.machine === 'string' ? msg.machine : null);
+      const connected = msg.daemonConnected === true;
+      const m = typeof msg.machine === 'string' ? msg.machine : null;
+      this.daemonConnected = connected;
+      if (m) this.daemonMachine = m;
+      this.diag('presence', `daemon=${connected}${m ? ` (${m})` : ''}`);
+      this.opts.onPresence?.(connected, m);
       return;
     }
 
@@ -374,6 +508,7 @@ export class LucidRoomClient {
         // keep the turn "streaming" so the UI doesn't flash an error.
         this.retried.add(ev.requestId);
         this.clearTimeout(ev.requestId);
+        this.diag('retry');
         setTimeout(() => {
           if (!this.pending.has(ev.requestId)) return; // finished/cancelled meanwhile
           this.armTimeout(ev.requestId, rec.timeoutMs);
@@ -386,6 +521,7 @@ export class LucidRoomClient {
         return;
       }
       this.finish(ev.requestId);
+      this.diag('error', ev.message);
       cb.onError(ev.message);
     }
   }
@@ -409,6 +545,7 @@ export class LucidRoomClient {
       const cb = this.pending.get(id);
       if (!cb) return;
       this.clearTimeout(id);
+      this.diag('timeout');
       this.markLost(id, cb, "Lucid didn't respond. Is your Mac (the Lucid daemon) running and signed in to the same account?");
     }, ms);
     this.timers.set(id, timer);
@@ -447,6 +584,7 @@ export class LucidRoomClient {
   private markLost(id: string, cb: AskCallbacks, message: string): void {
     if (this.lost.has(id)) return; // already in limbo (e.g. a second disconnect)
     this.lost.add(id);
+    this.diag('lost');
     cb.onError(message);
     const timer = setTimeout(() => {
       if (!this.lost.has(id)) return; // recovered meanwhile
@@ -459,6 +597,7 @@ export class LucidRoomClient {
    *  callers still run their normal handling afterward. */
   private recoverIfLost(id: string): void {
     if (!this.lost.delete(id)) return;
+    this.diag('recover');
     const t = this.lostTimers.get(id);
     if (t) {
       clearTimeout(t);

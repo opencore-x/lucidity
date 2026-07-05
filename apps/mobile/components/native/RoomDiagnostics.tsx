@@ -1,0 +1,255 @@
+import * as React from 'react';
+import { View, Text, Pressable, ScrollView, Modal } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
+import { roomWsUrl, type RoomSnapshot, type RoomDiagEvent, type RoomStatus, type RoomDiagKind } from '@/lib/roomClient';
+import { useEnvStore } from '@/stores/envStore';
+import { COLORS } from '@/lib/theme';
+
+/**
+ * On-device room diagnostics — makes the phone↔Mac connection legible when a
+ * chat mysteriously stops responding. The `LucidRoomClient` records every lifecycle event
+ * and a live snapshot; this polls both (no per-event re-render on the hot path) and renders
+ * status, liveness (last inbound / last keepalive echo), in-flight counts, lifetime counters
+ * and a scrolling event log. Copy dumps the whole thing as text to paste into a bug report.
+ *
+ * Intentionally always on (production too), so real-device failures can be observed and a
+ * pattern found — the entry point is just a small status dot in the nav bar.
+ */
+
+const MUTED = '#8E8E93';
+const GREEN = '#30D158';
+const AMBER = '#FF9F0A';
+const RED = '#FF453A';
+const GRAY = '#636366';
+
+const POLL_MS = 500;
+
+function statusColor(s: RoomStatus): string {
+  return s === 'open' ? GREEN : s === 'connecting' ? AMBER : s === 'closed' ? RED : GRAY;
+}
+
+/** Dot color that tells the WHOLE truth: green only when the socket is open AND the Mac is
+ *  in this room. Open-but-no-daemon (wrong room / daemon offline) shows amber, not green —
+ *  a green dot must never sit above a "Mac is offline" toast again. */
+function dotColor(snap: RoomSnapshot | null): string {
+  if (!snap) return GRAY;
+  if (snap.status !== 'open') return statusColor(snap.status);
+  return snap.daemonConnected ? GREEN : AMBER;
+}
+
+/** The env's API base and the room's actually-dialed URL disagree → the switch was flipped
+ *  but the socket hasn't re-dialed (stale bundle without the reactive re-dial, or pre-relaunch). */
+function envMismatch(apiUrl: string, snap: RoomSnapshot | null): boolean {
+  return snap != null && roomWsUrl(apiUrl) !== snap.url;
+}
+
+// Human labels for the WebSocket close codes this app actually produces or sees.
+const CLOSE_LABELS: Record<number, string> = {
+  1000: 'normal',
+  1001: 'going away',
+  1005: 'no status',
+  1006: 'abnormal (no close frame)',
+  1011: 'server error',
+  1012: 'service restart',
+  1013: 'try again later',
+  4400: 'bad role',
+  4401: 'unauthorized',
+  4409: 'replaced by newer connection',
+};
+
+function closeLabel(code: number | null): string {
+  if (code == null) return '—';
+  return `${code}${CLOSE_LABELS[code] ? ` · ${CLOSE_LABELS[code]}` : ''}`;
+}
+
+const KIND_COLOR: Partial<Record<RoomDiagKind, string>> = {
+  open: GREEN,
+  pong: GREEN,
+  recover: GREEN,
+  connect: AMBER,
+  reconnect: AMBER,
+  keepalive: GRAY,
+  presence: '#0A84FF',
+  send: '#0A84FF',
+  close: RED,
+  timeout: RED,
+  lost: RED,
+  error: RED,
+  dead: RED,
+  retry: AMBER,
+};
+
+function ago(now: number, t: number | null): string {
+  if (t == null) return '—';
+  const s = Math.max(0, Math.round((now - t) / 1000));
+  if (s < 60) return `${s}s ago`;
+  const m = Math.floor(s / 60);
+  return `${m}m ${s % 60}s ago`;
+}
+
+function clock(at: number): string {
+  // HH:MM:SS.mmm — enough to correlate with the Mac's daemon logs.
+  return new Date(at).toISOString().substring(11, 23);
+}
+
+function buildDump(apiUrl: string, snap: RoomSnapshot, log: readonly RoomDiagEvent[]): string {
+  const now = Date.now();
+  const lines: string[] = [];
+  lines.push(`Lucid room diagnostics @ ${new Date(now).toISOString()}`);
+  lines.push(`env: ${apiUrl}`);
+  lines.push(`room: ${snap.url}${roomWsUrl(apiUrl) !== snap.url ? '  ⚠︎ MISMATCH — socket not re-dialed to env' : ''}`);
+  lines.push(`daemon: ${snap.daemonConnected ? 'online' + (snap.machine ? ' · ' + snap.machine : '') : 'offline (not in this room)'}`);
+  lines.push(
+    `status=${snap.status} attempt=${snap.attempt} close=${closeLabel(snap.closeCode)} ` +
+      `pending=${snap.pending} lost=${snap.lost} outbox=${snap.outbox}`,
+  );
+  lines.push(
+    `lastInbound=${ago(now, snap.lastInboundAt)} lastPong=${ago(now, snap.lastPongAt)} ` +
+      `openFor=${snap.lastOpenAt ? Math.round((now - snap.lastOpenAt) / 1000) + 's' : '—'} ` +
+      `unansweredKA=${snap.keepalivesSinceProof} pongsSeen=${snap.pongsSeen}`,
+  );
+  lines.push(`counters: ${Object.entries(snap.counters).map(([k, v]) => `${k}=${v}`).join(' ')}`);
+  lines.push('--- log (newest last) ---');
+  for (const e of log) lines.push(`${clock(e.at)}  ${e.kind}${e.detail ? `  ${e.detail}` : ''}`);
+  return lines.join('\n');
+}
+
+function Row({ label, value, color }: { label: string; value: string; color?: string }) {
+  return (
+    <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 3 }}>
+      <Text style={{ color: MUTED, fontSize: 13 }}>{label}</Text>
+      <Text style={{ color: color ?? '#FFFFFF', fontSize: 13, fontFamily: 'Menlo', maxWidth: '62%', textAlign: 'right' }}>{value}</Text>
+    </View>
+  );
+}
+
+/** Just the live status dot, sized for the nav-bar headerRight, that opens the panel. */
+export function DiagDot({ onPress, getSnapshot }: { onPress: () => void; getSnapshot: () => RoomSnapshot | null }) {
+  const [snap, setSnap] = React.useState<RoomSnapshot | null>(null);
+  React.useEffect(() => {
+    const id = setInterval(() => setSnap(getSnapshot()), 1000);
+    return () => clearInterval(id);
+  }, [getSnapshot]);
+  return (
+    <Pressable onPress={onPress} hitSlop={12} style={{ padding: 4 }}>
+      <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: dotColor(snap) }} />
+    </Pressable>
+  );
+}
+
+export function RoomDiagnostics({
+  visible,
+  onClose,
+  getSnapshot,
+  getDiagLog,
+  scheme,
+  colors,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  getSnapshot: () => RoomSnapshot | null;
+  getDiagLog: () => readonly RoomDiagEvent[];
+  scheme: 'dark' | 'light';
+  colors: { card: string; border: string };
+}) {
+  const apiUrl = useEnvStore((s) => s.apiUrl());
+  const [snap, setSnap] = React.useState<RoomSnapshot | null>(null);
+  const [log, setLog] = React.useState<readonly RoomDiagEvent[]>([]);
+  const [now, setNow] = React.useState(() => Date.now());
+  const [copied, setCopied] = React.useState(false);
+  const fg = COLORS[scheme].foreground;
+
+  React.useEffect(() => {
+    if (!visible) return;
+    const tick = () => {
+      setSnap(getSnapshot());
+      setLog(getDiagLog().slice(-160));
+      setNow(Date.now());
+    };
+    tick();
+    const id = setInterval(tick, POLL_MS);
+    return () => clearInterval(id);
+  }, [visible, getSnapshot, getDiagLog]);
+
+  const copy = () => {
+    const s = getSnapshot();
+    if (!s) return;
+    void Clipboard.setStringAsync(buildDump(apiUrl, s, getDiagLog()));
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  const liveStale = snap != null && snap.status === 'open' && snap.pongsSeen > 0 && snap.keepalivesSinceProof >= 2;
+  const mismatch = envMismatch(apiUrl, snap);
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' }}>
+        <View style={{ maxHeight: '82%', backgroundColor: colors.card, borderTopLeftRadius: 18, borderTopRightRadius: 18, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 18, paddingTop: 14, paddingBottom: 28 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: dotColor(snap) }} />
+              <Text style={{ color: fg, fontSize: 17, fontWeight: '600' }}>Room diagnostics</Text>
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 18 }}>
+              <Pressable onPress={copy} hitSlop={8}>
+                <Text style={{ color: '#0A84FF', fontSize: 15, fontWeight: '600' }}>{copied ? 'Copied' : 'Copy'}</Text>
+              </Pressable>
+              <Pressable onPress={onClose} hitSlop={8}>
+                <Text style={{ color: '#0A84FF', fontSize: 15 }}>Done</Text>
+              </Pressable>
+            </View>
+          </View>
+
+          {snap ? (
+            <>
+              <View style={{ marginBottom: 8 }}>
+                <Row label="status" value={snap.status} color={statusColor(snap.status)} />
+                <Row
+                  label="daemon (Mac)"
+                  value={snap.daemonConnected ? `online${snap.machine ? ` · ${snap.machine}` : ''}` : 'offline — not in this room'}
+                  color={snap.daemonConnected ? GREEN : RED}
+                />
+                <Row label="env" value={apiUrl.replace(/^https?:\/\//, '')} />
+                <Row
+                  label="room socket"
+                  value={snap.url.replace(/^wss?:\/\//, '').replace('/api/room?role=phone', '')}
+                  color={mismatch ? AMBER : undefined}
+                />
+                {mismatch ? (
+                  <Text style={{ color: AMBER, fontSize: 12, paddingVertical: 3 }}>
+                    ⚠︎ Env changed but the socket is still on the old room — reload or relaunch to re-dial.
+                  </Text>
+                ) : null}
+                <Row label="last close" value={closeLabel(snap.closeCode)} color={snap.closeCode ? AMBER : undefined} />
+                <Row label="reconnect attempt" value={String(snap.attempt)} color={snap.attempt > 0 ? AMBER : undefined} />
+                <Row label="last inbound" value={ago(now, snap.lastInboundAt)} />
+                <Row label="last keepalive echo" value={ago(now, snap.lastPongAt)} color={liveStale ? RED : undefined} />
+                <Row label="unanswered keepalives" value={`${snap.keepalivesSinceProof}${snap.pongsSeen === 0 ? ' (server not echoing)' : ''}`} color={liveStale ? RED : undefined} />
+                <Row label="in-flight / lost / outbox" value={`${snap.pending} / ${snap.lost} / ${snap.outbox}`} color={snap.lost > 0 ? AMBER : undefined} />
+              </View>
+
+              <Text style={{ color: MUTED, fontSize: 11, fontFamily: 'Menlo', marginBottom: 6 }}>
+                {Object.entries(snap.counters).map(([k, v]) => `${k}:${v}`).join('  ')}
+              </Text>
+
+              <View style={{ height: 1, backgroundColor: colors.border, marginBottom: 6 }} />
+              <ScrollView style={{ maxHeight: 320 }} showsVerticalScrollIndicator>
+                {[...log].reverse().map((e, i) => (
+                  <View key={`${e.at}-${i}`} style={{ flexDirection: 'row', gap: 8, paddingVertical: 1.5 }}>
+                    <Text style={{ color: MUTED, fontSize: 11, fontFamily: 'Menlo' }}>{clock(e.at).substring(0, 12)}</Text>
+                    <Text style={{ color: KIND_COLOR[e.kind] ?? fg, fontSize: 11, fontFamily: 'Menlo', fontWeight: '600', width: 74 }}>{e.kind}</Text>
+                    {e.detail ? <Text style={{ color: MUTED, fontSize: 11, fontFamily: 'Menlo', flex: 1 }} numberOfLines={1}>{e.detail}</Text> : null}
+                  </View>
+                ))}
+                {log.length === 0 ? <Text style={{ color: MUTED, fontSize: 12 }}>No events yet.</Text> : null}
+              </ScrollView>
+            </>
+          ) : (
+            <Text style={{ color: MUTED, fontSize: 13 }}>No client yet.</Text>
+          )}
+        </View>
+      </View>
+    </Modal>
+  );
+}

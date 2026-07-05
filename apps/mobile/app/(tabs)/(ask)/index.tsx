@@ -2,13 +2,14 @@ import * as React from 'react';
 import { View, Text, Pressable, ScrollView as RNScrollView, ActivityIndicator, Modal, TextInput } from 'react-native';
 import { Stack } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
-import { Host, ZStack, VStack, HStack, ScrollView, Image, Text as UIText } from '@expo/ui/swift-ui';
+import { Host, ZStack, VStack, HStack, ScrollView, Image, Button, Text as UIText } from '@expo/ui/swift-ui';
 import {
   frame,
   padding,
   foregroundStyle,
   background,
   font,
+  buttonStyle,
   scrollDismissesKeyboard,
   defaultScrollAnchor,
   shapes,
@@ -20,6 +21,7 @@ import { MarkdownView } from '@/components/native/MarkdownView';
 import { LucidComposer } from '@/components/native/LucidComposer';
 import { RepoWheel } from '@/components/native/RepoWheel';
 import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
+import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import { layout } from '@/lib/layout';
@@ -30,6 +32,18 @@ const MUTED = '#8E8E93';
 const YELLOW = '#FFCC00'; // in-progress dot
 
 const fullWidthLeading = frame({ maxWidth: Infinity, alignment: 'leading' });
+
+/** A bare `+` for the nav header — no glassEffect of its own, since iOS 26 glasses header
+ *  items automatically. Opens the new-session picker (replaces the old ⊕ in the tab strip). */
+function HeaderNewTabButton({ onPress, scheme }: { onPress: () => void; scheme: 'dark' | 'light' }) {
+  return (
+    <Host matchContents colorScheme={scheme}>
+      <Button onPress={onPress} modifiers={[buttonStyle('plain'), frame({ width: 32, height: 32 })]}>
+        <Image systemName="plus" size={18} color={ACCENT} />
+      </Button>
+    </Host>
+  );
+}
 
 // Original set, in the spirit of (not copied from) Claude Code's rotating spinner
 // verbs — a plain "Thinking…" the whole time a turn is unpredictaby long reads as
@@ -289,10 +303,11 @@ export default function AskLucidScreen() {
   const dark = colorScheme === 'dark';
   const colors = useThemeColors();
 
-  const { messages, status, sending, closeCode, daemonConnected, machine, repos, activeSession, setActiveSession, openSessions, inProgress, submit, reconnect, stop, closeSession, cloneRepo } =
+  const { messages, status, sending, closeCode, daemonConnected, machine, repos, activeSession, setActiveSession, openSessions, inProgress, submit, reconnect, stop, closeSession, cloneRepo, getSnapshot, getDiagLog } =
     useLucidAsk();
   // Debounced so a brief socket flap (e.g. the daemon restarting) doesn't flash the toast.
   const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode));
+  const [diagOpen, setDiagOpen] = React.useState(false);
   const [showWheel, setShowWheel] = React.useState(false);
   const [cloneOpen, setCloneOpen] = React.useState(false);
   const NEW_REPO = '__new__';
@@ -304,13 +319,20 @@ export default function AskLucidScreen() {
     ],
     [repos],
   );
-  // A background session (not the one you're viewing) is working → dot on the ⊕.
-  const bgBusy = React.useMemo(() => Array.from(inProgress).some((k) => k !== activeSession), [inProgress, activeSession]);
   const busyList = React.useMemo(() => Array.from(inProgress), [inProgress]);
 
   return (
     <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
-      <Stack.Screen options={{ title: activeSession ? activeSession : 'Lucid', headerShown: !showWheel }} />
+      <Stack.Screen
+        options={{
+          title: activeSession ? activeSession : 'Lucid',
+          headerShown: !showWheel,
+          // Status dot on the LEFT (tap → room diagnostics); a bare + on the RIGHT opens a new
+          // session. iOS 26 glasses both header items automatically, so neither adds its own chrome.
+          headerLeft: () => <DiagDot onPress={() => setDiagOpen(true)} getSnapshot={getSnapshot} />,
+          headerRight: () => <HeaderNewTabButton onPress={() => setShowWheel(true)} scheme={scheme} />,
+        }}
+      />
       {openSessions.length > 1 || repos.length > 0 ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: colors.card, borderBottomWidth: 1, borderBottomColor: colors.border }}>
           <RNScrollView
@@ -339,12 +361,6 @@ export default function AskLucidScreen() {
               );
             })}
           </RNScrollView>
-          <Pressable onPress={() => setShowWheel(true)} hitSlop={8} style={{ paddingHorizontal: 14, paddingVertical: 8 }}>
-            <Text style={{ color: ACCENT, fontSize: 22, fontWeight: '400' }}>⊕</Text>
-            {bgBusy ? (
-              <View style={{ position: 'absolute', top: 7, right: 11, width: 8, height: 8, borderRadius: 4, backgroundColor: YELLOW, borderWidth: 1, borderColor: colors.card }} />
-            ) : null}
-          </Pressable>
         </View>
       ) : null}
       <Host style={{ flex: 1 }} colorScheme={scheme}>
@@ -375,6 +391,14 @@ export default function AskLucidScreen() {
       {/* Connection status as a floating Liquid Glass toast — absolutely positioned just
           above the composer (rides up with the keyboard), so it never shifts the layout. */}
       <ConnectionToast state={connState} machine={machine} onReconnect={reconnect} colorScheme={scheme} />
+      <RoomDiagnostics
+        visible={diagOpen}
+        onClose={() => setDiagOpen(false)}
+        getSnapshot={getSnapshot}
+        getDiagLog={getDiagLog}
+        scheme={scheme}
+        colors={colors}
+      />
       {showWheel ? (
         <RepoWheel
           items={wheelItems}

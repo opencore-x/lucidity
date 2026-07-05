@@ -81,7 +81,11 @@ export function useLucidAsk() {
   const clientRef = React.useRef<LucidRoomClient | null>(null);
   const hydratedRef = React.useRef(false);
 
-  const url = React.useMemo(() => roomWsUrl(resolveApiUrl()), []);
+  // Subscribe to the active API base so flipping the Dev/Prod switch (envStore) re-dials
+  // the room live — without this the URL was frozen at mount and only a full app relaunch
+  // moved the socket, leaving the phone stuck on the old room after a switch.
+  const apiEnvUrl = useEnvStore((s) => s.apiUrl());
+  const url = React.useMemo(() => roomWsUrl(resolveApiUrl()), [apiEnvUrl]);
 
   React.useEffect(() => {
     const client = new LucidRoomClient({
@@ -116,6 +120,11 @@ export function useLucidAsk() {
   React.useEffect(() => {
     if (status === 'open') clientRef.current?.listRepos(setRepos);
   }, [status]);
+
+  // Diagnostics accessors for the dev transparency panel — stable identities that read
+  // the live client on demand (the panel polls; we never re-render the screen per event).
+  const getSnapshot = React.useCallback(() => clientRef.current?.snapshot() ?? null, []);
+  const getDiagLog = React.useCallback(() => clientRef.current?.getDiagLog() ?? [], []);
 
   // Hydrate persisted sessions once on mount…
   React.useEffect(() => {
@@ -309,5 +318,7 @@ export function useLucidAsk() {
     stop,
     closeSession,
     cloneRepo,
+    getSnapshot,
+    getDiagLog,
   };
 }
