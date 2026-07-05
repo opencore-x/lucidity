@@ -61,6 +61,21 @@ function roleFromQuery(value: string | undefined): Role | null {
 }
 
 /**
+ * True for the phone's `{"t":"ka"}` keepalive control frame. Cheap-guarded before a full
+ * parse; like {@link requestIdOf} this reads only the control envelope, never content, so
+ * E2E opacity holds. The phone can't observe protocol-level pongs, so we echo an app-level
+ * one (`{"t":"kb"}`) to give it proof the socket is really alive.
+ */
+function isKeepalive(data: string | ArrayBuffer | Uint8Array): boolean {
+  if (typeof data !== 'string' || data.length > 24 || data.indexOf('"ka"') === -1) return false;
+  try {
+    return (JSON.parse(data) as { t?: unknown }).t === 'ka';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Peek ONLY at the envelope `id` of a phone request so an undeliverable message
  * can be answered with a correlated error. Content (prompt/reply) is never read —
  * E2E opacity holds; this reads just the correlation id, like a routing header.
@@ -128,9 +143,16 @@ export function createRoomHandler(
         if (!userId || !role) return;
         const raw = ws.raw as Aliveable | undefined;
         if (raw) raw.isAlive = true;
+        const data = evt.data as string | ArrayBuffer | Uint8Array;
+        // Keepalive control frame: already marked alive above; echo a pong so the SENDER
+        // has proof of life (RN can't see protocol pongs). Never forwarded to the peer —
+        // it's a routing/control header, not content, so E2E opacity holds.
+        if (isKeepalive(data)) {
+          ws.send('{"t":"kb"}');
+          return;
+        }
         // Opaque bridge to the counterpart. evt.data is forwarded untouched; a
         // Node `ws` Buffer is already a Uint8Array, so it satisfies send().
-        const data = evt.data as string | ArrayBuffer | Uint8Array;
         const delivered = registry.forward(userId, role, data);
         // Daemon offline (e.g. mid-reconnect after an API restart): fail the phone
         // FAST with a correlated error instead of letting it wait out its timeout.
