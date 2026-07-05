@@ -145,15 +145,19 @@ export function RepoWheel({
   const { height } = Dimensions.get('window');
   const pad = height / 2 - ITEM_H / 2;
 
-  const [sort, setSort] = React.useState<'random' | 'az'>('random');
-  const ordered = React.useMemo(() => {
-    if (sort === 'az') return [...items].sort((a, b) => a.label.localeCompare(b.label));
-    return items;
-  }, [items, sort]);
+  // Sort toggle (Random / A–Z) hidden for now — restore this state + memo and the segmented
+  // control in the header below to bring it back.
+  // const [sort, setSort] = React.useState<'random' | 'az'>('random');
+  // const ordered = React.useMemo(() => {
+  //   if (sort === 'az') return [...items].sort((a, b) => a.label.localeCompare(b.label));
+  //   return items;
+  // }, [items, sort]);
+  const ordered = items;
 
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000000' }]}>
-      <View style={{ position: 'absolute', top: 62, left: 0, right: 0, zIndex: 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20 }}>
+      <View style={{ position: 'absolute', top: 62, left: 0, right: 0, zIndex: 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', paddingHorizontal: 20 }}>
+        {/* Sort toggle (Random / A–Z) hidden for now:
         <View style={{ flexDirection: 'row', backgroundColor: '#1C1C1E', borderRadius: 18, padding: 3 }}>
           {(['random', 'az'] as const).map((s) => (
             <Pressable
@@ -164,6 +168,7 @@ export function RepoWheel({
             </Pressable>
           ))}
         </View>
+        */}
         <Pressable onPress={onClose} hitSlop={14}>
           <X size={22} color="#FFFFFF" />
         </Pressable>
