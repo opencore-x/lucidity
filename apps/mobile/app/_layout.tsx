@@ -105,6 +105,7 @@ function Routes() {
             name="settings"
             options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'Settings' }}
           />
+          <Stack.Screen name="glow-gallery" options={{ title: 'Glow Gallery' }} />
         </Stack.Protected>
 
         {/* Screens outside the guards are accessible to everyone (e.g. not found) */}

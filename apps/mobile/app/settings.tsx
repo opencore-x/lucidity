@@ -30,6 +30,7 @@ import {
   labelsHidden,
 } from '@expo/ui/swift-ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
+import { useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { useApiKey, useCreateApiKey, useRevokeApiKey } from '@/hooks/useApiKey';
 import { useEnvStore } from '@/stores/envStore';
@@ -96,6 +97,7 @@ function ActionRow({
 export default function SettingsScreen() {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
+  const router = useRouter();
   // iOS systemBlue (adaptive) for the non-destructive action rows.
   const accent = scheme === 'dark' ? '#0A84FF' : '#007AFF';
 
@@ -312,6 +314,17 @@ export default function SettingsScreen() {
               <Spacer />
               <Toggle isOn={roomFollowsEnv} onIsOnChange={setRoomFollowsEnv} modifiers={[labelsHidden()]} />
             </HStack>
+          </Section>
+        ) : null}
+
+        {developerMode ? (
+          <Section title="Design" footer={<Text>Preview candidate ambient-glow animations for the Ask Lucid chat.</Text>}>
+            <ActionRow
+              systemImage="sparkles"
+              label="Glow Gallery"
+              color={accent}
+              onPress={() => router.push('/glow-gallery')}
+            />
           </Section>
         ) : null}
       </List>
