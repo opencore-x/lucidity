@@ -19,6 +19,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import { LucidComposer, type LucidComposerHandle } from '@/components/native/LucidComposer';
+import { ThinkingGlow } from '@/components/native/ThinkingGlow';
 import { RepoWheel } from '@/components/native/RepoWheel';
 import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
@@ -336,8 +337,13 @@ export default function AskLucidScreen() {
           headerRight: () => <HeaderNewTabButton onPress={() => { composerRef.current?.dismissKeyboard(); setShowWheel(true); }} scheme={scheme} />,
         }}
       />
+      {/* Ambient Gemini-style glow while Lucid works — absolute-fill, first painted
+          child so every sibling (strip, transcript, toast, wheel) layers above it. */}
+      <ThinkingGlow active={sending} scheme={scheme} />
       {openSessions.length > 1 || repos.length > 0 ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: colors.card, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+        // Transparent, not colors.card: card === background in both schemes, so this is
+        // pixel-identical at idle but lets the glow show through while streaming.
+        <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: 'transparent', borderBottomWidth: 1, borderBottomColor: colors.border }}>
           <RNScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
