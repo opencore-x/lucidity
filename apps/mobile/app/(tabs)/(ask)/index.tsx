@@ -21,7 +21,8 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import { LucidComposer, type LucidComposerHandle } from '@/components/native/LucidComposer';
-import { ThinkingGlow } from '@/components/native/ThinkingGlow';
+import { ChatGlow } from '@/components/native/ChatGlow';
+import { useEnvStore } from '@/stores/envStore';
 import { RepoWheel } from '@/components/native/RepoWheel';
 import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
@@ -313,6 +314,8 @@ export default function AskLucidScreen() {
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
   const headerHeight = insets.top + 44; // standard (non-large) iOS nav bar
+  const glowStyle = useEnvStore((s) => s.glowStyle);
+  const glowIdle = useEnvStore((s) => s.glowIdle);
 
   const { messages, status, sending, closeCode, daemonConnected, machine, repos, activeSession, setActiveSession, openSessions, inProgress, submit, reconnect, stop, closeSession, cloneRepo, getSnapshot, getDiagLog } =
     useLucidAsk();
@@ -353,9 +356,10 @@ export default function AskLucidScreen() {
           headerRight: () => <HeaderNewTabButton onPress={() => { composerRef.current?.dismissKeyboard(); setShowWheel(true); }} scheme={scheme} />,
         }}
       />
-      {/* Ambient Gemini-style glow while Lucid works — absolute-fill, first painted
-          child so every sibling (strip, transcript, toast, wheel) layers above it. */}
-      <ThinkingGlow active={sending} scheme={scheme} />
+      {/* Ambient glow behind the chat — the user picks the style (or Off) in
+          Settings → Chat Glow. Absolute-fill, first painted child so every sibling
+          (strip, transcript, toast, wheel) layers above it. */}
+      <ChatGlow style={glowStyle} thinking={sending} idleEnabled={glowIdle} scheme={scheme} />
       {/* Everything below the transparent header is inset by its height so the ambient
           field shows through up top, but the strip/transcript aren't clipped by it. */}
       <View style={{ flex: 1, paddingTop: headerHeight }}>
