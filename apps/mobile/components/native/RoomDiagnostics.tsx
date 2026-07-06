@@ -2,7 +2,7 @@ import * as React from 'react';
 import { View, Text, Pressable, ScrollView, Modal } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { roomWsUrl, type RoomSnapshot, type RoomDiagEvent, type RoomStatus, type RoomDiagKind } from '@/lib/roomClient';
-import { useEnvStore } from '@/stores/envStore';
+import { useEnvStore, PROD_API_URL } from '@/stores/envStore';
 import { COLORS } from '@/lib/theme';
 
 /**
@@ -37,10 +37,11 @@ function dotColor(snap: RoomSnapshot | null): string {
   return snap.daemonConnected ? GREEN : AMBER;
 }
 
-/** The env's API base and the room's actually-dialed URL disagree → the switch was flipped
- *  but the socket hasn't re-dialed (stale bundle without the reactive re-dial, or pre-relaunch). */
-function envMismatch(apiUrl: string, snap: RoomSnapshot | null): boolean {
-  return snap != null && roomWsUrl(apiUrl) !== snap.url;
+/** The room's actually-dialed URL disagrees with where the room policy says it should be
+ *  (always prod, unless the developer "room follows environment" override is on) → the
+ *  socket hasn't re-dialed yet (stale bundle, or pre-relaunch). */
+function roomMismatch(roomTarget: string, snap: RoomSnapshot | null): boolean {
+  return snap != null && roomWsUrl(roomTarget) !== snap.url;
 }
 
 // Human labels for the WebSocket close codes this app actually produces or sees.
@@ -92,12 +93,13 @@ function clock(at: number): string {
   return new Date(at).toISOString().substring(11, 23);
 }
 
-function buildDump(apiUrl: string, snap: RoomSnapshot, log: readonly RoomDiagEvent[]): string {
+function buildDump(apiUrl: string, roomTarget: string, snap: RoomSnapshot, log: readonly RoomDiagEvent[]): string {
   const now = Date.now();
   const lines: string[] = [];
   lines.push(`Lucid room diagnostics @ ${new Date(now).toISOString()}`);
   lines.push(`env: ${apiUrl}`);
-  lines.push(`room: ${snap.url}${roomWsUrl(apiUrl) !== snap.url ? '  ⚠︎ MISMATCH — socket not re-dialed to env' : ''}`);
+  lines.push(`room policy: ${roomTarget === PROD_API_URL ? 'always prod' : `follows env (${roomTarget})`}`);
+  lines.push(`room: ${snap.url}${roomWsUrl(roomTarget) !== snap.url ? '  ⚠︎ MISMATCH — socket not on the room target' : ''}`);
   lines.push(`daemon: ${snap.daemonConnected ? 'online' + (snap.machine ? ' · ' + snap.machine : '') : 'offline (not in this room)'}`);
   lines.push(
     `status=${snap.status} attempt=${snap.attempt} close=${closeLabel(snap.closeCode)} ` +
@@ -153,6 +155,9 @@ export function RoomDiagnostics({
   colors: { card: string; border: string };
 }) {
   const apiUrl = useEnvStore((s) => s.apiUrl());
+  const roomFollowsEnv = useEnvStore((s) => s.roomFollowsEnv);
+  // Where the room policy says the socket SHOULD be — prod unless the dev override is on.
+  const roomTarget = roomFollowsEnv ? apiUrl : PROD_API_URL;
   const [snap, setSnap] = React.useState<RoomSnapshot | null>(null);
   const [log, setLog] = React.useState<readonly RoomDiagEvent[]>([]);
   const [now, setNow] = React.useState(() => Date.now());
@@ -174,13 +179,13 @@ export function RoomDiagnostics({
   const copy = () => {
     const s = getSnapshot();
     if (!s) return;
-    void Clipboard.setStringAsync(buildDump(apiUrl, s, getDiagLog()));
+    void Clipboard.setStringAsync(buildDump(apiUrl, roomTarget, s, getDiagLog()));
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
 
   const liveStale = snap != null && snap.status === 'open' && snap.pongsSeen > 0 && snap.keepalivesSinceProof >= 2;
-  const mismatch = envMismatch(apiUrl, snap);
+  const mismatch = roomMismatch(roomTarget, snap);
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -211,6 +216,7 @@ export function RoomDiagnostics({
                   color={snap.daemonConnected ? GREEN : RED}
                 />
                 <Row label="env" value={apiUrl.replace(/^https?:\/\//, '')} />
+                <Row label="room policy" value={roomFollowsEnv ? 'follows environment' : 'always prod'} />
                 <Row
                   label="room socket"
                   value={snap.url.replace(/^wss?:\/\//, '').replace('/api/room?role=phone', '')}
@@ -218,7 +224,7 @@ export function RoomDiagnostics({
                 />
                 {mismatch ? (
                   <Text style={{ color: AMBER, fontSize: 12, paddingVertical: 3 }}>
-                    ⚠︎ Env changed but the socket is still on the old room — reload or relaunch to re-dial.
+                    ⚠︎ The socket isn’t where the room policy points — reload or relaunch to re-dial.
                   </Text>
                 ) : null}
                 <Row label="last close" value={closeLabel(snap.closeCode)} color={snap.closeCode ? AMBER : undefined} />

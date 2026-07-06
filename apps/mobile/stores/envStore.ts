@@ -20,9 +20,17 @@ interface EnvState {
   devUrl: string;
   /** Gates the developer-only Settings (API environment switch). */
   developerMode: boolean;
+  /**
+   * The Ask Lucid room is transport infra (like the Clerk key), decoupled from the
+   * REST switch: it always dials the prod relay so the phone and the Mac's daemon
+   * meet in ONE room, home or away. This override re-couples it to `env` for the
+   * rare case of developing the relay code itself against a local API.
+   */
+  roomFollowsEnv: boolean;
   setEnv: (env: ApiEnv) => void;
   setDevUrl: (devUrl: string) => void;
   setDeveloperMode: (developerMode: boolean) => void;
+  setRoomFollowsEnv: (roomFollowsEnv: boolean) => void;
   /** The active base URL for the API client. */
   apiUrl: () => string;
 }
@@ -42,9 +50,11 @@ export const useEnvStore = create<EnvState>()(
       // Dev builds default to developer mode on (dogfooding); prod builds off until
       // the user opts in. Persisted, so the choice sticks after first launch.
       developerMode: !isProdBuild,
+      roomFollowsEnv: false,
       setEnv: (env) => set({ env }),
       setDevUrl: (devUrl) => set({ devUrl }),
       setDeveloperMode: (developerMode) => set({ developerMode }),
+      setRoomFollowsEnv: (roomFollowsEnv) => set({ roomFollowsEnv }),
       apiUrl: () => (get().env === 'production' ? PROD_API_URL : get().devUrl),
     }),
     {
@@ -55,6 +65,7 @@ export const useEnvStore = create<EnvState>()(
         env: state.env,
         devUrl: state.devUrl,
         developerMode: state.developerMode,
+        roomFollowsEnv: state.roomFollowsEnv,
       }),
     }
   )
