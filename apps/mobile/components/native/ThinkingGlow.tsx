@@ -3,7 +3,6 @@ import { View, useWindowDimensions } from 'react-native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
-  useAnimatedProps,
   withTiming,
   withRepeat,
   interpolateColor,
@@ -14,9 +13,6 @@ import Animated, {
   ReduceMotion,
   type SharedValue,
 } from 'react-native-reanimated';
-import { Svg, Defs, RadialGradient, Stop, Rect } from 'react-native-svg';
-
-const AnimatedStop = Animated.createAnimatedComponent(Stop);
 
 // Cool-spectrum hue cycle anchored on the app accent (#0A84FF): blue → teal →
 // green → indigo → violet → back to blue. The last value repeats the first so a
@@ -37,7 +33,19 @@ const LIFT_OUT_MS = 1100;
 const HUE_MS = 14000; // gentle full walk of the cool cycle
 const FADE_H = 150; // bottom gradient that melts the band into the background
 
-// Start each streak at a different point in the cycle so the field always shows
+// Each blob is a stack of concentric circles from full size (faint) to a small
+// bright core. Overlapping translucent fills build a smooth radial falloff, so
+// the edge dissolves to nothing — no visible outline, no blur pass needed.
+const RINGS = [
+  { s: 1.0, o: 0.07 },
+  { s: 0.8, o: 0.09 },
+  { s: 0.62, o: 0.12 },
+  { s: 0.46, o: 0.15 },
+  { s: 0.32, o: 0.19 },
+  { s: 0.2, o: 0.24 },
+];
+
+// Start each blob at a different point in the cycle so the field always shows
 // 2–3 distinct hues at once instead of one screen-wide color.
 function rotateCycle(cycle: string[], phase: number): string[] {
   const stops = cycle.slice(0, -1);
@@ -46,40 +54,61 @@ function rotateCycle(cycle: string[], phase: number): string[] {
 }
 
 type BlobSpec = {
-  w: number;
-  h: number; // ellipse box — wider than tall, so it reads as a horizontal wash, not a ball
+  size: number; // diameter of the outer ring
   x: number;
-  y: number; // resting top-left offset; negatives bleed off-screen
+  y: number; // resting top-left offset; large negatives push most of the blob above the top edge
   dx: number;
   dy: number; // sweep amplitude: oscillates −d…+d (negative = opposite phase)
   tx: number;
   ty: number; // sweep period per axis — mismatched so the wander never reads as a loop
-  alpha: number; // core opacity of the radial gradient
+  alpha: number; // overall opacity multiplier for this blob
   phase: number; // offset into the hue cycle
 };
 
-// The softness is intrinsic to each blob's radial gradient (opaque core →
-// transparent rim), so there is no circular outline to see and no blur pass to
-// darken the field. Motion is a slow side-to-side wash with a slower vertical
-// breathe, concentrated near the top like Gemini's.
+// Big soft circles centred near the top, mostly bleeding above the edge so the
+// glow is strongest up high and fades down — like Gemini's. Motion is a slow
+// side-to-side wash with a slower vertical breathe.
 function blobSpecs(w: number): BlobSpec[] {
   return [
-    { w: w * 1.7, h: w * 1.0, x: -w * 0.55, y: -w * 0.55, dx: w * 0.22, dy: 34, tx: 7000, ty: 11000, alpha: 0.55, phase: 0 },
-    { w: w * 1.6, h: w * 1.05, x: w * 0.2, y: -w * 0.45, dx: -w * 0.26, dy: 30, tx: 9000, ty: 8000, alpha: 0.55, phase: 1 },
-    { w: w * 2.0, h: w * 1.2, x: -w * 0.5, y: -w * 0.3, dx: w * 0.2, dy: 44, tx: 8000, ty: 13000, alpha: 0.42, phase: 3 },
+    { size: w * 1.8, x: -w * 0.6, y: -w * 0.85, dx: w * 0.16, dy: 34, tx: 7000, ty: 11000, alpha: 1.0, phase: 0 },
+    { size: w * 1.7, x: -w * 0.1, y: -w * 0.75, dx: -w * 0.18, dy: 30, tx: 9000, ty: 8000, alpha: 1.0, phase: 1 },
+    { size: w * 2.1, x: -w * 0.6, y: -w * 0.75, dx: w * 0.14, dy: 44, tx: 8000, ty: 13000, alpha: 0.8, phase: 3 },
   ];
+}
+
+// One concentric ring. Owns its own animated style (Reanimated attaches an
+// updater per host view, so each ring needs its own hook rather than a shared one).
+function Ring({
+  diameter,
+  opacity,
+  hue,
+  inputStops,
+  palette,
+}: {
+  diameter: number;
+  opacity: number;
+  hue: SharedValue<number>;
+  inputStops: number[];
+  palette: string[];
+}) {
+  const style = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(hue.value, inputStops, palette),
+  }));
+  return (
+    <Animated.View
+      style={[{ position: 'absolute', width: diameter, height: diameter, borderRadius: diameter / 2, opacity }, style]}
+    />
+  );
 }
 
 function Blob({
   spec,
-  id,
   hue,
   level,
   scheme,
   reduced,
 }: {
   spec: BlobSpec;
-  id: string;
   hue: SharedValue<number>;
   level: SharedValue<number>;
   scheme: 'dark' | 'light';
@@ -104,36 +133,30 @@ function Blob({
 
   const palette = rotateCycle(scheme === 'dark' ? CYCLE_DARK : CYCLE_LIGHT, spec.phase);
   const inputStops = palette.map((_, i) => i / (palette.length - 1));
-  const alpha = spec.alpha * (scheme === 'dark' ? 1 : LIGHT_ALPHA_SCALE);
+  const alphaScale = spec.alpha * (scheme === 'dark' ? 1 : LIGHT_ALPHA_SCALE);
 
-  // Fade (level) and drift ride the container's own style — guaranteed to work —
-  // so the glow always appears and fades. Only the hue cycle rides the SVG stop
-  // colours via animatedProps; if that ever no-ops it degrades to static hues.
+  // Fade (level) + drift ride the container; each ring animates its own colour.
   const containerStyle = useAnimatedStyle(() => ({
     opacity: level.value,
     transform: [{ translateX: tx.value }, { translateY: ty.value }],
   }));
 
-  const colorProps = useAnimatedProps(() => ({
-    stopColor: interpolateColor(hue.value, inputStops, palette),
-  }));
-
   return (
     <Animated.View
       style={[
-        { position: 'absolute', left: spec.x, top: spec.y, width: spec.w, height: spec.h },
+        { position: 'absolute', left: spec.x, top: spec.y, width: spec.size, height: spec.size, alignItems: 'center', justifyContent: 'center' },
         containerStyle,
       ]}>
-      <Svg width="100%" height="100%">
-        <Defs>
-          <RadialGradient id={id} cx="50%" cy="50%" rx="50%" ry="50%">
-            <AnimatedStop offset="0" stopColor={palette[0]} stopOpacity={alpha} animatedProps={colorProps} />
-            <AnimatedStop offset="0.55" stopColor={palette[0]} stopOpacity={alpha * 0.35} animatedProps={colorProps} />
-            <AnimatedStop offset="1" stopColor={palette[0]} stopOpacity={0} animatedProps={colorProps} />
-          </RadialGradient>
-        </Defs>
-        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
-      </Svg>
+      {RINGS.map((ring, i) => (
+        <Ring
+          key={i}
+          diameter={spec.size * ring.s}
+          opacity={ring.o * alphaScale}
+          hue={hue}
+          inputStops={inputStops}
+          palette={palette}
+        />
+      ))}
     </Animated.View>
   );
 }
@@ -182,7 +205,7 @@ export function ThinkingGlow({ active, scheme }: { active: boolean; scheme: 'dar
   return (
     <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: band, overflow: 'hidden' }}>
       {blobSpecs(width).map((spec, i) => (
-        <Blob key={i} id={`thinking-glow-${i}`} spec={spec} hue={hue} level={level} scheme={scheme} reduced={reduced} />
+        <Blob key={i} spec={spec} hue={hue} level={level} scheme={scheme} reduced={reduced} />
       ))}
       <View
         pointerEvents="none"
