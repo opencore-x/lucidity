@@ -2,7 +2,7 @@ import * as React from 'react';
 import { AppState } from 'react-native';
 import Constants from 'expo-constants';
 import { useAuth } from '@clerk/clerk-expo';
-import { useEnvStore } from '@/stores/envStore';
+import { useEnvStore, PROD_API_URL } from '@/stores/envStore';
 import { LucidRoomClient, roomWsUrl, type RoomStatus, type AskCallbacks } from '@/lib/roomClient';
 import { loadSessions, saveSessions } from '@/lib/sessionStore';
 
@@ -81,11 +81,18 @@ export function useLucidAsk() {
   const clientRef = React.useRef<LucidRoomClient | null>(null);
   const hydratedRef = React.useRef(false);
 
-  // Subscribe to the active API base so flipping the Dev/Prod switch (envStore) re-dials
-  // the room live — without this the URL was frozen at mount and only a full app relaunch
-  // moved the socket, leaving the phone stuck on the old room after a switch.
+  // The room is transport infra, decoupled from the Dev/Prod REST switch: it always
+  // dials the prod relay, where the Mac's daemon always lives — so chat works at home
+  // (while developing against a local API) and away, with no room mismatch. The
+  // developer-mode "room follows environment" override re-couples it for the rare
+  // case of developing the relay code itself; both inputs are subscribed so toggling
+  // either re-dials the socket live (no relaunch).
+  const roomFollowsEnv = useEnvStore((s) => s.roomFollowsEnv);
   const apiEnvUrl = useEnvStore((s) => s.apiUrl());
-  const url = React.useMemo(() => roomWsUrl(resolveApiUrl()), [apiEnvUrl]);
+  const url = React.useMemo(
+    () => roomWsUrl(roomFollowsEnv ? resolveApiUrl() : PROD_API_URL),
+    [roomFollowsEnv, apiEnvUrl],
+  );
 
   React.useEffect(() => {
     const client = new LucidRoomClient({

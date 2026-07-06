@@ -49,6 +49,8 @@ const API_KEY_FOOTER =
   'Connect AI assistants (Claude Desktop, Cursor) and enable ultra-fast task capture from your iPhone Lock Screen via iOS Shortcuts.';
 const ENV_FOOTER =
   'Choose which backend the app talks to. Production is api.lucidity.my; Development points at a local server.';
+const ROOM_FOOTER =
+  'Ask Lucid’s phone↔Mac relay always uses api.lucidity.my, so chat works everywhere regardless of the environment above. Turn this on only while developing the relay code itself against a local server — your Mac’s daemon must be repointed to the same server.';
 
 /**
  * An icon + label action row with a single controlled icon/text gap. The native
@@ -106,9 +108,11 @@ export default function SettingsScreen() {
   const env = useEnvStore((s) => s.env);
   const devUrl = useEnvStore((s) => s.devUrl);
   const developerMode = useEnvStore((s) => s.developerMode);
+  const roomFollowsEnv = useEnvStore((s) => s.roomFollowsEnv);
   const setEnv = useEnvStore((s) => s.setEnv);
   const setDevUrl = useEnvStore((s) => s.setDevUrl);
   const setDeveloperMode = useEnvStore((s) => s.setDeveloperMode);
+  const setRoomFollowsEnv = useEnvStore((s) => s.setRoomFollowsEnv);
   const queryClient = useQueryClient();
 
   // Check whether the existing API key is in the Keychain (for Shortcuts support).
@@ -298,6 +302,16 @@ export default function SettingsScreen() {
                 Currently using https://api.lucidity.my
               </Text>
             )}
+          </Section>
+        ) : null}
+
+        {developerMode ? (
+          <Section title="Lucid Room" footer={<Text>{ROOM_FOOTER}</Text>}>
+            <HStack>
+              <Text>Room follows environment</Text>
+              <Spacer />
+              <Toggle isOn={roomFollowsEnv} onIsOnChange={setRoomFollowsEnv} modifiers={[labelsHidden()]} />
+            </HStack>
           </Section>
         ) : null}
       </List>
