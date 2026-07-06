@@ -28,15 +28,20 @@ const CYCLE_DARK = ['#4C6FFF', '#2FB6C9', '#37C77B', '#A8E063', '#FDD663', '#FF9
 const CYCLE_LIGHT = ['#9DB2FF', '#8AD6DF', '#93DDAB', '#C9ED8F', '#FCE588', '#FFC894', '#F7AFD0', '#C5AEFF'];
 const LIGHT_ALPHA_SCALE = 0.6;
 
+// Must match THEME background (hsl(0 0% 3.9%) ≈ #0A0A0A) so the fade lands on
+// exactly the screen colour — any mismatch reads as a faint seam.
+const BG = { dark: '#0A0A0A', light: '#FFFFFF' } as const;
+
 // Shown ONLY while Lucid is thinking/streaming: fades in when a turn starts, fades
 // out and unmounts when it settles — no idle animation, nothing drawn at rest.
 const LIFT_IN_MS = 650;
 const LIFT_OUT_MS = 1100;
 const HUE_MS = 6000; // full 8-stop wheel in 6s ≈ Gemini's measured ~0.8s per hue stop
-const BLUR_BASE = 85; // near-max so the round edge fully dissolves
+const BLUR_BASE = 85; // near-max so streak edges fully dissolve
 const BLUR_LIFT = 10;
+const FADE_H = 150; // bottom gradient that melts the band into the background
 
-// Start each blob at a different point in the cycle so the field always shows
+// Start each streak at a different point in the cycle so the field always shows
 // 2–3 distinct hues at once instead of one screen-wide color.
 function rotateCycle(cycle: string[], phase: number): string[] {
   const stops = cycle.slice(0, -1);
@@ -45,31 +50,33 @@ function rotateCycle(cycle: string[], phase: number): string[] {
 }
 
 type BlobSpec = {
-  size: number; // diameter
+  w: number;
+  h: number; // pill dimensions — much wider than tall, so blurred it reads as a streak, not a ball
   x: number;
   y: number; // resting top-left offset — negatives bleed off-screen
   dx: number;
-  dy: number; // drift amplitude
+  dy: number; // sweep amplitude: oscillates −dx…+dx (negative dx = opposite phase)
   tx: number;
-  ty: number; // drift period per axis — mismatched so the wander never reads as a loop
+  ty: number; // sweep period per axis
   alpha: number;
   phase: number; // offset into the hue cycle
   dark?: boolean; // negative-space blob: background-coloured shadow inside the wash
 };
 
-// Gemini's wash saturates the top edge and fades out around mid-screen, so the
-// bright cores sit off the top edge while the lower crescents reach ~50% of screen
-// height (≈ 1.1·w on a tall phone; a blob's lowest point is `y + size`). Everything
-// stays ≳ 0.2·w above the 60% clip line so the blurred falloff completes before the
-// hard edge. The `dark` blob is the trick behind Gemini's drifting "mountain"
-// silhouette: a background-coloured shadow moving INSIDE the wash keeps it organic
-// smoke instead of a flat gradient — and dark-on-dark can't show a clip seam.
+// Gemini's motion is a fast HORIZONTAL wash — colour sweeps side-to-side across the
+// band — so the dominant axis here is x: each streak travels ~0.8–1.1× the screen
+// width per leg in ~2.5–3s, with only a slow vertical breathe. The wide pill shape
+// plus max blur means no circular silhouette survives. The `dark` streak is the
+// trick behind Gemini's drifting "mountain": a background-coloured shadow moving
+// INSIDE the wash keeps it organic smoke instead of a flat gradient. Vertically the
+// colour ends ~0.85·w down and the bottom FADE_H px are gradient-faded to the
+// background, so nothing ever touches the container's hard clip edge.
 function blobSpecs(w: number): BlobSpec[] {
   return [
-    { size: w * 1.6, x: -w * 0.5, y: -w * 0.9, dx: 90, dy: 70, tx: 3400, ty: 4600, alpha: 0.75, phase: 0 },
-    { size: w * 1.5, x: w * 0.25, y: -w * 0.75, dx: 110, dy: 60, tx: 4200, ty: 2900, alpha: 0.75, phase: 1 },
-    { size: w * 1.8, x: -w * 0.3, y: -w * 0.7, dx: 80, dy: 90, tx: 5000, ty: 3600, alpha: 0.6, phase: 3 },
-    { size: w * 1.0, x: w * 0.15, y: w * 0.2, dx: 120, dy: 100, tx: 3000, ty: 4200, alpha: 0.5, phase: 0, dark: true },
+    { w: w * 1.7, h: w * 0.95, x: -w * 0.6, y: -w * 0.5, dx: w * 0.45, dy: 28, tx: 2600, ty: 4700, alpha: 0.75, phase: 0 },
+    { w: w * 1.6, h: w * 1.0, x: w * 0.15, y: -w * 0.4, dx: -w * 0.5, dy: 34, tx: 3200, ty: 3800, alpha: 0.75, phase: 1 },
+    { w: w * 2.0, h: w * 1.1, x: -w * 0.45, y: -w * 0.3, dx: w * 0.4, dy: 40, tx: 2900, ty: 5100, alpha: 0.6, phase: 3 },
+    { w: w * 1.2, h: w * 0.8, x: w * 0.05, y: w * 0.05, dx: -w * 0.55, dy: 48, tx: 2400, ty: 4300, alpha: 0.5, phase: 0, dark: true },
   ];
 }
 
@@ -91,6 +98,10 @@ function Blob({
 
   React.useEffect(() => {
     if (reduced) return;
+    // Start at one extreme and oscillate to the other, so the sweep is centred on
+    // the resting position and spans the full 2·dx travel from the first frame.
+    tx.value = -spec.dx;
+    ty.value = -spec.dy;
     tx.value = withRepeat(withTiming(spec.dx, { duration: spec.tx, easing: Easing.inOut(Easing.sin) }), -1, true);
     ty.value = withRepeat(withTiming(spec.dy, { duration: spec.ty, easing: Easing.inOut(Easing.sin) }), -1, true);
     return () => {
@@ -101,7 +112,7 @@ function Blob({
 
   const palette = rotateCycle(scheme === 'dark' ? CYCLE_DARK : CYCLE_LIGHT, spec.phase);
   const inputStops = palette.map((_, i) => i / (palette.length - 1));
-  const negative = scheme === 'dark' ? '#000000' : '#FFFFFF';
+  const negative = BG[scheme];
   const alpha = spec.alpha * (scheme === 'dark' ? 1 : LIGHT_ALPHA_SCALE);
 
   const style = useAnimatedStyle(() => ({
@@ -117,9 +128,9 @@ function Blob({
           position: 'absolute',
           left: spec.x,
           top: spec.y,
-          width: spec.size,
-          height: spec.size,
-          borderRadius: spec.size / 2,
+          width: spec.w,
+          height: spec.h,
+          borderRadius: Math.min(spec.w, spec.h) / 2,
         },
         style,
       ]}
@@ -127,11 +138,11 @@ function Blob({
   );
 }
 
-/** Gemini-style ambient field behind the chat: hue-cycling blobs drifting under a
+/** Gemini-style ambient field behind the chat: hue-cycling streaks sweeping under a
  *  native blur. Shown ONLY while Lucid is thinking/streaming (`active`) as live
  *  "I'm working" feedback — fades in on a turn, fades out and unmounts when it ends. */
 export function ThinkingGlow({ active, scheme }: { active: boolean; scheme: 'dark' | 'light' }) {
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const reduced = useReducedMotion();
   const [mounted, setMounted] = React.useState(false);
   const level = useSharedValue(0);
@@ -166,11 +177,13 @@ export function ThinkingGlow({ active, scheme }: { active: boolean; scheme: 'dar
 
   if (Platform.OS !== 'ios' || !mounted) return null;
 
-  // Hard-clipped to the top 60% (overflow: hidden) so no amount of blur spread can
-  // leak colour into the lower screen; the colour itself fades out around ~50%, so
-  // the clip edge stays invisible and the field melts into black like Gemini's.
+  const band = Math.round(height * 0.4) + 100;
+
+  // The band is hard-clipped (overflow: hidden) as a backstop, but the visible
+  // bottom edge is the gradient overlay: the last FADE_H px blend into the exact
+  // background colour, so the wash melts into black with no seam.
   return (
-    <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '60%', overflow: 'hidden' }}>
+    <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: band, overflow: 'hidden' }}>
       {blobSpecs(width).map((spec, i) => (
         <Blob key={i} spec={spec} hue={hue} level={level} scheme={scheme} reduced={reduced} />
       ))}
@@ -179,6 +192,17 @@ export function ThinkingGlow({ active, scheme }: { active: boolean; scheme: 'dar
         tint={scheme === 'dark' ? 'dark' : 'light'}
         style={StyleSheet.absoluteFill}
         pointerEvents="none"
+      />
+      <View
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          bottom: 0,
+          height: FADE_H,
+          experimental_backgroundImage: `linear-gradient(to bottom, ${BG[scheme]}00, ${BG[scheme]})`,
+        }}
       />
     </View>
   );
