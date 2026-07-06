@@ -74,7 +74,7 @@ export function stripUnsafeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 export interface ClaudeCodeExecutorOptions {
   /** CLI binary to invoke. Default: `"claude"` (must be on PATH). */
   command?: string;
-  /** Default model alias/id when a run doesn't specify one (e.g. `"sonnet"`). */
+  /** Default model alias/id when a run doesn't specify one (e.g. `"opus"`). */
   defaultModel?: string;
   /** Default hard timeout in ms. Default: 120_000. */
   defaultTimeoutMs?: number;

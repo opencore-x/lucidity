@@ -26,7 +26,7 @@ export interface DaemonConfig {
   machineName: string;
   /** Daily briefing time, 24h `HH:MM`. Default: `08:00`. */
   briefingTime: string;
-  /** Optional model alias/id for the executor (e.g. `haiku` to stay frugal). */
+  /** Optional model alias/id for the executor. Defaults to `opus`; set `haiku` to stay frugal. */
   model?: string;
   /** Optional IANA timezone for scheduling (e.g. `Asia/Kolkata`). Default: system tz. */
   timezone?: string;
@@ -62,7 +62,7 @@ const EXAMPLE = `{
   "apiKey": "luc_xxx",            // from Lucidity → Settings → API Key
   "apiUrl": "http://localhost:3001",
   "briefingTime": "08:00",
-  "model": "sonnet",              // optional; "haiku" to stay frugal
+  "model": "opus",                // optional; defaults to opus, "haiku" to stay frugal
   "timezone": "Asia/Kolkata",     // optional; IANA name
   "delivery": "macos",            // optional; "macos" | "stdout"
   "vaultPath": "~/.lucidity/vault", // optional; Lucid's memory files
@@ -140,7 +140,7 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
     fail(`${CONFIG_PATH}: "briefingTime" must be 24h "HH:MM" (got "${briefingTime}").`);
   }
 
-  const model = typeof obj['model'] === 'string' && obj['model'] ? obj['model'] : undefined;
+  const model = typeof obj['model'] === 'string' && obj['model'] ? obj['model'] : 'opus';
   const timezone = typeof obj['timezone'] === 'string' && obj['timezone'] ? obj['timezone'] : undefined;
   const oauthToken = typeof obj['oauthToken'] === 'string' && obj['oauthToken'] ? obj['oauthToken'] : undefined;
 
