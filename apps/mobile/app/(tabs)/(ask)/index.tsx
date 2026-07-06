@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { View, Text, Pressable, ScrollView as RNScrollView, ActivityIndicator, Modal, TextInput } from 'react-native';
 import { Stack } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import { Host, ZStack, VStack, HStack, ScrollView, Image, Button, Text as UIText } from '@expo/ui/swift-ui';
 import {
@@ -10,6 +11,7 @@ import {
   background,
   font,
   buttonStyle,
+  glassEffect,
   scrollDismissesKeyboard,
   defaultScrollAnchor,
   shapes,
@@ -31,6 +33,11 @@ import { useLucidAsk, type AskMessage } from '@/hooks/useLucidAsk';
 const ACCENT = '#0A84FF';
 const MUTED = '#8E8E93';
 const YELLOW = '#FFCC00'; // in-progress dot
+// Understated glass bubble for the user's own messages — a translucent charcoal
+// (light-gray in light mode) that lets the ambient field bleed through, instead of
+// a loud saturated-blue fill that reads as a default-iMessage clone.
+const BUBBLE = { light: '#EAEAEC', dark: '#2A2A2E' } as const;
+const BUBBLE_FG = { light: '#1C1C1E', dark: '#FFFFFF' } as const;
 
 const fullWidthLeading = frame({ maxWidth: Infinity, alignment: 'leading' });
 
@@ -95,16 +102,17 @@ function CopiedNote({ copied }: { copied: boolean }) {
   return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 11 })]}>Copied</UIText>;
 }
 
-function UserBubble({ text }: { text: string }) {
+function UserBubble({ text, scheme }: { text: string; scheme: 'dark' | 'light' }) {
   const { copied, modifiers } = useCopyOnLongPress(text);
   return (
     <VStack alignment="trailing" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'trailing' })]}>
       <UIText
         modifiers={[
-          foregroundStyle('#FFFFFF'),
+          foregroundStyle(BUBBLE_FG[scheme]),
           font({ size: 16 }),
-          padding({ horizontal: 14, vertical: 9 }),
-          background(ACCENT, shapes.roundedRectangle({ cornerRadius: 18 })),
+          padding({ horizontal: 15, vertical: 9 }),
+          background(BUBBLE[scheme], shapes.roundedRectangle({ cornerRadius: 20 })),
+          glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 20 }),
           ...modifiers,
         ]}>
         {text}
@@ -303,6 +311,8 @@ export default function AskLucidScreen() {
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const dark = colorScheme === 'dark';
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
+  const headerHeight = insets.top + 44; // standard (non-large) iOS nav bar
 
   const { messages, status, sending, closeCode, daemonConnected, machine, repos, activeSession, setActiveSession, openSessions, inProgress, submit, reconnect, stop, closeSession, cloneRepo, getSnapshot, getDiagLog } =
     useLucidAsk();
@@ -329,6 +339,12 @@ export default function AskLucidScreen() {
         options={{
           title: activeSession ? activeSession : 'Lucid',
           headerShown: !showWheel,
+          // Transparent so the ambient field bleeds to the very top behind a floating
+          // title (Gemini-style), instead of a flat bar clipping the gradient. Content
+          // below is inset by `headerHeight` to compensate for the now-overlapping bar.
+          headerTransparent: true,
+          headerShadowVisible: false,
+          headerStyle: { backgroundColor: 'transparent' },
           // Status dot on the LEFT (tap → room diagnostics); a bare + on the RIGHT opens a new
           // session. iOS 26 glasses both header items automatically, so neither adds its own chrome.
           headerLeft: () => <DiagDot onPress={() => setDiagOpen(true)} getSnapshot={getSnapshot} />,
@@ -340,6 +356,9 @@ export default function AskLucidScreen() {
       {/* Ambient Gemini-style glow while Lucid works — absolute-fill, first painted
           child so every sibling (strip, transcript, toast, wheel) layers above it. */}
       <ThinkingGlow active={sending} scheme={scheme} />
+      {/* Everything below the transparent header is inset by its height so the ambient
+          field shows through up top, but the strip/transcript aren't clipped by it. */}
+      <View style={{ flex: 1, paddingTop: headerHeight }}>
       {openSessions.length > 1 || repos.length > 0 ? (
         // Transparent, not colors.card: card === background in both schemes, so this is
         // pixel-identical at idle but lets the glow show through while streaming.
@@ -356,7 +375,7 @@ export default function AskLucidScreen() {
                 <Pressable
                   key={key || 'chat'}
                   onPress={() => setActiveSession(key)}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 11, paddingVertical: 5, borderRadius: 14, backgroundColor: isActive ? ACCENT : 'transparent', borderWidth: 1, borderColor: isActive ? ACCENT : colors.border }}>
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 11, paddingVertical: 5, borderRadius: 14, backgroundColor: isActive ? 'rgba(10,132,255,0.22)' : 'transparent', borderWidth: 1, borderColor: isActive ? ACCENT : colors.border }}>
                   {busy ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: YELLOW }} /> : null}
                   <Text numberOfLines={1} style={{ color: isActive ? '#FFFFFF' : COLORS[scheme].foreground, fontSize: 13, fontWeight: isActive ? '600' : '400' }}>
                     {key ? key : 'Lucid'}
@@ -384,7 +403,7 @@ export default function AskLucidScreen() {
                 </UIText>
               ) : (
                 messages.map((m) =>
-                  m.role === 'user' ? <UserBubble key={m.id} text={m.text} /> : <LucidBubble key={m.id} msg={m} dark={dark} />,
+                  m.role === 'user' ? <UserBubble key={m.id} text={m.text} scheme={scheme} /> : <LucidBubble key={m.id} msg={m} dark={dark} />,
                 )
               )}
             </VStack>
@@ -398,6 +417,7 @@ export default function AskLucidScreen() {
           />
         </ZStack>
       </Host>
+      </View>
       {/* Connection status as a floating Liquid Glass toast — absolutely positioned just
           above the composer (rides up with the keyboard), so it never shifts the layout. */}
       <ConnectionToast state={connState} machine={machine} onReconnect={reconnect} colorScheme={scheme} />
