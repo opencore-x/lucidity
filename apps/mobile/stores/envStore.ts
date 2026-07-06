@@ -27,10 +27,18 @@ interface EnvState {
    * rare case of developing the relay code itself against a local API.
    */
   roomFollowsEnv: boolean;
+  /** Which ambient-glow animation shows behind the Ask Lucid chat. A key from
+   *  GLOW_VARIANTS (`glowVariants.tsx`), or `'none'` to disable. */
+  glowStyle: string;
+  /** Keep a subtle glow between messages (only affects rest-capable styles like
+   *  Soft Radial / Breathing Pulse). Off → the glow only shows while Lucid thinks. */
+  glowIdle: boolean;
   setEnv: (env: ApiEnv) => void;
   setDevUrl: (devUrl: string) => void;
   setDeveloperMode: (developerMode: boolean) => void;
   setRoomFollowsEnv: (roomFollowsEnv: boolean) => void;
+  setGlowStyle: (glowStyle: string) => void;
+  setGlowIdle: (glowIdle: boolean) => void;
   /** The active base URL for the API client. */
   apiUrl: () => string;
 }
@@ -51,10 +59,16 @@ export const useEnvStore = create<EnvState>()(
       // the user opts in. Persisted, so the choice sticks after first launch.
       developerMode: !isProdBuild,
       roomFollowsEnv: false,
+      // A soft, rest-capable default so the chat has a gentle ambient glow out of
+      // the box; users can switch styles or turn it off in Settings → Chat Glow.
+      glowStyle: 'soft',
+      glowIdle: true,
       setEnv: (env) => set({ env }),
       setDevUrl: (devUrl) => set({ devUrl }),
       setDeveloperMode: (developerMode) => set({ developerMode }),
       setRoomFollowsEnv: (roomFollowsEnv) => set({ roomFollowsEnv }),
+      setGlowStyle: (glowStyle) => set({ glowStyle }),
+      setGlowIdle: (glowIdle) => set({ glowIdle }),
       apiUrl: () => (get().env === 'production' ? PROD_API_URL : get().devUrl),
     }),
     {
@@ -66,6 +80,8 @@ export const useEnvStore = create<EnvState>()(
         devUrl: state.devUrl,
         developerMode: state.developerMode,
         roomFollowsEnv: state.roomFollowsEnv,
+        glowStyle: state.glowStyle,
+        glowIdle: state.glowIdle,
       }),
     }
   )

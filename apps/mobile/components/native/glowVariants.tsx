@@ -1,11 +1,11 @@
 import * as React from 'react';
-import { View, StyleSheet, useWindowDimensions, Platform } from 'react-native';
+import { View, StyleSheet, useWindowDimensions } from 'react-native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
   useDerivedValue,
-  withTiming,
   withRepeat,
+  withTiming,
   interpolate,
   interpolateColor,
   cancelAnimation,
@@ -14,9 +14,10 @@ import Animated, {
   type SharedValue,
   type DerivedValue,
 } from 'react-native-reanimated';
-import { BlurView } from 'expo-blur';
 import { Svg, Defs, RadialGradient, Stop, Rect } from 'react-native-svg';
-import { ThinkingGlow } from './ThinkingGlow';
+
+// Background the top-band styles fade into — must match THEME background.
+const BG = { dark: '#0A0A0A', light: '#FFFFFF' } as const;
 
 // ── Shared palette ─────────────────────────────────────────────────────────
 // Cool spectrum anchored on the app accent (#0A84FF); last === first so a linear
@@ -135,8 +136,66 @@ function useDerivedColor(hue: SharedValue<number>, palette: string[]): DerivedVa
 }
 
 // ── Variant 1: Concentric Rings (shipped) ──────────────────────────────────
+// A drifting concentric-ring blob with an animated colour.
+function DriftRingBlob({
+  size,
+  left,
+  top,
+  hue,
+  phase,
+  alphaScale,
+  dx,
+  dy,
+  tx,
+  ty,
+  reduced,
+}: {
+  size: number;
+  left: number;
+  top: number;
+  hue: SharedValue<number>;
+  phase: number;
+  alphaScale: number;
+  dx: number;
+  dy: number;
+  tx: number;
+  ty: number;
+  reduced: boolean;
+}) {
+  const { x, y } = useDrift(dx, dy, tx, ty, reduced);
+  const move = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }, { translateY: y.value }] }));
+  return (
+    <Animated.View style={[{ position: 'absolute', left, top, width: size, height: size }, move]}>
+      <RingBlob size={size} hue={hue} phase={phase} alphaScale={alphaScale} />
+    </Animated.View>
+  );
+}
+
 function VariantRings({ scheme }: { scheme: 'dark' | 'light' }) {
-  return <ThinkingGlow active scheme={scheme} />;
+  const { width: w, height: h } = useWindowDimensions();
+  const reduced = useReducedMotion();
+  const hue = useLoop(14000, reduced);
+  const a = scheme === 'dark' ? 1 : 0.7;
+  const band = Math.round(h * 0.42) + 100;
+  const FADE_H = 150;
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: band, overflow: 'hidden' }}>
+      <DriftRingBlob size={w * 1.8} left={-w * 0.6} top={-w * 0.85} hue={hue} phase={0} alphaScale={a} dx={22} dy={34} tx={7000} ty={11000} reduced={reduced} />
+      <DriftRingBlob size={w * 1.7} left={-w * 0.1} top={-w * 0.75} hue={hue} phase={1} alphaScale={a} dx={26} dy={30} tx={9000} ty={8000} reduced={reduced} />
+      <DriftRingBlob size={w * 2.1} left={-w * 0.6} top={-w * 0.75} hue={hue} phase={3} alphaScale={a * 0.8} dx={20} dy={44} tx={8000} ty={13000} reduced={reduced} />
+      <View
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          bottom: 0,
+          height: FADE_H,
+          experimental_backgroundImage: `linear-gradient(to bottom, ${BG[scheme]}00, ${BG[scheme]})`,
+        }}
+      />
+    </View>
+  );
 }
 
 // ── Variant 2: Soft Radial (smooth SVG blobs drifting) ─────────────────────
@@ -250,69 +309,7 @@ function VariantAurora({ scheme }: { scheme: 'dark' | 'light' }) {
   );
 }
 
-// ── Variant 4: Blur Blobs (solid circles under a native blur) ──────────────
-function SolidBlob({
-  size,
-  cx,
-  cy,
-  hue,
-  phase,
-  dx,
-  dy,
-  tx,
-  ty,
-  reduced,
-}: {
-  size: number;
-  cx: number;
-  cy: number;
-  hue: SharedValue<number>;
-  phase: number;
-  dx: number;
-  dy: number;
-  tx: number;
-  ty: number;
-  reduced: boolean;
-}) {
-  const { x, y } = useDrift(dx, dy, tx, ty, reduced);
-  const palette = rotate(COOL, phase);
-  const stops = palette.map((_, i) => i / (palette.length - 1));
-  const style = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(hue.value, stops, palette),
-    transform: [{ translateX: x.value }, { translateY: y.value }],
-  }));
-  return (
-    <Animated.View
-      style={[
-        { position: 'absolute', left: cx - size / 2, top: cy - size / 2, width: size, height: size, borderRadius: size / 2, opacity: 0.55 },
-        style,
-      ]}
-    />
-  );
-}
-
-function VariantBlurBlobs({ scheme }: { scheme: 'dark' | 'light' }) {
-  const { width: w, height: h } = useWindowDimensions();
-  const reduced = useReducedMotion();
-  const hue = useLoop(12000, reduced);
-  return (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      <SolidBlob size={w * 0.9} cx={w * 0.3} cy={h * 0.3} hue={hue} phase={0} dx={60} dy={40} tx={6000} ty={8000} reduced={reduced} />
-      <SolidBlob size={w * 0.8} cx={w * 0.75} cy={h * 0.45} hue={hue} phase={2} dx={70} dy={36} tx={7000} ty={5600} reduced={reduced} />
-      <SolidBlob size={w * 1.0} cx={w * 0.45} cy={h * 0.7} hue={hue} phase={4} dx={50} dy={54} tx={8200} ty={9000} reduced={reduced} />
-      {Platform.OS === 'ios' ? (
-        <BlurView
-          intensity={70}
-          tint={scheme === 'dark' ? 'systemUltraThinMaterialDark' : 'systemUltraThinMaterialLight'}
-          style={StyleSheet.absoluteFill}
-          pointerEvents="none"
-        />
-      ) : null}
-    </View>
-  );
-}
-
-// ── Variant 5: Breathing Pulse (single centred glow, colour morphing) ──────
+// ── Variant 4: Breathing Pulse (single centred glow, colour morphing) ──────
 function VariantPulse({ scheme }: { scheme: 'dark' | 'light' }) {
   const { width: w, height: h } = useWindowDimensions();
   const reduced = useReducedMotion();
@@ -341,7 +338,7 @@ function VariantPulse({ scheme }: { scheme: 'dark' | 'light' }) {
   );
 }
 
-// ── Variant 6: Mesh (four corner blobs, full-screen, hues rotating) ────────
+// ── Variant 5: Mesh (four corner blobs, full-screen, hues rotating) ────────
 function VariantMesh({ scheme }: { scheme: 'dark' | 'light' }) {
   const { width: w, height: h } = useWindowDimensions();
   const reduced = useReducedMotion();
@@ -403,14 +400,24 @@ export type GlowVariant = {
   key: string;
   name: string;
   description: string;
+  /** Subtle enough to also show (dimmed) between messages, not just while thinking. */
+  restCapable: boolean;
   Component: React.ComponentType<{ scheme: 'dark' | 'light' }>;
 };
 
+export const DEFAULT_GLOW_STYLE = 'soft';
+
+/** The five real styles (Blur Blobs removed). The chat also honours a `'none'` key
+ *  to disable the glow, and the gallery lists an Off entry for it. */
 export const GLOW_VARIANTS: GlowVariant[] = [
-  { key: 'rings', name: 'Concentric Rings', description: 'The shipped look — stepped radial rings, top band', Component: VariantRings },
-  { key: 'soft', name: 'Soft Radial', description: 'Smooth gradient blobs drifting & breathing', Component: VariantSoftRadial },
-  { key: 'aurora', name: 'Aurora', description: 'Soft vertical light columns swaying', Component: VariantAurora },
-  { key: 'blur', name: 'Blur Blobs', description: 'Solid colour circles under a native blur', Component: VariantBlurBlobs },
-  { key: 'pulse', name: 'Breathing Pulse', description: 'One centred glow, breathing & colour-morphing', Component: VariantPulse },
-  { key: 'mesh', name: 'Mesh Wash', description: 'Four corner blobs, full-screen, hues rotating', Component: VariantMesh },
+  { key: 'soft', name: 'Soft Radial', description: 'Smooth gradient blobs drifting & breathing', restCapable: true, Component: VariantSoftRadial },
+  { key: 'pulse', name: 'Breathing Pulse', description: 'One centred glow, breathing & colour-morphing', restCapable: true, Component: VariantPulse },
+  { key: 'rings', name: 'Concentric Rings', description: 'The original look — radial rings in a top band', restCapable: false, Component: VariantRings },
+  { key: 'aurora', name: 'Aurora', description: 'Soft vertical light columns swaying', restCapable: false, Component: VariantAurora },
+  { key: 'mesh', name: 'Mesh Wash', description: 'Four corner blobs, full-screen, hues rotating', restCapable: false, Component: VariantMesh },
 ];
+
+/** Registry lookup with graceful fallback for unknown / legacy keys. */
+export function findGlowVariant(key: string): GlowVariant | undefined {
+  return GLOW_VARIANTS.find((v) => v.key === key);
+}
