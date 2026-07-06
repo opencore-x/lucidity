@@ -180,9 +180,9 @@ function VariantRings({ scheme }: { scheme: 'dark' | 'light' }) {
   const FADE_H = 150;
   return (
     <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: band, overflow: 'hidden' }}>
-      <DriftRingBlob size={w * 1.8} left={-w * 0.6} top={-w * 0.85} hue={hue} phase={0} alphaScale={a} dx={22} dy={34} tx={7000} ty={11000} reduced={reduced} />
-      <DriftRingBlob size={w * 1.7} left={-w * 0.1} top={-w * 0.75} hue={hue} phase={1} alphaScale={a} dx={26} dy={30} tx={9000} ty={8000} reduced={reduced} />
-      <DriftRingBlob size={w * 2.1} left={-w * 0.6} top={-w * 0.75} hue={hue} phase={3} alphaScale={a * 0.8} dx={20} dy={44} tx={8000} ty={13000} reduced={reduced} />
+      <DriftRingBlob size={w * 1.8} left={-w * 0.6} top={-w * 0.85} hue={hue} phase={0} alphaScale={a} dx={w * 0.16} dy={34} tx={7000} ty={11000} reduced={reduced} />
+      <DriftRingBlob size={w * 1.7} left={-w * 0.1} top={-w * 0.75} hue={hue} phase={1} alphaScale={a} dx={-w * 0.18} dy={30} tx={9000} ty={8000} reduced={reduced} />
+      <DriftRingBlob size={w * 2.1} left={-w * 0.6} top={-w * 0.75} hue={hue} phase={3} alphaScale={a * 0.8} dx={w * 0.14} dy={44} tx={8000} ty={13000} reduced={reduced} />
       <View
         pointerEvents="none"
         style={{
