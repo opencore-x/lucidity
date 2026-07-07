@@ -92,6 +92,37 @@ test('a reconnecting phone re-pairs and bridging resumes', async () => {
   daemon.ws.close();
 });
 
+test('replays a turn buffered while the phone was absent to a (re)joining phone, seq-stamped', async () => {
+  // Daemon runs a whole turn with NO phone connected — a live-only relay would drop
+  // every frame. The room must buffer them and replay on the phone's first join.
+  const daemon = connect('daemon', 'u3');
+  await daemon.open;
+
+  daemon.ws.send(JSON.stringify({ type: 'delta', requestId: 'r1', text: 'Hel' }));
+  daemon.ws.send(JSON.stringify({ type: 'delta', requestId: 'r1', text: 'lo' }));
+  daemon.ws.send(JSON.stringify({ type: 'done', requestId: 'r1', text: 'Hello' }));
+
+  const phone = connect('phone', 'u3');
+  await phone.open;
+  await waitFor(() => phone.inbox.some((m) => m.includes('"type":"done"')), 3000, 'done replayed');
+
+  const frames = phone.inbox.map((m) => JSON.parse(m)).filter((f) => f.requestId === 'r1');
+  assert.deepEqual(
+    frames.map((f) => f.text),
+    ['Hel', 'lo', 'Hello'],
+  );
+  // The terminal answer landed post-join, each frame carrying a monotonic seq the
+  // phone dedups on (a real client that already saw seq 1..N drops the replayed ones).
+  assert.deepEqual(
+    frames.map((f) => f.seq),
+    [1, 2, 3],
+  );
+  assert.equal(frames[2].type, 'done');
+
+  phone.ws.close();
+  daemon.ws.close();
+});
+
 test('an unauthenticated socket (no userId) is closed', async () => {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/api/room?role=phone`);
   const closeCode = await new Promise<number>((resolve, reject) => {

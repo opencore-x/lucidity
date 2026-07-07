@@ -134,6 +134,11 @@ export function createRoomHandler(
         registry.join(userId, role, ws, machine);
         joined = ws;
         trackForHeartbeat(ws.raw);
+        // Buffer replay (#88): a (re)joining phone first receives any frames from
+        // turns that ran while its socket was gone — including the terminal `done`
+        // that carries the full answer — then live forwarding resumes. The phone
+        // drops anything it already processed by `seq`, so replay can't double text.
+        if (role === 'phone') registry.replayTo(userId, ws);
         // Presence transparency: a joining phone learns the daemon's state
         // immediately; a joining daemon updates whatever phone is watching.
         pushPresence(userId);
@@ -191,6 +196,10 @@ export function createRoomHandler(
 /** Start the heartbeat sweep. Call once after the server is listening. */
 export function startRoomHeartbeat(intervalMs: number = DEFAULT_HEARTBEAT_MS): () => void {
   const timer = setInterval(() => {
+    // Belt-and-suspenders TTL bound: drop replay buffers nobody reconnected to,
+    // even for a user whose phone AND daemon are fully offline (no forward/replay
+    // would otherwise sweep them). Lazy eviction on forward/replay covers the rest.
+    registry.sweepExpired();
     for (const raw of liveSockets) {
       if ((raw as Aliveable).isAlive === false) {
         raw.terminate();

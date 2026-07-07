@@ -145,6 +145,11 @@ export class LucidRoomClient {
   private status: RoomStatus = 'idle';
   private readonly pending = new Map<string, AskCallbacks>();
   private readonly buffers = new Map<string, string>();
+  // Highest per-turn `seq` the room has stamped that we've already processed. The
+  // room buffers a turn's daemon→phone frames and REPLAYS them when our socket
+  // rejoins mid-turn (#88); dropping any frame at or below this seq stops a replay
+  // from doubling deltas or re-firing `done`. Cleared per request in `finish`.
+  private readonly seenSeq = new Map<string, number>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   // Payloads kept so a request that lands while the daemon is mid-reconnect (room
   // replies with a retryable error) can auto-resend ONCE — self-healing.
@@ -465,6 +470,17 @@ export class LucidRoomClient {
       return;
     }
 
+    // Sequence dedup (#88): the room stamps a per-turn monotonic `seq` on every
+    // daemon→phone turn frame and replays buffered frames when we rejoin mid-turn.
+    // Drop anything at or below the highest seq we've processed for this request so
+    // a replayed frame we already handled is ignored. Frames without a `seq`
+    // (keepalive echo, presence, an older server) are unaffected.
+    if (typeof msg.seq === 'number' && typeof msg.requestId === 'string') {
+      const lastSeq = this.seenSeq.get(msg.requestId) ?? 0;
+      if (msg.seq <= lastSeq) return;
+      this.seenSeq.set(msg.requestId, msg.seq);
+    }
+
     const ev = asStreamEvent(msg);
     if (ev) {
       this.dispatchStream(ev);
@@ -563,6 +579,7 @@ export class LucidRoomClient {
     this.clearTimeout(id);
     this.pending.delete(id);
     this.buffers.delete(id);
+    this.seenSeq.delete(id);
     this.sent.delete(id);
     this.retried.delete(id);
     this.lost.delete(id);

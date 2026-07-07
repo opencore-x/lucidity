@@ -2,11 +2,21 @@
  * The room's routing core (#255), factored out of all I/O so it is unit-testable
  * without WebSockets, auth, or a DB. It maps a userId to that user's two peers —
  * the phone and the daemon — and forwards messages between them OPAQUELY: it
- * never inspects payloads, so the relay cannot read chat content (E2E holds).
+ * never inspects payload CONTENT, so the relay cannot read chat text (E2E holds).
+ *
+ * On the daemon→phone direction it ALSO buffers each in-flight turn's frames and
+ * replays them when the phone (re)joins (#88): the socket is only a *view* over
+ * server-held turn state, so a screen-lock/backgrounding blip mid-turn no longer
+ * drops the frames the daemon emits meanwhile — crucially the terminal `done`
+ * that carries the full answer. To buffer/evict it reads ONLY the routing header
+ * of a frame (`requestId`, and `type`/`kind` to know when a turn ends) and stamps
+ * a top-level `seq` — never the prompt/reply text. See {@link readRouting}.
  *
  * Single-instance, in-memory by design: Render has no sticky sessions, so one
  * `Map` is correct for ONE instance only. A multi-instance Redis backplane is
- * deferred until paying revenue forces it (see the #267 spike).
+ * deferred until paying revenue forces it (see the #267 spike). Memory is bounded
+ * hard — per-user turn cap, per-turn frame/byte caps, and a TTL sweep — so a
+ * daemon running for hours with the phone away can't grow the buffer without end.
  */
 
 export type Role = 'phone' | 'daemon';
@@ -38,8 +48,100 @@ export interface RoomStats {
   paired: number;
 }
 
+/** Tunables for the replay buffer — overridable in tests (small caps + a fake clock). */
+export interface RoomRegistryOptions {
+  /** Clock seam so TTL eviction is testable without real time. Defaults to `Date.now`. */
+  now?: () => number;
+  /** How long a buffered turn stays replayable. Matches the phone's LOST_GRACE_MS (10 min). */
+  ttlMs?: number;
+  /** Max concurrently-buffered turns per user; a new turn past this evicts the oldest. */
+  maxTurnsPerUser?: number;
+  /** Max non-terminal frames retained per turn (the terminal frame is always kept). */
+  maxFramesPerTurn?: number;
+  /** Max bytes of retained frames per turn (the terminal frame is always kept). */
+  maxBytesPerTurn?: number;
+}
+
+const DEFAULT_TTL_MS = 10 * 60 * 1000;
+const DEFAULT_MAX_TURNS_PER_USER = 8;
+const DEFAULT_MAX_FRAMES_PER_TURN = 1000;
+const DEFAULT_MAX_BYTES_PER_TURN = 512 * 1024;
+
+/** Frame `type`s that terminate a turn — once one is *delivered* to a live phone
+ *  (or replayed on rejoin) the turn's buffer is dropped. */
+const TERMINAL_TYPES = new Set(['done', 'error', 'cancelled']);
+
+/** The routing header of a daemon→phone frame — everything the relay is allowed to
+ *  read to buffer/evict it, and nothing else. */
+interface Routing {
+  requestId: string;
+  /** True if this frame ends the turn (a done/error/cancelled event, or any buffered
+   *  `kind` reply). code_result/clone_result are NOT terminal — a `done` follows. */
+  terminal: boolean;
+  /** The parsed envelope, re-serialized with a `seq` stamped on (content untouched). */
+  obj: Record<string, unknown>;
+}
+
+/**
+ * Read ONLY the routing header of a daemon→phone frame: its `requestId` and whether
+ * it terminates the turn (from `type`/`kind`). This is the deliberate, minimal
+ * extension of the relay's "read the correlation id only" surface ({@link requestIdOf}
+ * in index.ts): it classifies a frame for buffering/eviction from the envelope alone
+ * and NEVER reads prompt/reply text, so E2E opacity still holds. Returns null for
+ * anything that isn't a correlated JSON turn frame (keepalives, binary, uncorrelated
+ * control frames) — those are forwarded byte-for-byte and never buffered or stamped.
+ */
+function readRouting(data: string | ArrayBuffer | Uint8Array): Routing | null {
+  if (typeof data !== 'string') return null;
+  let obj: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(data) as unknown;
+    if (typeof parsed !== 'object' || parsed === null) return null;
+    obj = parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (typeof obj.requestId !== 'string') return null;
+  const type = obj.type;
+  const terminal =
+    (typeof type === 'string' && TERMINAL_TYPES.has(type)) || typeof obj.kind === 'string';
+  return { requestId: obj.requestId, terminal, obj };
+}
+
+interface BufferedFrame {
+  seq: number;
+  data: string; // the seq-stamped JSON string, sent verbatim on live-forward and replay
+}
+
+interface Turn {
+  frames: BufferedFrame[];
+  nextSeq: number;
+  bytes: number;
+  terminated: boolean;
+  createdAt: number;
+}
+
 export class RoomRegistry {
   private readonly rooms = new Map<string, RoomPeers>();
+  // Per-user buffered turns, keyed by requestId. Decoupled from `rooms` on purpose:
+  // a turn must survive the phone leaving (that's the whole point) and even the
+  // daemon leaving right after a `done`, so it can still be replayed on rejoin.
+  // Insertion order = age, so the first entry is the oldest for cap eviction.
+  private readonly turns = new Map<string, Map<string, Turn>>();
+
+  private readonly now: () => number;
+  private readonly ttlMs: number;
+  private readonly maxTurnsPerUser: number;
+  private readonly maxFramesPerTurn: number;
+  private readonly maxBytesPerTurn: number;
+
+  constructor(opts: RoomRegistryOptions = {}) {
+    this.now = opts.now ?? Date.now;
+    this.ttlMs = opts.ttlMs ?? DEFAULT_TTL_MS;
+    this.maxTurnsPerUser = opts.maxTurnsPerUser ?? DEFAULT_MAX_TURNS_PER_USER;
+    this.maxFramesPerTurn = opts.maxFramesPerTurn ?? DEFAULT_MAX_FRAMES_PER_TURN;
+    this.maxBytesPerTurn = opts.maxBytesPerTurn ?? DEFAULT_MAX_BYTES_PER_TURN;
+  }
 
   private room(userId: string): RoomPeers {
     let r = this.rooms.get(userId);
@@ -68,7 +170,8 @@ export class RoomRegistry {
   /**
    * Remove a peer. No-ops if `socket` is no longer the registered one (it was
    * already replaced), so a late close from a superseded connection can't evict
-   * the live one. Empties the room entry when both peers are gone.
+   * the live one. Empties the room entry when both peers are gone. Buffered turns
+   * are intentionally NOT dropped here — they outlive the sockets (see `turns`).
    */
   leave(userId: string, role: Role, socket: PeerSocket): void {
     const r = this.rooms.get(userId);
@@ -94,16 +197,113 @@ export class RoomRegistry {
 
   /**
    * Forward `data` from one role to the other for the same user. Returns true if
-   * a counterpart was connected and received it. `data` is passed through
-   * untouched — the registry treats it as opaque bytes.
+   * a counterpart was connected and received it.
+   *
+   * Phone→daemon is unchanged opaque passthrough. Daemon→phone frames that parse as
+   * a correlated turn frame are stamped with a per-turn monotonic `seq` and buffered
+   * for replay before being delivered; a terminal frame delivered to a live phone
+   * evicts the turn. Everything else (binary, non-JSON, uncorrelated) passes through
+   * byte-for-byte and is never buffered — content stays opaque either way.
    */
   forward(userId: string, from: Role, data: string | ArrayBuffer | Uint8Array): boolean {
     const r = this.rooms.get(userId);
-    if (!r) return false;
-    const other = from === 'phone' ? r.daemon : r.phone;
-    if (!other) return false;
-    other.send(data);
+    const other = from === 'phone' ? r?.daemon : r?.phone;
+
+    // Phone→daemon: nothing to buffer (the daemon's request handling isn't the
+    // side that drops on a phone blip) — pure passthrough, as before.
+    if (from === 'phone') {
+      if (!other) return false;
+      other.send(data);
+      return true;
+    }
+
+    // Daemon→phone.
+    const routing = readRouting(data);
+    if (!routing) {
+      if (!other) return false;
+      other.send(data);
+      return true;
+    }
+    const stamped = this.buffer(userId, routing);
+    if (!other) return false; // phone away → the stamped frame waits in the buffer
+    other.send(stamped);
+    if (routing.terminal) this.evict(userId, routing.requestId); // fully delivered live
     return true;
+  }
+
+  /**
+   * Replay every still-open buffered turn for `userId` to a (re)joining phone, in
+   * turn-age then seq order, so frames it missed while its socket was gone (incl.
+   * the terminal `done`) are re-delivered. Frames the phone already processed are
+   * dropped client-side by `seq`. A turn whose terminal frame is in the buffer is
+   * evicted after replay (now delivered); a still-open turn stays so live
+   * forwarding — which continues the same seq sequence — resumes seamlessly.
+   */
+  replayTo(userId: string, phone: PeerSocket): void {
+    const userTurns = this.turns.get(userId);
+    if (!userTurns) return;
+    const now = this.now();
+    for (const [requestId, turn] of [...userTurns]) {
+      if (now - turn.createdAt > this.ttlMs) {
+        userTurns.delete(requestId);
+        continue;
+      }
+      for (const f of turn.frames) phone.send(f.data);
+      if (turn.terminated) userTurns.delete(requestId);
+    }
+    if (userTurns.size === 0) this.turns.delete(userId);
+  }
+
+  /** Drop buffered turns older than the TTL across all users — a periodic freshness
+   *  bound (called from the heartbeat) so a turn nobody reconnects to can't linger. */
+  sweepExpired(): void {
+    const now = this.now();
+    for (const [userId, userTurns] of [...this.turns]) {
+      for (const [requestId, turn] of [...userTurns]) {
+        if (now - turn.createdAt > this.ttlMs) userTurns.delete(requestId);
+      }
+      if (userTurns.size === 0) this.turns.delete(userId);
+    }
+  }
+
+  /** Stamp `seq`, append to the turn's buffer (bounded), and return the wire frame. */
+  private buffer(userId: string, routing: Routing): string {
+    let userTurns = this.turns.get(userId);
+    if (!userTurns) {
+      userTurns = new Map();
+      this.turns.set(userId, userTurns);
+    }
+    let turn = userTurns.get(routing.requestId);
+    if (!turn) {
+      // New turn — enforce the per-user cap by evicting the oldest (insertion order).
+      while (userTurns.size >= this.maxTurnsPerUser) {
+        const oldest = userTurns.keys().next().value;
+        if (oldest === undefined) break;
+        userTurns.delete(oldest);
+      }
+      turn = { frames: [], nextSeq: 0, bytes: 0, terminated: false, createdAt: this.now() };
+      userTurns.set(routing.requestId, turn);
+    }
+    const seq = ++turn.nextSeq;
+    const stamped = JSON.stringify({ ...routing.obj, seq });
+    // Always retain the terminal frame (it carries the full answer); retain other
+    // frames only while under the per-turn caps, so a long turn stays bounded. A
+    // replay can then be missing some middle deltas but never the final answer.
+    const store =
+      routing.terminal || (turn.frames.length < this.maxFramesPerTurn && turn.bytes < this.maxBytesPerTurn);
+    if (store) {
+      turn.frames.push({ seq, data: stamped });
+      turn.bytes += stamped.length;
+    }
+    if (routing.terminal) turn.terminated = true;
+    return stamped;
+  }
+
+  private evict(userId: string, requestId: string): void {
+    const userTurns = this.turns.get(userId);
+    if (!userTurns) return;
+    userTurns.delete(requestId);
+    if (userTurns.size === 0) this.turns.delete(userId);
   }
 
   stats(): RoomStats {
