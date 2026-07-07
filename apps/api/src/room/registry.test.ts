@@ -17,6 +17,11 @@ function fakeSocket() {
   return sock;
 }
 
+// Daemon→phone turn frames on the wire (JSON strings the relay stamps `seq` onto).
+const delta = (rid: string, text: string) => JSON.stringify({ type: 'delta', requestId: rid, text });
+const done = (rid: string, text: string) => JSON.stringify({ type: 'done', requestId: rid, text });
+const parse = (d: string | ArrayBuffer | Uint8Array) => JSON.parse(d as string) as Record<string, unknown>;
+
 test('forward bridges phone -> daemon and daemon -> phone by userId', () => {
   const reg = new RoomRegistry();
   const phone = fakeSocket();
@@ -141,4 +146,157 @@ test('a blank machine name is normalized to undefined (offline shows no name)', 
   const daemon = fakeSocket();
   reg.join('u1', 'daemon', daemon, '   ');
   assert.equal(reg.presence('u1').machine, null);
+});
+
+// ---- Buffer + replay + dedup (#88) ----------------------------------------
+
+test('buffers daemon frames while the phone is absent and replays them (incl. done) on join', () => {
+  const reg = new RoomRegistry();
+  const daemon = fakeSocket();
+  reg.join('u1', 'daemon', daemon);
+
+  // No phone connected — a live-only relay would drop all three permanently.
+  assert.equal(reg.forward('u1', 'daemon', delta('r1', 'Hel')), false);
+  assert.equal(reg.forward('u1', 'daemon', delta('r1', 'lo')), false);
+  assert.equal(reg.forward('u1', 'daemon', done('r1', 'Hello')), false);
+
+  const phone = fakeSocket();
+  reg.join('u1', 'phone', phone);
+  reg.replayTo('u1', phone);
+
+  const frames = phone.sent.map(parse);
+  assert.deepEqual(
+    frames.map((f) => f.text),
+    ['Hel', 'lo', 'Hello'],
+  );
+  assert.deepEqual(
+    frames.map((f) => f.seq),
+    [1, 2, 3],
+  );
+  assert.equal(frames[2].type, 'done'); // (b) the terminal answer is delivered post-join
+
+  // Terminal delivered via replay → the turn is evicted; a second join replays nothing.
+  const phone2 = fakeSocket();
+  reg.join('u1', 'phone', phone2);
+  reg.replayTo('u1', phone2);
+  assert.deepEqual(phone2.sent, []);
+});
+
+test('stamps a stable monotonic seq across live delivery and replay (dedup input for the phone)', () => {
+  const reg = new RoomRegistry();
+  const daemon = fakeSocket();
+  const phone = fakeSocket();
+  reg.join('u1', 'daemon', daemon);
+  reg.join('u1', 'phone', phone);
+
+  reg.forward('u1', 'daemon', delta('r1', 'A')); // live, seq 1
+  reg.forward('u1', 'daemon', delta('r1', 'B')); // live, seq 2
+  assert.deepEqual(
+    phone.sent.map(parse).map((f) => f.seq),
+    [1, 2],
+  );
+
+  // Phone drops mid-turn; the turn isn't terminated, so it stays buffered.
+  reg.leave('u1', 'phone', phone);
+  reg.forward('u1', 'daemon', done('r1', 'AB')); // arrives while the phone is away
+
+  const phone2 = fakeSocket();
+  reg.join('u1', 'phone', phone2);
+  reg.replayTo('u1', phone2);
+  const replayed = phone2.sent.map(parse);
+  // (c) Replay re-sends the already-seen deltas at their ORIGINAL seq (1,2) — which the
+  // real client drops as seq ≤ last-seen — then the missed terminal at seq 3.
+  assert.deepEqual(
+    replayed.map((f) => f.seq),
+    [1, 2, 3],
+  );
+  assert.equal(replayed[2].text, 'AB');
+});
+
+test('evicts a turn when its terminal frame is delivered to a live phone', () => {
+  const reg = new RoomRegistry();
+  const daemon = fakeSocket();
+  const phone = fakeSocket();
+  reg.join('u1', 'daemon', daemon);
+  reg.join('u1', 'phone', phone);
+
+  reg.forward('u1', 'daemon', delta('r1', 'x'));
+  reg.forward('u1', 'daemon', done('r1', 'x')); // (d) delivered live → buffer evicted
+
+  const phone2 = fakeSocket();
+  reg.join('u1', 'phone', phone2);
+  reg.replayTo('u1', phone2);
+  assert.deepEqual(phone2.sent, []);
+});
+
+test('bounds buffered turns per user, evicting the oldest', () => {
+  const reg = new RoomRegistry({ maxTurnsPerUser: 2 });
+  const daemon = fakeSocket();
+  reg.join('u1', 'daemon', daemon); // no phone → everything buffers
+
+  reg.forward('u1', 'daemon', delta('rA', 'a'));
+  reg.forward('u1', 'daemon', delta('rB', 'b'));
+  reg.forward('u1', 'daemon', delta('rC', 'c')); // 3rd turn evicts rA (oldest)
+
+  const phone = fakeSocket();
+  reg.join('u1', 'phone', phone);
+  reg.replayTo('u1', phone);
+  assert.deepEqual(
+    phone.sent.map(parse).map((f) => f.requestId),
+    ['rB', 'rC'],
+  );
+});
+
+test('retains the terminal frame even when the per-turn frame cap is exceeded', () => {
+  const reg = new RoomRegistry({ maxFramesPerTurn: 2 });
+  const daemon = fakeSocket();
+  reg.join('u1', 'daemon', daemon);
+  reg.forward('u1', 'daemon', delta('r1', '1'));
+  reg.forward('u1', 'daemon', delta('r1', '2'));
+  reg.forward('u1', 'daemon', delta('r1', '3')); // dropped from the buffer (cap)
+  reg.forward('u1', 'daemon', done('r1', 'final')); // terminal is always kept
+
+  const phone = fakeSocket();
+  reg.join('u1', 'phone', phone);
+  reg.replayTo('u1', phone);
+  const frames = phone.sent.map(parse);
+  assert.deepEqual(
+    frames.map((f) => f.text),
+    ['1', '2', 'final'],
+  );
+});
+
+test('evicts buffered turns past the TTL (sweep and on replay)', () => {
+  let clock = 1000;
+  const reg = new RoomRegistry({ ttlMs: 5000, now: () => clock });
+  const daemon = fakeSocket();
+  reg.join('u1', 'daemon', daemon);
+  reg.forward('u1', 'daemon', delta('r1', 'x')); // buffered at t=1000
+
+  clock = 1000 + 5001; // past the TTL
+  reg.sweepExpired();
+
+  const phone = fakeSocket();
+  reg.join('u1', 'phone', phone);
+  reg.replayTo('u1', phone);
+  assert.deepEqual(phone.sent, []); // swept, nothing to replay
+});
+
+test('non-JSON and binary daemon frames pass through untouched and are never buffered', () => {
+  const reg = new RoomRegistry();
+  const daemon = fakeSocket();
+  const phone = fakeSocket();
+  reg.join('u1', 'daemon', daemon);
+  reg.join('u1', 'phone', phone);
+
+  const bytes = new Uint8Array([1, 2, 3, 255]);
+  reg.forward('u1', 'daemon', 'not-json'); // opaque control frame
+  reg.forward('u1', 'daemon', bytes); // binary
+  assert.equal(phone.sent[0], 'not-json'); // verbatim, no seq stamped
+  assert.equal(phone.sent[1], bytes); // same reference, never copied/parsed
+
+  const phone2 = fakeSocket();
+  reg.join('u1', 'phone', phone2);
+  reg.replayTo('u1', phone2);
+  assert.deepEqual(phone2.sent, []); // nothing correlated → nothing buffered
 });
