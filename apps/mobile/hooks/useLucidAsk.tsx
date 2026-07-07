@@ -31,7 +31,7 @@ function resolveApiUrl(): string {
   );
 }
 
-const CHAT_SESSION = ''; // the general (no-repo) Chat session
+const CHAT_SESSION = ''; // the general (no-repo) Chat session — the Lucid pod
 const EMPTY: AskMessage[] = []; // stable ref for sessions with no transcript yet
 
 // Strip transient turns from a persisted transcript on hydrate. Two kinds can't
@@ -52,33 +52,47 @@ function healOrphanedTurns(sessions: Record<string, AskMessage[]>): Record<strin
 }
 
 /**
- * Drives the "Ask Lucid" screen: holds one {@link LucidRoomClient}, a transcript
- * of user/lucid turns, and the socket status. Each `send` appends the user turn
- * plus a streaming Lucid turn that fills in from delta events.
+ * Shared brain for the two Lucid surfaces — the Lucid pod (general chat, session '')
+ * and the Code tab (repo coding, session = repo id). Holds one {@link LucidRoomClient},
+ * one transcript-per-session map, and the socket status. Lives behind {@link LucidProvider}
+ * so both tab screens share a single connection instead of each opening their own.
+ *
+ * Each `ask`/`code` appends the user turn plus a streaming Lucid turn that fills in
+ * from delta events into the session it began in — so a background coding session keeps
+ * streaming while you're on another tab.
  */
-export function useLucidAsk() {
+function useLucidAskState() {
   const { getToken } = useAuth();
   const getTokenRef = React.useRef(getToken);
   getTokenRef.current = getToken;
 
-  // One transcript per session, keyed by session id: '' = the general Chat, any
-  // other key = a repo id (a coding session). Turns patch the session they were
+  // One transcript per session, keyed by session id: '' = the general Chat (Lucid pod),
+  // any other key = a repo id (a coding session). Turns patch the session they were
   // started in, so a background session keeps streaming while you view another.
   const [sessions, setSessions] = React.useState<Record<string, AskMessage[]>>({});
-  const [activeSession, setActiveSession] = React.useState<string | null>(null);
-  // Read the live active session inside stream callbacks (they close over the session
-  // a turn *began* in) to tell if a finished reply lands in a tab you're not viewing.
-  const activeSessionRef = React.useRef(activeSession);
-  activeSessionRef.current = activeSession;
+  // The Code tab's current repo (null = show the repo wheel). The Lucid pod is always
+  // session '', so it needs no such pointer — this is purely the Code screen's view.
+  const [activeRepo, setActiveRepo] = React.useState<string | null>(null);
+  // The Code tab's open-tab strip: an ordered list of repo ids the user has opened,
+  // independent of whether they've chatted in them yet — so you can stack several repos
+  // as tabs before coding in any. Persisted so the strip survives a relaunch.
+  const [openRepos, setOpenRepos] = React.useState<string[]>([]);
+  const openReposRef = React.useRef(openRepos);
+  openReposRef.current = openRepos;
+  // The session the user is *currently looking at* (set by whichever screen is focused):
+  // '' when the Lucid pod is up, a repo id when a coding session is open on the Code tab,
+  // null otherwise (a non-Lucid tab, or the wheel). A reply that finishes for a session
+  // you're not viewing raises its attention dot.
+  const viewingRef = React.useRef<string | null>(null);
   // Claude Code session id per session (captured from each turn's done event) — the
   // resume handle for continuity. Persisted and sent back on the next turn (Chat via
   // ask+resume, a repo session via code+resume) so the thread has memory.
   const [sessionIds, setSessionIds] = React.useState<Record<string, string>>({});
-  // Sessions whose latest reply finished while you were looking at another tab —
-  // drives the "needs attention" dot until you open the tab.
+  // Sessions whose latest reply finished while you were looking elsewhere — drives the
+  // "needs attention" dot on the Code strip / wheel until you open the session.
   const [needsAttention, setNeedsAttention] = React.useState<Set<string>>(() => new Set());
-  // Gate the wheel-vs-chat decision until persisted sessions load, so a returning
-  // user doesn't flash the wheel before their last session is restored.
+  // Gate the wheel-vs-session decision until persisted sessions load, so a returning
+  // user doesn't flash the wheel before their last coding session is restored.
   const [hydrated, setHydrated] = React.useState(false);
   const [status, setStatus] = React.useState<RoomStatus>('idle');
   const [closeCode, setCloseCode] = React.useState<number | null>(null);
@@ -152,9 +166,18 @@ export function useLucidAsk() {
     let alive = true;
     void loadSessions().then((data) => {
       if (alive && data) {
-        setSessions(healOrphanedTurns(data.sessions));
+        const healed = healOrphanedTurns(data.sessions);
+        setSessions(healed);
         setSessionIds(data.sessionIds);
-        setActiveSession(data.activeSession ?? null);
+        setActiveRepo(data.activeRepo ?? null);
+        // Restore the open-tab strip; if an older save predates it, seed from any repo
+        // sessions that still have history so past coding tabs reappear as tabs.
+        const seeded = data.openRepos?.length
+          ? data.openRepos
+          : Object.keys(healed).filter((k) => k !== CHAT_SESSION && healed[k]!.length);
+        const withActive =
+          data.activeRepo && !seeded.includes(data.activeRepo) ? [...seeded, data.activeRepo] : seeded;
+        setOpenRepos(withActive);
       }
       hydratedRef.current = true;
       if (alive) setHydrated(true);
@@ -167,32 +190,30 @@ export function useLucidAsk() {
   // …then persist (debounced) on any change, once hydration is done.
   React.useEffect(() => {
     if (!hydratedRef.current) return;
-    const t = setTimeout(() => void saveSessions({ sessions, sessionIds, activeSession }), 600);
+    const t = setTimeout(() => void saveSessions({ sessions, sessionIds, activeRepo, openRepos }), 600);
     return () => clearTimeout(t);
-  }, [sessions, sessionIds, activeSession]);
+  }, [sessions, sessionIds, activeRepo, openRepos]);
 
-  const messages = activeSession != null ? sessions[activeSession] ?? EMPTY : EMPTY;
-  const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
-
-  // Opening a tab marks it seen — clear its attention dot.
-  React.useEffect(() => {
-    if (activeSession == null) return;
+  // Mark a session as the one being viewed (or null when nothing specific is). Opening
+  // a session clears its attention dot. Called by each screen on focus / view change.
+  const setViewing = React.useCallback((id: string | null) => {
+    viewingRef.current = id;
+    if (id == null) return;
     setNeedsAttention((prev) => {
-      if (!prev.has(activeSession)) return prev;
+      if (!prev.has(id)) return prev;
       const next = new Set(prev);
-      next.delete(activeSession);
+      next.delete(id);
       return next;
     });
-  }, [activeSession]);
+  }, []);
 
-  // Tabs to show: any session with history, plus the active one. No forced Chat tab,
-  // so closing everything leaves the list empty → the repo wheel takes over.
-  const openSessions = React.useMemo(() => {
-    const keys = new Set<string>();
-    for (const [key, msgs] of Object.entries(sessions)) if (msgs.length) keys.add(key);
-    if (activeSession !== null) keys.add(activeSession);
-    return Array.from(keys);
-  }, [sessions, activeSession]);
+  // Open a repo as a Code tab: add it to the strip if new, and focus it. Used by the
+  // wheel picker and by a fresh clone — both should stack a tab, not replace one.
+  const openRepo = React.useCallback((id: string) => {
+    if (!id) return;
+    setOpenRepos((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    setActiveRepo(id);
+  }, []);
 
   // Append a user turn + a streaming Lucid turn to `session`'s transcript, then pipe
   // the invoked stream into THAT session (captured session + lucidId), so a turn
@@ -243,8 +264,8 @@ export function useLucidAsk() {
             return { ...r, text: full || r.text, state: 'done' };
           });
           if (meta.sessionId) setSessionIds((prev) => ({ ...prev, [session]: meta.sessionId as string }));
-          // Reply landed in a tab you're not viewing → flag it for attention.
-          if (session !== activeSessionRef.current) {
+          // Reply landed in a session you're not viewing → flag it for attention.
+          if (session !== viewingRef.current) {
             setNeedsAttention((prev) => {
               if (prev.has(session)) return prev;
               const next = new Set(prev);
@@ -261,32 +282,44 @@ export function useLucidAsk() {
     [],
   );
 
-  // Submit into the active session: a repo session codes in that repo; Chat asks —
-  // resuming Chat's prior Claude session so the thread has memory (continuity).
-  const submit = React.useCallback(
+  // The Lucid pod: ask the general Chat session, resuming its prior Claude session so
+  // the thread has memory (continuity).
+  const ask = React.useCallback(
     (prompt: string) => {
       const client = clientRef.current;
       const p = prompt.trim();
-      if (!client || !p || activeSession == null) return;
-      if (activeSession)
-        runTurn(activeSession, p, (cb) => client.code(activeSession, p, cb, sessionIds[activeSession]));
-      else runTurn(CHAT_SESSION, p, (cb) => client.ask(p, cb, sessionIds[CHAT_SESSION]));
+      if (!client || !p) return;
+      runTurn(CHAT_SESSION, p, (cb) => client.ask(p, cb, sessionIds[CHAT_SESSION]));
     },
-    [activeSession, runTurn, sessionIds],
+    [runTurn, sessionIds],
   );
 
-  const briefing = React.useCallback(() => {
-    const client = clientRef.current;
-    if (!client) return;
-    runTurn(activeSession ?? CHAT_SESSION, '📋 Briefing', (cb) => client.briefing(cb));
-  }, [activeSession, runTurn]);
+  // The Code tab: code in `repoId`, resuming that repo's prior Claude session.
+  const code = React.useCallback(
+    (repoId: string, prompt: string) => {
+      const client = clientRef.current;
+      const p = prompt.trim();
+      if (!client || !p || !repoId) return;
+      runTurn(repoId, p, (cb) => client.code(repoId, p, cb, sessionIds[repoId]));
+    },
+    [runTurn, sessionIds],
+  );
+
+  const briefing = React.useCallback(
+    (session: string) => {
+      const client = clientRef.current;
+      if (!client) return;
+      runTurn(session, '📋 Briefing', (cb) => client.briefing(cb));
+    },
+    [runTurn],
+  );
 
   const reconnect = React.useCallback(() => {
     setCloseCode(null);
     clientRef.current?.reconnect();
   }, []);
 
-  // Stop the active session's in-flight turn (composer's stop button).
+  // Stop a session's in-flight turn (composer's stop button).
   const stop = React.useCallback(
     (session: string) => {
       const client = clientRef.current;
@@ -296,16 +329,17 @@ export function useLucidAsk() {
     [sessions],
   );
 
-  // Close a session tab: drop its transcript + resume handle. If it was the active
-  // tab, fall back to another open session (one with history); if none remain, go to
-  // null so the repo wheel takes over. The in-flight turn, if any, finishes on the
-  // Mac untouched — we only stop showing it.
+  // Close a coding session: drop its transcript + resume handle. If it was the repo
+  // on screen, fall back to another open coding session; if none remain, go to null so
+  // the repo wheel takes over. The in-flight turn, if any, finishes on the Mac untouched.
   const closeSession = React.useCallback((key: string) => {
-    setActiveSession((cur) => {
+    setActiveRepo((cur) => {
       if (cur !== key) return cur;
-      const next = Object.entries(sessions).find(([k, m]) => k !== key && m.length);
-      return next ? next[0] : null;
+      // Fall back to the neighbouring open tab; null (→ wheel) when it was the last.
+      const rest = openReposRef.current.filter((k) => k !== key);
+      return rest.length ? rest[rest.length - 1]! : null;
     });
+    setOpenRepos((prev) => prev.filter((k) => k !== key));
     setSessions((prev) => {
       const next = { ...prev };
       delete next[key];
@@ -322,7 +356,7 @@ export function useLucidAsk() {
       next.delete(key);
       return next;
     });
-  }, [sessions]);
+  }, []);
 
   // Clone a repo from a git URL (#78). Streams progress to `onProgress`; on success
   // refreshes the picker, opens the new repo session, and calls `onDone(repoId)`.
@@ -334,30 +368,32 @@ export function useLucidAsk() {
         onDelta: handlers.onProgress,
         onCloneResult: (repoId) => {
           client.listRepos(setRepos); // new repo now discoverable
-          setActiveSession(repoId); // open it as a tab
+          openRepo(repoId); // add + focus the new repo tab on the Code tab
           handlers.onDone(repoId);
         },
         onDone: () => {},
         onError: handlers.onError,
       });
     },
-    [],
+    [openRepo],
   );
 
   return {
-    messages,
+    sessions,
     status,
-    sending,
     closeCode,
     daemonConnected,
     machine,
     repos,
-    activeSession,
-    setActiveSession,
-    openSessions,
+    activeRepo,
+    setActiveRepo,
+    openRepos,
+    openRepo,
     needsAttention,
     hydrated,
-    submit,
+    setViewing,
+    ask,
+    code,
     briefing,
     reconnect,
     stop,
@@ -367,3 +403,21 @@ export function useLucidAsk() {
     getDiagLog,
   };
 }
+
+export type LucidValue = ReturnType<typeof useLucidAskState>;
+
+const LucidContext = React.createContext<LucidValue | null>(null);
+
+/** Mount above the tab navigator so the Lucid pod and Code tab share one room socket. */
+export function LucidProvider({ children }: { children: React.ReactNode }) {
+  const value = useLucidAskState();
+  return <LucidContext.Provider value={value}>{children}</LucidContext.Provider>;
+}
+
+export function useLucid(): LucidValue {
+  const v = React.useContext(LucidContext);
+  if (!v) throw new Error('useLucid must be used within a LucidProvider');
+  return v;
+}
+
+export { EMPTY as EMPTY_MESSAGES };
