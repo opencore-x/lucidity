@@ -368,7 +368,9 @@ export default function AskLucidScreen() {
           field shows through up top, but the strip/transcript aren't clipped by it. */}
       {!wheelVisible ? (
       <View style={{ flex: 1, paddingTop: headerHeight }}>
-      {openSessions.length > 1 || repos.length > 0 ? (
+      {openSessions.length > 0 ? (
+        // Show the strip whenever any tab is open — even a single one — so its close ×
+        // is always reachable to close down to the repo wheel.
         // Transparent so the ambient glow shows through the gaps between the glass capsules;
         // nudged down a touch and with no hairline (the pills carry their own chrome now).
         <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: 'transparent', marginTop: 8 }}>
