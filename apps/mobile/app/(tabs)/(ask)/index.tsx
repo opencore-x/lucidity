@@ -17,6 +17,7 @@ import {
   shapes,
   contentShape,
   onLongPressGesture,
+  onTapGesture,
   symbolEffect,
 } from '@expo/ui/swift-ui/modifiers';
 import { MarkdownView } from '@/components/native/MarkdownView';
@@ -317,7 +318,7 @@ export default function AskLucidScreen() {
   const glowStyle = useEnvStore((s) => s.glowStyle);
   const glowIdle = useEnvStore((s) => s.glowIdle);
 
-  const { messages, status, sending, closeCode, daemonConnected, machine, repos, activeSession, setActiveSession, openSessions, inProgress, submit, reconnect, stop, closeSession, cloneRepo, getSnapshot, getDiagLog } =
+  const { messages, status, sending, closeCode, daemonConnected, machine, repos, activeSession, setActiveSession, openSessions, needsAttention, hydrated, submit, reconnect, stop, closeSession, cloneRepo, getSnapshot, getDiagLog } =
     useLucidAsk();
   // Debounced so a brief socket flap (e.g. the daemon restarting) doesn't flash the toast.
   const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode));
@@ -334,14 +335,17 @@ export default function AskLucidScreen() {
     ],
     [repos],
   );
-  const busyList = React.useMemo(() => Array.from(inProgress), [inProgress]);
+  const attentionList = React.useMemo(() => Array.from(needsAttention), [needsAttention]);
+  // Show the fan wheel when explicitly opened OR when there are no open tabs (activeSession
+  // null). Gated on `hydrated` so a returning user's restored session doesn't flash the wheel.
+  const wheelVisible = hydrated && (showWheel || activeSession == null);
 
   return (
     <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
       <Stack.Screen
         options={{
           title: activeSession ? activeSession : 'Lucid',
-          headerShown: !showWheel,
+          headerShown: !wheelVisible,
           // Transparent so the ambient field bleeds to the very top behind a floating
           // title (Gemini-style), instead of a flat bar clipping the gradient. Content
           // below is inset by `headerHeight` to compensate for the now-overlapping bar.
@@ -362,36 +366,54 @@ export default function AskLucidScreen() {
       <ChatGlow style={glowStyle} thinking={sending} idleEnabled={glowIdle} scheme={scheme} />
       {/* Everything below the transparent header is inset by its height so the ambient
           field shows through up top, but the strip/transcript aren't clipped by it. */}
+      {!wheelVisible ? (
       <View style={{ flex: 1, paddingTop: headerHeight }}>
       {openSessions.length > 1 || repos.length > 0 ? (
-        // Transparent, not colors.card: card === background in both schemes, so this is
-        // pixel-identical at idle but lets the glow show through while streaming.
-        <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: 'transparent', borderBottomWidth: 1, borderBottomColor: colors.border }}>
+        // Transparent so the ambient glow shows through the gaps between the glass capsules;
+        // nudged down a touch and with no hairline (the pills carry their own chrome now).
+        <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: 'transparent', marginTop: 8 }}>
           <RNScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             style={{ flex: 1 }}
-            contentContainerStyle={{ alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 7 }}>
-            {openSessions.map((key) => {
-              const isActive = key === activeSession;
-              const busy = inProgress.has(key);
-              return (
-                <Pressable
-                  key={key || 'chat'}
-                  onPress={() => setActiveSession(key)}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 11, paddingVertical: 5, borderRadius: 14, backgroundColor: isActive ? 'rgba(10,132,255,0.22)' : 'transparent', borderWidth: 1, borderColor: isActive ? ACCENT : colors.border }}>
-                  {busy ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: YELLOW }} /> : null}
-                  <Text numberOfLines={1} style={{ color: isActive ? '#FFFFFF' : COLORS[scheme].foreground, fontSize: 13, fontWeight: isActive ? '600' : '400' }}>
-                    {key ? key : 'Lucid'}
-                  </Text>
-                  {isActive ? (
-                    <Pressable onPress={() => closeSession(key)} hitSlop={10} style={{ marginLeft: 3, marginRight: -2 }}>
-                      <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '500', opacity: 0.8 }}>×</Text>
-                    </Pressable>
-                  ) : null}
-                </Pressable>
-              );
-            })}
+            contentContainerStyle={{ alignItems: 'center', paddingHorizontal: 10, paddingVertical: 7 }}>
+            {/* One Host wraps the whole pill row (like ConnectionToast) so each tab is a
+                native Liquid Glass capsule; the RN ScrollView still owns horizontal scroll. */}
+            <Host matchContents colorScheme={scheme}>
+              <HStack spacing={6}>
+                {openSessions.map((key) => {
+                  const isActive = key === activeSession;
+                  const attention = needsAttention.has(key);
+                  return (
+                    <HStack
+                      key={key || 'chat'}
+                      spacing={5}
+                      modifiers={[
+                        padding({ horizontal: 11, vertical: 6 }),
+                        // Tint the active tab rather than a flat fill (keeps the glass material alive).
+                        glassEffect({ glass: { variant: 'regular', interactive: true, ...(isActive ? { tint: ACCENT } : {}) }, shape: 'capsule' }),
+                        contentShape(shapes.capsule()),
+                        onTapGesture(() => setActiveSession(key)),
+                      ]}>
+                      {attention ? <Image systemName="circle.fill" size={7} color={YELLOW} /> : null}
+                      <UIText modifiers={[foregroundStyle(isActive ? '#FFFFFF' : COLORS[scheme].foreground), font({ size: 13, weight: isActive ? 'semibold' : 'regular' })]}>
+                        {key ? key : 'Lucid'}
+                      </UIText>
+                      {/* Close ×: its own tap gesture on the inner symbol (not a nested Button)
+                          so it closes without the button-in-button trap. */}
+                      {isActive ? (
+                        <Image
+                          systemName="xmark"
+                          size={11}
+                          color="#FFFFFF"
+                          modifiers={[contentShape(shapes.circle()), onTapGesture(() => closeSession(key))]}
+                        />
+                      ) : null}
+                    </HStack>
+                  );
+                })}
+              </HStack>
+            </Host>
           </RNScrollView>
         </View>
       ) : null}
@@ -416,12 +438,13 @@ export default function AskLucidScreen() {
             ref={composerRef}
             placeholder={activeSession ? `What should Lucid change in ${activeSession}?` : 'Ask Lucid…'}
             onSubmit={submit}
-            onStop={() => stop(activeSession)}
+            onStop={() => { if (activeSession != null) stop(activeSession); }}
             disabled={sending}
           />
         </ZStack>
       </Host>
       </View>
+      ) : null}
       {/* Connection status as a floating Liquid Glass toast — absolutely positioned just
           above the composer (rides up with the keyboard), so it never shifts the layout. */}
       <ConnectionToast state={connState} machine={machine} onReconnect={reconnect} colorScheme={scheme} />
@@ -433,11 +456,12 @@ export default function AskLucidScreen() {
         scheme={scheme}
         colors={colors}
       />
-      {showWheel ? (
+      {wheelVisible ? (
         <RepoWheel
           items={wheelItems}
-          active={activeSession}
-          busy={busyList}
+          active={activeSession ?? ''}
+          busy={attentionList}
+          dismissible={activeSession != null}
           onPick={(id) => {
             setShowWheel(false);
             if (id === NEW_REPO) setCloneOpen(true);

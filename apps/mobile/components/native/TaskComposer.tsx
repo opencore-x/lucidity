@@ -64,8 +64,9 @@ export function TaskComposer({
           ? [background(COMPOSER_SURFACE[scheme], shapes.roundedRectangle({ cornerRadius: 22 }))]
           : []),
         // Rounded rectangle (not capsule) so multi-line text doesn't bleed past the
-        // rounded ends; cornerRadius keeps it soft for a single line too.
-        glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 22 }),
+        // rounded ends; cornerRadius keeps it soft for a single line too. interactive:
+        // the glass springs/shimmers and tracks touch (press-hold-swipe) like a live material.
+        glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'roundedRectangle', cornerRadius: 22 }),
         padding({ leading: 8, trailing: 8, bottom: 6 }),
       ]}>
       <Button onPress={onClose} modifiers={[buttonStyle('plain')]}>

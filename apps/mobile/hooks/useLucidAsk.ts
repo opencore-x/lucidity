@@ -65,11 +65,21 @@ export function useLucidAsk() {
   // other key = a repo id (a coding session). Turns patch the session they were
   // started in, so a background session keeps streaming while you view another.
   const [sessions, setSessions] = React.useState<Record<string, AskMessage[]>>({});
-  const [activeSession, setActiveSession] = React.useState<string>(CHAT_SESSION);
+  const [activeSession, setActiveSession] = React.useState<string | null>(null);
+  // Read the live active session inside stream callbacks (they close over the session
+  // a turn *began* in) to tell if a finished reply lands in a tab you're not viewing.
+  const activeSessionRef = React.useRef(activeSession);
+  activeSessionRef.current = activeSession;
   // Claude Code session id per session (captured from each turn's done event) — the
   // resume handle for continuity. Persisted and sent back on the next turn (Chat via
   // ask+resume, a repo session via code+resume) so the thread has memory.
   const [sessionIds, setSessionIds] = React.useState<Record<string, string>>({});
+  // Sessions whose latest reply finished while you were looking at another tab —
+  // drives the "needs attention" dot until you open the tab.
+  const [needsAttention, setNeedsAttention] = React.useState<Set<string>>(() => new Set());
+  // Gate the wheel-vs-chat decision until persisted sessions load, so a returning
+  // user doesn't flash the wheel before their last session is restored.
+  const [hydrated, setHydrated] = React.useState(false);
   const [status, setStatus] = React.useState<RoomStatus>('idle');
   const [closeCode, setCloseCode] = React.useState<number | null>(null);
   const [repos, setRepos] = React.useState<{ id: string }[]>([]);
@@ -140,9 +150,10 @@ export function useLucidAsk() {
       if (alive && data) {
         setSessions(healOrphanedTurns(data.sessions));
         setSessionIds(data.sessionIds);
-        if (data.activeSession) setActiveSession(data.activeSession);
+        setActiveSession(data.activeSession ?? null);
       }
       hydratedRef.current = true;
+      if (alive) setHydrated(true);
     });
     return () => {
       alive = false;
@@ -156,23 +167,26 @@ export function useLucidAsk() {
     return () => clearTimeout(t);
   }, [sessions, sessionIds, activeSession]);
 
-  const messages = sessions[activeSession] ?? EMPTY;
+  const messages = activeSession != null ? sessions[activeSession] ?? EMPTY : EMPTY;
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
 
-  // Sessions with a live streaming turn (drives the in-progress dot).
-  const inProgress = React.useMemo(() => {
-    const s = new Set<string>();
-    for (const [key, msgs] of Object.entries(sessions)) {
-      if (msgs.some((m) => m.role === 'lucid' && m.state === 'streaming')) s.add(key);
-    }
-    return s;
-  }, [sessions]);
+  // Opening a tab marks it seen — clear its attention dot.
+  React.useEffect(() => {
+    if (activeSession == null) return;
+    setNeedsAttention((prev) => {
+      if (!prev.has(activeSession)) return prev;
+      const next = new Set(prev);
+      next.delete(activeSession);
+      return next;
+    });
+  }, [activeSession]);
 
-  // Tabs to show: Chat is always present, plus any session with history + the active one.
+  // Tabs to show: any session with history, plus the active one. No forced Chat tab,
+  // so closing everything leaves the list empty → the repo wheel takes over.
   const openSessions = React.useMemo(() => {
-    const keys = new Set<string>([CHAT_SESSION]);
+    const keys = new Set<string>();
     for (const [key, msgs] of Object.entries(sessions)) if (msgs.length) keys.add(key);
-    keys.add(activeSession);
+    if (activeSession !== null) keys.add(activeSession);
     return Array.from(keys);
   }, [sessions, activeSession]);
 
@@ -225,6 +239,15 @@ export function useLucidAsk() {
             return { ...r, text: full || r.text, state: 'done' };
           });
           if (meta.sessionId) setSessionIds((prev) => ({ ...prev, [session]: meta.sessionId as string }));
+          // Reply landed in a tab you're not viewing → flag it for attention.
+          if (session !== activeSessionRef.current) {
+            setNeedsAttention((prev) => {
+              if (prev.has(session)) return prev;
+              const next = new Set(prev);
+              next.add(session);
+              return next;
+            });
+          }
         },
         onCancelled: () => patch((m) => ({ ...recovered(m), state: 'cancelled' })),
         onError: (msg) => patch((m) => ({ ...m, text: m.text || msg, state: 'error' })),
@@ -240,7 +263,7 @@ export function useLucidAsk() {
     (prompt: string) => {
       const client = clientRef.current;
       const p = prompt.trim();
-      if (!client || !p) return;
+      if (!client || !p || activeSession == null) return;
       if (activeSession)
         runTurn(activeSession, p, (cb) => client.code(activeSession, p, cb, sessionIds[activeSession]));
       else runTurn(CHAT_SESSION, p, (cb) => client.ask(p, cb, sessionIds[CHAT_SESSION]));
@@ -251,7 +274,7 @@ export function useLucidAsk() {
   const briefing = React.useCallback(() => {
     const client = clientRef.current;
     if (!client) return;
-    runTurn(activeSession, '📋 Briefing', (cb) => client.briefing(cb));
+    runTurn(activeSession ?? CHAT_SESSION, '📋 Briefing', (cb) => client.briefing(cb));
   }, [activeSession, runTurn]);
 
   const reconnect = React.useCallback(() => {
@@ -269,11 +292,16 @@ export function useLucidAsk() {
     [sessions],
   );
 
-  // Close a session tab: drop its transcript + resume handle. A repo session
-  // disappears and we fall back to Chat; closing Chat itself just clears it (it's
-  // the home tab and always present). The in-flight turn, if any, finishes on the
+  // Close a session tab: drop its transcript + resume handle. If it was the active
+  // tab, fall back to another open session (one with history); if none remain, go to
+  // null so the repo wheel takes over. The in-flight turn, if any, finishes on the
   // Mac untouched — we only stop showing it.
   const closeSession = React.useCallback((key: string) => {
+    setActiveSession((cur) => {
+      if (cur !== key) return cur;
+      const next = Object.entries(sessions).find(([k, m]) => k !== key && m.length);
+      return next ? next[0] : null;
+    });
     setSessions((prev) => {
       const next = { ...prev };
       delete next[key];
@@ -284,8 +312,13 @@ export function useLucidAsk() {
       delete next[key];
       return next;
     });
-    setActiveSession((cur) => (cur === key ? CHAT_SESSION : cur));
-  }, []);
+    setNeedsAttention((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+  }, [sessions]);
 
   // Clone a repo from a git URL (#78). Streams progress to `onProgress`; on success
   // refreshes the picker, opens the new repo session, and calls `onDone(repoId)`.
@@ -318,7 +351,8 @@ export function useLucidAsk() {
     activeSession,
     setActiveSession,
     openSessions,
-    inProgress,
+    needsAttention,
+    hydrated,
     submit,
     briefing,
     reconnect,

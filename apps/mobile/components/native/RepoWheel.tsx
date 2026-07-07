@@ -122,12 +122,14 @@ export function RepoWheel({
   busy,
   onPick,
   onClose,
+  dismissible = true,
 }: {
   items: WheelItemData[];
   active: string;
-  busy?: string[]; // session ids with a live streaming turn → yellow dot
+  busy?: string[]; // session ids with an unseen finished reply → yellow dot
   onPick: (id: string) => void;
   onClose: () => void;
+  dismissible?: boolean; // false when there are no open tabs — the wheel is the root, so no dismiss
 }) {
   // Open centred on the active session so it isn't top-heavy (items fan above + below).
   // But if the active session sits within the fan's edge zone (e.g. the default
@@ -195,20 +197,23 @@ export function RepoWheel({
         ))}
       </Animated.ScrollView>
 
-      {/* Liquid-glass dismiss — bottom-right for one-handed reach. Chevron-down instead of ✕. */}
-      <View style={{ position: 'absolute', right: 20, bottom: insets.bottom + 20, zIndex: 3 }}>
-        <Host matchContents colorScheme="dark">
-          <Button
-            onPress={onClose}
-            modifiers={[
-              buttonStyle('plain'),
-              frame({ width: 52, height: 52 }),
-              glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' }),
-            ]}>
-            <Image systemName="chevron.down" size={22} color="#FFFFFF" />
-          </Button>
-        </Host>
-      </View>
+      {/* Liquid-glass dismiss — bottom-right for one-handed reach. Chevron-down instead of ✕.
+          Hidden when there are no open tabs: the wheel is the root, so there's nowhere to dismiss to. */}
+      {dismissible ? (
+        <View style={{ position: 'absolute', right: 20, bottom: insets.bottom + 20, zIndex: 3 }}>
+          <Host matchContents colorScheme="dark">
+            <Button
+              onPress={onClose}
+              modifiers={[
+                buttonStyle('plain'),
+                frame({ width: 52, height: 52 }),
+                glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' }),
+              ]}>
+              <Image systemName="chevron.down" size={22} color="#FFFFFF" />
+            </Button>
+          </Host>
+        </View>
+      ) : null}
     </View>
   );
 }
