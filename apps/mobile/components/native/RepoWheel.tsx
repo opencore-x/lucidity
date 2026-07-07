@@ -136,13 +136,17 @@ export function RepoWheel({
   // "Lucid" session at index 0 on first launch), centering ON it pins the wheel to
   // one end with nothing to fan out on the other side — fall back to the middle of
   // the list instead, so the arc reads well the very first time it opens.
-  const initialIndex = React.useMemo(() => {
-    const activeIndex = items.findIndex((it) => it.id === active);
-    const mid = Math.floor((items.length - 1) / 2);
-    if (activeIndex < 0) return mid;
-    return activeIndex < SPREAD || activeIndex > items.length - 1 - SPREAD ? mid : activeIndex;
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const scrollY = useSharedValue(initialIndex * ITEM_H);
+  // Always open centred on the MIDDLE of the list so the fan shows in full — items
+  // arced both above and below the focus (a whole wheel), not pinned to the top as a
+  // half-arc. The active session stays findable by its green dot.
+  const midIndex = Math.max(0, Math.floor((items.length - 1) / 2));
+  const scrollY = useSharedValue(midIndex * ITEM_H);
+  // Keep the shared scroll value in sync when the list size changes — repos can load
+  // while the wheel is already open (e.g. the daemon reconnects); the ScrollView is
+  // re-keyed below on `items.length` so it re-applies the centred contentOffset.
+  React.useEffect(() => {
+    scrollY.value = midIndex * ITEM_H;
+  }, [midIndex]); // eslint-disable-line react-hooks/exhaustive-deps
   const onScroll = useAnimatedScrollHandler((e) => {
     scrollY.value = e.contentOffset.y;
   });
@@ -177,12 +181,13 @@ export function RepoWheel({
       </View>
 
       <Animated.ScrollView
+        key={items.length}
         onScroll={onScroll}
         scrollEventThrottle={16}
         showsVerticalScrollIndicator={false}
         snapToInterval={ITEM_H}
         decelerationRate="fast"
-        contentOffset={{ x: 0, y: initialIndex * ITEM_H }}
+        contentOffset={{ x: 0, y: midIndex * ITEM_H }}
         contentContainerStyle={{ paddingTop: pad, paddingBottom: pad, paddingLeft: PAD_LEFT }}>
         {ordered.map((it, i) => (
           <Item
