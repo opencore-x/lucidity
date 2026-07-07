@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { consumeResumed } from './streamDeadline.js';
+import { consumeResumed, isAbortError } from './streamDeadline.js';
 
 /** An AbortError shaped like what a real aborted stream throws. */
 function abortError(): Error {
   return Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
 }
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** A stream that never yields and rejects with an AbortError once its signal fires —
  *  models a dead `--resume` handle that hangs until the deadline aborts it. */
@@ -63,4 +65,57 @@ test('a genuine (non-abort) error propagates', async () => {
     () => consumeResumed(() => boom(), () => {}, { signal: undefined, deadlineMs: 10_000 }),
     /boom/,
   );
+});
+
+test('idle deadline: a run that keeps streaming past the window is NOT aborted', async () => {
+  // The core code-turn regression: events spaced under `idleMs` keep resetting the
+  // deadline, so the TOTAL runtime (here ~180ms) far exceeds a single window (40ms)
+  // — a whole-turn cap would have killed it, an idle deadline must not.
+  const seen: string[] = [];
+  async function* trickle(sig: AbortSignal | undefined): AsyncIterable<string> {
+    for (let i = 0; i < 6; i++) {
+      if (sig?.aborted) throw abortError();
+      await sleep(30);
+      yield String(i);
+    }
+  }
+  const sawOutput = await consumeResumed((sig) => trickle(sig), (e) => void seen.push(e), {
+    signal: undefined,
+    deadlineMs: 40,
+    idleMs: 40,
+  });
+  assert.equal(sawOutput, true);
+  assert.deepEqual(seen, ['0', '1', '2', '3', '4', '5'], 'every event streamed; none capped');
+});
+
+test('idle deadline: a stream that streams then goes silent is aborted and swallowed (not thrown)', async () => {
+  // One event, then silence forever. The idle deadline fires, aborts the attempt, and
+  // the resulting AbortError is swallowed — sawOutput stays true (it did stream), so a
+  // caller treats it as "ran, then ended" rather than a dead handle to retry.
+  const seen: string[] = [];
+  function oneThenHang(sig: AbortSignal | undefined): AsyncIterable<string> {
+    return (async function* () {
+      yield 'a';
+      await new Promise<void>((_, reject) => {
+        if (sig?.aborted) return reject(abortError());
+        sig?.addEventListener('abort', () => reject(abortError()), { once: true });
+      });
+      yield 'unreachable';
+    })();
+  }
+  const sawOutput = await consumeResumed((sig) => oneThenHang(sig), (e) => void seen.push(e), {
+    signal: undefined,
+    deadlineMs: 10_000,
+    idleMs: 20,
+  });
+  assert.equal(sawOutput, true);
+  assert.deepEqual(seen, ['a']);
+});
+
+test('isAbortError recognises the literal spawn-abort error, not ordinary errors', () => {
+  assert.equal(isAbortError(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' })), true);
+  assert.equal(isAbortError(new Error('The operation was aborted')), true, 'matches by message even if unnamed');
+  assert.equal(isAbortError(Object.assign(new Error('boom'), { name: 'AbortError' })), true, 'matches by name');
+  assert.equal(isAbortError(new Error('Claude Code exited with code 1')), false);
+  assert.equal(isAbortError('The operation was aborted'), false, 'non-Error values are not abort errors');
 });

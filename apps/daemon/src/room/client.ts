@@ -6,7 +6,7 @@ import type { Vault } from '../vault.js';
 import { loadAskContext, loadBriefingContext, type AskContext, type BriefingContext } from './context.js';
 import { resolveRepo } from '../coding/repos.js';
 import { listAllowlist } from '../coding/discover.js';
-import { combineSignals, consumeResumed, RESUME_FIRST_OUTPUT_MS } from '../streamDeadline.js';
+import { combineSignals, consumeResumed, isAbortError, RESUME_FIRST_OUTPUT_MS } from '../streamDeadline.js';
 
 /**
  * The daemon's outbound client to the hosted room (#255). It dials
@@ -136,6 +136,9 @@ export async function dispatchRequest(raw: string, deps: DispatchDeps): Promise<
       send({ type: 'error', requestId: req.id, message: 'Coding is not enabled on this daemon yet.' });
     }
   } catch (err) {
+    // A deadline/cancel abort surfaces as an AbortError ("The operation was aborted").
+    // Never forward that literal text to the phone — end the turn quietly instead.
+    if (isAbortError(err)) return;
     send({ type: 'error', requestId: req.id, message: err instanceof Error ? err.message : String(err) });
   } finally {
     inFlight?.delete(req.id);

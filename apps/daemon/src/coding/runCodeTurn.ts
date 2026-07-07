@@ -2,7 +2,15 @@ import type { AgentExecutor, ExecutorStreamEvent } from '@lucidity/runtime';
 import type { RepoEntry } from '../config.js';
 import { resolveRepo } from './repos.js';
 import { ensureSessionWorktree, diffWorktree, commitWorktree, type Worktree } from './worktree.js';
-import { consumeResumed, RESUME_FIRST_OUTPUT_MS } from '../streamDeadline.js';
+import { consumeResumed, isAbortError, RESUME_FIRST_OUTPUT_MS, STREAM_IDLE_MS } from '../streamDeadline.js';
+
+/** Absolute backstop for one coding turn, handed to the executor as its hard cap so
+ *  its DEFAULT 120s wall-clock timeout can't fire mid-stream and kill an actively
+ *  coding turn (planning + many tool calls easily runs past 2 minutes). The real
+ *  hung-turn protection is the idle deadline below, which resets on every streamed
+ *  event; this only bounds a truly runaway process. Kept under Node's setTimeout
+ *  ceiling (~24.8 days) so it stays a real timer. */
+const CODE_TURN_MAX_MS = 30 * 60_000;
 
 export interface CodeTurnRequest {
   id: string;
@@ -21,6 +29,10 @@ export interface RunCodeTurnDeps {
   model?: string;
   /** Override the worktree base dir (tests point it at a temp dir). */
   baseDir?: string;
+  /** First-output deadline (ms) for a resumed run before it's treated as a dead handle. Test seam. */
+  firstOutputDeadlineMs?: number;
+  /** Idle deadline (ms): reset on every streamed event; a silent gap this long aborts the turn. Test seam. */
+  idleMs?: number;
 }
 
 function msg(e: unknown): string {
@@ -42,6 +54,8 @@ function msg(e: unknown): string {
  */
 export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): Promise<void> {
   const { repos, executor, send, signal, model, baseDir } = deps;
+  const firstOutputMs = deps.firstOutputDeadlineMs ?? RESUME_FIRST_OUTPUT_MS;
+  const idleMs = deps.idleMs ?? STREAM_IDLE_MS;
 
   const repo = resolveRepo(req.repoId, repos);
   if (!repo) {
@@ -79,7 +93,9 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
     }
   };
   const run = (resume: string | undefined, sig: AbortSignal | undefined) =>
-    runStream({ userPrompt: req.prompt, cwd: wt.path, permissionMode: 'auto', model, resume, signal: sig });
+    // `timeoutMs` overrides the executor's default 120s wall-clock cap with a wide
+    // backstop; a coding turn is idle-guarded here instead (see CODE_TURN_MAX_MS).
+    runStream({ userPrompt: req.prompt, cwd: wt.path, permissionMode: 'auto', model, resume, signal: sig, timeoutMs: CODE_TURN_MAX_MS });
 
   try {
     // Self-heal a dead resume handle (session pruned, or predating the stable-path
@@ -87,14 +103,20 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
     // silently, so bound the resumed attempt with a first-output deadline; if it
     // yields nothing in time, retry as a fresh conversation in the SAME worktree so
     // files are preserved and a resumable session id is captured. A user cancel
-    // (`signal.aborted`) must not retry.
+    // (`signal.aborted`) must not retry. Both paths carry an idle deadline (resets on
+    // every streamed event) so a long-but-active turn runs freely while a genuinely
+    // silent hang is still bounded.
     const resumed = req.resume
-      ? await consumeResumed((sig) => run(req.resume, sig), handle, { signal, deadlineMs: RESUME_FIRST_OUTPUT_MS })
+      ? await consumeResumed((sig) => run(req.resume, sig), handle, { signal, deadlineMs: firstOutputMs, idleMs })
       : false;
     if (!resumed && !signal?.aborted) {
-      for await (const ev of run(undefined, signal)) await handle(ev);
+      await consumeResumed((sig) => run(undefined, sig), handle, { signal, deadlineMs: idleMs, idleMs });
     }
   } catch (err) {
+    // A deadline/cancel abort surfaces as an AbortError whose message is the literal
+    // "The operation was aborted". Never forward that to the phone — the turn already
+    // streamed what it produced; end it quietly rather than as a scary error.
+    if (isAbortError(err)) return;
     send({ type: 'error', requestId: req.id, message: msg(err) });
   }
   // The worktree is intentionally left in place — it's the session's home for the
