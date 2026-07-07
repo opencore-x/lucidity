@@ -8,7 +8,7 @@ export const RESUME_FIRST_OUTPUT_MS = 15_000;
  *  turn's silent tool call (a build/test run streams no events while it works)
  *  must not trip it. This replaces the executor's whole-turn wall-clock cap, which
  *  killed legitimately long coding turns at 120s (and leaked the abort text). */
-export const STREAM_IDLE_MS = 5 * 60_000;
+export const STREAM_IDLE_MS = 10 * 60_000;
 
 /** True for the AbortError a killed `claude -p` throws. Node's spawn-abort emits an
  *  Error named `AbortError` whose message is the literal "The operation was aborted"

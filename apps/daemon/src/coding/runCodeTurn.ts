@@ -10,7 +10,7 @@ import { consumeResumed, isAbortError, RESUME_FIRST_OUTPUT_MS, STREAM_IDLE_MS } 
  *  hung-turn protection is the idle deadline below, which resets on every streamed
  *  event; this only bounds a truly runaway process. Kept under Node's setTimeout
  *  ceiling (~24.8 days) so it stays a real timer. */
-const CODE_TURN_MAX_MS = 30 * 60_000;
+const CODE_TURN_MAX_MS = 60 * 60_000;
 
 export interface CodeTurnRequest {
   id: string;
