@@ -15,7 +15,7 @@ const FILE = FileSystem.documentDirectory + 'lucid-sessions.json';
 export interface PersistedSessions {
   sessions: Record<string, AskMessage[]>;
   sessionIds: Record<string, string>; // Lucid session key → Claude Code session id (for --resume)
-  activeSession: string;
+  activeSession: string | null; // null = no open session (the repo wheel is showing)
 }
 
 export async function loadSessions(): Promise<PersistedSessions | null> {
@@ -24,7 +24,7 @@ export async function loadSessions(): Promise<PersistedSessions | null> {
     if (!info.exists) return null;
     const parsed = JSON.parse(await FileSystem.readAsStringAsync(FILE)) as PersistedSessions;
     if (!parsed || typeof parsed !== 'object' || !parsed.sessions) return null;
-    return { sessions: parsed.sessions, sessionIds: parsed.sessionIds ?? {}, activeSession: parsed.activeSession ?? '' };
+    return { sessions: parsed.sessions, sessionIds: parsed.sessionIds ?? {}, activeSession: parsed.activeSession ?? null };
   } catch {
     return null; // corrupt/missing → start fresh, never throw into the UI
   }

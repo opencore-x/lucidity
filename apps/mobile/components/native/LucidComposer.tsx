@@ -70,7 +70,9 @@ export const LucidComposer = React.forwardRef<
         frame({ maxWidth: Infinity }),
         padding({ horizontal: 16, vertical: 12 }),
         background(SURFACE[scheme], shapes.roundedRectangle({ cornerRadius: 22 })),
-        glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 22 }),
+        // interactive: the glass springs/shimmers and tracks touch (press-hold-swipe),
+        // like the Claude Code iOS input — a live material instead of a flat card.
+        glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'roundedRectangle', cornerRadius: 22 }),
         padding({ leading: 8, trailing: 8, bottom: 6 }),
       ]}>
       <TextField
