@@ -133,10 +133,14 @@ export function useLucidAsk() {
     return () => sub.remove();
   }, []);
 
-  // Load the daemon's allowlisted repos (for the picker) whenever the socket opens.
+  // Load the daemon's allowlisted repos (for the picker) once the socket is open AND the
+  // Mac's daemon is actually present in the room — re-fetching whenever it (re)joins. Gating
+  // on presence (not just an open socket) fixes the empty-wheel race: the phone usually opens
+  // its socket before the daemon has (re)connected, and a `repos` request sent then just
+  // errors with no retry, leaving the picker blank until a manual reconnect/relaunch.
   React.useEffect(() => {
-    if (status === 'open') clientRef.current?.listRepos(setRepos);
-  }, [status]);
+    if (status === 'open' && daemonConnected) clientRef.current?.listRepos(setRepos);
+  }, [status, daemonConnected]);
 
   // Diagnostics accessors for the dev transparency panel — stable identities that read
   // the live client on demand (the panel polls; we never re-render the screen per event).
