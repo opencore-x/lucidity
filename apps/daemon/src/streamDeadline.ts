@@ -2,6 +2,22 @@
  *  `--resume` handle as dead and retry fresh. A dead handle hangs silently. */
 export const RESUME_FIRST_OUTPUT_MS = 15_000;
 
+/** Idle window for a streaming turn once output has started: reset on every
+ *  streamed event, so an actively-producing run is NEVER capped — only one that
+ *  emits nothing for this long is treated as hung. Deliberately generous: a coding
+ *  turn's silent tool call (a build/test run streams no events while it works)
+ *  must not trip it. This replaces the executor's whole-turn wall-clock cap, which
+ *  killed legitimately long coding turns at 120s (and leaked the abort text). */
+export const STREAM_IDLE_MS = 5 * 60_000;
+
+/** True for the AbortError a killed `claude -p` throws. Node's spawn-abort emits an
+ *  Error named `AbortError` whose message is the literal "The operation was aborted"
+ *  (code `ABORT_ERR`); the executor rethrows it verbatim. Callers use this to make
+ *  sure that raw text can never reach the phone as a turn error. */
+export function isAbortError(err: unknown): boolean {
+  return err instanceof Error && (err.name === 'AbortError' || err.message === 'The operation was aborted');
+}
+
 /** Combine two abort signals into one that fires when either does. */
 export function combineSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal | undefined {
   if (!a) return b;
@@ -27,10 +43,13 @@ export function combineSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal | 
  * sticks — the phone spins with a working stop button but never an answer.
  *
  * This gives the resumed attempt `deadlineMs` to produce its first event. Once one
- * arrives the deadline is cancelled and the run proceeds to completion untouched; if
- * none does, the attempt is aborted — which makes the underlying stream THROW an
- * AbortError rather than end quietly. We catch that and return with `sawOutput` false,
- * turning the hang into the same empty-stream signal the caller already retries on.
+ * arrives the first-output deadline is cleared; the run then either proceeds
+ * untouched (no `idleMs`) or — when `idleMs` is given — is held to an *idle* deadline
+ * that RE-ARMS on every event, so an actively-streaming turn is never capped and only
+ * a run that goes fully silent for `idleMs` is aborted. Aborting (first-output miss,
+ * idle timeout, or the user's linked `signal`) makes the underlying stream THROW an
+ * AbortError rather than end quietly. We catch that and return with `sawOutput` false
+ * (nothing streamed) or true (streamed then went idle) — never surfacing the abort.
  *
  * `signal` is the turn's own cancel signal (stop button / shutdown). If the user
  * cancels, the attempt aborts too; the caller must not retry, so check
@@ -39,19 +58,21 @@ export function combineSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal | 
 export async function consumeResumed<T>(
   makeStream: (signal: AbortSignal | undefined) => AsyncIterable<T>,
   onEvent: (ev: T) => void | Promise<void>,
-  opts: { signal: AbortSignal | undefined; deadlineMs: number },
+  opts: { signal: AbortSignal | undefined; deadlineMs: number; idleMs?: number },
 ): Promise<boolean> {
   const attempt = new AbortController();
   const link = () => attempt.abort();
   opts.signal?.addEventListener('abort', link, { once: true });
   let sawOutput = false;
-  let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => attempt.abort(), opts.deadlineMs);
+  const arm = (ms: number): ReturnType<typeof setTimeout> => setTimeout(() => attempt.abort(), ms);
+  let timer: ReturnType<typeof setTimeout> | undefined = arm(opts.deadlineMs);
   try {
     for await (const ev of makeStream(combineSignals(opts.signal, attempt.signal))) {
-      if (timer) {
-        clearTimeout(timer); // first sign of life → let the run finish at its own pace
-        timer = undefined;
-      }
+      if (timer) clearTimeout(timer); // first event clears the first-output deadline (a live handle)
+      // With an idle window, re-arm on every event so the deadline guards only
+      // against going silent, not against running long. Without one, the run
+      // proceeds unbounded once it starts (original first-output-only behaviour).
+      timer = opts.idleMs !== undefined ? arm(opts.idleMs) : undefined;
       sawOutput = true;
       await onEvent(ev);
     }
