@@ -1,15 +1,15 @@
 import * as React from 'react';
-import { View, ScrollView as RNScrollView } from 'react-native';
+import { View } from 'react-native';
 import { Stack, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Host, HStack, Image, Text as UIText } from '@expo/ui/swift-ui';
-import { padding, foregroundStyle, font, glassEffect, shapes, contentShape, onTapGesture } from '@expo/ui/swift-ui/modifiers';
+import { Image, Menu, Section, Button, ControlGroup } from '@expo/ui/swift-ui';
+import { frame, glassEffect } from '@expo/ui/swift-ui/modifiers';
 import { ChatGlow } from '@/components/native/ChatGlow';
 import { useEnvStore } from '@/stores/envStore';
 import { RepoWheel } from '@/components/native/RepoWheel';
 import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
-import { ChatSurface, CloneRepoSheet, HeaderNewTabButton, ACCENT, YELLOW } from '@/components/native/lucidChat';
+import { ChatSurface, CloneRepoSheet, HeaderNewTabButton, ACCENT, YELLOW, type Suggestion } from '@/components/native/lucidChat';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
@@ -17,6 +17,72 @@ import { layout } from '@/lib/layout';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
 
 const NEW_REPO = '__new__';
+
+/** owner/name → name. The header shows the short repo; the menu keeps full names. */
+function shortRepo(id: string): string {
+  const i = id.lastIndexOf('/');
+  return i >= 0 ? id.slice(i + 1) : id;
+}
+
+/** Leading dot for a session row — conveys state at a glance (native menus tint every item
+ *  the same colour, so state is carried by the dot's shape): filled = the open session,
+ *  filled-with-! = a background reply that finished and is ready for review, hollow = idle. */
+function sessionDot(id: string, active: string, attention: string[]) {
+  if (id === active) return 'circle.fill' as const; // you're here
+  if (attention.includes(id)) return 'exclamationmark.circle.fill' as const; // ready for review
+  return 'circle' as const; // open, nothing new
+}
+
+/**
+ * The floating session control — a glass FAB that opens a native menu: the open sessions
+ * (switch, each with a state dot), then a compact icon row of Close · Clear · New. The + is
+ * also mirrored in the header. Host-less on purpose — it renders inside ChatSurface's Host
+ * so it rides the keyboard.
+ */
+function SessionMenu({
+  repos,
+  active,
+  attention,
+  hasAttention,
+  onSwitch,
+  onClear,
+  onClose,
+  onNew,
+}: {
+  repos: string[];
+  active: string;
+  attention: string[]; // sessions with an unseen finished reply (ready for review)
+  hasAttention: boolean; // any background reply is waiting → tint the FAB icon yellow
+  onSwitch: (id: string) => void;
+  onClear: () => void;
+  onClose: () => void;
+  onNew: () => void;
+}) {
+  return (
+    <Menu
+      label={
+        <Image
+          systemName="square.stack"
+          size={20}
+          color={hasAttention ? YELLOW : ACCENT}
+          modifiers={[frame({ width: 46, height: 46 }), glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' })]}
+        />
+      }>
+      {/* Sessions on top — short names to fit the menu width; a dot marks state. */}
+      <Section title="Sessions">
+        {repos.map((r) => (
+          <Button key={r} label={shortRepo(r)} systemImage={sessionDot(r, active, attention)} onPress={() => onSwitch(r)} />
+        ))}
+      </Section>
+      {/* Compact horizontal icon row (SwiftUI ControlGroup): close · clear · new. */}
+      <ControlGroup>
+        <Button label="Close" systemImage="trash" role="destructive" onPress={onClose} />
+        <Button label="Clear" systemImage="eraser" onPress={onClear} />
+        <Button label="New" systemImage="plus" onPress={onNew} />
+      </ControlGroup>
+    </Menu>
+  );
+}
 
 export default function CodeScreen() {
   const { colorScheme } = useColorScheme();
@@ -28,7 +94,7 @@ export default function CodeScreen() {
   const glowStyle = useEnvStore((s) => s.glowStyle);
   const glowIdle = useEnvStore((s) => s.glowIdle);
 
-  const { sessions, status, closeCode, daemonConnected, machine, repos, activeRepo, setActiveRepo, openRepos, openRepo, needsAttention, hydrated, setViewing, code, reconnect, stop, closeSession, cloneRepo, getSnapshot, getDiagLog } =
+  const { sessions, status, closeCode, daemonConnected, machine, repos, activeRepo, setActiveRepo, openRepos, openRepo, needsAttention, hydrated, setViewing, code, reconnect, stop, closeSession, clearSession, cloneRepo, getSnapshot, getDiagLog } =
     useLucid();
   const messages = activeRepo != null ? sessions[activeRepo] ?? EMPTY_MESSAGES : EMPTY_MESSAGES;
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
@@ -44,6 +110,19 @@ export default function CodeScreen() {
     [repos],
   );
   const attentionList = React.useMemo(() => Array.from(needsAttention).filter((id) => id !== ''), [needsAttention]);
+  // Empty-chat hints for a coding session, scoped to the open repo.
+  const codeSuggestions = React.useMemo<Suggestion[]>(
+    () =>
+      activeRepo
+        ? [
+            { icon: 'doc.text.magnifyingglass', label: 'Explain the codebase', prompt: `Give me a high-level tour of ${activeRepo}: what it does and how it's structured.` },
+            { icon: 'ladybug', label: 'Find & fix a bug', prompt: `Find a bug in ${activeRepo} and fix it.` },
+            { icon: 'checkmark.seal', label: 'Add tests', prompt: `Add tests for the most important untested code in ${activeRepo}.` },
+            { icon: 'arrow.triangle.branch', label: 'Review changes', prompt: `Review the most recent changes in ${activeRepo} and flag anything risky.` },
+          ]
+        : [],
+    [activeRepo],
+  );
   // Show the fan wheel when explicitly opened OR when no repo is open. Gated on `hydrated`
   // so a returning user's restored coding session doesn't flash the wheel.
   const wheelVisible = hydrated && (showWheel || activeRepo == null);
@@ -61,14 +140,14 @@ export default function CodeScreen() {
     <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
       <Stack.Screen
         options={{
-          title: activeRepo ?? 'Code',
+          title: activeRepo ? shortRepo(activeRepo) : 'Code',
           headerShown: !wheelVisible,
           headerTransparent: true,
           headerShadowVisible: false,
           headerStyle: { backgroundColor: 'transparent' },
           headerLeft: () => <DiagDot onPress={() => setDiagOpen(true)} getSnapshot={getSnapshot} />,
-          // Blur the native composer first (RN Keyboard.dismiss can't resign a SwiftUI field)
-          // so the fan wheel opens in full, not squeezed above the keyboard.
+          // A simple + opens the repo picker (new session). Blur the SwiftUI composer first so
+          // the wheel opens in full, not squeezed above the keyboard.
           headerRight: () => <HeaderNewTabButton onPress={() => { composerRef.current?.dismissKeyboard(); setShowWheel(true); }} scheme={scheme} />,
         }}
       />
@@ -76,59 +155,9 @@ export default function CodeScreen() {
       <ChatGlow style={glowStyle} thinking={sending} idleEnabled={glowIdle} scheme={scheme} />
       {!wheelVisible ? (
         <View style={{ flex: 1, paddingTop: headerHeight }}>
-          {openRepos.length > 0 ? (
-            // Show the strip whenever a coding session is open — even a single one — so its
-            // close × is always reachable to close down to the repo wheel. Transparent so the
-            // ambient glow shows through the gaps between the glass capsules.
-            <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: 'transparent', marginTop: 8 }}>
-              <RNScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={{ flex: 1 }}
-                contentContainerStyle={{ alignItems: 'center', paddingHorizontal: 10, paddingVertical: 7 }}>
-                {/* One Host wraps the whole pill row (like ConnectionToast) so each tab is a
-                    native Liquid Glass capsule; the RN ScrollView still owns horizontal scroll. */}
-                <Host matchContents colorScheme={scheme}>
-                  <HStack spacing={6}>
-                    {openRepos.map((key) => {
-                      const isActive = key === activeRepo;
-                      const attention = needsAttention.has(key);
-                      return (
-                        <HStack
-                          key={key}
-                          spacing={5}
-                          modifiers={[
-                            padding({ horizontal: 11, vertical: 6 }),
-                            // Tint the active tab rather than a flat fill (keeps the glass material alive).
-                            glassEffect({ glass: { variant: 'regular', interactive: true, ...(isActive ? { tint: ACCENT } : {}) }, shape: 'capsule' }),
-                            contentShape(shapes.capsule()),
-                            onTapGesture(() => setActiveRepo(key)),
-                          ]}>
-                          {attention ? <Image systemName="circle.fill" size={7} color={YELLOW} /> : null}
-                          <UIText modifiers={[foregroundStyle(isActive ? '#FFFFFF' : COLORS[scheme].foreground), font({ size: 13, weight: isActive ? 'semibold' : 'regular' })]}>
-                            {key}
-                          </UIText>
-                          {/* Close ×: its own tap gesture on the inner symbol (not a nested Button)
-                              so it closes without the button-in-button trap. */}
-                          {isActive ? (
-                            <Image
-                              systemName="xmark"
-                              size={11}
-                              color="#FFFFFF"
-                              modifiers={[contentShape(shapes.circle()), onTapGesture(() => closeSession(key))]}
-                            />
-                          ) : null}
-                        </HStack>
-                      );
-                    })}
-                  </HStack>
-                </Host>
-              </RNScrollView>
-            </View>
-          ) : null}
           <ChatSurface
             messages={messages}
-            emptyHint={activeRepo ? `Ask Lucid to make a change in ${activeRepo}.` : ''}
+            emptyHint={activeRepo ? `Ask Lucid to work on ${activeRepo} — tap one, or just ask:` : ''}
             placeholder={activeRepo ? `What should Lucid change in ${activeRepo}?` : 'Pick a repo…'}
             onSubmit={(t) => { if (activeRepo) code(activeRepo, t); }}
             onStop={() => { if (activeRepo) stop(activeRepo); }}
@@ -136,6 +165,21 @@ export default function CodeScreen() {
             composerRef={composerRef}
             scheme={scheme}
             dark={dark}
+            suggestions={codeSuggestions}
+            fab={
+              activeRepo ? (
+                <SessionMenu
+                  repos={openRepos}
+                  active={activeRepo}
+                  attention={attentionList}
+                  hasAttention={attentionList.length > 0}
+                  onSwitch={setActiveRepo}
+                  onClear={() => clearSession(activeRepo)}
+                  onClose={() => closeSession(activeRepo)}
+                  onNew={() => { composerRef.current?.dismissKeyboard(); setShowWheel(true); }}
+                />
+              ) : null
+            }
           />
         </View>
       ) : null}

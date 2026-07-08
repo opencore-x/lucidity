@@ -2,18 +2,31 @@ import * as React from 'react';
 import { View } from 'react-native';
 import { Stack, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Host, Button, Image } from '@expo/ui/swift-ui';
-import { buttonStyle, frame } from '@expo/ui/swift-ui/modifiers';
+import { Host, Button, Image, Menu } from '@expo/ui/swift-ui';
+import { buttonStyle, frame, glassEffect } from '@expo/ui/swift-ui/modifiers';
 import { ChatGlow } from '@/components/native/ChatGlow';
 import { useEnvStore } from '@/stores/envStore';
 import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
-import { ChatSurface, ACCENT } from '@/components/native/lucidChat';
+import { ChatSurface, ACCENT, type Suggestion } from '@/components/native/lucidChat';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import { layout } from '@/lib/layout';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
+
+// Empty-chat hints — a taste of what Lucid can do. Tapping one prefills the composer
+// (doesn't send). NOTE: some of these lean on tools Lucid isn't fully wired to yet
+// (mail, calendar) — tracked in GH #98; this is the design surface, copy gets trued up there.
+const LUCID_SUGGESTIONS: Suggestion[] = [
+  { icon: 'checklist', label: 'Break down a task', prompt: 'Break "Plan for the analytics feature" into real subtasks.' },
+  { icon: 'calendar.badge.clock', label: 'Reschedule stale tasks', prompt: 'Find my overdue and stale tasks and reschedule them for sensible days.' },
+  { icon: 'envelope', label: 'Draft a Gmail reply', prompt: 'Draft a reply to my latest important email.' },
+  { icon: 'calendar', label: "Today's calendar", prompt: "What's on my calendar today?" },
+  { icon: 'globe', label: 'Research a topic', prompt: 'Do some web research on a topic and summarize the key points for me.' },
+  { icon: 'clock.arrow.circlepath', label: 'Daily briefing agent', prompt: 'Set up a recurring agent that sends me a short briefing every morning.' },
+  { icon: 'brain', label: 'Remember for later', prompt: 'Remember this for next time: ' },
+];
 
 /** A bare header button (iOS 26 glasses header items automatically). Requests a briefing. */
 function HeaderBriefingButton({ onPress, scheme }: { onPress: () => void; scheme: 'dark' | 'light' }) {
@@ -23,6 +36,27 @@ function HeaderBriefingButton({ onPress, scheme }: { onPress: () => void; scheme
         <Image systemName="list.bullet.rectangle" size={18} color={ACCENT} />
       </Button>
     </Host>
+  );
+}
+
+/**
+ * The floating glass FAB for the Lucid chat — mirrors the Code tab's control. Host-less
+ * (renders inside ChatSurface's Host so it rides the keyboard). One action for now: Clear.
+ * (No "Close" — the Lucid pod is a single permanent chat with no session/tab to close.)
+ */
+function LucidMenu({ onClear }: { onClear: () => void }) {
+  return (
+    <Menu
+      label={
+        <Image
+          systemName="ellipsis"
+          size={20}
+          color={ACCENT}
+          modifiers={[frame({ width: 46, height: 46 }), glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' })]}
+        />
+      }>
+      <Button label="Clear chat" systemImage="eraser" role="destructive" onPress={onClear} />
+    </Menu>
   );
 }
 
@@ -36,7 +70,7 @@ export default function LucidChatScreen() {
   const glowStyle = useEnvStore((s) => s.glowStyle);
   const glowIdle = useEnvStore((s) => s.glowIdle);
 
-  const { sessions, status, closeCode, daemonConnected, machine, ask, briefing, reconnect, stop, setViewing, getSnapshot, getDiagLog } =
+  const { sessions, status, closeCode, daemonConnected, machine, ask, briefing, reconnect, stop, clearSession, setViewing, getSnapshot, getDiagLog } =
     useLucid();
   const messages = sessions[''] ?? EMPTY_MESSAGES;
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
@@ -77,7 +111,7 @@ export default function LucidChatScreen() {
       <View style={{ flex: 1, paddingTop: headerHeight }}>
         <ChatSurface
           messages={messages}
-          emptyHint="Ask Lucid about your day — your tasks, what to focus on, or a quick briefing."
+          emptyHint="Lucid can help with your day — tap one, or just ask:"
           placeholder="Ask Lucid…"
           onSubmit={ask}
           onStop={() => stop('')}
@@ -85,6 +119,8 @@ export default function LucidChatScreen() {
           composerRef={composerRef}
           scheme={scheme}
           dark={dark}
+          suggestions={LUCID_SUGGESTIONS}
+          fab={<LucidMenu onClear={() => clearSession('')} />}
         />
       </View>
       {/* Connection status as a floating Liquid Glass toast — absolutely positioned just

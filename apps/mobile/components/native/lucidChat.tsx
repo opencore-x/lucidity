@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { View, Text, Pressable, ActivityIndicator, Modal, TextInput } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import { Host, ZStack, VStack, HStack, ScrollView, Image, Button, Text as UIText } from '@expo/ui/swift-ui';
+import { Host, ZStack, VStack, HStack, ScrollView, Image, Button, ContextMenu, Text as UIText } from '@expo/ui/swift-ui';
 import {
   frame,
   padding,
@@ -14,8 +14,9 @@ import {
   defaultScrollAnchor,
   shapes,
   contentShape,
-  onLongPressGesture,
+  onTapGesture,
   symbolEffect,
+  lineLimit,
 } from '@expo/ui/swift-ui/modifiers';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import { LucidComposer, type LucidComposerHandle } from '@/components/native/LucidComposer';
@@ -81,40 +82,35 @@ function useThinkingWord(active: boolean): string {
   return word;
 }
 
-/** Copy `text` on a long press (no button/icon), with a small "Copied" note that fades after a beat. */
-function useCopyOnLongPress(text: string) {
-  const [copied, setCopied] = React.useState(false);
-  const modifiers = text
-    ? [contentShape(shapes.rectangle()), onLongPressGesture(() => {
-        void Clipboard.setStringAsync(text);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-      })]
-    : [];
-  return { copied, modifiers };
-}
-
-function CopiedNote({ copied }: { copied: boolean }) {
-  if (!copied) return null;
-  return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 11 })]}>Copied</UIText>;
+/** Wrap a message in the native long-press context menu — SwiftUI gives the lift,
+ *  blur backdrop, and haptic for free. One item for now: Copy. Empty text → no menu. */
+function CopyContextMenu({ text, children }: { text: string; children: React.ReactNode }) {
+  if (!text) return <>{children}</>;
+  return (
+    <ContextMenu>
+      <ContextMenu.Items>
+        <Button systemImage="doc.on.doc" label="Copy" onPress={() => void Clipboard.setStringAsync(text)} />
+      </ContextMenu.Items>
+      <ContextMenu.Trigger>{children}</ContextMenu.Trigger>
+    </ContextMenu>
+  );
 }
 
 function UserBubble({ text, scheme }: { text: string; scheme: 'dark' | 'light' }) {
-  const { copied, modifiers } = useCopyOnLongPress(text);
   return (
-    <VStack alignment="trailing" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'trailing' })]}>
-      <UIText
-        modifiers={[
-          foregroundStyle(BUBBLE_FG[scheme]),
-          font({ size: 16 }),
-          padding({ horizontal: 15, vertical: 9 }),
-          background(BUBBLE[scheme], shapes.roundedRectangle({ cornerRadius: 20 })),
-          glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 20 }),
-          ...modifiers,
-        ]}>
-        {text}
-      </UIText>
-      <CopiedNote copied={copied} />
+    <VStack alignment="trailing" modifiers={[frame({ maxWidth: Infinity, alignment: 'trailing' })]}>
+      <CopyContextMenu text={text}>
+        <UIText
+          modifiers={[
+            foregroundStyle(BUBBLE_FG[scheme]),
+            font({ size: 16 }),
+            padding({ horizontal: 15, vertical: 9 }),
+            background(BUBBLE[scheme], shapes.roundedRectangle({ cornerRadius: 20 })),
+            glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 20 }),
+          ]}>
+          {text}
+        </UIText>
+      </CopyContextMenu>
     </VStack>
   );
 }
@@ -147,14 +143,12 @@ function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
   const working = msg.state === 'streaming';
   // Copy the diff for a coding turn, else the raw markdown reply.
   const copyText = msg.diff ?? msg.text;
-  const { copied, modifiers: copyModifiers } = useCopyOnLongPress(copyText);
   const thinkingWord = useThinkingWord(working && !msg.text && !hasTools);
 
   if (msg.state === 'error') {
     return (
-      <VStack alignment="leading" spacing={2} modifiers={[fullWidthLeading, ...copyModifiers]}>
+      <VStack alignment="leading" spacing={2} modifiers={[fullWidthLeading]}>
         <UIText modifiers={[foregroundStyle('#FF6B6B'), font({ size: 15 }), fullWidthLeading]}>{msg.text}</UIText>
-        <CopiedNote copied={copied} />
       </VStack>
     );
   }
@@ -186,7 +180,8 @@ function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
   const segments = buildSegments(msg.text, msg.tools ?? []);
 
   return (
-    <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading, ...copyModifiers]}>
+    <CopyContextMenu text={copyText}>
+      <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading]}>
       {segments.map((seg, i) =>
         seg.type === 'tools' ? (
           // One row per call — Claude Code/Codex/Gemini's own style — instead of a
@@ -215,15 +210,21 @@ function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
       {msg.state === 'cancelled' ? (
         <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 }), fullWidthLeading]}>Stopped</UIText>
       ) : null}
-      <CopiedNote copied={copied} />
-    </VStack>
+      </VStack>
+    </CopyContextMenu>
   );
 }
+
+/** A tappable hint shown on an empty transcript: an SF Symbol + label that prefills the
+ *  composer with `prompt` (educates on what Lucid can do without committing an action). */
+type SFSymbol = NonNullable<React.ComponentProps<typeof Image>['systemName']>;
+export type Suggestion = { icon: SFSymbol; label: string; prompt: string };
 
 /**
  * The transcript + pinned composer, shared by both Lucid surfaces. A ZStack floats
  * the translucent glass composer over the scroll content; SwiftUI keyboard-avoidance
- * lifts it above the keyboard natively.
+ * lifts it above the keyboard natively. On an empty transcript, `suggestions` (if any)
+ * render as glass pills that prefill the composer on tap.
  */
 export function ChatSurface({
   messages,
@@ -235,6 +236,8 @@ export function ChatSurface({
   composerRef,
   scheme,
   dark,
+  suggestions,
+  fab,
 }: {
   messages: AskMessage[];
   emptyHint: string;
@@ -245,16 +248,43 @@ export function ChatSurface({
   composerRef: React.RefObject<LucidComposerHandle | null>;
   scheme: 'dark' | 'light';
   dark: boolean;
+  suggestions?: Suggestion[];
+  /** A SwiftUI `Menu` (no Host — it renders inside this surface's Host) floated just above
+   *  the composer on the right, so it rides up with the keyboard. */
+  fab?: React.ReactNode;
 }) {
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
       <ZStack alignment="bottom" modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
         <ScrollView modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity }), defaultScrollAnchor('bottom'), scrollDismissesKeyboard('interactively')]}>
-          <VStack spacing={12} alignment="leading" modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 16, top: 16, bottom: 96 })]}>
+          <VStack spacing={12} alignment="leading" modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 16, top: 16, bottom: fab ? 120 : 96 })]}>
             {messages.length === 0 ? (
-              <UIText modifiers={[foregroundStyle(MUTED), font({ size: 16 }), frame({ maxWidth: Infinity, alignment: 'center' }), padding({ vertical: 80, horizontal: 24 })]}>
-                {emptyHint}
-              </UIText>
+              suggestions && suggestions.length > 0 ? (
+                // Educate on an empty transcript: an intro line + tappable glass pills that
+                // prefill the composer (never auto-send), left-aligned as a menu of examples.
+                <VStack spacing={9} alignment="leading" modifiers={[frame({ maxWidth: Infinity }), padding({ top: 24, bottom: 8 })]}>
+                  <UIText modifiers={[foregroundStyle(MUTED), font({ size: 14 }), padding({ leading: 6, bottom: 6 })]}>{emptyHint}</UIText>
+                  {suggestions.map((s) => (
+                    <HStack
+                      key={s.label}
+                      spacing={9}
+                      modifiers={[
+                        padding({ horizontal: 14, vertical: 10 }),
+                        glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'capsule' }),
+                        contentShape(shapes.capsule()),
+                        onTapGesture(() => composerRef.current?.setText(s.prompt)),
+                      ]}>
+                      <Image systemName={s.icon} size={14} color={ACCENT} />
+                      {/* One line always — keeps every pill a tidy single-row capsule. */}
+                      <UIText modifiers={[foregroundStyle(COLORS[scheme].foreground), font({ size: 13 }), lineLimit(1)]}>{s.label}</UIText>
+                    </HStack>
+                  ))}
+                </VStack>
+              ) : (
+                <UIText modifiers={[foregroundStyle(MUTED), font({ size: 16 }), frame({ maxWidth: Infinity, alignment: 'center' }), padding({ vertical: 80, horizontal: 24 })]}>
+                  {emptyHint}
+                </UIText>
+              )
             ) : (
               messages.map((m) =>
                 m.role === 'user' ? <UserBubble key={m.id} text={m.text} scheme={scheme} /> : <LucidBubble key={m.id} msg={m} dark={dark} />,
@@ -262,7 +292,12 @@ export function ChatSurface({
             )}
           </VStack>
         </ScrollView>
-        <LucidComposer ref={composerRef} placeholder={placeholder} onSubmit={onSubmit} onStop={onStop} disabled={sending} />
+        {/* FAB (session menu) sits just above the composer on the right; both live in this
+            bottom-anchored VStack so SwiftUI lifts them together above the keyboard. */}
+        <VStack spacing={10} alignment="trailing" modifiers={[frame({ maxWidth: Infinity })]}>
+          {fab ?? null}
+          <LucidComposer ref={composerRef} placeholder={placeholder} onSubmit={onSubmit} onStop={onStop} disabled={sending} />
+        </VStack>
       </ZStack>
     </Host>
   );
