@@ -82,8 +82,11 @@ function useLucidAskState() {
   // The session the user is *currently looking at* (set by whichever screen is focused):
   // '' when the Lucid pod is up, a repo id when a coding session is open on the Code tab,
   // null otherwise (a non-Lucid tab, or the wheel). A reply that finishes for a session
-  // you're not viewing raises its attention dot.
+  // you're not viewing raises its attention dot. Held as BOTH a ref (for onDone's
+  // synchronous read) and reactive state (so the working accessory can pick focused-vs-
+  // swarm mode: it represents the viewed session when that one streams, the swarm otherwise).
   const viewingRef = React.useRef<string | null>(null);
+  const [viewing, setViewingState] = React.useState<string | null>(null);
   // Claude Code session id per session (captured from each turn's done event) — the
   // resume handle for continuity. Persisted and sent back on the next turn (Chat via
   // ask+resume, a repo session via code+resume) so the thread has memory.
@@ -198,6 +201,7 @@ function useLucidAskState() {
   // a session clears its attention dot. Called by each screen on focus / view change.
   const setViewing = React.useCallback((id: string | null) => {
     viewingRef.current = id;
+    setViewingState(id);
     if (id == null) return;
     setNeedsAttention((prev) => {
       if (!prev.has(id)) return prev;
@@ -415,6 +419,7 @@ function useLucidAskState() {
     openRepo,
     needsAttention,
     hydrated,
+    viewing,
     setViewing,
     ask,
     code,

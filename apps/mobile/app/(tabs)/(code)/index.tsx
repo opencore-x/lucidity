@@ -9,7 +9,7 @@ import { useEnvStore } from '@/stores/envStore';
 import { RepoWheel } from '@/components/native/RepoWheel';
 import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
-import { ChatSurface, CloneRepoSheet, HeaderNewTabButton, ACCENT, YELLOW, type Suggestion } from '@/components/native/lucidChat';
+import { ChatSurface, CloneRepoSheet, HeaderNewTabButton, shortRepo, ACCENT, YELLOW, type Suggestion } from '@/components/native/lucidChat';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
@@ -17,12 +17,6 @@ import { layout } from '@/lib/layout';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
 
 const NEW_REPO = '__new__';
-
-/** owner/name → name. The header shows the short repo; the menu keeps full names. */
-function shortRepo(id: string): string {
-  const i = id.lastIndexOf('/');
-  return i >= 0 ? id.slice(i + 1) : id;
-}
 
 /** Leading dot for a session row — conveys state at a glance (native menus tint every item
  *  the same colour, so state is carried by the dot's shape): filled = the open session,
