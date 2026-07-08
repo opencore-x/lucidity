@@ -140,12 +140,14 @@ function useLucidAskState() {
     return () => client.close();
   }, [url]);
 
-  // Re-dial when the app returns to the foreground (the #1 real drop: backgrounded
-  // long enough that the socket went stale). Auto-reconnect handles the rest.
+  // Re-dial when the app returns to the foreground (the #1 real drop: backgrounded long
+  // enough that the socket went stale). We can't trust `status` here — a background freeze
+  // suspends the JS timers, so the socket can be dead while status still reads 'open' with
+  // no `onclose` ever fired. `resumeForeground` judges liveness by the inbound-frame clock
+  // instead and forces a fresh dial before the user can send onto a dead socket.
   React.useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
-      const client = clientRef.current;
-      if (state === 'active' && client && client.getStatus() !== 'open') client.reconnect();
+      if (state === 'active') clientRef.current?.resumeForeground();
     });
     return () => sub.remove();
   }, []);
