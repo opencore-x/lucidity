@@ -124,6 +124,12 @@ const KEEPALIVE_MS = 10_000;
 // unanswered — but only once we've seen at least one echo, so an older server that doesn't
 // echo (or a genuinely idle chat) is never falsely reconnected. 3 × 10s ≈ 30s of silence.
 const DEAD_AFTER_KEEPALIVES = 3;
+// A socket that has produced NO inbound frame for this long is treated as dead even while
+// `status` still reads 'open' — the signature of an iOS background freeze, which suspends
+// our timers so no `onclose` ever fires. A healthy socket echoes a keepalive every ~10s
+// (server replies within ~200ms), so 15s means we've missed more than a full round. Used
+// on foreground-resume and before a send, so the user never types onto a frozen corpse.
+const STALE_INBOUND_MS = KEEPALIVE_MS + 5_000;
 // Rolling in-memory diagnostics log cap (dev transparency panel).
 const DIAG_LOG_MAX = 300;
 
@@ -190,6 +196,38 @@ export class LucidRoomClient {
 
   getStatus(): RoomStatus {
     return this.status;
+  }
+
+  /** True when `status` reads 'open' but the socket is almost certainly dead — no inbound
+   *  frame for {@link STALE_INBOUND_MS} despite a server we've proven echoes. This is the
+   *  background-freeze signature: iOS suspended our timers, the server reaped the socket,
+   *  but no `onclose` fired so `status` is a stale 'open'. Gated on `pongsSeen` (like the
+   *  keepalive watchdog) and on a socket that's been open a while, so a fresh open or a
+   *  non-echoing server never false-positives. */
+  private isSocketLikelyDead(): boolean {
+    if (this.status !== 'open' || this.pongsSeen === 0) return false;
+    const now = Date.now();
+    if (this.lastOpenAt != null && now - this.lastOpenAt < STALE_INBOUND_MS) return false; // just opened
+    return this.lastInboundAt != null && now - this.lastInboundAt > STALE_INBOUND_MS;
+  }
+
+  /** Call when the app returns to the foreground. A background freeze can leave the socket
+   *  dead while `status` still reads 'open' (no `onclose` fired — our timers were frozen),
+   *  so don't trust the status: if we're not open, or we're "open" but the socket looks
+   *  dead, force a fresh dial NOW — before the user can send onto a corpse. This closes the
+   *  "sent right after unlocking → no reply" gap: the fresh open flushes the outbox, and a
+   *  send made in the meantime is routed there by `enqueue` instead of vanishing. */
+  resumeForeground(): void {
+    if (this.closedByUser) return;
+    if (this.status !== 'open') {
+      this.reconnect();
+      return;
+    }
+    if (this.isSocketLikelyDead()) {
+      const gap = Math.round((Date.now() - (this.lastInboundAt ?? Date.now())) / 1000);
+      this.diag('dead', `foreground: ${gap}s since inbound`);
+      this.reconnect();
+    }
   }
 
   /** A point-in-time view of the connection's internals — for the dev diagnostics panel. */
@@ -381,12 +419,17 @@ export class LucidRoomClient {
     const payload = JSON.stringify({ id, stream: true, ...body });
     this.sent.set(id, { payload, timeoutMs });
     this.diag('send', typeof body.kind === 'string' ? body.kind : undefined);
-    if (this.ws && this.status === 'open') {
+    // Don't trust a stale 'open': a `ws.send` on a frozen socket iOS never closed vanishes,
+    // and the payload — kept in `sent` but never `outbox` — is orphaned, surfacing later as
+    // "Lucid didn't respond." Route it to the outbox and force a fresh dial so `onopen`
+    // flushes it onto a live socket instead of into the void.
+    if (this.ws && this.status === 'open' && !this.isSocketLikelyDead()) {
       this.ws.send(payload);
     } else {
       this.outbox.push(payload);
-      // A user send is a retry intent: if auto-reconnect had given up, start fresh.
-      if (this.status === 'closed') this.reconnect();
+      // A user send is a retry intent: reconnect if auto-reconnect gave up OR the socket
+      // only looked open (dead-frozen); otherwise connect from a clean idle/closed state.
+      if (this.status === 'open' || this.status === 'closed') this.reconnect();
       else void this.connect();
     }
     return id;
