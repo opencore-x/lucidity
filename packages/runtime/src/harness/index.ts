@@ -1,5 +1,5 @@
 import { buildBriefingPrompt } from '../prompts/briefing.js';
-import { buildChatSystemPrompt } from '../prompts/chat.js';
+import { buildChatSystemPrompt, buildChatToolsNote } from '../prompts/chat.js';
 import type { AgentExecutor } from '../executor/types.js';
 import type {
   AskInput,
@@ -26,6 +26,15 @@ export interface LucidHarnessDeps {
   persona: string;
   /** Optional run-log/DB source for journal reads (transport supplies it). */
   journalSource?: JournalSource;
+  /**
+   * Scoped MCP tool wiring for the chat/ask path (the "Lucidity agent" tier). When
+   * present, `ask`/`askStream` pass it to the executor and the system prompt tells
+   * Lucid it can act; when absent, the prompt says it has no tools. Never enables
+   * raw file/shell — the executor still denies those (scoped MCP only).
+   */
+  mcp?: { configPath: string; allowedTools?: string[] };
+  /** Which capability groups `mcp` exposes, for an accurate tools statement. */
+  capabilities?: { tasks: boolean; memory: boolean };
 }
 
 /**
@@ -35,7 +44,7 @@ export interface LucidHarnessDeps {
  * this. `ask`/`briefing` are model-backed; `journal` is a pass-through read.
  */
 export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
-  const { executor, persona, journalSource } = deps;
+  const { executor, persona, journalSource, mcp, capabilities } = deps;
 
   function askPrompts(input: AskInput) {
     const systemPrompt = buildChatSystemPrompt({
@@ -44,6 +53,7 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
       memory: input.memory,
       notes: input.notes,
       context: input.context,
+      tools: buildChatToolsNote(input.user.name, !!mcp, capabilities),
     });
     return { systemPrompt, userPrompt: input.prompt };
   }
@@ -76,6 +86,7 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
         timeoutMs: input.timeoutMs,
         signal: input.signal,
         resume: input.resume,
+        mcp,
       });
       return { text: result.text, sessionId: result.sessionId, costUsd: result.costUsd };
     },
@@ -90,6 +101,7 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
         timeoutMs: input.timeoutMs,
         signal: input.signal,
         resume: input.resume,
+        mcp,
       });
     },
 

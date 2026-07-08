@@ -3,7 +3,7 @@ export { buildBriefingPrompt } from './prompts/briefing.js';
 export type { BuildBriefingPromptInput, BriefingPrompt } from './prompts/briefing.js';
 export { buildMemoryReflectionPrompt } from './prompts/reflection.js';
 export type { BuildMemoryReflectionPromptInput, ReflectionPrompt } from './prompts/reflection.js';
-export { buildChatSystemPrompt } from './prompts/chat.js';
+export { buildChatSystemPrompt, buildChatToolsNote } from './prompts/chat.js';
 export type { BuildChatSystemPromptInput } from './prompts/chat.js';
 export { buildWeeklyReviewPrompt } from './prompts/weeklyReview.js';
 export type {

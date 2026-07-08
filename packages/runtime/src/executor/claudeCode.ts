@@ -42,10 +42,12 @@ const UNSAFE_ENV_KEYS = [
 const UNSAFE_ENV_PREFIXES = ['LD_', 'DYLD_', 'BASH_FUNC_', 'GIT_CONFIG', 'NPM_CONFIG_', 'YARN_', 'TF_VAR_'];
 
 /**
- * Conversational runs (ask / briefing / chat) answer from pre-fetched context and
- * must NOT touch the filesystem — otherwise "create a file X" would have `claude -p`
- * write into the daemon's cwd. Only coding runs (which set `permissionMode`) or
- * explicit MCP-agentic runs get file/exec tools. Applied when neither is set.
+ * Conversational + MCP-agentic runs (ask / briefing / chat, with or without the
+ * scoped Lucidity MCP tools) must NOT touch the filesystem or shell — otherwise
+ * "create a file X" would have `claude -p` write into the daemon's cwd. Only coding
+ * runs (which set `permissionMode`) get raw file/exec tools; scoped MCP tools are
+ * layered ON TOP of this deny-list, never in place of it. Applied whenever
+ * `permissionMode` is unset — including tool-enabled chat.
  */
 // Passed as separate args (--disallowedTools is variadic in Claude Code 2.x).
 // MultiEdit is gone in 2.x (folded into Edit) — including it just logs a warning.
@@ -305,7 +307,15 @@ export class ClaudeCodeExecutor implements AgentExecutor {
     }
     if (input.permissionMode) args.push('--permission-mode', input.permissionMode);
     if (input.allowedTools?.length) args.push('--allowedTools', input.allowedTools.join(','));
-    if (!input.permissionMode && !input.mcp) args.push('--disallowedTools', ...CONVERSATIONAL_DISALLOWED_TOOLS);
+    // MCP tools are re-supplied on every invocation (each `claude -p` is a fresh
+    // process), so this sits OUTSIDE the resume branch to reach resumed turns too.
+    if (input.mcp) {
+      args.push('--mcp-config', input.mcp.configPath, '--strict-mcp-config');
+      if (input.mcp.allowedTools?.length) args.push('--allowedTools', input.mcp.allowedTools.join(','));
+    }
+    // Deny raw file/shell on every non-coding run — even MCP-agentic chat: the scoped
+    // MCP tools are the only new surface, machine access stays off. Kept last (variadic).
+    if (!input.permissionMode) args.push('--disallowedTools', ...CONVERSATIONAL_DISALLOWED_TOOLS);
     // Prompt goes on stdin, never as a positional arg: --disallowedTools is variadic
     // in Claude Code 2.x and would otherwise swallow the trailing prompt as deny rules.
     return args;
@@ -326,7 +336,8 @@ export class ClaudeCodeExecutor implements AgentExecutor {
     }
     // --disallowedTools is variadic — keep it last so it can't swallow a later flag,
     // and pass the prompt on stdin (below) rather than as a trailing positional.
-    if (!input.permissionMode && !input.mcp) args.push('--disallowedTools', ...CONVERSATIONAL_DISALLOWED_TOOLS);
+    // Applied whenever there's no permission mode, so scoped-MCP runs keep file/shell off.
+    if (!input.permissionMode) args.push('--disallowedTools', ...CONVERSATIONAL_DISALLOWED_TOOLS);
     return args;
   }
 
