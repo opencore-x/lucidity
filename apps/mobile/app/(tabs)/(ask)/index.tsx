@@ -93,10 +93,12 @@ export default function LucidChatScreen() {
       <Stack.Screen
         options={{
           title: 'Lucid',
-          // Transparent so the ambient field bleeds to the very top behind a floating
-          // title (Gemini-style), instead of a flat bar clipping the gradient. Content
-          // below is inset by `headerHeight` to compensate for the now-overlapping bar.
+          // Native blur material behind the bar so transcript content blends/fades under it
+          // (instead of clipping hard at the edge) and the header buttons sit on a surface.
+          // `scrollEdgeEffects` (the iOS 26 soft-gradient) can't be used here — it targets a
+          // native RN ScrollView, but our transcript is a SwiftUI ScrollView inside a Host.
           headerTransparent: true,
+          headerBlurEffect: 'systemChromeMaterial',
           headerShadowVisible: false,
           headerStyle: { backgroundColor: 'transparent' },
           // Status dot on the LEFT (tap → room diagnostics); a briefing button on the RIGHT.
