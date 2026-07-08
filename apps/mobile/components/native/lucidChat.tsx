@@ -15,6 +15,12 @@ import {
   shapes,
   contentShape,
   onTapGesture,
+  onScrollPhaseChange,
+  offset,
+  opacity,
+  animation,
+  Animation,
+  disabled,
   symbolEffect,
   lineLimit,
 } from '@expo/ui/swift-ui/modifiers';
@@ -265,11 +271,26 @@ export function ChatSurface({
    *  the composer on the right, so it rides up with the keyboard. */
   fab?: React.ReactNode;
 }) {
+  // Hide the composer + fab while scrolling up through history, so the transcript gets the
+  // full page; tap anywhere on the transcript to bring it back. It also auto-returns whenever
+  // the (bottom-anchored) scroll settles back at the latest message, so it can never get
+  // stuck hidden. Scroll observation is on this surface's own SwiftUI ScrollView, so it fires
+  // reliably (unlike the tab-bar minimizeBehavior, which watches a different scroll view).
+  const [composerHidden, setComposerHidden] = React.useState(false);
+  const onScroll = React.useCallback((phase: 'idle' | 'tracking' | 'interacting' | 'animating' | 'decelerating', geo: { contentOffsetY: number; contentHeight: number; containerHeight: number }) => {
+    const nearBottom = geo.contentOffsetY >= geo.contentHeight - geo.containerHeight - 48;
+    if (phase === 'idle') {
+      if (nearBottom) setComposerHidden(false);
+    } else if (!nearBottom) {
+      setComposerHidden(true);
+    }
+  }, []);
+
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
       <ZStack alignment="bottom" modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
-        <ScrollView modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity }), defaultScrollAnchor('bottom'), scrollDismissesKeyboard('interactively')]}>
-          <VStack spacing={12} alignment="leading" modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 16, top: 16, bottom: fab ? 120 : 96 })]}>
+        <ScrollView modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity }), defaultScrollAnchor('bottom'), scrollDismissesKeyboard('interactively'), onScrollPhaseChange(onScroll)]}>
+          <VStack spacing={12} alignment="leading" modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 16, top: 16, bottom: fab ? 120 : 96 }), onTapGesture(() => setComposerHidden(false))]}>
             {messages.length === 0 ? (
               suggestions && suggestions.length > 0 ? (
                 // Educate on an empty transcript: an intro line + tappable glass pills that
@@ -305,9 +326,25 @@ export function ChatSurface({
           </VStack>
         </ScrollView>
         {/* FAB (session menu) sits just above the composer on the right; both live in this
-            bottom-anchored VStack so SwiftUI lifts them together above the keyboard. */}
-        <VStack spacing={10} alignment="trailing" modifiers={[frame({ maxWidth: Infinity })]}>
-          {fab ?? null}
+            bottom-anchored VStack so SwiftUI lifts them together above the keyboard. Slides
+            down + fades out while scrolling history (composerHidden), animated. */}
+        <VStack
+          spacing={10}
+          alignment="trailing"
+          modifiers={[
+            frame({ maxWidth: Infinity }),
+            offset({ y: composerHidden ? 180 : 0 }),
+            opacity(composerHidden ? 0 : 1),
+            // `.offset` keeps the original hit-frame, so without this a hidden composer would
+            // still swallow the reveal-tap (and could invisibly focus the field).
+            disabled(composerHidden),
+            animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
+          ]}>
+          {/* Right-align the fab with a trailing inset matching the nav-bar header buttons,
+              so it doesn't crowd the corner. */}
+          {fab ? (
+            <HStack modifiers={[frame({ maxWidth: Infinity, alignment: 'trailing' }), padding({ trailing: 16 })]}>{fab}</HStack>
+          ) : null}
           <LucidComposer ref={composerRef} placeholder={placeholder} onSubmit={onSubmit} onStop={onStop} disabled={sending} />
         </VStack>
       </ZStack>

@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useRouter } from 'expo-router';
 import { NativeTabs } from 'expo-router/unstable-native-tabs';
-import { Host, HStack, VStack, Image, Button, Menu, Section, Text as UIText } from '@expo/ui/swift-ui';
+import { Host, HStack, VStack, Image, Button, Menu, Section, ProgressView, Text as UIText } from '@expo/ui/swift-ui';
 import {
   frame,
   padding,
@@ -10,7 +10,9 @@ import {
   contentShape,
   shapes,
   onTapGesture,
-  symbolEffect,
+  tint,
+  controlSize,
+  progressViewStyle,
   buttonStyle,
 } from '@expo/ui/swift-ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -30,22 +32,10 @@ const labelOf = (session: string): string => (session === '' ? 'Lucid' : shortRe
  *  target file — see the plan's follow-up note. */
 const activityOf = (turn: AskMessage): string | undefined => turn.tools?.at(-1)?.name;
 
-/** Sparkles that shimmer via the native `variableColor` symbol effect — same treatment as
- *  the in-transcript thinking indicator in {@link import('./lucidChat').LucidBubble}. */
-function ShimmerSparkle() {
-  return (
-    <Image
-      systemName="sparkles"
-      size={15}
-      color={ACCENT}
-      modifiers={[
-        symbolEffect(
-          { effect: 'variableColor', fillStyle: 'cumulative', playbackStyle: 'reversing', inactiveLayers: 'dim' },
-          { options: { repeat: 'continuous' } },
-        ),
-      ]}
-    />
-  );
+/** The capsule's leading "working" indicator: a small native circular spinner. Coding turns
+ *  are open-ended (no percentage to report), so it stays indeterminate (no `value`). */
+function WorkingSpinner() {
+  return <ProgressView modifiers={[progressViewStyle('circular'), controlSize('small'), tint(ACCENT)]} />;
 }
 
 /**
@@ -112,7 +102,7 @@ export function LucidAccessory() {
         <Menu
           label={
             <HStack spacing={8} modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 14, vertical: 8 }), contentShape(shapes.capsule())]}>
-              <ShimmerSparkle />
+              <WorkingSpinner />
               <UIText modifiers={[foregroundStyle(MUTED), font({ size: 14 }), frame({ maxWidth: Infinity, alignment: 'leading' })]}>{title}</UIText>
               <Image systemName="chevron.up" size={12} color={MUTED} />
             </HStack>
@@ -140,7 +130,7 @@ export function LucidAccessory() {
             // Body tap jumps to the session (a no-op re-focus when you're already viewing it).
             onTapGesture(() => jump(primary.session)),
           ]}>
-          <ShimmerSparkle />
+          <WorkingSpinner />
           {inline ? (
             <UIText modifiers={[foregroundStyle(MUTED), font({ size: 14 }), frame({ maxWidth: Infinity, alignment: 'leading' })]}>{title}</UIText>
           ) : (
@@ -166,9 +156,13 @@ export function LucidAccessory() {
               </Section>
             </Menu>
           ) : null}
-          <Button onPress={() => stop(primary.session)} modifiers={[buttonStyle('plain')]}>
-            <Image systemName="stop.circle.fill" size={22} color={STOP_RED} />
-          </Button>
+          {/* Stop only in swarm mode — in focused mode the composer on that same screen
+              already has a stop, so a second one here is redundant. */}
+          {!focused ? (
+            <Button onPress={() => stop(primary.session)} modifiers={[buttonStyle('plain')]}>
+              <Image systemName="stop.circle.fill" size={22} color={STOP_RED} />
+            </Button>
+          ) : null}
         </HStack>
       )}
     </Host>
