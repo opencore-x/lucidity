@@ -16,6 +16,23 @@ export interface RepoEntry {
   path: string;
 }
 
+/**
+ * The capability dial for Lucid's chat/ask tools (GitHub #98). Every group is OFF
+ * by default — the user opts in per group. `tasks`/`memory` act on the user's own
+ * data + local memory (reversible, no machine access). `connected` (Gmail/Drive/
+ * Calendar) is reserved for a later patch. The machine/coding tier is governed
+ * separately by `repos`/`repoRoots`, not by this dial.
+ */
+export interface Capabilities {
+  /** Full Lucidity MCP: read/create/update/complete/delete tasks, projects,
+   *  milestones, comments, and notes (the user's own data, via their API key). */
+  tasks: boolean;
+  /** Read and update Lucid's own long-term memory (vault `MEMORY.md`). */
+  memory: boolean;
+  /** Reserved for the Connected tier (Gmail/Drive/Calendar). Not honored yet. */
+  connected: boolean;
+}
+
 export interface DaemonConfig {
   /** Lucidity API key, `luc_…`. */
   apiKey: string;
@@ -56,6 +73,8 @@ export interface DaemonConfig {
   /** Where phone-initiated clones land (#78). `~` expands. Defaults to the first
    *  `repoRoots` entry. Unset with no roots → phone cloning is disabled. */
   workspaceRoot?: string;
+  /** Chat/ask tool dial (GitHub #98). All groups off by default; user opts in. */
+  capabilities: Capabilities;
 }
 
 const EXAMPLE = `{
@@ -70,7 +89,11 @@ const EXAMPLE = `{
   "reflect": true,                // optional; update MEMORY.md after briefings
   "weeklyReview": true,           // optional; run a weekly review
   "weeklyReviewDay": "sun",       // optional; sun..sat or 0-6
-  "weeklyReviewTime": "18:00"     // optional; HH:MM
+  "weeklyReviewTime": "18:00",    // optional; HH:MM
+  "capabilities": {               // optional; Lucid's chat tools — all OFF by default
+    "tasks": false,               //   read/edit/delete your Lucidity tasks, projects & notes
+    "memory": false               //   let Lucid update its own long-term memory
+  }
 }`;
 
 function fail(message: string): never {
@@ -179,9 +202,28 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
   const workspaceRaw = typeof obj['workspaceRoot'] === 'string' && obj['workspaceRoot'] ? obj['workspaceRoot'] : undefined;
   const workspaceRoot = workspaceRaw ? expandHome(workspaceRaw) : repoRoots[0];
 
+  const capabilities = parseCapabilities(obj['capabilities'], configPath);
+
   return {
     apiKey, apiUrl, machineName, briefingTime, model, timezone, oauthToken, delivery, vaultPath, notesPath, reflect,
-    chatPort, weeklyReview, weeklyReviewDay, weeklyReviewTime, repos, repoRoots, workspaceRoot,
+    chatPort, weeklyReview, weeklyReviewDay, weeklyReviewTime, repos, repoRoots, workspaceRoot, capabilities,
+  };
+}
+
+/** Parse the optional `capabilities` dial (GitHub #98). Every group defaults OFF —
+ *  the user opts in. A present-but-non-object value is an error; unknown keys are
+ *  ignored; each known key is honored only when explicitly `true`. */
+export function parseCapabilities(value: unknown, configPath: string = CONFIG_PATH): Capabilities {
+  const off: Capabilities = { tasks: false, memory: false, connected: false };
+  if (value === undefined) return off;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    fail(`${configPath}: "capabilities" must be an object of booleans.`);
+  }
+  const obj = value as Record<string, unknown>;
+  return {
+    tasks: obj['tasks'] === true,
+    memory: obj['memory'] === true,
+    connected: obj['connected'] === true,
   };
 }
 

@@ -91,3 +91,34 @@ test('askStream: throws if the executor cannot stream', () => {
   const harness = createLucidHarness({ executor: nonStreaming, persona: PERSONA });
   assert.throws(() => harness.askStream({ user: { name: 'Ankit' }, prompt: 'hi' }), /does not support streaming/i);
 });
+
+test('ask + askStream forward the MCP wiring to the executor (GitHub #98)', async () => {
+  const exec = fakeExecutor();
+  const mcp = { configPath: '/tmp/mcp.json', allowedTools: ['mcp__lucidity__*'] };
+  const harness = createLucidHarness({ executor: exec, persona: PERSONA, mcp, capabilities: { tasks: true, memory: true } });
+
+  await harness.ask({ user: { name: 'Ankit' }, prompt: 'do it' });
+  assert.deepEqual(exec.last?.mcp, mcp, 'ask passes mcp to the executor');
+
+  for await (const _ of harness.askStream({ user: { name: 'Ankit' }, prompt: 'do it' })) void _;
+  assert.deepEqual(exec.last?.mcp, mcp, 'askStream passes mcp to the executor');
+});
+
+test('ask: system prompt is honest — describes tools when wired, none when not', async () => {
+  const withTools = fakeExecutor();
+  const h1 = createLucidHarness({
+    executor: withTools,
+    persona: PERSONA,
+    mcp: { configPath: 'x' },
+    capabilities: { tasks: true, memory: true },
+  });
+  await h1.ask({ user: { name: 'Ankit' }, prompt: 'hi' });
+  assert.match(withTools.last?.systemPrompt ?? '', /live tools/i);
+  assert.match(withTools.last?.systemPrompt ?? '', /long-term memory/i);
+
+  const noTools = fakeExecutor();
+  const h2 = createLucidHarness({ executor: noTools, persona: PERSONA });
+  await h2.ask({ user: { name: 'Ankit' }, prompt: 'hi' });
+  assert.match(noTools.last?.systemPrompt ?? '', /no tools/i);
+  assert.equal(noTools.last?.mcp, undefined);
+});

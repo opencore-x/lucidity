@@ -16,6 +16,7 @@
     "test": "tsx --test src/delivery/delivery.test.ts src/vault.test.ts src/config.test.ts src/streamDeadline.test.ts src/room/journalSource.test.ts src/room/client.test.ts src/room/room.integration.test.ts src/coding/repos.test.ts src/coding/worktree.test.ts src/coding/runCodeTurn.test.ts"
   },
   "dependencies": {
+    "@lucidity/mcp-server": "workspace:*",
     "@lucidity/notes": "workspace:*",
     "@lucidity/runtime": "workspace:*",
     "@lucidity/shared": "workspace:*",

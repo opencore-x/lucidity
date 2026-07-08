@@ -13,6 +13,7 @@ import { createChatServer } from './chat/server.js';
 import { ensureChatToken } from './chat/token.js';
 import { runChatCli } from './chat/client.js';
 import { createVault } from './vault.js';
+import { buildLucidityMcpConfig } from './mcp/config.js';
 import { startRoomClient } from './room/client.js';
 import { createSessionJournalSource } from './room/journalSource.js';
 import { runCodeTurn } from './coding/runCodeTurn.js';
@@ -84,6 +85,10 @@ async function main(): Promise<void> {
   });
   const queue = new LaneQueue();
 
+  // Chat/ask tool dial (GitHub #98): when the user opts a capability in, wire the
+  // scoped Lucidity MCP server into both chat surfaces. Undefined = read-only.
+  const mcp = buildLucidityMcpConfig(config);
+
   // Delivery channel: --deliver overrides config.delivery.
   const channel = args.deliver ?? config.delivery;
   if (!isDeliveryChannel(channel)) {
@@ -123,7 +128,7 @@ async function main(): Promise<void> {
   }
 
   // Interactive chat server (lite local gateway): loopback + token auth.
-  const chatServer = createChatServer({ config, executor, token: ensureChatToken(), queue });
+  const chatServer = createChatServer({ config, executor, token: ensureChatToken(), queue, mcp });
   chatServer.listen(config.chatPort, '127.0.0.1');
 
   // Room client (free path): dial the hosted relay so the phone can reach Lucid,
@@ -135,6 +140,8 @@ async function main(): Promise<void> {
     executor,
     persona: vault.readPersona(),
     journalSource: createSessionJournalSource(join(config.vaultPath, 'sessions')),
+    mcp,
+    capabilities: { tasks: config.capabilities.tasks, memory: config.capabilities.memory },
   });
   const roomClient = startRoomClient({
     config,
@@ -158,9 +165,14 @@ async function main(): Promise<void> {
   const tz = config.timezone ? ` ${config.timezone}` : '';
   const next = briefingJob.nextRun();
   const weekly = config.weeklyReview ? `; weekly review ${config.weeklyReviewTime} (day ${config.weeklyReviewDay})` : '';
+  const enabledCaps = Object.entries(config.capabilities)
+    .filter(([, on]) => on)
+    .map(([name]) => name);
+  const tools = enabledCaps.length ? `chat tools: ${enabledCaps.join(', ')}` : 'chat tools: off (read-only)';
   console.error(
     `[daemon] Lucid daemon started. Briefing ${config.briefingTime}${tz} → ${deliverer.name}${weekly}. ` +
-      `Next briefing: ${next ? next.toISOString() : 'unknown'}. Chat on 127.0.0.1:${config.chatPort}. Room dialing ${config.apiUrl}.`,
+      `Next briefing: ${next ? next.toISOString() : 'unknown'}. Chat on 127.0.0.1:${config.chatPort}. ` +
+      `Room dialing ${config.apiUrl}. ${tools}.`,
   );
 
   const shutdown = () => {

@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { stripUnsafeEnv } from './claudeCode.js';
+import { ClaudeCodeExecutor, stripUnsafeEnv } from './claudeCode.js';
+import type { ExecutorRunInput } from './types.js';
+
+/** The arg builders are private; access them for unit testing without spawning. */
+type ArgBuilder = {
+  buildStreamArgs(i: ExecutorRunInput): string[];
+  buildArgs(i: ExecutorRunInput): string[];
+};
+const builder = (): ArgBuilder => new ClaudeCodeExecutor({ defaultModel: 'opus' }) as unknown as ArgBuilder;
+const MCP = { configPath: '/tmp/mcp.json', allowedTools: ['mcp__lucidity__*'] };
+const DENY = ['Bash', 'Write', 'Edit', 'NotebookEdit'];
 
 test('stripUnsafeEnv removes exec-hijack keys and prefixes, keeps the rest', () => {
   const env: NodeJS.ProcessEnv = {
@@ -40,4 +50,40 @@ test('stripUnsafeEnv does not mutate its input', () => {
   assert.equal(env.NODE_OPTIONS, 'x');
   assert.equal(out.NODE_OPTIONS, undefined);
   assert.equal(out.KEEP, 'y');
+});
+
+test('buildStreamArgs: MCP run wires --mcp-config + allowlist AND keeps the file/shell deny-list (GitHub #98)', () => {
+  const args = builder().buildStreamArgs({ userPrompt: 'hi', systemPrompt: 'S', mcp: MCP });
+  const i = args.indexOf('--mcp-config');
+  assert.ok(i >= 0 && args[i + 1] === '/tmp/mcp.json', 'emits --mcp-config <path>');
+  assert.ok(args.includes('--strict-mcp-config'));
+  assert.ok(args.includes('mcp__lucidity__*'), 'mcp allowlist reaches --allowedTools');
+  for (const t of DENY) assert.ok(args.includes(t), `${t} still denied`);
+  assert.equal(args[args.length - 1], 'NotebookEdit', '--disallowedTools stays last (variadic)');
+});
+
+test('buildStreamArgs: MCP config also applies to resumed turns (outside the resume branch)', () => {
+  const args = builder().buildStreamArgs({ userPrompt: 'hi', resume: 'sess-1', mcp: MCP });
+  assert.ok(args.includes('--resume'));
+  assert.ok(args.includes('--mcp-config'), 'resumed turns still receive the MCP config');
+});
+
+test('buildStreamArgs: plain conversational run wires no MCP but denies file/shell', () => {
+  const args = builder().buildStreamArgs({ userPrompt: 'hi', systemPrompt: 'S' });
+  assert.ok(!args.includes('--mcp-config'));
+  assert.ok(args.includes('--disallowedTools'));
+});
+
+test('buildStreamArgs: coding run (permissionMode) skips the deny-list', () => {
+  const args = builder().buildStreamArgs({ userPrompt: 'hi', permissionMode: 'auto' });
+  assert.ok(!args.includes('--disallowedTools'));
+  assert.ok(args.includes('--permission-mode'));
+});
+
+test('buildArgs (buffered): MCP run wires --mcp-config and keeps the deny-list', () => {
+  const args = builder().buildArgs({ userPrompt: 'hi', systemPrompt: 'S', mcp: MCP });
+  assert.ok(args.includes('--mcp-config'));
+  assert.ok(args.includes('--strict-mcp-config'));
+  for (const t of DENY) assert.ok(args.includes(t));
+  assert.equal(args[args.length - 1], 'NotebookEdit');
 });

@@ -30,3 +30,21 @@ test('loadConfig: notesPath expands ~ and stays distinct from the memory vaultPa
     assert.notEqual(c.notesPath, c.vaultPath);
   });
 });
+
+test('loadConfig: capabilities default to all-off (opt-in dial)', () => {
+  withConfig({ apiKey: 'luc_test' }, (path) => {
+    assert.deepEqual(loadConfig(path).capabilities, { tasks: false, memory: false, connected: false });
+  });
+});
+
+test('loadConfig: capabilities honor explicit true and ignore unknown keys', () => {
+  withConfig({ apiKey: 'luc_test', capabilities: { tasks: true, memory: true, bogus: true } }, (path) => {
+    assert.deepEqual(loadConfig(path).capabilities, { tasks: true, memory: true, connected: false });
+  });
+});
+
+test('loadConfig: a non-object capabilities value is rejected', () => {
+  withConfig({ apiKey: 'luc_test', capabilities: 'on' }, (path) => {
+    assert.throws(() => loadConfig(path), /capabilities/);
+  });
+});

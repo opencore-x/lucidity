@@ -10,6 +10,46 @@ export interface BuildChatSystemPromptInput {
   notes?: string;
   /** Optional extra session context, e.g. a snapshot of today's tasks. */
   context?: string;
+  /**
+   * Accurate statement of what Lucid can actually do this session (which tools it
+   * has, or that it has none). Injected right after the conversation framing so the
+   * agent stops overclaiming capabilities it lacks.
+   */
+  tools?: string;
+}
+
+/**
+ * Honest, per-session statement of what Lucid can actually do — so the agent stops
+ * claiming tools it doesn't have (GitHub #98). `hasTools=false` → the read-only
+ * companion tier; `true` → the scoped Lucidity MCP tier (never raw file/shell).
+ */
+export function buildChatToolsNote(
+  name: string,
+  hasTools: boolean,
+  caps?: { tasks: boolean; memory: boolean },
+): string {
+  const who = name?.trim() || 'the user';
+  if (!hasTools) {
+    return (
+      `You have no tools in this chat — you answer only from the context above. You cannot change ` +
+      `${who}'s tasks, send messages, write files, or run code here. Don't imply otherwise: if ` +
+      `something needs an action you can't take, say so plainly.`
+    );
+  }
+  const can: string[] = [];
+  if (caps?.tasks ?? true) {
+    can.push(
+      `read and modify ${who}'s Lucidity tasks, projects, milestones, comments, and notes ` +
+        `(creating, updating, completing, and deleting them)`,
+    );
+  }
+  if (caps?.memory ?? true) {
+    can.push('read and update your own long-term memory');
+  }
+  return (
+    `You have live tools in this chat: you can ${can.join(', and ')}. Actually take the action when ` +
+    `${who} asks — don't just describe what you would do. You still cannot access files or run a shell here.`
+  );
 }
 
 /**
@@ -19,7 +59,7 @@ export interface BuildChatSystemPromptInput {
  * this is conversational, not a one-shot summary.
  */
 export function buildChatSystemPrompt(input: BuildChatSystemPromptInput): string {
-  const { persona, user, memory, notes, context } = input;
+  const { persona, user, memory, notes, context, tools } = input;
   const name = user.name?.trim() || 'the user';
 
   const parts = [
@@ -30,6 +70,9 @@ export function buildChatSystemPrompt(input: BuildChatSystemPromptInput): string
     'counts, or dates. If you do not know something, say so plainly.',
   ];
 
+  if (tools && tools.trim()) {
+    parts.push('', tools.trim());
+  }
   if (memory && memory.trim()) {
     parts.push('', `What you remember about ${name}:`, memory.trim());
   }

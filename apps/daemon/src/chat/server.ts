@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomUUID } from 'node:crypto';
 import {
   buildChatSystemPrompt,
+  buildChatToolsNote,
   createApiClient,
   type AgentExecutor,
   type ExecutorRunInput,
@@ -11,6 +12,7 @@ import type { DaemonConfig } from '../config.js';
 import { LaneQueue } from '../queue.js';
 import { createVault } from '../vault.js';
 import { loadNotesContext } from '../notesContext.js';
+import type { McpWiring } from '../mcp/config.js';
 
 export interface ChatServerDeps {
   config: DaemonConfig;
@@ -18,6 +20,8 @@ export interface ChatServerDeps {
   token: string;
   /** Shared lane queue (so chat turns serialize against briefings too). */
   queue?: LaneQueue;
+  /** Scoped MCP tool wiring (GitHub #98). Undefined = read-only chat. */
+  mcp?: McpWiring;
 }
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -39,7 +43,7 @@ function readBody(req: IncomingMessage): Promise<string> {
  * context + system prompt). Bearer-token auth; bind to 127.0.0.1 only.
  */
 export function createChatServer(deps: ChatServerDeps): Server {
-  const { config, executor, token } = deps;
+  const { config, executor, token, mcp } = deps;
   const queue = deps.queue ?? new LaneQueue();
   const vault = createVault(config.vaultPath);
 
@@ -117,7 +121,9 @@ export function createChatServer(deps: ChatServerDeps): Server {
     });
 
     async function buildChatInput(): Promise<ExecutorRunInput> {
-      if (resume) return { userPrompt: message, resume, model: config.model };
+      // MCP tools are re-supplied on every turn (each `claude -p` is a fresh process),
+      // so resumed turns carry `mcp` too — only the system prompt is turn-1 only.
+      if (resume) return { userPrompt: message, resume, model: config.model, mcp };
       const persona = vault.readPersona();
       const facts = vault.readMemoryFacts();
       const memory = facts.length ? facts.map((f) => `- ${f}`).join('\n') : undefined;
@@ -135,8 +141,12 @@ export function createChatServer(deps: ChatServerDeps): Server {
       } catch {
         // Offline / API down → chat still works, just without live task context.
       }
-      const systemPrompt = buildChatSystemPrompt({ user: { name }, memory, notes, persona, context });
-      return { userPrompt: message, systemPrompt, sessionId, model: config.model };
+      const tools = buildChatToolsNote(name, !!mcp, {
+        tasks: config.capabilities.tasks,
+        memory: config.capabilities.memory,
+      });
+      const systemPrompt = buildChatSystemPrompt({ user: { name }, memory, notes, persona, context, tools });
+      return { userPrompt: message, systemPrompt, sessionId, model: config.model, mcp };
     }
   }
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildChatSystemPrompt } from './chat.js';
+import { buildChatSystemPrompt, buildChatToolsNote } from './chat.js';
 
 const USER = { name: 'Ada' };
 
@@ -35,4 +35,29 @@ test('omits memory/context sections when absent', () => {
 
 test('falls back to a generic name', () => {
   assert.ok(buildChatSystemPrompt({ persona: 'P', user: { name: '' } }).includes('conversation with the user'));
+});
+
+test('buildChatToolsNote: no tools → honest read-only statement', () => {
+  const note = buildChatToolsNote('Ada', false);
+  assert.match(note, /no tools/i);
+  assert.match(note, /cannot change Ada's tasks/i);
+});
+
+test('buildChatToolsNote: tools on → names what it can do, including delete + memory', () => {
+  const note = buildChatToolsNote('Ada', true, { tasks: true, memory: true });
+  assert.match(note, /live tools/i);
+  assert.match(note, /deleting them/i);
+  assert.match(note, /long-term memory/i);
+  assert.match(note, /cannot access files or run a shell/i);
+});
+
+test('buildChatToolsNote: honors per-capability flags (memory-only)', () => {
+  const note = buildChatToolsNote('Ada', true, { tasks: false, memory: true });
+  assert.match(note, /long-term memory/i);
+  assert.doesNotMatch(note, /Lucidity tasks/i);
+});
+
+test('tools note is injected into the system prompt', () => {
+  const sys = buildChatSystemPrompt({ persona: 'P', user: USER, tools: 'TOOLS-LINE-HERE' });
+  assert.ok(sys.includes('TOOLS-LINE-HERE'));
 });

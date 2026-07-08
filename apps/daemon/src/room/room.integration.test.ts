@@ -30,6 +30,7 @@ const baseConfig = (port: number): DaemonConfig => ({
   weeklyReviewTime: '18:00',
   repos: [],
   repoRoots: [],
+  capabilities: { tasks: false, memory: false, connected: false },
 });
 
 const fakeVault: Vault = {
