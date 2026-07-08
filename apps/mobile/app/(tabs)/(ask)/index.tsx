@@ -9,6 +9,7 @@ import { useEnvStore } from '@/stores/envStore';
 import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
 import { ChatSurface, ACCENT, type Suggestion } from '@/components/native/lucidChat';
+import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
@@ -93,12 +94,11 @@ export default function LucidChatScreen() {
       <Stack.Screen
         options={{
           title: 'Lucid',
-          // Native blur material behind the bar so transcript content blends/fades under it
-          // (instead of clipping hard at the edge) and the header buttons sit on a surface.
-          // `scrollEdgeEffects` (the iOS 26 soft-gradient) can't be used here — it targets a
-          // native RN ScrollView, but our transcript is a SwiftUI ScrollView inside a Host.
+          // Transparent bar; the fade under it is done by <HeaderBlurFade> (a progressive-blur
+          // overlay), NOT headerBlurEffect. The native iOS 26 scroll-edge effect can't be used —
+          // it targets a native RN ScrollView, but our transcript is a SwiftUI ScrollView in a
+          // Host — and a plain headerBlurEffect is a hard-edged frosted bar, which read as wrong.
           headerTransparent: true,
-          headerBlurEffect: 'systemChromeMaterial',
           headerShadowVisible: false,
           headerStyle: { backgroundColor: 'transparent' },
           // Status dot on the LEFT (tap → room diagnostics); a briefing button on the RIGHT.
@@ -128,6 +128,10 @@ export default function LucidChatScreen() {
           topInset={headerHeight}
         />
       </View>
+      {/* Progressive-blur fade over the top edge — the transcript blurs and tapers under the
+          transparent nav bar (stand-in for the iOS 26 scroll-edge effect our SwiftUI scroll
+          can't use). Absolute + non-interactive, so it never shifts layout or eats taps. */}
+      <HeaderBlurFade barHeight={headerHeight} />
       {/* Connection status as a floating Liquid Glass toast — absolutely positioned just
           above the composer (rides up with the keyboard), so it never shifts the layout. */}
       <ConnectionToast state={connState} machine={machine} onReconnect={reconnect} colorScheme={scheme} />

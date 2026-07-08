@@ -10,6 +10,7 @@ import { RepoWheel } from '@/components/native/RepoWheel';
 import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
 import { ChatSurface, CloneRepoSheet, HeaderNewTabButton, shortRepo, ACCENT, YELLOW, type Suggestion } from '@/components/native/lucidChat';
+import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
@@ -136,10 +137,9 @@ export default function CodeScreen() {
         options={{
           title: activeRepo ? shortRepo(activeRepo) : 'Code',
           headerShown: !wheelVisible,
-          // Native blur material behind the bar so transcript content blends under it instead
-          // of clipping at the edge, and the header buttons sit on a surface (see (ask)/index).
+          // Transparent bar; <HeaderBlurFade> does the progressive-blur fade under it (not
+          // headerBlurEffect, whose hard edge read as wrong). See (ask)/index for the why.
           headerTransparent: true,
-          headerBlurEffect: 'systemChromeMaterial',
           headerShadowVisible: false,
           headerStyle: { backgroundColor: 'transparent' },
           headerLeft: () => <DiagDot onPress={() => setDiagOpen(true)} getSnapshot={getSnapshot} />,
@@ -152,7 +152,9 @@ export default function CodeScreen() {
       <ChatGlow style={glowStyle} thinking={sending} idleEnabled={glowIdle} scheme={scheme} />
       {!wheelVisible ? (
         // No outer paddingTop: the surface fills to the top so its scroll extends UNDER the
-        // transparent blur header; `topInset` clears the first row (see ChatSurface).
+        // transparent header; `topInset` clears the first row (see ChatSurface). <HeaderBlurFade>
+        // (below) fades the transcript under the bar — only while the chat is up, not the wheel.
+        <>
         <View style={{ flex: 1 }}>
           <ChatSurface
             messages={messages}
@@ -182,6 +184,8 @@ export default function CodeScreen() {
             }
           />
         </View>
+        <HeaderBlurFade barHeight={headerHeight} />
+        </>
       ) : null}
       <ConnectionToast state={connState} machine={machine} onReconnect={reconnect} colorScheme={scheme} />
       <RoomDiagnostics
