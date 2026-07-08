@@ -147,7 +147,9 @@ function useLucidAskState() {
   // instead and forces a fresh dial before the user can send onto a dead socket.
   React.useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') clientRef.current?.resumeForeground();
+      const client = clientRef.current;
+      if (state === 'active') client?.resumeForeground();
+      else if (state === 'background') client?.noteBackground();
     });
     return () => sub.remove();
   }, []);
