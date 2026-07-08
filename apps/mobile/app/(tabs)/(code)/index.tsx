@@ -151,7 +151,9 @@ export default function CodeScreen() {
       {/* Ambient glow behind the coding transcript — same field as the Lucid pod. */}
       <ChatGlow style={glowStyle} thinking={sending} idleEnabled={glowIdle} scheme={scheme} />
       {!wheelVisible ? (
-        <View style={{ flex: 1, paddingTop: headerHeight }}>
+        // No outer paddingTop: the surface fills to the top so its scroll extends UNDER the
+        // transparent blur header; `topInset` clears the first row (see ChatSurface).
+        <View style={{ flex: 1 }}>
           <ChatSurface
             messages={messages}
             emptyHint={activeRepo ? `Ask Lucid to work on ${activeRepo} — tap one, or just ask:` : ''}
@@ -163,6 +165,7 @@ export default function CodeScreen() {
             scheme={scheme}
             dark={dark}
             suggestions={codeSuggestions}
+            topInset={headerHeight}
             fab={
               activeRepo ? (
                 <SessionMenu
