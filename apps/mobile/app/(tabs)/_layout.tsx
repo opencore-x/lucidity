@@ -12,18 +12,22 @@ export default function TabLayout() {
   );
 }
 
-/** Inside the provider so it can read the room state: mounts the "Lucid is working" bottom
- *  accessory (iOS 26+) whenever any session is streaming. The `<NativeTabs.BottomAccessory>`
- *  must be a *direct* child of `<NativeTabs>` (it's located via `getFirstChildOfType`), so the
- *  `working` conditional lives here.
+/** Inside the provider so it can read the room state: mounts the Lucid bottom accessory
+ *  (iOS 26+). The `<NativeTabs.BottomAccessory>` must be a *direct* child of `<NativeTabs>`
+ *  (it's located via `getFirstChildOfType`), so the visibility conditional lives here.
  *
- *  `useLucid()` re-renders this on every streaming token, but the returned tree is memoized on
- *  `working` alone — so the native tab bar only reconciles on the idle↔working flip, not per
- *  token. `<LucidAccessory>` is its own context consumer, so it still re-renders live to update
- *  the current tool / thinking word even while this memo is reused. */
+ *  Shown only OFF the chat screens (`viewing === null`) — on a transcript it's redundant with
+ *  the in-line thinking indicator + composer. Elsewhere it's a status/shortcut while you browse
+ *  the app: it appears while a session streams AND lingers after one finishes
+ *  (`needsAttention`) as a tap-to-jump shortcut, until you open that session.
+ *
+ *  `useLucid()` re-renders this on every streaming token, but the tree is memoized on the
+ *  `showAccessory` boolean, so the native tab bar only reconciles on its flips, not per token.
+ *  `<LucidAccessory>` is its own context consumer, so it still re-renders live. */
 function Tabs() {
-  const { sessions } = useLucid();
+  const { sessions, viewing, needsAttention } = useLucid();
   const working = Object.values(sessions).some((msgs) => msgs.some((m) => m.role === 'lucid' && m.state === 'streaming'));
+  const showAccessory = viewing === null && (working || needsAttention.size > 0);
 
   return useMemo(
     () => (
@@ -31,7 +35,7 @@ function Tabs() {
     // the accessory rides down into the `inline` placement alongside it (see usePlacement in
     // LucidAccessory). Needs a scroll view the tab controller can observe — verify on device.
     <NativeTabs minimizeBehavior="onScrollDown">
-      {working ? (
+      {showAccessory ? (
         <NativeTabs.BottomAccessory>
           <LucidAccessory />
         </NativeTabs.BottomAccessory>
@@ -71,6 +75,6 @@ function Tabs() {
       </NativeTabs.Trigger> */}
     </NativeTabs>
     ),
-    [working],
+    [showAccessory],
   );
 }

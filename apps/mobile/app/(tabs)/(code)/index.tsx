@@ -136,7 +136,10 @@ export default function CodeScreen() {
         options={{
           title: activeRepo ? shortRepo(activeRepo) : 'Code',
           headerShown: !wheelVisible,
+          // Native blur material behind the bar so transcript content blends under it instead
+          // of clipping at the edge, and the header buttons sit on a surface (see (ask)/index).
           headerTransparent: true,
+          headerBlurEffect: 'systemChromeMaterial',
           headerShadowVisible: false,
           headerStyle: { backgroundColor: 'transparent' },
           headerLeft: () => <DiagDot onPress={() => setDiagOpen(true)} getSnapshot={getSnapshot} />,
