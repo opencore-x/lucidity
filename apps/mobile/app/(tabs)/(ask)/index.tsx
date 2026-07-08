@@ -8,7 +8,7 @@ import { ChatGlow } from '@/components/native/ChatGlow';
 import { useEnvStore } from '@/stores/envStore';
 import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
-import { ChatSurface, copyConversation, ACCENT, type Suggestion } from '@/components/native/lucidChat';
+import { ChatSurface, shareConversation, ACCENT, type Suggestion } from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -45,7 +45,7 @@ function HeaderBriefingButton({ onPress, scheme }: { onPress: () => void; scheme
  * (renders inside ChatSurface's Host so it rides the keyboard). One action for now: Clear.
  * (No "Close" — the Lucid pod is a single permanent chat with no session/tab to close.)
  */
-function LucidMenu({ onCopy, onClear }: { onCopy: () => void; onClear: () => void }) {
+function LucidMenu({ onShare, onClear }: { onShare: () => void; onClear: () => void }) {
   return (
     <Menu
       label={
@@ -56,7 +56,7 @@ function LucidMenu({ onCopy, onClear }: { onCopy: () => void; onClear: () => voi
           modifiers={[frame({ width: 46, height: 46 }), glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' })]}
         />
       }>
-      <Button label="Copy conversation" systemImage="doc.on.doc" onPress={onCopy} />
+      <Button label="Share conversation" systemImage="square.and.arrow.up" onPress={onShare} />
       <Button label="Clear chat" systemImage="eraser" role="destructive" onPress={onClear} />
     </Menu>
   );
@@ -125,7 +125,7 @@ export default function LucidChatScreen() {
           scheme={scheme}
           dark={dark}
           suggestions={LUCID_SUGGESTIONS}
-          fab={<LucidMenu onCopy={() => void copyConversation(messages)} onClear={() => clearSession('')} />}
+          fab={<LucidMenu onShare={() => void shareConversation(messages)} onClear={() => clearSession('')} />}
           topInset={headerHeight}
         />
       </View>

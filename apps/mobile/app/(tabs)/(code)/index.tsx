@@ -9,7 +9,7 @@ import { useEnvStore } from '@/stores/envStore';
 import { RepoWheel } from '@/components/native/RepoWheel';
 import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
-import { ChatSurface, CloneRepoSheet, HeaderNewTabButton, copyConversation, shortRepo, ACCENT, YELLOW, type Suggestion } from '@/components/native/lucidChat';
+import { ChatSurface, CloneRepoSheet, HeaderNewTabButton, shareConversation, shortRepo, ACCENT, YELLOW, type Suggestion } from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -40,7 +40,7 @@ function SessionMenu({
   attention,
   hasAttention,
   onSwitch,
-  onCopy,
+  onShare,
   onClear,
   onClose,
   onNew,
@@ -50,7 +50,7 @@ function SessionMenu({
   attention: string[]; // sessions with an unseen finished reply (ready for review)
   hasAttention: boolean; // any background reply is waiting → tint the FAB icon yellow
   onSwitch: (id: string) => void;
-  onCopy: () => void;
+  onShare: () => void;
   onClear: () => void;
   onClose: () => void;
   onNew: () => void;
@@ -72,11 +72,11 @@ function SessionMenu({
         ))}
       </Section>
       {/* SwiftUI ControlGroup caps the compact icon row at 3 — a 4th item spills to its own
-          full-width row. So the row is close · clear · copy; New spills below as "New conversation". */}
+          full-width row. So the row is close · clear · share; New spills below as "New conversation". */}
       <ControlGroup>
         <Button label="Close" systemImage="trash" role="destructive" onPress={onClose} />
         <Button label="Clear" systemImage="eraser" onPress={onClear} />
-        <Button label="Copy" systemImage="doc.on.doc" onPress={onCopy} />
+        <Button label="Share" systemImage="square.and.arrow.up" onPress={onShare} />
         <Button label="New conversation" systemImage="plus" onPress={onNew} />
       </ControlGroup>
     </Menu>
@@ -180,7 +180,7 @@ export default function CodeScreen() {
                   attention={attentionList}
                   hasAttention={attentionList.length > 0}
                   onSwitch={setActiveRepo}
-                  onCopy={() => void copyConversation(messages)}
+                  onShare={() => void shareConversation(messages, shortRepo(activeRepo))}
                   onClear={() => clearSession(activeRepo)}
                   onClose={() => closeSession(activeRepo)}
                   onNew={() => { composerRef.current?.dismissKeyboard(); setShowWheel(true); }}

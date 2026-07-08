@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { View, Text, Pressable, ActivityIndicator, Modal, TextInput } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
+import * as Sharing from 'expo-sharing';
+import * as FileSystem from 'expo-file-system/legacy';
 import { Host, ZStack, VStack, HStack, ScrollView, Image, Button, ContextMenu, Text as UIText } from '@expo/ui/swift-ui';
 import {
   frame,
@@ -198,10 +200,21 @@ export function messagesToMarkdown(messages: AskMessage[]): string {
   return blocks.join('\n\n---\n\n');
 }
 
-/** Build the conversation Markdown and put it on the clipboard. No-op on an empty transcript. */
-export async function copyConversation(messages: AskMessage[]): Promise<void> {
+/** Write the conversation Markdown to a temp .md file and open the native share sheet
+ *  (AirDrop, Files, Mail, …). This is the reliable way to get a long transcript off the
+ *  device — clipboard drops large text — e.g. AirDropped to a Mac to hand to Claude Code.
+ *  No-op on an empty transcript or where sharing is unavailable. */
+export async function shareConversation(messages: AskMessage[], name = 'lucid'): Promise<void> {
   const md = messagesToMarkdown(messages);
-  if (md) await Clipboard.setStringAsync(md);
+  if (!md || !(await Sharing.isAvailableAsync())) return;
+  const safe = name.replace(/[^a-z0-9-]+/gi, '-').replace(/^-+|-+$/g, '') || 'lucid';
+  const uri = `${FileSystem.cacheDirectory}${safe}-conversation.md`;
+  await FileSystem.writeAsStringAsync(uri, md);
+  await Sharing.shareAsync(uri, {
+    mimeType: 'text/markdown',
+    UTI: 'net.daringfireball.markdown',
+    dialogTitle: 'Share conversation',
+  });
 }
 
 function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
