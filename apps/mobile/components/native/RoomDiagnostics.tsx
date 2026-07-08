@@ -78,6 +78,10 @@ const KIND_COLOR: Partial<Record<RoomDiagKind, string>> = {
   error: RED,
   dead: RED,
   retry: AMBER,
+  background: GRAY,
+  foreground: GREEN,
+  suspend: AMBER,
+  'stale-send': RED,
 };
 
 function ago(now: number, t: number | null): string {
@@ -108,7 +112,8 @@ function buildDump(apiUrl: string, roomTarget: string, snap: RoomSnapshot, log: 
   lines.push(
     `lastInbound=${ago(now, snap.lastInboundAt)} lastPong=${ago(now, snap.lastPongAt)} ` +
       `openFor=${snap.lastOpenAt ? Math.round((now - snap.lastOpenAt) / 1000) + 's' : '—'} ` +
-      `unansweredKA=${snap.keepalivesSinceProof} pongsSeen=${snap.pongsSeen}`,
+      `unansweredKA=${snap.keepalivesSinceProof} pongsSeen=${snap.pongsSeen} ` +
+      `maxInboundGap=${Math.round(snap.longestInboundGapMs / 1000)}s`,
   );
   lines.push(`counters: ${Object.entries(snap.counters).map(([k, v]) => `${k}=${v}`).join(' ')}`);
   lines.push('--- log (newest last) ---');
@@ -230,6 +235,11 @@ export function RoomDiagnostics({
                 <Row label="last close" value={closeLabel(snap.closeCode)} color={snap.closeCode ? AMBER : undefined} />
                 <Row label="reconnect attempt" value={String(snap.attempt)} color={snap.attempt > 0 ? AMBER : undefined} />
                 <Row label="last inbound" value={ago(now, snap.lastInboundAt)} />
+                <Row
+                  label="longest inbound gap"
+                  value={`${Math.round(snap.longestInboundGapMs / 1000)}s`}
+                  color={snap.longestInboundGapMs > 30_000 ? AMBER : undefined}
+                />
                 <Row label="last keepalive echo" value={ago(now, snap.lastPongAt)} color={liveStale ? RED : undefined} />
                 <Row label="unanswered keepalives" value={`${snap.keepalivesSinceProof}${snap.pongsSeen === 0 ? ' (server not echoing)' : ''}`} color={liveStale ? RED : undefined} />
                 <Row label="in-flight / lost / outbox" value={`${snap.pending} / ${snap.lost} / ${snap.outbox}`} color={snap.lost > 0 ? AMBER : undefined} />
