@@ -156,6 +156,54 @@ function buildSegments(text: string, tools: ToolMark[]): Segment[] {
   return segments;
 }
 
+/** Serialize a whole conversation to Markdown for export/debugging — roles as headers, tool
+ *  calls interleaved (reusing buildSegments so it matches what's on screen), and the FULL diff
+ *  for coding turns (not the on-screen 6000-char cap). Paste target is Claude Code, so keep it
+ *  plain and complete: this is the ground-truth record of what was exchanged. */
+export function messagesToMarkdown(messages: AskMessage[]): string {
+  const blocks: string[] = [];
+  for (const msg of messages) {
+    const hasTools = !!msg.tools && msg.tools.length > 0;
+    // Skip an in-flight placeholder with nothing to show yet.
+    if (msg.state === 'streaming' && !msg.text && !hasTools) continue;
+
+    // No timestamp field on AskMessage, but ids are `u-`/`l-` + Date.now() → derive HH:MM.
+    const t = new Date(Number(msg.id.slice(2)));
+    const stamp = Number.isNaN(t.getTime())
+      ? ''
+      : ` · ${t.getHours().toString().padStart(2, '0')}:${t.getMinutes().toString().padStart(2, '0')}`;
+    const lines: string[] = [msg.role === 'user' ? `## 🧑 You${stamp}` : `## 🤖 Lucid${stamp}`, ''];
+    if (msg.state === 'error') lines.push('> ⚠️ error', '');
+
+    for (const seg of buildSegments(msg.text, msg.tools ?? [])) {
+      if (seg.type === 'tools') {
+        for (const name of seg.names) lines.push(`> 🔧 \`${name}\``);
+        lines.push('');
+      } else if (seg.text.trim()) {
+        lines.push(seg.text.trim(), '');
+      }
+    }
+
+    if (msg.diff !== undefined) {
+      if (msg.diff.trim()) {
+        lines.push('```diff', msg.diff.trimEnd(), '```', '', msg.branch ? `_✓ committed to ${msg.branch}_` : '_✓ committed_', '');
+      } else {
+        lines.push('_No changes were needed._', '');
+      }
+    }
+    if (msg.state === 'cancelled') lines.push('_(stopped)_', '');
+
+    blocks.push(lines.join('\n').trimEnd());
+  }
+  return blocks.join('\n\n---\n\n');
+}
+
+/** Build the conversation Markdown and put it on the clipboard. No-op on an empty transcript. */
+export async function copyConversation(messages: AskMessage[]): Promise<void> {
+  const md = messagesToMarkdown(messages);
+  if (md) await Clipboard.setStringAsync(md);
+}
+
 function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
   const working = msg.state === 'streaming';
