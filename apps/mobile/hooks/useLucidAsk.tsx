@@ -358,6 +358,30 @@ function useLucidAskState() {
     });
   }, []);
 
+  // Clear a session's conversation without closing its tab: wipe the transcript AND drop
+  // the Claude resume handle so the next turn starts a genuinely fresh thread (otherwise
+  // Lucid would silently "remember" what you just cleared). The tab (openRepos) stays.
+  const clearSession = React.useCallback((key: string) => {
+    setSessions((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setSessionIds((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setNeedsAttention((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+  }, []);
+
   // Clone a repo from a git URL (#78). Streams progress to `onProgress`; on success
   // refreshes the picker, opens the new repo session, and calls `onDone(repoId)`.
   const cloneRepo = React.useCallback(
@@ -398,6 +422,7 @@ function useLucidAskState() {
     reconnect,
     stop,
     closeSession,
+    clearSession,
     cloneRepo,
     getSnapshot,
     getDiagLog,
