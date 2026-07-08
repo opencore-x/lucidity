@@ -2,7 +2,7 @@ import type { AgentExecutor, ExecutorStreamEvent } from '@lucidity/runtime';
 import type { RepoEntry } from '../config.js';
 import { resolveRepo } from './repos.js';
 import { ensureSessionWorktree, diffWorktree, commitWorktree, type Worktree } from './worktree.js';
-import { consumeResumed, isAbortError, RESUME_FIRST_OUTPUT_MS, STREAM_IDLE_MS } from '../streamDeadline.js';
+import { consumeResumed, isAbortError, RESUME_CODE_FIRST_OUTPUT_MS, STREAM_IDLE_MS } from '../streamDeadline.js';
 
 /** Absolute backstop for one coding turn, handed to the executor as its hard cap so
  *  its DEFAULT 120s wall-clock timeout can't fire mid-stream and kill an actively
@@ -54,7 +54,7 @@ function msg(e: unknown): string {
  */
 export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): Promise<void> {
   const { repos, executor, send, signal, model, baseDir } = deps;
-  const firstOutputMs = deps.firstOutputDeadlineMs ?? RESUME_FIRST_OUTPUT_MS;
+  const firstOutputMs = deps.firstOutputDeadlineMs ?? RESUME_CODE_FIRST_OUTPUT_MS;
   const idleMs = deps.idleMs ?? STREAM_IDLE_MS;
 
   const repo = resolveRepo(req.repoId, repos);

@@ -1,6 +1,24 @@
 /** How long a resumed run has to produce its first event before we treat the
- *  `--resume` handle as dead and retry fresh. A dead handle hangs silently. */
-export const RESUME_FIRST_OUTPUT_MS = 15_000;
+ *  `--resume` handle as dead and retry fresh. A dead handle hangs silently.
+ *
+ *  This MUST be at least the phone's own first-token timeout for the matching
+ *  surface, or we abandon a resume the phone is still happily awaiting — start a
+ *  fresh, memoryless `claude -p` session, and silently wipe the conversation
+ *  (the phone adopts the new session id and never learns its context is gone).
+ *  The executor only yields on the first assistant token (a `content_block_delta`),
+ *  so this window is really a time-to-first-token bound; a resumed turn that plans
+ *  or reads before answering legitimately needs the full budget. This value pairs
+ *  with the pod chat's `DEFAULT_FIRST_TOKEN_TIMEOUT` (30s) in the mobile roomClient;
+ *  see `RESUME_CODE_FIRST_OUTPUT_MS` for the (longer) coding budget. */
+export const RESUME_FIRST_OUTPUT_MS = 30_000;
+
+/** First-output deadline for a resumed *coding* turn. Coding turns plan, read
+ *  files, and run tools before their first token, so the phone budgets 90s
+ *  (`CODE_FIRST_TOKEN_TIMEOUT` in the mobile roomClient); the daemon must be at
+ *  least as patient or it silently swaps in a fresh session mid-conversation.
+ *  A genuinely dead handle still falls back to fresh — just after this window,
+ *  where the phone's own timeout + lost/recover grace already cover the wait. */
+export const RESUME_CODE_FIRST_OUTPUT_MS = 90_000;
 
 /** Idle window for a streaming turn once output has started: reset on every
  *  streamed event, so an actively-producing run is NEVER capped — only one that

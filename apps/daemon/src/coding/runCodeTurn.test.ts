@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentExecutor, ExecutorStreamEvent } from '@lucidity/runtime';
 import { runCodeTurn } from './runCodeTurn.js';
+import { RESUME_FIRST_OUTPUT_MS, RESUME_CODE_FIRST_OUTPUT_MS } from '../streamDeadline.js';
 
 function initRepo(): string {
   const dir = mkdtempSync(join(tmpdir(), 'lucid-repo-'));
@@ -129,6 +130,68 @@ test('a long turn that keeps streaming past the old 120s bound is NOT aborted', 
     assert.equal(sent.find((m) => m.type === 'done')?.text, 'finished', 'the turn completed');
     assert.equal(sent.filter((m) => m.type === 'delta').length, 3, 'all deltas streamed');
     assert.equal(sent.find((m) => m.type === 'error'), undefined, 'no error frame — never aborted mid-stream');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+/** A resume-aware executor that records each call's `resume` id and waits `delayMs`
+ *  before it emits anything — models a resumed turn that plans/reads before its first
+ *  token. */
+function delayedResumeExecutor(
+  events: ExecutorStreamEvent[],
+  delayMs: number,
+): AgentExecutor & { calls: { resume?: string }[] } {
+  const calls: { resume?: string }[] = [];
+  return {
+    name: 'delayed',
+    calls,
+    async run() {
+      throw new Error('not used');
+    },
+    async *runStream(input) {
+      calls.push({ resume: input.resume });
+      await sleep(delayMs);
+      if (input.signal?.aborted) return;
+      for (const ev of events) yield ev;
+    },
+  };
+}
+
+test('resume first-output deadlines are at least the phone first-token budgets (no silent memory wipe)', () => {
+  // The phone waits 30s (pod) / 90s (code) for a first token; the daemon must be at
+  // least as patient or it abandons a resume the phone still awaits and silently starts
+  // a fresh, memoryless session. Guards against reverting to the old 15s that wiped
+  // conversations whenever a resumed coding turn planned for >15s before its first token.
+  assert.ok(RESUME_FIRST_OUTPUT_MS >= 30_000, 'pod resume deadline ≥ phone 30s first-token timeout');
+  assert.ok(RESUME_CODE_FIRST_OUTPUT_MS >= 90_000, 'code resume deadline ≥ phone 90s first-token timeout');
+});
+
+test('a resumed turn slow to its first token (within budget) keeps its memory — no fresh retry', async () => {
+  const repo = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), 'lucid-wtbase-'));
+  try {
+    // The first token arrives after 80ms — past a tight window, well within the deadline.
+    // The bug: the old 15s first-output deadline fired on exactly this (a resumed coding
+    // turn that plans before answering), so we silently retried fresh and wiped the
+    // conversation. A generous deadline must let a slow-but-alive resume run once.
+    const executor = delayedResumeExecutor([{ type: 'done', text: 'remembered', sessionId: 'sid' }], 80);
+    const sent: any[] = [];
+    await runCodeTurn(
+      { id: UUID, repoId: 'osm', prompt: 'hi', resume: 'good-session-id' },
+      {
+        repos: [{ id: 'osm', path: repo } as any],
+        executor,
+        send: (o) => sent.push(o),
+        baseDir,
+        firstOutputDeadlineMs: 500,
+        idleMs: 500,
+      },
+    );
+    assert.equal(executor.calls.length, 1, 'ran once — the slow-but-alive resume was not abandoned');
+    assert.equal(executor.calls[0]?.resume, 'good-session-id', 'kept the resume id — memory preserved');
+    assert.equal(sent.find((m) => m.type === 'done')?.text, 'remembered', 'the resumed reply reached the phone');
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(baseDir, { recursive: true, force: true });
