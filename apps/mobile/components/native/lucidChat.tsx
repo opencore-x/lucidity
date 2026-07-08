@@ -256,6 +256,7 @@ export function ChatSurface({
   dark,
   suggestions,
   fab,
+  topInset = 0,
 }: {
   messages: AskMessage[];
   emptyHint: string;
@@ -270,6 +271,10 @@ export function ChatSurface({
   /** A SwiftUI `Menu` (no Host — it renders inside this surface's Host) floated just above
    *  the composer on the right, so it rides up with the keyboard. */
   fab?: React.ReactNode;
+  /** Height of the transparent blur header the scroll extends *under*. Applied as top padding
+   *  on the scroll CONTENT (not an outer view) so the first row clears the header while older
+   *  rows scroll up beneath it and get blurred by `headerBlurEffect` — the native fade. */
+  topInset?: number;
 }) {
   // Hide the composer + fab while scrolling up through history, so the transcript gets the
   // full page; tap anywhere on the transcript to bring it back. It also auto-returns whenever
@@ -290,7 +295,7 @@ export function ChatSurface({
     <Host style={{ flex: 1 }} colorScheme={scheme}>
       <ZStack alignment="bottom" modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
         <ScrollView modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity }), defaultScrollAnchor('bottom'), scrollDismissesKeyboard('interactively'), onScrollPhaseChange(onScroll)]}>
-          <VStack spacing={12} alignment="leading" modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 16, top: 16, bottom: fab ? 120 : 96 }), onTapGesture(() => setComposerHidden(false))]}>
+          <VStack spacing={12} alignment="leading" modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 16, top: topInset + 16, bottom: fab ? 120 : 96 }), onTapGesture(() => setComposerHidden(false))]}>
             {messages.length === 0 ? (
               suggestions && suggestions.length > 0 ? (
                 // Educate on an empty transcript: an intro line + tappable glass pills that

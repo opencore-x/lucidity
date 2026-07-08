@@ -110,7 +110,9 @@ export default function LucidChatScreen() {
           Settings → Chat Glow. Absolute-fill, first painted child so every sibling
           (transcript, toast) layers above it. */}
       <ChatGlow style={glowStyle} thinking={sending} idleEnabled={glowIdle} scheme={scheme} />
-      <View style={{ flex: 1, paddingTop: headerHeight }}>
+      {/* No outer paddingTop: the surface fills to the top so its scroll extends UNDER the
+          transparent blur header; `topInset` clears the first row (see ChatSurface). */}
+      <View style={{ flex: 1 }}>
         <ChatSurface
           messages={messages}
           emptyHint="Lucid can help with your day — tap one, or just ask:"
@@ -123,6 +125,7 @@ export default function LucidChatScreen() {
           dark={dark}
           suggestions={LUCID_SUGGESTIONS}
           fab={<LucidMenu onClear={() => clearSession('')} />}
+          topInset={headerHeight}
         />
       </View>
       {/* Connection status as a floating Liquid Glass toast — absolutely positioned just

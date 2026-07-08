@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { useRouter } from 'expo-router';
-import { Host, HStack, Image, Button, Menu, Section, ProgressView, Text as UIText } from '@expo/ui/swift-ui';
+import { NativeTabs } from 'expo-router/unstable-native-tabs';
+import { Host, HStack, VStack, Image, Button, Menu, Section, ProgressView, Text as UIText } from '@expo/ui/swift-ui';
 import {
   frame,
   padding,
@@ -44,8 +45,11 @@ function Indicator({ working }: { working: boolean }) {
   );
 }
 
-/** One-line label so it always fits the short accessory height (a two-line title/subtitle
- *  overflows and overlaps). `session · activity` while working, `session · Done` once finished. */
+/** Two-line style (regular placement): a status title + the session as a subtitle. */
+function titleFor(it: Item, word: string): string {
+  return it.state === 'working' ? `${activityOf(it.turn) ?? word}…` : 'Done';
+}
+/** One-line style (inline/menu): `session · activity` or `session · Done` on a single row. */
 function lineFor(it: Item, word: string): string {
   return it.state === 'working' ? `${labelOf(it.session)} · ${activityOf(it.turn) ?? word}` : `${labelOf(it.session)} · Done`;
 }
@@ -65,6 +69,7 @@ function lineFor(it: Item, word: string): string {
  * Liquid Glass, so content stays minimal (a single line + a trailing control).
  */
 export function LucidAccessory() {
+  const inline = NativeTabs.BottomAccessory.usePlacement() === 'inline';
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const router = useRouter();
@@ -146,7 +151,17 @@ export function LucidAccessory() {
           onTapGesture(() => jump(primary.session)),
         ]}>
         <Indicator working={primary.state === 'working'} />
-        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 14 }), lineLimit(1), frame({ maxWidth: Infinity, alignment: 'leading' })]}>{lineFor(primary, word)}</UIText>
+        {inline ? (
+          // Docked into the tab row — only room for one line.
+          <UIText modifiers={[foregroundStyle(MUTED), font({ size: 14 }), lineLimit(1), frame({ maxWidth: Infinity, alignment: 'leading' })]}>{lineFor(primary, word)}</UIText>
+        ) : (
+          // Expanded — two lines: status over the session. lineLimit(1) each so neither wraps
+          // (a wrapped line is what overflowed the accessory height before).
+          <VStack alignment="leading" spacing={1} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+            <UIText modifiers={[foregroundStyle(MUTED), font({ size: 14 }), lineLimit(1)]}>{titleFor(primary, word)}</UIText>
+            <UIText modifiers={[foregroundStyle(MUTED), font({ size: 11 }), lineLimit(1)]}>{labelOf(primary.session)}</UIText>
+          </VStack>
+        )}
         {primary.state === 'working' ? (
           <Button onPress={() => stop(primary.session)} modifiers={[buttonStyle('plain')]}>
             <Image systemName="stop.circle.fill" size={22} color={STOP_RED} />
