@@ -49,7 +49,7 @@ function LucidMenu({ onClear }: { onClear: () => void }) {
     <Menu
       label={
         <Image
-          systemName="ellipsis"
+          systemName="square.stack"
           size={20}
           color={ACCENT}
           modifiers={[frame({ width: 46, height: 46 }), glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' })]}

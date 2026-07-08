@@ -27,7 +27,10 @@ function Tabs() {
 
   return useMemo(
     () => (
-    <NativeTabs>
+    // onScrollDown: the tab bar collapses to a compact pill as you scroll a transcript, and
+    // the accessory rides down into the `inline` placement alongside it (see usePlacement in
+    // LucidAccessory). Needs a scroll view the tab controller can observe — verify on device.
+    <NativeTabs minimizeBehavior="onScrollDown">
       {working ? (
         <NativeTabs.BottomAccessory>
           <LucidAccessory />
