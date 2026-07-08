@@ -39,6 +39,18 @@ const BUBBLE_FG = { light: '#1C1C1E', dark: '#FFFFFF' } as const;
 
 const fullWidthLeading = frame({ maxWidth: Infinity, alignment: 'leading' });
 
+/** owner/name → name. The header (and the working accessory) show the short repo. */
+export function shortRepo(id: string): string {
+  const i = id.lastIndexOf('/');
+  return i >= 0 ? id.slice(i + 1) : id;
+}
+
+/** The in-flight Lucid turn of a transcript, if any (drives both the composer's `sending`
+ *  state and the working accessory). */
+export function streamingTurnOf(messages: AskMessage[]): AskMessage | undefined {
+  return messages.find((m) => m.role === 'lucid' && m.state === 'streaming');
+}
+
 /** A bare `+` for the nav header — no glassEffect of its own, since iOS 26 glasses header
  *  items automatically. Opens the repo wheel (new coding session). */
 export function HeaderNewTabButton({ onPress, scheme }: { onPress: () => void; scheme: 'dark' | 'light' }) {
@@ -54,7 +66,7 @@ export function HeaderNewTabButton({ onPress, scheme }: { onPress: () => void; s
 // Original set, in the spirit of (not copied from) Claude Code's rotating spinner
 // verbs — a plain "Thinking…" the whole time a turn is unpredictaby long reads as
 // stuck; cycling a few playful words in Lucid's own voice feels alive instead.
-const THINKING_WORDS = [
+export const THINKING_WORDS = [
   'Thinking',
   'Mulling',
   'Pondering',
@@ -67,7 +79,7 @@ const THINKING_WORDS = [
   'Turning it over',
 ];
 
-function useThinkingWord(active: boolean): string {
+export function useThinkingWord(active: boolean): string {
   const [word, setWord] = React.useState(() => THINKING_WORDS[Math.floor(Math.random() * THINKING_WORDS.length)]!);
   React.useEffect(() => {
     if (!active) return;
