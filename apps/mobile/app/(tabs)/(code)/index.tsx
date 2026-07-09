@@ -3,13 +3,12 @@ import { View } from 'react-native';
 import { Stack, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image, Menu, Section, Button, ControlGroup } from '@expo/ui/swift-ui';
-import { frame, glassEffect } from '@expo/ui/swift-ui/modifiers';
 import { ChatGlow } from '@/components/native/ChatGlow';
 import { useEnvStore } from '@/stores/envStore';
 import { RepoWheel } from '@/components/native/RepoWheel';
 import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
-import { ChatSurface, CloneRepoSheet, HeaderNewTabButton, shareConversation, shortRepo, ACCENT, YELLOW, type Suggestion } from '@/components/native/lucidChat';
+import { ChatSurface, CloneRepoSheet, HeaderNewTabButton, shareConversation, shortRepo, fabGlass, ACCENT, FAB_ICON_SIZE, YELLOW, type Suggestion } from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -58,12 +57,7 @@ function SessionMenu({
   return (
     <Menu
       label={
-        <Image
-          systemName="square.stack"
-          size={20}
-          color={hasAttention ? YELLOW : ACCENT}
-          modifiers={[frame({ width: 46, height: 46 }), glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' })]}
-        />
+        <Image systemName="square.stack" size={FAB_ICON_SIZE} color={hasAttention ? YELLOW : ACCENT} modifiers={fabGlass()} />
       }>
       {/* Sessions on top — short names to fit the menu width; a dot marks state. */}
       <Section title="Sessions">

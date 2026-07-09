@@ -3,12 +3,12 @@ import { View } from 'react-native';
 import { Stack, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Host, Button, Image, Menu } from '@expo/ui/swift-ui';
-import { buttonStyle, frame, glassEffect } from '@expo/ui/swift-ui/modifiers';
+import { buttonStyle, frame } from '@expo/ui/swift-ui/modifiers';
 import { ChatGlow } from '@/components/native/ChatGlow';
 import { useEnvStore } from '@/stores/envStore';
 import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
-import { ChatSurface, shareConversation, ACCENT, type Suggestion } from '@/components/native/lucidChat';
+import { ChatSurface, shareConversation, fabGlass, ACCENT, FAB_ICON_SIZE, type Suggestion } from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -49,12 +49,7 @@ function LucidMenu({ onShare, onClear }: { onShare: () => void; onClear: () => v
   return (
     <Menu
       label={
-        <Image
-          systemName="square.stack"
-          size={20}
-          color={ACCENT}
-          modifiers={[frame({ width: 46, height: 46 }), glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' })]}
-        />
+        <Image systemName="square.stack" size={FAB_ICON_SIZE} color={ACCENT} modifiers={fabGlass()} />
       }>
       <Button label="Share conversation" systemImage="square.and.arrow.up" onPress={onShare} />
       <Button label="Clear chat" systemImage="eraser" role="destructive" onPress={onClear} />
