@@ -30,7 +30,7 @@ const SURFACE = { light: '#FFFFFF', dark: '#1C1C1E' } as const;
  * Exposes `dismissKeyboard()` via ref — the SwiftUI TextField owns the keyboard, so RN's
  * `Keyboard.dismiss()` can't resign it; callers (e.g. opening the fan wheel) blur it here.
  */
-export type LucidComposerHandle = { dismissKeyboard: () => void; setText: (text: string) => void };
+export type LucidComposerHandle = { dismissKeyboard: () => void; setText: (text: string) => void; focus: () => void };
 
 export const LucidComposer = React.forwardRef<
   LucidComposerHandle,
@@ -52,6 +52,9 @@ export const LucidComposer = React.forwardRef<
     ref,
     () => ({
       dismissKeyboard: () => void fieldRef.current?.blur(),
+      // Focus without touching the text — used when the collapsed compose button reveals
+      // the composer, so the keyboard opens on an intact draft.
+      focus: () => void fieldRef.current?.focus(),
       // Prefill the field from a suggestion pill (empty transcript) and focus so the
       // keyboard opens ready to edit or send — we don't auto-submit, so the user stays in control.
       setText: (t: string) => {
