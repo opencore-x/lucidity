@@ -52,7 +52,7 @@ export interface RoomStats {
 export interface RoomRegistryOptions {
   /** Clock seam so TTL eviction is testable without real time. Defaults to `Date.now`. */
   now?: () => number;
-  /** How long a buffered turn stays replayable. Matches the phone's LOST_GRACE_MS (10 min). */
+  /** How long a buffered turn stays replayable. Matches the phone's LOST_GRACE_MS (30 min). */
   ttlMs?: number;
   /** Max concurrently-buffered turns per user; a new turn past this evicts the oldest. */
   maxTurnsPerUser?: number;
@@ -62,7 +62,7 @@ export interface RoomRegistryOptions {
   maxBytesPerTurn?: number;
 }
 
-const DEFAULT_TTL_MS = 10 * 60 * 1000;
+const DEFAULT_TTL_MS = 30 * 60 * 1000; // matches the phone's LOST_GRACE_MS so a turn stays replayable as long as the phone waits
 const DEFAULT_MAX_TURNS_PER_USER = 8;
 const DEFAULT_MAX_FRAMES_PER_TURN = 1000;
 const DEFAULT_MAX_BYTES_PER_TURN = 512 * 1024;

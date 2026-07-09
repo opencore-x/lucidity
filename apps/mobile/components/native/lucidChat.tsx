@@ -3,7 +3,7 @@ import { View, Text, Pressable, ActivityIndicator, Modal, TextInput } from 'reac
 import * as Clipboard from 'expo-clipboard';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
-import { Host, ZStack, VStack, HStack, ScrollView, Image, Button, ContextMenu, Text as UIText } from '@expo/ui/swift-ui';
+import { Host, ZStack, VStack, HStack, ScrollView, Image, Button, ContextMenu, ProgressView, Text as UIText } from '@expo/ui/swift-ui';
 import {
   frame,
   padding,
@@ -39,6 +39,7 @@ import type { AskMessage } from '@/hooks/useLucidAsk';
 export const ACCENT = '#0A84FF';
 export const MUTED = '#8E8E93';
 export const YELLOW = '#FFCC00'; // a session with an unseen finished reply → attention dot
+const WARN = '#FF9F0A'; // amber — a cut-off/errored reply (never the loud red we used to flash)
 // Understated glass bubble for the user's own messages — a translucent charcoal
 // (light-gray in light mode) that lets the ambient field bleed through, instead of
 // a loud saturated-blue fill that reads as a default-iMessage clone.
@@ -176,8 +177,9 @@ export function messagesToMarkdown(messages: AskMessage[]): string {
   const blocks: string[] = [];
   for (const msg of messages) {
     const hasTools = !!msg.tools && msg.tools.length > 0;
-    // Skip an in-flight placeholder with nothing to show yet.
-    if (msg.state === 'streaming' && !msg.text && !hasTools) continue;
+    // Skip an in-flight / cut-off placeholder with nothing to show yet.
+    const inflightOrCutOff = msg.state === 'streaming' || msg.state === 'interrupted' || msg.state === 'incomplete';
+    if (inflightOrCutOff && !msg.text && !hasTools) continue;
 
     // No timestamp field on AskMessage, but ids are `u-`/`l-` + Date.now() → derive HH:MM.
     const t = new Date(Number(msg.id.slice(2)));
@@ -186,6 +188,7 @@ export function messagesToMarkdown(messages: AskMessage[]): string {
       : ` · ${t.getHours().toString().padStart(2, '0')}:${t.getMinutes().toString().padStart(2, '0')}`;
     const lines: string[] = [msg.role === 'user' ? `## 🧑 You${stamp}` : `## 🤖 Lucid${stamp}`, ''];
     if (msg.state === 'error') lines.push('> ⚠️ error', '');
+    else if (msg.state === 'interrupted' || msg.state === 'incomplete') lines.push('> ⚠️ reply was cut off before Lucid finished', '');
     if (msg.freshStart) lines.push('> ♻️ started a fresh thread — earlier context was unavailable', '');
 
     for (const seg of buildSegments(msg.text, msg.tools ?? [])) {
@@ -228,24 +231,66 @@ export async function shareConversation(messages: AskMessage[], name = 'lucid'):
   });
 }
 
-function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
+/** The status line for a turn that was interrupted, cut off, or errored. While the socket is
+ *  reconnecting an interrupted turn shows a live native spinner ("still fetching the rest of
+ *  the reply"); once settled it reads as a calm amber note — never the loud red failure text
+ *  we used to flash. Any partial reply is rendered above it, unchanged. */
+function TurnStatus({
+  state,
+  note,
+  hasBody,
+  reconnecting,
+}: {
+  state: AskMessage['state'];
+  note?: string;
+  hasBody: boolean;
+  reconnecting: boolean;
+}) {
+  if (state === 'interrupted' && reconnecting) {
+    return (
+      <HStack spacing={7} modifiers={[fullWidthLeading]}>
+        <ProgressView />
+        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 }), fullWidthLeading]}>Reconnecting to finish Lucid’s reply…</UIText>
+      </HStack>
+    );
+  }
+  const text =
+    state === 'error'
+      ? note || 'Lucid ran into an error.'
+      : hasBody
+        ? 'This reply was cut off before Lucid finished.'
+        : note || 'Lucid didn’t respond — is your Mac running the daemon?';
+  return (
+    <HStack spacing={7} modifiers={[fullWidthLeading]}>
+      <Image systemName="exclamationmark.triangle.fill" size={13} color={WARN} />
+      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 }), fullWidthLeading]}>{text}</UIText>
+    </HStack>
+  );
+}
+
+function LucidBubble({ msg, dark, reconnecting }: { msg: AskMessage; dark: boolean; reconnecting: boolean }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
+  const hasBody = !!msg.text || hasTools;
   const working = msg.state === 'streaming';
+  // A turn that ended abnormally (connection dropped, cut off, or a real error) — its partial
+  // content is rendered normally (markdown), followed by a calm TurnStatus line.
+  const abnormal = msg.state === 'interrupted' || msg.state === 'incomplete' || msg.state === 'error';
   // Copy the diff for a coding turn, else the raw markdown reply.
   const copyText = msg.diff ?? msg.text;
-  const thinkingWord = useThinkingWord(working && !msg.text && !hasTools);
+  const thinkingWord = useThinkingWord(working && !hasBody);
 
-  if (msg.state === 'error') {
+  if (msg.state === 'cancelled' && !hasBody) {
+    return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>Stopped.</UIText>;
+  }
+  // Interrupted / cut-off / errored before anything streamed → just the status line.
+  if (abnormal && !hasBody) {
     return (
       <VStack alignment="leading" spacing={2} modifiers={[fullWidthLeading]}>
-        <UIText modifiers={[foregroundStyle('#FF6B6B'), font({ size: 15 }), fullWidthLeading]}>{msg.text}</UIText>
+        <TurnStatus state={msg.state} note={msg.note} hasBody={false} reconnecting={reconnecting} />
       </VStack>
     );
   }
-  if (msg.state === 'cancelled' && !msg.text && !hasTools) {
-    return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>Stopped.</UIText>;
-  }
-  if (working && !msg.text && !hasTools) {
+  if (working && !hasBody) {
     // Real animated icon: a native SF Symbol that shimmers via `variableColor`,
     // inline with the rotating word — no floating overlay to mis-align over the text.
     return (
@@ -304,6 +349,7 @@ function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
           {msg.diff.trim() ? <MarkdownView content={'```diff\n' + diffForDisplay + '\n```'} dark={dark} /> : null}
         </>
       ) : null}
+      {abnormal ? <TurnStatus state={msg.state} note={msg.note} hasBody reconnecting={reconnecting} /> : null}
       {msg.state === 'cancelled' ? (
         <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 }), fullWidthLeading]}>Stopped</UIText>
       ) : null}
@@ -330,6 +376,7 @@ export function ChatSurface({
   onSubmit,
   onStop,
   sending,
+  reconnecting = false,
   composerRef,
   scheme,
   dark,
@@ -343,6 +390,9 @@ export function ChatSurface({
   onSubmit: (text: string) => void;
   onStop: () => void;
   sending: boolean;
+  /** The room socket isn't currently open (connecting/closed) — an interrupted turn then
+   *  shows a live "reconnecting" spinner instead of the settled "cut off" note. */
+  reconnecting?: boolean;
   composerRef: React.RefObject<LucidComposerHandle | null>;
   scheme: 'dark' | 'light';
   dark: boolean;
@@ -417,7 +467,7 @@ export function ChatSurface({
               )
             ) : (
               messages.map((m) =>
-                m.role === 'user' ? <UserBubble key={m.id} text={m.text} scheme={scheme} /> : <LucidBubble key={m.id} msg={m} dark={dark} />,
+                m.role === 'user' ? <UserBubble key={m.id} text={m.text} scheme={scheme} /> : <LucidBubble key={m.id} msg={m} dark={dark} reconnecting={reconnecting} />,
               )
             )}
           </VStack>

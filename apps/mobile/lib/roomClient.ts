@@ -65,6 +65,14 @@ export interface AskCallbacks {
   onDelta: (text: string) => void;
   onDone: (full: string, meta: { sessionId?: string; costUsd?: number; freshStart?: boolean }) => void;
   onError: (message: string) => void;
+  /** A drop/timeout interrupted the turn but it's kept recoverable for the grace window —
+   *  the daemon may still be working and the room replays the turn on reconnect. Distinct
+   *  from {@link onError}: the UI keeps the partial reply and shows a "reconnecting" spinner
+   *  instead of a red failure. Falls back to {@link onError} when a caller doesn't implement it. */
+  onInterrupted?: (message: string) => void;
+  /** The grace window elapsed with no recovery — the turn is truly abandoned. The UI settles
+   *  the (kept) partial reply as a cut-off answer. */
+  onGaveUp?: () => void;
   /** A tool the agent invoked during a coding turn (M7). */
   onToolCall?: (name: string, phase: 'start' | 'end') => void;
   /** The diff produced by a coding turn, committed to `branch`. */
@@ -155,8 +163,10 @@ const RETRY_DELAY_MS = 2_500; // room says daemon offline → wait for it to re-
 // reaches whichever socket is live when its reply is sent. A push notification on
 // completion would be the complete fix for the "phone was fully offline right when
 // the reply landed" gap this can't cover, but that needs the paid Apple Developer
-// Program (not yet enrolled) — this client-side grace window is the interim.
-const LOST_GRACE_MS = 10 * 60 * 1000;
+// Program (not yet enrolled) — this client-side grace window is the interim. Kept in
+// lockstep with the relay's replay TTL (apps/api registry `DEFAULT_TTL_MS`) so a turn
+// stays replayable exactly as long as we keep waiting for it.
+const LOST_GRACE_MS = 30 * 60 * 1000;
 
 export class LucidRoomClient {
   private ws: WebSocket | null = null;
@@ -682,8 +692,9 @@ export class LucidRoomClient {
 
   /**
    * The client gave up on `id` (first-token timeout, or the socket dropped) without
-   * daemon confirmation either way. Surfaces the error now (honest UX — don't hide
-   * the stall) but keeps `id` in `pending`/`buffers` for `LOST_GRACE_MS`: the room
+   * daemon confirmation either way. Surfaces it as a recoverable interruption now
+   * (honest UX — don't hide the stall) but keeps `id` in `pending`/`buffers` for
+   * `LOST_GRACE_MS`: the room
    * forwards by last-writer-wins, so if the daemon is still working and the phone
    * reconnects before it replies, the real event still lands and `recoverIfLost`
    * un-does this — turning a false "didn't respond" into the actual answer.
@@ -692,10 +703,14 @@ export class LucidRoomClient {
     if (this.lost.has(id)) return; // already in limbo (e.g. a second disconnect)
     this.lost.add(id);
     this.diag('lost');
-    cb.onError(message);
+    // A disconnect/timeout is NOT a real error — surface it as a recoverable interruption
+    // (the UI shows a "reconnecting" spinner and keeps the partial reply). Callers that
+    // don't distinguish (repos, clone) fall back to onError, preserving prior behavior.
+    (cb.onInterrupted ?? cb.onError)(message);
     const timer = setTimeout(() => {
       if (!this.lost.has(id)) return; // recovered meanwhile
       this.finish(id);
+      cb.onGaveUp?.(); // grace elapsed with no recovery → settle as a cut-off reply
     }, LOST_GRACE_MS);
     this.lostTimers.set(id, timer);
   }
