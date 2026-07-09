@@ -39,6 +39,47 @@ function msg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** Longest git subject we'll emit, prefix included — the usual 72-column convention. */
+const SUBJECT_MAX = 72;
+const SUBJECT_PREFIX = 'Lucid: ';
+
+/** First non-empty line, stripped of the markdown Lucid narrates in (heading hashes, bullet
+ *  and quote markers, list numbering, bold/italic runs, backticks) and collapsed to one line. */
+function firstProseLine(text: string): string {
+  for (const raw of text.split('\n')) {
+    const line = raw
+      .replace(/^\s*(?:[#>]+|[-*+]|\d+[.)])\s*/, '')
+      .replace(/[*_`]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (line) return line;
+  }
+  return '';
+}
+
+/** Cap at `max` chars without splitting a word, and drop a trailing period. */
+function clampSubject(text: string, max: number): string {
+  let s = text.length <= max ? text : text.slice(0, max + 1).replace(/\s+\S*$/, '').slice(0, max);
+  s = s.replace(/[.,;:]+$/, '');
+  return s;
+}
+
+/**
+ * The commit message for one coding turn. The subject is Lucid's own summary of what it
+ * did; the body is the prompt that asked for it, so the commit still says why it exists.
+ *
+ * Deriving the subject from the prompt (as this once did) produced garbage: a raw slice cut
+ * mid-word, and — because a prompt's own newline landed inside the slice — a stray second
+ * line that git read as a body with no blank line before it. Anything reaching `git commit`
+ * here must be subject / blank / body, in that order.
+ */
+export function codeCommitMessage(prompt: string, summary: string): string {
+  const headline = firstProseLine(summary) || firstProseLine(prompt) || 'coding turn';
+  const subject = SUBJECT_PREFIX + clampSubject(headline, SUBJECT_MAX - SUBJECT_PREFIX.length);
+  const body = prompt.trim();
+  return body ? `${subject}\n\n${body}\n` : `${subject}\n`;
+}
+
 /**
  * Run one coding turn (M7). Resolves the repo via the allowlist, then works in the
  * session's PERSISTENT worktree on the stable `lucid/<repoId>` branch at a stable
@@ -90,7 +131,7 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
       // Commit onto the session's lucid/<repoId> branch so each turn's work
       // persists and the next turn (reusing this worktree) builds on it. The
       // user can `git checkout` it on the Mac. Apply/merge from the phone is #280.
-      if (diff.trim()) await commitWorktree(wt, `Lucid: ${req.prompt.slice(0, 72)}`).catch(() => false);
+      if (diff.trim()) await commitWorktree(wt, codeCommitMessage(req.prompt, ev.text)).catch(() => false);
       send({ type: 'code_result', requestId: req.id, branch: wt.branch, diff, summary: ev.text });
       send({
         type: 'done',

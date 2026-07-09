@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentExecutor, ExecutorStreamEvent } from '@lucidity/runtime';
-import { runCodeTurn } from './runCodeTurn.js';
+import { runCodeTurn, codeCommitMessage } from './runCodeTurn.js';
 import { RESUME_FIRST_OUTPUT_MS, RESUME_CODE_FIRST_OUTPUT_MS } from '../streamDeadline.js';
 
 function initRepo(): string {
@@ -253,4 +253,42 @@ test('an AbortError from the executor never reaches the phone as an error frame'
     rmSync(repo, { recursive: true, force: true });
     rmSync(baseDir, { recursive: true, force: true });
   }
+});
+
+/** Subject line of a commit message, as git would read it. */
+function subjectOf(message: string): string {
+  return message.split('\n')[0] ?? '';
+}
+
+test('codeCommitMessage: subject comes from the summary, body from the prompt', () => {
+  const m = codeCommitMessage('make the diag panel a native sheet', 'Replaced the RN Modal with a SwiftUI BottomSheet.');
+  const lines = m.split('\n');
+  assert.equal(lines[0], 'Lucid: Replaced the RN Modal with a SwiftUI BottomSheet');
+  assert.equal(lines[1], '', 'subject and body must be separated by a blank line');
+  assert.equal(lines.slice(2).join('\n').trim(), 'make the diag panel a native sheet');
+});
+
+test('codeCommitMessage: a prompt newline never leaks into the subject', () => {
+  // The dbd74ef shape: the old slice(0, 72) cut mid-word AND swallowed the prompt's own
+  // newline, so git read the tail as a body with no blank line before it.
+  const prompt = 'For diagnostic in chart make a native bottom sheet version\nRight now we use a Modal.';
+  const m = codeCommitMessage(prompt, '');
+  assert.equal(subjectOf(m), 'Lucid: For diagnostic in chart make a native bottom sheet version');
+  assert.equal(m.split('\n')[1], '');
+});
+
+test('codeCommitMessage: subject caps at 72 chars on a word boundary', () => {
+  const summary = 'Rewrote the entire room diagnostics panel using native SwiftUI components throughout';
+  const subject = subjectOf(codeCommitMessage('p', summary));
+  assert.ok(subject.length <= 72, `subject was ${subject.length} chars: ${subject}`);
+  assert.ok(subject.startsWith('Lucid: Rewrote the entire room diagnostics panel'));
+  assert.ok(!/\s$/.test(subject));
+  assert.ok(summary.startsWith(subject.slice('Lucid: '.length)), 'must cut on a word boundary');
+});
+
+test('codeCommitMessage: strips markdown and falls back when the summary is empty', () => {
+  assert.equal(subjectOf(codeCommitMessage('p', '## **Done!**\nDetails')), 'Lucid: Done!');
+  assert.equal(subjectOf(codeCommitMessage('p', '- `fixed` the thing')), 'Lucid: fixed the thing');
+  assert.equal(subjectOf(codeCommitMessage('', '')), 'Lucid: coding turn');
+  assert.equal(subjectOf(codeCommitMessage('fix it', '   \n\n  ')), 'Lucid: fix it');
 });
