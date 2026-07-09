@@ -393,12 +393,16 @@ function useLucidAskState() {
     clientRef.current?.reconnect();
   }, []);
 
-  // Stop a session's in-flight turn (composer's stop button).
+  // Stop a session's in-flight turn (composer's stop button). `client.stop` aborts on the
+  // daemon AND settles the turn locally the same instant — so a wedged run that never echoes
+  // `cancelled` (e.g. a hung Bash) can't leave the turn pinned 'streaming', with a dead stop
+  // button and a composer stuck disabled. `onCancelled` flips state → 'cancelled', which drops
+  // `sending` and re-enables the composer so the user can ask again.
   const stop = React.useCallback(
     (session: string) => {
       const client = clientRef.current;
       const streaming = (sessions[session] ?? []).find((m) => m.role === 'lucid' && m.state === 'streaming');
-      if (client && streaming?.requestId) client.cancel(streaming.requestId);
+      if (client && streaming?.requestId) client.stop(streaming.requestId);
     },
     [sessions],
   );
