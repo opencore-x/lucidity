@@ -78,6 +78,12 @@ export const fabGlass = (diameter: number = FAB_DIAMETER) => [
  *  `scrollPosition` state is what scrolls the transcript down to the newest message. */
 const BOTTOM_ID = 'transcript-bottom';
 
+/** The scroll-to-bottom arrow taps but doesn't scroll (GH #116), so it stays off screen rather
+ *  than baiting people into a dead control. Its wiring — the `scrollPosition` binding, the
+ *  `id()`-tagged sentinel, the `atBottom` state — is all still live behind this, so flipping it
+ *  back to `true` is enough to pick the bug up again. */
+const SHOW_SCROLL_TO_BOTTOM = false;
+
 /** owner/name → name. The header (and the working accessory) show the short repo.
  *  (Param is `repoId`, not `id` — that name is taken by the scroll-target modifier above.) */
 export function shortRepo(repoId: string): string {
@@ -669,19 +675,21 @@ export function ChatSurface({
             of behind it. The 18pt bottom padding is the whole budget: the Host's floor is the top of
             the native tab bar, and flush against it the circle reads as touching the bar.
 
-            BROKEN: the tap fires but the transcript doesn't move — see GH #116. Deliberately left on
-            screen as a reminder. */}
-        <Button
-          onPress={scrollToBottom}
-          modifiers={[
-            buttonStyle('plain'),
-            padding({ bottom: 18 }),
-            opacity(atBottom ? 0 : 1),
-            disabled(atBottom),
-            animation(Animation.easeInOut({ duration: 0.25 }), atBottom),
-          ]}>
-          <Image systemName="arrow.down" size={18} color={ACCENT} modifiers={fabGlass(ARROW_DIAMETER)} />
-        </Button>
+            Hidden for now: the tap fires but the transcript doesn't move (GH #116), and a dead
+            control is worse than none. Everything below is intact behind SHOW_SCROLL_TO_BOTTOM. */}
+        {SHOW_SCROLL_TO_BOTTOM ? (
+          <Button
+            onPress={scrollToBottom}
+            modifiers={[
+              buttonStyle('plain'),
+              padding({ bottom: 18 }),
+              opacity(atBottom ? 0 : 1),
+              disabled(atBottom),
+              animation(Animation.easeInOut({ duration: 0.25 }), atBottom),
+            ]}>
+            <Image systemName="arrow.down" size={18} color={ACCENT} modifiers={fabGlass(ARROW_DIAMETER)} />
+          </Button>
+        ) : null}
       </ZStack>
     </Host>
   );
