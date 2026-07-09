@@ -10,7 +10,15 @@ export interface AskMessage {
   id: string;
   role: 'user' | 'lucid';
   text: string;
-  state?: 'streaming' | 'done' | 'error' | 'cancelled';
+  // 'interrupted' = a drop/timeout cut the turn off but it's still recoverable (the client
+  //   is reconnecting; the daemon may replay it) → the UI keeps the partial reply and shows
+  //   a reconnecting spinner, never a red failure.
+  // 'incomplete' = the recovery window elapsed with no reply → a settled, cut-off answer.
+  state?: 'streaming' | 'done' | 'error' | 'cancelled' | 'interrupted' | 'incomplete';
+  /** A reason/hint attached to a non-normal end state: the daemon's error text, or the
+   *  disconnect/timeout hint. Kept separate from `text` (the real partial reply) so an
+   *  error message never clobbers the content Lucid did stream. */
+  note?: string;
   /** The room request id backing a streaming turn, so the stop button can cancel it. */
   requestId?: string;
   /** Coding turns (M7): tools invoked, each anchored to the `text` offset at the
@@ -38,19 +46,25 @@ function resolveApiUrl(): string {
 const CHAT_SESSION = ''; // the general (no-repo) Chat session — the Lucid pod
 const EMPTY: AskMessage[] = []; // stable ref for sessions with no transcript yet
 
-// Strip transient turns from a persisted transcript on hydrate. Two kinds can't
-// survive a reload and shouldn't be restored:
-//  - a turn frozen mid-stream ('streaming') — no live socket backs it, so it would
-//    spin the thinking animation forever and its stop button would cancel a request
-//    the daemon finished long ago;
-//  - a past error turn ('error') — a stale connection/timeout failure (e.g. an old
-//    "Disconnected from Lucid.") that got saved into the message text; the live
-//    connection toast owns that state now, so it's pure noise on relaunch.
-// Both are dropped; done/cancelled turns (real history) are kept.
+// Reconcile in-flight turns in a persisted transcript on hydrate. On a cold relaunch there
+// is no live socket backing a turn, and the relay's replay buffer has likely expired, so a
+// turn frozen mid-stream ('streaming') or interrupted ('interrupted') can't resume. Rather
+// than discard the partial reply, SETTLE it as 'incomplete' (a cut-off answer) so what Lucid
+// did say survives as history — dropping it only when it's empty (nothing to show, and a
+// stop button that would cancel a long-finished request). An 'error' turn with no content is
+// a stale failure → dropped; one that carried partial text is kept. done/cancelled are kept.
 function healOrphanedTurns(sessions: Record<string, AskMessage[]>): Record<string, AskMessage[]> {
   const out: Record<string, AskMessage[]> = {};
   for (const [key, msgs] of Object.entries(sessions)) {
-    out[key] = msgs.filter((m) => !(m.role === 'lucid' && (m.state === 'streaming' || m.state === 'error')));
+    out[key] = msgs.flatMap((m) => {
+      if (m.role !== 'lucid') return [m];
+      const hasBody = !!m.text || !!(m.tools && m.tools.length);
+      if (m.state === 'streaming' || m.state === 'interrupted') {
+        return hasBody ? [{ ...m, state: 'incomplete' as const, requestId: undefined }] : [];
+      }
+      if (m.state === 'error' && !hasBody) return [];
+      return [m];
+    });
   }
   return out;
 }
@@ -250,29 +264,30 @@ function useLucidAskState() {
           [session]: (prev[session] ?? []).map((m) => (m.id === lucidId ? fn(m) : m)),
         }));
 
-      // A message can bounce back from 'error' if the client had given up (timeout /
-      // disconnect) but the daemon was actually still working and a real event shows
-      // up after a reconnect (see LucidRoomClient's lost/recover bookkeeping). In that
-      // case `text`/`tools` hold the stale "didn't respond" placeholder, not real
-      // content — drop them instead of appending onto them.
-      const recovered = (m: AskMessage): AskMessage => (m.state === 'error' ? { ...m, text: '', tools: [] } : m);
+      // A turn can bounce back from a lull — 'interrupted' (a drop/timeout the client is
+      // still recovering from) or a settled 'incomplete' — when a real event lands after a
+      // reconnect (see LucidRoomClient's lost/recover bookkeeping + the relay's #88 replay).
+      // The partial `text`/`tools` are REAL content the replay won't re-send (seq-dedup), so
+      // keep them and just resume streaming; clear the stale interruption note.
+      const resumed = (m: AskMessage): AskMessage =>
+        m.state === 'interrupted' || m.state === 'incomplete' ? { ...m, state: 'streaming', note: undefined } : m;
 
       const requestId = invoke({
         onDelta: (t) => patch((m) => {
-          const r = recovered(m);
+          const r = resumed(m);
           return { ...r, text: r.text + t, state: 'streaming' };
         }),
         onToolCall: (name, phase) => {
           if (phase === 'start')
             patch((m) => {
-              const r = recovered(m);
+              const r = resumed(m);
               return { ...r, tools: [...(r.tools ?? []), { name, afterChars: r.text.length }], state: 'streaming' };
             });
         },
-        onCodeResult: (diff, branch) => patch((m) => ({ ...recovered(m), diff, branch, state: 'streaming' })),
+        onCodeResult: (diff, branch) => patch((m) => ({ ...resumed(m), diff, branch, state: 'streaming' })),
         onDone: (full, meta) => {
           patch((m) => {
-            const r = recovered(m);
+            const r = resumed(m);
             return { ...r, text: full || r.text, state: 'done', freshStart: meta.freshStart || undefined };
           });
           if (meta.sessionId) setSessionIds((prev) => ({ ...prev, [session]: meta.sessionId as string }));
@@ -286,8 +301,14 @@ function useLucidAskState() {
             });
           }
         },
-        onCancelled: () => patch((m) => ({ ...recovered(m), state: 'cancelled' })),
-        onError: (msg) => patch((m) => ({ ...m, text: m.text || msg, state: 'error' })),
+        onCancelled: () => patch((m) => ({ ...resumed(m), state: 'cancelled' })),
+        // A drop/timeout mid-turn — keep the partial reply and mark it recoverable so the
+        // UI shows a reconnecting spinner (not a red error); the daemon may still replay it.
+        onInterrupted: (msg) => patch((m) => ({ ...m, state: 'interrupted', note: msg || undefined })),
+        // The recovery window elapsed — settle the (kept) partial reply as a cut-off answer.
+        onGaveUp: () => patch((m) => (m.state === 'interrupted' ? { ...m, state: 'incomplete' } : m)),
+        // A genuine daemon error — keep any partial text, surface the message as a note.
+        onError: (msg) => patch((m) => ({ ...m, state: 'error', note: msg })),
       });
       patch((m) => ({ ...m, requestId }));
     },

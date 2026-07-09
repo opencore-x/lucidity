@@ -161,6 +161,7 @@ export default function CodeScreen() {
             onSubmit={(t) => { if (activeRepo) code(activeRepo, t); }}
             onStop={() => { if (activeRepo) stop(activeRepo); }}
             sending={sending}
+            reconnecting={status !== 'open'}
             composerRef={composerRef}
             scheme={scheme}
             dark={dark}

@@ -116,6 +116,7 @@ export default function LucidChatScreen() {
           onSubmit={ask}
           onStop={() => stop('')}
           sending={sending}
+          reconnecting={status !== 'open'}
           composerRef={composerRef}
           scheme={scheme}
           dark={dark}
