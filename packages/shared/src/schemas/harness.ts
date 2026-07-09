@@ -186,6 +186,11 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     text: z.string(),
     sessionId: z.string().optional(),
     costUsd: z.number().optional(),
+    // True when the daemon had a `resume` handle but it produced nothing in time, so it
+    // silently restarted as a FRESH (memoryless) Claude session. The reply is real but
+    // has no memory of earlier turns — the phone surfaces/counts this so a silent
+    // conversation reset is never invisible again (the root cause behind the #107 wipe).
+    freshStart: z.boolean().optional(),
   }),
   z.object({
     // The result of a `code` turn (M7): the diff produced in the worktree, ready

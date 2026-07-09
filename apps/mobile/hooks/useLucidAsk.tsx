@@ -20,6 +20,10 @@ export interface AskMessage {
   tools?: { name: string; afterChars: number }[];
   diff?: string;
   branch?: string;
+  /** The daemon couldn't resume the prior Claude session and answered from a fresh,
+   *  memoryless one — so this reply has no memory of earlier turns. Surfaced as a small
+   *  note on the bubble so a silent context reset (the #107 wipe) is never invisible. */
+  freshStart?: boolean;
 }
 
 /** Resolve the REST API base the same way api/client.ts does (env toggle → build config → default). */
@@ -269,7 +273,7 @@ function useLucidAskState() {
         onDone: (full, meta) => {
           patch((m) => {
             const r = recovered(m);
-            return { ...r, text: full || r.text, state: 'done' };
+            return { ...r, text: full || r.text, state: 'done', freshStart: meta.freshStart || undefined };
           });
           if (meta.sessionId) setSessionIds((prev) => ({ ...prev, [session]: meta.sessionId as string }));
           // Reply landed in a session you're not viewing → flag it for attention.

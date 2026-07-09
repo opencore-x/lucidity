@@ -76,6 +76,9 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
   }
 
   const runStream = executor.runStream.bind(executor);
+  // Set once we abandon the resume and restart fresh: the `done` we emit then came from a
+  // memoryless session, so we flag it for the phone (see the fallback branch below).
+  let fellBackToFresh = false;
   // Route one run event to the phone. A `done` also snapshots + commits the diff.
   const handle = async (ev: ExecutorStreamEvent): Promise<void> => {
     if (ev.type === 'delta') {
@@ -89,7 +92,14 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
       // user can `git checkout` it on the Mac. Apply/merge from the phone is #280.
       if (diff.trim()) await commitWorktree(wt, `Lucid: ${req.prompt.slice(0, 72)}`).catch(() => false);
       send({ type: 'code_result', requestId: req.id, branch: wt.branch, diff, summary: ev.text });
-      send({ type: 'done', requestId: req.id, text: ev.text, sessionId: ev.sessionId, costUsd: ev.costUsd });
+      send({
+        type: 'done',
+        requestId: req.id,
+        text: ev.text,
+        sessionId: ev.sessionId,
+        costUsd: ev.costUsd,
+        ...(fellBackToFresh ? { freshStart: true } : {}),
+      });
     }
   };
   const run = (resume: string | undefined, sig: AbortSignal | undefined) =>
@@ -110,6 +120,10 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
       ? await consumeResumed((sig) => run(req.resume, sig), handle, { signal, deadlineMs: firstOutputMs, idleMs })
       : false;
     if (!resumed && !signal?.aborted) {
+      // The resume yielded nothing → we're about to answer from a fresh, memoryless session.
+      // Flag it only when the user actually expected continuity (had a resume handle), so the
+      // phone can surface "started a new thread" rather than silently losing the conversation.
+      fellBackToFresh = Boolean(req.resume);
       await consumeResumed((sig) => run(undefined, sig), handle, { signal, deadlineMs: idleMs, idleMs });
     }
   } catch (err) {

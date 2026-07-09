@@ -22,7 +22,10 @@ export type RoomDiagKind =
   // `suspend` keepalive that fired long-late (JS timers were frozen), and a `stale-send`
   // routed to the outbox because the socket only looked open. These turn the tell-tale
   // "silent hole in the log" of a background freeze into named, legible events.
-  | 'background' | 'foreground' | 'suspend' | 'stale-send';
+  | 'background' | 'foreground' | 'suspend' | 'stale-send'
+  // The daemon answered from a FRESH, memoryless session because a `resume` handle produced
+  // nothing in time — the silent conversation reset behind the #107 memory-wipe, now logged.
+  | 'session-reset';
 
 /** One connection-lifecycle event for the dev diagnostics panel. */
 export interface RoomDiagEvent {
@@ -60,7 +63,7 @@ export interface RoomSnapshot {
 
 export interface AskCallbacks {
   onDelta: (text: string) => void;
-  onDone: (full: string, meta: { sessionId?: string; costUsd?: number }) => void;
+  onDone: (full: string, meta: { sessionId?: string; costUsd?: number; freshStart?: boolean }) => void;
   onError: (message: string) => void;
   /** A tool the agent invoked during a coding turn (M7). */
   onToolCall?: (name: string, phase: 'start' | 'end') => void;
@@ -596,8 +599,10 @@ export class LucidRoomClient {
       cb.onCloneResult?.(ev.repoId);
     } else if (ev.type === 'done') {
       const full = ev.text || this.buffers.get(ev.requestId) || '';
+      const freshStart = ev.freshStart === true;
+      if (freshStart) this.diag('session-reset', 'daemon answered from a fresh, memoryless session');
       this.finish(ev.requestId);
-      cb.onDone(full, { sessionId: ev.sessionId, costUsd: ev.costUsd });
+      cb.onDone(full, { sessionId: ev.sessionId, costUsd: ev.costUsd, freshStart });
     } else if (ev.type === 'cancelled') {
       this.finish(ev.requestId);
       cb.onCancelled?.();

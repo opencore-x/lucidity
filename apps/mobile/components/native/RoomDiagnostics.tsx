@@ -82,6 +82,7 @@ const KIND_COLOR: Partial<Record<RoomDiagKind, string>> = {
   foreground: GREEN,
   suspend: AMBER,
   'stale-send': RED,
+  'session-reset': RED,
 };
 
 function ago(now: number, t: number | null): string {

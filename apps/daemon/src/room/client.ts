@@ -50,10 +50,15 @@ export interface DispatchDeps {
   resumeDeadlineMs?: number;
 }
 
-function sendStreamEvent(send: (obj: unknown) => void, requestId: string, ev: ExecutorStreamEvent): void {
+function sendStreamEvent(
+  send: (obj: unknown) => void,
+  requestId: string,
+  ev: ExecutorStreamEvent,
+  freshStart = false,
+): void {
   if (ev.type === 'delta') send({ type: 'delta', requestId, text: ev.text });
   else if (ev.type === 'tool_call') send({ type: 'tool_call', requestId, name: ev.name, phase: ev.phase });
-  else send({ type: 'done', requestId, text: ev.text, sessionId: ev.sessionId, costUsd: ev.costUsd });
+  else send({ type: 'done', requestId, text: ev.text, sessionId: ev.sessionId, costUsd: ev.costUsd, ...(freshStart ? { freshStart: true } : {}) });
 }
 
 /**
@@ -94,7 +99,10 @@ export async function dispatchRequest(raw: string, deps: DispatchDeps): Promise<
     if (req.kind === 'ask') {
       const base = { ...(await askContext()), prompt: req.prompt, signal };
       if (req.stream) {
-        const onEvent = (ev: ExecutorStreamEvent) => sendStreamEvent(send, req.id, ev);
+        // Set once we abandon the resume and answer fresh, so the `done` we emit then is
+        // flagged as memoryless for the phone. Read by `onEvent` at emit time.
+        let freshStart = false;
+        const onEvent = (ev: ExecutorStreamEvent) => sendStreamEvent(send, req.id, ev, freshStart);
         // Self-heal a dead resume handle: Claude Code's --resume fails silently
         // (no result event) when the session id is stale/pruned or predates a cwd
         // change — and it *hangs* rather than ending, so we bound the resumed
@@ -108,6 +116,7 @@ export async function dispatchRequest(raw: string, deps: DispatchDeps): Promise<
             })
           : false;
         if (!resumed && !signal?.aborted) {
+          freshStart = Boolean(req.resume); // only a "reset" if the user expected continuity
           for await (const ev of harness.askStream({ ...base, resume: undefined })) onEvent(ev);
         }
       } else {
