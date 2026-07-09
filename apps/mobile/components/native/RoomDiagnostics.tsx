@@ -1,7 +1,10 @@
 import * as React from 'react';
 import { View, Text, Pressable, ScrollView, Modal } from 'react-native';
+import { Host, Button as UIButton } from '@expo/ui/swift-ui';
+import { buttonStyle } from '@expo/ui/swift-ui/modifiers';
 import * as Clipboard from 'expo-clipboard';
 import { roomWsUrl, type RoomSnapshot, type RoomDiagEvent, type RoomStatus, type RoomDiagKind } from '@/lib/roomClient';
+import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { useEnvStore, PROD_API_URL } from '@/stores/envStore';
 import { COLORS } from '@/lib/theme';
 
@@ -195,20 +198,22 @@ export function RoomDiagnostics({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' }}>
-        <View style={{ maxHeight: '82%', backgroundColor: colors.card, borderTopLeftRadius: 18, borderTopRightRadius: 18, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 18, paddingTop: 14, paddingBottom: 28 }}>
+      {/* Tap the dimmed backdrop to dismiss; the sheet swallows its own taps (no-op onPress)
+          so touches inside it never reach the backdrop. */}
+      <Pressable onPress={onClose} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' }}>
+        <Pressable onPress={() => {}} style={{ maxHeight: '82%', backgroundColor: colors.card, borderTopLeftRadius: 18, borderTopRightRadius: 18, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 18, paddingTop: 14, paddingBottom: 28 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: dotColor(snap) }} />
               <Text style={{ color: fg, fontSize: 17, fontWeight: '600' }}>Room diagnostics</Text>
             </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 18 }}>
-              <Pressable onPress={copy} hitSlop={8}>
-                <Text style={{ color: '#0A84FF', fontSize: 15, fontWeight: '600' }}>{copied ? 'Copied' : 'Copy'}</Text>
-              </Pressable>
-              <Pressable onPress={onClose} hitSlop={8}>
-                <Text style={{ color: '#0A84FF', fontSize: 15 }}>Done</Text>
-              </Pressable>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              {/* Copy the full dump as a round glass icon (doc.on.doc → checkmark once copied). */}
+              <HeaderGlassButton systemImage={copied ? 'checkmark' : 'doc.on.doc'} onPress={copy} />
+              {/* Done: a native liquid-glass pill, matching the glass buttons used across the app. */}
+              <Host matchContents colorScheme={scheme}>
+                <UIButton onPress={onClose} label="Done" modifiers={[buttonStyle('glass')]} />
+              </Host>
             </View>
           </View>
 
@@ -265,8 +270,8 @@ export function RoomDiagnostics({
           ) : (
             <Text style={{ color: MUTED, fontSize: 13 }}>No client yet.</Text>
           )}
-        </View>
-      </View>
+        </Pressable>
+      </Pressable>
     </Modal>
   );
 }
