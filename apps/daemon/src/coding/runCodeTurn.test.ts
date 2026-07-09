@@ -57,6 +57,7 @@ test('self-heal: a resumed turn that yields nothing retries fresh (no resume) in
     const done = sent.find((m) => m.type === 'done');
     assert.equal(done?.text, 'healed', 'the fresh retry reached the phone');
     assert.equal(done?.sessionId, 'new-sid', 'a fresh session id is surfaced to resume from next time');
+    assert.equal(done?.freshStart, true, 'the memoryless fallback is flagged so the phone can surface it');
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(baseDir, { recursive: true, force: true });
@@ -74,7 +75,28 @@ test('no self-heal loop: a resumed turn that DOES respond runs exactly once', as
       { repos: [{ id: 'osm', path: repo } as any], executor, send: (o) => sent.push(o), baseDir },
     );
     assert.equal(executor.calls.length, 1, 'no retry when the resume worked');
-    assert.equal(sent.find((m) => m.type === 'done')?.text, 'remembered');
+    const done = sent.find((m) => m.type === 'done');
+    assert.equal(done?.text, 'remembered');
+    assert.equal(done?.freshStart, undefined, 'a successful resume keeps its memory — not flagged as fresh');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('a fresh-from-start turn (no resume) is not flagged as a session reset', async () => {
+  const repo = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), 'lucid-wtbase-'));
+  try {
+    // No `resume`: the user never expected continuity, so answering fresh is normal, not a
+    // reset. `freshStart` must stay absent — it flags only a DROPPED resume.
+    const executor = fakeExecutor([[{ type: 'done', text: 'hello', sessionId: 'sid' }]]);
+    const sent: any[] = [];
+    await runCodeTurn(
+      { id: UUID, repoId: 'osm', prompt: 'hi' },
+      { repos: [{ id: 'osm', path: repo } as any], executor, send: (o) => sent.push(o), baseDir },
+    );
+    assert.equal(sent.find((m) => m.type === 'done')?.freshStart, undefined, 'no resume expected → not a reset');
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(baseDir, { recursive: true, force: true });

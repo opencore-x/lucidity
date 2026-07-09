@@ -143,7 +143,8 @@ test('ask (stream) with a dead --resume that HANGS → first-output deadline ret
   await dispatchRequest(JSON.stringify({ id: rid(11), kind: 'ask', prompt: 'hi', stream: true, resume: 'dead' }), deps);
   assert.deepEqual(sent, [
     { type: 'delta', requestId: rid(11), text: 'fresh' },
-    { type: 'done', requestId: rid(11), text: 'fresh', sessionId: 's-new', costUsd: 0.01 },
+    // The dropped resume → fresh session is flagged so the phone can surface the memory reset.
+    { type: 'done', requestId: rid(11), text: 'fresh', sessionId: 's-new', costUsd: 0.01, freshStart: true },
   ]);
 });
 

@@ -176,6 +176,7 @@ export function messagesToMarkdown(messages: AskMessage[]): string {
       : ` · ${t.getHours().toString().padStart(2, '0')}:${t.getMinutes().toString().padStart(2, '0')}`;
     const lines: string[] = [msg.role === 'user' ? `## 🧑 You${stamp}` : `## 🤖 Lucid${stamp}`, ''];
     if (msg.state === 'error') lines.push('> ⚠️ error', '');
+    if (msg.freshStart) lines.push('> ♻️ started a fresh thread — earlier context was unavailable', '');
 
     for (const seg of buildSegments(msg.text, msg.tools ?? [])) {
       if (seg.type === 'tools') {
@@ -261,6 +262,13 @@ function LucidBubble({ msg, dark }: { msg: AskMessage; dark: boolean }) {
   return (
     <CopyContextMenu text={copyText}>
       <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading]}>
+      {msg.freshStart ? (
+        // The daemon couldn't resume the prior session and answered fresh — this reply has no
+        // memory of earlier turns. Say so plainly rather than let the context loss be silent.
+        <UIText modifiers={[foregroundStyle('#FF9F0A'), font({ size: 12 }), fullWidthLeading]}>
+          ♻︎ Couldn’t resume the earlier thread — answered from a fresh start (no memory of earlier messages).
+        </UIText>
+      ) : null}
       {segments.map((seg, i) =>
         seg.type === 'tools' ? (
           // One row per call — Claude Code/Codex/Gemini's own style — instead of a
