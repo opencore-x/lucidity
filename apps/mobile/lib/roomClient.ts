@@ -449,13 +449,30 @@ export class LucidRoomClient {
     this.enqueue({ kind: 'repos' }, { onDelta: () => {}, onDone: () => {}, onError: () => {}, onRepos: cb });
   }
 
-  /** Stop an in-flight turn (the composer's stop button). Fire-and-forget — the
-   *  daemon replies with a `cancelled` event that finishes `requestId` as usual. */
+  /** Ask the daemon to abort an in-flight turn. Raw fire-and-forget send — the daemon
+   *  normally replies with a `cancelled` event that settles the turn. Prefer {@link stop},
+   *  which ALSO settles the turn locally so a wedged run that never echoes `cancelled`
+   *  can't leave the UI stuck. */
   cancel(requestId: string): void {
     if (!this.pending.has(requestId)) return;
     const payload = JSON.stringify({ id: uuidv7(), kind: 'cancel', targetId: requestId });
     if (this.ws && this.status === 'open') this.ws.send(payload);
     else this.outbox.push(payload);
+  }
+
+  /** The composer's stop button. Tells the daemon to abort AND settles the turn locally the
+   *  same instant, rather than waiting on the daemon's `cancelled` echo — that echo never
+   *  arrives when the run is wedged (e.g. a `Bash` tool hung for minutes), which used to pin
+   *  the turn as 'streaming' forever: a stop button that did nothing and a composer stuck
+   *  disabled, with no way to ask again. Forgetting the request (`finish`) also drops any
+   *  late daemon event for it, so a stopped turn stays stopped even if the daemon frees up
+   *  and replies minutes later. */
+  stop(requestId: string): void {
+    const cb = this.pending.get(requestId);
+    if (!cb) return;
+    this.cancel(requestId); // fire the abort while the request is still pending
+    this.finish(requestId); // forget locally — don't wait on a `cancelled` echo
+    cb.onCancelled?.(); // settle the UI via the same path a real `cancelled` would take
   }
 
   private enqueue(body: Record<string, unknown>, cb: AskCallbacks, timeoutMs?: number): string {
