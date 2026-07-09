@@ -8,7 +8,7 @@ import { useEnvStore } from '@/stores/envStore';
 import { RepoWheel } from '@/components/native/RepoWheel';
 import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
-import { ChatSurface, CloneRepoSheet, HeaderNewTabButton, shareConversation, shortRepo, fabGlass, ACCENT, FAB_ICON_SIZE, YELLOW, type Suggestion } from '@/components/native/lucidChat';
+import { ChatSurface, CloneRepoSheet, HeaderNewTabButton, HeaderTitle, shareConversation, shortRepo, repoOwner, fabGlass, ACCENT, FAB_ICON_SIZE, YELLOW, type Suggestion } from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -134,6 +134,11 @@ export default function CodeScreen() {
       <Stack.Screen
         options={{
           title: activeRepo ? shortRepo(activeRepo) : 'Code',
+          // Two-line title: the owner rides under the short repo name, restoring the owner/name
+          // that shortRepo() drops. No repo open → plain "Code", no subtitle.
+          headerTitle: () => (
+            <HeaderTitle title={activeRepo ? shortRepo(activeRepo) : 'Code'} subtitle={activeRepo ? repoOwner(activeRepo) : null} scheme={scheme} />
+          ),
           headerShown: !wheelVisible,
           // Transparent bar; <HeaderBlurFade> does the progressive-blur fade under it (not
           // headerBlurEffect, whose hard edge read as wrong). See (ask)/index for the why.

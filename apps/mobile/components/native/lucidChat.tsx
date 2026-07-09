@@ -3,7 +3,7 @@ import { View, Text, Pressable, ActivityIndicator, Modal, TextInput } from 'reac
 import * as Clipboard from 'expo-clipboard';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
-import { Host, ZStack, VStack, HStack, ScrollView, Image, Button, ContextMenu, ProgressView, Text as UIText } from '@expo/ui/swift-ui';
+import { Host, ZStack, VStack, HStack, ScrollView, Image, Button, ContextMenu, ProgressView, Spacer, Text as UIText, useNativeState } from '@expo/ui/swift-ui';
 import {
   frame,
   padding,
@@ -14,6 +14,9 @@ import {
   glassEffect,
   scrollDismissesKeyboard,
   defaultScrollAnchor,
+  scrollPosition,
+  scrollTargetLayout,
+  id,
   shapes,
   contentShape,
   onTapGesture,
@@ -61,17 +64,58 @@ const LOAD_EARLIER_THRESHOLD = 600;
 /** Glyph point size for the floating glass circles above the composer. */
 export const FAB_ICON_SIZE = 24;
 const FAB_DIAMETER = 56;
+/** The scroll-to-bottom arrow is deliberately smaller than the two primary fabs — a transient
+ *  "take me back" affordance, not a peer of the session menu. */
+const ARROW_DIAMETER = 44;
 /** The circular liquid-glass platter every chat FAB sits on. A factory, not a shared array —
  *  each `Image` gets its own modifier list. */
-export const fabGlass = () => [
-  frame({ width: FAB_DIAMETER, height: FAB_DIAMETER }),
+export const fabGlass = (diameter: number = FAB_DIAMETER) => [
+  frame({ width: diameter, height: diameter }),
   glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' }),
 ];
 
-/** owner/name → name. The header (and the working accessory) show the short repo. */
-export function shortRepo(id: string): string {
-  const i = id.lastIndexOf('/');
-  return i >= 0 ? id.slice(i + 1) : id;
+/** The 1pt sentinel pinned below the transcript's bottom padding. Writing this id to the
+ *  `scrollPosition` state is what scrolls the transcript down to the newest message. */
+const BOTTOM_ID = 'transcript-bottom';
+
+/** owner/name → name. The header (and the working accessory) show the short repo.
+ *  (Param is `repoId`, not `id` — that name is taken by the scroll-target modifier above.) */
+export function shortRepo(repoId: string): string {
+  const i = repoId.lastIndexOf('/');
+  return i >= 0 ? repoId.slice(i + 1) : repoId;
+}
+
+/** owner/name → owner. Empty when the id carries no owner, which reads as "no subtitle". */
+export function repoOwner(repoId: string): string {
+  const i = repoId.lastIndexOf('/');
+  return i >= 0 ? repoId.slice(0, i) : '';
+}
+
+/**
+ * A two-line nav-bar title: the title, with a small muted subtitle beneath it.
+ *
+ * iOS 26 has a native `UINavigationItem.subtitle`, but `react-native-screens` doesn't bridge it
+ * (its only `subtitle` is for `UIMenu` rows), and `@expo/ui` exposes no navigation modifiers. So
+ * we hand this to expo-router's `headerTitle` render prop, which becomes the bar's `titleView` —
+ * the documented path. Its one cost: a custom title element opts out of the push/pop title
+ * animation, which these tab-root screens never trigger.
+ *
+ * `headerTitleStyle` no longer applies once a custom element is used, hence the explicit sizes:
+ * 17pt semibold is the standard iOS nav title, and the subtitle sits a hair under it.
+ */
+export function HeaderTitle({ title, subtitle, scheme }: { title: string; subtitle?: string | null; scheme: 'dark' | 'light' }) {
+  return (
+    <View style={{ alignItems: 'center' }}>
+      <Text numberOfLines={1} style={{ fontSize: 17, fontWeight: '600', color: COLORS[scheme].foreground }}>
+        {title}
+      </Text>
+      {subtitle ? (
+        <Text numberOfLines={1} style={{ fontSize: 11, color: MUTED, marginTop: 1 }}>
+          {subtitle}
+        </Text>
+      ) : null}
+    </View>
+  );
 }
 
 /** The in-flight Lucid turn of a transcript, if any (drives both the composer's `sending`
@@ -438,6 +482,25 @@ export function ChatSurface({
     return () => cancelAnimationFrame(raf);
   }, [composerHidden, composerRef]);
 
+  // Drives the scroll-to-bottom arrow. Deliberately NOT `composerHidden`, which a transcript tap
+  // clears while the user is still scrolled far up — the arrow has to survive that.
+  const [atBottom, setAtBottom] = React.useState(true);
+  // Writing this native state scrolls the SwiftUI ScrollView to the view carrying that `id()`.
+  const scrollTarget = useNativeState<string | null>(null);
+  // BROKEN — the write lands but SwiftUI doesn't scroll. Tracked in GH #116; prime suspect is
+  // `defaultScrollAnchor('bottom')` and `scrollPosition` both wanting to own the anchor.
+  //
+  // Don't reach for `withAnimation` to ease this: its body must be a compiled worklet and it
+  // *throws* otherwise, which from inside a rAF is silent. A plain write is meant to scroll
+  // instantly. The null-then-rearm is because a write only scrolls when the value CHANGES, and
+  // both halves in one tick would coalesce into a no-op.
+  const scrollToBottom = React.useCallback(() => {
+    scrollTarget.value = null;
+    requestAnimationFrame(() => {
+      scrollTarget.value = BOTTOM_ID;
+    });
+  }, [scrollTarget]);
+
   // Only the newest `limit` messages are rendered; scrolling near the top grows the window.
   // Everything is already in memory, so growing it is instant — no spinner, no fetch.
   const [limit, setLimit] = React.useState(WINDOW_SIZE);
@@ -473,10 +536,18 @@ export function ChatSurface({
 
   const onScroll = React.useCallback((phase: 'idle' | 'tracking' | 'interacting' | 'animating' | 'decelerating', geo: { contentOffsetY: number; contentHeight: number; containerHeight: number }) => {
     const nearBottom = geo.contentOffsetY >= geo.contentHeight - geo.containerHeight - 48;
+    // `atBottom` moves only on the same two edges as `composerHidden`, never on a bare `idle`.
+    // A settled scroll that ISN'T near the bottom is also what mount looks like — one `idle` with
+    // contentOffsetY 0, fired before `defaultScrollAnchor('bottom')` lands — and trusting it there
+    // showed the arrow on a transcript that was already scrolled to its end.
     if (phase === 'idle') {
-      if (nearBottom) setComposerHidden(false);
+      if (nearBottom) {
+        setComposerHidden(false);
+        setAtBottom(true);
+      }
     } else if (!nearBottom) {
       setComposerHidden(true);
+      setAtBottom(false);
     }
 
     // Reveal older messages before the user reaches the very top, so the window grows
@@ -491,8 +562,10 @@ export function ChatSurface({
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
       <ZStack alignment="bottom" modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
-        <ScrollView modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity }), defaultScrollAnchor('bottom'), scrollDismissesKeyboard('interactively'), onScrollPhaseChange(onScroll)]}>
-          <VStack spacing={12} alignment="leading" modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 16, top: topInset + 16, bottom: 166 }), onTapGesture(() => setComposerHidden(false))]}>
+        <ScrollView modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity }), defaultScrollAnchor('bottom'), scrollDismissesKeyboard('interactively'), scrollPosition(scrollTarget, { anchor: 'bottom' }), onScrollPhaseChange(onScroll)]}>
+          {/* `scrollTargetLayout` registers this stack's children as scroll targets; only the
+              trailing Spacer carries an `id()`, so no per-message ids and no extra view per bubble. */}
+          <VStack spacing={12} alignment="leading" modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 16, top: topInset + 16 }), scrollTargetLayout(), onTapGesture(() => setComposerHidden(false))]}>
             {messages.length === 0 ? (
               suggestions && suggestions.length > 0 ? (
                 // Educate on an empty transcript: an intro line + tappable glass pills that
@@ -525,6 +598,16 @@ export function ChatSurface({
                 m.role === 'user' ? <UserBubble key={m.id} text={m.text} scheme={scheme} /> : <LucidBubble key={m.id} msg={m} dark={dark} reconnecting={reconnecting} />,
               )
             )}
+            {/* Reserves the room the composer + fabs float over (154 + the stack's 12pt spacing),
+                and doubles as the scroll target: anchoring THIS to the container's bottom lands on
+                the true end of the scroll. An id on the last bubble instead would park it under
+                the composer.
+
+                A real HStack, not a bare `Spacer` — SwiftUI's `Spacer` is a layout primitive, and
+                `scrollPosition(id:)` resolves against identified *views* in the target layout. */}
+            <HStack modifiers={[frame({ maxWidth: Infinity, height: 154 }), id(BOTTOM_ID)]}>
+              <Spacer />
+            </HStack>
           </VStack>
         </ScrollView>
         {/* FAB row + composer, bottom-anchored so SwiftUI lifts them together above the keyboard.
@@ -535,7 +618,12 @@ export function ChatSurface({
           {/* A right-aligned column of glass circles: the session fab on top, the reveal button
               beneath it. The reveal button keeps its 56pt slot even while faded out, so the fab
               above it never shifts when it crossfades. `.offset` drops the column 30pt toward the
-              composer without reflowing it — only 4pt of real spacing is there to give back. */}
+              composer without reflowing it — only 4pt of real spacing is there to give back.
+
+              It gets away with overlapping the composer because the composer is `disabled` in
+              exactly the states where the keyboard fab is tappable. Nothing else may assume that:
+              the composer is a LATER sibling and hit-tests IN FRONT of anything offset into its
+              strip, and `zIndex` does not lift you back out (tried — GH #116). */}
           <VStack
             spacing={12}
             alignment="trailing"
@@ -571,6 +659,29 @@ export function ChatSurface({
             <LucidComposer ref={composerRef} placeholder={placeholder} onSubmit={onSubmit} onStop={onStop} disabled={sending} />
           </VStack>
         </VStack>
+        {/* Jump back to the newest message WITHOUT opening the keyboard — that's what the keyboard
+            fab is for. Fades in whenever the transcript isn't near its bottom, which is also when
+            the composer has slid away, so it drops into the strip the composer just vacated: near
+            the bottom edge, centered between the tab bar's left cluster and its trailing Lucid pod.
+
+            A sibling of the composer's stack rather than a child, and declared AFTER it, so it both
+            sits lower than the fab column can reach and hit-tests in front of the composer instead
+            of behind it. The 18pt bottom padding is the whole budget: the Host's floor is the top of
+            the native tab bar, and flush against it the circle reads as touching the bar.
+
+            BROKEN: the tap fires but the transcript doesn't move — see GH #116. Deliberately left on
+            screen as a reminder. */}
+        <Button
+          onPress={scrollToBottom}
+          modifiers={[
+            buttonStyle('plain'),
+            padding({ bottom: 18 }),
+            opacity(atBottom ? 0 : 1),
+            disabled(atBottom),
+            animation(Animation.easeInOut({ duration: 0.25 }), atBottom),
+          ]}>
+          <Image systemName="arrow.down" size={18} color={ACCENT} modifiers={fabGlass(ARROW_DIAMETER)} />
+        </Button>
       </ZStack>
     </Host>
   );
