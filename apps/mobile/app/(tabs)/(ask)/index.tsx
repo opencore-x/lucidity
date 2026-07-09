@@ -8,7 +8,7 @@ import { ChatGlow } from '@/components/native/ChatGlow';
 import { useEnvStore } from '@/stores/envStore';
 import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
-import { ChatSurface, shareConversation, fabGlass, ACCENT, FAB_ICON_SIZE, type Suggestion } from '@/components/native/lucidChat';
+import { ChatSurface, HeaderTitle, shareConversation, fabGlass, ACCENT, FAB_ICON_SIZE, type Suggestion } from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -90,6 +90,9 @@ export default function LucidChatScreen() {
       <Stack.Screen
         options={{
           title: 'Lucid',
+          // Two-line title: the daemon host we're talking to rides under "Lucid". `machine` sticks
+          // once learned, so it survives a reconnect rather than blinking out.
+          headerTitle: () => <HeaderTitle title="Lucid" subtitle={machine} scheme={scheme} />,
           // Transparent bar; the fade under it is done by <HeaderBlurFade> (a progressive-blur
           // overlay), NOT headerBlurEffect. The native iOS 26 scroll-edge effect can't be used —
           // it targets a native RN ScrollView, but our transcript is a SwiftUI ScrollView in a
