@@ -48,6 +48,16 @@ const BUBBLE_FG = { light: '#1C1C1E', dark: '#FFFFFF' } as const;
 
 const fullWidthLeading = frame({ maxWidth: Infinity, alignment: 'leading' });
 
+// How much of a transcript we render. Every bubble expands into 10-40 native SwiftUI views, and
+// a plain VStack builds all of them before first paint — so a long chat took seconds to open
+// while a short one was instant. We render a window of the newest messages and grow it as the
+// user scrolls back. `defaultScrollAnchor('bottom')` keeps the bottom edge fixed when the
+// content size changes, so messages added above don't shift what's on screen.
+const WINDOW_SIZE = 40;
+const WINDOW_STEP = 50;
+/** Grow the window once the user scrolls within this many points of the top. */
+const LOAD_EARLIER_THRESHOLD = 600;
+
 /** Glyph point size for the floating glass circles above the composer. */
 export const FAB_ICON_SIZE = 24;
 const FAB_DIAMETER = 56;
@@ -127,7 +137,10 @@ function CopyContextMenu({ text, children }: { text: string; children: React.Rea
   );
 }
 
-function UserBubble({ text, scheme }: { text: string; scheme: 'dark' | 'light' }) {
+// Memoized: a streamed token replaces only the streaming message's object, so every settled
+// bubble keeps its `msg` identity and skips re-rendering. Without this each token re-rendered
+// the whole transcript, and the cost grew with its length.
+const UserBubble = React.memo(function UserBubble({ text, scheme }: { text: string; scheme: 'dark' | 'light' }) {
   return (
     <VStack alignment="trailing" modifiers={[frame({ maxWidth: Infinity, alignment: 'trailing' })]}>
       <CopyContextMenu text={text}>
@@ -144,7 +157,7 @@ function UserBubble({ text, scheme }: { text: string; scheme: 'dark' | 'light' }
       </CopyContextMenu>
     </VStack>
   );
-}
+});
 
 type ToolMark = { name: string; afterChars: number };
 type Segment = { type: 'text'; text: string } | { type: 'tools'; names: string[] };
@@ -268,7 +281,7 @@ function TurnStatus({
   );
 }
 
-function LucidBubble({ msg, dark, reconnecting }: { msg: AskMessage; dark: boolean; reconnecting: boolean }) {
+const LucidBubble = React.memo(function LucidBubble({ msg, dark, reconnecting }: { msg: AskMessage; dark: boolean; reconnecting: boolean }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
   const hasBody = !!msg.text || hasTools;
   const working = msg.state === 'streaming';
@@ -278,6 +291,8 @@ function LucidBubble({ msg, dark, reconnecting }: { msg: AskMessage; dark: boole
   // Copy the diff for a coding turn, else the raw markdown reply.
   const copyText = msg.diff ?? msg.text;
   const thinkingWord = useThinkingWord(working && !hasBody);
+  // Above the early returns — hooks must run unconditionally.
+  const segments = React.useMemo(() => buildSegments(msg.text, msg.tools ?? []), [msg.text, msg.tools]);
 
   if (msg.state === 'cancelled' && !hasBody) {
     return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>Stopped.</UIText>;
@@ -312,7 +327,6 @@ function LucidBubble({ msg, dark, reconnecting }: { msg: AskMessage; dark: boole
   }
 
   const diffForDisplay = msg.diff && msg.diff.length > 6000 ? msg.diff.slice(0, 6000) + '\n…(truncated)' : msg.diff;
-  const segments = buildSegments(msg.text, msg.tools ?? []);
 
   return (
     <CopyContextMenu text={copyText}>
@@ -356,7 +370,7 @@ function LucidBubble({ msg, dark, reconnecting }: { msg: AskMessage; dark: boole
       </VStack>
     </CopyContextMenu>
   );
-}
+});
 
 /** A tappable hint shown on an empty transcript: an SF Symbol + label that prefills the
  *  composer with `prompt` (educates on what Lucid can do without committing an action). */
@@ -424,12 +438,53 @@ export function ChatSurface({
     return () => cancelAnimationFrame(raf);
   }, [composerHidden, composerRef]);
 
+  // Only the newest `limit` messages are rendered; scrolling near the top grows the window.
+  // Everything is already in memory, so growing it is instant — no spinner, no fetch.
+  const [limit, setLimit] = React.useState(WINDOW_SIZE);
+  const growingRef = React.useRef(false);
+
+  // The Code tab reuses this component across repos, so a session swap must re-window to the
+  // newest messages. Resetting in an effect would first commit one oversized window (the old
+  // limit against the new transcript) — the exact mount cost we're removing. Adjusting state
+  // during render makes React re-run this function before it renders any children.
+  const sessionKey = messages[0]?.id ?? '';
+  const [windowedSession, setWindowedSession] = React.useState(sessionKey);
+  if (windowedSession !== sessionKey) {
+    setWindowedSession(sessionKey);
+    setLimit(WINDOW_SIZE);
+    growingRef.current = false;
+  }
+
+  const shown = messages.length > limit ? messages.slice(-limit) : messages;
+
+  // The native scroll callback must stay identity-stable, so it reads live values off refs
+  // rather than closing over them.
+  const limitRef = React.useRef(limit);
+  const totalRef = React.useRef(messages.length);
+  limitRef.current = limit;
+  totalRef.current = messages.length;
+
+  // Re-arm once the wider window is actually on screen. Latching until scroll-idle instead
+  // would strand the loader whenever a batch is too short to push the offset back past the
+  // threshold — the user would be sitting at the top with more history and no way to reveal it.
+  React.useEffect(() => {
+    growingRef.current = false;
+  }, [limit]);
+
   const onScroll = React.useCallback((phase: 'idle' | 'tracking' | 'interacting' | 'animating' | 'decelerating', geo: { contentOffsetY: number; contentHeight: number; containerHeight: number }) => {
     const nearBottom = geo.contentOffsetY >= geo.contentHeight - geo.containerHeight - 48;
     if (phase === 'idle') {
       if (nearBottom) setComposerHidden(false);
     } else if (!nearBottom) {
       setComposerHidden(true);
+    }
+
+    // Reveal older messages before the user reaches the very top, so the window grows
+    // beneath the scroll rather than after it bottoms out against it. The bottom anchor
+    // absorbs the inserted height, so the rows under the finger stay put.
+    if (geo.contentOffsetY < LOAD_EARLIER_THRESHOLD && !growingRef.current && limitRef.current < totalRef.current) {
+      growingRef.current = true;
+      setLimit((n) => Math.min(n + WINDOW_STEP, totalRef.current));
     }
   }, []);
 
@@ -466,7 +521,7 @@ export function ChatSurface({
                 </UIText>
               )
             ) : (
-              messages.map((m) =>
+              shown.map((m) =>
                 m.role === 'user' ? <UserBubble key={m.id} text={m.text} scheme={scheme} /> : <LucidBubble key={m.id} msg={m} dark={dark} reconnecting={reconnecting} />,
               )
             )}

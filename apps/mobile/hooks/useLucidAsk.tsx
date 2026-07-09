@@ -45,6 +45,8 @@ function resolveApiUrl(): string {
 
 const CHAT_SESSION = ''; // the general (no-repo) Chat session — the Lucid pod
 const EMPTY: AskMessage[] = []; // stable ref for sessions with no transcript yet
+/** How long streamed tokens accumulate before one commit (~25 repaints/sec). */
+const DELTA_FLUSH_MS = 40;
 
 // Reconcile in-flight turns in a persisted transcript on hydrate. On a cold relaunch there
 // is no live socket backing a turn, and the relay's replay buffer has likely expired, so a
@@ -272,20 +274,46 @@ function useLucidAskState() {
       const resumed = (m: AskMessage): AskMessage =>
         m.state === 'interrupted' || m.state === 'incomplete' ? { ...m, state: 'streaming', note: undefined } : m;
 
-      const requestId = invoke({
-        onDelta: (t) => patch((m) => {
+      // Tokens land far faster than the UI needs to repaint, and each one used to be its own
+      // setSessions. Buffer them and commit ~25×/sec instead. Every other callback flushes
+      // first: `onToolCall` records `afterChars: text.length`, so a tool row would anchor at
+      // the wrong offset if buffered text hadn't landed yet.
+      let pending = '';
+      let flushTimer: ReturnType<typeof setTimeout> | null = null;
+      const flush = () => {
+        if (flushTimer) {
+          clearTimeout(flushTimer);
+          flushTimer = null;
+        }
+        if (!pending) return;
+        const chunk = pending;
+        pending = '';
+        patch((m) => {
           const r = resumed(m);
-          return { ...r, text: r.text + t, state: 'streaming' };
-        }),
+          return { ...r, text: r.text + chunk, state: 'streaming' };
+        });
+      };
+
+      const requestId = invoke({
+        onDelta: (t) => {
+          pending += t;
+          if (!flushTimer) flushTimer = setTimeout(flush, DELTA_FLUSH_MS);
+        },
         onToolCall: (name, phase) => {
-          if (phase === 'start')
+          if (phase === 'start') {
+            flush();
             patch((m) => {
               const r = resumed(m);
               return { ...r, tools: [...(r.tools ?? []), { name, afterChars: r.text.length }], state: 'streaming' };
             });
+          }
         },
-        onCodeResult: (diff, branch) => patch((m) => ({ ...resumed(m), diff, branch, state: 'streaming' })),
+        onCodeResult: (diff, branch) => {
+          flush();
+          patch((m) => ({ ...resumed(m), diff, branch, state: 'streaming' }));
+        },
         onDone: (full, meta) => {
+          flush();
           patch((m) => {
             const r = resumed(m);
             return { ...r, text: full || r.text, state: 'done', freshStart: meta.freshStart || undefined };
@@ -301,14 +329,27 @@ function useLucidAskState() {
             });
           }
         },
-        onCancelled: () => patch((m) => ({ ...resumed(m), state: 'cancelled' })),
+        onCancelled: () => {
+          flush();
+          patch((m) => ({ ...resumed(m), state: 'cancelled' }));
+        },
         // A drop/timeout mid-turn — keep the partial reply and mark it recoverable so the
         // UI shows a reconnecting spinner (not a red error); the daemon may still replay it.
-        onInterrupted: (msg) => patch((m) => ({ ...m, state: 'interrupted', note: msg || undefined })),
+        onInterrupted: (msg) => {
+          flush();
+          patch((m) => ({ ...m, state: 'interrupted', note: msg || undefined }));
+        },
         // The recovery window elapsed — settle the (kept) partial reply as a cut-off answer.
-        onGaveUp: () => patch((m) => (m.state === 'interrupted' ? { ...m, state: 'incomplete' } : m)),
+        // A late replay delta can still resume it (see `resumed`), so nothing is latched shut.
+        onGaveUp: () => {
+          flush();
+          patch((m) => (m.state === 'interrupted' ? { ...m, state: 'incomplete' } : m));
+        },
         // A genuine daemon error — keep any partial text, surface the message as a note.
-        onError: (msg) => patch((m) => ({ ...m, state: 'error', note: msg })),
+        onError: (msg) => {
+          flush();
+          patch((m) => ({ ...m, state: 'error', note: msg }));
+        },
       });
       patch((m) => ({ ...m, requestId }));
     },
@@ -435,32 +476,62 @@ function useLucidAskState() {
     [openRepo],
   );
 
-  return {
-    sessions,
-    status,
-    closeCode,
-    daemonConnected,
-    machine,
-    repos,
-    activeRepo,
-    setActiveRepo,
-    openRepos,
-    openRepo,
-    needsAttention,
-    hydrated,
-    viewing,
-    setViewing,
-    ask,
-    code,
-    briefing,
-    reconnect,
-    stop,
-    closeSession,
-    clearSession,
-    cloneRepo,
-    getSnapshot,
-    getDiagLog,
-  };
+  // A fresh object literal here would re-render every `useLucid()` consumer on every streamed
+  // token — including the chat tab you aren't looking at, which stays mounted. The callbacks
+  // below are already useCallback-stable, so only real state changes propagate.
+  return React.useMemo(
+    () => ({
+      sessions,
+      status,
+      closeCode,
+      daemonConnected,
+      machine,
+      repos,
+      activeRepo,
+      setActiveRepo,
+      openRepos,
+      openRepo,
+      needsAttention,
+      hydrated,
+      viewing,
+      setViewing,
+      ask,
+      code,
+      briefing,
+      reconnect,
+      stop,
+      closeSession,
+      clearSession,
+      cloneRepo,
+      getSnapshot,
+      getDiagLog,
+    }),
+    [
+      sessions,
+      status,
+      closeCode,
+      daemonConnected,
+      machine,
+      repos,
+      activeRepo,
+      openRepos,
+      openRepo,
+      needsAttention,
+      hydrated,
+      viewing,
+      setViewing,
+      ask,
+      code,
+      briefing,
+      reconnect,
+      stop,
+      closeSession,
+      clearSession,
+      cloneRepo,
+      getSnapshot,
+      getDiagLog,
+    ],
+  );
 }
 
 export type LucidValue = ReturnType<typeof useLucidAskState>;

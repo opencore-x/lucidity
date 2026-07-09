@@ -11,6 +11,7 @@ import type { AskMessage } from '@/hooks/useLucidAsk';
  */
 
 const FILE = FileSystem.documentDirectory + 'lucid-sessions.json';
+const TMP = FILE + '.tmp';
 
 export interface PersistedSessions {
   sessions: Record<string, AskMessage[]>;
@@ -19,26 +20,40 @@ export interface PersistedSessions {
   openRepos: string[]; // the Code tab's open-tab strip, in order
 }
 
+async function readIfValid(path: string): Promise<PersistedSessions | null> {
+  const info = await FileSystem.getInfoAsync(path);
+  if (!info.exists) return null;
+  const parsed = JSON.parse(await FileSystem.readAsStringAsync(path)) as PersistedSessions;
+  if (!parsed || typeof parsed !== 'object' || !parsed.sessions) return null;
+  return {
+    sessions: parsed.sessions,
+    sessionIds: parsed.sessionIds ?? {},
+    activeRepo: parsed.activeRepo ?? null,
+    openRepos: parsed.openRepos ?? [],
+  };
+}
+
 export async function loadSessions(): Promise<PersistedSessions | null> {
-  try {
-    const info = await FileSystem.getInfoAsync(FILE);
-    if (!info.exists) return null;
-    const parsed = JSON.parse(await FileSystem.readAsStringAsync(FILE)) as PersistedSessions;
-    if (!parsed || typeof parsed !== 'object' || !parsed.sessions) return null;
-    return {
-      sessions: parsed.sessions,
-      sessionIds: parsed.sessionIds ?? {},
-      activeRepo: parsed.activeRepo ?? null,
-      openRepos: parsed.openRepos ?? [],
-    };
-  } catch {
-    return null; // corrupt/missing → start fresh, never throw into the UI
+  // The phone is the ONLY copy of a transcript, so a torn read falls back to the temp file
+  // rather than silently starting fresh: `moveAsync` removes the destination before moving
+  // the replacement in, so a crash in that window leaves the good data only in TMP.
+  for (const path of [FILE, TMP]) {
+    try {
+      const parsed = await readIfValid(path);
+      if (parsed) return parsed;
+    } catch {
+      // corrupt at this path — try the next one
+    }
   }
+  return null; // genuinely missing/unreadable → start fresh, never throw into the UI
 }
 
 export async function saveSessions(data: PersistedSessions): Promise<void> {
   try {
-    await FileSystem.writeAsStringAsync(FILE, JSON.stringify(data));
+    // Write-then-rename. Writing straight onto FILE meant a crash or kill mid-write truncated
+    // it, and `loadSessions` read the truncated JSON as "no history" — wiping every transcript.
+    await FileSystem.writeAsStringAsync(TMP, JSON.stringify(data));
+    await FileSystem.moveAsync({ from: TMP, to: FILE });
   } catch {
     // best-effort; a failed persist must not break the live session
   }
