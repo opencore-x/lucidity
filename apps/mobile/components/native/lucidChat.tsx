@@ -47,6 +47,16 @@ const BUBBLE_FG = { light: '#1C1C1E', dark: '#FFFFFF' } as const;
 
 const fullWidthLeading = frame({ maxWidth: Infinity, alignment: 'leading' });
 
+/** Glyph point size for the floating glass circles above the composer. */
+export const FAB_ICON_SIZE = 24;
+const FAB_DIAMETER = 56;
+/** The circular liquid-glass platter every chat FAB sits on. A factory, not a shared array —
+ *  each `Image` gets its own modifier list. */
+export const fabGlass = () => [
+  frame({ width: FAB_DIAMETER, height: FAB_DIAMETER }),
+  glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' }),
+];
+
 /** owner/name → name. The header (and the working accessory) show the short repo. */
 export function shortRepo(id: string): string {
   const i = id.lastIndexOf('/');
@@ -352,6 +362,18 @@ export function ChatSurface({
   // to tap. The fab stays visible at all times too. (It also auto-returns whenever the
   // bottom-anchored scroll settles back at the latest message, and a transcript tap reveals it.)
   const [composerHidden, setComposerHidden] = React.useState(false);
+  // Focusing the composer in the reveal button's `onPress` races its own re-render: the field
+  // still carries `disabled(true)` at that instant, and SwiftUI drops a focus on a disabled
+  // TextField — which is why the keyboard only came up on some taps. Instead the tap records
+  // intent, and we focus once the un-disabled props have actually reached the native view.
+  const focusOnReveal = React.useRef(false);
+  React.useEffect(() => {
+    if (composerHidden || !focusOnReveal.current) return;
+    focusOnReveal.current = false;
+    const raf = requestAnimationFrame(() => composerRef.current?.focus());
+    return () => cancelAnimationFrame(raf);
+  }, [composerHidden, composerRef]);
+
   const onScroll = React.useCallback((phase: 'idle' | 'tracking' | 'interacting' | 'animating' | 'decelerating', geo: { contentOffsetY: number; contentHeight: number; containerHeight: number }) => {
     const nearBottom = geo.contentOffsetY >= geo.contentHeight - geo.containerHeight - 48;
     if (phase === 'idle') {
@@ -365,7 +387,7 @@ export function ChatSurface({
     <Host style={{ flex: 1 }} colorScheme={scheme}>
       <ZStack alignment="bottom" modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
         <ScrollView modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity }), defaultScrollAnchor('bottom'), scrollDismissesKeyboard('interactively'), onScrollPhaseChange(onScroll)]}>
-          <VStack spacing={12} alignment="leading" modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 16, top: topInset + 16, bottom: fab ? 120 : 96 }), onTapGesture(() => setComposerHidden(false))]}>
+          <VStack spacing={12} alignment="leading" modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 16, top: topInset + 16, bottom: 166 }), onTapGesture(() => setComposerHidden(false))]}>
             {messages.length === 0 ? (
               suggestions && suggestions.length > 0 ? (
                 // Educate on an empty transcript: an intro line + tappable glass pills that
@@ -400,53 +422,49 @@ export function ChatSurface({
             )}
           </VStack>
         </ScrollView>
-        {/* FAB (session menu) + composer, bottom-anchored so SwiftUI lifts them together above
-            the keyboard. The fab stays visible at all times. While scrolling history the full
-            composer slides down + fades, but crossfades into an always-visible round glass
-            compose button — so the input is never fully gone and can't get stuck hidden. */}
-        <VStack spacing={10} alignment="trailing" modifiers={[frame({ maxWidth: Infinity })]}>
-          {/* Right-align the fab with a trailing inset matching the nav-bar header buttons,
-              so it doesn't crowd the corner. Always visible. */}
-          {fab ? (
-            <HStack modifiers={[frame({ maxWidth: Infinity, alignment: 'trailing' }), padding({ trailing: 16 })]}>{fab}</HStack>
-          ) : null}
-          <ZStack alignment="bottomTrailing" modifiers={[frame({ maxWidth: Infinity })]}>
-            {/* The real composer stays mounted (drafts survive) but slides down + fades while
-                scrolling history. `.offset` keeps the original hit-frame, so `disabled` is what
-                stops a hidden composer swallowing the reveal-tap or invisibly focusing. */}
-            <VStack
-              modifiers={[
-                frame({ maxWidth: Infinity }),
-                offset({ y: composerHidden ? 180 : 0 }),
-                opacity(composerHidden ? 0 : 1),
-                disabled(composerHidden),
-                animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
-              ]}>
-              <LucidComposer ref={composerRef} placeholder={placeholder} onSubmit={onSubmit} onStop={onStop} disabled={sending} />
-            </VStack>
-            {/* Collapsed affordance: a round glass compose button (same 46pt circle recipe as the
-                fab) that crossfades in when the composer is hidden. Tap → reveal + open keyboard.
-                `disabled` while expanded so its hit-frame never swallows taps on the send button. */}
+        {/* FAB row + composer, bottom-anchored so SwiftUI lifts them together above the keyboard.
+            While scrolling history the full composer slides down + fades, but crossfades into an
+            always-visible round glass reveal button — so the input is never fully gone and can't
+            get stuck hidden. */}
+        <VStack spacing={4} alignment="trailing" modifiers={[frame({ maxWidth: Infinity })]}>
+          {/* A right-aligned column of glass circles: the session fab on top, the reveal button
+              beneath it. The reveal button keeps its 56pt slot even while faded out, so the fab
+              above it never shifts when it crossfades. `.offset` drops the column 30pt toward the
+              composer without reflowing it — only 4pt of real spacing is there to give back. */}
+          <VStack
+            spacing={12}
+            alignment="trailing"
+            modifiers={[frame({ maxWidth: Infinity, alignment: 'trailing' }), padding({ trailing: 16 }), offset({ y: 30 })]}>
+            {fab}
+            {/* Collapsed affordance: crossfades in when the composer is hidden. Tap → reveal +
+                open keyboard. `disabled` while expanded so its hit-frame stays inert. */}
             <Button
               onPress={() => {
+                focusOnReveal.current = true;
                 setComposerHidden(false);
-                composerRef.current?.focus();
               }}
               modifiers={[
                 buttonStyle('plain'),
-                padding({ trailing: 16, bottom: 8 }),
                 opacity(composerHidden ? 1 : 0),
                 disabled(!composerHidden),
                 animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
               ]}>
-              <Image
-                systemName="square.and.pencil"
-                size={20}
-                color={ACCENT}
-                modifiers={[frame({ width: 46, height: 46 }), glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' })]}
-              />
+              <Image systemName="keyboard" size={FAB_ICON_SIZE} color={ACCENT} modifiers={fabGlass()} />
             </Button>
-          </ZStack>
+          </VStack>
+          {/* The real composer stays mounted (drafts survive) but slides down + fades while
+              scrolling history. `.offset` keeps the original hit-frame, so `disabled` is what
+              stops a hidden composer invisibly focusing. */}
+          <VStack
+            modifiers={[
+              frame({ maxWidth: Infinity }),
+              offset({ y: composerHidden ? 180 : 0 }),
+              opacity(composerHidden ? 0 : 1),
+              disabled(composerHidden),
+              animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
+            ]}>
+            <LucidComposer ref={composerRef} placeholder={placeholder} onSubmit={onSubmit} onStop={onStop} disabled={sending} />
+          </VStack>
         </VStack>
       </ZStack>
     </Host>
