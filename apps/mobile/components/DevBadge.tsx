@@ -10,8 +10,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
  * Release build silently ignores every edit — its bundle is baked in. Without this, a stale
  * binary is indistinguishable from a fix that didn't work, which costs a debugging round.
  *
- * `pointerEvents="none"` so it never eats a tap; it overlaps the leading edge of the nav
- * header, which is cosmetic.
+ * Sits above the safe-area top so it clears the diagnostics button rather than colliding with
+ * it. `pointerEvents="none"` so it never eats a tap either way.
  */
 export function DevBadge() {
   const insets = useSafeAreaInsets();
@@ -23,7 +23,7 @@ export function DevBadge() {
       pointerEvents="none"
       style={{
         position: 'absolute',
-        top: insets.top + 2,
+        top: insets.top - 8,
         left: 8,
         paddingHorizontal: 6,
         paddingVertical: 2,
