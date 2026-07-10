@@ -128,8 +128,11 @@ discarding what earlier sessions committed there.
 
 Pick **in place** in the phone's Code header instead, and the turn runs in the repo's own checkout, on
 whatever branch you have live — so Lucid continues from the work you left uncommitted. It commits only the
-files it touched; your other uncommitted changes stay uncommitted, exactly as you left them. The mode is
-per repo, sticky, and remembered on the phone; the default for a repo you've never set is `worktree`.
+files it touched; your other uncommitted changes stay uncommitted, exactly as you left them.
+
+The mode is per repo, sticky, and remembered on the phone. A repo you've never chosen for follows the phone's
+**Settings → Lucid Coding** default, which ships as `worktree`. Changing that default never moves a session
+that's already open — those keep the workspace they started in.
 
 Switching modes always starts a new conversation (the two workspaces are different directories, and the
 Claude Code session id doesn't survive the move). Set `"allowInPlace": false` in `config.json` to remove the

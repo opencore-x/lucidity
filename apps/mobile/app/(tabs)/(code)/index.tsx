@@ -91,7 +91,7 @@ export default function CodeScreen() {
   const glowStyle = useEnvStore((s) => s.glowStyle);
   const glowIdle = useEnvStore((s) => s.glowIdle);
 
-  const { sessions, status, closeCode, daemonConnected, machine, repos, modes, setRepoMode, turnBranches, trunkWarned, markTrunkWarned, activeRepo, setActiveRepo, openRepos, openRepo, needsAttention, hydrated, setViewing, code, reconnect, stop, closeSession, clearSession, cloneRepo, getSnapshot, getDiagLog } =
+  const { sessions, status, closeCode, daemonConnected, machine, repos, modeFor, setRepoMode, turnBranches, trunkWarned, markTrunkWarned, activeRepo, setActiveRepo, openRepos, openRepo, needsAttention, hydrated, setViewing, code, reconnect, stop, closeSession, clearSession, cloneRepo, getSnapshot, getDiagLog } =
     useLucid();
   const messages = activeRepo != null ? sessions[activeRepo] ?? EMPTY_MESSAGES : EMPTY_MESSAGES;
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
@@ -125,7 +125,7 @@ export default function CodeScreen() {
   const wheelVisible = hydrated && (showWheel || activeRepo == null);
 
   const activeRow = React.useMemo(() => repos.find((r) => r.id === activeRepo), [repos, activeRepo]);
-  const activeMode: WorkspaceMode = (activeRepo && modes[activeRepo]) || 'worktree';
+  const activeMode: WorkspaceMode = activeRepo ? modeFor(activeRepo) : 'worktree';
 
   // Confirm a workspace switch before it happens. Both directions end the conversation, so
   // both ask. Only one direction destroys anything: entering worktree mode resets

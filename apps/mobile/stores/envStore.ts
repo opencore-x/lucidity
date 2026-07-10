@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import * as SecureStore from 'expo-secure-store';
 import Constants from 'expo-constants';
+import type { WorkspaceMode } from '@lucidity/shared';
 
 export const PROD_API_URL = 'https://api.lucidity.my';
 const DEFAULT_DEV_URL = 'http://localhost:3001';
@@ -33,12 +34,23 @@ interface EnvState {
   /** Keep a subtle glow between messages (only affects rest-capable styles like
    *  Soft Radial / Breathing Pulse). Off → the glow only shows while Lucid thinks. */
   glowIdle: boolean;
+  /**
+   * Where a coding session runs when its repo hasn't been given one explicitly (#121).
+   *
+   * A DEFAULT, never a bulk override: changing it must not reach into repos that already
+   * have a live session. Switching a session's workspace ends its conversation, and
+   * switching one *into* worktree mode discards what Lucid committed on its `lucid/<repo>`
+   * branch — so one tap here could otherwise wipe several sessions at once. Sessions that
+   * exist when this changes keep the mode they were running under.
+   */
+  defaultWorkspaceMode: WorkspaceMode;
   setEnv: (env: ApiEnv) => void;
   setDevUrl: (devUrl: string) => void;
   setDeveloperMode: (developerMode: boolean) => void;
   setRoomFollowsEnv: (roomFollowsEnv: boolean) => void;
   setGlowStyle: (glowStyle: string) => void;
   setGlowIdle: (glowIdle: boolean) => void;
+  setDefaultWorkspaceMode: (defaultWorkspaceMode: WorkspaceMode) => void;
   /** The active base URL for the API client. */
   apiUrl: () => string;
 }
@@ -63,12 +75,16 @@ export const useEnvStore = create<EnvState>()(
       // the box; users can switch styles or turn it off in Settings → Chat Glow.
       glowStyle: 'soft',
       glowIdle: true,
+      // Worktree out of the box: a new user never has to choose, and never has Lucid
+      // writing into a checkout they didn't point it at.
+      defaultWorkspaceMode: 'worktree',
       setEnv: (env) => set({ env }),
       setDevUrl: (devUrl) => set({ devUrl }),
       setDeveloperMode: (developerMode) => set({ developerMode }),
       setRoomFollowsEnv: (roomFollowsEnv) => set({ roomFollowsEnv }),
       setGlowStyle: (glowStyle) => set({ glowStyle }),
       setGlowIdle: (glowIdle) => set({ glowIdle }),
+      setDefaultWorkspaceMode: (defaultWorkspaceMode) => set({ defaultWorkspaceMode }),
       apiUrl: () => (get().env === 'production' ? PROD_API_URL : get().devUrl),
     }),
     {
@@ -82,6 +98,7 @@ export const useEnvStore = create<EnvState>()(
         roomFollowsEnv: state.roomFollowsEnv,
         glowStyle: state.glowStyle,
         glowIdle: state.glowIdle,
+        defaultWorkspaceMode: state.defaultWorkspaceMode,
       }),
     }
   )
