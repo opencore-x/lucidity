@@ -9,6 +9,8 @@ import {
   snapshotTree,
   turnChanges,
   commitWorkspace,
+  recordTurnSnapshot,
+  turnSnapshotRef,
   removeWorktree,
   currentBranch,
   type Workspace,
@@ -246,6 +248,74 @@ test('removeWorktree refuses to delete a repo checkout', async () => {
     await assert.rejects(() => removeWorktree(repo, miswired), /refusing to remove/);
 
     assert.ok(existsSync(join(repo, 'README.md')), 'checkout untouched');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('recordTurnSnapshot: records the tree without moving the branch or dirtying the index', async () => {
+  const repo = initRepo();
+  try {
+    const ws = await ensureWorkspace(repo, 'osm', { mode: 'in-place' });
+    const headBefore = git(repo, ['rev-parse', 'HEAD']).trim();
+
+    const base = await snapshotTree(ws);
+    writeFileSync(join(repo, 'new.txt'), 'hello\n');
+    const { diff, tree } = await turnChanges(ws, base);
+    assert.match(diff, /new\.txt/);
+
+    const sha = await recordTurnSnapshot(ws, 'osm', tree, 'turn one');
+    assert.ok(sha, 'snapshot recorded');
+
+    // The user's branch is untouched: same HEAD, and the work is still uncommitted.
+    assert.equal(git(repo, ['rev-parse', 'HEAD']).trim(), headBefore, 'HEAD did not move');
+    assert.match(git(repo, ['status', '--porcelain']), /\?\? new\.txt/, 'still uncommitted');
+    // Nothing was staged on the real index either.
+    assert.equal(git(repo, ['diff', '--cached', '--name-only']).trim(), '', 'index clean');
+
+    // But the turn is recoverable from the ref.
+    assert.equal(git(repo, ['rev-parse', turnSnapshotRef('osm')]).trim(), sha);
+    assert.equal(git(repo, ['show', `${sha}:new.txt`]), 'hello\n');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('recordTurnSnapshot: chains each turn onto the last so a session is walkable', async () => {
+  const repo = initRepo();
+  try {
+    const ws = await ensureWorkspace(repo, 'osm', { mode: 'in-place' });
+
+    const first = await snapshotTree(ws);
+    writeFileSync(join(repo, 'a.txt'), 'a\n');
+    const one = await recordTurnSnapshot(ws, 'osm', (await turnChanges(ws, first)).tree, 'turn one');
+
+    const second = await snapshotTree(ws);
+    writeFileSync(join(repo, 'b.txt'), 'b\n');
+    const two = await recordTurnSnapshot(ws, 'osm', (await turnChanges(ws, second)).tree, 'turn two');
+
+    assert.ok(one);
+    assert.ok(two);
+    assert.notEqual(one, two);
+    assert.equal(git(repo, ['rev-parse', `${two}^`]).trim(), one, 'turn two parents turn one');
+    // The ref walks both turns, and neither is on any branch.
+    const log = git(repo, ['log', '--format=%s', turnSnapshotRef('osm')]).trim().split('\n');
+    assert.deepEqual(log, ['turn two', 'turn one']);
+    assert.equal(git(repo, ['branch', '--contains', two, '--format=%(refname)']).trim(), '', 'not on a branch');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('recordTurnSnapshot: the first turn has no parent', async () => {
+  const repo = initRepo();
+  try {
+    const ws = await ensureWorkspace(repo, 'osm', { mode: 'in-place' });
+    const base = await snapshotTree(ws);
+    writeFileSync(join(repo, 'a.txt'), 'a\n');
+    const sha = await recordTurnSnapshot(ws, 'osm', (await turnChanges(ws, base)).tree, 'first');
+    assert.ok(sha);
+    assert.equal(git(repo, ['rev-list', '--count', sha]).trim(), '1');
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }

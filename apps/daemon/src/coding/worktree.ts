@@ -112,14 +112,47 @@ export async function snapshotTree(ws: Workspace): Promise<string> {
 }
 
 /** This turn's work, as a diff and as the paths it touched — read from a single
- *  post-turn snapshot, so the two can never disagree about what changed. */
-export async function turnChanges(ws: Workspace, baseTree: string): Promise<{ diff: string; paths: string[] }> {
+ *  post-turn snapshot, so the two can never disagree about what changed. The `tree`
+ *  is that snapshot, returned so a caller can park it ({@link recordTurnSnapshot})
+ *  rather than read the workspace a second time. */
+export async function turnChanges(ws: Workspace, baseTree: string): Promise<{ diff: string; paths: string[]; tree: string }> {
   const head = await snapshotTree(ws);
   const [diff, names] = await Promise.all([
     git(ws.path, ['diff', '--no-color', baseTree, head]),
     git(ws.path, ['diff', '--name-only', '-z', baseTree, head]),
   ]);
-  return { diff, paths: names.split('\0').filter(Boolean) };
+  return { diff, paths: names.split('\0').filter(Boolean), tree: head };
+}
+
+/** Where in-place turn snapshots are chained. Under `refs/lucid/`, so it is invisible to
+ *  `git log`, `git branch`, and a `git push` of the user's refspecs. */
+export function turnSnapshotRef(repoId: string): string {
+  return `refs/lucid/turns/${slug(repoId)}`;
+}
+
+/**
+ * Park this turn's tree as a commit under {@link turnSnapshotRef}, touching neither the
+ * branch, the index, nor the working tree.
+ *
+ * In-place mode leaves the user's checkout dirty rather than committing onto their branch
+ * (#128) — but auto mode never stops to ask, so a turn still needs somewhere to rewind to.
+ * That's this: a rewind point that never enters the history the user is about to open a PR
+ * from. Each snapshot parents the last, so a session's turns are walkable with `git log
+ * refs/lucid/turns/<repoId>` and recoverable with `git restore --source=<sha> -- <paths>`.
+ *
+ * Returns the new sha, or null if git refused (never fatal — the turn's work is on disk).
+ */
+export async function recordTurnSnapshot(ws: Workspace, repoId: string, tree: string, message: string): Promise<string | null> {
+  const ref = turnSnapshotRef(repoId);
+  try {
+    // `--verify --quiet` exits non-zero on the first turn, when the ref doesn't exist yet.
+    const parent = await git(ws.path, ['rev-parse', '--verify', '--quiet', ref]).then((s) => s.trim(), () => '');
+    const sha = (await git(ws.path, ['commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', message])).trim();
+    await git(ws.path, ['update-ref', ref, sha]);
+    return sha;
+  } catch {
+    return null;
+  }
 }
 
 /**

@@ -2,7 +2,7 @@ import type { AgentExecutor, ExecutorStreamEvent } from '@lucidity/runtime';
 import type { WorkspaceMode } from '@lucidity/shared';
 import type { RepoEntry } from '../config.js';
 import { resolveRepo } from './repos.js';
-import { ensureWorkspace, snapshotTree, turnChanges, commitWorkspace, type Workspace } from './worktree.js';
+import { ensureWorkspace, snapshotTree, turnChanges, commitWorkspace, recordTurnSnapshot, type Workspace } from './worktree.js';
 import { consumeResumed, isAbortError, RESUME_CODE_FIRST_OUTPUT_MS, STREAM_IDLE_MS } from '../streamDeadline.js';
 
 /** Absolute backstop for one coding turn, handed to the executor as its hard cap so
@@ -161,21 +161,32 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
   // Set once we abandon the resume and restart fresh: the `done` we emit then came from a
   // memoryless session, so we flag it for the phone (see the fallback branch below).
   let fellBackToFresh = false;
-  // Route one run event to the phone. A `done` also snapshots + commits the diff.
+  // Route one run event to the phone. A `done` also snapshots the diff, and — in worktree
+  // mode only — commits it.
   const handle = async (ev: ExecutorStreamEvent): Promise<void> => {
     if (ev.type === 'delta') {
       send({ type: 'delta', requestId: req.id, text: ev.text });
     } else if (ev.type === 'tool_call') {
       send({ type: 'tool_call', requestId: req.id, name: ev.name, phase: ev.phase });
     } else if (ev.type === 'done') {
-      const { diff, paths } = await turnChanges(ws, baseTree).catch(() => ({ diff: '', paths: [] as string[] }));
-      // Commit this turn's work — scoped to the paths it touched — so it persists and
-      // the next turn builds on it. In worktree mode that's the session's lucid/<repoId>
-      // branch, which the user can `git checkout` on the Mac; in-place it's their live
-      // branch, and the pathspec is what leaves their other WIP uncommitted. Each commit
-      // is also the only undo point a turn gets, since auto mode never asks. (Apply/merge
-      // from the phone is #280.)
-      if (diff.trim()) await commitWorkspace(ws, codeCommitMessage(req.prompt, ev.text), paths).catch(() => false);
+      const { diff, paths, tree } = await turnChanges(ws, baseTree).catch(() => ({ diff: '', paths: [] as string[], tree: '' }));
+      // The two modes want opposite things from a commit, so they get different answers (#128).
+      //
+      // Worktree: `lucid/<repoId>` is Lucid's own branch, and `ensureWorkspace(fresh)` resets it
+      // to HEAD on a new session — so an uncommitted turn is simply lost (#119). Commit it,
+      // scoped to the paths this turn touched.
+      //
+      // In-place: the branch is the user's, and they may be about to open a PR from it. The turn
+      // needs an undo point, not a place in their history — so park the tree under refs/lucid/
+      // and leave the checkout dirty for them to commit deliberately. Their unrelated WIP is
+      // already excluded from `diff`, which was taken against a pre-turn snapshot.
+      if (diff.trim()) {
+        if (ws.mode === 'in-place') {
+          await recordTurnSnapshot(ws, req.repoId, tree, codeCommitMessage(req.prompt, ev.text)).catch(() => null);
+        } else {
+          await commitWorkspace(ws, codeCommitMessage(req.prompt, ev.text), paths).catch(() => false);
+        }
+      }
       send({ type: 'code_result', requestId: req.id, branch: ws.branch, diff, summary: ev.text, mode: ws.mode });
       send({
         type: 'done',
