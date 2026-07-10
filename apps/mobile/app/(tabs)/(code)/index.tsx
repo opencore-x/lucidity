@@ -19,9 +19,6 @@ import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
 
 const NEW_REPO = '__new__';
 
-/** Branches where an unreviewed, unprompted commit is worth one confirmation (#121). */
-const TRUNK_BRANCHES = new Set(['main', 'master', 'trunk']);
-
 /**
  * What the Mac has said about coding in a checkout (#121). The daemon answers `repos` with
  * `allowInPlace` per repo, so the three real answers are distinguishable — and must be, because
@@ -162,7 +159,7 @@ export default function CodeScreen() {
   const glowStyle = useEnvStore((s) => s.glowStyle);
   const glowIdle = useEnvStore((s) => s.glowIdle);
 
-  const { sessions, status, closeCode, daemonConnected, machine, repos, modeFor, setRepoMode, turnBranches, trunkWarned, markTrunkWarned, activeRepo, setActiveRepo, openRepos, openRepo, needsAttention, hydrated, setViewing, code, reconnect, stop, closeSession, clearSession, cloneRepo, getSnapshot, getDiagLog } =
+  const { sessions, status, closeCode, daemonConnected, machine, repos, modeFor, setRepoMode, turnBranches, activeRepo, setActiveRepo, openRepos, openRepo, needsAttention, hydrated, setViewing, code, reconnect, stop, closeSession, clearSession, cloneRepo, getSnapshot, getDiagLog } =
     useLucid();
   const messages = activeRepo != null ? sessions[activeRepo] ?? EMPTY_MESSAGES : EMPTY_MESSAGES;
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
@@ -247,13 +244,13 @@ export default function CodeScreen() {
   /**
    * Send a coding turn, stopping first if the user should see where it's about to land.
    *
-   * Both checks only exist in-place, and both are about the branch — because in-place is the
-   * only mode where the branch is the user's, and where the Mac can move it between turns.
+   * The check only exists in-place — that's the only mode where the branch is the user's and
+   * where the Mac can move it between turns. It fires whenever the live branch has drifted from
+   * the one this session last worked on, because that's new information every time.
    *
-   * The trunk warning fires once per repo and then never again: this is a trunk-based
-   * workflow, so committing onto `main` is a thing the user may well mean. The branch-moved
-   * note fires whenever the live branch has drifted from the one this session last committed
-   * to, because that's new information every time.
+   * There used to be a second dialog warning before Lucid committed onto `main`. Since #128 a
+   * turn commits nothing in-place — it leaves the checkout dirty — so there is no history to
+   * protect and nothing to warn about.
    */
   const submit = React.useCallback(
     (prompt: string) => {
@@ -262,35 +259,19 @@ export default function CodeScreen() {
 
       const live = activeRow?.branch;
       // Send the branch these dialogs are reasoning about. If the Mac has moved on since this
-      // cache was filled, the daemon refuses the turn rather than silently committing elsewhere.
+      // cache was filled, the daemon refuses the turn rather than silently writing elsewhere.
       const send = () => code(activeRepo, prompt, live);
       const last = turnBranches[activeRepo];
       if (live && last && live !== last) {
         return Alert.alert(
           'Your checkout moved',
-          `Lucid last committed to ${last}, but ${machine ?? 'your Mac'} is on ${live} now. This turn commits there instead.`,
-          [{ text: 'Cancel', style: 'cancel' }, { text: `Commit to ${live}`, onPress: send }],
-        );
-      }
-      if (live && TRUNK_BRANCHES.has(live) && !trunkWarned.includes(activeRepo)) {
-        return Alert.alert(
-          `Commit straight to ${live}?`,
-          `Lucid commits each turn as it finishes, and auto mode doesn't stop to ask. On ${live} that means no branch to throw away if a turn goes wrong.\n\nYou won't be asked again for this repo.`,
-          [
-            { text: 'Cancel', style: 'cancel' },
-            {
-              text: 'Go ahead',
-              onPress: () => {
-                markTrunkWarned(activeRepo);
-                send();
-              },
-            },
-          ],
+          `Lucid last worked on ${last}, but ${machine ?? 'your Mac'} is on ${live} now. This turn edits your checkout there, and leaves the changes uncommitted.`,
+          [{ text: 'Cancel', style: 'cancel' }, { text: `Work on ${live}`, onPress: send }],
         );
       }
       send();
     },
-    [activeRepo, activeMode, activeRow, turnBranches, trunkWarned, markTrunkWarned, machine, code],
+    [activeRepo, activeRow, turnBranches, machine, code],
   );
 
   // While focused with a repo open the user is viewing it — clears its attention dot;
