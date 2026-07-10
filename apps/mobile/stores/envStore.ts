@@ -75,9 +75,12 @@ export const useEnvStore = create<EnvState>()(
       // the box; users can switch styles or turn it off in Settings → Chat Glow.
       glowStyle: 'soft',
       glowIdle: true,
-      // Worktree out of the box: a new user never has to choose, and never has Lucid
-      // writing into a checkout they didn't point it at.
-      defaultWorkspaceMode: 'worktree',
+      // The checkout, out of the box: the repos a new user has are the ones they're already
+      // working in, so a turn should pick up the branch and the uncommitted work they left
+      // there. Safe as a default because an in-place turn doesn't commit — it parks an undo
+      // point under `refs/lucid/` and leaves the tree dirty to review. A daemon that sets
+      // `allowInPlace: false` still overrides this: `modeFor` downgrades it to worktree.
+      defaultWorkspaceMode: 'in-place',
       setEnv: (env) => set({ env }),
       setDevUrl: (devUrl) => set({ devUrl }),
       setDeveloperMode: (developerMode) => set({ developerMode }),
@@ -90,6 +93,23 @@ export const useEnvStore = create<EnvState>()(
     {
       name: 'lucidity-env',
       storage: createJSONStorage(() => secureStorage),
+      version: 1,
+      /**
+       * v0 → v1: move installs onto the new `in-place` workspace default. Without this only
+       * fresh installs would get it — a persisted `'worktree'` would win forever.
+       *
+       * A blanket move, because the blob records the VALUE and not whether the user chose it:
+       * someone who deliberately picked worktree looks exactly like someone who never opened
+       * the setting. That's tolerable exactly once, while the setting is new — it costs a
+       * deliberate chooser one trip back to Settings, and per-repo modes are untouched. Don't
+       * reach for this shape again; a future default change needs a "user has set this" flag.
+       */
+      migrate: (persisted, version) => {
+        const state = persisted as Partial<EnvState> | undefined;
+        if (!state) return state;
+        if (version < 1) return { ...state, defaultWorkspaceMode: 'in-place' as WorkspaceMode };
+        return state;
+      },
       // Persist only the user's choices (not the computed getter / actions).
       partialize: (state) => ({
         env: state.env,
