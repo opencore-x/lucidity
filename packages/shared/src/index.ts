@@ -12,6 +12,7 @@ export {
   PROJECT_ACCESS_VALUES,
   SENDER_KINDS,
   HARNESS_REQUEST_KINDS,
+  WORKSPACE_MODES,
 } from './constants.js';
 
 // Notes
@@ -113,6 +114,7 @@ export type {
   ProjectAccess,
   SenderKind,
   HarnessRequestKind,
+  WorkspaceMode,
   AskRequest,
   BriefingRequest,
   JournalRequest,

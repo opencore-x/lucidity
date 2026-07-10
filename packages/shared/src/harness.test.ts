@@ -52,6 +52,41 @@ test('code request rejects a missing repoId', () => {
   assert.throws(() => HarnessRequestSchema.parse({ id: ID, kind: 'code', prompt: 'do a thing' }));
 });
 
+test('code request carries an optional workspace mode, absent for a pre-#121 phone', () => {
+  const base = { id: ID, kind: 'code' as const, repoId: 'lucidity', prompt: 'continue' };
+  assert.equal(HarnessRequestSchema.parse(base).kind === 'code' && HarnessRequestSchema.parse(base).mode, undefined);
+
+  const inPlace = HarnessRequestSchema.parse({ ...base, mode: 'in-place' });
+  assert.equal(inPlace.kind === 'code' && inPlace.mode, 'in-place');
+
+  assert.throws(() => HarnessRequestSchema.parse({ ...base, mode: 'wherever' }));
+});
+
+test('code request carries the branch the phone expects, for the daemon to check', () => {
+  const parsed = HarnessRequestSchema.parse({
+    id: ID,
+    kind: 'code',
+    repoId: 'lucidity',
+    prompt: 'continue',
+    mode: 'in-place',
+    expectedBranch: 'feature/wip',
+  });
+  assert.equal(parsed.kind === 'code' && parsed.expectedBranch, 'feature/wip');
+});
+
+test('repos response carries each repo\'s live branch and in-place stance', () => {
+  const parsed = HarnessResponseSchema.parse({
+    requestId: ID,
+    kind: 'repos',
+    repos: [
+      { id: 'opencore/lucidity', branch: 'main', allowInPlace: true },
+      { id: 'legacy' }, // an older daemon: id only, no branch, no stance
+    ],
+  });
+  assert.equal(parsed.kind === 'repos' && parsed.repos[0]?.branch, 'main');
+  assert.equal(parsed.kind === 'repos' && parsed.repos[1]?.allowInPlace, undefined);
+});
+
 test('approval request/response round-trip with a decision', () => {
   const req = ApprovalRequestSchema.parse({
     type: 'approval_request',

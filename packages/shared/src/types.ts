@@ -7,6 +7,7 @@ import {
   SENDER_KINDS,
   HARNESS_REQUEST_KINDS,
   APPROVAL_DECISIONS,
+  WORKSPACE_MODES,
 } from './constants.js';
 import {
   TaskSchema,
@@ -107,6 +108,9 @@ export type ProjectAccess = (typeof PROJECT_ACCESS_VALUES)[number];
 // Lucid harness wire contract (M6)
 export type SenderKind = (typeof SENDER_KINDS)[number];
 export type HarnessRequestKind = (typeof HARNESS_REQUEST_KINDS)[number];
+
+// Where a coding turn runs (#121): a linked worktree, or the user's checkout itself.
+export type WorkspaceMode = (typeof WORKSPACE_MODES)[number];
 
 // Per-variant inputs use z.input so client-set defaults (senderKind) stay
 // optional at construction; the validated union (HarnessRequest) has them filled.
