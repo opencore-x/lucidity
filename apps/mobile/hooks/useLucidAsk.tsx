@@ -2,8 +2,9 @@ import * as React from 'react';
 import { AppState } from 'react-native';
 import Constants from 'expo-constants';
 import { useAuth } from '@clerk/clerk-expo';
+import type { WorkspaceMode } from '@lucidity/shared';
 import { useEnvStore, PROD_API_URL } from '@/stores/envStore';
-import { LucidRoomClient, roomWsUrl, type RoomStatus, type AskCallbacks } from '@/lib/roomClient';
+import { LucidRoomClient, roomWsUrl, type RoomStatus, type AskCallbacks, type RepoRow } from '@/lib/roomClient';
 import { loadSessions, saveSessions } from '@/lib/sessionStore';
 
 export interface AskMessage {
@@ -119,7 +120,17 @@ function useLucidAskState() {
   const [hydrated, setHydrated] = React.useState(false);
   const [status, setStatus] = React.useState<RoomStatus>('idle');
   const [closeCode, setCloseCode] = React.useState<number | null>(null);
-  const [repos, setRepos] = React.useState<{ id: string }[]>([]);
+  const [repos, setRepos] = React.useState<RepoRow[]>([]);
+  // Where each repo's turns run (#121) — sticky per repo, persisted, phone-owned. A repo
+  // absent here is in worktree mode, which is the default a new user never has to choose.
+  const [modes, setModes] = React.useState<Record<string, WorkspaceMode>>({});
+  // The branch each repo's last turn actually committed onto, straight from `code_result`.
+  // In-place, the Mac can move off that branch between turns — comparing it to the live
+  // branch is the only way the phone can notice and say so before Lucid writes again.
+  const [turnBranches, setTurnBranches] = React.useState<Record<string, string>>({});
+  // Repos we've already warned about committing straight onto a trunk branch. Warn once,
+  // then get out of the way — this is a trunk-based workflow, not a mistake per se.
+  const [trunkWarned, setTrunkWarned] = React.useState<string[]>([]);
   // Daemon presence pushed by the server: is the Mac's daemon connected, and its
   // name. `machine` sticks once learned (so we can name it even while reconnecting);
   // `daemonConnected` resets whenever our own socket isn't open (we can't know then).
@@ -205,6 +216,9 @@ function useLucidAskState() {
         const withActive =
           data.activeRepo && !seeded.includes(data.activeRepo) ? [...seeded, data.activeRepo] : seeded;
         setOpenRepos(withActive);
+        setModes(data.modes ?? {});
+        setTurnBranches(data.turnBranches ?? {});
+        setTrunkWarned(data.trunkWarned ?? []);
       }
       hydratedRef.current = true;
       if (alive) setHydrated(true);
@@ -217,9 +231,12 @@ function useLucidAskState() {
   // …then persist (debounced) on any change, once hydration is done.
   React.useEffect(() => {
     if (!hydratedRef.current) return;
-    const t = setTimeout(() => void saveSessions({ sessions, sessionIds, activeRepo, openRepos }), 600);
+    const t = setTimeout(
+      () => void saveSessions({ sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, trunkWarned }),
+      600,
+    );
     return () => clearTimeout(t);
-  }, [sessions, sessionIds, activeRepo, openRepos]);
+  }, [sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, trunkWarned]);
 
   // Mark a session as the one being viewed (or null when nothing specific is). Opening
   // a session clears its attention dot. Called by each screen on focus / view change.
@@ -311,6 +328,7 @@ function useLucidAskState() {
         onCodeResult: (diff, branch) => {
           flush();
           patch((m) => ({ ...resumed(m), diff, branch, state: 'streaming' }));
+          if (branch) setTurnBranches((prev) => (prev[session] === branch ? prev : { ...prev, [session]: branch }));
         },
         onDone: (full, meta) => {
           flush();
@@ -368,15 +386,32 @@ function useLucidAskState() {
     [runTurn, sessionIds],
   );
 
-  // The Code tab: code in `repoId`, resuming that repo's prior Claude session.
+  // Re-read the daemon's repo list (ids, live branches, in-place stance). Called on connect,
+  // and again whenever a turn is refused — the usual reason is a branch this cache got wrong.
+  const refreshRepos = React.useCallback(() => {
+    clientRef.current?.listRepos(setRepos);
+  }, []);
+
+  // The Code tab: code in `repoId`, resuming that repo's prior Claude session, in the
+  // workspace that repo is set to (#121). `expectedBranch` is what the caller last showed
+  // the user, so the daemon can refuse a turn aimed at a branch that has since moved.
   const code = React.useCallback(
-    (repoId: string, prompt: string) => {
+    (repoId: string, prompt: string, expectedBranch?: string) => {
       const client = clientRef.current;
       const p = prompt.trim();
       if (!client || !p || !repoId) return;
-      runTurn(repoId, p, (cb) => client.code(repoId, p, cb, sessionIds[repoId]));
+      runTurn(repoId, p, (cb) =>
+        client.code(
+          repoId,
+          p,
+          { ...cb, onError: (m) => { refreshRepos(); cb.onError(m); } },
+          sessionIds[repoId],
+          modes[repoId],
+          expectedBranch,
+        ),
+      );
     },
-    [runTurn, sessionIds],
+    [runTurn, sessionIds, modes, refreshRepos],
   );
 
   const briefing = React.useCallback(
@@ -458,7 +493,34 @@ function useLucidAskState() {
       next.delete(key);
       return next;
     });
+    // The recorded branch belonged to a conversation that no longer exists — keeping it would
+    // have the next turn compare against a session the user already discarded.
+    setTurnBranches((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
   }, []);
+
+  // Remember we've warned about this repo's trunk branch, so the warning fires once and then
+  // stays out of the way. Survives a cleared conversation — it's about the repo, not the thread.
+  const markTrunkWarned = React.useCallback((repoId: string) => {
+    setTrunkWarned((prev) => (prev.includes(repoId) ? prev : [...prev, repoId]));
+  }, []);
+
+  // Switch where a repo's turns run (#121). Claude Code keys session history by working
+  // directory, so the new workspace is a different cwd and the old resume handle is dead
+  // there — a turn sent with it would hang until the daemon's first-output deadline gave
+  // up. Clear the session outright instead: the conversation is genuinely over, and the
+  // caller has already warned the user. The tab and the repo's files are untouched.
+  const setRepoMode = React.useCallback(
+    (repoId: string, mode: WorkspaceMode) => {
+      setModes((prev) => (prev[repoId] === mode ? prev : { ...prev, [repoId]: mode }));
+      clearSession(repoId);
+    },
+    [clearSession],
+  );
 
   // Clone a repo from a git URL (#78). Streams progress to `onProgress`; on success
   // refreshes the picker, opens the new repo session, and calls `onDone(repoId)`.
@@ -491,6 +553,11 @@ function useLucidAskState() {
       daemonConnected,
       machine,
       repos,
+      modes,
+      setRepoMode,
+      turnBranches,
+      trunkWarned,
+      markTrunkWarned,
       activeRepo,
       setActiveRepo,
       openRepos,
@@ -517,6 +584,11 @@ function useLucidAskState() {
       daemonConnected,
       machine,
       repos,
+      modes,
+      setRepoMode,
+      turnBranches,
+      trunkWarned,
+      markTrunkWarned,
       activeRepo,
       openRepos,
       openRepo,

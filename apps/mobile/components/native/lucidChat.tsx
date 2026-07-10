@@ -3,7 +3,7 @@ import { View, Text, Pressable, ActivityIndicator, Modal, TextInput } from 'reac
 import * as Clipboard from 'expo-clipboard';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
-import { Host, ZStack, VStack, HStack, ScrollView, Image, Button, ContextMenu, ProgressView, Spacer, Text as UIText, useNativeState } from '@expo/ui/swift-ui';
+import { Host, ZStack, VStack, HStack, ScrollView, Image, Button, ContextMenu, Menu, Section, ProgressView, Spacer, Text as UIText, useNativeState } from '@expo/ui/swift-ui';
 import {
   frame,
   padding,
@@ -29,6 +29,7 @@ import {
   symbolEffect,
   lineLimit,
 } from '@expo/ui/swift-ui/modifiers';
+import type { WorkspaceMode } from '@lucidity/shared';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import { LucidComposer, type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { COLORS } from '@/lib/theme';
@@ -91,11 +92,6 @@ export function shortRepo(repoId: string): string {
   return i >= 0 ? repoId.slice(i + 1) : repoId;
 }
 
-/** owner/name → owner. Empty when the id carries no owner, which reads as "no subtitle". */
-export function repoOwner(repoId: string): string {
-  const i = repoId.lastIndexOf('/');
-  return i >= 0 ? repoId.slice(0, i) : '';
-}
 
 /**
  * A two-line nav-bar title: the title, with a small muted subtitle beneath it.
@@ -108,19 +104,101 @@ export function repoOwner(repoId: string): string {
  *
  * `headerTitleStyle` no longer applies once a custom element is used, hence the explicit sizes:
  * 17pt semibold is the standard iOS nav title, and the subtitle sits a hair under it.
+ *
+ * `subtitleView` replaces the muted line with an interactive element — the Code tab passes a
+ * {@link WorkspaceMenu} so the subtitle both *says* where Lucid is working and *changes* it.
  */
-export function HeaderTitle({ title, subtitle, scheme }: { title: string; subtitle?: string | null; scheme: 'dark' | 'light' }) {
+export function HeaderTitle({
+  title,
+  subtitle,
+  subtitleView,
+  scheme,
+}: {
+  title: string;
+  subtitle?: string | null;
+  subtitleView?: React.ReactNode;
+  scheme: 'dark' | 'light';
+}) {
   return (
     <View style={{ alignItems: 'center' }}>
       <Text numberOfLines={1} style={{ fontSize: 17, fontWeight: '600', color: COLORS[scheme].foreground }}>
         {title}
       </Text>
-      {subtitle ? (
-        <Text numberOfLines={1} style={{ fontSize: 11, color: MUTED, marginTop: 1 }}>
-          {subtitle}
-        </Text>
-      ) : null}
+      {subtitleView ??
+        (subtitle ? (
+          <Text numberOfLines={1} style={{ fontSize: 11, color: MUTED, marginTop: 1 }}>
+            {subtitle}
+          </Text>
+        ) : null)}
     </View>
+  );
+}
+
+/** The branch a worktree-mode session commits onto. Mirrors the daemon's `sessionBranch()`
+ *  (apps/daemon/src/coding/worktree.ts) — the two must agree or the subtitle lies. */
+export function sessionBranchName(repoId: string): string {
+  return `lucid/${repoId.replace(/[^A-Za-z0-9._-]/g, '-')}`;
+}
+
+/** How a repo's workspace reads in the nav subtitle: the branch Lucid commits onto, plus a
+ *  marker when that branch is the user's own live checkout rather than an isolated worktree.
+ *  The branch is unknown until the daemon answers `repos` (and on a detached HEAD it never
+ *  arrives), so in-place falls back to naming the checkout rather than guessing a branch. */
+export function workspaceLabel(repoId: string, mode: WorkspaceMode, branch?: string): string {
+  if (mode === 'in-place') return branch ? `${branch} · in place` : 'your checkout · in place';
+  return sessionBranchName(repoId);
+}
+
+/**
+ * The nav subtitle as a menu: it names the workspace this session runs in, and switches it.
+ *
+ * Switching is never silent. Both directions end the conversation (Claude Code keys session
+ * history by cwd, and the two modes are different directories), and switching *to* a worktree
+ * additionally resets `lucid/<repo>` to HEAD on the next turn — so `onSelect` is expected to
+ * confirm before it commits. In-place is hidden outright when the daemon vetoes it, rather
+ * than shown-but-disabled: a machine that refuses should not advertise the option.
+ */
+export function WorkspaceMenu({
+  repoId,
+  mode,
+  branch,
+  allowInPlace,
+  scheme,
+  onSelect,
+}: {
+  repoId: string;
+  mode: WorkspaceMode;
+  branch?: string;
+  allowInPlace?: boolean;
+  scheme: 'dark' | 'light';
+  onSelect: (mode: WorkspaceMode) => void;
+}) {
+  const label = workspaceLabel(repoId, mode, branch);
+  if (!allowInPlace) {
+    return (
+      <Text numberOfLines={1} style={{ fontSize: 11, color: MUTED, marginTop: 1 }}>
+        {label}
+      </Text>
+    );
+  }
+  return (
+    <Host matchContents colorScheme={scheme} style={{ marginTop: 1 }}>
+      <Menu
+        label={<UIText modifiers={[foregroundStyle(MUTED), font({ size: 11 })]}>{`${label}  ⌄`}</UIText>}>
+        <Section title="Lucid works in">
+          <Button
+            label={sessionBranchName(repoId)}
+            systemImage={mode === 'worktree' ? 'checkmark' : 'arrow.branch'}
+            onPress={() => onSelect('worktree')}
+          />
+          <Button
+            label={branch ? `${branch} (your checkout)` : 'your checkout'}
+            systemImage={mode === 'in-place' ? 'checkmark' : 'pencil.and.outline'}
+            onPress={() => onSelect('in-place')}
+          />
+        </Section>
+      </Menu>
+    </Host>
   );
 }
 
