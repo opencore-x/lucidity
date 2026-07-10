@@ -7,6 +7,7 @@ import { ThemeProvider } from 'expo-router/react-navigation';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PortalHost } from '@rn-primitives/portal';
 import { Toast } from '@/components/Toast';
+import { DevBadge } from '@/components/DevBadge';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { Stack } from 'expo-router';
 import * as Font from 'expo-font';
@@ -58,6 +59,7 @@ export default function RootLayout() {
                 <Routes />
                 <PortalHost />
                 <Toast />
+                <DevBadge />
               </BottomSheetModalProvider>
             </ThemeProvider>
           </ApiProvider>
