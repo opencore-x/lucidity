@@ -112,20 +112,30 @@ function SessionActionsMenu({
   return (
     <Menu label={<Image systemName="ellipsis" size={FAB_ICON_SIZE} color={ACCENT} modifiers={fabGlass()} />}>
       {/* Where this session works (#121). The nav subtitle spells out the branch, so these two
-          only have to name the choice — a checkmark marks the live one, iOS-menu style. Switching
-          lives here rather than on the subtitle because a custom nav title view is never
-          hit-tested. Hidden only when the Mac has actually refused. */}
+          only have to name the choice. Switching lives here rather than on the subtitle because a
+          custom nav title view is never hit-tested. Hidden only when the Mac has actually refused.
+
+          The two rows are a radio pair: filled disc = live, empty ring = the other. A bare
+          `checkmark` on one row and a semantic icon on the other cannot work here — a Button's
+          systemImage renders on the menu's TRAILING edge, the same slot a real selection tick
+          would occupy, so the tick reads as just another icon and neither row looks chosen. */}
       {inPlace !== 'denied' && inPlace !== 'unknown' ? (
         <Section title="Workspace">
           <Button
             label="Worktree"
-            systemImage={mode === 'worktree' ? 'checkmark' : 'arrow.triangle.branch'}
+            systemImage={mode === 'worktree' ? 'largecircle.fill.circle' : 'circle'}
             onPress={() => onSelectWorkspace('worktree')}
           />
           <Button
             label="Checkout"
             systemImage={
-              mode === 'in-place' ? 'checkmark' : inPlace === 'unsupported' ? 'exclamationmark.triangle' : 'square.and.pencil'
+              mode === 'in-place'
+                ? 'largecircle.fill.circle'
+                : // A mode the daemon would ignore isn't an option you can pick — say so instead
+                  // of offering an empty ring that never fills.
+                  inPlace === 'unsupported'
+                  ? 'exclamationmark.triangle'
+                  : 'circle'
             }
             onPress={() => onSelectWorkspace('in-place')}
           />
