@@ -353,14 +353,14 @@ function TurnStatus({
  *
  * Tool calls used to be spliced into the text at the offset they fired, which cut paragraphs in
  * half — the agent's bookkeeping interrupting its own sentence. Mid-turn only the tool in flight
- * is worth a line; once the turn settles, only the tally is. So: `●  Read…` while streaming,
+ * is worth a line; once the turn settles, only the tally is. So: `Read…` while streaming,
  * `Read and 22 more tools used` after. The ordered record still exists in the Markdown export.
  */
 function ToolLine({ tools, working }: { tools: ToolMark[]; working: boolean }) {
   if (!tools.length) return null;
   const rest = tools.length - 1;
   const label = working
-    ? `●  ${tools[tools.length - 1].name}…`
+    ? `${tools[tools.length - 1].name}…`
     : rest === 0
       ? `${tools[0].name} used`
       : `${tools[0].name} and ${rest} more tool${rest === 1 ? '' : 's'} used`;
