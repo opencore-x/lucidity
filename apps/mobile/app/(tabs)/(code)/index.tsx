@@ -224,7 +224,7 @@ export default function CodeScreen() {
         next === 'in-place'
           ? [
               'Work in your checkout?',
-              `Lucid will edit ${branch ?? 'the branch you have checked out'}${machine ? ` on ${machine}` : ''} directly, alongside your uncommitted changes, and commit only the files it touches.\n\nThis conversation starts over.`,
+              `Lucid will edit ${branch ?? 'the branch you have checked out'}${machine ? ` on ${machine}` : ''} directly, alongside your uncommitted changes, and leave what it touches uncommitted for you to review.\n\nThis conversation starts over.`,
             ]
           : [
               'Switch to a worktree?',

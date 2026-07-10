@@ -41,10 +41,14 @@ export const HARNESS_REQUEST_KINDS = ['ask', 'briefing', 'journal', 'code', 'rep
 // bridge): a mutating/risky tool call auto mode escalated to the human.
 export const APPROVAL_DECISIONS = ['allow', 'deny'] as const;
 
-// Where a `code` turn does its work (#121). 'worktree' — the default — runs in a
-// linked worktree on a `lucid/<repoId>` branch cut from HEAD, so the user's real
-// checkout is untouched. 'in-place' runs in the checkout itself, on whatever branch
-// is live, so Lucid can build on uncommitted work. Opt-in per repo, and only where
-// the daemon's `allowInPlace` permits it.
+// Where a `code` turn does its work (#121). 'worktree' runs in a linked worktree on a
+// `lucid/<repoId>` branch cut from HEAD, so the user's real checkout is untouched.
+// 'in-place' runs in the checkout itself, on whatever branch is live, so Lucid can build
+// on uncommitted work — and only where the daemon's `allowInPlace` permits it.
+//
+// Two different "defaults", don't conflate them: a turn that omits `mode` on the wire is
+// read as 'worktree' (a daemon must never guess its way into someone's checkout), while the
+// phone's default for a repo the user hasn't chosen for is 'in-place'. The phone always
+// sends `mode` explicitly, so the wire default only ever catches an old or non-phone client.
 export const WORKSPACE_MODES = ['worktree', 'in-place'] as const;
 
