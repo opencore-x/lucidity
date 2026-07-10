@@ -698,7 +698,7 @@ export class LucidRoomClient {
       if (!cb) return;
       this.clearTimeout(id);
       this.diag('timeout');
-      this.markLost(id, cb, "Lucid didn't respond. Is your Mac (the Lucid daemon) running and signed in to the same account?");
+      this.markLost(id, cb, "Lucid didn't respond. Is the Lucid daemon running on your computer and signed in to the same account?");
     }, ms);
     this.timers.set(id, timer);
   }

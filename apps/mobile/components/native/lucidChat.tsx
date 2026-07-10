@@ -347,7 +347,7 @@ function TurnStatus({
       ? note || 'Lucid ran into an error.'
       : hasBody
         ? 'This reply was cut off before Lucid finished.'
-        : note || 'Lucid didn’t respond — is your Mac running the daemon?';
+        : note || 'Lucid didn’t respond — is the daemon running on your computer?';
   return (
     <HStack spacing={7} modifiers={[fullWidthLeading]}>
       <Image systemName="exclamationmark.triangle.fill" size={13} color={WARN} />

@@ -15,6 +15,7 @@ import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import { layout } from '@/lib/layout';
+import { hostLabel, hostLabelAtStart } from '@/lib/hostLabel';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
 
 const NEW_REPO = '__new__';
@@ -207,8 +208,8 @@ export default function CodeScreen() {
       // the phone insisted otherwise. Say what's wrong instead of switching to a lie.
       if (next === 'in-place' && inPlace === 'unsupported') {
         Alert.alert(
-          'Update Lucid on your Mac',
-          `${machine ?? 'Your Mac'} is running a version of the Lucid daemon that can't code in a checkout. Rebuild it and restart the service, then try again.`,
+          'Update the Lucid daemon',
+          `${hostLabelAtStart(machine)} is running a version of the Lucid daemon that can't code in a checkout. Rebuild it and restart the service, then try again.`,
         );
         return;
       }
@@ -265,7 +266,7 @@ export default function CodeScreen() {
       if (live && last && live !== last) {
         return Alert.alert(
           'Your checkout moved',
-          `Lucid last worked on ${last}, but ${machine ?? 'your Mac'} is on ${live} now. This turn edits your checkout there, and leaves the changes uncommitted.`,
+          `Lucid last worked on ${last}, but ${hostLabel(machine)} is on ${live} now. This turn edits your checkout there, and leaves the changes uncommitted.`,
           [{ text: 'Cancel', style: 'cancel' }, { text: `Work on ${live}`, onPress: send }],
         );
       }

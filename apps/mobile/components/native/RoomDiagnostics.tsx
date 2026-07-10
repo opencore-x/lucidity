@@ -222,7 +222,7 @@ export function RoomDiagnostics({
               <View style={{ marginBottom: 8 }}>
                 <Row label="status" value={snap.status} color={statusColor(snap.status)} />
                 <Row
-                  label="daemon (Mac)"
+                  label="daemon"
                   value={snap.daemonConnected ? `online${snap.machine ? ` · ${snap.machine}` : ''}` : 'offline — not in this room'}
                   color={snap.daemonConnected ? GREEN : RED}
                 />
