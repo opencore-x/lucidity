@@ -478,8 +478,9 @@ export function ChatSurface({
   scheme: 'dark' | 'light';
   dark: boolean;
   suggestions?: Suggestion[];
-  /** A SwiftUI `Menu` (no Host — it renders inside this surface's Host) floated just above
-   *  the composer on the right, so it rides up with the keyboard. */
+  /** One or more SwiftUI `Menu`s (no Host — they render inside this surface's Host) floated just
+   *  above the composer on the right, so they ride up with the keyboard. Several stack into a
+   *  column, last one nearest the composer. */
   fab?: React.ReactNode;
   /** Height of the transparent blur header the scroll extends *under*. Applied as top padding
    *  on the scroll CONTENT (not an outer view) so the first row clears the header while older
@@ -638,9 +639,9 @@ export function ChatSurface({
             always-visible round glass reveal button — so the input is never fully gone and can't
             get stuck hidden. */}
         <VStack spacing={4} alignment="trailing" modifiers={[frame({ maxWidth: Infinity })]}>
-          {/* A right-aligned column of glass circles: the session fab on top, the reveal button
-              beneath it. The reveal button keeps its 56pt slot even while faded out, so the fab
-              above it never shifts when it crossfades. `.offset` drops the column 30pt toward the
+          {/* A right-aligned column of glass circles: the caller's fabs on top, the reveal button
+              beneath them. The reveal button keeps its 56pt slot even while faded out, so the fabs
+              above it never shift when it crossfades. `.offset` drops the column 30pt toward the
               composer without reflowing it — only 4pt of real spacing is there to give back.
 
               It gets away with overlapping the composer because the composer is `disabled` in

@@ -52,35 +52,24 @@ function sessionDot(id: string, active: string, attention: string[]) {
 
 /**
  * The floating session control — a glass FAB that opens a native menu: the open sessions
- * (switch, each with a state dot), where this session works (#121), then a compact icon row
- * of Close · Clear · New. The + is also mirrored in the header. Host-less on purpose — it
- * renders inside ChatSurface's Host so it rides the keyboard.
+ * (switch, each with a state dot) and New conversation. Everything you do *to* a session
+ * lives one circle up, in <SessionActionsMenu>, so the common act of hopping between repos
+ * isn't buried under the rare ones. The + is also mirrored in the header. Host-less on
+ * purpose — it renders inside ChatSurface's Host so it rides the keyboard.
  */
 function SessionMenu({
   repos,
   active,
   attention,
   hasAttention,
-  mode,
-  inPlace,
   onSwitch,
-  onSelectWorkspace,
-  onShare,
-  onClear,
-  onClose,
   onNew,
 }: {
   repos: string[];
   active: string;
   attention: string[]; // sessions with an unseen finished reply (ready for review)
   hasAttention: boolean; // any background reply is waiting → tint the FAB icon yellow
-  mode: WorkspaceMode; // where the open session's turns run (#121)
-  inPlace: InPlaceSupport; // what the Mac has said about coding in a checkout
   onSwitch: (id: string) => void;
-  onSelectWorkspace: (mode: WorkspaceMode) => void;
-  onShare: () => void;
-  onClear: () => void;
-  onClose: () => void;
   onNew: () => void;
 }) {
   return (
@@ -88,12 +77,40 @@ function SessionMenu({
       label={
         <Image systemName="square.stack" size={FAB_ICON_SIZE} color={hasAttention ? YELLOW : ACCENT} modifiers={fabGlass()} />
       }>
-      {/* Sessions on top — short names to fit the menu width; a dot marks state. */}
+      {/* Short names to fit the menu width; a dot marks state. */}
       <Section title="Sessions">
         {repos.map((r) => (
           <Button key={r} label={shortRepo(r)} systemImage={sessionDot(r, active, attention)} onPress={() => onSwitch(r)} />
         ))}
       </Section>
+      <Button label="New conversation" systemImage="plus" onPress={onNew} />
+    </Menu>
+  );
+}
+
+/**
+ * The session's own controls, on their own glass FAB above the session one: where this session
+ * works (#121), then a compact icon row of Close · Clear · Share. Everything here acts on the
+ * open session, and none of it is something you reach for often — which is why it isn't in the
+ * way of switching sessions.
+ */
+function SessionActionsMenu({
+  mode,
+  inPlace,
+  onSelectWorkspace,
+  onShare,
+  onClear,
+  onClose,
+}: {
+  mode: WorkspaceMode; // where the open session's turns run (#121)
+  inPlace: InPlaceSupport; // what the Mac has said about coding in a checkout
+  onSelectWorkspace: (mode: WorkspaceMode) => void;
+  onShare: () => void;
+  onClear: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Menu label={<Image systemName="ellipsis" size={FAB_ICON_SIZE} color={ACCENT} modifiers={fabGlass()} />}>
       {/* Where this session works (#121). The nav subtitle spells out the branch, so these two
           only have to name the choice — a checkmark marks the live one, iOS-menu style. Switching
           lives here rather than on the subtitle because a custom nav title view is never
@@ -114,13 +131,12 @@ function SessionMenu({
           />
         </Section>
       ) : null}
-      {/* SwiftUI ControlGroup caps the compact icon row at 3 — a 4th item spills to its own
-          full-width row. So the row is close · clear · share; New spills below as "New conversation". */}
+      {/* SwiftUI ControlGroup caps the compact icon row at 3 — a 4th item would spill to its own
+          full-width row. These three are exactly the budget. */}
       <ControlGroup>
         <Button label="Close" systemImage="trash" role="destructive" onPress={onClose} />
         <Button label="Clear" systemImage="eraser" onPress={onClear} />
         <Button label="Share" systemImage="square.and.arrow.up" onPress={onShare} />
-        <Button label="New conversation" systemImage="plus" onPress={onNew} />
       </ControlGroup>
     </Menu>
   );
@@ -328,20 +344,26 @@ export default function CodeScreen() {
             topInset={headerHeight}
             fab={
               activeRepo ? (
-                <SessionMenu
-                  repos={openRepos}
-                  active={activeRepo}
-                  attention={attentionList}
-                  hasAttention={attentionList.length > 0}
-                  mode={activeMode}
-                  inPlace={inPlace}
-                  onSwitch={setActiveRepo}
-                  onSelectWorkspace={switchWorkspace}
-                  onShare={() => void shareConversation(messages, shortRepo(activeRepo))}
-                  onClear={() => clearSession(activeRepo)}
-                  onClose={() => closeSession(activeRepo)}
-                  onNew={() => { composerRef.current?.dismissKeyboard(); setShowWheel(true); }}
-                />
+                // Two circles, stacked by ChatSurface's fab column: the session's controls sit
+                // above the session switcher, which keeps the slot nearest the thumb.
+                <>
+                  <SessionActionsMenu
+                    mode={activeMode}
+                    inPlace={inPlace}
+                    onSelectWorkspace={switchWorkspace}
+                    onShare={() => void shareConversation(messages, shortRepo(activeRepo))}
+                    onClear={() => clearSession(activeRepo)}
+                    onClose={() => closeSession(activeRepo)}
+                  />
+                  <SessionMenu
+                    repos={openRepos}
+                    active={activeRepo}
+                    attention={attentionList}
+                    hasAttention={attentionList.length > 0}
+                    onSwitch={setActiveRepo}
+                    onNew={() => { composerRef.current?.dismissKeyboard(); setShowWheel(true); }}
+                  />
+                </>
               ) : null
             }
           />
