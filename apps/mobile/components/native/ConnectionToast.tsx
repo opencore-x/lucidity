@@ -4,6 +4,7 @@ import Animated, { FadeInUp, FadeOutDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Host, HStack, Image, ProgressView, Text as UIText } from '@expo/ui/swift-ui';
 import { buttonStyle, glassEffect, padding, font } from '@expo/ui/swift-ui/modifiers';
+import { hostLabel, hostLabelAtStart } from '@/lib/hostLabel';
 
 const WARN = '#FF9F0A';
 const DANGER = '#FF6B6B';
@@ -94,15 +95,15 @@ export function ConnectionToast({
     icon = <ProgressView />;
   } else if (state === 'daemonOffline') {
     // Our socket's up but the daemon isn't — a phone retry can't help; it must come
-    // back on the Mac. So: name it, no refresh icon.
-    label = `${machine ?? 'Your Mac'} is offline — start the Lucid daemon`;
+    // back where the daemon runs. So: name it, no refresh icon.
+    label = `${hostLabelAtStart(machine)} is offline — start the Lucid daemon`;
     icon = <Image systemName="exclamationmark.triangle.fill" size={15} color={WARN} />;
   } else if (state === 'unauthorized') {
     label = 'Not signed in — sign in again';
     icon = <Image systemName="person.crop.circle.badge.exclamationmark" size={15} color={WARN} />;
     retry = true;
   } else {
-    label = `Can’t reach Lucid — same Wi‑Fi as ${machine ?? 'your Mac'}?`;
+    label = `Can’t reach Lucid — same Wi‑Fi as ${hostLabel(machine)}?`;
     icon = <Image systemName="wifi.slash" size={15} color={DANGER} />;
     retry = true;
   }

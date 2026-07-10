@@ -53,9 +53,9 @@ const API_KEY_FOOTER =
 const ENV_FOOTER =
   'Choose which backend the app talks to. Production is api.lucidity.my; Development points at a local server.';
 const ROOM_FOOTER =
-  'Ask Lucid’s phone↔Mac relay always uses api.lucidity.my, so chat works everywhere regardless of the environment above. Turn this on only while developing the relay code itself against a local server — your Mac’s daemon must be repointed to the same server.';
+  'Ask Lucid’s phone↔daemon relay always uses api.lucidity.my, so chat works everywhere regardless of the environment above. Turn this on only while developing the relay code itself against a local server — the Lucid daemon on your computer must be repointed to the same server.';
 const WORKSPACE_FOOTER =
-  'Where Lucid codes in a repo you haven’t chosen for yet. Worktree keeps it on its own branch, away from your files. In place lets it continue the work you left uncommitted on your Mac, and commit onto the branch you have checked out. Change any single repo from the menu under its name on the Code tab; sessions already open keep the workspace they started in.';
+  'Where Lucid codes in a repo you haven’t chosen for yet. Worktree keeps it on its own branch, away from your files. In place lets it continue the work you left uncommitted on your computer, and commit onto the branch you have checked out. Change any single repo from the menu under its name on the Code tab; sessions already open keep the workspace they started in.';
 
 /**
  * An icon + label action row with a single controlled icon/text gap. The native
