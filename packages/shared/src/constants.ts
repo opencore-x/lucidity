@@ -41,3 +41,10 @@ export const HARNESS_REQUEST_KINDS = ['ask', 'briefing', 'journal', 'code', 'rep
 // bridge): a mutating/risky tool call auto mode escalated to the human.
 export const APPROVAL_DECISIONS = ['allow', 'deny'] as const;
 
+// Where a `code` turn does its work (#121). 'worktree' — the default — runs in a
+// linked worktree on a `lucid/<repoId>` branch cut from HEAD, so the user's real
+// checkout is untouched. 'in-place' runs in the checkout itself, on whatever branch
+// is live, so Lucid can build on uncommitted work. Opt-in per repo, and only where
+// the daemon's `allowInPlace` permits it.
+export const WORKSPACE_MODES = ['worktree', 'in-place'] as const;
+

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SENDER_KINDS, HARNESS_REQUEST_KINDS, APPROVAL_DECISIONS } from '../constants.js';
+import { SENDER_KINDS, HARNESS_REQUEST_KINDS, APPROVAL_DECISIONS, WORKSPACE_MODES } from '../constants.js';
 
 /**
  * The Lucid harness wire contract (M6). One shape that every transport speaks:
@@ -52,6 +52,15 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
   /** Claude Code session id to continue — threads both the conversation (--resume)
    *  and the files (re-attach the session's lucid/<repoId> branch) across turns. */
   resume: z.string().optional(),
+  /** Where to do the work (#121). Absent → 'worktree', so a daemon on this schema
+   *  still understands a phone that predates the mode picker. The daemon rejects
+   *  'in-place' when its config sets `allowInPlace: false`. */
+  mode: z.enum(WORKSPACE_MODES).optional(),
+  /** The branch the phone believes is checked out, for an `in-place` turn (#121). The phone's
+   *  repo list is a cache — the user can `git checkout` on the Mac between its last refresh
+   *  and this turn — so the daemon rejects the turn when reality disagrees, rather than
+   *  committing onto a branch nobody was shown. Absent → no check. */
+  expectedBranch: z.string().optional(),
 });
 
 // List the repos this daemon will code in (its allowlist ids) — powers the phone's repo picker.
@@ -156,7 +165,18 @@ export const JournalResponseSchema = HarnessResponseBase.extend({
 
 export const RepoListResponseSchema = HarnessResponseBase.extend({
   kind: z.literal('repos'),
-  repos: z.array(z.object({ id: z.string() })),
+  repos: z.array(
+    z.object({
+      id: z.string(),
+      /** The branch currently checked out in the real repo (#121) — what an in-place
+       *  turn would commit onto. Omitted by daemons predating the mode picker, and
+       *  when HEAD is detached. */
+      branch: z.string().optional(),
+      /** Whether this daemon permits in-place turns at all. Absent → treat as false,
+       *  so an older daemon never has the option offered for it. */
+      allowInPlace: z.boolean().optional(),
+    }),
+  ),
 });
 
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
@@ -193,13 +213,16 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     freshStart: z.boolean().optional(),
   }),
   z.object({
-    // The result of a `code` turn (M7): the diff produced in the worktree, ready
-    // for the phone to review (Apply/Discard). Sent after the model's `done`.
+    // The result of a `code` turn (M7): the diff the turn produced, ready for the
+    // phone to review (Apply/Discard). Sent after the model's `done`. `branch` is
+    // the session's `lucid/<repoId>` branch in worktree mode, or the repo's live
+    // branch in-place; `mode` says which, so the phone can trust its own subtitle.
     type: z.literal('code_result'),
     requestId: z.uuidv7(),
     branch: z.string(),
     diff: z.string(),
     summary: z.string().optional(),
+    mode: z.enum(WORKSPACE_MODES).optional(),
   }),
   z.object({
     // The result of a `clone` turn (#78): the new repo's id, once cloned into the
