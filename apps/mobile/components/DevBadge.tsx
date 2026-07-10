@@ -25,12 +25,14 @@ export function DevBadge() {
         position: 'absolute',
         top: insets.top - 22,
         left: 8,
-        paddingHorizontal: 6,
-        paddingVertical: 2,
-        borderRadius: 6,
+        paddingHorizontal: 4,
+        paddingVertical: 1,
+        borderRadius: 4,
         backgroundColor: '#FF9F0A',
       }}>
-      <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.5, color: '#000000' }}>DEV</Text>
+      <Text style={{ fontSize: 6, fontWeight: '700', letterSpacing: 0.4, color: '#000000' }}>
+        DEV
+      </Text>
     </View>
   );
 }
