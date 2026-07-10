@@ -22,6 +22,25 @@ const NEW_REPO = '__new__';
 /** Branches where an unreviewed, unprompted commit is worth one confirmation (#121). */
 const TRUNK_BRANCHES = new Set(['main', 'master', 'trunk']);
 
+/**
+ * What the Mac has said about coding in a checkout (#121). The daemon answers `repos` with
+ * `allowInPlace` per repo, so the three real answers are distinguishable — and must be, because
+ * they look identical from a single boolean:
+ *
+ * - `allowed` / `denied`: the daemon told us, either way.
+ * - `unsupported`: it answered, but predates the field. The option can't work until it's
+ *   rebuilt, and hiding it here is how you spend an evening wondering where the feature went.
+ * - `unknown`: it hasn't answered yet (socket opening, daemon offline). Nothing to act on.
+ */
+type InPlaceSupport = 'allowed' | 'denied' | 'unsupported' | 'unknown';
+
+function inPlaceSupportOf(row: { allowInPlace?: boolean } | undefined): InPlaceSupport {
+  if (!row) return 'unknown';
+  if (row.allowInPlace === true) return 'allowed';
+  if (row.allowInPlace === false) return 'denied';
+  return 'unsupported'; // a daemon from before #121 — it never sends the field
+}
+
 /** Leading dot for a session row — conveys state at a glance (native menus tint every item
  *  the same colour, so state is carried by the dot's shape): filled = the open session,
  *  filled-with-! = a background reply that finished and is ready for review, hollow = idle. */
@@ -43,8 +62,7 @@ function SessionMenu({
   attention,
   hasAttention,
   mode,
-  branch,
-  allowInPlace,
+  inPlace,
   onSwitch,
   onSelectWorkspace,
   onShare,
@@ -57,8 +75,7 @@ function SessionMenu({
   attention: string[]; // sessions with an unseen finished reply (ready for review)
   hasAttention: boolean; // any background reply is waiting → tint the FAB icon yellow
   mode: WorkspaceMode; // where the open session's turns run (#121)
-  branch?: string; // the repo's live branch on the Mac, once the daemon has said
-  allowInPlace?: boolean; // whether that machine permits coding in a checkout at all
+  inPlace: InPlaceSupport; // what the Mac has said about coding in a checkout
   onSwitch: (id: string) => void;
   onSelectWorkspace: (mode: WorkspaceMode) => void;
   onShare: () => void;
@@ -77,19 +94,22 @@ function SessionMenu({
           <Button key={r} label={shortRepo(r)} systemImage={sessionDot(r, active, attention)} onPress={() => onSwitch(r)} />
         ))}
       </Section>
-      {/* Where this session works (#121). The nav subtitle names it; switching it has to live
-          somewhere the touch actually lands, and a custom nav title view is never hit-tested.
-          Omitted when the daemon vetoes in-place — a machine that refuses shouldn't advertise. */}
-      {allowInPlace ? (
+      {/* Where this session works (#121). The nav subtitle spells out the branch, so these two
+          only have to name the choice — a checkmark marks the live one, iOS-menu style. Switching
+          lives here rather than on the subtitle because a custom nav title view is never
+          hit-tested. Hidden only when the Mac has actually refused. */}
+      {inPlace !== 'denied' && inPlace !== 'unknown' ? (
         <Section title="Workspace">
           <Button
-            label={sessionBranchName(active)}
+            label="Worktree"
             systemImage={mode === 'worktree' ? 'checkmark' : 'arrow.triangle.branch'}
             onPress={() => onSelectWorkspace('worktree')}
           />
           <Button
-            label={branch ? `${branch} (your checkout)` : 'your checkout'}
-            systemImage={mode === 'in-place' ? 'checkmark' : 'pencil.and.outline'}
+            label="Checkout"
+            systemImage={
+              mode === 'in-place' ? 'checkmark' : inPlace === 'unsupported' ? 'exclamationmark.triangle' : 'square.and.pencil'
+            }
             onPress={() => onSelectWorkspace('in-place')}
           />
         </Section>
@@ -151,6 +171,7 @@ export default function CodeScreen() {
 
   const activeRow = React.useMemo(() => repos.find((r) => r.id === activeRepo), [repos, activeRepo]);
   const activeMode: WorkspaceMode = activeRepo ? modeFor(activeRepo) : 'worktree';
+  const inPlace = React.useMemo(() => inPlaceSupportOf(activeRow), [activeRow]);
 
   // Confirm a workspace switch before it happens. Both directions end the conversation, so
   // both ask. Only one direction destroys anything: entering worktree mode resets
@@ -159,6 +180,15 @@ export default function CodeScreen() {
   const switchWorkspace = React.useCallback(
     (next: WorkspaceMode) => {
       if (!activeRepo || next === activeMode) return;
+      // An old daemon ignores `mode` entirely, so the turn would quietly run in a worktree while
+      // the phone insisted otherwise. Say what's wrong instead of switching to a lie.
+      if (next === 'in-place' && inPlace === 'unsupported') {
+        Alert.alert(
+          'Update Lucid on your Mac',
+          `${machine ?? 'Your Mac'} is running a version of the Lucid daemon that can't code in a checkout. Rebuild it and restart the service, then try again.`,
+        );
+        return;
+      }
       // A turn in flight is already writing to the old workspace, and switching would clear
       // the session out from under it — its commit would land somewhere the UI no longer shows.
       if (sending) {
@@ -185,7 +215,7 @@ export default function CodeScreen() {
         },
       ]);
     },
-    [activeRepo, activeMode, activeRow, machine, sending, setRepoMode],
+    [activeRepo, activeMode, activeRow, inPlace, machine, sending, setRepoMode],
   );
 
   /**
@@ -304,8 +334,7 @@ export default function CodeScreen() {
                   attention={attentionList}
                   hasAttention={attentionList.length > 0}
                   mode={activeMode}
-                  branch={activeRow?.branch}
-                  allowInPlace={activeRow?.allowInPlace}
+                  inPlace={inPlace}
                   onSwitch={setActiveRepo}
                   onSelectWorkspace={switchWorkspace}
                   onShare={() => void shareConversation(messages, shortRepo(activeRepo))}
