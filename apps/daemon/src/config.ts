@@ -73,6 +73,11 @@ export interface DaemonConfig {
   /** Where phone-initiated clones land (#78). `~` expands. Defaults to the first
    *  `repoRoots` entry. Unset with no roots → phone cloning is disabled. */
   workspaceRoot?: string;
+  /** Whether the phone may run a coding turn directly in a repo's checkout, on its
+   *  live branch, instead of an isolated worktree (#121). Default: true. Set false
+   *  on a machine where Lucid must never touch a working checkout — the option then
+   *  disappears from the phone's picker rather than merely defaulting off. */
+  allowInPlace: boolean;
   /** Chat/ask tool dial (GitHub #98). All groups off by default; user opts in. */
   capabilities: Capabilities;
 }
@@ -90,6 +95,7 @@ const EXAMPLE = `{
   "weeklyReview": true,           // optional; run a weekly review
   "weeklyReviewDay": "sun",       // optional; sun..sat or 0-6
   "weeklyReviewTime": "18:00",    // optional; HH:MM
+  "allowInPlace": true,           // optional; may the phone code in a live checkout, not a worktree?
   "capabilities": {               // optional; Lucid's chat tools — all OFF by default
     "tasks": false,               //   read/edit/delete your Lucidity tasks, projects & notes
     "memory": false               //   let Lucid update its own long-term memory
@@ -201,12 +207,14 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
   const repoRoots = parseRoots(obj['repoRoots'], configPath);
   const workspaceRaw = typeof obj['workspaceRoot'] === 'string' && obj['workspaceRoot'] ? obj['workspaceRoot'] : undefined;
   const workspaceRoot = workspaceRaw ? expandHome(workspaceRaw) : repoRoots[0];
+  const allowInPlace = obj['allowInPlace'] === undefined ? true : obj['allowInPlace'] === true;
 
   const capabilities = parseCapabilities(obj['capabilities'], configPath);
 
   return {
     apiKey, apiUrl, machineName, briefingTime, model, timezone, oauthToken, delivery, vaultPath, notesPath, reflect,
-    chatPort, weeklyReview, weeklyReviewDay, weeklyReviewTime, repos, repoRoots, workspaceRoot, capabilities,
+    chatPort, weeklyReview, weeklyReviewDay, weeklyReviewTime, repos, repoRoots, workspaceRoot, allowInPlace,
+    capabilities,
   };
 }
 

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentExecutor, ExecutorStreamEvent } from '@lucidity/runtime';
@@ -19,8 +19,8 @@ function initRepo(): string {
 }
 
 /** A fake executor whose runStream emits a scripted event list per call. */
-function fakeExecutor(scripts: ExecutorStreamEvent[][]): AgentExecutor & { calls: { resume?: string }[] } {
-  const calls: { resume?: string }[] = [];
+function fakeExecutor(scripts: ExecutorStreamEvent[][]): AgentExecutor & { calls: { resume?: string; cwd?: string }[] } {
+  const calls: { resume?: string; cwd?: string }[] = [];
   return {
     name: 'fake',
     calls,
@@ -28,7 +28,7 @@ function fakeExecutor(scripts: ExecutorStreamEvent[][]): AgentExecutor & { calls
       throw new Error('not used');
     },
     async *runStream(input) {
-      calls.push({ resume: input.resume });
+      calls.push({ resume: input.resume, cwd: input.cwd });
       const script = scripts[calls.length - 1] ?? [];
       for (const ev of script) yield ev;
     },
@@ -291,4 +291,125 @@ test('codeCommitMessage: strips markdown and falls back when the summary is empt
   assert.equal(subjectOf(codeCommitMessage('p', '- `fixed` the thing')), 'Lucid: fixed the thing');
   assert.equal(subjectOf(codeCommitMessage('', '')), 'Lucid: coding turn');
   assert.equal(subjectOf(codeCommitMessage('fix it', '   \n\n  ')), 'Lucid: fix it');
+});
+
+// ---- workspace mode (#121) -------------------------------------------------
+
+test('mode in-place: runs in the checkout, on its live branch, and never resets it', async () => {
+  const repo = initRepo();
+  try {
+    const git = (args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'ignore' });
+    git(['checkout', '-qb', 'feature/wip']);
+    writeFileSync(join(repo, 'wip.txt'), 'unfinished\n');
+
+    const executor = fakeExecutor([[{ type: 'done', text: 'did it', sessionId: 'sid' }]]);
+    const sent: any[] = [];
+    // No `resume` — a fresh conversation, which in worktree mode would reset to HEAD.
+    await runCodeTurn(
+      { id: UUID, repoId: 'osm', prompt: 'hi', mode: 'in-place' },
+      { repos: [{ id: 'osm', path: repo } as any], executor, send: (o) => sent.push(o), allowInPlace: true },
+    );
+
+    assert.equal(executor.calls[0]?.cwd, repo, 'the turn ran in the real checkout');
+    const result = sent.find((m) => m.type === 'code_result');
+    assert.equal(result?.branch, 'feature/wip', 'reports the live branch, not lucid/osm');
+    assert.equal(result?.mode, 'in-place');
+    assert.equal(readFileSync(join(repo, 'wip.txt'), 'utf8'), 'unfinished\n', 'WIP untouched by a fresh session');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('mode in-place is refused when the daemon disallows it', async () => {
+  const repo = initRepo();
+  try {
+    const executor = fakeExecutor([[{ type: 'done', text: 'nope' }]]);
+    const sent: any[] = [];
+    await runCodeTurn(
+      { id: UUID, repoId: 'osm', prompt: 'hi', mode: 'in-place' },
+      { repos: [{ id: 'osm', path: repo } as any], executor, send: (o) => sent.push(o), allowInPlace: false },
+    );
+
+    assert.equal(executor.calls.length, 0, 'the model never ran');
+    assert.match(sent[0]?.message ?? '', /does not allow coding directly in a checkout/);
+    assert.equal(sent.find((m) => m.type === 'code_result'), undefined);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('mode defaults to worktree when absent, so an older phone is unchanged', async () => {
+  const repo = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), 'lucid-wtbase-'));
+  try {
+    const executor = fakeExecutor([[{ type: 'done', text: 'did it' }]]);
+    const sent: any[] = [];
+    await runCodeTurn(
+      { id: UUID, repoId: 'osm', prompt: 'hi' }, // no mode, and allowInPlace unset
+      { repos: [{ id: 'osm', path: repo } as any], executor, send: (o) => sent.push(o), baseDir },
+    );
+
+    assert.equal(executor.calls[0]?.cwd, join(baseDir, 'osm'), 'ran in the session worktree');
+    const result = sent.find((m) => m.type === 'code_result');
+    assert.equal(result?.branch, 'lucid/osm');
+    assert.equal(result?.mode, 'worktree');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('in-place: a turn is refused when the checkout moved off the branch the phone showed', async () => {
+  const repo = initRepo();
+  try {
+    const git = (args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'ignore' });
+    git(['checkout', '-qb', 'feature/wip']);
+    writeFileSync(join(repo, 'wip.txt'), 'unfinished\n');
+
+    const executor = fakeExecutor([[{ type: 'done', text: 'should never run' }]]);
+    const sent: any[] = [];
+    // The phone still believes it's on `main` — its repo list predates the checkout.
+    await runCodeTurn(
+      { id: UUID, repoId: 'osm', prompt: 'hi', mode: 'in-place', expectedBranch: 'main' },
+      { repos: [{ id: 'osm', path: repo } as any], executor, send: (o) => sent.push(o), allowInPlace: true },
+    );
+
+    assert.equal(executor.calls.length, 0, 'the model never ran');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].type, 'error');
+    assert.match(sent[0].message, /on "feature\/wip" now, not "main"/);
+    // Refused BEFORE the snapshot, so nothing in the checkout was read, staged, or committed.
+    assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: repo, encoding: 'utf8' }).trim(), '?? wip.txt');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('in-place: a matching expectedBranch runs, and worktree mode ignores it entirely', async () => {
+  const repo = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), 'lucid-wtbase-'));
+  try {
+    execFileSync('git', ['checkout', '-qb', 'feature/wip'], { cwd: repo, stdio: 'ignore' });
+
+    const inPlace = fakeExecutor([[{ type: 'done', text: 'ok' }]]);
+    const a: any[] = [];
+    await runCodeTurn(
+      { id: UUID, repoId: 'osm', prompt: 'hi', mode: 'in-place', expectedBranch: 'feature/wip' },
+      { repos: [{ id: 'osm', path: repo } as any], executor: inPlace, send: (o) => a.push(o), allowInPlace: true },
+    );
+    assert.equal(inPlace.calls.length, 1, 'matching branch → the turn runs');
+
+    // Worktree mode commits to lucid/<repo>, never the user's branch, so the check is moot.
+    const wt = fakeExecutor([[{ type: 'done', text: 'ok' }]]);
+    const b: any[] = [];
+    await runCodeTurn(
+      { id: UUID, repoId: 'osm', prompt: 'hi', expectedBranch: 'some-other-branch' },
+      { repos: [{ id: 'osm', path: repo } as any], executor: wt, send: (o) => b.push(o), baseDir },
+    );
+    assert.equal(wt.calls.length, 1, 'worktree mode ignores expectedBranch');
+    assert.equal(b.find((m) => m.type === 'error'), undefined);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
 });

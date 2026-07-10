@@ -110,13 +110,34 @@ allowlist. Only listed repos are reachable — nothing else on the machine is to
 coding is disabled.**
 
 Each coding turn:
-- runs Claude Code in **auto mode** (`claude -p --permission-mode auto`) inside a throwaway **`git worktree`**
-  on a fresh `lucid/<id>` branch off HEAD — so your real checkout, working changes, and `main` are never touched;
-- streams its tool use to the phone and, on completion, returns a **diff** to review;
-- removes the worktree afterward. (Applying the diff / opening a PR from the phone is a follow-up.)
+- runs Claude Code in **auto mode** (`claude -p --permission-mode auto`) in the session's **workspace**
+  (below), streaming its tool use to the phone;
+- on completion, commits the files it touched and returns a **diff** to review. (Applying the diff /
+  opening a PR from the phone is a follow-up.)
 
 > Auto mode auto-approves the common edit/build case and blocks genuinely risky actions (force-push, `rm -rf`,
 > pushing to `main`, etc.); escalating the rare block to the phone for approval is a follow-up.
+
+### Where a turn works: worktree, or your checkout
+
+By default a repo's session lives in a persistent **`git worktree`** at `~/.lucidity/worktrees/<id>`, on a
+`lucid/<id>` branch cut from HEAD. Your real checkout, working changes, and `main` are never touched. The
+worktree is kept between turns — it's the session's home, and Claude Code's `--resume` only finds the prior
+turn when every turn runs in the same directory. Starting a **new conversation** resets that branch to HEAD,
+discarding what earlier sessions committed there.
+
+Pick **in place** in the phone's Code header instead, and the turn runs in the repo's own checkout, on
+whatever branch you have live — so Lucid continues from the work you left uncommitted. It commits only the
+files it touched; your other uncommitted changes stay uncommitted, exactly as you left them. The mode is
+per repo, sticky, and remembered on the phone; the default for a repo you've never set is `worktree`.
+
+Switching modes always starts a new conversation (the two workspaces are different directories, and the
+Claude Code session id doesn't survive the move). Set `"allowInPlace": false` in `config.json` to remove the
+option entirely on a machine where Lucid must never touch a working checkout.
+
+An in-place turn carries the branch the phone last showed you. If you've since `git checkout`-ed something
+else on the Mac, the daemon **refuses the turn** and tells you which branch is really live — it never commits
+onto a branch you weren't shown.
 
 ## Where everything lives (`~/.lucidity/`)
 

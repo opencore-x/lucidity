@@ -30,6 +30,7 @@ const baseConfig = (port: number): DaemonConfig => ({
   weeklyReviewTime: '18:00',
   repos: [],
   repoRoots: [],
+  allowInPlace: true,
   capabilities: { tasks: false, memory: false, connected: false },
 });
 

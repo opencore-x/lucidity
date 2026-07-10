@@ -168,6 +168,49 @@ test('ask (stream) with a live --resume streams it and does NOT retry fresh', as
   ]);
 });
 
+test('repos → each row carries its live branch and the daemon\'s in-place stance (#121)', async () => {
+  const { deps, sent } = harness();
+  deps.listRepos = async () => [
+    { id: 'opencore/lucidity', branch: 'main', allowInPlace: true },
+    { id: 'opencore/detached', allowInPlace: true }, // detached HEAD → no branch
+  ];
+  await dispatchRequest(JSON.stringify({ id: rid(9), kind: 'repos' }), deps);
+  assert.deepEqual(sent, [
+    {
+      requestId: rid(9),
+      kind: 'repos',
+      repos: [
+        { id: 'opencore/lucidity', branch: 'main', allowInPlace: true },
+        { id: 'opencore/detached', allowInPlace: true },
+      ],
+    },
+  ]);
+});
+
+test('repos → an empty list when the daemon exposes no repos', async () => {
+  const { deps, sent } = harness();
+  await dispatchRequest(JSON.stringify({ id: rid(10), kind: 'repos' }), deps);
+  assert.deepEqual(sent, [{ requestId: rid(10), kind: 'repos', repos: [] }]);
+});
+
+test('code → the phone\'s workspace mode and expected branch reach the handler verbatim', async () => {
+  const { deps, sent } = harness();
+  const seen: unknown[] = [];
+  deps.codeHandler = async (req) => void seen.push(req);
+  const body = { id: rid(11), kind: 'code', repoId: 'r', prompt: 'p', mode: 'in-place', expectedBranch: 'feature/wip' };
+  await dispatchRequest(JSON.stringify(body), deps);
+  assert.deepEqual(seen, [
+    { id: rid(11), repoId: 'r', prompt: 'p', resume: undefined, mode: 'in-place', expectedBranch: 'feature/wip' },
+  ]);
+
+  // Both stay absent when unsent — runCodeTurn, not the wire, owns the worktree default,
+  // and an absent expectedBranch means "don't check".
+  await dispatchRequest(JSON.stringify({ id: rid(12), kind: 'code', repoId: 'r', prompt: 'p' }), deps);
+  assert.equal((seen[1] as { mode?: string }).mode, undefined);
+  assert.equal((seen[1] as { expectedBranch?: string }).expectedBranch, undefined);
+  assert.equal(sent.length, 0, 'the handler replies, not the dispatcher');
+});
+
 test('roomUrl upgrades http→ws and https→wss and sets role=daemon', () => {
   assert.equal(roomUrl('http://localhost:3001'), 'ws://localhost:3001/api/room?role=daemon');
   assert.equal(roomUrl('https://api.lucidity.my'), 'wss://api.lucidity.my/api/room?role=daemon');

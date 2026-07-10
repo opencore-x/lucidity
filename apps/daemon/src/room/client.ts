@@ -1,11 +1,13 @@
 import { WebSocket } from 'ws';
 import { HarnessRequestSchema } from '@lucidity/shared';
+import type { WorkspaceMode } from '@lucidity/shared';
 import type { ExecutorStreamEvent, LucidHarness } from '@lucidity/runtime';
 import type { DaemonConfig } from '../config.js';
 import type { Vault } from '../vault.js';
 import { loadAskContext, loadBriefingContext, type AskContext, type BriefingContext } from './context.js';
 import { resolveRepo } from '../coding/repos.js';
 import { listAllowlist } from '../coding/discover.js';
+import { currentBranch } from '../coding/worktree.js';
 import { combineSignals, consumeResumed, isAbortError, RESUME_FIRST_OUTPUT_MS } from '../streamDeadline.js';
 
 /**
@@ -21,7 +23,7 @@ import { combineSignals, consumeResumed, isAbortError, RESUME_FIRST_OUTPUT_MS } 
  */
 
 export type CodeHandler = (
-  req: { id: string; repoId: string; prompt: string; resume?: string },
+  req: { id: string; repoId: string; prompt: string; resume?: string; mode?: WorkspaceMode; expectedBranch?: string },
   ctx: { send: (obj: unknown) => void; signal?: AbortSignal },
 ) => Promise<void>;
 
@@ -29,6 +31,14 @@ export type CloneHandler = (
   req: { id: string; url: string },
   ctx: { send: (obj: unknown) => void; signal?: AbortSignal },
 ) => Promise<void>;
+
+/** One row of the phone's repo picker: which repo, what branch it sits on right now,
+ *  and whether this daemon will let a turn run in that checkout (#121). */
+export interface RepoInfo {
+  id: string;
+  branch?: string;
+  allowInPlace: boolean;
+}
 
 export interface DispatchDeps {
   harness: LucidHarness;
@@ -42,8 +52,9 @@ export interface DispatchDeps {
   codeHandler?: CodeHandler;
   /** Handle a `clone` turn (#78). Absent → phone cloning stays disabled. */
   cloneHandler?: CloneHandler;
-  /** Allowlisted repo ids, for the phone's repo picker (`repos` request). */
-  repoIds?: string[];
+  /** The phone's repo picker (`repos` request). A callback, not a value: resolving each
+   *  repo's live branch shells out to git, and only this one request kind needs it. */
+  listRepos?: () => Promise<RepoInfo[]>;
   /** In-flight requests keyed by request id, so a `cancel` message can abort one (stop button). */
   inFlight?: Map<string, AbortController>;
   /** First-output deadline (ms) for a resumed run before it's treated as a dead handle. Test seam. */
@@ -135,12 +146,15 @@ export async function dispatchRequest(raw: string, deps: DispatchDeps): Promise<
       const result = await harness.journal({ limit: req.limit, before: req.before });
       send({ requestId: req.id, kind: 'journal', entries: result.entries, nextBefore: result.nextBefore });
     } else if (req.kind === 'repos') {
-      send({ requestId: req.id, kind: 'repos', repos: (deps.repoIds ?? []).map((id) => ({ id })) });
+      send({ requestId: req.id, kind: 'repos', repos: (await deps.listRepos?.()) ?? [] });
     } else if (req.kind === 'clone') {
       if (deps.cloneHandler) await deps.cloneHandler({ id: req.id, url: req.url }, { send, signal });
       else send({ type: 'error', requestId: req.id, message: 'Cloning is not enabled on this daemon yet.' });
     } else if (deps.codeHandler) {
-      await deps.codeHandler({ id: req.id, repoId: req.repoId, prompt: req.prompt, resume: req.resume }, { send, signal });
+      await deps.codeHandler(
+        { id: req.id, repoId: req.repoId, prompt: req.prompt, resume: req.resume, mode: req.mode, expectedBranch: req.expectedBranch },
+        { send, signal },
+      );
     } else {
       send({ type: 'error', requestId: req.id, message: 'Coding is not enabled on this daemon yet.' });
     }
@@ -236,14 +250,26 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         codeHandler,
         cloneHandler,
         inFlight,
-        // Live allowlist (#78): explicit entries + repos discovered under the
-        // trusted roots, recomputed per message so a freshly-cloned repo appears
-        // with no restart. Only advertise ids that resolve to a git checkout, so a
-        // stale entry drops out instead of failing when the phone taps it.
-        repoIds: (() => {
+        // Live allowlist (#78): explicit entries + repos discovered under the trusted
+        // roots, recomputed per request so a freshly-cloned repo appears with no
+        // restart. Only advertise ids that resolve to a git checkout, so a stale entry
+        // drops out instead of failing when the phone taps it. Each row carries its
+        // live branch, which is what an in-place turn would commit onto (#121).
+        listRepos: async () => {
           const allow = listAllowlist(config);
-          return allow.filter((r) => resolveRepo(r.id, allow)).map((r) => r.id);
-        })(),
+          const resolved = allow.flatMap((r) => resolveRepo(r.id, allow) ?? []);
+          return Promise.all(
+            resolved.map(async (r) => {
+              // A detached HEAD reports the literal "HEAD" — not a branch, so send none.
+              const branch = await currentBranch(r.root).catch(() => '');
+              return {
+                id: r.id,
+                branch: branch && branch !== 'HEAD' ? branch : undefined,
+                allowInPlace: config.allowInPlace,
+              };
+            }),
+          );
+        },
       }).catch((err) => {
         log(`dispatch error: ${err instanceof Error ? err.message : String(err)}`);
       });
