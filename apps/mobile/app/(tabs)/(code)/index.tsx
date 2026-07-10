@@ -9,7 +9,7 @@ import { useEnvStore } from '@/stores/envStore';
 import { RepoWheel } from '@/components/native/RepoWheel';
 import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
-import { ChatSurface, CloneRepoSheet, HeaderNewTabButton, HeaderTitle, WorkspaceMenu, sessionBranchName, shareConversation, shortRepo, fabGlass, ACCENT, FAB_ICON_SIZE, YELLOW, type Suggestion } from '@/components/native/lucidChat';
+import { ChatSurface, CloneRepoSheet, HeaderNewTabButton, HeaderTitle, sessionBranchName, workspaceLabel, shareConversation, shortRepo, fabGlass, ACCENT, FAB_ICON_SIZE, YELLOW, type Suggestion } from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -33,16 +33,20 @@ function sessionDot(id: string, active: string, attention: string[]) {
 
 /**
  * The floating session control — a glass FAB that opens a native menu: the open sessions
- * (switch, each with a state dot), then a compact icon row of Close · Clear · New. The + is
- * also mirrored in the header. Host-less on purpose — it renders inside ChatSurface's Host
- * so it rides the keyboard.
+ * (switch, each with a state dot), where this session works (#121), then a compact icon row
+ * of Close · Clear · New. The + is also mirrored in the header. Host-less on purpose — it
+ * renders inside ChatSurface's Host so it rides the keyboard.
  */
 function SessionMenu({
   repos,
   active,
   attention,
   hasAttention,
+  mode,
+  branch,
+  allowInPlace,
   onSwitch,
+  onSelectWorkspace,
   onShare,
   onClear,
   onClose,
@@ -52,7 +56,11 @@ function SessionMenu({
   active: string;
   attention: string[]; // sessions with an unseen finished reply (ready for review)
   hasAttention: boolean; // any background reply is waiting → tint the FAB icon yellow
+  mode: WorkspaceMode; // where the open session's turns run (#121)
+  branch?: string; // the repo's live branch on the Mac, once the daemon has said
+  allowInPlace?: boolean; // whether that machine permits coding in a checkout at all
   onSwitch: (id: string) => void;
+  onSelectWorkspace: (mode: WorkspaceMode) => void;
   onShare: () => void;
   onClear: () => void;
   onClose: () => void;
@@ -69,6 +77,23 @@ function SessionMenu({
           <Button key={r} label={shortRepo(r)} systemImage={sessionDot(r, active, attention)} onPress={() => onSwitch(r)} />
         ))}
       </Section>
+      {/* Where this session works (#121). The nav subtitle names it; switching it has to live
+          somewhere the touch actually lands, and a custom nav title view is never hit-tested.
+          Omitted when the daemon vetoes in-place — a machine that refuses shouldn't advertise. */}
+      {allowInPlace ? (
+        <Section title="Workspace">
+          <Button
+            label={sessionBranchName(active)}
+            systemImage={mode === 'worktree' ? 'checkmark' : 'arrow.triangle.branch'}
+            onPress={() => onSelectWorkspace('worktree')}
+          />
+          <Button
+            label={branch ? `${branch} (your checkout)` : 'your checkout'}
+            systemImage={mode === 'in-place' ? 'checkmark' : 'pencil.and.outline'}
+            onPress={() => onSelectWorkspace('in-place')}
+          />
+        </Section>
+      ) : null}
       {/* SwiftUI ControlGroup caps the compact icon row at 3 — a 4th item spills to its own
           full-width row. So the row is close · clear · share; New spills below as "New conversation". */}
       <ControlGroup>
@@ -227,25 +252,15 @@ export default function CodeScreen() {
         options={{
           title: activeRepo ? shortRepo(activeRepo) : 'Code',
           // Two-line title. Under the short repo name sits the workspace this session runs in —
-          // the branch Lucid commits onto, and a menu to change it (#121). That's worth more of
-          // the subtitle than the owner half of the id, which this line used to spend itself on.
+          // the branch Lucid commits onto (#121). That's worth more of the subtitle than the
+          // owner half of the id, which this line used to spend itself on. It only *reports*:
+          // a nav title view can't receive taps, so the switcher lives in the session menu.
           // No repo open → plain "Code", no subtitle.
           headerTitle: () => (
             <HeaderTitle
               title={activeRepo ? shortRepo(activeRepo) : 'Code'}
+              subtitle={activeRepo ? workspaceLabel(activeRepo, activeMode, activeRow?.branch) : null}
               scheme={scheme}
-              subtitleView={
-                activeRepo ? (
-                  <WorkspaceMenu
-                    repoId={activeRepo}
-                    mode={activeMode}
-                    branch={activeRow?.branch}
-                    allowInPlace={activeRow?.allowInPlace}
-                    scheme={scheme}
-                    onSelect={switchWorkspace}
-                  />
-                ) : null
-              }
             />
           ),
           headerShown: !wheelVisible,
@@ -288,7 +303,11 @@ export default function CodeScreen() {
                   active={activeRepo}
                   attention={attentionList}
                   hasAttention={attentionList.length > 0}
+                  mode={activeMode}
+                  branch={activeRow?.branch}
+                  allowInPlace={activeRow?.allowInPlace}
                   onSwitch={setActiveRepo}
+                  onSelectWorkspace={switchWorkspace}
                   onShare={() => void shareConversation(messages, shortRepo(activeRepo))}
                   onClear={() => clearSession(activeRepo)}
                   onClose={() => closeSession(activeRepo)}

@@ -126,9 +126,10 @@ worktree is kept between turns — it's the session's home, and Claude Code's `-
 turn when every turn runs in the same directory. Starting a **new conversation** resets that branch to HEAD,
 discarding what earlier sessions committed there.
 
-Pick **in place** in the phone's Code header instead, and the turn runs in the repo's own checkout, on
-whatever branch you have live — so Lucid continues from the work you left uncommitted. It commits only the
-files it touched; your other uncommitted changes stay uncommitted, exactly as you left them.
+Pick **in place** from the Code tab's session menu instead (the glass button, under *Workspace*), and the turn
+runs in the repo's own checkout, on whatever branch you have live — so Lucid continues from the work you left
+uncommitted. It commits only the files it touched; your other uncommitted changes stay uncommitted, exactly as
+you left them. The subtitle under the repo name always names the workspace in play.
 
 The mode is per repo, sticky, and remembered on the phone. A repo you've never chosen for follows the phone's
 **Settings → Lucid Coding** default, which ships as `worktree`. Changing that default never moves a session
