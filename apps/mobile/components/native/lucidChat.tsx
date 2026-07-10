@@ -229,9 +229,9 @@ const UserBubble = React.memo(function UserBubble({ text, scheme }: { text: stri
 type ToolMark = { name: string; afterChars: number };
 type Segment = { type: 'text'; text: string } | { type: 'tools'; names: string[] };
 
-/** Interleave narration and tool calls in the order they actually happened (like
- *  the Claude Code CLI), instead of collapsing every tool call above the reply.
- *  Consecutive tool calls with no narration between them merge into one line. */
+/** Interleave narration and tool calls in the order they actually happened. Only the Markdown
+ *  export uses this now — it's the ground-truth record of the turn, so it keeps the ordering.
+ *  The on-screen bubble deliberately doesn't: see {@link ToolLine}. */
 function buildSegments(text: string, tools: ToolMark[]): Segment[] {
   const segments: Segment[] = [];
   let cursor = 0;
@@ -250,9 +250,9 @@ function buildSegments(text: string, tools: ToolMark[]): Segment[] {
 }
 
 /** Serialize a whole conversation to Markdown for export/debugging — roles as headers, tool
- *  calls interleaved (reusing buildSegments so it matches what's on screen), and the FULL diff
- *  for coding turns (not the on-screen 6000-char cap). Paste target is Claude Code, so keep it
- *  plain and complete: this is the ground-truth record of what was exchanged. */
+ *  calls interleaved at the offset they fired (more than the screen shows, which collapses them
+ *  to a count), and the FULL diff for coding turns (not the on-screen 6000-char cap). Paste
+ *  target is Claude Code, so keep it plain and complete: this is the ground-truth record. */
 export function messagesToMarkdown(messages: AskMessage[]): string {
   const blocks: string[] = [];
   for (const msg of messages) {
@@ -348,6 +348,29 @@ function TurnStatus({
   );
 }
 
+/**
+ * The one line a reply spends on its tools, pinned below the narration.
+ *
+ * Tool calls used to be spliced into the text at the offset they fired, which cut paragraphs in
+ * half — the agent's bookkeeping interrupting its own sentence. Mid-turn only the tool in flight
+ * is worth a line; once the turn settles, only the tally is. So: `●  Read…` while streaming,
+ * `Read and 22 more tools used` after. The ordered record still exists in the Markdown export.
+ */
+function ToolLine({ tools, working }: { tools: ToolMark[]; working: boolean }) {
+  if (!tools.length) return null;
+  const rest = tools.length - 1;
+  const label = working
+    ? `●  ${tools[tools.length - 1].name}…`
+    : rest === 0
+      ? `${tools[0].name} used`
+      : `${tools[0].name} and ${rest} more tool${rest === 1 ? '' : 's'} used`;
+  return (
+    <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12, design: 'monospaced' }), fullWidthLeading]}>
+      {label}
+    </UIText>
+  );
+}
+
 const LucidBubble = React.memo(function LucidBubble({ msg, dark, reconnecting }: { msg: AskMessage; dark: boolean; reconnecting: boolean }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
   const hasBody = !!msg.text || hasTools;
@@ -358,8 +381,6 @@ const LucidBubble = React.memo(function LucidBubble({ msg, dark, reconnecting }:
   // Copy the diff for a coding turn, else the raw markdown reply.
   const copyText = msg.diff ?? msg.text;
   const thinkingWord = useThinkingWord(working && !hasBody);
-  // Above the early returns — hooks must run unconditionally.
-  const segments = React.useMemo(() => buildSegments(msg.text, msg.tools ?? []), [msg.text, msg.tools]);
 
   if (msg.state === 'cancelled' && !hasBody) {
     return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>Stopped.</UIText>;
@@ -405,23 +426,8 @@ const LucidBubble = React.memo(function LucidBubble({ msg, dark, reconnecting }:
           ♻︎ Couldn’t resume the earlier thread — answered from a fresh start (no memory of earlier messages).
         </UIText>
       ) : null}
-      {segments.map((seg, i) =>
-        seg.type === 'tools' ? (
-          // One row per call — Claude Code/Codex/Gemini's own style — instead of a
-          // wrench emoji with every name mashed onto one middot-joined line.
-          <VStack key={`tools-${i}`} alignment="leading" spacing={2} modifiers={[fullWidthLeading]}>
-            {seg.names.map((name, j) => (
-              <UIText
-                key={j}
-                modifiers={[foregroundStyle(MUTED), font({ size: 12, design: 'monospaced' }), fullWidthLeading]}>
-                {`●  ${name}${working && i === segments.length - 1 && j === seg.names.length - 1 ? '…' : ''}`}
-              </UIText>
-            ))}
-          </VStack>
-        ) : (
-          <MarkdownView key={`text-${i}`} content={seg.text} dark={dark} />
-        ),
-      )}
+      {msg.text ? <MarkdownView content={msg.text} dark={dark} /> : null}
+      <ToolLine tools={msg.tools ?? []} working={working} />
       {msg.diff ? (
         <>
           <UIText modifiers={[foregroundStyle(ACCENT), font({ size: 12 }), fullWidthLeading]}>
