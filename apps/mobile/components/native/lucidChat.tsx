@@ -141,6 +141,14 @@ export function workspaceLabel(repoId: string, mode: WorkspaceMode, branch?: str
   return sessionBranchName(repoId);
 }
 
+/** What a coding turn actually did with its diff. Worktree mode commits onto Lucid's own branch;
+ *  in-place mode leaves the work uncommitted in the checkout for the user to commit deliberately
+ *  (#128). Saying "committed" for both is the kind of lie that costs a `git reset` to discover. */
+export function turnOutcome(mode: WorkspaceMode | undefined, branch?: string): string {
+  if (mode === 'in-place') return branch ? `Left uncommitted on ${branch}` : 'Left uncommitted in your checkout';
+  return branch ? `✓ committed to ${branch}` : '✓ committed';
+}
+
 /** The in-flight Lucid turn of a transcript, if any (drives both the composer's `sending`
  *  state and the working accessory). */
 export function streamingTurnOf(messages: AskMessage[]): AskMessage | undefined {
@@ -282,7 +290,7 @@ export function messagesToMarkdown(messages: AskMessage[]): string {
 
     if (msg.diff !== undefined) {
       if (msg.diff.trim()) {
-        lines.push('```diff', msg.diff.trimEnd(), '```', '', msg.branch ? `_✓ committed to ${msg.branch}_` : '_✓ committed_', '');
+        lines.push('```diff', msg.diff.trimEnd(), '```', '', `_${turnOutcome(msg.mode, msg.branch)}_`, '');
       } else {
         lines.push('_No changes were needed._', '');
       }
@@ -431,7 +439,7 @@ const LucidBubble = React.memo(function LucidBubble({ msg, dark, reconnecting }:
       {msg.diff ? (
         <>
           <UIText modifiers={[foregroundStyle(ACCENT), font({ size: 12 }), fullWidthLeading]}>
-            {msg.diff.trim() ? `✓ committed to ${msg.branch}` : 'No changes were needed.'}
+            {msg.diff.trim() ? turnOutcome(msg.mode, msg.branch) : 'No changes were needed.'}
           </UIText>
           {msg.diff.trim() ? <MarkdownView content={'```diff\n' + diffForDisplay + '\n```'} dark={dark} /> : null}
         </>

@@ -29,6 +29,9 @@ export interface AskMessage {
   tools?: { name: string; afterChars: number }[];
   diff?: string;
   branch?: string;
+  /** Where the turn ran. Decides whether `diff` is committed on `branch` (worktree) or sitting
+   *  uncommitted in the user's checkout (in-place, #128) — the bubble must not claim otherwise. */
+  mode?: WorkspaceMode;
   /** The daemon couldn't resume the prior Claude session and answered from a fresh,
    *  memoryless one — so this reply has no memory of earlier turns. Surfaced as a small
    *  note on the bubble so a silent context reset (the #107 wipe) is never invisible. */
@@ -127,13 +130,13 @@ function useLucidAskState() {
   // absent here has never been given an explicit workspace and follows the global default
   // (`envStore.defaultWorkspaceMode`). Resolve through `modeFor`, never read directly.
   const [modes, setModes] = React.useState<Record<string, WorkspaceMode>>({});
-  // The branch each repo's last turn actually committed onto, straight from `code_result`.
-  // In-place, the Mac can move off that branch between turns — comparing it to the live
-  // branch is the only way the phone can notice and say so before Lucid writes again.
+  // The branch each repo's last turn ran on, straight from `code_result`. In-place, the Mac can
+  // move off that branch between turns — and since #128 leaves the turn's work uncommitted, a
+  // checkout would carry it along. Comparing this to the live branch is the only way the phone
+  // can notice and say so before Lucid writes again.
   const [turnBranches, setTurnBranches] = React.useState<Record<string, string>>({});
   // Repos we've already warned about committing straight onto a trunk branch. Warn once,
   // then get out of the way — this is a trunk-based workflow, not a mistake per se.
-  const [trunkWarned, setTrunkWarned] = React.useState<string[]>([]);
   // Daemon presence pushed by the server: is the Mac's daemon connected, and its
   // name. `machine` sticks once learned (so we can name it even while reconnecting);
   // `daemonConnected` resets whenever our own socket isn't open (we can't know then).
@@ -228,7 +231,6 @@ function useLucidAskState() {
         setOpenRepos(withActive);
         setModes(data.modes ?? {});
         setTurnBranches(data.turnBranches ?? {});
-        setTrunkWarned(data.trunkWarned ?? []);
       }
       hydratedRef.current = true;
       if (alive) setHydrated(true);
@@ -242,11 +244,11 @@ function useLucidAskState() {
   React.useEffect(() => {
     if (!hydratedRef.current) return;
     const t = setTimeout(
-      () => void saveSessions({ sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, trunkWarned }),
+      () => void saveSessions({ sessions, sessionIds, activeRepo, openRepos, modes, turnBranches }),
       600,
     );
     return () => clearTimeout(t);
-  }, [sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, trunkWarned]);
+  }, [sessions, sessionIds, activeRepo, openRepos, modes, turnBranches]);
 
   // Mark a session as the one being viewed (or null when nothing specific is). Opening
   // a session clears its attention dot. Called by each screen on focus / view change.
@@ -352,9 +354,9 @@ function useLucidAskState() {
             });
           }
         },
-        onCodeResult: (diff, branch) => {
+        onCodeResult: (diff, branch, mode) => {
           flush();
-          patch((m) => ({ ...resumed(m), diff, branch, state: 'streaming' }));
+          patch((m) => ({ ...resumed(m), diff, branch, mode, state: 'streaming' }));
           if (branch) setTurnBranches((prev) => (prev[session] === branch ? prev : { ...prev, [session]: branch }));
         },
         onDone: (full, meta) => {
@@ -530,12 +532,6 @@ function useLucidAskState() {
     });
   }, []);
 
-  // Remember we've warned about this repo's trunk branch, so the warning fires once and then
-  // stays out of the way. Survives a cleared conversation — it's about the repo, not the thread.
-  const markTrunkWarned = React.useCallback((repoId: string) => {
-    setTrunkWarned((prev) => (prev.includes(repoId) ? prev : [...prev, repoId]));
-  }, []);
-
   /**
    * Changing the global default must not move a session that's already running somewhere —
    * that would end its conversation, and (into worktree) discard what it committed. So when
@@ -609,8 +605,6 @@ function useLucidAskState() {
       modeFor,
       setRepoMode,
       turnBranches,
-      trunkWarned,
-      markTrunkWarned,
       activeRepo,
       setActiveRepo,
       openRepos,
@@ -641,8 +635,6 @@ function useLucidAskState() {
       modeFor,
       setRepoMode,
       turnBranches,
-      trunkWarned,
-      markTrunkWarned,
       activeRepo,
       openRepos,
       openRepo,

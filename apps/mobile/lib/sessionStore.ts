@@ -22,11 +22,9 @@ export interface PersistedSessions {
   /** Repo id → where its turns run (#121). Sticky: you pick once per repo. Absent → worktree.
    *  Lives on the phone; the daemon holds no per-repo mode, only its `allowInPlace` veto. */
   modes: Record<string, WorkspaceMode>;
-  /** Repo id → the branch its last turn committed onto. Lets the next turn notice the Mac
-   *  moved to another branch underneath an in-place session. */
+  /** Repo id → the branch its last turn ran on. Lets the next turn notice the Mac moved to
+   *  another branch underneath an in-place session. */
   turnBranches: Record<string, string>;
-  /** Repos already warned about committing straight onto a trunk branch (warn once). */
-  trunkWarned: string[];
 }
 
 async function readIfValid(path: string): Promise<PersistedSessions | null> {
@@ -41,7 +39,6 @@ async function readIfValid(path: string): Promise<PersistedSessions | null> {
     openRepos: parsed.openRepos ?? [],
     modes: parsed.modes ?? {},
     turnBranches: parsed.turnBranches ?? {},
-    trunkWarned: parsed.trunkWarned ?? [],
   };
 }
 
