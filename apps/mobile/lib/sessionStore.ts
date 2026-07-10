@@ -1,4 +1,5 @@
 import * as FileSystem from 'expo-file-system/legacy';
+import type { WorkspaceMode } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 
 /**
@@ -18,6 +19,14 @@ export interface PersistedSessions {
   sessionIds: Record<string, string>; // Lucid session key → Claude Code session id (for --resume)
   activeRepo: string | null; // the Code tab's last-open repo (null = the repo wheel is showing)
   openRepos: string[]; // the Code tab's open-tab strip, in order
+  /** Repo id → where its turns run (#121). Sticky: you pick once per repo. Absent → worktree.
+   *  Lives on the phone; the daemon holds no per-repo mode, only its `allowInPlace` veto. */
+  modes: Record<string, WorkspaceMode>;
+  /** Repo id → the branch its last turn committed onto. Lets the next turn notice the Mac
+   *  moved to another branch underneath an in-place session. */
+  turnBranches: Record<string, string>;
+  /** Repos already warned about committing straight onto a trunk branch (warn once). */
+  trunkWarned: string[];
 }
 
 async function readIfValid(path: string): Promise<PersistedSessions | null> {
@@ -30,6 +39,9 @@ async function readIfValid(path: string): Promise<PersistedSessions | null> {
     sessionIds: parsed.sessionIds ?? {},
     activeRepo: parsed.activeRepo ?? null,
     openRepos: parsed.openRepos ?? [],
+    modes: parsed.modes ?? {},
+    turnBranches: parsed.turnBranches ?? {},
+    trunkWarned: parsed.trunkWarned ?? [],
   };
 }
 

@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { View } from 'react-native';
+import { Alert, View } from 'react-native';
+import type { WorkspaceMode } from '@lucidity/shared';
 import { Stack, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image, Menu, Section, Button, ControlGroup } from '@expo/ui/swift-ui';
@@ -8,7 +9,7 @@ import { useEnvStore } from '@/stores/envStore';
 import { RepoWheel } from '@/components/native/RepoWheel';
 import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
-import { ChatSurface, CloneRepoSheet, HeaderNewTabButton, HeaderTitle, shareConversation, shortRepo, repoOwner, fabGlass, ACCENT, FAB_ICON_SIZE, YELLOW, type Suggestion } from '@/components/native/lucidChat';
+import { ChatSurface, CloneRepoSheet, HeaderNewTabButton, HeaderTitle, WorkspaceMenu, sessionBranchName, shareConversation, shortRepo, fabGlass, ACCENT, FAB_ICON_SIZE, YELLOW, type Suggestion } from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -17,6 +18,9 @@ import { layout } from '@/lib/layout';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
 
 const NEW_REPO = '__new__';
+
+/** Branches where an unreviewed, unprompted commit is worth one confirmation (#121). */
+const TRUNK_BRANCHES = new Set(['main', 'master', 'trunk']);
 
 /** Leading dot for a session row — conveys state at a glance (native menus tint every item
  *  the same colour, so state is carried by the dot's shape): filled = the open session,
@@ -87,7 +91,7 @@ export default function CodeScreen() {
   const glowStyle = useEnvStore((s) => s.glowStyle);
   const glowIdle = useEnvStore((s) => s.glowIdle);
 
-  const { sessions, status, closeCode, daemonConnected, machine, repos, activeRepo, setActiveRepo, openRepos, openRepo, needsAttention, hydrated, setViewing, code, reconnect, stop, closeSession, clearSession, cloneRepo, getSnapshot, getDiagLog } =
+  const { sessions, status, closeCode, daemonConnected, machine, repos, modes, setRepoMode, turnBranches, trunkWarned, markTrunkWarned, activeRepo, setActiveRepo, openRepos, openRepo, needsAttention, hydrated, setViewing, code, reconnect, stop, closeSession, clearSession, cloneRepo, getSnapshot, getDiagLog } =
     useLucid();
   const messages = activeRepo != null ? sessions[activeRepo] ?? EMPTY_MESSAGES : EMPTY_MESSAGES;
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
@@ -120,6 +124,94 @@ export default function CodeScreen() {
   // so a returning user's restored coding session doesn't flash the wheel.
   const wheelVisible = hydrated && (showWheel || activeRepo == null);
 
+  const activeRow = React.useMemo(() => repos.find((r) => r.id === activeRepo), [repos, activeRepo]);
+  const activeMode: WorkspaceMode = (activeRepo && modes[activeRepo]) || 'worktree';
+
+  // Confirm a workspace switch before it happens. Both directions end the conversation, so
+  // both ask. Only one direction destroys anything: entering worktree mode resets
+  // `lucid/<repo>` to HEAD on the next turn, discarding commits Lucid made there in earlier
+  // worktree sessions. Leaving it destroys nothing — the worktree and branch stay on disk.
+  const switchWorkspace = React.useCallback(
+    (next: WorkspaceMode) => {
+      if (!activeRepo || next === activeMode) return;
+      // A turn in flight is already writing to the old workspace, and switching would clear
+      // the session out from under it — its commit would land somewhere the UI no longer shows.
+      if (sending) {
+        Alert.alert('Lucid is working', 'Wait for this turn to finish, or stop it, before switching workspace.');
+        return;
+      }
+      const branch = activeRow?.branch;
+      const [title, message] =
+        next === 'in-place'
+          ? [
+              'Work in your checkout?',
+              `Lucid will edit ${branch ?? 'the branch you have checked out'}${machine ? ` on ${machine}` : ''} directly, alongside your uncommitted changes, and commit only the files it touches.\n\nThis conversation starts over.`,
+            ]
+          : [
+              'Switch to a worktree?',
+              `Lucid will work on ${sessionBranchName(activeRepo)} instead, leaving your checkout alone.\n\nCommits it made on that branch in earlier worktree sessions are discarded, and this conversation starts over.`,
+            ];
+      Alert.alert(title, message, [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: next === 'in-place' ? 'Use my checkout' : 'Use a worktree',
+          style: next === 'in-place' ? 'default' : 'destructive',
+          onPress: () => setRepoMode(activeRepo, next),
+        },
+      ]);
+    },
+    [activeRepo, activeMode, activeRow, machine, sending, setRepoMode],
+  );
+
+  /**
+   * Send a coding turn, stopping first if the user should see where it's about to land.
+   *
+   * Both checks only exist in-place, and both are about the branch — because in-place is the
+   * only mode where the branch is the user's, and where the Mac can move it between turns.
+   *
+   * The trunk warning fires once per repo and then never again: this is a trunk-based
+   * workflow, so committing onto `main` is a thing the user may well mean. The branch-moved
+   * note fires whenever the live branch has drifted from the one this session last committed
+   * to, because that's new information every time.
+   */
+  const submit = React.useCallback(
+    (prompt: string) => {
+      if (!activeRepo) return;
+      if (activeMode !== 'in-place') return code(activeRepo, prompt);
+
+      const live = activeRow?.branch;
+      // Send the branch these dialogs are reasoning about. If the Mac has moved on since this
+      // cache was filled, the daemon refuses the turn rather than silently committing elsewhere.
+      const send = () => code(activeRepo, prompt, live);
+      const last = turnBranches[activeRepo];
+      if (live && last && live !== last) {
+        return Alert.alert(
+          'Your checkout moved',
+          `Lucid last committed to ${last}, but ${machine ?? 'your Mac'} is on ${live} now. This turn commits there instead.`,
+          [{ text: 'Cancel', style: 'cancel' }, { text: `Commit to ${live}`, onPress: send }],
+        );
+      }
+      if (live && TRUNK_BRANCHES.has(live) && !trunkWarned.includes(activeRepo)) {
+        return Alert.alert(
+          `Commit straight to ${live}?`,
+          `Lucid commits each turn as it finishes, and auto mode doesn't stop to ask. On ${live} that means no branch to throw away if a turn goes wrong.\n\nYou won't be asked again for this repo.`,
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Go ahead',
+              onPress: () => {
+                markTrunkWarned(activeRepo);
+                send();
+              },
+            },
+          ],
+        );
+      }
+      send();
+    },
+    [activeRepo, activeMode, activeRow, turnBranches, trunkWarned, markTrunkWarned, machine, code],
+  );
+
   // While focused with a repo open the user is viewing it — clears its attention dot;
   // re-runs when the open repo changes. null while on the wheel / off-tab.
   useFocusEffect(
@@ -134,10 +226,27 @@ export default function CodeScreen() {
       <Stack.Screen
         options={{
           title: activeRepo ? shortRepo(activeRepo) : 'Code',
-          // Two-line title: the owner rides under the short repo name, restoring the owner/name
-          // that shortRepo() drops. No repo open → plain "Code", no subtitle.
+          // Two-line title. Under the short repo name sits the workspace this session runs in —
+          // the branch Lucid commits onto, and a menu to change it (#121). That's worth more of
+          // the subtitle than the owner half of the id, which this line used to spend itself on.
+          // No repo open → plain "Code", no subtitle.
           headerTitle: () => (
-            <HeaderTitle title={activeRepo ? shortRepo(activeRepo) : 'Code'} subtitle={activeRepo ? repoOwner(activeRepo) : null} scheme={scheme} />
+            <HeaderTitle
+              title={activeRepo ? shortRepo(activeRepo) : 'Code'}
+              scheme={scheme}
+              subtitleView={
+                activeRepo ? (
+                  <WorkspaceMenu
+                    repoId={activeRepo}
+                    mode={activeMode}
+                    branch={activeRow?.branch}
+                    allowInPlace={activeRow?.allowInPlace}
+                    scheme={scheme}
+                    onSelect={switchWorkspace}
+                  />
+                ) : null
+              }
+            />
           ),
           headerShown: !wheelVisible,
           // Transparent bar; <HeaderBlurFade> does the progressive-blur fade under it (not
@@ -163,7 +272,7 @@ export default function CodeScreen() {
             messages={messages}
             emptyHint={activeRepo ? `Ask Lucid to work on ${activeRepo} — tap one, or just ask:` : ''}
             placeholder={activeRepo ? `What should Lucid change in ${activeRepo}?` : 'Pick a repo…'}
-            onSubmit={(t) => { if (activeRepo) code(activeRepo, t); }}
+            onSubmit={submit}
             onStop={() => { if (activeRepo) stop(activeRepo); }}
             sending={sending}
             reconnecting={status !== 'open'}

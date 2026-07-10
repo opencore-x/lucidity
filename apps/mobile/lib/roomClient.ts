@@ -1,5 +1,5 @@
 import { uuidv7 } from 'uuidv7';
-import type { HarnessStreamEvent, HarnessResponse } from '@lucidity/shared';
+import type { HarnessStreamEvent, HarnessResponse, WorkspaceMode } from '@lucidity/shared';
 
 /**
  * Phone-side client for the Lucid harness room (M6). Opens ONE WebSocket to
@@ -14,6 +14,15 @@ import type { HarnessStreamEvent, HarnessResponse } from '@lucidity/shared';
  */
 
 export type RoomStatus = 'idle' | 'connecting' | 'open' | 'closed';
+
+/** One repo the daemon will code in. `branch` is what's checked out on the Mac right now
+ *  (absent on a detached HEAD, or from a daemon predating #121); `allowInPlace` is that
+ *  machine's standing answer to whether a turn may run in the checkout at all. */
+export interface RepoRow {
+  id: string;
+  branch?: string;
+  allowInPlace?: boolean;
+}
 
 export type RoomDiagKind =
   | 'connect' | 'open' | 'close' | 'reconnect' | 'keepalive' | 'pong'
@@ -78,7 +87,7 @@ export interface AskCallbacks {
   /** The diff produced by a coding turn, committed to `branch`. */
   onCodeResult?: (diff: string, branch: string) => void;
   /** The daemon's allowlisted repos (answer to a `repos` request). */
-  onRepos?: (repos: { id: string }[]) => void;
+  onRepos?: (repos: RepoRow[]) => void;
   /** A `clone` turn finished — the new repo's id, ready to pick (#78). */
   onCloneResult?: (repoId: string) => void;
   /** The user stopped this turn — daemon confirmed the run was aborted. */
@@ -433,9 +442,18 @@ export class LucidRoomClient {
   }
 
   /** Ask Lucid to code in an allowlisted repo (M7). Slower, so a longer first-token
-   *  timeout. Pass `resume` (a prior Claude session id) to continue that repo session. */
-  code(repoId: string, prompt: string, cb: AskCallbacks, resume?: string): string {
-    return this.enqueue({ kind: 'code', repoId, prompt, resume }, cb, CODE_FIRST_TOKEN_TIMEOUT);
+   *  timeout. Pass `resume` (a prior Claude session id) to continue that repo session,
+   *  `mode` to run in the repo's checkout rather than a worktree, and `expectedBranch` so
+   *  the daemon can refuse the turn if the checkout has since moved elsewhere (#121). */
+  code(
+    repoId: string,
+    prompt: string,
+    cb: AskCallbacks,
+    resume?: string,
+    mode?: WorkspaceMode,
+    expectedBranch?: string,
+  ): string {
+    return this.enqueue({ kind: 'code', repoId, prompt, resume, mode, expectedBranch }, cb, CODE_FIRST_TOKEN_TIMEOUT);
   }
 
   /** Clone a repo from a git URL (#78). Streams progress via `onDelta`; `onCloneResult`
@@ -445,7 +463,7 @@ export class LucidRoomClient {
   }
 
   /** Fetch the daemon's allowlisted repos, for the repo picker. */
-  listRepos(cb: (repos: { id: string }[]) => void): void {
+  listRepos(cb: (repos: RepoRow[]) => void): void {
     this.enqueue({ kind: 'repos' }, { onDelta: () => {}, onDone: () => {}, onError: () => {}, onRepos: cb });
   }
 
