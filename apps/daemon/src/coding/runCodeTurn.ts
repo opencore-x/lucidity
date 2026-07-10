@@ -1,7 +1,8 @@
 import type { AgentExecutor, ExecutorStreamEvent } from '@lucidity/runtime';
+import type { WorkspaceMode } from '@lucidity/shared';
 import type { RepoEntry } from '../config.js';
 import { resolveRepo } from './repos.js';
-import { ensureSessionWorktree, diffWorktree, commitWorktree, type Worktree } from './worktree.js';
+import { ensureWorkspace, snapshotTree, turnChanges, commitWorkspace, type Workspace } from './worktree.js';
 import { consumeResumed, isAbortError, RESUME_CODE_FIRST_OUTPUT_MS, STREAM_IDLE_MS } from '../streamDeadline.js';
 
 /** Absolute backstop for one coding turn, handed to the executor as its hard cap so
@@ -18,6 +19,11 @@ export interface CodeTurnRequest {
   prompt: string;
   /** Claude Code session id to continue this repo session (conversation + files). */
   resume?: string;
+  /** Where to work (#121). Absent → `worktree`. */
+  mode?: WorkspaceMode;
+  /** The branch the phone showed the user when they sent this. Checked against reality
+   *  for an in-place turn; ignored otherwise. Absent → no check. */
+  expectedBranch?: string;
 }
 
 export interface RunCodeTurnDeps {
@@ -27,6 +33,9 @@ export interface RunCodeTurnDeps {
   send: (obj: unknown) => void;
   signal?: AbortSignal;
   model?: string;
+  /** Whether this daemon permits `in-place` turns at all. Default false — the caller
+   *  passes the config's `allowInPlace`, so a machine can refuse outright. */
+  allowInPlace?: boolean;
   /** Override the worktree base dir (tests point it at a temp dir). */
   baseDir?: string;
   /** First-output deadline (ms) for a resumed run before it's treated as a dead handle. Test seam. */
@@ -82,25 +91,33 @@ export function codeCommitMessage(prompt: string, summary: string): string {
 
 /**
  * Run one coding turn (M7). Resolves the repo via the allowlist, then works in the
- * session's PERSISTENT worktree on the stable `lucid/<repoId>` branch at a stable
- * path — a fresh session (no `resume`) resets it to HEAD; a resumed one reuses it
- * so prior turns' commits (files) are present. Runs Claude Code there in auto mode
+ * session's workspace — by default the PERSISTENT worktree on the stable
+ * `lucid/<repoId>` branch at a stable path, where a fresh session (no `resume`)
+ * resets to HEAD and a resumed one reuses it so prior turns' commits are present.
+ * In `in-place` mode (#121) the workspace is the user's checkout itself, on its live
+ * branch, so Lucid picks up their uncommitted work. Runs Claude Code in auto mode
  * (streaming narration + tool_call events) and returns the turn's diff.
  *
  * Continuity has two halves that must agree: `req.resume` threads the *conversation*
- * via `--resume`, and the stable worktree path threads both the *files* (its branch)
- * and — critically — Claude Code's session store, which is keyed by cwd, so `--resume`
- * only resolves when every turn runs in the same directory. The worktree is left in
- * place between turns; the branch + worktree ARE the session's persistent state.
+ * via `--resume`, and a stable cwd threads both the *files* and — critically — Claude
+ * Code's session store, which is keyed by cwd, so `--resume` only resolves when every
+ * turn runs in the same directory. Both modes have a stable cwd, but they are DIFFERENT
+ * directories, so switching mode strands the old session id; the phone starts a fresh
+ * conversation on a switch, and the first-output deadline below catches it if it doesn't.
  */
 export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): Promise<void> {
   const { repos, executor, send, signal, model, baseDir } = deps;
   const firstOutputMs = deps.firstOutputDeadlineMs ?? RESUME_CODE_FIRST_OUTPUT_MS;
   const idleMs = deps.idleMs ?? STREAM_IDLE_MS;
+  const mode: WorkspaceMode = req.mode ?? 'worktree';
 
   const repo = resolveRepo(req.repoId, repos);
   if (!repo) {
     send({ type: 'error', requestId: req.id, message: `Repo "${req.repoId}" isn't on this daemon's allowlist.` });
+    return;
+  }
+  if (mode === 'in-place' && !deps.allowInPlace) {
+    send({ type: 'error', requestId: req.id, message: 'This machine does not allow coding directly in a checkout.' });
     return;
   }
   if (!executor.runStream) {
@@ -108,11 +125,35 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
     return;
   }
 
-  let wt: Worktree;
+  // Prepare the workspace, then snapshot it BEFORE the model runs. In-place that
+  // snapshot is the user's tree, uncommitted work and all — diffing against it is
+  // what keeps their work out of this turn's diff and out of its commit.
+  let ws: Workspace;
+  let baseTree: string;
   try {
-    wt = await ensureSessionWorktree(repo.root, req.repoId, { fresh: !req.resume, baseDir });
+    ws = await ensureWorkspace(repo.root, req.repoId, { mode, fresh: !req.resume, baseDir });
   } catch (err) {
-    send({ type: 'error', requestId: req.id, message: `Could not prepare a worktree: ${msg(err)}` });
+    send({ type: 'error', requestId: req.id, message: `Could not prepare a workspace: ${msg(err)}` });
+    return;
+  }
+
+  // The phone's repo list is a cache, refreshed when the socket opens — the user can
+  // `git checkout` on the Mac in between. Reject rather than commit onto a branch they were
+  // never shown; only the daemon can see which branch is really live at this instant. Checked
+  // before the snapshot so a rejected turn touches nothing at all.
+  if (ws.mode === 'in-place' && req.expectedBranch && req.expectedBranch !== ws.branch) {
+    send({
+      type: 'error',
+      requestId: req.id,
+      message: `Your checkout is on "${ws.branch}" now, not "${req.expectedBranch}". Nothing was changed — send again to work on "${ws.branch}".`,
+    });
+    return;
+  }
+
+  try {
+    baseTree = await snapshotTree(ws);
+  } catch (err) {
+    send({ type: 'error', requestId: req.id, message: `Could not read the workspace: ${msg(err)}` });
     return;
   }
 
@@ -127,12 +168,15 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
     } else if (ev.type === 'tool_call') {
       send({ type: 'tool_call', requestId: req.id, name: ev.name, phase: ev.phase });
     } else if (ev.type === 'done') {
-      const diff = await diffWorktree(wt).catch(() => '');
-      // Commit onto the session's lucid/<repoId> branch so each turn's work
-      // persists and the next turn (reusing this worktree) builds on it. The
-      // user can `git checkout` it on the Mac. Apply/merge from the phone is #280.
-      if (diff.trim()) await commitWorktree(wt, codeCommitMessage(req.prompt, ev.text)).catch(() => false);
-      send({ type: 'code_result', requestId: req.id, branch: wt.branch, diff, summary: ev.text });
+      const { diff, paths } = await turnChanges(ws, baseTree).catch(() => ({ diff: '', paths: [] as string[] }));
+      // Commit this turn's work — scoped to the paths it touched — so it persists and
+      // the next turn builds on it. In worktree mode that's the session's lucid/<repoId>
+      // branch, which the user can `git checkout` on the Mac; in-place it's their live
+      // branch, and the pathspec is what leaves their other WIP uncommitted. Each commit
+      // is also the only undo point a turn gets, since auto mode never asks. (Apply/merge
+      // from the phone is #280.)
+      if (diff.trim()) await commitWorkspace(ws, codeCommitMessage(req.prompt, ev.text), paths).catch(() => false);
+      send({ type: 'code_result', requestId: req.id, branch: ws.branch, diff, summary: ev.text, mode: ws.mode });
       send({
         type: 'done',
         requestId: req.id,
@@ -146,7 +190,7 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
   const run = (resume: string | undefined, sig: AbortSignal | undefined) =>
     // `timeoutMs` overrides the executor's default 120s wall-clock cap with a wide
     // backstop; a coding turn is idle-guarded here instead (see CODE_TURN_MAX_MS).
-    runStream({ userPrompt: req.prompt, cwd: wt.path, permissionMode: 'auto', model, resume, signal: sig, timeoutMs: CODE_TURN_MAX_MS });
+    runStream({ userPrompt: req.prompt, cwd: ws.path, permissionMode: 'auto', model, resume, signal: sig, timeoutMs: CODE_TURN_MAX_MS });
 
   try {
     // Self-heal a dead resume handle (session pruned, or predating the stable-path
@@ -174,6 +218,7 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
     if (isAbortError(err)) return;
     send({ type: 'error', requestId: req.id, message: msg(err) });
   }
-  // The worktree is intentionally left in place — it's the session's home for the
-  // next turn (stable cwd for --resume). Reset happens on the next fresh session.
+  // A worktree is intentionally left in place — it's the session's home for the next
+  // turn (stable cwd for --resume). Reset happens on the next fresh session. In-place
+  // there is nothing to tear down; the workspace is the user's checkout.
 }

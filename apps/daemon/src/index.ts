@@ -154,7 +154,14 @@ async function main(): Promise<void> {
     codeHandler:
       config.repos.length || config.repoRoots.length
         ? (req, ctx) =>
-            runCodeTurn(req, { repos: listAllowlist(config), executor, send: ctx.send, signal: ctx.signal, model: config.model })
+            runCodeTurn(req, {
+              repos: listAllowlist(config),
+              executor,
+              send: ctx.send,
+              signal: ctx.signal,
+              model: config.model,
+              allowInPlace: config.allowInPlace,
+            })
         : undefined,
     // Phone-initiated clone (#78) is enabled when a workspace root is configured.
     cloneHandler: config.workspaceRoot

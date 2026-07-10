@@ -48,3 +48,15 @@ test('loadConfig: a non-object capabilities value is rejected', () => {
     assert.throws(() => loadConfig(path), /capabilities/);
   });
 });
+
+test('loadConfig: allowInPlace defaults on, and only an explicit false turns it off', () => {
+  withConfig({ apiKey: 'luc_test' }, (path) => {
+    assert.equal(loadConfig(path).allowInPlace, true, 'absent → in-place coding is offered');
+  });
+  withConfig({ apiKey: 'luc_test', allowInPlace: false }, (path) => {
+    assert.equal(loadConfig(path).allowInPlace, false);
+  });
+  withConfig({ apiKey: 'luc_test', allowInPlace: 'yes' }, (path) => {
+    assert.equal(loadConfig(path).allowInPlace, false, 'a non-boolean is not a yes');
+  });
+});
