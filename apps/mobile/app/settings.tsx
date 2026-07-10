@@ -29,6 +29,7 @@ import {
   textInputAutocapitalization,
   labelsHidden,
 } from '@expo/ui/swift-ui/modifiers';
+import type { WorkspaceMode } from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useRouter } from 'expo-router';
 import { findGlowVariant } from '@/components/native/glowVariants';
@@ -53,6 +54,8 @@ const ENV_FOOTER =
   'Choose which backend the app talks to. Production is api.lucidity.my; Development points at a local server.';
 const ROOM_FOOTER =
   'Ask Lucid’s phone↔Mac relay always uses api.lucidity.my, so chat works everywhere regardless of the environment above. Turn this on only while developing the relay code itself against a local server — your Mac’s daemon must be repointed to the same server.';
+const WORKSPACE_FOOTER =
+  'Where Lucid codes in a repo you haven’t chosen for yet. Worktree keeps it on its own branch, away from your files. In place lets it continue the work you left uncommitted on your Mac, and commit onto the branch you have checked out. Change any single repo from the menu under its name on the Code tab; sessions already open keep the workspace they started in.';
 
 /**
  * An icon + label action row with a single controlled icon/text gap. The native
@@ -119,6 +122,8 @@ export default function SettingsScreen() {
   const setDeveloperMode = useEnvStore((s) => s.setDeveloperMode);
   const setRoomFollowsEnv = useEnvStore((s) => s.setRoomFollowsEnv);
   const setGlowIdle = useEnvStore((s) => s.setGlowIdle);
+  const defaultWorkspaceMode = useEnvStore((s) => s.defaultWorkspaceMode);
+  const setDefaultWorkspaceMode = useEnvStore((s) => s.setDefaultWorkspaceMode);
   const queryClient = useQueryClient();
 
   const glowName = glowStyle === 'none' ? 'Off' : (findGlowVariant(glowStyle)?.name ?? 'Off');
@@ -273,6 +278,16 @@ export default function SettingsScreen() {
               />
             </>
           )}
+        </Section>
+
+        <Section title="Lucid Coding" footer={<Text>{WORKSPACE_FOOTER}</Text>}>
+          <Picker
+            selection={defaultWorkspaceMode}
+            onSelectionChange={(v) => setDefaultWorkspaceMode(v as WorkspaceMode)}
+            modifiers={[pickerStyle('segmented')]}>
+            <Text modifiers={[tag('worktree')]}>Worktree</Text>
+            <Text modifiers={[tag('in-place')]}>In place</Text>
+          </Picker>
         </Section>
 
         <Section

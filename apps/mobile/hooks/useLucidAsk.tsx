@@ -112,6 +112,8 @@ function useLucidAskState() {
   // resume handle for continuity. Persisted and sent back on the next turn (Chat via
   // ask+resume, a repo session via code+resume) so the thread has memory.
   const [sessionIds, setSessionIds] = React.useState<Record<string, string>>({});
+  const sessionIdsRef = React.useRef(sessionIds);
+  sessionIdsRef.current = sessionIds;
   // Sessions whose latest reply finished while you were looking elsewhere — drives the
   // "needs attention" dot on the Code strip / wheel until you open the session.
   const [needsAttention, setNeedsAttention] = React.useState<Set<string>>(() => new Set());
@@ -122,7 +124,8 @@ function useLucidAskState() {
   const [closeCode, setCloseCode] = React.useState<number | null>(null);
   const [repos, setRepos] = React.useState<RepoRow[]>([]);
   // Where each repo's turns run (#121) — sticky per repo, persisted, phone-owned. A repo
-  // absent here is in worktree mode, which is the default a new user never has to choose.
+  // absent here has never been given an explicit workspace and follows the global default
+  // (`envStore.defaultWorkspaceMode`). Resolve through `modeFor`, never read directly.
   const [modes, setModes] = React.useState<Record<string, WorkspaceMode>>({});
   // The branch each repo's last turn actually committed onto, straight from `code_result`.
   // In-place, the Mac can move off that branch between turns — comparing it to the live
@@ -147,6 +150,13 @@ function useLucidAskState() {
   // either re-dials the socket live (no relaunch).
   const roomFollowsEnv = useEnvStore((s) => s.roomFollowsEnv);
   const apiEnvUrl = useEnvStore((s) => s.apiUrl());
+  // Settings lives outside LucidProvider, so the global default rides the env store rather
+  // than this context — it's the one piece of coding state a non-Code screen has to write.
+  const defaultWorkspaceMode = useEnvStore((s) => s.defaultWorkspaceMode);
+  // Whether that store has finished reading SecureStore. Until it has, its value is the
+  // code default, not the user's — see the pinning effect below.
+  const [envHydrated, setEnvHydrated] = React.useState(() => useEnvStore.persist.hasHydrated());
+  React.useEffect(() => useEnvStore.persist.onFinishHydration(() => setEnvHydrated(true)), []);
   const url = React.useMemo(
     () => roomWsUrl(roomFollowsEnv ? resolveApiUrl() : PROD_API_URL),
     [roomFollowsEnv, apiEnvUrl],
@@ -259,6 +269,23 @@ function useLucidAskState() {
     setOpenRepos((prev) => (prev.includes(id) ? prev : [...prev, id]));
     setActiveRepo(id);
   }, []);
+
+  /**
+   * Where `repoId`'s turns actually run: its own setting, else the global default (#121).
+   *
+   * A daemon that vetoes in-place is honoured here rather than at send time, but only when
+   * it has actually said so — `allowInPlace` is undefined until the repo list arrives, and
+   * guessing "no" then would silently downgrade a session while the socket is still opening.
+   * If we're wrong, the daemon refuses the turn and says why.
+   */
+  const modeFor = React.useCallback(
+    (repoId: string): WorkspaceMode => {
+      const mode = modes[repoId] ?? defaultWorkspaceMode;
+      if (mode === 'in-place' && repos.find((r) => r.id === repoId)?.allowInPlace === false) return 'worktree';
+      return mode;
+    },
+    [modes, defaultWorkspaceMode, repos],
+  );
 
   // Append a user turn + a streaming Lucid turn to `session`'s transcript, then pipe
   // the invoked stream into THAT session (captured session + lucidId), so a turn
@@ -406,12 +433,12 @@ function useLucidAskState() {
           p,
           { ...cb, onError: (m) => { refreshRepos(); cb.onError(m); } },
           sessionIds[repoId],
-          modes[repoId],
+          modeFor(repoId),
           expectedBranch,
         ),
       );
     },
-    [runTurn, sessionIds, modes, refreshRepos],
+    [runTurn, sessionIds, modeFor, refreshRepos],
   );
 
   const briefing = React.useCallback(
@@ -509,6 +536,31 @@ function useLucidAskState() {
     setTrunkWarned((prev) => (prev.includes(repoId) ? prev : [...prev, repoId]));
   }, []);
 
+  /**
+   * Changing the global default must not move a session that's already running somewhere —
+   * that would end its conversation, and (into worktree) discard what it committed. So when
+   * the user changes it, every repo still following the default that has a session gets
+   * pinned to the mode it was running under. The new default is for repos opened from here on.
+   *
+   * Both stores hydrate asynchronously, and zustand's rehydration *changes*
+   * `defaultWorkspaceMode` from its initial value — which looks exactly like a user flipping
+   * the switch. So nothing is pinned until both have settled; until then we only record the
+   * baseline to compare against.
+   */
+  const prevDefaultRef = React.useRef<WorkspaceMode | null>(null);
+  React.useEffect(() => {
+    const prev = prevDefaultRef.current;
+    prevDefaultRef.current = defaultWorkspaceMode;
+    if (!hydrated || !envHydrated || prev === null || prev === defaultWorkspaceMode) return;
+    setModes((current) => {
+      const pinned = { ...current };
+      for (const repoId of new Set([...openReposRef.current, ...Object.keys(sessionIdsRef.current)])) {
+        if (repoId && !(repoId in pinned)) pinned[repoId] = prev;
+      }
+      return pinned;
+    });
+  }, [defaultWorkspaceMode, hydrated, envHydrated]);
+
   // Switch where a repo's turns run (#121). Claude Code keys session history by working
   // directory, so the new workspace is a different cwd and the old resume handle is dead
   // there — a turn sent with it would hang until the daemon's first-output deadline gave
@@ -554,6 +606,7 @@ function useLucidAskState() {
       machine,
       repos,
       modes,
+      modeFor,
       setRepoMode,
       turnBranches,
       trunkWarned,
@@ -585,6 +638,7 @@ function useLucidAskState() {
       machine,
       repos,
       modes,
+      modeFor,
       setRepoMode,
       turnBranches,
       trunkWarned,
