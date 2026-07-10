@@ -23,7 +23,7 @@ export function DevBadge() {
       pointerEvents="none"
       style={{
         position: 'absolute',
-        top: insets.top - 8,
+        top: insets.top - 22,
         left: 8,
         paddingHorizontal: 6,
         paddingVertical: 2,
