@@ -320,6 +320,84 @@ test('mode in-place: runs in the checkout, on its live branch, and never resets 
   }
 });
 
+/** An executor that actually writes a file into the turn's cwd, so the turn has a diff. */
+function writingExecutor(file: string, body: string): AgentExecutor & { calls: { cwd?: string }[] } {
+  const calls: { cwd?: string }[] = [];
+  return {
+    name: 'writing',
+    calls,
+    async run() {
+      throw new Error('not used');
+    },
+    async *runStream(input) {
+      calls.push({ cwd: input.cwd });
+      writeFileSync(join(input.cwd as string, file), body);
+      yield { type: 'done', text: 'wrote it', sessionId: 'sid' } as ExecutorStreamEvent;
+    },
+  };
+}
+
+test('mode in-place: leaves the checkout dirty and parks the turn under refs/lucid (#128)', async () => {
+  const repo = initRepo();
+  try {
+    const git = (args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
+    git(['checkout', '-qb', 'feature/wip']);
+    const headBefore = git(['rev-parse', 'HEAD']).trim();
+
+    const sent: any[] = [];
+    await runCodeTurn(
+      { id: UUID, repoId: 'osm', prompt: 'add a module', mode: 'in-place' },
+      {
+        repos: [{ id: 'osm', path: repo } as any],
+        executor: writingExecutor('lucid.txt', 'what lucid wrote\n'),
+        send: (o) => sent.push(o),
+        allowInPlace: true,
+      },
+    );
+
+    // The user's branch is exactly where they left it, and the work is theirs to commit.
+    assert.equal(git(['rev-parse', 'HEAD']).trim(), headBefore, 'no commit landed on feature/wip');
+    assert.match(git(['status', '--porcelain']), /\?\? lucid\.txt/, 'turn left the checkout dirty');
+
+    // But the turn is recoverable: parked on a ref that is not a branch.
+    const snap = git(['rev-parse', 'refs/lucid/turns/osm']).trim();
+    assert.equal(git(['show', `${snap}:lucid.txt`]), 'what lucid wrote\n');
+    assert.equal(git(['branch', '--contains', snap, '--format=%(refname)']).trim(), '', 'snapshot is on no branch');
+
+    const result = sent.find((m) => m.type === 'code_result');
+    assert.equal(result?.mode, 'in-place');
+    assert.match(result?.diff ?? '', /lucid\.txt/, 'the phone still gets the diff to review');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('mode worktree: still commits the turn, since a fresh session would otherwise lose it', async () => {
+  const repo = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), 'lucid-wtbase-'));
+  try {
+    const sent: any[] = [];
+    await runCodeTurn(
+      { id: UUID, repoId: 'osm', prompt: 'add a module' },
+      {
+        repos: [{ id: 'osm', path: repo } as any],
+        executor: writingExecutor('lucid.txt', 'what lucid wrote\n'),
+        send: (o) => sent.push(o),
+        baseDir,
+      },
+    );
+
+    const wt = join(baseDir, 'osm');
+    const git = (args: string[]) => execFileSync('git', args, { cwd: wt, encoding: 'utf8' });
+    assert.equal(git(['status', '--porcelain']).trim(), '', 'worktree is clean — the turn committed');
+    assert.equal(git(['show', '--name-only', '--format=', 'HEAD']).trim(), 'lucid.txt');
+    assert.equal(sent.find((m) => m.type === 'code_result')?.mode, 'worktree');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
 test('mode in-place is refused when the daemon disallows it', async () => {
   const repo = initRepo();
   try {
