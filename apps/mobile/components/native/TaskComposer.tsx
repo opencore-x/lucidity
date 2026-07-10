@@ -53,7 +53,10 @@ export function TaskComposer({
   return (
     <HStack
       spacing={8}
-      alignment="center"
+      // Same reasoning as LucidComposer: the field is `axis="vertical"` and grows with the
+      // title, so centred buttons drift to the middle of a wrapped one. Both ✕ and ▲ belong
+      // beside the line you're typing on.
+      alignment="bottom"
       modifiers={[
         frame({ maxWidth: Infinity }),
         padding({ horizontal: 16, vertical: 12 }),
