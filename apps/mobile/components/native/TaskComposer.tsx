@@ -16,6 +16,10 @@ const ICON_BLUE = '#0A84FF';
 // Opaque card drawn behind the glass for the inline composers, which float over a
 // transparent list host (the in-sheet composer sits on the opaque sheet, so it opts out).
 const COMPOSER_SURFACE = { light: '#FFFFFF', dark: '#1C1C1E' } as const;
+/** The row's single-line height — see the same constant in LucidComposer. An SF Symbol's view
+ *  box is taller than a line of text, so without a shared box `alignment="bottom"` strands the
+ *  text low on line one. */
+const CONTROL_BOX = 30;
 
 /**
  * Shared floating glass composer (✕ / multiline TextField / ▲). Pinned at the bottom
@@ -73,7 +77,7 @@ export function TaskComposer({
         padding({ leading: 8, trailing: 8, bottom: 6 }),
       ]}>
       <Button onPress={onClose} modifiers={[buttonStyle('plain')]}>
-        <Image systemName="xmark.circle.fill" size={26} color={MUTED_GRAY} />
+        <Image systemName="xmark.circle.fill" size={26} color={MUTED_GRAY} modifiers={[frame({ height: CONTROL_BOX })]} />
       </Button>
       <TextField
         text={textState}
@@ -86,10 +90,10 @@ export function TaskComposer({
         onFocusChange={(focused) => {
           if (!focused) onClose();
         }}
-        modifiers={[textFieldStyle('plain'), frame({ maxWidth: Infinity })]}
+        modifiers={[textFieldStyle('plain'), frame({ maxWidth: Infinity, minHeight: CONTROL_BOX })]}
       />
       <Button onPress={submit} modifiers={[buttonStyle('plain')]}>
-        <Image systemName="arrow.up.circle.fill" size={28} color={ICON_BLUE} />
+        <Image systemName="arrow.up.circle.fill" size={28} color={ICON_BLUE} modifiers={[frame({ height: CONTROL_BOX })]} />
       </Button>
     </HStack>
   );

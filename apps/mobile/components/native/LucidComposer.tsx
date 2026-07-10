@@ -16,6 +16,13 @@ const MUTED_GRAY = '#8E8E93';
 const STOP_RED = '#FF3B30';
 const SURFACE = { light: '#FFFFFF', dark: '#1C1C1E' } as const;
 
+/** The row's single-line height. A 28pt SF Symbol draws in a ~33pt view box while one line of
+ *  text is ~22pt, so under `alignment="bottom"` the shorter field bottom-flushes against the
+ *  taller icon and the slack piles up above the text. Boxing both to the same height makes
+ *  bottom-flush and vertically-centred the same thing on line one; past that the field is the
+ *  taller child and the box stops mattering. */
+const CONTROL_BOX = 30;
+
 /**
  * A persistent floating glass composer for the Ask Lucid chat — the same SwiftUI
  * pattern as {@link import('./TaskComposer.js').TaskComposer} (glass HStack, multiline
@@ -103,13 +110,14 @@ export const LucidComposer = React.forwardRef<
         onTextChange={(t) => {
           valueRef.current = t;
         }}
-        modifiers={[textFieldStyle('plain'), frame({ maxWidth: Infinity })]}
+        modifiers={[textFieldStyle('plain'), frame({ maxWidth: Infinity, minHeight: CONTROL_BOX })]}
       />
       <Button onPress={submit} modifiers={[buttonStyle('plain')]}>
         <Image
           systemName={canStop ? 'stop.circle.fill' : 'arrow.up.circle.fill'}
           size={28}
           color={canStop ? STOP_RED : disabled ? MUTED_GRAY : ICON_BLUE}
+          modifiers={[frame({ height: CONTROL_BOX })]}
         />
       </Button>
     </HStack>
