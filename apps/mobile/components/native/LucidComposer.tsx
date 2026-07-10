@@ -81,10 +81,11 @@ export const LucidComposer = React.forwardRef<
   return (
     <HStack
       spacing={8}
-      // Bottom, not center: the field is `axis="vertical"` and grows with the draft, and a
-      // centered button drifts up to the middle of a wrapped message. It belongs beside the
-      // line you're typing on.
-      alignment="bottom"
+      // The field is `axis="vertical"` and grows with the draft; a centered button drifts up to
+      // the middle of a wrapped message. `bottom` was tried and did nothing — SwiftUI's bottom
+      // guide on a growing TextField isn't where its glyphs end. The last-baseline guide pins the
+      // ▲ to the final line of text, which is what "beside the line you're typing on" means.
+      alignment="lastTextBaseline"
       modifiers={[
         frame({ maxWidth: Infinity }),
         padding({ horizontal: 16, vertical: 12 }),
