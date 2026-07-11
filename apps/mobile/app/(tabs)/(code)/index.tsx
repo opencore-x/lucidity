@@ -7,9 +7,27 @@ import { Image, Menu, Section, Button, ControlGroup } from '@expo/ui/swift-ui';
 import { ChatGlow } from '@/components/native/ChatGlow';
 import { useEnvStore } from '@/stores/envStore';
 import { RepoWheel } from '@/components/native/RepoWheel';
-import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
+import {
+  ConnectionToast,
+  connStateOf,
+  useStableConnState,
+} from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
-import { ChatSurface, CloneRepoSheet, HeaderNewTabButton, HeaderTitle, sessionBranchName, workspaceLabel, shareConversation, shortRepo, fabGlass, ACCENT, FAB_ICON_SIZE, YELLOW, type Suggestion } from '@/components/native/lucidChat';
+import {
+  ChatSurface,
+  CloneRepoSheet,
+  HeaderNewTabButton,
+  HeaderTitle,
+  sessionBranchName,
+  workspaceLabel,
+  shareConversation,
+  shortRepo,
+  fabGlass,
+  ACCENT,
+  FAB_ICON_SIZE,
+  YELLOW,
+  type Suggestion,
+} from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -17,6 +35,9 @@ import { COLORS } from '@/lib/theme';
 import { layout } from '@/lib/layout';
 import { hostLabel, hostLabelAtStart } from '@/lib/hostLabel';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
+import { useVoiceInput } from '@/hooks/useVoiceInput';
+import { useSpeakReply } from '@/hooks/useSpeakReply';
+import { stopAloud } from '@/lib/voice/tts/speaker';
 
 const NEW_REPO = '__new__';
 
@@ -73,12 +94,22 @@ function SessionMenu({
   return (
     <Menu
       label={
-        <Image systemName="square.stack" size={FAB_ICON_SIZE} color={hasAttention ? YELLOW : ACCENT} modifiers={fabGlass()} />
+        <Image
+          systemName="square.stack"
+          size={FAB_ICON_SIZE}
+          color={hasAttention ? YELLOW : ACCENT}
+          modifiers={fabGlass()}
+        />
       }>
       {/* Short names to fit the menu width; a dot marks state. */}
       <Section title="Sessions">
         {repos.map((r) => (
-          <Button key={r} label={shortRepo(r)} systemImage={sessionDot(r, active, attention)} onPress={() => onSwitch(r)} />
+          <Button
+            key={r}
+            label={shortRepo(r)}
+            systemImage={sessionDot(r, active, attention)}
+            onPress={() => onSwitch(r)}
+          />
         ))}
       </Section>
       <Button label="New conversation" systemImage="plus" onPress={onNew} />
@@ -108,7 +139,10 @@ function SessionActionsMenu({
   onClose: () => void;
 }) {
   return (
-    <Menu label={<Image systemName="ellipsis" size={FAB_ICON_SIZE} color={ACCENT} modifiers={fabGlass()} />}>
+    <Menu
+      label={
+        <Image systemName="ellipsis" size={FAB_ICON_SIZE} color={ACCENT} modifiers={fabGlass()} />
+      }>
       {/* Where this session works (#121). The nav subtitle spells out the branch, so these two
           only have to name the choice. Switching lives here rather than on the subtitle because a
           custom nav title view is never hit-tested. Hidden only when the Mac has actually refused.
@@ -159,10 +193,35 @@ export default function CodeScreen() {
   const headerHeight = insets.top + 44; // standard (non-large) iOS nav bar
   const glowStyle = useEnvStore((s) => s.glowStyle);
   const glowIdle = useEnvStore((s) => s.glowIdle);
+  const voiceMode = useEnvStore((s) => s.voiceMode);
 
-  const { sessions, status, closeCode, daemonConnected, machine, repos, modeFor, setRepoMode, turnBranches, activeRepo, setActiveRepo, openRepos, openRepo, needsAttention, hydrated, setViewing, code, reconnect, stop, closeSession, clearSession, cloneRepo, getSnapshot, getDiagLog } =
-    useLucid();
-  const messages = activeRepo != null ? sessions[activeRepo] ?? EMPTY_MESSAGES : EMPTY_MESSAGES;
+  const {
+    sessions,
+    status,
+    closeCode,
+    daemonConnected,
+    machine,
+    repos,
+    modeFor,
+    setRepoMode,
+    turnBranches,
+    activeRepo,
+    setActiveRepo,
+    openRepos,
+    openRepo,
+    needsAttention,
+    hydrated,
+    setViewing,
+    code,
+    reconnect,
+    stop,
+    closeSession,
+    clearSession,
+    cloneRepo,
+    getSnapshot,
+    getDiagLog,
+  } = useLucid();
+  const messages = activeRepo != null ? (sessions[activeRepo] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
   const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode));
   const [diagOpen, setDiagOpen] = React.useState(false);
@@ -172,28 +231,53 @@ export default function CodeScreen() {
 
   // The wheel lists repos only (no general "Lucid" spoke — that lives on its own tab).
   const wheelItems = React.useMemo(
-    () => [...repos.map((r) => ({ id: r.id, label: r.id })), { id: NEW_REPO, label: '＋ New repo…' }],
-    [repos],
+    () => [
+      ...repos.map((r) => ({ id: r.id, label: r.id })),
+      { id: NEW_REPO, label: '＋ New repo…' },
+    ],
+    [repos]
   );
-  const attentionList = React.useMemo(() => Array.from(needsAttention).filter((id) => id !== ''), [needsAttention]);
+  const attentionList = React.useMemo(
+    () => Array.from(needsAttention).filter((id) => id !== ''),
+    [needsAttention]
+  );
   // Empty-chat hints for a coding session, scoped to the open repo.
   const codeSuggestions = React.useMemo<Suggestion[]>(
     () =>
       activeRepo
         ? [
-            { icon: 'doc.text.magnifyingglass', label: 'Explain the codebase', prompt: `Give me a high-level tour of ${activeRepo}: what it does and how it's structured.` },
-            { icon: 'ladybug', label: 'Find & fix a bug', prompt: `Find a bug in ${activeRepo} and fix it.` },
-            { icon: 'checkmark.seal', label: 'Add tests', prompt: `Add tests for the most important untested code in ${activeRepo}.` },
-            { icon: 'arrow.triangle.branch', label: 'Review changes', prompt: `Review the most recent changes in ${activeRepo} and flag anything risky.` },
+            {
+              icon: 'doc.text.magnifyingglass',
+              label: 'Explain the codebase',
+              prompt: `Give me a high-level tour of ${activeRepo}: what it does and how it's structured.`,
+            },
+            {
+              icon: 'ladybug',
+              label: 'Find & fix a bug',
+              prompt: `Find a bug in ${activeRepo} and fix it.`,
+            },
+            {
+              icon: 'checkmark.seal',
+              label: 'Add tests',
+              prompt: `Add tests for the most important untested code in ${activeRepo}.`,
+            },
+            {
+              icon: 'arrow.triangle.branch',
+              label: 'Review changes',
+              prompt: `Review the most recent changes in ${activeRepo} and flag anything risky.`,
+            },
           ]
         : [],
-    [activeRepo],
+    [activeRepo]
   );
   // Show the fan wheel when explicitly opened OR when no repo is open. Gated on `hydrated`
   // so a returning user's restored coding session doesn't flash the wheel.
   const wheelVisible = hydrated && (showWheel || activeRepo == null);
 
-  const activeRow = React.useMemo(() => repos.find((r) => r.id === activeRepo), [repos, activeRepo]);
+  const activeRow = React.useMemo(
+    () => repos.find((r) => r.id === activeRepo),
+    [repos, activeRepo]
+  );
   const activeMode: WorkspaceMode = activeRepo ? modeFor(activeRepo) : 'worktree';
   const inPlace = React.useMemo(() => inPlaceSupportOf(activeRow), [activeRow]);
 
@@ -209,14 +293,17 @@ export default function CodeScreen() {
       if (next === 'in-place' && inPlace === 'unsupported') {
         Alert.alert(
           'Update the Lucid daemon',
-          `${hostLabelAtStart(machine)} is running a version of the Lucid daemon that can't code in a checkout. Rebuild it and restart the service, then try again.`,
+          `${hostLabelAtStart(machine)} is running a version of the Lucid daemon that can't code in a checkout. Rebuild it and restart the service, then try again.`
         );
         return;
       }
       // A turn in flight is already writing to the old workspace, and switching would clear
       // the session out from under it — its commit would land somewhere the UI no longer shows.
       if (sending) {
-        Alert.alert('Lucid is working', 'Wait for this turn to finish, or stop it, before switching workspace.');
+        Alert.alert(
+          'Lucid is working',
+          'Wait for this turn to finish, or stop it, before switching workspace.'
+        );
         return;
       }
       const branch = activeRow?.branch;
@@ -239,7 +326,7 @@ export default function CodeScreen() {
         },
       ]);
     },
-    [activeRepo, activeMode, activeRow, inPlace, machine, sending, setRepoMode],
+    [activeRepo, activeMode, activeRow, inPlace, machine, sending, setRepoMode]
   );
 
   /**
@@ -267,13 +354,37 @@ export default function CodeScreen() {
         return Alert.alert(
           'Your checkout moved',
           `Lucid last worked on ${last}, but ${hostLabel(machine)} is on ${live} now. This turn edits your checkout there, and leaves the changes uncommitted.`,
-          [{ text: 'Cancel', style: 'cancel' }, { text: `Work on ${live}`, onPress: send }],
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { text: `Work on ${live}`, onPress: send },
+          ]
         );
       }
       send();
     },
-    [activeRepo, activeRow, turnBranches, machine, code],
+    [activeRepo, activeRow, turnBranches, machine, code]
   );
+
+  // Voice (#290/#291): mirror the Lucid tab — one mic in the composer, no mode toggle. Talk → the
+  // coding reply is spoken (code fences are stripped to "(code)", so it reads the prose, not the
+  // diff); type → silent. Barge-in: starting to talk silences any reply mid-sentence. Dictation
+  // routes through `submit`, so the branch-drift guard still fires. Only live with a repo open.
+  const speakNextRef = React.useRef(false);
+  const speak = useSpeakReply({ messages, shouldSpeakRef: speakNextRef });
+  const voiceInput = useVoiceInput({
+    enabled: voiceMode && activeRepo != null,
+    onFinal: (t) => {
+      speakNextRef.current = true; // this turn was spoken → speak its reply
+      submit(t);
+    },
+    onRecordingStart: () => {
+      speak.stop(); // barge-in: silence an auto-spoken reply…
+      void stopAloud(); // …and a manual long-press "Speak" too
+    },
+  });
+  React.useEffect(() => {
+    if (voiceInput.error) Alert.alert('Voice', voiceInput.error);
+  }, [voiceInput.error]);
 
   // While focused with a repo open the user is viewing it — clears its attention dot;
   // re-runs when the open repo changes. null while on the wheel / off-tab.
@@ -281,7 +392,7 @@ export default function CodeScreen() {
     React.useCallback(() => {
       setViewing(wheelVisible ? null : activeRepo);
       return () => setViewing(null);
-    }, [setViewing, activeRepo, wheelVisible]),
+    }, [setViewing, activeRepo, wheelVisible])
   );
 
   return (
@@ -297,7 +408,9 @@ export default function CodeScreen() {
           headerTitle: () => (
             <HeaderTitle
               title={activeRepo ? shortRepo(activeRepo) : 'Code'}
-              subtitle={activeRepo ? workspaceLabel(activeRepo, activeMode, activeRow?.branch) : null}
+              subtitle={
+                activeRepo ? workspaceLabel(activeRepo, activeMode, activeRow?.branch) : null
+              }
               scheme={scheme}
             />
           ),
@@ -310,7 +423,15 @@ export default function CodeScreen() {
           headerLeft: () => <DiagDot onPress={() => setDiagOpen(true)} getSnapshot={getSnapshot} />,
           // A simple + opens the repo picker (new session). Blur the SwiftUI composer first so
           // the wheel opens in full, not squeezed above the keyboard.
-          headerRight: () => <HeaderNewTabButton onPress={() => { composerRef.current?.dismissKeyboard(); setShowWheel(true); }} scheme={scheme} />,
+          headerRight: () => (
+            <HeaderNewTabButton
+              onPress={() => {
+                composerRef.current?.dismissKeyboard();
+                setShowWheel(true);
+              }}
+              scheme={scheme}
+            />
+          ),
         }}
       />
       {/* Ambient glow behind the coding transcript — same field as the Lucid pod. */}
@@ -320,50 +441,74 @@ export default function CodeScreen() {
         // transparent header; `topInset` clears the first row (see ChatSurface). <HeaderBlurFade>
         // (below) fades the transcript under the bar — only while the chat is up, not the wheel.
         <>
-        <View style={{ flex: 1 }}>
-          <ChatSurface
-            messages={messages}
-            emptyHint={activeRepo ? `Ask Lucid to work on ${activeRepo} — tap one, or just ask:` : ''}
-            placeholder={activeRepo ? `What should Lucid change in ${activeRepo}?` : 'Pick a repo…'}
-            onSubmit={submit}
-            onStop={() => { if (activeRepo) stop(activeRepo); }}
-            sending={sending}
-            reconnecting={status !== 'open'}
-            composerRef={composerRef}
-            scheme={scheme}
-            dark={dark}
-            suggestions={codeSuggestions}
-            topInset={headerHeight}
-            fab={
-              activeRepo ? (
-                // Two circles, stacked by ChatSurface's fab column: the session's controls sit
-                // above the session switcher, which keeps the slot nearest the thumb.
-                <>
-                  <SessionActionsMenu
-                    mode={activeMode}
-                    inPlace={inPlace}
-                    onSelectWorkspace={switchWorkspace}
-                    onShare={() => void shareConversation(messages, shortRepo(activeRepo))}
-                    onClear={() => clearSession(activeRepo)}
-                    onClose={() => closeSession(activeRepo)}
-                  />
-                  <SessionMenu
-                    repos={openRepos}
-                    active={activeRepo}
-                    attention={attentionList}
-                    hasAttention={attentionList.length > 0}
-                    onSwitch={setActiveRepo}
-                    onNew={() => { composerRef.current?.dismissKeyboard(); setShowWheel(true); }}
-                  />
-                </>
-              ) : null
-            }
-          />
-        </View>
-        <HeaderBlurFade barHeight={headerHeight} />
+          <View style={{ flex: 1 }}>
+            <ChatSurface
+              messages={messages}
+              emptyHint={
+                activeRepo ? `Ask Lucid to work on ${activeRepo} — tap one, or just ask:` : ''
+              }
+              placeholder={
+                activeRepo ? `What should Lucid change in ${activeRepo}?` : 'Pick a repo…'
+              }
+              onSubmit={submit}
+              onStop={() => {
+                if (activeRepo) stop(activeRepo);
+              }}
+              sending={sending}
+              reconnecting={status !== 'open'}
+              composerRef={composerRef}
+              scheme={scheme}
+              dark={dark}
+              suggestions={codeSuggestions}
+              topInset={headerHeight}
+              voice={
+                voiceMode && activeRepo
+                  ? {
+                      active: true,
+                      recording: voiceInput.recording,
+                      partial: voiceInput.partial,
+                      onMic: voiceInput.toggle,
+                    }
+                  : undefined
+              }
+              fab={
+                activeRepo ? (
+                  // Two circles, stacked by ChatSurface's fab column: the session's controls sit
+                  // above the session switcher, which keeps the slot nearest the thumb.
+                  <>
+                    <SessionActionsMenu
+                      mode={activeMode}
+                      inPlace={inPlace}
+                      onSelectWorkspace={switchWorkspace}
+                      onShare={() => void shareConversation(messages, shortRepo(activeRepo))}
+                      onClear={() => clearSession(activeRepo)}
+                      onClose={() => closeSession(activeRepo)}
+                    />
+                    <SessionMenu
+                      repos={openRepos}
+                      active={activeRepo}
+                      attention={attentionList}
+                      hasAttention={attentionList.length > 0}
+                      onSwitch={setActiveRepo}
+                      onNew={() => {
+                        composerRef.current?.dismissKeyboard();
+                        setShowWheel(true);
+                      }}
+                    />
+                  </>
+                ) : null
+              }
+            />
+          </View>
+          <HeaderBlurFade barHeight={headerHeight} />
         </>
       ) : null}
-      <ConnectionToast state={connState} machine={machine} onReconnect={reconnect} colorScheme={scheme} />
+      <ConnectionToast
+        state={connState}
+        machine={machine}
+        onReconnect={reconnect}
+        colorScheme={scheme}
+      />
       <RoomDiagnostics
         visible={diagOpen}
         onClose={() => setDiagOpen(false)}
