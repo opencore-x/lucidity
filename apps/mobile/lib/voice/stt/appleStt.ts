@@ -56,6 +56,10 @@ export class AppleStt implements SttEngine {
     this.lastTranscript = '';
 
     const onResult = (e: ExpoSpeechRecognitionResultEvent) => {
+      // Once we've committed a final, ignore everything until the next start(). Without this a
+      // trailing result (or, in continuous mode, the recognizer hearing the spoken reply) would
+      // commit again — the TTS→STT echo loop.
+      if (this.finalSent) return;
       const transcript = e.results?.[0]?.transcript ?? '';
       this.lastTranscript = transcript;
       if (e.isFinal) {
@@ -85,8 +89,11 @@ export class AppleStt implements SttEngine {
     mod.start({
       lang: opts.lang ?? 'en-US',
       interimResults: true,
-      // Keep listening across natural pauses until the user taps stop (tap-to-toggle UX).
-      continuous: true,
+      // Single-utterance: the recognizer ends after you stop speaking and fires one final, so the
+      // mic closes on its own before the reply is spoken. Continuous mode kept the mic hot while
+      // Lucid talked back, which fed the TTS into the recognizer — an endless self-conversation.
+      // (Tap-to-stop still works: stop() ends the session and commits the last transcript.)
+      continuous: false,
       requiresOnDeviceRecognition: true,
       addsPunctuation: true,
       contextualStrings: opts.contextualStrings,
