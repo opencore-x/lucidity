@@ -6,7 +6,7 @@ import type { AskMessage } from '@/hooks/useLucidAsk';
 
 export interface SpeakReply {
   speaking: boolean;
-  /** Stop immediately and drop the queue — barge-in, or voice mode turning off. */
+  /** Stop immediately and drop the queue — barge-in (the user starts talking again). */
   stop: () => void;
 }
 
@@ -18,16 +18,20 @@ function lastLucid(messages: AskMessage[]): AskMessage | undefined {
 }
 
 /**
- * Speak Lucid's reply as it streams (#291): sentence-chunk the latest reply and feed the
- * chunks to the active TTS engine so speech starts on the first sentence instead of waiting
- * for the whole turn. Only replies that BEGIN after voice mode is on are spoken — toggling
- * voice on doesn't narrate the back-scroll.
+ * Speak Lucid's reply as it streams (#291) — but only for VOICE-initiated turns. There's no
+ * persistent "voice mode": you talk, Lucid talks back; you type, it stays silent. The screen
+ * flips `shouldSpeakRef` to true right before sending a spoken turn; this hook consumes that
+ * flag when the matching reply first appears and speaks that reply (and only that one).
  *
- * The queue is engine-agnostic (one utterance at a time, next on `onDone`) so it works the
- * same for the free device voice and a future streaming ElevenLabs engine.
+ * Sentences are chunked so speech starts on the first sentence, and the queue is engine-agnostic
+ * (next utterance on `onDone`) so a streaming ElevenLabs engine drops in unchanged.
  */
-export function useSpeakReply(opts: { enabled: boolean; messages: AskMessage[] }): SpeakReply {
-  const { enabled, messages } = opts;
+export function useSpeakReply(opts: {
+  messages: AskMessage[];
+  /** Set true by the caller immediately before a spoken send; consumed here. */
+  shouldSpeakRef: React.MutableRefObject<boolean>;
+}): SpeakReply {
+  const { messages, shouldSpeakRef } = opts;
   const provider = useEnvStore((s) => s.ttsProvider);
   const rate = useEnvStore((s) => s.speechRate);
   const engine = React.useMemo(() => resolveTtsEngine(provider), [provider]);
@@ -37,8 +41,8 @@ export function useSpeakReply(opts: { enabled: boolean; messages: AskMessage[] }
   const speakingRef = React.useRef(false);
   const activeIdRef = React.useRef<string | null>(null);
   const streamerRef = React.useRef<SentenceStreamer | null>(null);
-  // Replies with an id timestamp before this are history — never narrated.
-  const enabledSinceRef = React.useRef<number>(0);
+  // Whether the reply we're currently tracking should be spoken (decided once, when it appears).
+  const speakThisReplyRef = React.useRef(false);
   const rateRef = React.useRef(rate);
   rateRef.current = rate;
 
@@ -80,32 +84,29 @@ export function useSpeakReply(opts: { enabled: boolean; messages: AskMessage[] }
     [pump],
   );
 
-  // Mark when voice mode switched on, and stop speaking the moment it switches off.
   React.useEffect(() => {
-    if (enabled) enabledSinceRef.current = Date.now();
-    else stop();
-  }, [enabled, stop]);
-
-  React.useEffect(() => {
-    if (!enabled) return;
     const last = lastLucid(messages);
     if (!last) return;
-    const ts = Number(last.id.slice(2));
-    if (Number.isFinite(ts) && ts < enabledSinceRef.current) return; // pre-voice reply
 
     if (activeIdRef.current !== last.id) {
+      // A new reply just appeared — decide once whether to speak it, and consume the flag.
       activeIdRef.current = last.id;
       streamerRef.current = new SentenceStreamer();
+      speakThisReplyRef.current = shouldSpeakRef.current;
+      shouldSpeakRef.current = false;
     }
+    if (!speakThisReplyRef.current) return;
+
     const streamer = streamerRef.current!;
     enqueue(streamer.push(last.text));
-
-    // Turn settled — speak the trailing partial sentence the boundary splitter never emitted.
     if (last.state && last.state !== 'streaming') {
       const rest = streamer.flush(last.text);
       if (rest) enqueue([rest]);
     }
-  }, [enabled, messages, enqueue]);
+  }, [messages, enqueue, shouldSpeakRef]);
+
+  // Stop speaking if the screen unmounts.
+  React.useEffect(() => stop, [stop]);
 
   return { speaking, stop };
 }

@@ -8,7 +8,7 @@ import { ChatGlow } from '@/components/native/ChatGlow';
 import { useEnvStore } from '@/stores/envStore';
 import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
-import { ChatSurface, HeaderTitle, shareConversation, fabGlass, ACCENT, MUTED, FAB_ICON_SIZE, type Suggestion } from '@/components/native/lucidChat';
+import { ChatSurface, HeaderTitle, shareConversation, fabGlass, ACCENT, FAB_ICON_SIZE, type Suggestion } from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -37,18 +37,6 @@ function HeaderBriefingButton({ onPress, scheme }: { onPress: () => void; scheme
     <Host matchContents colorScheme={scheme}>
       <Button onPress={onPress} modifiers={[buttonStyle('plain'), frame({ width: 32, height: 32 })]}>
         <Image systemName="list.bullet.rectangle" size={18} color={ACCENT} />
-      </Button>
-    </Host>
-  );
-}
-
-/** Toggles voice mode (#290): a waveform that lights up accent when on, muted when off. Tapping
- *  it switches the whole Ask surface between text and talk-and-listen. */
-function HeaderVoiceButton({ on, onPress, scheme }: { on: boolean; onPress: () => void; scheme: 'dark' | 'light' }) {
-  return (
-    <Host matchContents colorScheme={scheme}>
-      <Button onPress={onPress} modifiers={[buttonStyle('plain'), frame({ width: 32, height: 32 })]}>
-        <Image systemName={on ? 'waveform.circle.fill' : 'waveform.circle'} size={20} color={on ? ACCENT : MUTED} />
       </Button>
     </Host>
   );
@@ -90,14 +78,20 @@ export default function LucidChatScreen() {
   const [diagOpen, setDiagOpen] = React.useState(false);
   const composerRef = React.useRef<LucidComposerHandle>(null);
 
-  // Voice mode (#290/#291): speak replies as they stream, and take spoken input via the mic.
-  // `speak.stop` is handed to the mic so starting to talk silences Lucid mid-sentence (barge-in).
+  // Voice (#290/#291): one mic in the composer, no mode toggle. Talk → the reply is spoken;
+  // type → silent. `speakNextRef` is flipped right before a spoken send and consumed by
+  // useSpeakReply when the matching reply appears. `speak.stop` is handed to the mic so starting
+  // to talk again silences Lucid mid-sentence (barge-in). `voiceMode` is just the master
+  // "show the mic" switch (Settings; on by default).
   const voiceMode = useEnvStore((s) => s.voiceMode);
-  const setVoiceMode = useEnvStore((s) => s.setVoiceMode);
-  const speak = useSpeakReply({ enabled: voiceMode, messages });
+  const speakNextRef = React.useRef(false);
+  const speak = useSpeakReply({ messages, shouldSpeakRef: speakNextRef });
   const voiceInput = useVoiceInput({
     enabled: voiceMode,
-    onFinal: (t) => ask(t, { spoken: true }),
+    onFinal: (t) => {
+      speakNextRef.current = true; // this turn was spoken → speak its reply
+      ask(t, { spoken: true });
+    },
     onRecordingStart: speak.stop,
   });
   React.useEffect(() => {
@@ -130,12 +124,7 @@ export default function LucidChatScreen() {
           headerStyle: { backgroundColor: 'transparent' },
           // Status dot on the LEFT (tap → room diagnostics); a briefing button on the RIGHT.
           headerLeft: () => <DiagDot onPress={() => setDiagOpen(true)} getSnapshot={getSnapshot} />,
-          headerRight: () => (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
-              <HeaderVoiceButton on={voiceMode} onPress={() => setVoiceMode(!voiceMode)} scheme={scheme} />
-              <HeaderBriefingButton onPress={() => briefing('')} scheme={scheme} />
-            </View>
-          ),
+          headerRight: () => <HeaderBriefingButton onPress={() => briefing('')} scheme={scheme} />,
         }}
       />
       {/* Ambient glow behind the chat — the user picks the style (or Off) in
@@ -149,7 +138,7 @@ export default function LucidChatScreen() {
           messages={messages}
           emptyHint="Lucid can help with your day — tap one, or just ask:"
           placeholder="Ask Lucid…"
-          onSubmit={(t) => ask(t, { spoken: voiceMode })}
+          onSubmit={(t) => ask(t)}
           onStop={() => stop('')}
           sending={sending}
           reconnecting={status !== 'open'}

@@ -9,7 +9,7 @@ const MUTED = '#8E8E93';
 const RED = '#FF3B30';
 
 const VOICE_FOOTER =
-  'Talk to Lucid and hear replies read aloud. Toggle it here or from the waveform button on the Ask screen. Speech recognition runs on-device; replies use the free device voice.';
+  'Shows a mic in the Ask Lucid composer. Talk and Lucid speaks its reply; type and it stays silent. Speech recognition runs on-device; replies use the free device voice.';
 const MODEL_FOOTER =
   "Apple's on-device recognizer is free and instant but fumbles technical terms. Download a Whisper model for far better accuracy — it stays fully on-device, and you can delete it anytime to reclaim the space. (On-device Whisper activates in an upcoming update.)";
 
@@ -135,7 +135,7 @@ export function VoiceSettingsSection({ accent }: { accent: string }) {
     <>
       <Section title="Voice" footer={<Text>{VOICE_FOOTER}</Text>}>
         <HStack>
-          <Text>Voice mode</Text>
+          <Text>Show mic in chat</Text>
           <Spacer />
           <Toggle isOn={voiceMode} onIsOnChange={setVoiceMode} modifiers={[labelsHidden()]} />
         </HStack>

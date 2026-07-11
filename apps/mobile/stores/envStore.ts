@@ -94,8 +94,9 @@ export const useEnvStore = create<EnvState>()(
       // point under `refs/lucid/` and leaves the tree dirty to review. A daemon that sets
       // `allowInPlace: false` still overrides this: `modeFor` downgrades it to worktree.
       defaultWorkspaceMode: 'in-place',
-      // Voice is opt-in and off by default — the chat is text-first until the user flips it on.
-      voiceMode: false,
+      // The mic lives in the composer by default. It's safe to show always because speaking is
+      // per-turn: you only get a spoken reply when you TALK; typing stays silent. Off hides the mic.
+      voiceMode: true,
       speechRate: 0.5,
       ttsProvider: 'device',
       sttModelId: null,
