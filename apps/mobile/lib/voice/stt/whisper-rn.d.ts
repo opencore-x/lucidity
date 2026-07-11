@@ -4,42 +4,172 @@
  * whisper.rn's `package.json` `exports` map defines only `"./*"` (no `"."` entry) and its
  * `react-native` condition target is malformed (`"src/*"`, missing the leading `./`). Under
  * our `moduleResolution: "bundler"` + `customConditions: ["react-native"]`, tsc can't resolve
- * the package's own `.d.ts` — so we declare the small surface the adapter uses here. Runtime
- * resolution is unaffected: Metro resolves the `whisper.rn/index.js` specifier fine (the same
- * one the reference example uses). Full types live in the package.
+ * the package's own `.d.ts` — so we declare the small surface we use here. Runtime resolution is
+ * unaffected: the `./*` map means `whisper.rn/index.js` → `lib/module/index.js`,
+ * `whisper.rn/realtime-transcription/index.js` → `lib/module/realtime-transcription/index.js`,
+ * etc., which Metro resolves fine. Full types live in the package.
  */
 declare module 'whisper.rn/index.js' {
-  export interface TranscribeRealtimeEvent {
-    isCapturing: boolean;
-    data?: { result: string };
+  export interface TranscribeResult {
+    result: string;
+    segments?: unknown[];
   }
-
-  export interface TranscribeRealtimeOptions {
+  export interface TranscribeOptions {
     language?: string;
     prompt?: string;
-    realtimeAudioSec?: number;
-    realtimeAudioSliceSec?: number;
-    realtimeAudioMinSec?: number;
-    audioSessionOnStartIos?: { category: string; options: string[]; mode: string };
-    audioSessionOnStopIos?: string;
+    [k: string]: unknown;
   }
 
+  /** The subset the RealtimeTranscriber calls plus what we init/release. */
   export interface WhisperContext {
-    transcribeRealtime(options?: TranscribeRealtimeOptions): Promise<{
-      stop: () => Promise<void>;
-      subscribe: (cb: (event: TranscribeRealtimeEvent) => void) => void;
-    }>;
+    transcribeData(
+      data: ArrayBuffer,
+      options: TranscribeOptions
+    ): { stop: () => Promise<void>; promise: Promise<TranscribeResult> };
     release(): Promise<void>;
   }
-
   export function initWhisper(opts: {
     filePath: string;
     useCoreMLIos?: boolean;
   }): Promise<WhisperContext>;
 
-  export const AudioSessionIos: {
-    Category: { PlayAndRecord: string; [k: string]: string };
-    CategoryOption: { MixWithOthers: string; [k: string]: string };
-    Mode: { Default: string; [k: string]: string };
-  };
+  export interface VadOptions {
+    threshold?: number;
+    minSpeechDurationMs?: number;
+    minSilenceDurationMs?: number;
+    maxSpeechDurationS?: number;
+    speechPadMs?: number;
+    samplesOverlap?: number;
+  }
+  /** Silero VAD context. `detectSpeechData` is what RingBufferVad drives internally. */
+  export interface WhisperVadContext {
+    id: number;
+    detectSpeechData(
+      data: ArrayBuffer | string,
+      options?: VadOptions
+    ): Promise<Array<{ t0: number; t1: number }>>;
+    release(): Promise<void>;
+  }
+  export function initWhisperVad(opts: {
+    /** A `require()`'d bundled asset (number) or a local file path. */
+    filePath: string | number;
+    isBundleAsset?: boolean;
+    useGpu?: boolean;
+    nThreads?: number;
+  }): Promise<WhisperVadContext>;
+}
+
+declare module 'whisper.rn/realtime-transcription/index.js' {
+  import type { WhisperVadContext, VadOptions } from 'whisper.rn/index.js';
+
+  /** A transcribe result for one slice (fires repeatedly per slice as realtime refines it). */
+  export interface RealtimeTranscribeEvent {
+    type: 'start' | 'transcribe' | 'end' | 'error';
+    sliceIndex: number;
+    data?: { result: string };
+    isCapturing: boolean;
+  }
+  export interface RealtimeVadEvent {
+    type: 'speech_start' | 'speech_end' | 'speech_continue' | 'silence';
+    confidence: number;
+    sliceIndex: number;
+  }
+  export interface RealtimeTranscriberCallbacks {
+    onTranscribe?: (event: RealtimeTranscribeEvent) => void;
+    onVad?: (event: RealtimeVadEvent) => void;
+    onStatusChange?: (isActive: boolean) => void;
+    onError?: (error: string) => void;
+  }
+  interface RealtimeTranscribeOptionsLike {
+    language?: string;
+    prompt?: string;
+  }
+  export interface RealtimeOptions {
+    audioSliceSec?: number;
+    audioMinSec?: number;
+    transcribeOptions?: RealtimeTranscribeOptionsLike;
+    initialPrompt?: string;
+    audioStreamConfig?: { sampleRate?: number; channels?: number; bitsPerSample?: number };
+  }
+  export interface AudioStreamInterface {
+    initialize(config: unknown): Promise<void>;
+    start(): Promise<void>;
+    stop(): Promise<void>;
+    isRecording(): boolean;
+    onData(cb: (data: unknown) => void): void;
+    onError(cb: (e: string) => void): void;
+    onStatusChange(cb: (r: boolean) => void): void;
+    release(): Promise<void>;
+  }
+  export interface RealtimeTranscriberDependencies {
+    whisperContext: unknown;
+    vadContext?: unknown;
+    audioStream: AudioStreamInterface;
+    fs?: unknown;
+  }
+  export class RealtimeTranscriber {
+    constructor(
+      deps: RealtimeTranscriberDependencies,
+      options?: RealtimeOptions,
+      callbacks?: RealtimeTranscriberCallbacks
+    );
+    start(): Promise<void>;
+    stop(): Promise<void>;
+    release(): Promise<void>;
+    reset(): void;
+    nextSlice(): Promise<void>;
+    updateVadOptions(options: Partial<VadOptions>): void;
+  }
+
+  export type VadPreset =
+    | 'default'
+    | 'sensitive'
+    | 'very-sensitive'
+    | 'conservative'
+    | 'very-conservative'
+    | 'continuous'
+    | 'meeting'
+    | 'noisy';
+  export const VAD_PRESETS: Record<VadPreset, Record<string, number>>;
+
+  /** Streaming wrapper around a WhisperVadContext — the shape RealtimeTranscriber expects. */
+  export class RingBufferVad {
+    constructor(
+      vadContext: WhisperVadContext,
+      options?: {
+        vadPreset?: VadPreset;
+        vadOptions?: Partial<VadOptions>;
+        sampleRate?: number;
+        preRecordingBufferMs?: number;
+        inferenceIntervalMs?: number;
+      }
+    );
+    processAudio(data: Uint8Array): void;
+    onSpeechStart(cb: (confidence: number, data: Uint8Array) => void): void;
+    onSpeechEnd(cb: (confidence: number) => void): void;
+    reset(): Promise<void>;
+    flush(): Promise<void>;
+  }
+}
+
+declare module 'whisper.rn/realtime-transcription/adapters/AudioPcmStreamAdapter.js' {
+  import type { AudioStreamInterface } from 'whisper.rn/realtime-transcription/index.js';
+  /** Mic → 16 kHz mono PCM, backed by @fugood/react-native-audio-pcm-stream. */
+  export class AudioPcmStreamAdapter implements AudioStreamInterface {
+    constructor();
+    initialize(config: unknown): Promise<void>;
+    start(): Promise<void>;
+    stop(): Promise<void>;
+    isRecording(): boolean;
+    onData(cb: (data: unknown) => void): void;
+    onError(cb: (e: string) => void): void;
+    onStatusChange(cb: (r: boolean) => void): void;
+    release(): Promise<void>;
+  }
+}
+
+/** Bundled ggml/Silero binary weights imported via Metro's asset pipeline → an asset id. */
+declare module '*.bin' {
+  const asset: number;
+  export default asset;
 }
