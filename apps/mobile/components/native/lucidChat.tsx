@@ -1,9 +1,23 @@
 import * as React from 'react';
 import { View, Text, Pressable, ActivityIndicator, Modal, TextInput } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
+import { speakAloud, stopAloud, useAloudSpeaking } from '@/lib/voice/tts/speaker';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
-import { Host, ZStack, VStack, HStack, ScrollView, Image, Button, ContextMenu, ProgressView, Spacer, Text as UIText, useNativeState } from '@expo/ui/swift-ui';
+import {
+  Host,
+  ZStack,
+  VStack,
+  HStack,
+  ScrollView,
+  Image,
+  Button,
+  ContextMenu,
+  ProgressView,
+  Spacer,
+  Text as UIText,
+  useNativeState,
+} from '@expo/ui/swift-ui';
 import {
   frame,
   padding,
@@ -31,7 +45,11 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import type { WorkspaceMode } from '@lucidity/shared';
 import { MarkdownView } from '@/components/native/MarkdownView';
-import { LucidComposer, type LucidComposerHandle, type ComposerVoice } from '@/components/native/LucidComposer';
+import {
+  LucidComposer,
+  type LucidComposerHandle,
+  type ComposerVoice,
+} from '@/components/native/LucidComposer';
 import { COLORS } from '@/lib/theme';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 
@@ -92,7 +110,6 @@ export function shortRepo(repoId: string): string {
   return i >= 0 ? repoId.slice(i + 1) : repoId;
 }
 
-
 /**
  * A two-line nav-bar title: the title, with a small muted subtitle beneath it.
  *
@@ -111,10 +128,20 @@ export function shortRepo(repoId: string): string {
  * and silently ignores taps. Interactive header affordances belong in `headerLeft`/`headerRight`,
  * or off the bar entirely (the Code tab's workspace switcher lives in its session menu).
  */
-export function HeaderTitle({ title, subtitle, scheme }: { title: string; subtitle?: string | null; scheme: 'dark' | 'light' }) {
+export function HeaderTitle({
+  title,
+  subtitle,
+  scheme,
+}: {
+  title: string;
+  subtitle?: string | null;
+  scheme: 'dark' | 'light';
+}) {
   return (
     <View style={{ alignItems: 'center' }}>
-      <Text numberOfLines={1} style={{ fontSize: 17, fontWeight: '600', color: COLORS[scheme].foreground }}>
+      <Text
+        numberOfLines={1}
+        style={{ fontSize: 17, fontWeight: '600', color: COLORS[scheme].foreground }}>
         {title}
       </Text>
       {subtitle ? (
@@ -145,7 +172,8 @@ export function workspaceLabel(repoId: string, mode: WorkspaceMode, branch?: str
  *  in-place mode leaves the work uncommitted in the checkout for the user to commit deliberately
  *  (#128). Saying "committed" for both is the kind of lie that costs a `git reset` to discover. */
 export function turnOutcome(mode: WorkspaceMode | undefined, branch?: string): string {
-  if (mode === 'in-place') return branch ? `Left uncommitted on ${branch}` : 'Left uncommitted in your checkout';
+  if (mode === 'in-place')
+    return branch ? `Left uncommitted on ${branch}` : 'Left uncommitted in your checkout';
   return branch ? `✓ committed to ${branch}` : '✓ committed';
 }
 
@@ -157,10 +185,18 @@ export function streamingTurnOf(messages: AskMessage[]): AskMessage | undefined 
 
 /** A bare `+` for the nav header — no glassEffect of its own, since iOS 26 glasses header
  *  items automatically. Opens the repo wheel (new coding session). */
-export function HeaderNewTabButton({ onPress, scheme }: { onPress: () => void; scheme: 'dark' | 'light' }) {
+export function HeaderNewTabButton({
+  onPress,
+  scheme,
+}: {
+  onPress: () => void;
+  scheme: 'dark' | 'light';
+}) {
   return (
     <Host matchContents colorScheme={scheme}>
-      <Button onPress={onPress} modifiers={[buttonStyle('plain'), frame({ width: 32, height: 32 })]}>
+      <Button
+        onPress={onPress}
+        modifiers={[buttonStyle('plain'), frame({ width: 32, height: 32 })]}>
         <Image systemName="plus" size={18} color={ACCENT} />
       </Button>
     </Host>
@@ -184,7 +220,9 @@ export const THINKING_WORDS = [
 ];
 
 export function useThinkingWord(active: boolean): string {
-  const [word, setWord] = React.useState(() => THINKING_WORDS[Math.floor(Math.random() * THINKING_WORDS.length)]!);
+  const [word, setWord] = React.useState(
+    () => THINKING_WORDS[Math.floor(Math.random() * THINKING_WORDS.length)]!
+  );
   React.useEffect(() => {
     if (!active) return;
     const id = setInterval(() => {
@@ -199,13 +237,38 @@ export function useThinkingWord(active: boolean): string {
 }
 
 /** Wrap a message in the native long-press context menu — SwiftUI gives the lift,
- *  blur backdrop, and haptic for free. One item for now: Copy. Empty text → no menu. */
-function CopyContextMenu({ text, children }: { text: string; children: React.ReactNode }) {
+ *  blur backdrop, and haptic for free. Always offers Copy; `speakText` adds a Speak/Stop
+ *  item (used for Lucid replies) that reads it aloud via the active TTS voice. Empty → no menu. */
+function CopyContextMenu({
+  text,
+  speakText,
+  children,
+}: {
+  text: string;
+  speakText?: string;
+  children: React.ReactNode;
+}) {
+  const speaking = useAloudSpeaking();
   if (!text) return <>{children}</>;
   return (
     <ContextMenu>
       <ContextMenu.Items>
-        <Button systemImage="doc.on.doc" label="Copy" onPress={() => void Clipboard.setStringAsync(text)} />
+        <Button
+          systemImage="doc.on.doc"
+          label="Copy"
+          onPress={() => void Clipboard.setStringAsync(text)}
+        />
+        {speakText ? (
+          speaking ? (
+            <Button systemImage="stop.fill" label="Stop" onPress={() => void stopAloud()} />
+          ) : (
+            <Button
+              systemImage="speaker.wave.2.fill"
+              label="Speak"
+              onPress={() => void speakAloud(speakText)}
+            />
+          )
+        ) : null}
       </ContextMenu.Items>
       <ContextMenu.Trigger>{children}</ContextMenu.Trigger>
     </ContextMenu>
@@ -215,7 +278,13 @@ function CopyContextMenu({ text, children }: { text: string; children: React.Rea
 // Memoized: a streamed token replaces only the streaming message's object, so every settled
 // bubble keeps its `msg` identity and skips re-rendering. Without this each token re-rendered
 // the whole transcript, and the cost grew with its length.
-const UserBubble = React.memo(function UserBubble({ text, scheme }: { text: string; scheme: 'dark' | 'light' }) {
+const UserBubble = React.memo(function UserBubble({
+  text,
+  scheme,
+}: {
+  text: string;
+  scheme: 'dark' | 'light';
+}) {
   return (
     <VStack alignment="trailing" modifiers={[frame({ maxWidth: Infinity, alignment: 'trailing' })]}>
       <CopyContextMenu text={text}>
@@ -225,7 +294,11 @@ const UserBubble = React.memo(function UserBubble({ text, scheme }: { text: stri
             font({ size: 16 }),
             padding({ horizontal: 15, vertical: 9 }),
             background(BUBBLE[scheme], shapes.roundedRectangle({ cornerRadius: 20 })),
-            glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 20 }),
+            glassEffect({
+              glass: { variant: 'regular' },
+              shape: 'roundedRectangle',
+              cornerRadius: 20,
+            }),
           ]}>
           {text}
         </UIText>
@@ -266,7 +339,8 @@ export function messagesToMarkdown(messages: AskMessage[]): string {
   for (const msg of messages) {
     const hasTools = !!msg.tools && msg.tools.length > 0;
     // Skip an in-flight / cut-off placeholder with nothing to show yet.
-    const inflightOrCutOff = msg.state === 'streaming' || msg.state === 'interrupted' || msg.state === 'incomplete';
+    const inflightOrCutOff =
+      msg.state === 'streaming' || msg.state === 'interrupted' || msg.state === 'incomplete';
     if (inflightOrCutOff && !msg.text && !hasTools) continue;
 
     // No timestamp field on AskMessage, but ids are `u-`/`l-` + Date.now() → derive HH:MM.
@@ -276,8 +350,10 @@ export function messagesToMarkdown(messages: AskMessage[]): string {
       : ` · ${t.getHours().toString().padStart(2, '0')}:${t.getMinutes().toString().padStart(2, '0')}`;
     const lines: string[] = [msg.role === 'user' ? `## 🧑 You${stamp}` : `## 🤖 Lucid${stamp}`, ''];
     if (msg.state === 'error') lines.push('> ⚠️ error', '');
-    else if (msg.state === 'interrupted' || msg.state === 'incomplete') lines.push('> ⚠️ reply was cut off before Lucid finished', '');
-    if (msg.freshStart) lines.push('> ♻️ started a fresh thread — earlier context was unavailable', '');
+    else if (msg.state === 'interrupted' || msg.state === 'incomplete')
+      lines.push('> ⚠️ reply was cut off before Lucid finished', '');
+    if (msg.freshStart)
+      lines.push('> ♻️ started a fresh thread — earlier context was unavailable', '');
 
     for (const seg of buildSegments(msg.text, msg.tools ?? [])) {
       if (seg.type === 'tools') {
@@ -290,7 +366,14 @@ export function messagesToMarkdown(messages: AskMessage[]): string {
 
     if (msg.diff !== undefined) {
       if (msg.diff.trim()) {
-        lines.push('```diff', msg.diff.trimEnd(), '```', '', `_${turnOutcome(msg.mode, msg.branch)}_`, '');
+        lines.push(
+          '```diff',
+          msg.diff.trimEnd(),
+          '```',
+          '',
+          `_${turnOutcome(msg.mode, msg.branch)}_`,
+          ''
+        );
       } else {
         lines.push('_No changes were needed._', '');
       }
@@ -338,7 +421,9 @@ function TurnStatus({
     return (
       <HStack spacing={7} modifiers={[fullWidthLeading]}>
         <ProgressView />
-        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 }), fullWidthLeading]}>Reconnecting to finish Lucid’s reply…</UIText>
+        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 }), fullWidthLeading]}>
+          Reconnecting to finish Lucid’s reply…
+        </UIText>
       </HStack>
     );
   }
@@ -351,7 +436,9 @@ function TurnStatus({
   return (
     <HStack spacing={7} modifiers={[fullWidthLeading]}>
       <Image systemName="exclamationmark.triangle.fill" size={13} color={WARN} />
-      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 }), fullWidthLeading]}>{text}</UIText>
+      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 }), fullWidthLeading]}>
+        {text}
+      </UIText>
     </HStack>
   );
 }
@@ -373,25 +460,43 @@ function ToolLine({ tools, working }: { tools: ToolMark[]; working: boolean }) {
       ? `${tools[0].name} used`
       : `${tools[0].name} and ${rest} more tool${rest === 1 ? '' : 's'} used`;
   return (
-    <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12, design: 'monospaced' }), fullWidthLeading]}>
+    <UIText
+      modifiers={[
+        foregroundStyle(MUTED),
+        font({ size: 12, design: 'monospaced' }),
+        fullWidthLeading,
+      ]}>
       {label}
     </UIText>
   );
 }
 
-const LucidBubble = React.memo(function LucidBubble({ msg, dark, reconnecting }: { msg: AskMessage; dark: boolean; reconnecting: boolean }) {
+const LucidBubble = React.memo(function LucidBubble({
+  msg,
+  dark,
+  reconnecting,
+}: {
+  msg: AskMessage;
+  dark: boolean;
+  reconnecting: boolean;
+}) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
   const hasBody = !!msg.text || hasTools;
   const working = msg.state === 'streaming';
   // A turn that ended abnormally (connection dropped, cut off, or a real error) — its partial
   // content is rendered normally (markdown), followed by a calm TurnStatus line.
-  const abnormal = msg.state === 'interrupted' || msg.state === 'incomplete' || msg.state === 'error';
+  const abnormal =
+    msg.state === 'interrupted' || msg.state === 'incomplete' || msg.state === 'error';
   // Copy the diff for a coding turn, else the raw markdown reply.
   const copyText = msg.diff ?? msg.text;
   const thinkingWord = useThinkingWord(working && !hasBody);
 
   if (msg.state === 'cancelled' && !hasBody) {
-    return <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>Stopped.</UIText>;
+    return (
+      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>
+        Stopped.
+      </UIText>
+    );
   }
   // Interrupted / cut-off / errored before anything streamed → just the status line.
   if (abnormal && !hasBody) {
@@ -412,42 +517,56 @@ const LucidBubble = React.memo(function LucidBubble({ msg, dark, reconnecting }:
           color={ACCENT}
           modifiers={[
             symbolEffect(
-              { effect: 'variableColor', fillStyle: 'cumulative', playbackStyle: 'reversing', inactiveLayers: 'dim' },
-              { options: { repeat: 'continuous' } },
+              {
+                effect: 'variableColor',
+                fillStyle: 'cumulative',
+                playbackStyle: 'reversing',
+                inactiveLayers: 'dim',
+              },
+              { options: { repeat: 'continuous' } }
             ),
           ]}
         />
-        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{`${thinkingWord}…`}</UIText>
+        <UIText
+          modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{`${thinkingWord}…`}</UIText>
       </HStack>
     );
   }
 
-  const diffForDisplay = msg.diff && msg.diff.length > 6000 ? msg.diff.slice(0, 6000) + '\n…(truncated)' : msg.diff;
+  const diffForDisplay =
+    msg.diff && msg.diff.length > 6000 ? msg.diff.slice(0, 6000) + '\n…(truncated)' : msg.diff;
 
   return (
-    <CopyContextMenu text={copyText}>
+    <CopyContextMenu text={copyText} speakText={msg.text || undefined}>
       <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading]}>
-      {msg.freshStart ? (
-        // The daemon couldn't resume the prior session and answered fresh — this reply has no
-        // memory of earlier turns. Say so plainly rather than let the context loss be silent.
-        <UIText modifiers={[foregroundStyle('#FF9F0A'), font({ size: 12 }), fullWidthLeading]}>
-          ♻︎ Couldn’t resume the earlier thread — answered from a fresh start (no memory of earlier messages).
-        </UIText>
-      ) : null}
-      {msg.text ? <MarkdownView content={msg.text} dark={dark} /> : null}
-      <ToolLine tools={msg.tools ?? []} working={working} />
-      {msg.diff ? (
-        <>
-          <UIText modifiers={[foregroundStyle(ACCENT), font({ size: 12 }), fullWidthLeading]}>
-            {msg.diff.trim() ? turnOutcome(msg.mode, msg.branch) : 'No changes were needed.'}
+        {msg.freshStart ? (
+          // The daemon couldn't resume the prior session and answered fresh — this reply has no
+          // memory of earlier turns. Say so plainly rather than let the context loss be silent.
+          <UIText modifiers={[foregroundStyle('#FF9F0A'), font({ size: 12 }), fullWidthLeading]}>
+            ♻︎ Couldn’t resume the earlier thread — answered from a fresh start (no memory of earlier
+            messages).
           </UIText>
-          {msg.diff.trim() ? <MarkdownView content={'```diff\n' + diffForDisplay + '\n```'} dark={dark} /> : null}
-        </>
-      ) : null}
-      {abnormal ? <TurnStatus state={msg.state} note={msg.note} hasBody reconnecting={reconnecting} /> : null}
-      {msg.state === 'cancelled' ? (
-        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 }), fullWidthLeading]}>Stopped</UIText>
-      ) : null}
+        ) : null}
+        {msg.text ? <MarkdownView content={msg.text} dark={dark} /> : null}
+        <ToolLine tools={msg.tools ?? []} working={working} />
+        {msg.diff ? (
+          <>
+            <UIText modifiers={[foregroundStyle(ACCENT), font({ size: 12 }), fullWidthLeading]}>
+              {msg.diff.trim() ? turnOutcome(msg.mode, msg.branch) : 'No changes were needed.'}
+            </UIText>
+            {msg.diff.trim() ? (
+              <MarkdownView content={'```diff\n' + diffForDisplay + '\n```'} dark={dark} />
+            ) : null}
+          </>
+        ) : null}
+        {abnormal ? (
+          <TurnStatus state={msg.state} note={msg.note} hasBody reconnecting={reconnecting} />
+        ) : null}
+        {msg.state === 'cancelled' ? (
+          <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 }), fullWidthLeading]}>
+            Stopped
+          </UIText>
+        ) : null}
       </VStack>
     </CopyContextMenu>
   );
@@ -575,68 +694,123 @@ export function ChatSurface({
     growingRef.current = false;
   }, [limit]);
 
-  const onScroll = React.useCallback((phase: 'idle' | 'tracking' | 'interacting' | 'animating' | 'decelerating', geo: { contentOffsetY: number; contentHeight: number; containerHeight: number }) => {
-    const nearBottom = geo.contentOffsetY >= geo.contentHeight - geo.containerHeight - 48;
-    // `atBottom` moves only on the same two edges as `composerHidden`, never on a bare `idle`.
-    // A settled scroll that ISN'T near the bottom is also what mount looks like — one `idle` with
-    // contentOffsetY 0, fired before `defaultScrollAnchor('bottom')` lands — and trusting it there
-    // showed the arrow on a transcript that was already scrolled to its end.
-    if (phase === 'idle') {
-      if (nearBottom) {
-        setComposerHidden(false);
-        setAtBottom(true);
+  const onScroll = React.useCallback(
+    (
+      phase: 'idle' | 'tracking' | 'interacting' | 'animating' | 'decelerating',
+      geo: { contentOffsetY: number; contentHeight: number; containerHeight: number }
+    ) => {
+      const nearBottom = geo.contentOffsetY >= geo.contentHeight - geo.containerHeight - 48;
+      // `atBottom` moves only on the same two edges as `composerHidden`, never on a bare `idle`.
+      // A settled scroll that ISN'T near the bottom is also what mount looks like — one `idle` with
+      // contentOffsetY 0, fired before `defaultScrollAnchor('bottom')` lands — and trusting it there
+      // showed the arrow on a transcript that was already scrolled to its end.
+      if (phase === 'idle') {
+        if (nearBottom) {
+          setComposerHidden(false);
+          setAtBottom(true);
+        }
+      } else if (!nearBottom) {
+        setComposerHidden(true);
+        setAtBottom(false);
       }
-    } else if (!nearBottom) {
-      setComposerHidden(true);
-      setAtBottom(false);
-    }
 
-    // Reveal older messages before the user reaches the very top, so the window grows
-    // beneath the scroll rather than after it bottoms out against it. The bottom anchor
-    // absorbs the inserted height, so the rows under the finger stay put.
-    if (geo.contentOffsetY < LOAD_EARLIER_THRESHOLD && !growingRef.current && limitRef.current < totalRef.current) {
-      growingRef.current = true;
-      setLimit((n) => Math.min(n + WINDOW_STEP, totalRef.current));
-    }
-  }, []);
+      // Reveal older messages before the user reaches the very top, so the window grows
+      // beneath the scroll rather than after it bottoms out against it. The bottom anchor
+      // absorbs the inserted height, so the rows under the finger stay put.
+      if (
+        geo.contentOffsetY < LOAD_EARLIER_THRESHOLD &&
+        !growingRef.current &&
+        limitRef.current < totalRef.current
+      ) {
+        growingRef.current = true;
+        setLimit((n) => Math.min(n + WINDOW_STEP, totalRef.current));
+      }
+    },
+    []
+  );
 
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
       <ZStack alignment="bottom" modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
-        <ScrollView modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity }), defaultScrollAnchor('bottom'), scrollDismissesKeyboard('interactively'), scrollPosition(scrollTarget, { anchor: 'bottom' }), onScrollPhaseChange(onScroll)]}>
+        <ScrollView
+          modifiers={[
+            frame({ maxWidth: Infinity, maxHeight: Infinity }),
+            defaultScrollAnchor('bottom'),
+            scrollDismissesKeyboard('interactively'),
+            scrollPosition(scrollTarget, { anchor: 'bottom' }),
+            onScrollPhaseChange(onScroll),
+          ]}>
           {/* `scrollTargetLayout` registers this stack's children as scroll targets; only the
               trailing Spacer carries an `id()`, so no per-message ids and no extra view per bubble. */}
-          <VStack spacing={12} alignment="leading" modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 16, top: topInset + 16 }), scrollTargetLayout(), onTapGesture(() => setComposerHidden(false))]}>
+          <VStack
+            spacing={12}
+            alignment="leading"
+            modifiers={[
+              frame({ maxWidth: Infinity }),
+              padding({ horizontal: 16, top: topInset + 16 }),
+              scrollTargetLayout(),
+              onTapGesture(() => setComposerHidden(false)),
+            ]}>
             {messages.length === 0 ? (
               suggestions && suggestions.length > 0 ? (
                 // Educate on an empty transcript: an intro line + tappable glass pills that
                 // prefill the composer (never auto-send), left-aligned as a menu of examples.
-                <VStack spacing={9} alignment="leading" modifiers={[frame({ maxWidth: Infinity }), padding({ top: 24, bottom: 8 })]}>
-                  <UIText modifiers={[foregroundStyle(MUTED), font({ size: 14 }), padding({ leading: 6, bottom: 6 })]}>{emptyHint}</UIText>
+                <VStack
+                  spacing={9}
+                  alignment="leading"
+                  modifiers={[frame({ maxWidth: Infinity }), padding({ top: 24, bottom: 8 })]}>
+                  <UIText
+                    modifiers={[
+                      foregroundStyle(MUTED),
+                      font({ size: 14 }),
+                      padding({ leading: 6, bottom: 6 }),
+                    ]}>
+                    {emptyHint}
+                  </UIText>
                   {suggestions.map((s) => (
                     <HStack
                       key={s.label}
                       spacing={9}
                       modifiers={[
                         padding({ horizontal: 14, vertical: 10 }),
-                        glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'capsule' }),
+                        glassEffect({
+                          glass: { variant: 'regular', interactive: true },
+                          shape: 'capsule',
+                        }),
                         contentShape(shapes.capsule()),
                         onTapGesture(() => composerRef.current?.setText(s.prompt)),
                       ]}>
                       <Image systemName={s.icon} size={14} color={ACCENT} />
                       {/* One line always — keeps every pill a tidy single-row capsule. */}
-                      <UIText modifiers={[foregroundStyle(COLORS[scheme].foreground), font({ size: 13 }), lineLimit(1)]}>{s.label}</UIText>
+                      <UIText
+                        modifiers={[
+                          foregroundStyle(COLORS[scheme].foreground),
+                          font({ size: 13 }),
+                          lineLimit(1),
+                        ]}>
+                        {s.label}
+                      </UIText>
                     </HStack>
                   ))}
                 </VStack>
               ) : (
-                <UIText modifiers={[foregroundStyle(MUTED), font({ size: 16 }), frame({ maxWidth: Infinity, alignment: 'center' }), padding({ vertical: 80, horizontal: 24 })]}>
+                <UIText
+                  modifiers={[
+                    foregroundStyle(MUTED),
+                    font({ size: 16 }),
+                    frame({ maxWidth: Infinity, alignment: 'center' }),
+                    padding({ vertical: 80, horizontal: 24 }),
+                  ]}>
                   {emptyHint}
                 </UIText>
               )
             ) : (
               shown.map((m) =>
-                m.role === 'user' ? <UserBubble key={m.id} text={m.text} scheme={scheme} /> : <LucidBubble key={m.id} msg={m} dark={dark} reconnecting={reconnecting} />,
+                m.role === 'user' ? (
+                  <UserBubble key={m.id} text={m.text} scheme={scheme} />
+                ) : (
+                  <LucidBubble key={m.id} msg={m} dark={dark} reconnecting={reconnecting} />
+                )
               )
             )}
             {/* Reserves the room the composer + fabs float over (154 + the stack's 12pt spacing),
@@ -668,7 +842,11 @@ export function ChatSurface({
           <VStack
             spacing={12}
             alignment="trailing"
-            modifiers={[frame({ maxWidth: Infinity, alignment: 'trailing' }), padding({ trailing: 16 }), offset({ y: 30 })]}>
+            modifiers={[
+              frame({ maxWidth: Infinity, alignment: 'trailing' }),
+              padding({ trailing: 16 }),
+              offset({ y: 30 }),
+            ]}>
             {fab}
             {/* Collapsed affordance: crossfades in when the composer is hidden. Tap → reveal +
                 open keyboard. `disabled` while expanded so its hit-frame stays inert. */}
@@ -683,7 +861,12 @@ export function ChatSurface({
                 disabled(!composerHidden),
                 animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
               ]}>
-              <Image systemName="keyboard" size={FAB_ICON_SIZE} color={ACCENT} modifiers={fabGlass()} />
+              <Image
+                systemName="keyboard"
+                size={FAB_ICON_SIZE}
+                color={ACCENT}
+                modifiers={fabGlass()}
+              />
             </Button>
           </VStack>
           {/* The real composer stays mounted (drafts survive) but slides down + fades while
@@ -697,7 +880,14 @@ export function ChatSurface({
               disabled(composerHidden),
               animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
             ]}>
-            <LucidComposer ref={composerRef} placeholder={placeholder} onSubmit={onSubmit} onStop={onStop} disabled={sending} voice={voice} />
+            <LucidComposer
+              ref={composerRef}
+              placeholder={placeholder}
+              onSubmit={onSubmit}
+              onStop={onStop}
+              disabled={sending}
+              voice={voice}
+            />
           </VStack>
         </VStack>
         {/* Jump back to the newest message WITHOUT opening the keyboard — that's what the keyboard
@@ -722,7 +912,12 @@ export function ChatSurface({
               disabled(atBottom),
               animation(Animation.easeInOut({ duration: 0.25 }), atBottom),
             ]}>
-            <Image systemName="arrow.down" size={18} color={ACCENT} modifiers={fabGlass(ARROW_DIAMETER)} />
+            <Image
+              systemName="arrow.down"
+              size={18}
+              color={ACCENT}
+              modifiers={fabGlass(ARROW_DIAMETER)}
+            />
           </Button>
         ) : null}
       </ZStack>
@@ -739,7 +934,14 @@ export function CloneRepoSheet({
 }: {
   visible: boolean;
   onClose: () => void;
-  cloneRepo: (url: string, h: { onProgress: (t: string) => void; onDone: (id: string) => void; onError: (m: string) => void }) => void;
+  cloneRepo: (
+    url: string,
+    h: {
+      onProgress: (t: string) => void;
+      onDone: (id: string) => void;
+      onError: (m: string) => void;
+    }
+  ) => void;
   colors: { card: string; border: string };
   scheme: 'dark' | 'light';
 }) {
@@ -777,8 +979,24 @@ export function CloneRepoSheet({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={close}>
-      <Pressable onPress={busy ? undefined : close} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: 22 }}>
-        <Pressable onPress={() => {}} style={{ backgroundColor: colors.card, borderRadius: 16, borderWidth: 1, borderColor: colors.border, padding: 18, gap: 12 }}>
+      <Pressable
+        onPress={busy ? undefined : close}
+        style={{
+          flex: 1,
+          backgroundColor: 'rgba(0,0,0,0.45)',
+          justifyContent: 'center',
+          padding: 22,
+        }}>
+        <Pressable
+          onPress={() => {}}
+          style={{
+            backgroundColor: colors.card,
+            borderRadius: 16,
+            borderWidth: 1,
+            borderColor: colors.border,
+            padding: 18,
+            gap: 12,
+          }}>
           <Text style={{ color: fg, fontSize: 17, fontWeight: '600' }}>Clone a repo</Text>
           <TextInput
             value={url}
@@ -790,7 +1008,15 @@ export function CloneRepoSheet({
             autoCorrect={false}
             keyboardType="url"
             onSubmitEditing={start}
-            style={{ color: fg, fontSize: 15, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10 }}
+            style={{
+              color: fg,
+              fontSize: 15,
+              borderWidth: 1,
+              borderColor: colors.border,
+              borderRadius: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 10,
+            }}
           />
           {error ? <Text style={{ color: '#FF6B6B', fontSize: 13 }}>{error}</Text> : null}
           {busy && progress ? (
@@ -798,13 +1024,27 @@ export function CloneRepoSheet({
               {progress.trim()}
             </Text>
           ) : null}
-          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 18, marginTop: 2 }}>
+          <View
+            style={{
+              flexDirection: 'row',
+              justifyContent: 'flex-end',
+              alignItems: 'center',
+              gap: 18,
+              marginTop: 2,
+            }}>
             {busy ? <ActivityIndicator size="small" color={MUTED} /> : null}
             <Pressable onPress={close} disabled={busy} hitSlop={8}>
               <Text style={{ color: busy ? MUTED : ACCENT, fontSize: 16 }}>Cancel</Text>
             </Pressable>
             <Pressable onPress={start} disabled={busy || !url.trim()} hitSlop={8}>
-              <Text style={{ color: busy || !url.trim() ? MUTED : ACCENT, fontSize: 16, fontWeight: '600' }}>Clone</Text>
+              <Text
+                style={{
+                  color: busy || !url.trim() ? MUTED : ACCENT,
+                  fontSize: 16,
+                  fontWeight: '600',
+                }}>
+                Clone
+              </Text>
             </Pressable>
           </View>
         </Pressable>

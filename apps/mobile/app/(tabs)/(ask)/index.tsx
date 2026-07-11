@@ -6,9 +6,21 @@ import { Host, Button, Image, Menu } from '@expo/ui/swift-ui';
 import { buttonStyle, frame } from '@expo/ui/swift-ui/modifiers';
 import { ChatGlow } from '@/components/native/ChatGlow';
 import { useEnvStore } from '@/stores/envStore';
-import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
+import {
+  ConnectionToast,
+  connStateOf,
+  useStableConnState,
+} from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
-import { ChatSurface, HeaderTitle, shareConversation, fabGlass, ACCENT, FAB_ICON_SIZE, type Suggestion } from '@/components/native/lucidChat';
+import {
+  ChatSurface,
+  HeaderTitle,
+  shareConversation,
+  fabGlass,
+  ACCENT,
+  FAB_ICON_SIZE,
+  type Suggestion,
+} from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -17,25 +29,54 @@ import { layout } from '@/lib/layout';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useSpeakReply } from '@/hooks/useSpeakReply';
+import { stopAloud } from '@/lib/voice/tts/speaker';
 
 // Empty-chat hints — a taste of what Lucid can do. Tapping one prefills the composer
 // (doesn't send). NOTE: some of these lean on tools Lucid isn't fully wired to yet
 // (mail, calendar) — tracked in GH #98; this is the design surface, copy gets trued up there.
 const LUCID_SUGGESTIONS: Suggestion[] = [
-  { icon: 'checklist', label: 'Break down a task', prompt: 'Break "Plan for the analytics feature" into real subtasks.' },
-  { icon: 'calendar.badge.clock', label: 'Reschedule stale tasks', prompt: 'Find my overdue and stale tasks and reschedule them for sensible days.' },
-  { icon: 'envelope', label: 'Draft a Gmail reply', prompt: 'Draft a reply to my latest important email.' },
+  {
+    icon: 'checklist',
+    label: 'Break down a task',
+    prompt: 'Break "Plan for the analytics feature" into real subtasks.',
+  },
+  {
+    icon: 'calendar.badge.clock',
+    label: 'Reschedule stale tasks',
+    prompt: 'Find my overdue and stale tasks and reschedule them for sensible days.',
+  },
+  {
+    icon: 'envelope',
+    label: 'Draft a Gmail reply',
+    prompt: 'Draft a reply to my latest important email.',
+  },
   { icon: 'calendar', label: "Today's calendar", prompt: "What's on my calendar today?" },
-  { icon: 'globe', label: 'Research a topic', prompt: 'Do some web research on a topic and summarize the key points for me.' },
-  { icon: 'clock.arrow.circlepath', label: 'Daily briefing agent', prompt: 'Set up a recurring agent that sends me a short briefing every morning.' },
+  {
+    icon: 'globe',
+    label: 'Research a topic',
+    prompt: 'Do some web research on a topic and summarize the key points for me.',
+  },
+  {
+    icon: 'clock.arrow.circlepath',
+    label: 'Daily briefing agent',
+    prompt: 'Set up a recurring agent that sends me a short briefing every morning.',
+  },
   { icon: 'brain', label: 'Remember for later', prompt: 'Remember this for next time: ' },
 ];
 
 /** A bare header button (iOS 26 glasses header items automatically). Requests a briefing. */
-function HeaderBriefingButton({ onPress, scheme }: { onPress: () => void; scheme: 'dark' | 'light' }) {
+function HeaderBriefingButton({
+  onPress,
+  scheme,
+}: {
+  onPress: () => void;
+  scheme: 'dark' | 'light';
+}) {
   return (
     <Host matchContents colorScheme={scheme}>
-      <Button onPress={onPress} modifiers={[buttonStyle('plain'), frame({ width: 32, height: 32 })]}>
+      <Button
+        onPress={onPress}
+        modifiers={[buttonStyle('plain'), frame({ width: 32, height: 32 })]}>
         <Image systemName="list.bullet.rectangle" size={18} color={ACCENT} />
       </Button>
     </Host>
@@ -51,7 +92,12 @@ function LucidMenu({ onShare, onClear }: { onShare: () => void; onClear: () => v
   return (
     <Menu
       label={
-        <Image systemName="square.stack" size={FAB_ICON_SIZE} color={ACCENT} modifiers={fabGlass()} />
+        <Image
+          systemName="square.stack"
+          size={FAB_ICON_SIZE}
+          color={ACCENT}
+          modifiers={fabGlass()}
+        />
       }>
       <Button label="Share conversation" systemImage="square.and.arrow.up" onPress={onShare} />
       <Button label="Clear chat" systemImage="eraser" role="destructive" onPress={onClear} />
@@ -69,8 +115,21 @@ export default function LucidChatScreen() {
   const glowStyle = useEnvStore((s) => s.glowStyle);
   const glowIdle = useEnvStore((s) => s.glowIdle);
 
-  const { sessions, status, closeCode, daemonConnected, machine, ask, briefing, reconnect, stop, clearSession, setViewing, getSnapshot, getDiagLog } =
-    useLucid();
+  const {
+    sessions,
+    status,
+    closeCode,
+    daemonConnected,
+    machine,
+    ask,
+    briefing,
+    reconnect,
+    stop,
+    clearSession,
+    setViewing,
+    getSnapshot,
+    getDiagLog,
+  } = useLucid();
   const messages = sessions[''] ?? EMPTY_MESSAGES;
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
   // Debounced so a brief socket flap (e.g. the daemon restarting) doesn't flash the toast.
@@ -92,7 +151,10 @@ export default function LucidChatScreen() {
       speakNextRef.current = true; // this turn was spoken → speak its reply
       ask(t, { spoken: true });
     },
-    onRecordingStart: speak.stop,
+    onRecordingStart: () => {
+      speak.stop(); // barge-in: silence an auto-spoken reply…
+      void stopAloud(); // …and a manual long-press "Speak" too
+    },
   });
   React.useEffect(() => {
     if (voiceInput.error) Alert.alert('Voice', voiceInput.error);
@@ -104,7 +166,7 @@ export default function LucidChatScreen() {
     React.useCallback(() => {
       setViewing('');
       return () => setViewing(null);
-    }, [setViewing]),
+    }, [setViewing])
   );
 
   return (
@@ -146,11 +208,21 @@ export default function LucidChatScreen() {
           scheme={scheme}
           dark={dark}
           suggestions={LUCID_SUGGESTIONS}
-          fab={<LucidMenu onShare={() => void shareConversation(messages)} onClear={() => clearSession('')} />}
+          fab={
+            <LucidMenu
+              onShare={() => void shareConversation(messages)}
+              onClear={() => clearSession('')}
+            />
+          }
           topInset={headerHeight}
           voice={
             voiceMode
-              ? { active: true, recording: voiceInput.recording, partial: voiceInput.partial, onMic: voiceInput.toggle }
+              ? {
+                  active: true,
+                  recording: voiceInput.recording,
+                  partial: voiceInput.partial,
+                  onMic: voiceInput.toggle,
+                }
               : undefined
           }
         />
@@ -161,7 +233,12 @@ export default function LucidChatScreen() {
       <HeaderBlurFade barHeight={headerHeight} />
       {/* Connection status as a floating Liquid Glass toast — absolutely positioned just
           above the composer (rides up with the keyboard), so it never shifts the layout. */}
-      <ConnectionToast state={connState} machine={machine} onReconnect={reconnect} colorScheme={scheme} />
+      <ConnectionToast
+        state={connState}
+        machine={machine}
+        onReconnect={reconnect}
+        colorScheme={scheme}
+      />
       <RoomDiagnostics
         visible={diagOpen}
         onClose={() => setDiagOpen(false)}
