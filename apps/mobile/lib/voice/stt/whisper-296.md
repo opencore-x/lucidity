@@ -1,87 +1,118 @@
 # #296 — whisper.rn on-device STT engine (integration guide)
 
-Status: **designed, not integrated.** The `SttEngine` seam and the model catalog/downloader
-(#295) are live; this is the engine that consumes a downloaded model. It's deferred out of the
-committed build on purpose — whisper.rn is a heavy C++ native module and needs an audio
-recorder, so it can't be compile-verified without a device. Apply this at a device.
+Status: **designed, not integrated.** The `SttEngine` seam + model catalog/downloader (#295)
+are live; this is the engine that consumes a downloaded model. Still deferred out of the
+committed build because whisper.rn is a heavy C++ native module I can't compile-verify without
+your device — but the integration is **much simpler than first documented**, thanks to the
+reference implementation:
 
-## Why file-based, not realtime
-whisper.rn 0.6.0's `RealtimeTranscriber` needs a dependency-injected audio stream (extra native
-wiring). Our seam already declares Whisper as **chunk-based, no partials** (`supportsPartials:
-false`) — so the simpler, robust path is: record while the mic is open → on stop, transcribe the
-file. That matches the "release → spinner → text" UX the composer already tolerates.
+> Reference: **github.com/betomoedano/whisper-speech-recognition** (Expo + whisper.rn). Our
+> `modelStore`/`catalog` (#295) already mirror its download/model-management approach almost
+> exactly — this guide adopts its transcription approach too.
+
+## Correction to the earlier plan
+Whisper is **not** limited to file-based, no-partials. whisper.rn exposes
+`whisperContext.transcribeRealtime()` which **captures the mic internally and streams live
+interim results** — so the Whisper engine gets `supportsPartials: true`, same live-transcript
+feel as Apple. No separate audio recorder, no dependency-injected audio stream.
+
+## Version choice (important)
+- **whisper.rn `0.5.5`** — has the built-in `context.transcribeRealtime()` (the example uses
+  0.5.1). Marked *deprecated* in favour of `RealtimeTranscriber`, but it's the simplest path and
+  its RN peer is `*`. **Pin this** and confirm it builds on our RN 0.85 / new arch on device.
+- **whisper.rn `0.6.0`** (what `expo install` picks) — **removed** `context.transcribeRealtime`;
+  realtime now goes through a new `RealtimeTranscriber` that needs an injected PCM audio-stream
+  dependency (more wiring). Use this only if 0.5.5 won't build on RN 0.85.
 
 ## Install (at a device)
 ```bash
 cd apps/mobile
-npx expo install whisper.rn expo-audio
+npx expo install whisper.rn@0.5.5
 ```
-- `whisper.rn` — the transcription engine (Metal on iOS; skip the Core ML encoder initially).
-- `expo-audio` — records the utterance. Add its mic permission to `app.config.ts` (we already
-  have mic permission from expo-speech-recognition, but expo-audio's plugin sets its own).
-
-## AUDIO FORMAT — the one real gotcha
-whisper.cpp wants **16 kHz mono PCM WAV**. Record at that sample rate/format so no resample step
-is needed. With expo-audio, configure the recording preset to 16 kHz mono; if it only yields
-m4a/AAC, add a decode/convert step (or use whisper.rn's `transcribeData` with float32 PCM).
+- **No `expo-audio` needed** for capture — whisper's realtime uses its own native mic. It just
+  needs the OS mic permission, which we **already** request via `expo-speech-recognition`
+  (its plugin sets `NSMicrophoneUsageDescription`). Reuse that grant.
+- **metro.config.js** — whisper loads `.bin` weights (and `.wav`); add them to assetExts:
+  ```js
+  const config = getDefaultConfig(__dirname);
+  config.resolver.assetExts.push('bin', 'wav');
+  module.exports = config;
+  ```
 
 ## The adapter (`lib/voice/stt/whisperStt.ts`)
 ```ts
 import { initWhisper, type WhisperContext } from 'whisper.rn';
-import { AudioModule, RecordingPresets, useAudioRecorder } from 'expo-audio'; // or the imperative API
 import type { SttEngine, SttStartOptions } from '../types';
-import { modelPath } from '../modelStore';
+import { modelPath, isInstalled } from '../modelStore';
 
 export class WhisperStt implements SttEngine {
   readonly id: string;
   readonly label = 'Whisper (on-device)';
-  readonly supportsPartials = false; // transcribes on stop
+  readonly supportsPartials = true; // transcribeRealtime streams interim results
   private ctx: WhisperContext | null = null;
-  private recordingUri: string | null = null;
+  private stopFn: (() => Promise<void>) | null = null;
+  private lastText = '';
+  private opts: SttStartOptions | null = null;
 
   constructor(private modelId: string) {
     this.id = `whisper-${modelId}`;
   }
 
   async isAvailable(): Promise<boolean> {
-    // The model file must be downloaded (#295). Lazy-init the context on first start.
-    const { isInstalled } = await import('../modelStore');
-    return isInstalled(this.modelId);
+    return isInstalled(this.modelId); // model must be downloaded (#295)
   }
 
+  // Reuse the mic permission we already request for Apple STT — whisper's realtime capture
+  // uses the same OS grant, so there's no new permission plugin to add.
   async requestPermissions(): Promise<boolean> {
-    const res = await AudioModule.requestRecordingPermissionsAsync();
+    const { ExpoSpeechRecognitionModule } = await import('expo-speech-recognition');
+    const res = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
     return !!res.granted;
   }
 
+  private async ensureCtx(): Promise<WhisperContext> {
+    // Metal-first (skip the Core ML encoder — it's an extra per-device compiled artifact).
+    if (!this.ctx) this.ctx = await initWhisper({ filePath: modelPath(this.modelId), useCoreMLIos: false });
+    return this.ctx;
+  }
+
   async start(opts: SttStartOptions): Promise<void> {
-    if (!this.ctx) {
-      // Metal-first: leave Core ML off until latency demands it (it needs an extra compiled
-      // .mlmodelc artifact per device/OS). Load on voice-mode ENTRY; release on exit.
-      this.ctx = await initWhisper({ filePath: modelPath(this.modelId), useCoreMLIos: false });
-    }
-    // …start recording to a 16kHz mono wav; stash this.recordingUri…
-    this._opts = opts;
+    const ctx = await this.ensureCtx();
+    this.opts = opts;
+    this.lastText = '';
+    const { stop, subscribe } = await ctx.transcribeRealtime({
+      language: opts.lang ?? 'en',
+      realtimeAudioSec: 300,        // beat the 30s default; we stop on user action
+      realtimeAudioSliceSec: 20,    // slice <30s so whisper's 30s window stays performant
+      realtimeAudioMinSec: 2,
+      // initial_prompt biasing — stronger than Apple's contextualStrings for our jargon:
+      prompt: opts.contextualStrings?.join(', '),
+      audioSessionOnStartIos: { category: 'PlayAndRecord', options: ['MixWithOthers'], mode: 'Default' },
+      audioSessionOnStopIos: 'restore',
+    });
+    this.stopFn = stop;
+    subscribe((e: any) => {
+      const t = (e?.data?.result ?? '').trim();
+      if (t) {
+        this.lastText = t;
+        opts.onPartial?.(t); // live interim transcript → mirrors into the composer field
+      }
+    });
   }
 
   async stop(): Promise<void> {
-    // …stop the recorder → this.recordingUri…
-    if (!this.ctx || !this.recordingUri) return;
-    const { promise } = this.ctx.transcribe(this.recordingUri, {
-      language: 'en',
-      // initial_prompt biasing — stronger than Apple's contextualStrings for our jargon:
-      prompt: this._opts?.contextualStrings?.join(', '),
-    });
-    const { result } = await promise;
-    const text = result.trim();
-    if (text) this._opts?.onFinal(text);
+    await this.stopFn?.();
+    this.stopFn = null;
+    if (this.lastText) this.opts?.onFinal(this.lastText);
   }
 
   async abort(): Promise<void> {
-    // …cancel the recorder, drop this.recordingUri, no onFinal…
+    await this.stopFn?.();
+    this.stopFn = null;
+    this.lastText = '';
   }
 
-  // Release the context when voice mode closes — a loaded model holds hundreds of MB resident.
+  // Release when voice mode closes — a loaded model holds hundreds of MB resident.
   async dispose(): Promise<void> {
     await this.ctx?.release();
     this.ctx = null;
@@ -90,22 +121,25 @@ export class WhisperStt implements SttEngine {
 ```
 
 ## Wire it up
-In `lib/voice/stt/index.ts`, resolve Whisper when a model is selected AND installed:
+`lib/voice/stt/index.ts` — resolve Whisper when a model is selected AND installed. Cache one
+context per model, and call `dispose()` on voice-mode exit (mirror `useVoiceInput`'s cleanup):
 ```ts
 import { WhisperStt } from './whisperStt';
+const whisperCache: Record<string, WhisperStt> = {};
 export function resolveSttEngine(modelId?: string | null): SttEngine {
-  if (modelId) return new WhisperStt(modelId); // isAvailable() gates on the file existing
+  if (modelId) return (whisperCache[modelId] ??= new WhisperStt(modelId));
   return apple;
 }
 ```
-(Consider caching one `WhisperStt` per modelId so the context isn't re-initialised each turn,
-and call `dispose()` on voice-mode exit — mirror `useVoiceInput`'s cleanup.)
+Nothing else changes — `useVoiceInput` already drives any `SttEngine`, and the composer already
+shows live partials (which Whisper now provides).
 
 ## Verify (device)
 1. Settings → download "Balanced — 466 MB", select it.
-2. Voice mode → speak a jargon-heavy sentence → confirm accuracy beats Apple.
+2. Voice mode → speak a jargon-heavy sentence → live transcript populates; accuracy beats Apple.
 3. Airplane mode → still works (fully on-device).
-4. Background the app mid-download → resumes.
+4. Confirm 0.5.5 built cleanly on RN 0.85 / new arch; if not, fall back to 0.6.0 +
+   `RealtimeTranscriber` (needs a PCM audio-stream dep).
 
 ## Native follow-ups (carried from #295)
 - exclude-from-backup on the models dir (config plugin) — else iCloud backs up gigabytes.
