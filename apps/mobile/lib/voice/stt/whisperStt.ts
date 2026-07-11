@@ -1,15 +1,16 @@
-// Import the `/index.js` subpath (as the reference example does), not the bare package:
-// whisper.rn's `exports` map has no "." entry and a malformed `react-native` target, so
-// `from 'whisper.rn'` doesn't resolve. Types come from the local ambient shim (whisper-rn.d.ts);
-// Metro resolves this specifier at runtime.
-import {
-  initWhisper,
-  AudioSessionIos,
-  type WhisperContext,
-  type TranscribeRealtimeEvent,
-} from 'whisper.rn/index.js';
+// Types come from the local ambient shim (whisper-rn.d.ts) — whisper.rn's `exports` map has no
+// "." entry and a malformed `react-native` target, so `from 'whisper.rn'` doesn't resolve.
+// The `whisper.rn/index.js` specifier is what Metro resolves at runtime (as the reference example
+// uses). The native module is loaded LAZILY so importing this file at app start never touches
+// native code — an unlinked native module would otherwise crash with `new NativeEventEmitter(null)`.
+import type { WhisperContext, TranscribeRealtimeEvent } from 'whisper.rn/index.js';
 import type { SttEngine, SttStartOptions } from '../types';
 import { modelPath, isInstalled } from '../modelStore';
+
+type WhisperModule = typeof import('whisper.rn/index.js');
+async function getWhisper(): Promise<WhisperModule> {
+  return import('whisper.rn/index.js');
+}
 
 /**
  * On-device Whisper STT (#296), consuming a model downloaded via the #295 catalog.
@@ -57,6 +58,7 @@ export class WhisperStt implements SttEngine {
     // Metal-first: skip the Core ML encoder (an extra per-device compiled artifact) until
     // latency demands it. Loaded on first capture, released on dispose().
     if (!this.ctx) {
+      const { initWhisper } = await getWhisper();
       this.ctx = await initWhisper({ filePath: modelPath(this.modelId), useCoreMLIos: false });
     }
     return this.ctx;
@@ -64,6 +66,7 @@ export class WhisperStt implements SttEngine {
 
   async start(opts: SttStartOptions): Promise<void> {
     const ctx = await this.ensureCtx();
+    const { AudioSessionIos } = await getWhisper();
     this.opts = opts;
     this.lastText = '';
     const { stop, subscribe } = await ctx.transcribeRealtime({

@@ -1,7 +1,6 @@
-import {
-  ExpoSpeechRecognitionModule,
-  type ExpoSpeechRecognitionResultEvent,
-  type ExpoSpeechRecognitionErrorEvent,
+import type {
+  ExpoSpeechRecognitionResultEvent,
+  ExpoSpeechRecognitionErrorEvent,
 } from 'expo-speech-recognition';
 import type { SttEngine, SttStartOptions } from '../types';
 
@@ -9,16 +8,21 @@ import type { SttEngine, SttStartOptions } from '../types';
  * The default STT engine (#289): Apple on-device recognition via jamsch's
  * `expo-speech-recognition` (SFSpeechRecognizer).
  *
- * Chosen over `expo-speech-transcriber` (iOS-26 SpeechAnalyzer) for v1 because it's the
- * mature, well-documented, iOS-13+ package and exposes `contextualStrings` for jargon
- * biasing — and since we're NOT benchmarking accuracy (Apple is just the free default;
- * on-device Whisper #296 is the real jargon answer), the lower-integration-risk package wins.
- * Swapping to SpeechAnalyzer later is a new impl behind this same interface. See the #289
- * decision log.
+ * The native module is loaded LAZILY (dynamic import inside methods), never at file load. This
+ * file is pulled in at app start by the engine registry, and eagerly importing a native module
+ * that isn't linked into the running binary crashes the whole screen with
+ * `new NativeEventEmitter(null)`. Loading it only when voice is actually used means the app runs
+ * fine — voice just reports unavailable — on a build that hasn't been rebuilt with the module.
  *
- * `requiresOnDeviceRecognition: true` is deliberate and non-negotiable — it's what makes this
- * private, offline, and free. Without it SFSpeechRecognizer can route audio to Apple's servers.
+ * `requiresOnDeviceRecognition: true` is deliberate — it's what makes this private, offline, and
+ * free (without it SFSpeechRecognizer can route audio to Apple's servers). Chosen over
+ * `expo-speech-transcriber` for v1; see the #289 decision log.
  */
+type SpeechModule = (typeof import('expo-speech-recognition'))['ExpoSpeechRecognitionModule'];
+async function getModule(): Promise<SpeechModule> {
+  return (await import('expo-speech-recognition')).ExpoSpeechRecognitionModule;
+}
+
 export class AppleStt implements SttEngine {
   readonly id = 'apple';
   readonly label = 'Apple (on-device)';
@@ -30,15 +34,15 @@ export class AppleStt implements SttEngine {
 
   async isAvailable(): Promise<boolean> {
     try {
-      return ExpoSpeechRecognitionModule.supportsOnDeviceRecognition();
+      return (await getModule()).supportsOnDeviceRecognition();
     } catch {
-      return false;
+      return false; // module not linked (needs a native rebuild) → voice unavailable, no crash
     }
   }
 
   async requestPermissions(): Promise<boolean> {
     try {
-      const res = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
+      const res = await (await getModule()).requestPermissionsAsync();
       return !!res.granted;
     } catch {
       return false;
@@ -46,6 +50,7 @@ export class AppleStt implements SttEngine {
   }
 
   async start(opts: SttStartOptions): Promise<void> {
+    const mod = await getModule();
     this.cleanup();
     this.finalSent = false;
     this.lastTranscript = '';
@@ -64,8 +69,7 @@ export class AppleStt implements SttEngine {
       opts.onError?.(e.message || e.error || 'speech recognition error');
     };
     // `end` fires when the session stops. On iOS the final result normally lands first, but a
-    // stop with no speech (or a truncation) can end without one — so commit the last thing we
-    // heard rather than silently dropping the turn.
+    // stop with no speech can end without one — commit the last thing we heard rather than drop it.
     const onEnd = () => {
       if (!this.finalSent && this.lastTranscript) {
         this.finalSent = true;
@@ -74,15 +78,14 @@ export class AppleStt implements SttEngine {
       this.cleanup();
     };
 
-    this.subs.push(ExpoSpeechRecognitionModule.addListener('result', onResult));
-    this.subs.push(ExpoSpeechRecognitionModule.addListener('error', onError));
-    this.subs.push(ExpoSpeechRecognitionModule.addListener('end', onEnd));
+    this.subs.push(mod.addListener('result', onResult));
+    this.subs.push(mod.addListener('error', onError));
+    this.subs.push(mod.addListener('end', onEnd));
 
-    ExpoSpeechRecognitionModule.start({
+    mod.start({
       lang: opts.lang ?? 'en-US',
       interimResults: true,
-      // Keep listening across natural pauses until the user taps stop (tap-to-toggle UX),
-      // rather than the recognizer deciding the turn ended on the first silence.
+      // Keep listening across natural pauses until the user taps stop (tap-to-toggle UX).
       continuous: true,
       requiresOnDeviceRecognition: true,
       addsPunctuation: true,
@@ -92,18 +95,18 @@ export class AppleStt implements SttEngine {
 
   async stop(): Promise<void> {
     try {
-      ExpoSpeechRecognitionModule.stop();
+      (await getModule()).stop();
     } catch {
-      // already stopped
+      // already stopped / not linked
     }
   }
 
   async abort(): Promise<void> {
     this.finalSent = true; // suppress a late final from committing after a discard
     try {
-      ExpoSpeechRecognitionModule.abort();
+      (await getModule()).abort();
     } catch {
-      // already stopped
+      // already stopped / not linked
     }
     this.cleanup();
   }
