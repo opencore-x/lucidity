@@ -15,14 +15,12 @@ async function getWhisper(): Promise<WhisperModule> {
 /**
  * On-device Whisper STT (#296), consuming a model downloaded via the #295 catalog.
  *
- * Uses whisper.rn's built-in `transcribeRealtime()` (pinned 0.5.5) — it captures the mic
- * itself and streams live interim results, so this engine sets `supportsPartials: true` and
- * feels like Apple's live transcript, with no separate recorder. (0.6.0 removed this in favour
- * of a heavier injected-stream `RealtimeTranscriber`; see whisper-296.md.)
- *
- * ⚠️ NATIVE BUILD UNVERIFIED: whisper.rn is a C++ module and 0.5.5 predates RN 0.85 — confirm it
- * compiles with `pnpm ios:local`. If it won't, fall back to 0.6.0 + RealtimeTranscriber.
- * Approach adapted from github.com/betomoedano/whisper-speech-recognition.
+ * Uses whisper.rn's built-in `transcribeRealtime()` (pinned 0.5.5) — it captures the mic itself
+ * and streams live interim results. Its one sharp edge: a realtime session must be FULLY stopped
+ * before another starts, or the native side rejects with "The context is already capturing".
+ * `stop()` returns before the capture has actually ended; the true end is signalled by a realtime
+ * event with `isCapturing: false`. So we track `capturing` and `waitForStopped()` on that event,
+ * and `start()`/`stop()`/`abort()` all wait for a clean stop before proceeding.
  */
 export class WhisperStt implements SttEngine {
   readonly id: string;
@@ -33,6 +31,8 @@ export class WhisperStt implements SttEngine {
   private stopFn: (() => Promise<void>) | null = null;
   private lastText = '';
   private opts: SttStartOptions | null = null;
+  private capturing = false;
+  private stopWaiters: Array<() => void> = [];
 
   constructor(private readonly modelId: string) {
     this.id = `whisper-${modelId}`;
@@ -54,6 +54,27 @@ export class WhisperStt implements SttEngine {
     }
   }
 
+  private signalStopped(): void {
+    this.capturing = false;
+    this.stopFn = null;
+    const waiters = this.stopWaiters;
+    this.stopWaiters = [];
+    waiters.forEach((fn) => fn());
+  }
+
+  /** Resolve once the realtime session has truly ended (its `isCapturing:false` event), with a
+   *  timeout so a missed event can't wedge the mic permanently. */
+  private waitForStopped(timeoutMs = 4000): Promise<void> {
+    if (!this.capturing) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, timeoutMs);
+      this.stopWaiters.push(() => {
+        clearTimeout(t);
+        resolve();
+      });
+    });
+  }
+
   private async ensureCtx(): Promise<WhisperContext> {
     // Metal-first: skip the Core ML encoder (an extra per-device compiled artifact) until
     // latency demands it. Loaded on first capture, released on dispose().
@@ -65,14 +86,23 @@ export class WhisperStt implements SttEngine {
   }
 
   async start(opts: SttStartOptions): Promise<void> {
+    // Make sure any previous realtime session is fully stopped, or transcribeRealtime rejects.
+    if (this.capturing || this.stopFn) {
+      try {
+        await this.stopFn?.();
+      } catch {
+        // already stopping
+      }
+      await this.waitForStopped();
+    }
     const ctx = await this.ensureCtx();
     const { AudioSessionIos } = await getWhisper();
     this.opts = opts;
     this.lastText = '';
     const { stop, subscribe } = await ctx.transcribeRealtime({
       language: opts.lang ?? 'en',
-      // Beat whisper's 30s default window so we only stop on the user's tap; slice <30s keeps
-      // each chunk performant.
+      // Beat whisper's 30s default window so we only stop on our tap/silence timer; slice <30s
+      // keeps each chunk performant.
       realtimeAudioSec: 300,
       realtimeAudioSliceSec: 20,
       realtimeAudioMinSec: 2,
@@ -86,35 +116,50 @@ export class WhisperStt implements SttEngine {
       audioSessionOnStopIos: 'restore',
     });
     this.stopFn = stop;
+    this.capturing = true;
     subscribe((event: TranscribeRealtimeEvent) => {
       const text = (event.data?.result ?? '').trim();
       if (text) {
         this.lastText = text;
         opts.onPartial?.(text); // live interim transcript → mirrors into the composer
       }
+      // The session has fully wound down — release the wait so the next capture can start.
+      if (event.isCapturing === false) this.signalStopped();
     });
   }
 
   async stop(): Promise<void> {
-    await this.stopFn?.();
-    this.stopFn = null;
     const final = this.lastText.trim();
+    try {
+      await this.stopFn?.();
+    } catch {
+      // already stopping
+    }
+    await this.waitForStopped();
     if (final) this.opts?.onFinal(final);
   }
 
   async abort(): Promise<void> {
-    await this.stopFn?.();
-    this.stopFn = null;
+    try {
+      await this.stopFn?.();
+    } catch {
+      // already stopping
+    }
+    await this.waitForStopped();
     this.lastText = '';
   }
 
   // Release the context when voice mode closes — a loaded model holds hundreds of MB resident.
   async dispose(): Promise<void> {
     try {
+      await this.stopFn?.();
+      await this.waitForStopped();
       await this.ctx?.release();
     } catch {
       // already released
     }
     this.ctx = null;
+    this.capturing = false;
+    this.stopFn = null;
   }
 }
