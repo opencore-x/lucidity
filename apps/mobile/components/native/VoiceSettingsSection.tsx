@@ -28,9 +28,9 @@ const MUTED = '#8E8E93';
 const RED = '#FF3B30';
 
 const VOICE_FOOTER =
-  'Shows a mic in the Ask Lucid composer. Talk and Lucid speaks its reply; type and it stays silent. Speech recognition runs on-device; replies use the free device voice.';
+  'Shows a mic in the Ask Lucid composer. Talk and Lucid speaks its reply; type and it stays silent. Everything runs on-device.';
 const REPLY_VOICE_FOOTER =
-  'The device voice is free and instant. Kokoro is a far more natural voice that runs fully on-device — it downloads a ~300 MB model once, then costs nothing and works offline. While it downloads, replies use the device voice.';
+  'Lucid speaks replies with Kokoro — a natural voice that runs fully on-device. Download the ~300 MB model once, then it costs nothing and works offline. Until it’s downloaded, replies aren’t spoken (you can still read them, and dictate with the mic).';
 const MODEL_FOOTER =
   "Apple's on-device recognizer is free and instant but fumbles technical terms. Download a Whisper model for far better accuracy — it stays fully on-device, and you can delete it anytime to reclaim the space. (On-device Whisper activates in an upcoming update.)";
 
@@ -42,8 +42,8 @@ const KOKORO_VOICES = [
   { id: 'michael', label: 'Michael' },
 ];
 
-function kokoroDetail(selected: boolean, s: KokoroStatus): string {
-  if (!selected) return 'Natural · free · ~300 MB';
+function kokoroDetail(enabled: boolean, s: KokoroStatus): string {
+  if (!enabled) return 'Natural on-device voice · ~300 MB';
   if (s.error) return s.error;
   if (s.isReady) return 'On-device · ready';
   if (s.available) return `Downloading model… ${Math.round(s.downloadProgress * 100)}%`;
@@ -166,14 +166,35 @@ export function VoiceSettingsSection({ accent }: { accent: string }) {
   const setVoiceMode = useEnvStore((s) => s.setVoiceMode);
   const speechRate = useEnvStore((s) => s.speechRate);
   const setSpeechRate = useEnvStore((s) => s.setSpeechRate);
-  const ttsProvider = useEnvStore((s) => s.ttsProvider);
-  const setTtsProvider = useEnvStore((s) => s.setTtsProvider);
+  const kokoroEnabled = useEnvStore((s) => s.kokoroEnabled);
+  const setKokoroEnabled = useEnvStore((s) => s.setKokoroEnabled);
   const kokoroVoice = useEnvStore((s) => s.kokoroVoice);
   const setKokoroVoice = useEnvStore((s) => s.setKokoroVoice);
   const kokoro = useKokoroStatus();
-  const kokoroSelected = ttsProvider === 'kokoro';
   const { catalog, installed, progress, selected, select, download, cancel, remove } =
     useVoiceModels();
+
+  // Trailing control for the single Kokoro row: Download → (progress + Cancel) → Remove.
+  const kokoroTrailing = !kokoroEnabled ? (
+    <Button onPress={() => setKokoroEnabled(true)}>
+      <Text modifiers={[foregroundStyle(accent), font({ size: 14 })]}>Download</Text>
+    </Button>
+  ) : kokoro.isReady ? (
+    <Button onPress={() => setKokoroEnabled(false)}>
+      <Image systemName="trash" size={16} color={RED} />
+    </Button>
+  ) : kokoro.error ? (
+    <Button onPress={() => setKokoroEnabled(false)}>
+      <Text modifiers={[foregroundStyle(RED), font({ size: 14 })]}>Remove</Text>
+    </Button>
+  ) : (
+    <HStack spacing={8}>
+      <ProgressView />
+      <Button onPress={() => setKokoroEnabled(false)}>
+        <Text modifiers={[foregroundStyle(RED), font({ size: 14 })]}>Cancel</Text>
+      </Button>
+    </HStack>
+  );
 
   return (
     <>
@@ -199,25 +220,20 @@ export function VoiceSettingsSection({ accent }: { accent: string }) {
 
       <Section title="Reply voice" footer={<Text>{REPLY_VOICE_FOOTER}</Text>}>
         <EngineRow
-          label="Device voice"
-          detail="Free · built in · instant"
-          selected={!kokoroSelected}
-          onSelect={() => setTtsProvider('device')}
+          label="Kokoro voice (on-device)"
+          detail={kokoroDetail(kokoroEnabled, kokoro)}
+          selected={false}
           accent={accent}
-        />
-        <EngineRow
-          label="Kokoro (on-device)"
-          detail={kokoroDetail(kokoroSelected, kokoro)}
-          selected={kokoroSelected}
-          onSelect={() => setTtsProvider('kokoro')}
-          accent={accent}
-          trailing={
-            kokoroSelected && kokoro.available && !kokoro.isReady && !kokoro.error ? (
-              <ProgressView />
-            ) : undefined
+          leading={
+            <Image
+              systemName="speaker.wave.2.fill"
+              size={18}
+              color={kokoro.isReady ? accent : MUTED}
+            />
           }
+          trailing={kokoroTrailing}
         />
-        {kokoroSelected && (
+        {kokoroEnabled && (
           <HStack>
             <Text>Voice</Text>
             <Spacer />

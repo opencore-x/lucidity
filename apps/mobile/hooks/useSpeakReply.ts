@@ -32,9 +32,8 @@ export function useSpeakReply(opts: {
   shouldSpeakRef: React.MutableRefObject<boolean>;
 }): SpeakReply {
   const { messages, shouldSpeakRef } = opts;
-  const provider = useEnvStore((s) => s.ttsProvider);
   const rate = useEnvStore((s) => s.speechRate);
-  const engine = React.useMemo(() => resolveTtsEngine(provider), [provider]);
+  const engine = React.useMemo(() => resolveTtsEngine(), []);
 
   const [speaking, setSpeaking] = React.useState(false);
   const queueRef = React.useRef<string[]>([]);
@@ -81,7 +80,7 @@ export function useSpeakReply(opts: {
       queueRef.current.push(...sentences);
       pump();
     },
-    [pump],
+    [pump]
   );
 
   React.useEffect(() => {
