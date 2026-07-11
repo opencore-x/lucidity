@@ -33,6 +33,7 @@ import type { WorkspaceMode } from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useRouter } from 'expo-router';
 import { findGlowVariant } from '@/components/native/glowVariants';
+import { VoiceSettingsSection } from '@/components/native/VoiceSettingsSection';
 import * as Clipboard from 'expo-clipboard';
 import { useApiKey, useCreateApiKey, useRevokeApiKey } from '@/hooks/useApiKey';
 import { useEnvStore } from '@/stores/envStore';
@@ -310,6 +311,8 @@ export default function SettingsScreen() {
             <Toggle isOn={glowIdle} onIsOnChange={setGlowIdle} modifiers={[labelsHidden()]} />
           </HStack>
         </Section>
+
+        <VoiceSettingsSection accent={accent} />
 
         <Section footer={<Text>Show developer options, like switching which backend the app talks to.</Text>}>
           <HStack>
