@@ -115,7 +115,15 @@ export function useVoiceInput(opts: {
   React.useEffect(() => {
     if (!enabled && recordingRef.current) cancel();
   }, [enabled, cancel]);
-  React.useEffect(() => () => void engine.abort(), [engine]);
+  // On unmount / engine switch: stop the mic and release any heavy engine resources (a loaded
+  // Whisper model context). No-op for the Apple engine.
+  React.useEffect(
+    () => () => {
+      void engine.abort();
+      void engine.dispose?.();
+    },
+    [engine],
+  );
 
   return { supported, recording, partial, error, toggle, cancel };
 }

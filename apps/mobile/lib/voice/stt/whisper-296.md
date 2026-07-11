@@ -1,10 +1,12 @@
 # #296 — whisper.rn on-device STT engine (integration guide)
 
-Status: **designed, not integrated.** The `SttEngine` seam + model catalog/downloader (#295)
-are live; this is the engine that consumes a downloaded model. Still deferred out of the
-committed build because whisper.rn is a heavy C++ native module I can't compile-verify without
-your device — but the integration is **much simpler than first documented**, thanks to the
-reference implementation:
+Status: **IMPLEMENTED on `feat/lucid-voice`** — `whisperStt.ts` is wired into the seam
+(`resolveSttEngine` returns it for a selected model), `whisper.rn@0.5.5` is installed, the metro
+`.bin`/`.wav` assetExts tweak is applied, and it typechecks. **The one remaining step is on your
+device: confirm it compiles** (`pnpm ios:local`) — whisper.rn is a C++ native module and 0.5.5
+predates RN 0.85, so the native build is the only thing I couldn't verify here. If it won't
+build, fall back to `0.6.0` + `RealtimeTranscriber`. This guide records the approach + the
+gotchas; the code below matches what's committed.
 
 > Reference: **github.com/betomoedano/whisper-speech-recognition** (Expo + whisper.rn). Our
 > `modelStore`/`catalog` (#295) already mirror its download/model-management approach almost

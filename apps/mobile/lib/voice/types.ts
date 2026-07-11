@@ -26,6 +26,9 @@ export interface SttEngine {
   stop(): Promise<void>;
   /** Cancel without committing anything (barge-in / discard). */
   abort(): Promise<void>;
+  /** Release any heavy resources (e.g. a loaded Whisper model context, hundreds of MB) when
+   *  the engine is no longer needed. Optional — the Apple engine holds nothing to free. */
+  dispose?(): Promise<void>;
 }
 
 export interface SttStartOptions {
