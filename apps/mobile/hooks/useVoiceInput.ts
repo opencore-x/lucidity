@@ -2,6 +2,7 @@ import * as React from 'react';
 import { resolveSttEngine } from '@/lib/voice/stt';
 import { LUCID_VOCAB } from '@/lib/voice/vocab';
 import { useEnvStore } from '@/stores/envStore';
+import type { SttEngine } from '@/lib/voice/types';
 
 export interface VoiceInput {
   /** null until we've checked engine availability, then whether STT is usable on this device. */
@@ -42,7 +43,11 @@ export function useVoiceInput(opts: {
 }): VoiceInput {
   const { enabled, onFinal, onRecordingStart } = opts;
   const sttModelId = useEnvStore((s) => s.sttModelId);
-  const engine = React.useMemo(() => resolveSttEngine(sttModelId), [sttModelId]);
+  const resolvedEngine = React.useMemo(() => resolveSttEngine(sttModelId), [sttModelId]);
+  // The engine we'll actually use. Starts as the selected one, but falls back to Apple if that
+  // engine isn't usable (e.g. a Whisper model that was selected but isn't downloaded), so tapping
+  // the mic degrades to the built-in recognizer instead of erroring.
+  const [engine, setEngine] = React.useState<SttEngine>(resolvedEngine);
 
   const [supported, setSupported] = React.useState<boolean | null>(null);
   const [recording, setRecording] = React.useState(false);
@@ -62,11 +67,26 @@ export function useVoiceInput(opts: {
 
   React.useEffect(() => {
     let alive = true;
-    void engine.isAvailable().then((ok) => alive && setSupported(ok));
+    void (async () => {
+      // Selected engine usable? (Whisper → its model is downloaded; Apple → device supports it.)
+      const okSelected = await resolvedEngine.isAvailable();
+      if (!alive) return;
+      if (okSelected) {
+        setEngine(resolvedEngine);
+        setSupported(true);
+        return;
+      }
+      // Selected model missing/unavailable → fall back to the built-in Apple recognizer.
+      const apple = resolveSttEngine(null);
+      const okApple = await apple.isAvailable();
+      if (!alive) return;
+      setEngine(apple);
+      setSupported(okApple);
+    })();
     return () => {
       alive = false;
     };
-  }, [engine]);
+  }, [resolvedEngine]);
 
   const clearTimers = React.useCallback(() => {
     if (silenceTimer.current) clearTimeout(silenceTimer.current);
@@ -103,6 +123,14 @@ export function useVoiceInput(opts: {
   const start = React.useCallback(async () => {
     if (recordingRef.current) return;
     setError(null);
+    // Belt-and-suspenders: never try to start an engine whose model isn't there (avoids the raw
+    // native "model not found" error if the mic is tapped before the Apple fallback resolves).
+    if (!(await engine.isAvailable())) {
+      setError(
+        'Voice recognition is not ready — download a model in Settings, or switch to Apple.'
+      );
+      return;
+    }
     const granted = await engine.requestPermissions();
     if (!granted) {
       setError('Microphone / speech permission is off — enable it in Settings.');
