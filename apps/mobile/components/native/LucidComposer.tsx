@@ -39,6 +39,19 @@ const CONTROL_BOX = 30;
  */
 export type LucidComposerHandle = { dismissKeyboard: () => void; setText: (text: string) => void; focus: () => void };
 
+/** Voice-mode wiring for the composer (#290): a mic button + the live interim transcript.
+ *  Only supplied on the Ask Lucid pod; absent → the composer is text-only as before. */
+export type ComposerVoice = {
+  /** Voice mode is on → show the mic button. */
+  active: boolean;
+  /** Currently capturing → mic reads as a red stop, field shows the interim transcript. */
+  recording: boolean;
+  /** Live interim transcript to mirror into the field while recording. */
+  partial: string;
+  /** Tap the mic: start / stop-and-commit. */
+  onMic: () => void;
+};
+
 export const LucidComposer = React.forwardRef<
   LucidComposerHandle,
   {
@@ -46,14 +59,27 @@ export const LucidComposer = React.forwardRef<
     onSubmit: (text: string) => void;
     onStop?: () => void;
     disabled?: boolean;
+    voice?: ComposerVoice;
   }
->(function LucidComposer({ placeholder, onSubmit, onStop, disabled = false }, ref) {
+>(function LucidComposer({ placeholder, onSubmit, onStop, disabled = false, voice }, ref) {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const textState = useNativeState('');
   const valueRef = React.useRef('');
   const fieldRef = React.useRef<TextFieldRef>(null);
   const canStop = disabled && !!onStop;
+
+  // Mirror the interim transcript into the field WITHOUT focusing (so the keyboard stays down
+  // while the user is speaking). When a capture ends the screen has already submitted the final
+  // via onFinal, so clear the field. Guarded to voice mode so plain typing is never touched.
+  const recording = voice?.recording ?? false;
+  const partial = voice?.partial ?? '';
+  React.useEffect(() => {
+    if (!voice?.active) return;
+    const next = recording ? partial : '';
+    valueRef.current = next;
+    textState.value = next;
+  }, [voice?.active, recording, partial]); // eslint-disable-line react-hooks/exhaustive-deps
 
   React.useImperativeHandle(
     ref,
@@ -102,10 +128,20 @@ export const LucidComposer = React.forwardRef<
         glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'roundedRectangle', cornerRadius: 22 }),
         padding({ leading: 8, trailing: 8, bottom: 6 }),
       ]}>
+      {voice?.active ? (
+        <Button onPress={voice.onMic} modifiers={[buttonStyle('plain')]}>
+          <Image
+            systemName={recording ? 'stop.circle.fill' : 'mic.circle.fill'}
+            size={28}
+            color={recording ? STOP_RED : ICON_BLUE}
+            modifiers={[frame({ height: CONTROL_BOX })]}
+          />
+        </Button>
+      ) : null}
       <TextField
         ref={fieldRef}
         text={textState}
-        placeholder={placeholder}
+        placeholder={recording ? 'Listening…' : placeholder}
         axis="vertical"
         onTextChange={(t) => {
           valueRef.current = t;

@@ -31,7 +31,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import type { WorkspaceMode } from '@lucidity/shared';
 import { MarkdownView } from '@/components/native/MarkdownView';
-import { LucidComposer, type LucidComposerHandle } from '@/components/native/LucidComposer';
+import { LucidComposer, type LucidComposerHandle, type ComposerVoice } from '@/components/native/LucidComposer';
 import { COLORS } from '@/lib/theme';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 
@@ -478,6 +478,7 @@ export function ChatSurface({
   suggestions,
   fab,
   topInset = 0,
+  voice,
 }: {
   messages: AskMessage[];
   emptyHint: string;
@@ -485,6 +486,8 @@ export function ChatSurface({
   onSubmit: (text: string) => void;
   onStop: () => void;
   sending: boolean;
+  /** Voice-mode wiring, supplied only by the Ask Lucid pod (#290). Absent → text-only. */
+  voice?: ComposerVoice;
   /** The room socket isn't currently open (connecting/closed) — an interrupted turn then
    *  shows a live "reconnecting" spinner instead of the settled "cut off" note. */
   reconnecting?: boolean;
@@ -694,7 +697,7 @@ export function ChatSurface({
               disabled(composerHidden),
               animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
             ]}>
-            <LucidComposer ref={composerRef} placeholder={placeholder} onSubmit={onSubmit} onStop={onStop} disabled={sending} />
+            <LucidComposer ref={composerRef} placeholder={placeholder} onSubmit={onSubmit} onStop={onStop} disabled={sending} voice={voice} />
           </VStack>
         </VStack>
         {/* Jump back to the newest message WITHOUT opening the keyboard — that's what the keyboard

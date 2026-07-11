@@ -44,6 +44,15 @@ interface EnvState {
    * exist when this changes keep the mode they were running under.
    */
   defaultWorkspaceMode: WorkspaceMode;
+  /** Voice mode (M8): the opt-in toggle on the Ask Lucid chat. On → mic push-to-talk for
+   *  input and spoken replies. Persisted so it survives a relaunch. */
+  voiceMode: boolean;
+  /** TTS speaking rate, 0.1–1.0 (expo-speech scale; ~0.5 is natural on iOS). */
+  speechRate: number;
+  /** Which TTS engine speaks replies. 'device' = free Apple voice; 'elevenlabs' = Pro (#293). */
+  ttsProvider: 'device' | 'elevenlabs';
+  /** Selected downloadable on-device STT model id (#295/#296), or null for the Apple default. */
+  sttModelId: string | null;
   setEnv: (env: ApiEnv) => void;
   setDevUrl: (devUrl: string) => void;
   setDeveloperMode: (developerMode: boolean) => void;
@@ -51,6 +60,10 @@ interface EnvState {
   setGlowStyle: (glowStyle: string) => void;
   setGlowIdle: (glowIdle: boolean) => void;
   setDefaultWorkspaceMode: (defaultWorkspaceMode: WorkspaceMode) => void;
+  setVoiceMode: (voiceMode: boolean) => void;
+  setSpeechRate: (speechRate: number) => void;
+  setTtsProvider: (ttsProvider: 'device' | 'elevenlabs') => void;
+  setSttModelId: (sttModelId: string | null) => void;
   /** The active base URL for the API client. */
   apiUrl: () => string;
 }
@@ -81,6 +94,11 @@ export const useEnvStore = create<EnvState>()(
       // point under `refs/lucid/` and leaves the tree dirty to review. A daemon that sets
       // `allowInPlace: false` still overrides this: `modeFor` downgrades it to worktree.
       defaultWorkspaceMode: 'in-place',
+      // Voice is opt-in and off by default — the chat is text-first until the user flips it on.
+      voiceMode: false,
+      speechRate: 0.5,
+      ttsProvider: 'device',
+      sttModelId: null,
       setEnv: (env) => set({ env }),
       setDevUrl: (devUrl) => set({ devUrl }),
       setDeveloperMode: (developerMode) => set({ developerMode }),
@@ -88,6 +106,10 @@ export const useEnvStore = create<EnvState>()(
       setGlowStyle: (glowStyle) => set({ glowStyle }),
       setGlowIdle: (glowIdle) => set({ glowIdle }),
       setDefaultWorkspaceMode: (defaultWorkspaceMode) => set({ defaultWorkspaceMode }),
+      setVoiceMode: (voiceMode) => set({ voiceMode }),
+      setSpeechRate: (speechRate) => set({ speechRate }),
+      setTtsProvider: (ttsProvider) => set({ ttsProvider }),
+      setSttModelId: (sttModelId) => set({ sttModelId }),
       apiUrl: () => (get().env === 'production' ? PROD_API_URL : get().devUrl),
     }),
     {
@@ -119,6 +141,10 @@ export const useEnvStore = create<EnvState>()(
         glowStyle: state.glowStyle,
         glowIdle: state.glowIdle,
         defaultWorkspaceMode: state.defaultWorkspaceMode,
+        voiceMode: state.voiceMode,
+        speechRate: state.speechRate,
+        ttsProvider: state.ttsProvider,
+        sttModelId: state.sttModelId,
       }),
     }
   )
