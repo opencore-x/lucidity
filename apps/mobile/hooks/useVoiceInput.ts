@@ -18,8 +18,14 @@ export interface VoiceInput {
   cancel: () => void;
 }
 
-// Auto-stop after this much quiet — one tap captures one utterance, then ends on its own.
-const SILENCE_MS = 1500;
+// Trailing-silence window AFTER you stop talking → auto-stop. Longer for Whisper, whose realtime
+// transcription arrives in chunks a second or two apart (a short window would fire in the gaps
+// between chunks and cut you off mid-sentence). Apple streams words continuously, so it can be tight.
+const SILENCE_APPLE_MS = 1400;
+const SILENCE_WHISPER_MS = 3500;
+// Backstop if NO speech is ever detected (you tapped but didn't talk, or the recognizer is silent).
+// Only armed until the first word arrives, so it can never cut you off before you've spoken.
+const NO_SPEECH_MS = 9000;
 // Absolute ceiling on a single capture so the mic can never run away.
 const MAX_MS = 30000;
 
@@ -115,10 +121,13 @@ export function useVoiceInput(opts: {
     [engine, finish]
   );
 
+  // (Re)start the trailing-silence countdown — called on every word, so it only ends after you
+  // actually stop talking. Window depends on the engine's cadence.
   const armSilence = React.useCallback(() => {
     if (silenceTimer.current) clearTimeout(silenceTimer.current);
-    silenceTimer.current = setTimeout(() => commit(lastPartialRef.current), SILENCE_MS);
-  }, [commit]);
+    const ms = engine.id === 'apple' ? SILENCE_APPLE_MS : SILENCE_WHISPER_MS;
+    silenceTimer.current = setTimeout(() => commit(lastPartialRef.current), ms);
+  }, [commit, engine]);
 
   const start = React.useCallback(async () => {
     if (recordingRef.current) return;
@@ -166,7 +175,10 @@ export function useVoiceInput(opts: {
           setError(m);
         },
       });
-      armSilence(); // start the countdown even before the first word (silent start → auto-stop)
+      // Do NOT pre-arm the short silence timer — that cut off before the first word (Whisper needs
+      // ~2s before it emits anything). Only a long "no speech at all" backstop until words arrive;
+      // onPartial then hands over to the trailing-silence timer.
+      silenceTimer.current = setTimeout(() => commit(lastPartialRef.current), NO_SPEECH_MS);
       maxTimer.current = setTimeout(() => commit(lastPartialRef.current), MAX_MS);
     } catch (e) {
       finish();
