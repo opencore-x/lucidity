@@ -115,6 +115,11 @@ export function useVoiceInput(opts: {
     setPartial('');
     onStartRef.current?.(); // barge-in: silence Lucid before we listen
     try {
+      // Tear down any lingering session first — a prior capture (or one left running before a JS
+      // reload) keeps the native recognizer/context alive, and starting again throws
+      // "already capturing". A short settle lets the native teardown finish before we re-open.
+      await engine.abort();
+      await new Promise((r) => setTimeout(r, 120));
       await engine.start({
         contextualStrings: LUCID_VOCAB,
         onPartial: (t) => {
