@@ -212,7 +212,9 @@ export function VoiceSettingsSection({ accent }: { accent: string }) {
           onSelect={() => setTtsProvider('kokoro')}
           accent={accent}
           trailing={
-            kokoroSelected && kokoro.available && !kokoro.isReady ? <ProgressView /> : undefined
+            kokoroSelected && kokoro.available && !kokoro.isReady && !kokoro.error ? (
+              <ProgressView />
+            ) : undefined
           }
         />
         {kokoroSelected && (
