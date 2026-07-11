@@ -23,17 +23,18 @@ import { useEnvStore } from '@/stores/envStore';
 import { useVoiceModels } from '@/hooks/useVoiceModels';
 import { useKokoroStatus, type KokoroStatus } from '@/lib/voice/tts/kokoroBridge';
 import { deleteKokoroModel } from '@/lib/voice/tts/kokoroModel';
+import { speakAloud } from '@/lib/voice/tts/speaker';
 import type { VoiceModel } from '@/lib/voice/types';
 
 const MUTED = '#8E8E93';
 const RED = '#FF3B30';
 
-const VOICE_FOOTER =
-  'Shows a mic in the Ask Lucid composer. Talk and Lucid speaks its reply; type and it stays silent. Everything runs on-device.';
-const REPLY_VOICE_FOOTER =
-  'Lucid speaks replies with Kokoro — a natural voice that runs fully on-device. Download the ~300 MB model once, then it costs nothing and works offline. Until it’s downloaded, replies aren’t spoken (you can still read them, and dictate with the mic).';
-const MODEL_FOOTER =
-  "Apple's on-device recognizer is free and instant but fumbles technical terms. Download a Whisper model for far better accuracy — it stays fully on-device, and you can delete it anytime to reclaim the space. (On-device Whisper activates in an upcoming update.)";
+const TALK_FOOTER =
+  'Dictate instead of typing: tap the mic, speak, and it stops on its own when you pause. Recognition runs entirely on-device. Apple is instant but fumbles technical terms — download a Whisper model for far better accuracy.';
+const LUCID_VOICE_FOOTER =
+  'Lucid speaks replies with Kokoro, a natural on-device voice — download the ~300 MB model once and it’s free and offline forever. Also used by “Speak” when you long-press a reply. Until it’s downloaded, replies are shown as text.';
+
+const PREVIEW_LINE = "Hi, I'm Lucid. This is how I sound.";
 
 // A compact set of Kokoro's American-English voices (the registry ships more).
 const KOKORO_VOICES = [
@@ -56,6 +57,11 @@ function rateTag(r: number): string {
 }
 function rateValue(t: string): number {
   return t === 'slow' ? 0.4 : t === 'fast' ? 0.6 : 0.5;
+}
+
+/** A small muted label that reads as a sub-group header inside a Section. */
+function GroupLabel({ children }: { children: string }) {
+  return <Text modifiers={[foregroundStyle(MUTED), font({ size: 12 })]}>{children}</Text>;
 }
 
 /** A selectable engine row: radio dot + label + detail. */
@@ -158,9 +164,12 @@ function WhisperModelRow({
 }
 
 /**
- * Voice settings (#295): the master voice-mode toggle, speaking speed, and the STT model
- * picker (Apple default + downloadable Whisper models with progress / delete). Rendered as
- * Sections inside the Settings `List`.
+ * Voice settings, split by direction (#295):
+ *  - "Talk to Lucid" (input): the mic toggle, and — once the mic is on — the on-device recognition
+ *    engine (Apple default + downloadable Whisper models).
+ *  - "Lucid's voice" (output): the on-device Kokoro reply voice (download/remove), and — once
+ *    enabled — the voice picker (with a preview) and speaking speed.
+ * Rendered as Sections inside the Settings `List`.
  */
 export function VoiceSettingsSection({ accent }: { accent: string }) {
   const voiceMode = useEnvStore((s) => s.voiceMode);
@@ -207,27 +216,41 @@ export function VoiceSettingsSection({ accent }: { accent: string }) {
 
   return (
     <>
-      <Section title="Voice" footer={<Text>{VOICE_FOOTER}</Text>}>
+      <Section title="Talk to Lucid" footer={<Text>{TALK_FOOTER}</Text>}>
         <HStack>
           <Text>Show mic in chat</Text>
           <Spacer />
           <Toggle isOn={voiceMode} onIsOnChange={setVoiceMode} modifiers={[labelsHidden()]} />
         </HStack>
-        <HStack>
-          <Text>Speaking speed</Text>
-          <Spacer />
-          <Picker
-            selection={rateTag(speechRate)}
-            onSelectionChange={(v) => setSpeechRate(rateValue(v))}
-            modifiers={[pickerStyle('segmented'), frame({ width: 190 })]}>
-            <Text modifiers={[tag('slow')]}>Slow</Text>
-            <Text modifiers={[tag('normal')]}>Normal</Text>
-            <Text modifiers={[tag('fast')]}>Fast</Text>
-          </Picker>
-        </HStack>
+        {voiceMode && (
+          <>
+            <GroupLabel>Recognition</GroupLabel>
+            <EngineRow
+              label="Apple (on-device)"
+              detail="Free · built in · instant"
+              selected={selected === null}
+              onSelect={() => select(null)}
+              accent={accent}
+            />
+            {catalog.map((m) => (
+              <WhisperModelRow
+                key={m.id}
+                model={m}
+                installed={installed.has(m.id)}
+                progress={progress[m.id]}
+                selected={selected === m.id}
+                onSelect={() => select(m.id)}
+                onDownload={() => download(m)}
+                onCancel={() => cancel(m.id)}
+                onRemove={() => remove(m.id)}
+                accent={accent}
+              />
+            ))}
+          </>
+        )}
       </Section>
 
-      <Section title="Reply voice" footer={<Text>{REPLY_VOICE_FOOTER}</Text>}>
+      <Section title="Lucid's voice" footer={<Text>{LUCID_VOICE_FOOTER}</Text>}>
         <EngineRow
           label="Kokoro voice (on-device)"
           detail={kokoroDetail(kokoroEnabled, kokoro)}
@@ -243,45 +266,41 @@ export function VoiceSettingsSection({ accent }: { accent: string }) {
           trailing={kokoroTrailing}
         />
         {kokoroEnabled && (
-          <HStack>
-            <Text>Voice</Text>
-            <Spacer />
-            <Picker
-              selection={kokoroVoice}
-              onSelectionChange={(v) => setKokoroVoice(v)}
-              modifiers={[pickerStyle('menu'), frame({ width: 160 })]}>
-              {KOKORO_VOICES.map((v) => (
-                <Text key={v.id} modifiers={[tag(v.id)]}>
-                  {v.label}
-                </Text>
-              ))}
-            </Picker>
-          </HStack>
+          <>
+            <HStack>
+              <Text>Voice</Text>
+              <Spacer />
+              {/* Preview the selected voice — only once the model is loaded and can actually speak. */}
+              {kokoro.isReady && (
+                <Button onPress={() => void speakAloud(PREVIEW_LINE)}>
+                  <Image systemName="play.circle.fill" size={22} color={accent} />
+                </Button>
+              )}
+              <Picker
+                selection={kokoroVoice}
+                onSelectionChange={(v) => setKokoroVoice(v)}
+                modifiers={[pickerStyle('menu'), frame({ width: 150 })]}>
+                {KOKORO_VOICES.map((v) => (
+                  <Text key={v.id} modifiers={[tag(v.id)]}>
+                    {v.label}
+                  </Text>
+                ))}
+              </Picker>
+            </HStack>
+            <HStack>
+              <Text>Speaking speed</Text>
+              <Spacer />
+              <Picker
+                selection={rateTag(speechRate)}
+                onSelectionChange={(v) => setSpeechRate(rateValue(v))}
+                modifiers={[pickerStyle('segmented'), frame({ width: 190 })]}>
+                <Text modifiers={[tag('slow')]}>Slow</Text>
+                <Text modifiers={[tag('normal')]}>Normal</Text>
+                <Text modifiers={[tag('fast')]}>Fast</Text>
+              </Picker>
+            </HStack>
+          </>
         )}
-      </Section>
-
-      <Section title="Speech recognition model" footer={<Text>{MODEL_FOOTER}</Text>}>
-        <EngineRow
-          label="Apple (on-device)"
-          detail="Free · built in"
-          selected={selected === null}
-          onSelect={() => select(null)}
-          accent={accent}
-        />
-        {catalog.map((m) => (
-          <WhisperModelRow
-            key={m.id}
-            model={m}
-            installed={installed.has(m.id)}
-            progress={progress[m.id]}
-            selected={selected === m.id}
-            onSelect={() => select(m.id)}
-            onDownload={() => download(m)}
-            onCancel={() => cancel(m.id)}
-            onRemove={() => remove(m.id)}
-            accent={accent}
-          />
-        ))}
       </Section>
     </>
   );
