@@ -18,11 +18,14 @@ export interface VoiceInput {
   cancel: () => void;
 }
 
-// Trailing-silence window AFTER you stop talking → auto-stop. Longer for Whisper, whose realtime
-// transcription arrives in chunks a second or two apart (a short window would fire in the gaps
-// between chunks and cut you off mid-sentence). Apple streams words continuously, so it can be tight.
+// Trailing-silence window AFTER you stop talking → auto-stop. Whisper's window is a touch longer
+// than Apple's because its transcription arrives in chunks ~1–2s apart (a very short window would
+// fire in the gap between chunks and cut you off mid-sentence). It used to be much longer to survive
+// Whisper hallucinating during silence; the Silero VAD (whisperStt) now gates that out — no words
+// arrive while you're quiet — so the timer fires reliably and we can keep it snappy. Apple streams
+// words continuously, so it can be tighter still.
 const SILENCE_APPLE_MS = 1400;
-const SILENCE_WHISPER_MS = 3500;
+const SILENCE_WHISPER_MS = 2500;
 // Backstop if NO speech is ever detected (you tapped but didn't talk, or the recognizer is silent).
 // Only armed until the first word arrives, so it can never cut you off before you've spoken.
 const NO_SPEECH_MS = 9000;
