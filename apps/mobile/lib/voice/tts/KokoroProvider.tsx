@@ -30,8 +30,10 @@ class KokoroBoundary extends React.Component<{ children: React.ReactNode }, { fa
 }
 
 export function KokoroProvider() {
-  const provider = useEnvStore((s) => s.ttsProvider);
-  if (provider !== 'kokoro') return null;
+  const enabled = useEnvStore((s) => s.kokoroEnabled);
+  // Only mount (and thus download ~300 MB + load the model) once the user has enabled Kokoro in
+  // Settings — never unprompted at launch.
+  if (!enabled) return null;
   return (
     <KokoroBoundary>
       <React.Suspense fallback={null}>

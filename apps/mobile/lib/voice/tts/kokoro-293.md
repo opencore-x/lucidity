@@ -14,11 +14,11 @@ with no per-use cost and no server.
 |---|---|
 | `kokoroBridge.ts` | Executorch-free singleton bridging the hook API → our imperative `TtsEngine`. Holds the `KokoroHandle` + reactive `KokoroStatus`. Safe to import at startup. |
 | `KokoroInner.tsx` | The ONLY file importing `react-native-executorch` + `react-native-audio-api`. Runs `useTextToSpeech`, plays the 24 kHz waveform, publishes the handle. Default export (for `React.lazy`). |
-| `KokoroProvider.tsx` | Mounts `KokoroInner` **only when Kokoro is the selected reply voice**, via `React.lazy` + `Suspense` + an `ErrorBoundary`. A missing native module (un-rebuilt binary) is caught → status `available:false` → speech falls back to the device voice. |
-| `kokoroTts.ts` | `KokoroTts implements TtsEngine`. Reads the bridge handle; speaks each sentence by `forward()` → `play()`. **Delegates to `DeviceTts` until the model is ready / if native isn't linked**, so replies are always heard and Kokoro just upgrades the voice once loaded. |
-| `tts/index.ts` | `resolveTtsEngine('kokoro') → KokoroTts`, else device. |
+| `KokoroProvider.tsx` | Mounts `KokoroInner` **only when `kokoroEnabled`** (the user tapped Download), via `React.lazy` + `Suspense` + an `ErrorBoundary`. A missing native module (un-rebuilt binary) is caught → status `available:false` → replies stay silent (no lesser-voice fallback). |
+| `kokoroTts.ts` | `KokoroTts implements TtsEngine`. Reads the bridge handle; speaks each sentence by `forward()` → `play()`. **Stays SILENT until the model is ready / if native isn't linked** — the robotic Apple voice was removed, so there's no fallback; a reply just isn't spoken until Kokoro is ready (`onDone` still fires so queues advance). |
+| `tts/index.ts` | `resolveTtsEngine() → KokoroTts` — the only engine. |
 | `VoiceSettingsSection.tsx` | New "Reply voice" section: Device vs Kokoro rows + live download %, and a Kokoro voice picker (heart/river/adam/michael). |
-| `envStore.ts` | `ttsProvider: 'device' \| 'kokoro' \| 'elevenlabs'` + `kokoroVoice` (default `'heart'`), persisted. |
+| `envStore.ts` | `kokoroEnabled` (opt-in download/enable gate, default false) + `kokoroVoice` (default `'heart'`), persisted. (`ttsProvider` removed — Kokoro is the only voice.) |
 | `app/_layout.tsx` | Mounts `<KokoroProvider/>` (renders null unless Kokoro selected). |
 
 ## The hook ↔ engine bridge (why it's shaped this way)
@@ -27,7 +27,7 @@ executorch's TTS is a **React hook** (`useTextToSpeech(config)`), but our voice 
 **imperative** `TtsEngine.speak()` called from `useSpeakReply` outside the render tree. So:
 
 ```
-KokoroProvider (gates on ttsProvider === 'kokoro')
+KokoroProvider (gates on kokoroEnabled — never downloads unprompted)
   └─ React.lazy(KokoroInner)          // native import deferred to render → ErrorBoundary can catch
        └─ useTextToSpeech(config)      // owns model load + forward()/stream()
        └─ publishes KokoroHandle ──▶ kokoroBridge ◀── KokoroTts.speak() reads it
@@ -65,15 +65,15 @@ executorch downloads model + voice + phonemizer assets from HuggingFace on first
 ## Verified vs not
 
 - ✅ `tsc --noEmit` clean; API surface matched against installed d.ts.
-- ✅ Guarded so an un-rebuilt binary degrades to the device voice (no startup crash) — same pattern
+- ✅ Guarded so an un-rebuilt binary degrades to silent replies (no startup crash) — same pattern
   as whisper.rn.
 - ❌ Native compile on RN 0.85 / New Arch / SDK 56 — **unverified** (needs `luc-ios`).
 - ❌ Runtime: model download, inference latency, audio playback, barge-in — unverified on device.
 
 ## Runtime test (after `luc-ios`)
 
-1. Settings → Voice → **Reply voice → Kokoro**. Watch "Downloading model… X%" → "On-device · ready".
-2. Ask Lucid: tap mic, talk. Reply should speak in the Kokoro voice (device voice while downloading).
+1. Settings → **Reply voice → Kokoro voice → Download**. Watch "Downloading model… X%" → "On-device · ready".
+2. Ask Lucid: tap mic, talk. Reply should speak in the Kokoro voice (silent until the model is ready).
 3. Change **Voice** (heart/river/adam/michael) → next reply uses it.
 4. Start talking mid-reply → playback stops (barge-in).
 
@@ -83,5 +83,9 @@ executorch downloads model + voice + phonemizer assets from HuggingFace on first
   switch to `tts.stream({ onNext })`.
 - **Memory**: model is held while Kokoro is selected. Consider releasing when voice mode closes.
 - **iOS 16 drop** from the deployment-target bump — acceptable pre-release; revisit before GA.
-- **Interim fast-follow (not built here):** a free iOS Enhanced/Premium **voice picker** over
-  `expo-speech` for an instant quality bump with zero native work.
+- **Apple/device TTS removed** (`expo-speech`) — the robotic voice was unusable, so Kokoro is the
+  only reply voice. Trade-off: no spoken replies until the model is downloaded (dictation via the
+  mic still works, and replies are always shown as text).
+- **Disk cleanup on Remove**: "Remove" currently unmounts/disables Kokoro (frees RAM) but the ~300 MB
+  model files stay cached until the app is deleted — real `ResourceFetcher.deleteResources` wiring
+  is a follow-up.

@@ -31,8 +31,8 @@ function chunk(text: string): string[] {
 
 /** Speak `raw` (markdown is stripped) via the active engine. Stops anything already speaking. */
 export async function speakAloud(raw: string): Promise<void> {
-  const { ttsProvider, speechRate } = useEnvStore.getState();
-  const engine = resolveTtsEngine(ttsProvider);
+  const { speechRate } = useEnvStore.getState();
+  const engine = resolveTtsEngine();
   const myToken = ++token;
   await engine.stop(); // barge-in over any current speech (auto-reply or a previous Speak)
   const chunks = chunk(toSpeakable(raw));
@@ -51,7 +51,7 @@ export async function speakAloud(raw: string): Promise<void> {
 export async function stopAloud(): Promise<void> {
   token++; // cancel any in-flight speakAloud loop
   setSpeaking(false);
-  await resolveTtsEngine(useEnvStore.getState().ttsProvider).stop();
+  await resolveTtsEngine().stop();
 }
 
 /** Reactive "is a Speak in progress" flag so the context menu can toggle Speak ↔ Stop. */

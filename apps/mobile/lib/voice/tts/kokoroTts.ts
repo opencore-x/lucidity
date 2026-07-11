@@ -1,16 +1,16 @@
 import type { TtsEngine, TtsSpeakOptions } from '../types';
 import { kokoroBridge } from './kokoroBridge';
-import { DeviceTts } from './deviceTts';
 
 /**
- * On-device Kokoro-82M TTS (#293) — the free "premium voice" tier. Reads the imperative handle
- * published by `<KokoroProvider>`/`KokoroInner` and speaks each sentence by running executorch
- * inference → playing the waveform via react-native-audio-api. $0, fully offline, Apache-2.0.
+ * On-device Kokoro-82M TTS (#293) — the only reply voice. Reads the imperative handle published
+ * by `<KokoroProvider>`/`KokoroInner` and speaks each sentence by running executorch inference →
+ * playing the waveform via react-native-audio-api. $0, fully offline, Apache-2.0.
  *
- * Imports NO native code itself (only the bridge + the device engine), so it's safe to construct
- * at app start. Until the model finishes downloading/loading — or if the native module isn't in
- * the binary yet — it delegates to the free device voice, so replies are always spoken and Kokoro
- * simply upgrades the voice once ready.
+ * Imports NO native code itself (only the bridge), so it's safe to construct at app start. Until
+ * the model is downloaded + loaded (or if the native module isn't in the binary yet) it stays
+ * SILENT — the robotic Apple voice was removed on purpose, so there's no fallback to a lesser
+ * voice; a reply just isn't spoken until Kokoro is ready. `onDone` still fires so any queue
+ * (useSpeakReply / speaker) advances cleanly.
  */
 
 // Our rate is 0..1 (~0.5 natural, matching Settings slow/normal/fast = 0.4/0.5/0.6). Kokoro's
@@ -23,19 +23,18 @@ function rateToSpeed(rate?: number): number {
 export class KokoroTts implements TtsEngine {
   readonly id = 'kokoro';
   readonly label = 'Kokoro (on-device)';
-  private readonly fallback = new DeviceTts();
   private cancelled = false;
 
   async isAvailable(): Promise<boolean> {
-    // The device fallback is always available, so voice never hard-fails on this engine.
-    return true;
+    return kokoroBridge.getStatus().isReady;
   }
 
   async speak(text: string, opts?: TtsSpeakOptions): Promise<void> {
     const handle = kokoroBridge.getHandle();
     if (!handle || !handle.isReady()) {
-      // Not downloaded/loaded yet (or native not linked) → speak with the free device voice.
-      return this.fallback.speak(text, opts);
+      // Not downloaded/loaded yet (or native not linked) → silent, but advance the queue.
+      opts?.onDone?.();
+      return;
     }
     this.cancelled = false;
     try {
@@ -46,19 +45,18 @@ export class KokoroTts implements TtsEngine {
       }
       await handle.play(wave);
       opts?.onDone?.();
-    } catch {
-      // Inference/playback failed — fall back so the reply is still heard.
-      return this.fallback.speak(text, opts);
+    } catch (e) {
+      opts?.onError?.(e instanceof Error ? e.message : 'kokoro speech failed');
+      opts?.onDone?.();
     }
   }
 
   async stop(): Promise<void> {
     this.cancelled = true;
     kokoroBridge.getHandle()?.stopPlayback();
-    await this.fallback.stop();
   }
 
   async isSpeaking(): Promise<boolean> {
-    return this.fallback.isSpeaking();
+    return false; // playback state lives in the bridge; callers track their own queue
   }
 }

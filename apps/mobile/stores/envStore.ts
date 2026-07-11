@@ -47,13 +47,14 @@ interface EnvState {
   /** Voice mode (M8): the opt-in toggle on the Ask Lucid chat. On → mic push-to-talk for
    *  input and spoken replies. Persisted so it survives a relaunch. */
   voiceMode: boolean;
-  /** TTS speaking rate, 0.1–1.0 (expo-speech scale; ~0.5 is natural on iOS). */
+  /** Kokoro TTS speed hint, 0.1–1.0 (mapped to Kokoro's speed; ~0.5 is natural). */
   speechRate: number;
-  /** Which TTS engine speaks replies. 'device' = free Apple voice; 'kokoro' = on-device
-   *  Kokoro-82M premium voice (#293, free, downloadable). ('elevenlabs' was dropped.) */
-  ttsProvider: 'device' | 'kokoro' | 'elevenlabs';
-  /** Selected Kokoro en_us voice (heart/river/sarah/adam/michael/santa). Only used when
-   *  ttsProvider === 'kokoro'. */
+  /** Whether the on-device Kokoro voice is downloaded/enabled (#293). Kokoro is the only reply
+   *  voice — the robotic Apple/`expo-speech` voice was removed. Off → replies aren't spoken until
+   *  the user downloads Kokoro (~300 MB, once). Gates mounting/downloading so we never pull the
+   *  model unprompted. */
+  kokoroEnabled: boolean;
+  /** Selected Kokoro en_us voice (heart/river/sarah/adam/michael/santa). */
   kokoroVoice: string;
   /** Selected downloadable on-device STT model id (#295/#296), or null for the Apple default. */
   sttModelId: string | null;
@@ -66,7 +67,7 @@ interface EnvState {
   setDefaultWorkspaceMode: (defaultWorkspaceMode: WorkspaceMode) => void;
   setVoiceMode: (voiceMode: boolean) => void;
   setSpeechRate: (speechRate: number) => void;
-  setTtsProvider: (ttsProvider: 'device' | 'kokoro' | 'elevenlabs') => void;
+  setKokoroEnabled: (kokoroEnabled: boolean) => void;
   setKokoroVoice: (kokoroVoice: string) => void;
   setSttModelId: (sttModelId: string | null) => void;
   /** The active base URL for the API client. */
@@ -103,7 +104,7 @@ export const useEnvStore = create<EnvState>()(
       // per-turn: you only get a spoken reply when you TALK; typing stays silent. Off hides the mic.
       voiceMode: true,
       speechRate: 0.5,
-      ttsProvider: 'device',
+      kokoroEnabled: false,
       kokoroVoice: 'heart',
       sttModelId: null,
       setEnv: (env) => set({ env }),
@@ -115,7 +116,7 @@ export const useEnvStore = create<EnvState>()(
       setDefaultWorkspaceMode: (defaultWorkspaceMode) => set({ defaultWorkspaceMode }),
       setVoiceMode: (voiceMode) => set({ voiceMode }),
       setSpeechRate: (speechRate) => set({ speechRate }),
-      setTtsProvider: (ttsProvider) => set({ ttsProvider }),
+      setKokoroEnabled: (kokoroEnabled) => set({ kokoroEnabled }),
       setKokoroVoice: (kokoroVoice) => set({ kokoroVoice }),
       setSttModelId: (sttModelId) => set({ sttModelId }),
       apiUrl: () => (get().env === 'production' ? PROD_API_URL : get().devUrl),
@@ -151,7 +152,7 @@ export const useEnvStore = create<EnvState>()(
         defaultWorkspaceMode: state.defaultWorkspaceMode,
         voiceMode: state.voiceMode,
         speechRate: state.speechRate,
-        ttsProvider: state.ttsProvider,
+        kokoroEnabled: state.kokoroEnabled,
         kokoroVoice: state.kokoroVoice,
         sttModelId: state.sttModelId,
       }),
