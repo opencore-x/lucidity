@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 import Constants from 'expo-constants';
 import { useAuth } from '@clerk/clerk-expo';
 import type { WorkspaceMode } from '@lucidity/shared';
+import { withSpokenReplyNudge } from '@lucidity/shared';
 import { useEnvStore, PROD_API_URL } from '@/stores/envStore';
 import { LucidRoomClient, roomWsUrl, type RoomStatus, type AskCallbacks, type RepoRow } from '@/lib/roomClient';
 import { loadSessions, saveSessions } from '@/lib/sessionStore';
@@ -404,13 +405,16 @@ function useLucidAskState() {
   );
 
   // The Lucid pod: ask the general Chat session, resuming its prior Claude session so
-  // the thread has memory (continuity).
+  // the thread has memory (continuity). In voice mode (#292) the SENT message carries a
+  // "reply will be read aloud, keep it short" nudge while the transcript bubble shows only
+  // the user's plain words — the display label and the sent text are already separate here.
   const ask = React.useCallback(
-    (prompt: string) => {
+    (prompt: string, options?: { spoken?: boolean }) => {
       const client = clientRef.current;
       const p = prompt.trim();
       if (!client || !p) return;
-      runTurn(CHAT_SESSION, p, (cb) => client.ask(p, cb, sessionIds[CHAT_SESSION]));
+      const sent = options?.spoken ? withSpokenReplyNudge(p) : p;
+      runTurn(CHAT_SESSION, p, (cb) => client.ask(sent, cb, sessionIds[CHAT_SESSION]));
     },
     [runTurn, sessionIds],
   );

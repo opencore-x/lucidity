@@ -54,6 +54,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     '@react-native-community/datetimepicker',
     // 'expo-notifications',
     'expo-quick-actions',
+    // Voice mode (M8): mic + on-device speech recognition permission strings. `expo-speech`
+    // (TTS) needs no plugin.
+    [
+      'expo-speech-recognition',
+      {
+        microphonePermission: 'Lucid uses the microphone so you can talk to it instead of typing.',
+        speechRecognitionPermission: 'Lucid transcribes your speech on-device to understand what you say.',
+      },
+    ],
     // './plugins/withAppIntents',  // TODO: Fix Swift file path
   ],
   experiments: {

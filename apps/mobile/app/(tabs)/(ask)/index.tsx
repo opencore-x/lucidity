@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View } from 'react-native';
+import { View, Alert } from 'react-native';
 import { Stack, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Host, Button, Image, Menu } from '@expo/ui/swift-ui';
@@ -8,13 +8,15 @@ import { ChatGlow } from '@/components/native/ChatGlow';
 import { useEnvStore } from '@/stores/envStore';
 import { ConnectionToast, connStateOf, useStableConnState } from '@/components/native/ConnectionToast';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
-import { ChatSurface, HeaderTitle, shareConversation, fabGlass, ACCENT, FAB_ICON_SIZE, type Suggestion } from '@/components/native/lucidChat';
+import { ChatSurface, HeaderTitle, shareConversation, fabGlass, ACCENT, MUTED, FAB_ICON_SIZE, type Suggestion } from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import { layout } from '@/lib/layout';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
+import { useVoiceInput } from '@/hooks/useVoiceInput';
+import { useSpeakReply } from '@/hooks/useSpeakReply';
 
 // Empty-chat hints — a taste of what Lucid can do. Tapping one prefills the composer
 // (doesn't send). NOTE: some of these lean on tools Lucid isn't fully wired to yet
@@ -35,6 +37,18 @@ function HeaderBriefingButton({ onPress, scheme }: { onPress: () => void; scheme
     <Host matchContents colorScheme={scheme}>
       <Button onPress={onPress} modifiers={[buttonStyle('plain'), frame({ width: 32, height: 32 })]}>
         <Image systemName="list.bullet.rectangle" size={18} color={ACCENT} />
+      </Button>
+    </Host>
+  );
+}
+
+/** Toggles voice mode (#290): a waveform that lights up accent when on, muted when off. Tapping
+ *  it switches the whole Ask surface between text and talk-and-listen. */
+function HeaderVoiceButton({ on, onPress, scheme }: { on: boolean; onPress: () => void; scheme: 'dark' | 'light' }) {
+  return (
+    <Host matchContents colorScheme={scheme}>
+      <Button onPress={onPress} modifiers={[buttonStyle('plain'), frame({ width: 32, height: 32 })]}>
+        <Image systemName={on ? 'waveform.circle.fill' : 'waveform.circle'} size={20} color={on ? ACCENT : MUTED} />
       </Button>
     </Host>
   );
@@ -76,6 +90,20 @@ export default function LucidChatScreen() {
   const [diagOpen, setDiagOpen] = React.useState(false);
   const composerRef = React.useRef<LucidComposerHandle>(null);
 
+  // Voice mode (#290/#291): speak replies as they stream, and take spoken input via the mic.
+  // `speak.stop` is handed to the mic so starting to talk silences Lucid mid-sentence (barge-in).
+  const voiceMode = useEnvStore((s) => s.voiceMode);
+  const setVoiceMode = useEnvStore((s) => s.setVoiceMode);
+  const speak = useSpeakReply({ enabled: voiceMode, messages });
+  const voiceInput = useVoiceInput({
+    enabled: voiceMode,
+    onFinal: (t) => ask(t, { spoken: true }),
+    onRecordingStart: speak.stop,
+  });
+  React.useEffect(() => {
+    if (voiceInput.error) Alert.alert('Voice', voiceInput.error);
+  }, [voiceInput.error]);
+
   // While this pod is focused the user is viewing the general chat — clears its
   // attention dot and marks new '' replies as seen. Reset to null on blur.
   useFocusEffect(
@@ -102,7 +130,12 @@ export default function LucidChatScreen() {
           headerStyle: { backgroundColor: 'transparent' },
           // Status dot on the LEFT (tap → room diagnostics); a briefing button on the RIGHT.
           headerLeft: () => <DiagDot onPress={() => setDiagOpen(true)} getSnapshot={getSnapshot} />,
-          headerRight: () => <HeaderBriefingButton onPress={() => briefing('')} scheme={scheme} />,
+          headerRight: () => (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+              <HeaderVoiceButton on={voiceMode} onPress={() => setVoiceMode(!voiceMode)} scheme={scheme} />
+              <HeaderBriefingButton onPress={() => briefing('')} scheme={scheme} />
+            </View>
+          ),
         }}
       />
       {/* Ambient glow behind the chat — the user picks the style (or Off) in
@@ -116,7 +149,7 @@ export default function LucidChatScreen() {
           messages={messages}
           emptyHint="Lucid can help with your day — tap one, or just ask:"
           placeholder="Ask Lucid…"
-          onSubmit={ask}
+          onSubmit={(t) => ask(t, { spoken: voiceMode })}
           onStop={() => stop('')}
           sending={sending}
           reconnecting={status !== 'open'}
@@ -126,6 +159,11 @@ export default function LucidChatScreen() {
           suggestions={LUCID_SUGGESTIONS}
           fab={<LucidMenu onShare={() => void shareConversation(messages)} onClear={() => clearSession('')} />}
           topInset={headerHeight}
+          voice={
+            voiceMode
+              ? { active: true, recording: voiceInput.recording, partial: voiceInput.partial, onMic: voiceInput.toggle }
+              : undefined
+          }
         />
       </View>
       {/* Progressive-blur fade over the top edge — the transcript blurs and tapers under the
