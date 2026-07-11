@@ -22,6 +22,7 @@ import {
 import { useEnvStore } from '@/stores/envStore';
 import { useVoiceModels } from '@/hooks/useVoiceModels';
 import { useKokoroStatus, type KokoroStatus } from '@/lib/voice/tts/kokoroBridge';
+import { deleteKokoroModel } from '@/lib/voice/tts/kokoroModel';
 import type { VoiceModel } from '@/lib/voice/types';
 
 const MUTED = '#8E8E93';
@@ -180,11 +181,19 @@ export function VoiceSettingsSection({ accent }: { accent: string }) {
       <Text modifiers={[foregroundStyle(accent), font({ size: 14 })]}>Download</Text>
     </Button>
   ) : kokoro.isReady ? (
-    <Button onPress={() => setKokoroEnabled(false)}>
+    <Button
+      onPress={() => {
+        setKokoroEnabled(false); // unmount/free the engine…
+        void deleteKokoroModel(); // …and reclaim the ~300 MB on disk
+      }}>
       <Image systemName="trash" size={16} color={RED} />
     </Button>
   ) : kokoro.error ? (
-    <Button onPress={() => setKokoroEnabled(false)}>
+    <Button
+      onPress={() => {
+        setKokoroEnabled(false);
+        void deleteKokoroModel(); // clear any partially-written files after a failed load
+      }}>
       <Text modifiers={[foregroundStyle(RED), font({ size: 14 })]}>Remove</Text>
     </Button>
   ) : (

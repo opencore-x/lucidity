@@ -86,6 +86,6 @@ executorch downloads model + voice + phonemizer assets from HuggingFace on first
 - **Apple/device TTS removed** (`expo-speech`) — the robotic voice was unusable, so Kokoro is the
   only reply voice. Trade-off: no spoken replies until the model is downloaded (dictation via the
   mic still works, and replies are always shown as text).
-- **Disk cleanup on Remove**: "Remove" currently unmounts/disables Kokoro (frees RAM) but the ~300 MB
-  model files stay cached until the app is deleted — real `ResourceFetcher.deleteResources` wiring
-  is a follow-up.
+- **Disk cleanup on Remove**: "Remove" unmounts/disables Kokoro (frees RAM) AND deletes the
+  executorch model directory (`${documentDirectory}react-native-executorch/`) to reclaim the
+  ~300 MB (`deleteKokoroModel()` in `kokoroModel.ts`). Re-enabling re-downloads.
