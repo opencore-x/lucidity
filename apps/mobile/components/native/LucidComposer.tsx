@@ -1,5 +1,12 @@
 import * as React from 'react';
-import { HStack, Button, Image, TextField, useNativeState, type TextFieldRef } from '@expo/ui/swift-ui';
+import {
+  HStack,
+  Button,
+  Image,
+  TextField,
+  useNativeState,
+  type TextFieldRef,
+} from '@expo/ui/swift-ui';
 import {
   frame,
   padding,
@@ -37,7 +44,11 @@ const CONTROL_BOX = 30;
  * Exposes `dismissKeyboard()` via ref — the SwiftUI TextField owns the keyboard, so RN's
  * `Keyboard.dismiss()` can't resign it; callers (e.g. opening the fan wheel) blur it here.
  */
-export type LucidComposerHandle = { dismissKeyboard: () => void; setText: (text: string) => void; focus: () => void };
+export type LucidComposerHandle = {
+  dismissKeyboard: () => void;
+  setText: (text: string) => void;
+  focus: () => void;
+};
 
 /** Voice-mode wiring for the composer (#290): a mic button + the live interim transcript.
  *  Only supplied on the Ask Lucid pod; absent → the composer is text-only as before. */
@@ -96,7 +107,7 @@ export const LucidComposer = React.forwardRef<
         void fieldRef.current?.focus();
       },
     }),
-    [],
+    []
   );
 
   const submit = () => {
@@ -125,19 +136,13 @@ export const LucidComposer = React.forwardRef<
         background(SURFACE[scheme], shapes.roundedRectangle({ cornerRadius: 22 })),
         // interactive: the glass springs/shimmers and tracks touch (press-hold-swipe),
         // like the Claude Code iOS input — a live material instead of a flat card.
-        glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'roundedRectangle', cornerRadius: 22 }),
+        glassEffect({
+          glass: { variant: 'regular', interactive: true },
+          shape: 'roundedRectangle',
+          cornerRadius: 22,
+        }),
         padding({ leading: 8, trailing: 8, bottom: 6 }),
       ]}>
-      {voice?.active ? (
-        <Button onPress={voice.onMic} modifiers={[buttonStyle('plain')]}>
-          <Image
-            systemName={recording ? 'stop.circle.fill' : 'mic.circle.fill'}
-            size={28}
-            color={recording ? STOP_RED : ICON_BLUE}
-            modifiers={[frame({ height: CONTROL_BOX })]}
-          />
-        </Button>
-      ) : null}
       <TextField
         ref={fieldRef}
         text={textState}
@@ -148,6 +153,17 @@ export const LucidComposer = React.forwardRef<
         }}
         modifiers={[textFieldStyle('plain'), frame({ maxWidth: Infinity, minHeight: CONTROL_BOX })]}
       />
+      {/* Mic sits on the right next to send — a paired set of actions on the trailing edge. */}
+      {voice?.active ? (
+        <Button onPress={voice.onMic} modifiers={[buttonStyle('plain')]}>
+          <Image
+            systemName={recording ? 'stop.circle.fill' : 'mic.circle.fill'}
+            size={28}
+            color={recording ? STOP_RED : ICON_BLUE}
+            modifiers={[frame({ height: CONTROL_BOX })]}
+          />
+        </Button>
+      ) : null}
       <Button onPress={submit} modifiers={[buttonStyle('plain')]}>
         <Image
           systemName={canStop ? 'stop.circle.fill' : 'arrow.up.circle.fill'}

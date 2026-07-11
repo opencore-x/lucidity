@@ -6,9 +6,9 @@ import { useEnvStore } from '@/stores/envStore';
 export interface VoiceInput {
   /** null until we've checked engine availability, then whether STT is usable on this device. */
   supported: boolean | null;
-  /** Actively capturing (tap-to-toggle: on until the user taps stop or a final lands). */
+  /** Actively capturing. */
   recording: boolean;
-  /** Live interim transcript to show in the composer while speaking (Apple streams these). */
+  /** Live interim transcript to show in the composer while speaking. */
   partial: string;
   error: string | null;
   /** Tap handler: start if idle, stop-and-commit if recording. */
@@ -17,13 +17,20 @@ export interface VoiceInput {
   cancel: () => void;
 }
 
+// Auto-stop after this much quiet — one tap captures one utterance, then ends on its own.
+const SILENCE_MS = 1500;
+// Absolute ceiling on a single capture so the mic can never run away.
+const MAX_MS = 30000;
+
 /**
  * Push-to-talk speech input for the Ask Lucid composer (#290). Wraps whichever `SttEngine`
- * is active (Apple default; a downloaded Whisper model later) behind a tap-to-toggle mic:
- * tap to start, tap again (or the recognizer's final) to commit the transcript via `onFinal`.
+ * is active (Apple default; a downloaded Whisper model) behind a tap-to-toggle mic.
  *
- * Tap-to-toggle rather than hold-to-talk because @expo/ui's SwiftUI Button doesn't cleanly
- * expose press-in/press-out; this also matches #290's "tap-to-stop".
+ * Crucially, WE own when a capture ends — we don't trust the recognizer to auto-stop or to honor
+ * `stop()` (on some iOS builds it doesn't, which left the mic listening forever). Every end path —
+ * the engine's own final, a silence timeout, the user tapping stop, or the hard cap — funnels
+ * through `commit()`, which force-`abort()`s the native mic, resets the UI, and emits the
+ * transcript exactly once. That makes it reliably one-shot: talk → one reply → done.
  */
 export function useVoiceInput(opts: {
   /** Voice mode is on. When it flips off mid-capture we abort cleanly. */
@@ -41,9 +48,13 @@ export function useVoiceInput(opts: {
   const [recording, setRecording] = React.useState(false);
   const [partial, setPartial] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
-  const recordingRef = React.useRef(false);
 
-  // Keep the latest callbacks without re-subscribing the engine each render.
+  const recordingRef = React.useRef(false);
+  const committedRef = React.useRef(false);
+  const lastPartialRef = React.useRef('');
+  const silenceTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const maxTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const onFinalRef = React.useRef(onFinal);
   onFinalRef.current = onFinal;
   const onStartRef = React.useRef(onRecordingStart);
@@ -57,11 +68,37 @@ export function useVoiceInput(opts: {
     };
   }, [engine]);
 
+  const clearTimers = React.useCallback(() => {
+    if (silenceTimer.current) clearTimeout(silenceTimer.current);
+    if (maxTimer.current) clearTimeout(maxTimer.current);
+    silenceTimer.current = null;
+    maxTimer.current = null;
+  }, []);
+
   const finish = React.useCallback(() => {
     recordingRef.current = false;
     setRecording(false);
     setPartial('');
-  }, []);
+    clearTimers();
+  }, [clearTimers]);
+
+  // The one true end path: close the mic hard, reset, and emit the transcript once.
+  const commit = React.useCallback(
+    (text: string) => {
+      if (committedRef.current) return;
+      committedRef.current = true;
+      void engine.abort(); // force the native mic shut — don't rely on it ending itself
+      finish();
+      const t = (text ?? '').trim();
+      if (t) onFinalRef.current(t);
+    },
+    [engine, finish]
+  );
+
+  const armSilence = React.useCallback(() => {
+    if (silenceTimer.current) clearTimeout(silenceTimer.current);
+    silenceTimer.current = setTimeout(() => commit(lastPartialRef.current), SILENCE_MS);
+  }, [commit]);
 
   const start = React.useCallback(async () => {
     if (recordingRef.current) return;
@@ -71,6 +108,8 @@ export function useVoiceInput(opts: {
       setError('Microphone / speech permission is off — enable it in Settings.');
       return;
     }
+    committedRef.current = false;
+    lastPartialRef.current = '';
     recordingRef.current = true;
     setRecording(true);
     setPartial('');
@@ -78,30 +117,39 @@ export function useVoiceInput(opts: {
     try {
       await engine.start({
         contextualStrings: LUCID_VOCAB,
-        onPartial: (t) => setPartial(t),
+        onPartial: (t) => {
+          lastPartialRef.current = t;
+          setPartial(t);
+          armSilence(); // reset the quiet countdown on every word
+        },
+        // Treat the engine's "final" as authoritative when it does fire (Apple), but the commit
+        // path is the same regardless of whether it does.
         onFinal: (t) => {
-          finish();
-          const trimmed = t.trim();
-          if (trimmed) onFinalRef.current(trimmed);
+          lastPartialRef.current = t || lastPartialRef.current;
+          commit(lastPartialRef.current);
         },
         onError: (m) => {
           finish();
           setError(m);
         },
       });
+      armSilence(); // start the countdown even before the first word (silent start → auto-stop)
+      maxTimer.current = setTimeout(() => commit(lastPartialRef.current), MAX_MS);
     } catch (e) {
       finish();
       setError(e instanceof Error ? e.message : 'Could not start recording');
     }
-  }, [engine, finish]);
+  }, [engine, finish, commit, armSilence]);
 
+  // Manual stop (tap the mic while recording): commit whatever we have. Always works — it aborts
+  // the mic directly instead of asking the recognizer to stop.
   const stop = React.useCallback(() => {
     if (!recordingRef.current) return;
-    void engine.stop(); // a final transcript still arrives via onFinal/end
-  }, [engine]);
+    commit(lastPartialRef.current);
+  }, [commit]);
 
   const cancel = React.useCallback(() => {
-    if (!recordingRef.current) return;
+    committedRef.current = true; // suppress any late commit
     void engine.abort();
     finish();
   }, [engine, finish]);
@@ -119,10 +167,11 @@ export function useVoiceInput(opts: {
   // Whisper model context). No-op for the Apple engine.
   React.useEffect(
     () => () => {
+      clearTimers();
       void engine.abort();
       void engine.dispose?.();
     },
-    [engine],
+    [engine, clearTimers]
   );
 
   return { supported, recording, partial, error, toggle, cancel };
