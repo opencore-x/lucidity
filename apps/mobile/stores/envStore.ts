@@ -49,8 +49,12 @@ interface EnvState {
   voiceMode: boolean;
   /** TTS speaking rate, 0.1–1.0 (expo-speech scale; ~0.5 is natural on iOS). */
   speechRate: number;
-  /** Which TTS engine speaks replies. 'device' = free Apple voice; 'elevenlabs' = Pro (#293). */
-  ttsProvider: 'device' | 'elevenlabs';
+  /** Which TTS engine speaks replies. 'device' = free Apple voice; 'kokoro' = on-device
+   *  Kokoro-82M premium voice (#293, free, downloadable). ('elevenlabs' was dropped.) */
+  ttsProvider: 'device' | 'kokoro' | 'elevenlabs';
+  /** Selected Kokoro en_us voice (heart/river/sarah/adam/michael/santa). Only used when
+   *  ttsProvider === 'kokoro'. */
+  kokoroVoice: string;
   /** Selected downloadable on-device STT model id (#295/#296), or null for the Apple default. */
   sttModelId: string | null;
   setEnv: (env: ApiEnv) => void;
@@ -62,7 +66,8 @@ interface EnvState {
   setDefaultWorkspaceMode: (defaultWorkspaceMode: WorkspaceMode) => void;
   setVoiceMode: (voiceMode: boolean) => void;
   setSpeechRate: (speechRate: number) => void;
-  setTtsProvider: (ttsProvider: 'device' | 'elevenlabs') => void;
+  setTtsProvider: (ttsProvider: 'device' | 'kokoro' | 'elevenlabs') => void;
+  setKokoroVoice: (kokoroVoice: string) => void;
   setSttModelId: (sttModelId: string | null) => void;
   /** The active base URL for the API client. */
   apiUrl: () => string;
@@ -99,6 +104,7 @@ export const useEnvStore = create<EnvState>()(
       voiceMode: true,
       speechRate: 0.5,
       ttsProvider: 'device',
+      kokoroVoice: 'heart',
       sttModelId: null,
       setEnv: (env) => set({ env }),
       setDevUrl: (devUrl) => set({ devUrl }),
@@ -110,6 +116,7 @@ export const useEnvStore = create<EnvState>()(
       setVoiceMode: (voiceMode) => set({ voiceMode }),
       setSpeechRate: (speechRate) => set({ speechRate }),
       setTtsProvider: (ttsProvider) => set({ ttsProvider }),
+      setKokoroVoice: (kokoroVoice) => set({ kokoroVoice }),
       setSttModelId: (sttModelId) => set({ sttModelId }),
       apiUrl: () => (get().env === 'production' ? PROD_API_URL : get().devUrl),
     }),
@@ -145,6 +152,7 @@ export const useEnvStore = create<EnvState>()(
         voiceMode: state.voiceMode,
         speechRate: state.speechRate,
         ttsProvider: state.ttsProvider,
+        kokoroVoice: state.kokoroVoice,
         sttModelId: state.sttModelId,
       }),
     }
