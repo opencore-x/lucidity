@@ -1,0 +1,106 @@
+import * as React from 'react';
+import { models, useTextToSpeech } from 'react-native-executorch';
+import { AudioContext, type AudioBufferSourceNode } from 'react-native-audio-api';
+import { useEnvStore } from '@/stores/envStore';
+import { kokoroBridge } from './kokoroBridge';
+
+/**
+ * The live Kokoro engine (#293). Mounted by `<KokoroProvider>` ONLY when the user has selected
+ * the Kokoro reply voice — so `react-native-executorch` (and its ~300 MB model download) is
+ * never loaded otherwise. Runs executorch's `useTextToSpeech` hook, plays the returned 24 kHz
+ * waveform via `react-native-audio-api`, and publishes an imperative handle to `kokoroBridge`
+ * for `KokoroTts` to drive. Renders nothing.
+ *
+ * Default export so `KokoroProvider` can `React.lazy(() => import('./KokoroInner'))` it — that
+ * defers the native import to render time, where the provider's ErrorBoundary can catch a
+ * missing native module (un-rebuilt binary) and degrade to the device voice instead of crashing.
+ */
+
+const SAMPLE_RATE = 24000; // Kokoro output rate
+
+type Voice = 'heart' | 'river' | 'sarah' | 'adam' | 'michael' | 'santa';
+const VOICES = models.text_to_speech.kokoro.en_us;
+
+function voiceConfig(voice: string) {
+  const key = (voice in VOICES ? voice : 'heart') as Voice;
+  return VOICES[key]();
+}
+
+export default function KokoroInner() {
+  const voice = useEnvStore((s) => s.kokoroVoice);
+  const config = React.useMemo(() => voiceConfig(voice), [voice]);
+  const tts = useTextToSpeech(config);
+
+  // The handle is published once but must read the LATEST hook state, so mirror it into a ref.
+  const ttsRef = React.useRef(tts);
+  ttsRef.current = tts;
+
+  const ctxRef = React.useRef<AudioContext | null>(null);
+  const sourceRef = React.useRef<AudioBufferSourceNode | null>(null);
+
+  // Mirror load/download state into the bridge so Settings can show progress.
+  React.useEffect(() => {
+    kokoroBridge.setStatus({
+      isReady: tts.isReady,
+      downloadProgress: tts.downloadProgress,
+      error: tts.error ? String(tts.error.message ?? tts.error) : null,
+    });
+  }, [tts.isReady, tts.downloadProgress, tts.error]);
+
+  // Publish the imperative handle for KokoroTts. Set once; its methods read live refs.
+  React.useEffect(() => {
+    const getCtx = () => (ctxRef.current ??= new AudioContext({ sampleRate: SAMPLE_RATE }));
+
+    kokoroBridge.setHandle({
+      isReady: () => ttsRef.current.isReady,
+      downloadProgress: () => ttsRef.current.downloadProgress,
+      forward: (text, speed) => ttsRef.current.forward({ text, speed }),
+      play: (wave) =>
+        new Promise<void>((resolve) => {
+          try {
+            const ctx = getCtx();
+            const buffer = ctx.createBuffer(1, wave.length, SAMPLE_RATE);
+            buffer.getChannelData(0).set(wave);
+            const source = ctx.createBufferSource();
+            source.buffer = buffer;
+            source.connect(ctx.destination);
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              resolve();
+            };
+            source.onEnded = finish;
+            sourceRef.current = source;
+            source.start();
+            // Backstop in case `onEnded` doesn't fire: resolve just past the clip length.
+            const ms = (wave.length / SAMPLE_RATE) * 1000 + 250;
+            setTimeout(finish, ms);
+          } catch {
+            resolve();
+          }
+        }),
+      stopPlayback: () => {
+        try {
+          sourceRef.current?.stop();
+        } catch {
+          // nothing playing
+        }
+        sourceRef.current = null;
+      },
+    });
+    kokoroBridge.setStatus({ available: true, error: null });
+
+    return () => {
+      try {
+        sourceRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      kokoroBridge.setHandle(null);
+      kokoroBridge.setStatus({ available: false, isReady: false });
+    };
+  }, []);
+
+  return null;
+}

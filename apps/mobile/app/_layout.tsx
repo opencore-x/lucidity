@@ -22,6 +22,7 @@ import { requestNotificationPermissions } from '@/lib/notifications';
 import { useQuickActions } from '@/hooks/useQuickActions';
 import { GlobalTaskSheet } from '@/components/TaskSheet/GlobalTaskSheet';
 import { GlobalProjectSheet } from '@/components/ProjectSheet/GlobalProjectSheet';
+import { KokoroProvider } from '@/lib/voice/tts/KokoroProvider';
 
 export {
   // Catch any errors thrown by the Layout component.
@@ -60,6 +61,9 @@ export default function RootLayout() {
                 <PortalHost />
                 <Toast />
                 <DevBadge />
+                {/* Mounts the on-device Kokoro TTS engine only while it's the selected reply
+                    voice (#293); renders null otherwise. Safe here — lazy + guarded. */}
+                <KokoroProvider />
               </BottomSheetModalProvider>
             </ThemeProvider>
           </ApiProvider>
