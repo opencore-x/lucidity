@@ -1,4 +1,5 @@
 import type { User } from '@lucidity/shared';
+import { SPOKEN_REPLY_NUDGE } from '@lucidity/shared';
 
 export interface BuildChatSystemPromptInput {
   /** Persona/system text (SOUL.md or the packaged default). */
@@ -16,6 +17,13 @@ export interface BuildChatSystemPromptInput {
    * agent stops overclaiming capabilities it lacks.
    */
   tools?: string;
+  /**
+   * The session is voice-first — replies get read aloud by TTS, so shape them for the ear
+   * (M8 #292). In v1 the mobile client applies {@link withSpokenReplyNudge} per-turn instead
+   * (voice mode toggles per turn; the system prompt is fixed at session start). This flag is
+   * the seam for a future voice-only session that bakes it into the system prompt.
+   */
+  spoken?: boolean;
 }
 
 /**
@@ -59,7 +67,7 @@ export function buildChatToolsNote(
  * this is conversational, not a one-shot summary.
  */
 export function buildChatSystemPrompt(input: BuildChatSystemPromptInput): string {
-  const { persona, user, memory, notes, context, tools } = input;
+  const { persona, user, memory, notes, context, tools, spoken } = input;
   const name = user.name?.trim() || 'the user';
 
   const parts = [
@@ -70,6 +78,9 @@ export function buildChatSystemPrompt(input: BuildChatSystemPromptInput): string
     'counts, or dates. If you do not know something, say so plainly.',
   ];
 
+  if (spoken) {
+    parts.push('', SPOKEN_REPLY_NUDGE);
+  }
   if (tools && tools.trim()) {
     parts.push('', tools.trim());
   }

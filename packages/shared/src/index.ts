@@ -19,6 +19,9 @@ export {
 export { parseFrontmatter, noteTitle } from './notes.js';
 export type { ParsedNote } from './notes.js';
 
+// Voice (M8)
+export { SPOKEN_REPLY_NUDGE, withSpokenReplyNudge } from './voice.js';
+
 // Schemas
 export {
   TaskSchema,
