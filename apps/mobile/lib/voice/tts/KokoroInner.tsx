@@ -1,8 +1,14 @@
 import * as React from 'react';
-import { models, useTextToSpeech } from 'react-native-executorch';
+import { initExecutorch, models, useTextToSpeech } from 'react-native-executorch';
+import { ExpoResourceFetcher } from 'react-native-executorch-expo-resource-fetcher';
 import { AudioContext, type AudioBufferSourceNode } from 'react-native-audio-api';
 import { useEnvStore } from '@/stores/envStore';
 import { kokoroBridge } from './kokoroBridge';
+
+// executorch 0.9+ requires a ResourceFetcher adapter to be registered before any model can
+// download/load. Register the Expo adapter (wraps expo-file-system) once, at module load — this
+// module is lazy-loaded only when Kokoro is selected, so it runs before `useTextToSpeech` fetches.
+initExecutorch({ resourceFetcher: ExpoResourceFetcher });
 
 /**
  * The live Kokoro engine (#293). Mounted by `<KokoroProvider>` ONLY when the user has selected
