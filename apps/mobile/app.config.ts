@@ -38,6 +38,19 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   plugins: [
     'expo-router',
+    // Build Expo modules from source instead of the SDK 56 precompiled binaries.
+    // The prebuilt ExpoModulesCore.xcframework carries a direct `SwiftUICore`
+    // autolink that Xcode 26+ rejects ("not an allowed client of it") at link time.
+    [
+      'expo-build-properties',
+      {
+        ios: {
+          usePrecompiledModules: false,
+          // react-native-executorch (Kokoro on-device TTS, #293) requires iOS 17.0.
+          deploymentTarget: '17.0',
+        },
+      },
+    ],
     [
       'expo-splash-screen',
       {
@@ -64,6 +77,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       },
     ],
     // './plugins/withAppIntents',  // TODO: Fix Swift file path
+    // MUST be last: strips aps-environment + app-groups (autolinked by
+    // expo-notifications) so a free/personal Apple team can sign device builds.
+    // Local task reminders still work; remove once on a paid Apple team.
+    './plugins/withFreeTeamSigning',
   ],
   experiments: {
     typedRoutes: true,
