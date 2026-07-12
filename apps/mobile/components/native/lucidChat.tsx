@@ -846,17 +846,18 @@ export function ChatSurface({
             can't get stuck hidden because tapping anywhere in the transcript brings it straight
             back (see the `onTapGesture` above). */}
         <VStack spacing={4} alignment="trailing" modifiers={[frame({ maxWidth: Infinity })]}>
-          {/* A right-aligned column holding the caller's session fabs. `.offset` drops it 30pt
-              toward the composer without reflowing it — only 4pt of real spacing is there to give
-              back. The reveal-the-composer affordance used to live here as a keyboard fab; a
-              transcript tap now does that job (see `onTapGesture` above), so this is just the fabs. */}
+          {/* A right-aligned column holding the caller's session fabs. `.offset` nudges it a few pt
+              clear of the composer below without reflowing it. This used to be +30 (dropping the
+              column *toward* the composer), which worked only because a keyboard fab sat beneath the
+              session fab and held it up; that fab is gone (a transcript tap reveals the composer
+              now — see `onTapGesture` above), so the lone fab needs a lift instead of a drop. */}
           <VStack
             spacing={12}
             alignment="trailing"
             modifiers={[
               frame({ maxWidth: Infinity, alignment: 'trailing' }),
               padding({ trailing: 16 }),
-              offset({ y: 30 }),
+              offset({ y: -8 }),
             ]}>
             {/* The caller's fabs, full-opacity and directly tappable. The scrim disc behind each
                 glass circle (see FAB_SCRIM) is what stops the transcript bleeding through — an
