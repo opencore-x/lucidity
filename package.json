@@ -4,7 +4,7 @@
   "scripts": {
     "postinstall": "npx -y skills install || true",
     "build": "turbo run build",
-    "dev": "turbo run dev",
+    "dev": "turbo run dev --concurrency=15",
     "dev:api": "turbo run dev --filter=@lucidity/api...",
     "dev:mobile": "turbo run dev --filter=@lucidity/mobile",
     "dev:web": "turbo run dev --filter=@lucidity/web",
