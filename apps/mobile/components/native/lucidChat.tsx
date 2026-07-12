@@ -846,18 +846,23 @@ export function ChatSurface({
             can't get stuck hidden because tapping anywhere in the transcript brings it straight
             back (see the `onTapGesture` above). */}
         <VStack spacing={4} alignment="trailing" modifiers={[frame({ maxWidth: Infinity })]}>
-          {/* A right-aligned column holding the caller's session fabs. `.offset` nudges it a few pt
-              clear of the composer below without reflowing it. This used to be +30 (dropping the
-              column *toward* the composer), which worked only because a keyboard fab sat beneath the
-              session fab and held it up; that fab is gone (a transcript tap reveals the composer
-              now — see `onTapGesture` above), so the lone fab needs a lift instead of a drop. */}
+          {/* A right-aligned column holding the caller's session fabs, offset so it stays visible in
+              both composer states. `.offset` shifts only the rendered pixels, not the layout slot, so
+              the fab keeps its slot just above the composer's and we nudge from there:
+                • composer shown  → sit at the natural slot (4pt above the input).
+                • composer hidden → the input has slid 180pt down and faded out, leaving the fab's slot
+                  floating high, so drop the fab down into the strip the composer just vacated.
+              Overlapping the composer's (now empty) slot there is safe because it's `disabled` while
+              hidden — same reason the old keyboard fab could overlap it. Animated on `composerHidden`
+              in lockstep with the composer's own slide. Tune the +44 drop on device. */}
           <VStack
             spacing={12}
             alignment="trailing"
             modifiers={[
               frame({ maxWidth: Infinity, alignment: 'trailing' }),
               padding({ trailing: 16 }),
-              offset({ y: -8 }),
+              offset({ y: composerHidden ? 44 : 0 }),
+              animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
             ]}>
             {/* The caller's fabs, full-opacity and directly tappable. The scrim disc behind each
                 glass circle (see FAB_SCRIM) is what stops the transcript bleeding through — an
