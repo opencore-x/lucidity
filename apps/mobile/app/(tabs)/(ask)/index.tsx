@@ -220,7 +220,6 @@ export default function LucidChatScreen() {
               ? {
                   active: true,
                   recording: voiceInput.recording,
-                  partial: voiceInput.partial,
                   onMic: voiceInput.toggle,
                 }
               : undefined

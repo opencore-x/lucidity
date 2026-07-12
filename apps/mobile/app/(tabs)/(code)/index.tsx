@@ -477,7 +477,6 @@ export default function CodeScreen() {
                   ? {
                       active: true,
                       recording: voiceInput.recording,
-                      partial: voiceInput.partial,
                       onMic: voiceInput.toggle,
                     }
                   : undefined

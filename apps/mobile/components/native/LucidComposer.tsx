@@ -4,6 +4,7 @@ import {
   Button,
   Image,
   TextField,
+  Spacer,
   useNativeState,
   type TextFieldRef,
 } from '@expo/ui/swift-ui';
@@ -15,6 +16,10 @@ import {
   textFieldStyle,
   background,
   shapes,
+  scaleEffect,
+  animation,
+  Animation,
+  onAppear,
 } from '@expo/ui/swift-ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 
@@ -29,6 +34,63 @@ const SURFACE = { light: '#FFFFFF', dark: '#1C1C1E' } as const;
  *  bottom-flush and vertically-centred the same thing on line one; past that the field is the
  *  taller child and the box stops mattering. */
 const CONTROL_BOX = 30;
+
+// Decorative recording waveform: a full-width row of capsule bars that pulse in a wave travelling
+// right→left. It's purely cosmetic — not driven by mic amplitude (the STT engines expose no level).
+// Each bar scales on Y between WAVE_MIN and WAVE_MAX forever (autoreversing), and a per-bar start
+// `delay` staggers the phase so the crest slides across. Delay grows leftward (rightmost bar leads)
+// → the wave reads as flowing right→left. All tunables — bump WAVE_BARS for density.
+const WAVE_BARS = 24;
+const WAVE_BAR_W = 3; // capsule width
+const WAVE_BAR_H = 22; // base (crest) height; scaleEffect only ever shrinks from here, so it can't
+// outgrow the CONTROL_BOX row
+const WAVE_MIN = 0.28; // trough scale
+const WAVE_MAX = 1; // crest scale
+const WAVE_HALF_CYCLE = 0.6; // seconds for one trough→crest sweep (a full cycle is twice this)
+const WAVE_PHASE_STEP = 0.06; // per-bar delay → how tight the travelling wave is
+
+/** The animated bars shown in place of the field while a voice capture is running. */
+function RecordingWaveform({ color }: { color: string }) {
+  // A modifier value that's already at its target on first render never animates. Start the bars
+  // low and flip to their animated state from SwiftUI's `onAppear`, which fires only AFTER the view
+  // is on screen with the low state committed — so the false→true change is a real transition that
+  // kicks off the (indefinitely repeating) scale. A JS `requestAnimationFrame` flip raced that first
+  // native commit and sometimes landed before it, so SwiftUI saw no change and the bars snapped to
+  // full height and sat there (the intermittent "stuck tall").
+  const [running, setRunning] = React.useState(false);
+  return (
+    <HStack
+      spacing={0}
+      alignment="center"
+      modifiers={[
+        frame({ maxWidth: Infinity, minHeight: CONTROL_BOX }),
+        onAppear(() => setRunning(true)),
+      ]}>
+      {Array.from({ length: WAVE_BARS }, (_, i) => (
+        <React.Fragment key={i}>
+          <HStack
+            spacing={0}
+            modifiers={[
+              frame({ width: WAVE_BAR_W, height: WAVE_BAR_H }),
+              background(color, shapes.capsule()),
+              scaleEffect({ x: 1, y: running ? WAVE_MAX : WAVE_MIN }),
+              animation(
+                Animation.easeInOut({ duration: WAVE_HALF_CYCLE })
+                  .delay((WAVE_BARS - 1 - i) * WAVE_PHASE_STEP)
+                  .repeat({ repeatCount: 1_000_000, autoreverses: true }),
+                running
+              ),
+            ]}>
+            {/* empty: the capsule background + fixed frame *is* the bar; the child just satisfies
+                HStack's required `children`. */}
+            <Spacer />
+          </HStack>
+          {i < WAVE_BARS - 1 ? <Spacer /> : null}
+        </React.Fragment>
+      ))}
+    </HStack>
+  );
+}
 
 /**
  * A persistent floating glass composer for the Ask Lucid chat — the same SwiftUI
@@ -53,12 +115,10 @@ export type LucidComposerHandle = {
 /** Voice-mode wiring for the composer (#290): a mic button + the live interim transcript.
  *  Only supplied on the Ask Lucid pod; absent → the composer is text-only as before. */
 export type ComposerVoice = {
-  /** Voice mode is on → show the mic button. */
+  /** Voice mode is on → the trailing control shows the mic while the field is empty. */
   active: boolean;
-  /** Currently capturing → mic reads as a red stop, field shows the interim transcript. */
+  /** Currently capturing → a waveform replaces the field and the control becomes a red stop. */
   recording: boolean;
-  /** Live interim transcript to mirror into the field while recording. */
-  partial: string;
   /** Tap the mic: start / stop-and-commit. */
   onMic: () => void;
 };
@@ -79,18 +139,12 @@ export const LucidComposer = React.forwardRef<
   const valueRef = React.useRef('');
   const fieldRef = React.useRef<TextFieldRef>(null);
   const canStop = disabled && !!onStop;
-
-  // Mirror the interim transcript into the field WITHOUT focusing (so the keyboard stays down
-  // while the user is speaking). When a capture ends the screen has already submitted the final
-  // via onFinal, so clear the field. Guarded to voice mode so plain typing is never touched.
   const recording = voice?.recording ?? false;
-  const partial = voice?.partial ?? '';
-  React.useEffect(() => {
-    if (!voice?.active) return;
-    const next = recording ? partial : '';
-    valueRef.current = next;
-    textState.value = next;
-  }, [voice?.active, recording, partial]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Drives the trailing control: an empty voice-mode composer shows the mic, any text shows send.
+  // Tracked in React (not just `valueRef`) so the button swaps as you type. While recording we show
+  // a waveform in place of the field, so the interim transcript is no longer mirrored in — the hook
+  // captures it and auto-submits the final on stop.
+  const [hasText, setHasText] = React.useState(false);
 
   React.useImperativeHandle(
     ref,
@@ -104,6 +158,7 @@ export const LucidComposer = React.forwardRef<
       setText: (t: string) => {
         valueRef.current = t;
         textState.value = t;
+        setHasText(t.trim().length > 0);
         void fieldRef.current?.focus();
       },
     }),
@@ -120,7 +175,28 @@ export const LucidComposer = React.forwardRef<
     onSubmit(v);
     valueRef.current = '';
     textState.value = '';
+    setHasText(false);
   };
+
+  const micPress = () => voice?.onMic();
+  // Exactly one trailing control at a time. Priority: a streaming reply's Stop outranks all; then an
+  // active recording's Stop; then (voice mode + empty) the Mic; otherwise Send (blue with text, a
+  // muted grey when empty so it reads as inert).
+  const trailing: {
+    icon: 'stop.circle.fill' | 'mic.circle.fill' | 'arrow.up.circle.fill';
+    color: string;
+    onPress: () => void;
+  } = canStop
+    ? { icon: 'stop.circle.fill', color: STOP_RED, onPress: submit }
+    : recording
+      ? { icon: 'stop.circle.fill', color: STOP_RED, onPress: micPress }
+      : voice?.active && !hasText
+        ? { icon: 'mic.circle.fill', color: ICON_BLUE, onPress: micPress }
+        : {
+            icon: 'arrow.up.circle.fill',
+            color: hasText ? ICON_BLUE : MUTED_GRAY,
+            onPress: submit,
+          };
 
   return (
     <HStack
@@ -143,32 +219,31 @@ export const LucidComposer = React.forwardRef<
         }),
         padding({ leading: 8, trailing: 8, bottom: 6 }),
       ]}>
-      <TextField
-        ref={fieldRef}
-        text={textState}
-        placeholder={recording ? 'Listening…' : placeholder}
-        axis="vertical"
-        onTextChange={(t) => {
-          valueRef.current = t;
-        }}
-        modifiers={[textFieldStyle('plain'), frame({ maxWidth: Infinity, minHeight: CONTROL_BOX })]}
-      />
-      {/* Mic sits on the right next to send — a paired set of actions on the trailing edge. */}
-      {voice?.active ? (
-        <Button onPress={voice.onMic} modifiers={[buttonStyle('plain')]}>
-          <Image
-            systemName={recording ? 'stop.circle.fill' : 'mic.circle.fill'}
-            size={28}
-            color={recording ? STOP_RED : ICON_BLUE}
-            modifiers={[frame({ height: CONTROL_BOX })]}
-          />
-        </Button>
-      ) : null}
-      <Button onPress={submit} modifiers={[buttonStyle('plain')]}>
+      {voice?.active && recording ? (
+        // Recording: a decorative full-width waveform stands in for the field — no live transcript,
+        // no timer. The bars still capture and auto-submit on stop; this is just the "listening" cue.
+        <RecordingWaveform color={ICON_BLUE} />
+      ) : (
+        <TextField
+          ref={fieldRef}
+          text={textState}
+          placeholder={placeholder}
+          axis="vertical"
+          onTextChange={(t) => {
+            valueRef.current = t;
+            setHasText(t.trim().length > 0);
+          }}
+          modifiers={[
+            textFieldStyle('plain'),
+            frame({ maxWidth: Infinity, minHeight: CONTROL_BOX }),
+          ]}
+        />
+      )}
+      <Button onPress={trailing.onPress} modifiers={[buttonStyle('plain')]}>
         <Image
-          systemName={canStop ? 'stop.circle.fill' : 'arrow.up.circle.fill'}
+          systemName={trailing.icon}
           size={28}
-          color={canStop ? STOP_RED : disabled ? MUTED_GRAY : ICON_BLUE}
+          color={trailing.color}
           modifiers={[frame({ height: CONTROL_BOX })]}
         />
       </Button>
