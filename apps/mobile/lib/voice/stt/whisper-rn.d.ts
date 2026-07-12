@@ -90,6 +90,9 @@ declare module 'whisper.rn/realtime-transcription/index.js' {
     transcribeOptions?: RealtimeTranscribeOptionsLike;
     initialPrompt?: string;
     audioStreamConfig?: { sampleRate?: number; channels?: number; bitsPerSample?: number };
+    /** Receives the transcriber's internal state-machine log lines (audio start/stop, VAD
+     *  speech-start/end, per-slice transcribe results). Invaluable for diagnosing a silent stall. */
+    logger?: (message: string) => void;
   }
   export interface AudioStreamInterface {
     initialize(config: unknown): Promise<void>;
@@ -145,8 +148,12 @@ declare module 'whisper.rn/realtime-transcription/index.js' {
       }
     );
     processAudio(data: Uint8Array): void;
+    /** `data` is the ~1s pre-roll ring buffer captured just before speech began. */
     onSpeechStart(cb: (confidence: number, data: Uint8Array) => void): void;
+    /** `data` is the audio chunk for this VAD interval while speech continues. */
+    onSpeechContinue(cb: (confidence: number, data: Uint8Array) => void): void;
     onSpeechEnd(cb: (confidence: number) => void): void;
+    onError(cb: (message: string) => void): void;
     reset(): Promise<void>;
     flush(): Promise<void>;
   }
@@ -154,14 +161,27 @@ declare module 'whisper.rn/realtime-transcription/index.js' {
 
 declare module 'whisper.rn/realtime-transcription/adapters/AudioPcmStreamAdapter.js' {
   import type { AudioStreamInterface } from 'whisper.rn/realtime-transcription/index.js';
+  /** One mic buffer delivered by `onData`: `data` is 16-bit little-endian PCM. */
+  export interface PcmStreamData {
+    data: Uint8Array;
+    sampleRate: number;
+    channels: number;
+    timestamp: number;
+  }
+  export interface PcmStreamConfig {
+    sampleRate?: number;
+    channels?: number;
+    bitsPerSample?: number;
+    bufferSize?: number;
+  }
   /** Mic → 16 kHz mono PCM, backed by @fugood/react-native-audio-pcm-stream. */
   export class AudioPcmStreamAdapter implements AudioStreamInterface {
     constructor();
-    initialize(config: unknown): Promise<void>;
+    initialize(config?: PcmStreamConfig): Promise<void>;
     start(): Promise<void>;
     stop(): Promise<void>;
     isRecording(): boolean;
-    onData(cb: (data: unknown) => void): void;
+    onData(cb: (data: PcmStreamData) => void): void;
     onError(cb: (e: string) => void): void;
     onStatusChange(cb: (r: boolean) => void): void;
     release(): Promise<void>;
