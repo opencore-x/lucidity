@@ -23,6 +23,8 @@ import {
   shareConversation,
   shortRepo,
   fabGlass,
+  FAB_DIAMETER,
+  FAB_SCRIM,
   ACCENT,
   FAB_ICON_SIZE,
   YELLOW,
@@ -81,6 +83,7 @@ function SessionMenu({
   active,
   attention,
   hasAttention,
+  scrim,
   onSwitch,
   onNew,
 }: {
@@ -88,6 +91,7 @@ function SessionMenu({
   active: string;
   attention: string[]; // sessions with an unseen finished reply (ready for review)
   hasAttention: boolean; // any background reply is waiting → tint the FAB icon yellow
+  scrim: string; // faint disc behind the glass so text stops bleeding through (see FAB_SCRIM)
   onSwitch: (id: string) => void;
   onNew: () => void;
 }) {
@@ -98,7 +102,7 @@ function SessionMenu({
           systemName="square.stack"
           size={FAB_ICON_SIZE}
           color={hasAttention ? YELLOW : ACCENT}
-          modifiers={fabGlass()}
+          modifiers={fabGlass(FAB_DIAMETER, scrim)}
         />
       }>
       {/* Short names to fit the menu width; a dot marks state. */}
@@ -126,6 +130,7 @@ function SessionMenu({
 function SessionActionsMenu({
   mode,
   inPlace,
+  scrim,
   onSelectWorkspace,
   onShare,
   onClear,
@@ -133,6 +138,7 @@ function SessionActionsMenu({
 }: {
   mode: WorkspaceMode; // where the open session's turns run (#121)
   inPlace: InPlaceSupport; // what the Mac has said about coding in a checkout
+  scrim: string; // faint disc behind the glass so text stops bleeding through (see FAB_SCRIM)
   onSelectWorkspace: (mode: WorkspaceMode) => void;
   onShare: () => void;
   onClear: () => void;
@@ -141,7 +147,12 @@ function SessionActionsMenu({
   return (
     <Menu
       label={
-        <Image systemName="ellipsis" size={FAB_ICON_SIZE} color={ACCENT} modifiers={fabGlass()} />
+        <Image
+          systemName="ellipsis"
+          size={FAB_ICON_SIZE}
+          color={ACCENT}
+          modifiers={fabGlass(FAB_DIAMETER, scrim)}
+        />
       }>
       {/* Where this session works (#121). The nav subtitle spells out the branch, so these two
           only have to name the choice. Switching lives here rather than on the subtitle because a
@@ -479,6 +490,7 @@ export default function CodeScreen() {
                     <SessionActionsMenu
                       mode={activeMode}
                       inPlace={inPlace}
+                      scrim={FAB_SCRIM[scheme]}
                       onSelectWorkspace={switchWorkspace}
                       onShare={() => void shareConversation(messages, shortRepo(activeRepo))}
                       onClear={() => clearSession(activeRepo)}
@@ -489,6 +501,7 @@ export default function CodeScreen() {
                       active={activeRepo}
                       attention={attentionList}
                       hasAttention={attentionList.length > 0}
+                      scrim={FAB_SCRIM[scheme]}
                       onSwitch={setActiveRepo}
                       onNew={() => {
                         composerRef.current?.dismissKeyboard();

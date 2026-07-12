@@ -82,15 +82,23 @@ const LOAD_EARLIER_THRESHOLD = 600;
 
 /** Glyph point size for the floating glass circles above the composer. */
 export const FAB_ICON_SIZE = 24;
-const FAB_DIAMETER = 56;
+export const FAB_DIAMETER = 56;
 /** The scroll-to-bottom arrow is deliberately smaller than the two primary fabs — a transient
  *  "take me back" affordance, not a peer of the session menu. */
 const ARROW_DIAMETER = 44;
+/** A faint disc drawn *behind* the glass so transcript text stops bleeding through the translucent
+ *  platter — the "blocked text" that reads as garble under a clear fab. `background` applied after
+ *  `glassEffect` lands at the very back of the fab's layer stack, so each circle still reads as
+ *  glass, just less see-through. Tune the alpha on device: lower = clearer glass, higher = less
+ *  bleed-through. */
+export const FAB_SCRIM = { light: '#FFFFFF80', dark: '#00000099' } as const;
 /** The circular liquid-glass platter every chat FAB sits on. A factory, not a shared array —
- *  each `Image` gets its own modifier list. */
-export const fabGlass = (diameter: number = FAB_DIAMETER) => [
+ *  each `Image` gets its own modifier list. Pass `scrim` (see FAB_SCRIM) to back the glass with a
+ *  faint disc so text scrolling beneath doesn't garble through it. */
+export const fabGlass = (diameter: number = FAB_DIAMETER, scrim?: string) => [
   frame({ width: diameter, height: diameter }),
   glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' }),
+  ...(scrim ? [background(scrim, shapes.circle())] : []),
 ];
 
 /** The 1pt sentinel pinned below the transcript's bottom padding. Writing this id to the
@@ -749,6 +757,11 @@ export function ChatSurface({
               frame({ maxWidth: Infinity }),
               padding({ horizontal: 16, top: topInset + 16 }),
               scrollTargetLayout(),
+              // Without this the tap only lands on the bubbles themselves — the gaps between them
+              // and the tall reserved band below the last message (what the composer floats over)
+              // are transparent and swallow the tap. A rectangle hit-shape makes the whole column
+              // tappable, so tapping *anywhere* in the transcript brings the composer back.
+              contentShape(shapes.rectangle()),
               onTapGesture(() => setComposerHidden(false)),
             ]}>
             {messages.length === 0 ? (
@@ -847,6 +860,12 @@ export function ChatSurface({
               padding({ trailing: 16 }),
               offset({ y: 30 }),
             ]}>
+            {/* The caller's fabs, full-opacity and directly tappable. The scrim disc behind each
+                glass circle (see FAB_SCRIM) is what stops the transcript bleeding through — an
+                earlier `scaleEffect`/`opacity` fade keyed on `atBottom` also dimmed them while
+                scrolled up, but that signal only ever fed the hidden arrow and stuck `false` (so
+                they read as permanently faded), and `scaleEffect` on a Menu label misaligned its
+                tap region, dropping taps through to the composer behind. */}
             {fab}
             {/* Collapsed affordance: crossfades in when the composer is hidden. Tap → reveal +
                 open keyboard. `disabled` while expanded so its hit-frame stays inert. */}
@@ -865,7 +884,7 @@ export function ChatSurface({
                 systemName="keyboard"
                 size={FAB_ICON_SIZE}
                 color={ACCENT}
-                modifiers={fabGlass()}
+                modifiers={fabGlass(FAB_DIAMETER, FAB_SCRIM[scheme])}
               />
             </Button>
           </VStack>
@@ -916,7 +935,7 @@ export function ChatSurface({
               systemName="arrow.down"
               size={18}
               color={ACCENT}
-              modifiers={fabGlass(ARROW_DIAMETER)}
+              modifiers={fabGlass(ARROW_DIAMETER, FAB_SCRIM[scheme])}
             />
           </Button>
         ) : null}
