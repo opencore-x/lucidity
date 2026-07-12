@@ -632,14 +632,13 @@ export function ChatSurface({
   topInset?: number;
 }) {
   // While scrolling up through history the full-width composer slides away so the transcript
-  // gets the full page — but it collapses to an always-visible round glass "compose" button
-  // rather than vanishing (see the ZStack below). That way the affordance can never get stuck
-  // hidden: even if this scroll heuristic misses the return, there's always a visible control
-  // to tap. The fab stays visible at all times too. (It also auto-returns whenever the
-  // bottom-anchored scroll settles back at the latest message, and a transcript tap reveals it.)
+  // gets the full page. It can never get stuck hidden: tapping anywhere in the transcript brings
+  // it straight back (and opens the keyboard), and it also auto-returns whenever the
+  // bottom-anchored scroll settles back at the latest message. The session fabs stay visible at
+  // all times.
   const [composerHidden, setComposerHidden] = React.useState(false);
-  // Focusing the composer in the reveal button's `onPress` races its own re-render: the field
-  // still carries `disabled(true)` at that instant, and SwiftUI drops a focus on a disabled
+  // Focusing the composer straight from the transcript tap handler races its own re-render: the
+  // field still carries `disabled(true)` at that instant, and SwiftUI drops a focus on a disabled
   // TextField — which is why the keyboard only came up on some taps. Instead the tap records
   // intent, and we focus once the un-disabled props have actually reached the native view.
   const focusOnReveal = React.useRef(false);
@@ -760,9 +759,13 @@ export function ChatSurface({
               // Without this the tap only lands on the bubbles themselves — the gaps between them
               // and the tall reserved band below the last message (what the composer floats over)
               // are transparent and swallow the tap. A rectangle hit-shape makes the whole column
-              // tappable, so tapping *anywhere* in the transcript brings the composer back.
+              // tappable, so tapping *anywhere* in the transcript brings the composer back and
+              // opens the keyboard (deferred focus via `focusOnReveal`, see above).
               contentShape(shapes.rectangle()),
-              onTapGesture(() => setComposerHidden(false)),
+              onTapGesture(() => {
+                focusOnReveal.current = true;
+                setComposerHidden(false);
+              }),
             ]}>
             {messages.length === 0 ? (
               suggestions && suggestions.length > 0 ? (
@@ -839,19 +842,14 @@ export function ChatSurface({
           </VStack>
         </ScrollView>
         {/* FAB row + composer, bottom-anchored so SwiftUI lifts them together above the keyboard.
-            While scrolling history the full composer slides down + fades, but crossfades into an
-            always-visible round glass reveal button — so the input is never fully gone and can't
-            get stuck hidden. */}
+            While scrolling history the full composer slides down + fades; it's never fully gone and
+            can't get stuck hidden because tapping anywhere in the transcript brings it straight
+            back (see the `onTapGesture` above). */}
         <VStack spacing={4} alignment="trailing" modifiers={[frame({ maxWidth: Infinity })]}>
-          {/* A right-aligned column of glass circles: the caller's fabs on top, the reveal button
-              beneath them. The reveal button keeps its 56pt slot even while faded out, so the fabs
-              above it never shift when it crossfades. `.offset` drops the column 30pt toward the
-              composer without reflowing it — only 4pt of real spacing is there to give back.
-
-              It gets away with overlapping the composer because the composer is `disabled` in
-              exactly the states where the keyboard fab is tappable. Nothing else may assume that:
-              the composer is a LATER sibling and hit-tests IN FRONT of anything offset into its
-              strip, and `zIndex` does not lift you back out (tried — GH #116). */}
+          {/* A right-aligned column holding the caller's session fabs. `.offset` drops it 30pt
+              toward the composer without reflowing it — only 4pt of real spacing is there to give
+              back. The reveal-the-composer affordance used to live here as a keyboard fab; a
+              transcript tap now does that job (see `onTapGesture` above), so this is just the fabs. */}
           <VStack
             spacing={12}
             alignment="trailing"
@@ -867,26 +865,6 @@ export function ChatSurface({
                 they read as permanently faded), and `scaleEffect` on a Menu label misaligned its
                 tap region, dropping taps through to the composer behind. */}
             {fab}
-            {/* Collapsed affordance: crossfades in when the composer is hidden. Tap → reveal +
-                open keyboard. `disabled` while expanded so its hit-frame stays inert. */}
-            <Button
-              onPress={() => {
-                focusOnReveal.current = true;
-                setComposerHidden(false);
-              }}
-              modifiers={[
-                buttonStyle('plain'),
-                opacity(composerHidden ? 1 : 0),
-                disabled(!composerHidden),
-                animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
-              ]}>
-              <Image
-                systemName="keyboard"
-                size={FAB_ICON_SIZE}
-                color={ACCENT}
-                modifiers={fabGlass(FAB_DIAMETER, FAB_SCRIM[scheme])}
-              />
-            </Button>
           </VStack>
           {/* The real composer stays mounted (drafts survive) but slides down + fades while
               scrolling history. `.offset` keeps the original hit-frame, so `disabled` is what
@@ -909,10 +887,11 @@ export function ChatSurface({
             />
           </VStack>
         </VStack>
-        {/* Jump back to the newest message WITHOUT opening the keyboard — that's what the keyboard
-            fab is for. Fades in whenever the transcript isn't near its bottom, which is also when
-            the composer has slid away, so it drops into the strip the composer just vacated: near
-            the bottom edge, centered between the tab bar's left cluster and its trailing Lucid pod.
+        {/* Jump back to the newest message WITHOUT opening the keyboard — a transcript tap is what
+            reveals the composer and keyboard. Fades in whenever the transcript isn't near its
+            bottom, which is also when the composer has slid away, so it drops into the strip the
+            composer just vacated: near the bottom edge, centered between the tab bar's left cluster
+            and its trailing Lucid pod.
 
             A sibling of the composer's stack rather than a child, and declared AFTER it, so it both
             sits lower than the fab column can reach and hit-tests in front of the composer instead
