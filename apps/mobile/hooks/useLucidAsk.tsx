@@ -64,10 +64,11 @@ const DELTA_FLUSH_MS = 40;
 // did say survives as history — dropping it only when it's empty (nothing to show, and a
 // stop button that would cancel a long-finished request). An 'error' turn with no content is
 // a stale failure → dropped; one that carried partial text is kept. done/cancelled are kept.
-// A turn that was mid-flight when the app was killed can often be RECOVERED on relaunch: the
-// relay still holds its frames for ~30 min (its replay TTL), so if we kept the room requestId
-// we can re-subscribe and let the replay finish it. Past this age the buffer is surely gone,
-// so don't bother trying. Matches the relay's DEFAULT_TTL_MS / the client's LOST_GRACE_MS.
+// A turn that was mid-flight when the app was killed can often be RECOVERED on relaunch (#143):
+// the relay still holds its frames for ~30 min (its replay TTL), so if we kept the room
+// requestId we can re-subscribe and let the replay finish it (see the recovery effect below for
+// the full picture). Past this age the buffer is surely gone, so don't bother trying. Matches
+// the relay's DEFAULT_TTL_MS / the client's LOST_GRACE_MS.
 const RECOVER_MAX_AGE_MS = 30 * 60 * 1000;
 
 function healOrphanedTurns(
@@ -331,8 +332,8 @@ function useLucidAskState() {
       // recovering from) or a settled 'incomplete' — when a real event lands after a reconnect
       // (LucidRoomClient's lost/recover bookkeeping + the relay's #88 replay). Resume streaming
       // and clear the stale note. On a RECOVERY's first frame also wipe the persisted partial
-      // reply, since the relay replays from seq 1 and would otherwise double it; a normal turn
-      // starts already-cleared, so this is a no-op there and its partial `text` is kept as-is.
+      // reply (#143), since the relay replays from seq 1 and would otherwise double it; a normal
+      // turn starts already-cleared, so this is a no-op there and its partial `text` is kept.
       let cleared = !opts?.resetOnFirstFrame;
       const prep = (m: AskMessage): AskMessage => {
         let r: AskMessage =
@@ -454,12 +455,32 @@ function useLucidAskState() {
     [makeCallbacks],
   );
 
-  // Once persisted sessions are back, RECOVER any turn that was mid-flight when the app was
-  // last killed (healOrphanedTurns kept it 'interrupted' with its requestId): re-subscribe to
-  // that requestId and force one rejoin so the relay replays the turn's buffered frames — incl.
-  // the terminal `done` with the full answer — and the reply finishes on its own instead of
-  // being abandoned as "cut off". Runs once, right after hydration, when the only 'interrupted'
-  // turns are these persisted orphans; `recoveredRef` guards against re-subscribing twice.
+  // ── Relaunch turn recovery (#143) ─────────────────────────────────────────────────────────
+  // Problem: reload the app mid-turn (a dev-server refresh, or a real relaunch) and the running
+  // reply used to settle straight to "cut off" — even though the daemon runs the turn to
+  // completion regardless of the phone.
+  //
+  // Why it's recoverable: the socket is only a VIEW over server-held turn state. The room relay
+  // buffers each in-flight turn's frames — including the terminal `done` that carries the full
+  // answer — and replays them the instant the phone rejoins (#88); its TTL is in lockstep with
+  // the client's 30-min LOST_GRACE_MS. Within one JS session a socket drop recovers for free
+  // because the in-memory `pending` map still holds the turn's callbacks. A RELAUNCH throws that
+  // map away, so the replay lands on a phone that drops it — the only missing piece is a
+  // re-registered subscription.
+  //
+  // The fix is three cooperating parts:
+  //   1. healOrphanedTurns keeps a recent orphan (has a requestId, younger than the replay TTL)
+  //      as 'interrupted' instead of settling it — a candidate to recover.
+  //   2. this effect re-subscribes each orphan's requestId (client.resubscribe) and forces ONE
+  //      rejoin, because the relay only replays on join. Runs once, right after hydration, when
+  //      the only 'interrupted' turns are these persisted orphans; `recoveredRef` guards against
+  //      re-subscribing twice.
+  //   3. the relay replays → the recovery callbacks fill the message → it completes on its own,
+  //      the existing "Reconnecting to finish Lucid's reply…" spinner covering the wait.
+  // Silence past RECOVERY_GRACE_MS → the turn settles 'incomplete' with a one-tap Resend. We
+  // recover automatically but never auto-RESEND: the daemon usually finished, so re-running a
+  // coding turn could duplicate its edits — recovery fetches the real result, Resend is manual.
+  // (Two subtleties — seq-pollution and partial-duplication — live in resubscribe + makeCallbacks.)
   const recoveredRef = React.useRef<Set<string>>(new Set());
   React.useEffect(() => {
     if (!hydrated) return;

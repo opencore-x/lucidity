@@ -761,7 +761,8 @@ export class LucidRoomClient {
 
   /**
    * Re-attach to an in-flight turn whose in-memory subscription was lost across an app
-   * reload/relaunch. The relay replays a still-buffered turn's frames — including the
+   * reload/relaunch (#143 has the full architecture). The relay replays a still-buffered
+   * turn's frames — including the
    * terminal `done` that carries the full answer — to a rejoining phone (#88), but only a
    * `pending` entry makes us act on them; a fresh JS process has none, so those frames would
    * be dropped and the turn left stuck "cut off". This re-registers the callbacks and marks
