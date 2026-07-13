@@ -67,9 +67,14 @@ function InlineText({
   size: number;
   weight?: 'regular' | 'semibold';
 }) {
+  // SwiftUI's `markdownEnabled` Text drops a soft line break (a single '\n' inside a paragraph)
+  // entirely rather than rendering it as a space, gluing "end.Next" together. CommonMark treats a
+  // soft break as a space, so normalize it to one — but leave hard breaks (a line ending in two
+  // spaces or a backslash) for SwiftUI to render as an actual newline.
+  const text = content.replace(/([^\s\\])[ \t]*\n[ \t]*/g, '$1 ');
   return (
     <Text markdownEnabled modifiers={[foregroundStyle(theme.text), font({ size, weight }), fullWidth]}>
-      {content}
+      {text}
     </Text>
   );
 }
@@ -208,9 +213,59 @@ function renderBlocks(tokens: MarkdownItToken[], theme: Theme, keyBase: string):
   return out;
 }
 
+/** A top-level markdown block plus a source-derived key. The key is stable for every settled
+ *  block and changes only for the growing tail, which is what lets a streaming re-parse reuse
+ *  the native subtrees of everything above the tail (see {@link MarkdownView}). */
+type Block = { key: string; tokens: MarkdownItToken[] };
+
+function splitTopLevel(tokens: MarkdownItToken[], lines: string[]): Block[] {
+  const blocks: Block[] = [];
+  let i = 0;
+  let n = 0;
+  while (i < tokens.length) {
+    const tok = tokens[i];
+    const end = tok.nesting === 1 ? findClose(tokens, i) + 1 : i + 1;
+    // Signature = the block's own source lines (markdown-it's `map` is [start, end) line indices).
+    const sig = tok.map ? lines.slice(tok.map[0], tok.map[1]).join('\n') : `${tok.type}:${tok.content}`;
+    blocks.push({ key: `${n}:${tok.type}:${sig}`, tokens: tokens.slice(i, end) });
+    i = end;
+    n++;
+  }
+  return blocks;
+}
+
 export function MarkdownView({ content, dark }: { content: string; dark: boolean }) {
   const theme = React.useMemo(() => themeFor(dark), [dark]);
-  const blocks = React.useMemo(() => renderBlocks(md.parse(content, {}), theme, 'md'), [content, theme]);
+  // Re-parsing the whole (growing) message on every streamed flush is cheap in JS, but rebuilding
+  // every block's native SwiftUI subtree each time is not — late in a long reply it blows the frame
+  // budget and text lands in clumps. So cache each rendered block by its source-derived key and
+  // reuse the element for any block whose source is unchanged; React sees the same ref and skips it,
+  // leaving only the streaming tail block to re-render.
+  const cacheRef = React.useRef<Map<string, React.ReactNode>>(new Map());
+  const themeRef = React.useRef(theme);
+  if (themeRef.current !== theme) {
+    themeRef.current = theme;
+    cacheRef.current.clear(); // colors are baked into the cached nodes
+  }
+
+  const blocks = React.useMemo(() => {
+    const cache = cacheRef.current;
+    const parsed = splitTopLevel(md.parse(content, {}), content.split('\n'));
+    const live = new Set<string>();
+    const out: React.ReactNode[] = [];
+    for (const b of parsed) {
+      live.add(b.key);
+      let node = cache.get(b.key);
+      if (node === undefined) {
+        node = <React.Fragment key={b.key}>{renderBlocks(b.tokens, theme, b.key)}</React.Fragment>;
+        cache.set(b.key, node);
+      }
+      out.push(node);
+    }
+    for (const k of cache.keys()) if (!live.has(k)) cache.delete(k); // drop superseded tail states
+    return out;
+  }, [content, theme]);
+
   return (
     <VStack spacing={10} alignment="leading" modifiers={[fullWidth]}>
       {blocks}
