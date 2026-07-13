@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Button, SwipeActions } from '@expo/ui/swift-ui';
-import { tint } from '@expo/ui/swift-ui/modifiers';
+import { tint } from '@/lib/ui/modifiers';
 import { TaskRow } from '@/components/native/TaskRow';
 import { useToggleTask, useUpdateTask } from '@/hooks/useTasks';
 import { useUndoableDeleteTask } from '@/hooks/useUndoableDeleteTask';

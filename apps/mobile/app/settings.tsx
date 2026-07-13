@@ -28,7 +28,7 @@ import {
   autocorrectionDisabled,
   textInputAutocapitalization,
   labelsHidden,
-} from '@expo/ui/swift-ui/modifiers';
+} from '@/lib/ui/modifiers';
 import type { WorkspaceMode } from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useRouter } from 'expo-router';

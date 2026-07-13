@@ -14,7 +14,7 @@ import {
   padding,
   buttonStyle,
   controlSize,
-} from '@expo/ui/swift-ui/modifiers';
+} from '@/lib/ui/modifiers';
 
 const MUTED_GRAY = '#8E8E93';
 const DESTRUCTIVE_RED = '#FF3B30';

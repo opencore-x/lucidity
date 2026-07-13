@@ -9,7 +9,7 @@ import {
   frame,
   tint,
   lineLimit,
-} from '@expo/ui/swift-ui/modifiers';
+} from '@/lib/ui/modifiers';
 import { useMilestoneProgress } from '@/hooks/useMilestones';
 import type { Milestone } from '@lucidity/shared';
 

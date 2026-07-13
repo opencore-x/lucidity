@@ -20,7 +20,7 @@ import {
   animation,
   Animation,
   onAppear,
-} from '@expo/ui/swift-ui/modifiers';
+} from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 
 const ICON_BLUE = '#0A84FF';

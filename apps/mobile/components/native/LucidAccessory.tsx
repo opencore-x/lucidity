@@ -14,7 +14,7 @@ import {
   progressViewStyle,
   buttonStyle,
   lineLimit,
-} from '@expo/ui/swift-ui/modifiers';
+} from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { ACCENT, MUTED, shortRepo, streamingTurnOf, useThinkingWord } from '@/components/native/lucidChat';
 import { useLucid, type AskMessage } from '@/hooks/useLucidAsk';

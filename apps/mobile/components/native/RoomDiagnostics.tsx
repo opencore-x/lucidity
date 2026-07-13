@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { View, Text, Pressable, ScrollView, Modal } from 'react-native';
 import { Host, Button as UIButton } from '@expo/ui/swift-ui';
-import { buttonStyle } from '@expo/ui/swift-ui/modifiers';
+import { buttonStyle } from '@/lib/ui/modifiers';
 import * as Clipboard from 'expo-clipboard';
 import { roomWsUrl, type RoomSnapshot, type RoomDiagEvent, type RoomStatus, type RoomDiagKind } from '@/lib/roomClient';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';

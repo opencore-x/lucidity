@@ -9,7 +9,7 @@ import {
   textContentType,
   submitLabel,
   onSubmit,
-} from '@expo/ui/swift-ui/modifiers';
+} from '@/lib/ui/modifiers';
 
 export function ResetPasswordForm() {
   const { signIn, setActive, isLoaded } = useSignIn();

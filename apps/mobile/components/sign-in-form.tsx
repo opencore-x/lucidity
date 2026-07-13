@@ -25,7 +25,7 @@ import {
   buttonStyle,
   frame,
   listRowSeparator,
-} from '@expo/ui/swift-ui/modifiers';
+} from '@/lib/ui/modifiers';
 
 const MUTED_GRAY = '#8E8E93';
 

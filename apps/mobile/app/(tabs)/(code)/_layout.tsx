@@ -1,5 +1,7 @@
 import { Stack } from 'expo-router';
 
+import { NATIVE_FONTS } from '@/lib/fonts';
+
 // A coding screen wants an opaque, compact header (not the transparent large title
 // the other tabs use) so the pinned composer + scroll content lay out below it.
 export default function CodeLayout() {
@@ -8,7 +10,7 @@ export default function CodeLayout() {
       screenOptions={{
         headerLargeTitle: false,
         headerShadowVisible: false,
-        headerTitleStyle: { fontWeight: 'bold', fontSize: 19 },
+        headerTitleStyle: { fontFamily: NATIVE_FONTS.bold, fontSize: 19 },
       }}
     />
   );

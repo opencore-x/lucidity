@@ -17,7 +17,7 @@ import {
   contentShape,
   shapes,
   onTapGesture,
-} from '@expo/ui/swift-ui/modifiers';
+} from '@/lib/ui/modifiers';
 import { Alert } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { EditableField } from '@/components/native/EditableField';

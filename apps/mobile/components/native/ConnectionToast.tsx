@@ -3,7 +3,7 @@ import { Keyboard, Platform } from 'react-native';
 import Animated, { FadeInUp, FadeOutDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Host, HStack, Image, ProgressView, Text as UIText } from '@expo/ui/swift-ui';
-import { buttonStyle, glassEffect, padding, font } from '@expo/ui/swift-ui/modifiers';
+import { buttonStyle, glassEffect, padding, font } from '@/lib/ui/modifiers';
 import { hostLabel, hostLabelAtStart } from '@/lib/hostLabel';
 
 const WARN = '#FF9F0A';

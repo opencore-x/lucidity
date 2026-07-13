@@ -9,7 +9,7 @@ import {
   onTapGesture,
   shapes,
   padding,
-} from '@expo/ui/swift-ui/modifiers';
+} from '@/lib/ui/modifiers';
 import type { NoteSummary } from '@/lib/notes';
 
 const MUTED_GRAY = '#8E8E93';

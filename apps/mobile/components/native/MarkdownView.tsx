@@ -8,7 +8,7 @@ import {
   cornerRadius,
   padding,
   frame,
-} from '@expo/ui/swift-ui/modifiers';
+} from '@/lib/ui/modifiers';
 
 /**
  * Renders markdown as native `@expo/ui` SwiftUI views, so it composes inside the task

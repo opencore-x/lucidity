@@ -31,7 +31,7 @@ import {
   contentShape,
   shapes,
   labelsHidden,
-} from '@expo/ui/swift-ui/modifiers';
+} from '@/lib/ui/modifiers';
 import { Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useColorScheme } from '@/hooks/useColorScheme';

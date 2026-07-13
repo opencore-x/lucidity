@@ -10,7 +10,7 @@ import {
   padding,
   listRowInsets,
   scrollDismissesKeyboard,
-} from '@expo/ui/swift-ui/modifiers';
+} from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';

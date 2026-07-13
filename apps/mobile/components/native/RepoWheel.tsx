@@ -10,7 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Host, Button, Image } from '@expo/ui/swift-ui';
-import { buttonStyle, frame, glassEffect } from '@expo/ui/swift-ui/modifiers';
+import { buttonStyle, frame, glassEffect } from '@/lib/ui/modifiers';
 
 /**
  * The fan-wheel session picker (M6 #284): a curved "cylinder" list of sessions —

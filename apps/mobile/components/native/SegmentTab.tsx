@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Button, HStack, Text } from '@expo/ui/swift-ui';
-import { buttonStyle, controlSize, tint, opacity, lineLimit } from '@expo/ui/swift-ui/modifiers';
+import { buttonStyle, controlSize, tint, opacity, lineLimit } from '@/lib/ui/modifiers';
 
 /**
  * Shared glass segmented-toggle button (e.g. Active / Completed / Deferred). Matches the
