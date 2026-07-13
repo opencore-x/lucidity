@@ -1,5 +1,13 @@
 import * as React from 'react';
-import { View, Text, Pressable, ActivityIndicator, Modal, TextInput } from 'react-native';
+import {
+  View,
+  Text,
+  Pressable,
+  ActivityIndicator,
+  Modal,
+  TextInput,
+  useWindowDimensions,
+} from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { speakAloud, stopAloud, useAloudSpeaking } from '@/lib/voice/tts/speaker';
 import * as Sharing from 'expo-sharing';
@@ -51,6 +59,7 @@ import {
   type ComposerVoice,
 } from '@/components/native/LucidComposer';
 import { COLORS } from '@/lib/theme';
+import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 
 // Shared building blocks for the two Lucid surfaces — the Lucid pod (general chat)
@@ -422,7 +431,10 @@ export function messagesToMarkdown(messages: AskMessage[]): string {
     if (msg.freshStart)
       lines.push('> ♻️ started a fresh thread — earlier context was unavailable', '');
     if (msg.movedFrom)
-      lines.push(`> ↪ checkout had moved — ran on \`${msg.branch ?? 'live'}\`, not \`${msg.movedFrom}\``, '');
+      lines.push(
+        `> ↪ checkout had moved — ran on \`${msg.branch ?? 'live'}\`, not \`${msg.movedFrom}\``,
+        ''
+      );
 
     for (const seg of buildSegments(msg.text, msg.tools ?? [])) {
       if (seg.type === 'tools') {
@@ -655,7 +667,8 @@ const LucidBubble = React.memo(function LucidBubble({
           // The Mac's checkout had drifted off the branch the composer showed, so the turn ran
           // where the repo actually is now. A quiet heads-up — nothing was committed either way.
           <UIText modifiers={[foregroundStyle('#FF9F0A'), font({ size: 12 }), fullWidthLeading]}>
-            ↪ Your checkout had moved — ran on {msg.branch ?? 'the live branch'}, not {msg.movedFrom}.
+            ↪ Your checkout had moved — ran on {msg.branch ?? 'the live branch'}, not{' '}
+            {msg.movedFrom}.
           </UIText>
         ) : null}
         {msg.text ? <MarkdownView content={revealed} dark={dark} /> : null}
@@ -844,6 +857,14 @@ export function ChatSurface({
     []
   );
 
+  const { width: windowWidth } = useWindowDimensions();
+  const largeScreen = useIsLargeScreen();
+  // On a wide iPad canvas, inset the transcript and composer into a centered readable column
+  // rather than letting text, diffs, and the input run the full ~1366pt width. `gutter` is the
+  // symmetric side inset that centers a READABLE_CONTENT_WIDTH column; it's 0 on a phone (and on
+  // a narrow Split View tile, where useIsLargeScreen() is false), so this is a no-op there.
+  const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
+
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
       <ZStack alignment="bottom" modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
@@ -862,7 +883,7 @@ export function ChatSurface({
             alignment="leading"
             modifiers={[
               frame({ maxWidth: Infinity }),
-              padding({ horizontal: 16, top: topInset + 16 }),
+              padding({ horizontal: 16 + gutter, top: topInset + 16 }),
               scrollTargetLayout(),
               // Without this the tap only lands on the bubbles themselves — the gaps between them
               // and the tall reserved band below the last message (what the composer floats over)
@@ -953,7 +974,10 @@ export function ChatSurface({
             While scrolling history the full composer slides down + fades; it's never fully gone and
             can't get stuck hidden because tapping anywhere in the transcript brings it straight
             back (see the `onTapGesture` above). */}
-        <VStack spacing={4} alignment="trailing" modifiers={[frame({ maxWidth: Infinity })]}>
+        <VStack
+          spacing={4}
+          alignment="trailing"
+          modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: gutter })]}>
           {/* A right-aligned column holding the caller's session fabs, offset so it stays visible in
               both composer states. `.offset` shifts only the rendered pixels, not the layout slot, so
               the fab keeps its slot just above the composer's and we nudge from there:
