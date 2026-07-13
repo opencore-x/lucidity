@@ -86,7 +86,7 @@ export interface AskCallbacks {
   onToolCall?: (name: string, phase: 'start' | 'end') => void;
   /** The diff produced by a coding turn on `branch`. Whether it was *committed* there depends on
    *  `mode`: worktree commits onto `lucid/<repoId>`; in-place leaves the checkout dirty (#128). */
-  onCodeResult?: (diff: string, branch: string, mode?: WorkspaceMode) => void;
+  onCodeResult?: (diff: string, branch: string, mode?: WorkspaceMode, movedFrom?: string) => void;
   /** The daemon's allowlisted repos (answer to a `repos` request). */
   onRepos?: (repos: RepoRow[]) => void;
   /** A `clone` turn finished — the new repo's id, ready to pick (#78). */
@@ -639,7 +639,7 @@ export class LucidRoomClient {
       cb.onToolCall?.(ev.name, ev.phase);
     } else if (ev.type === 'code_result') {
       this.clearTimeout(ev.requestId);
-      cb.onCodeResult?.(ev.diff, ev.branch, ev.mode);
+      cb.onCodeResult?.(ev.diff, ev.branch, ev.mode, ev.movedFrom);
     } else if (ev.type === 'clone_result') {
       this.clearTimeout(ev.requestId);
       cb.onCloneResult?.(ev.repoId);

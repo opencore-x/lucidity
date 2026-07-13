@@ -146,17 +146,16 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
   }
 
   // The phone's repo list is a cache, refreshed when the socket opens — the user can
-  // `git checkout` on the Mac in between. Reject rather than commit onto a branch they were
-  // never shown; only the daemon can see which branch is really live at this instant. Checked
-  // before the snapshot so a rejected turn touches nothing at all.
-  if (ws.mode === 'in-place' && req.expectedBranch && req.expectedBranch !== ws.branch) {
-    send({
-      type: 'error',
-      requestId: req.id,
-      message: `Your checkout is on "${ws.branch}" now, not "${req.expectedBranch}". Nothing was changed — send again to work on "${ws.branch}".`,
-    });
-    return;
-  }
+  // `git checkout` on the Mac in between, so `expectedBranch` can be stale. We no longer
+  // refuse the turn over a mismatch: since #128 an in-place turn commits nothing (it leaves
+  // the checkout dirty for review), so landing on a drifted branch is recoverable, not
+  // destructive, and a dead-end "send again" was pure friction. Run on whatever's really
+  // live and, when it differs from what the phone expected, flag `movedFrom` on the result so
+  // the phone shows a quiet non-blocking notice on the turn bubble.
+  const movedFrom =
+    ws.mode === 'in-place' && req.expectedBranch && req.expectedBranch !== ws.branch
+      ? req.expectedBranch
+      : undefined;
 
   try {
     baseTree = await snapshotTree(ws);
@@ -206,7 +205,15 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
           await commitWorkspace(ws, codeCommitMessage(req.prompt, ev.text), paths).catch(() => false);
         }
       }
-      send({ type: 'code_result', requestId: req.id, branch: ws.branch, diff, summary: ev.text, mode: ws.mode });
+      send({
+        type: 'code_result',
+        requestId: req.id,
+        branch: ws.branch,
+        diff,
+        summary: ev.text,
+        mode: ws.mode,
+        ...(movedFrom ? { movedFrom } : {}),
+      });
       send({
         type: 'done',
         requestId: req.id,

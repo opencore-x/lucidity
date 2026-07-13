@@ -37,6 +37,10 @@ export interface AskMessage {
    *  memoryless one — so this reply has no memory of earlier turns. Surfaced as a small
    *  note on the bubble so a silent context reset (the #107 wipe) is never invisible. */
   freshStart?: boolean;
+  /** In-place only: the Mac's checkout had drifted off the branch the composer showed, so this
+   *  turn ran on `branch` instead of `movedFrom`. Surfaced as a quiet note on the bubble — the
+   *  daemon no longer refuses the turn (nothing is committed in-place), it just says it moved. */
+  movedFrom?: string;
 }
 
 /** Resolve the REST API base the same way api/client.ts does (env toggle → build config → default). */
@@ -355,9 +359,9 @@ function useLucidAskState() {
             });
           }
         },
-        onCodeResult: (diff, branch, mode) => {
+        onCodeResult: (diff, branch, mode, movedFrom) => {
           flush();
-          patch((m) => ({ ...resumed(m), diff, branch, mode, state: 'streaming' }));
+          patch((m) => ({ ...resumed(m), diff, branch, mode, movedFrom, state: 'streaming' }));
           if (branch) setTurnBranches((prev) => (prev[session] === branch ? prev : { ...prev, [session]: branch }));
         },
         onDone: (full, meta) => {

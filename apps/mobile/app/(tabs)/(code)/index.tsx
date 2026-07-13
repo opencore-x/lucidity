@@ -35,7 +35,7 @@ import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import { layout } from '@/lib/layout';
-import { hostLabel, hostLabelAtStart } from '@/lib/hostLabel';
+import { hostLabelAtStart } from '@/lib/hostLabel';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useSpeakReply } from '@/hooks/useSpeakReply';
@@ -215,7 +215,6 @@ export default function CodeScreen() {
     repos,
     modeFor,
     setRepoMode,
-    turnBranches,
     activeRepo,
     setActiveRepo,
     openRepos,
@@ -341,45 +340,25 @@ export default function CodeScreen() {
   );
 
   /**
-   * Send a coding turn, stopping first if the user should see where it's about to land.
-   *
-   * The check only exists in-place — that's the only mode where the branch is the user's and
-   * where the Mac can move it between turns. It fires whenever the live branch has drifted from
-   * the one this session last worked on, because that's new information every time.
-   *
-   * There used to be a second dialog warning before Lucid committed onto `main`. Since #128 a
-   * turn commits nothing in-place — it leaves the checkout dirty — so there is no history to
-   * protect and nothing to warn about.
+   * Send a coding turn. In-place, we pass the branch the composer is showing as `expectedBranch`,
+   * but we no longer stop to confirm when the Mac has moved off it: since #128 an in-place turn
+   * commits nothing (it leaves the checkout dirty for review), so a drifted branch is recoverable,
+   * not destructive — a blocking dialog was pure friction. The daemon runs on whatever's live and
+   * flags `movedFrom`, which the turn bubble surfaces as a quiet non-blocking notice.
    */
   const submit = React.useCallback(
     (prompt: string) => {
       if (!activeRepo) return;
       if (activeMode !== 'in-place') return code(activeRepo, prompt);
-
-      const live = activeRow?.branch;
-      // Send the branch these dialogs are reasoning about. If the Mac has moved on since this
-      // cache was filled, the daemon refuses the turn rather than silently writing elsewhere.
-      const send = () => code(activeRepo, prompt, live);
-      const last = turnBranches[activeRepo];
-      if (live && last && live !== last) {
-        return Alert.alert(
-          'Your checkout moved',
-          `Lucid last worked on ${last}, but ${hostLabel(machine)} is on ${live} now. This turn edits your checkout there, and leaves the changes uncommitted.`,
-          [
-            { text: 'Cancel', style: 'cancel' },
-            { text: `Work on ${live}`, onPress: send },
-          ]
-        );
-      }
-      send();
+      code(activeRepo, prompt, activeRow?.branch);
     },
-    [activeRepo, activeRow, turnBranches, machine, code]
+    [activeRepo, activeMode, activeRow, code]
   );
 
   // Voice (#290/#291): mirror the Lucid tab — one mic in the composer, no mode toggle. Talk → the
   // coding reply is spoken (code fences are stripped to "(code)", so it reads the prose, not the
   // diff); type → silent. Barge-in: starting to talk silences any reply mid-sentence. Dictation
-  // routes through `submit`, so the branch-drift guard still fires. Only live with a repo open.
+  // routes through `submit`, same as a typed turn. Only live with a repo open.
   const speakNextRef = React.useRef(false);
   const speak = useSpeakReply({ messages, shouldSpeakRef: speakNextRef });
   const voiceInput = useVoiceInput({

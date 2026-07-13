@@ -473,27 +473,27 @@ test('mode defaults to worktree when absent, so an older phone is unchanged', as
   }
 });
 
-test('in-place: a turn is refused when the checkout moved off the branch the phone showed', async () => {
+test('in-place: a drifted branch no longer refuses the turn — it runs and flags movedFrom', async () => {
   const repo = initRepo();
   try {
     const git = (args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'ignore' });
     git(['checkout', '-qb', 'feature/wip']);
-    writeFileSync(join(repo, 'wip.txt'), 'unfinished\n');
 
-    const executor = fakeExecutor([[{ type: 'done', text: 'should never run' }]]);
+    const executor = fakeExecutor([[{ type: 'done', text: 'did it', sessionId: 'sid' }]]);
     const sent: any[] = [];
-    // The phone still believes it's on `main` — its repo list predates the checkout.
+    // The phone still believes it's on `main` — its repo list predates the checkout. Rather than
+    // dead-end the turn (the user would just have to re-send), run on the real branch and tell the
+    // phone it moved; nothing is committed in-place, so a drifted branch is recoverable.
     await runCodeTurn(
       { id: UUID, repoId: 'osm', prompt: 'hi', mode: 'in-place', expectedBranch: 'main' },
       { repos: [{ id: 'osm', path: repo } as any], executor, send: (o) => sent.push(o), allowInPlace: true },
     );
 
-    assert.equal(executor.calls.length, 0, 'the model never ran');
-    assert.equal(sent.length, 1);
-    assert.equal(sent[0].type, 'error');
-    assert.match(sent[0].message, /on "feature\/wip" now, not "main"/);
-    // Refused BEFORE the snapshot, so nothing in the checkout was read, staged, or committed.
-    assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: repo, encoding: 'utf8' }).trim(), '?? wip.txt');
+    assert.equal(executor.calls.length, 1, 'the turn ran instead of being refused');
+    assert.equal(sent.find((m) => m.type === 'error'), undefined, 'no dead-end "send again" error');
+    const result = sent.find((m) => m.type === 'code_result');
+    assert.equal(result?.branch, 'feature/wip', 'ran on the branch that is really live');
+    assert.equal(result?.movedFrom, 'main', 'flags the checkout drifted from what the phone expected');
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
@@ -512,6 +512,7 @@ test('in-place: a matching expectedBranch runs, and worktree mode ignores it ent
       { repos: [{ id: 'osm', path: repo } as any], executor: inPlace, send: (o) => a.push(o), allowInPlace: true },
     );
     assert.equal(inPlace.calls.length, 1, 'matching branch → the turn runs');
+    assert.equal(a.find((m) => m.type === 'code_result')?.movedFrom, undefined, 'a matching branch is not flagged as moved');
 
     // Worktree mode commits to lucid/<repo>, never the user's branch, so the check is moot.
     const wt = fakeExecutor([[{ type: 'done', text: 'ok' }]]);
@@ -522,6 +523,7 @@ test('in-place: a matching expectedBranch runs, and worktree mode ignores it ent
     );
     assert.equal(wt.calls.length, 1, 'worktree mode ignores expectedBranch');
     assert.equal(b.find((m) => m.type === 'error'), undefined);
+    assert.equal(b.find((m) => m.type === 'code_result')?.movedFrom, undefined, 'worktree never flags a branch move');
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(baseDir, { recursive: true, force: true });
