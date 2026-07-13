@@ -122,6 +122,7 @@ export default function LucidChatScreen() {
     daemonConnected,
     machine,
     ask,
+    resend,
     briefing,
     reconnect,
     stop,
@@ -202,6 +203,7 @@ export default function LucidChatScreen() {
           placeholder="Ask Lucid…"
           onSubmit={(t) => ask(t)}
           onStop={() => stop('')}
+          onResend={(id) => resend('', id)}
           sending={sending}
           reconnecting={status !== 'open'}
           composerRef={composerRef}

@@ -178,6 +178,14 @@ const RETRY_DELAY_MS = 2_500; // room says daemon offline → wait for it to re-
 // stays replayable exactly as long as we keep waiting for it.
 const LOST_GRACE_MS = 30 * 60 * 1000;
 
+// How long a turn RE-SUBSCRIBED after a reload/relaunch waits for the relay's replay before
+// it's declared unrecoverable. The relay replays a still-buffered turn's frames the instant
+// our socket rejoins, so a recoverable turn's first frame lands within a couple seconds of
+// the dial; nothing within this window means the relay had already evicted it (TTL elapsed)
+// or it was never buffered. Far shorter than LOST_GRACE_MS — we're awaiting an immediate
+// replay, not a whole turn's runtime — so a genuinely gone turn settles quickly.
+const RECOVERY_GRACE_MS = 25_000;
+
 export class LucidRoomClient {
   private ws: WebSocket | null = null;
   private status: RoomStatus = 'idle';
@@ -735,7 +743,7 @@ export class LucidRoomClient {
    * reconnects before it replies, the real event still lands and `recoverIfLost`
    * un-does this — turning a false "didn't respond" into the actual answer.
    */
-  private markLost(id: string, cb: AskCallbacks, message: string): void {
+  private markLost(id: string, cb: AskCallbacks, message: string, graceMs: number = LOST_GRACE_MS): void {
     if (this.lost.has(id)) return; // already in limbo (e.g. a second disconnect)
     this.lost.add(id);
     this.diag('lost');
@@ -747,8 +755,36 @@ export class LucidRoomClient {
       if (!this.lost.has(id)) return; // recovered meanwhile
       this.finish(id);
       cb.onGaveUp?.(); // grace elapsed with no recovery → settle as a cut-off reply
-    }, LOST_GRACE_MS);
+    }, graceMs);
     this.lostTimers.set(id, timer);
+  }
+
+  /**
+   * Re-attach to an in-flight turn whose in-memory subscription was lost across an app
+   * reload/relaunch. The relay replays a still-buffered turn's frames — including the
+   * terminal `done` that carries the full answer — to a rejoining phone (#88), but only a
+   * `pending` entry makes us act on them; a fresh JS process has none, so those frames would
+   * be dropped and the turn left stuck "cut off". This re-registers the callbacks and marks
+   * the turn recoverable on a short window ({@link RECOVERY_GRACE_MS}). The caller then
+   * {@link reconnect}s once so the relay actually replays: a replayed frame runs
+   * `recoverIfLost` and completes the turn; silence past the window settles it as gave-up
+   * (the relay had already evicted it, or the phone was reloaded long after the turn).
+   *
+   * Returns true if it registered a new subscription — false if `id` is already tracked
+   * (a live turn from this same session needs no recovery), so the caller can skip the
+   * reconnect when nothing was actually orphaned.
+   */
+  resubscribe(id: string, cb: AskCallbacks): boolean {
+    if (!id || this.pending.has(id)) return false;
+    this.pending.set(id, cb);
+    this.buffers.set(id, '');
+    // Reset the seq high-water mark: a replay that raced in on the initial dial (before we
+    // registered `cb`) was dropped for want of a subscriber, but still advanced `seenSeq` — so
+    // without this the caller's reconnect would replay the same frames and we'd dedup them all
+    // away. Cleared, the post-reconnect replay is processed from seq 1 and rebuilds the reply.
+    this.seenSeq.delete(id);
+    this.markLost(id, cb, 'Reconnecting to your last turn…', RECOVERY_GRACE_MS);
+    return true;
   }
 
   /** A real event arrived for `id` — it wasn't actually dead. Clears the grace timer;

@@ -64,13 +64,30 @@ const DELTA_FLUSH_MS = 40;
 // did say survives as history — dropping it only when it's empty (nothing to show, and a
 // stop button that would cancel a long-finished request). An 'error' turn with no content is
 // a stale failure → dropped; one that carried partial text is kept. done/cancelled are kept.
-function healOrphanedTurns(sessions: Record<string, AskMessage[]>): Record<string, AskMessage[]> {
+// A turn that was mid-flight when the app was killed can often be RECOVERED on relaunch: the
+// relay still holds its frames for ~30 min (its replay TTL), so if we kept the room requestId
+// we can re-subscribe and let the replay finish it. Past this age the buffer is surely gone,
+// so don't bother trying. Matches the relay's DEFAULT_TTL_MS / the client's LOST_GRACE_MS.
+const RECOVER_MAX_AGE_MS = 30 * 60 * 1000;
+
+function healOrphanedTurns(
+  sessions: Record<string, AskMessage[]>,
+  now: number = Date.now(),
+): Record<string, AskMessage[]> {
   const out: Record<string, AskMessage[]> = {};
   for (const [key, msgs] of Object.entries(sessions)) {
     out[key] = msgs.flatMap((m) => {
       if (m.role !== 'lucid') return [m];
       const hasBody = !!m.text || !!(m.tools && m.tools.length);
       if (m.state === 'streaming' || m.state === 'interrupted') {
+        // Recoverable → hold it as 'interrupted' (keeping requestId + any partial reply) so the
+        // post-hydrate effect can re-subscribe and let the relay's replay finish it. `l-<ts>`
+        // ids carry the turn's start time, so an orphan whose buffer has surely expired skips
+        // straight to the settled 'incomplete' (or is dropped when it never streamed anything).
+        const startedAt = Number(m.id.slice(2));
+        const recoverable =
+          !!m.requestId && Number.isFinite(startedAt) && now - startedAt < RECOVER_MAX_AGE_MS;
+        if (recoverable) return [{ ...m, state: 'interrupted' as const, note: undefined }];
         return hasBody ? [{ ...m, state: 'incomplete' as const, requestId: undefined }] : [];
       }
       if (m.state === 'error' && !hasBody) return [];
@@ -99,6 +116,10 @@ function useLucidAskState() {
   // any other key = a repo id (a coding session). Turns patch the session they were
   // started in, so a background session keeps streaming while you view another.
   const [sessions, setSessions] = React.useState<Record<string, AskMessage[]>>({});
+  // Live mirror for callbacks that must read the current transcript without re-subscribing
+  // (resend reads the user prompt behind a settled turn).
+  const sessionsRef = React.useRef(sessions);
+  sessionsRef.current = sessions;
   // The Code tab's current repo (null = show the repo wheel). The Lucid pod is always
   // session '', so it needs no such pointer — this is purely the Code screen's view.
   const [activeRepo, setActiveRepo] = React.useState<string | null>(null);
@@ -294,80 +315,80 @@ function useLucidAskState() {
     [modes, defaultWorkspaceMode, repos],
   );
 
-  // Append a user turn + a streaming Lucid turn to `session`'s transcript, then pipe
-  // the invoked stream into THAT session (captured session + lucidId), so a turn
-  // finishes in the session it began in even if you've switched away.
-  const runTurn = React.useCallback(
-    (session: string, userLabel: string, invoke: (cb: AskCallbacks) => string) => {
-      const userId = `u-${Date.now()}`;
-      const lucidId = `l-${Date.now()}`;
-      setSessions((prev) => ({
-        ...prev,
-        [session]: [
-          ...(prev[session] ?? []),
-          { id: userId, role: 'user', text: userLabel },
-          { id: lucidId, role: 'lucid', text: '', state: 'streaming' },
-        ],
-      }));
-      setCloseCode(null);
-
+  // Build the streaming callbacks that fill ONE lucid message (`lucidId`) in `session`. Shared
+  // by a fresh turn (runTurn) and a relaunch RECOVERY (resubscribe): with `resetOnFirstFrame`,
+  // the first replayed frame wipes the persisted partial reply first, so the relay's from-seq-1
+  // replay rebuilds the reply cleanly instead of doubling what we already had on disk.
+  const makeCallbacks = React.useCallback(
+    (session: string, lucidId: string, opts?: { resetOnFirstFrame?: boolean }): AskCallbacks => {
       const patch = (fn: (m: AskMessage) => AskMessage) =>
         setSessions((prev) => ({
           ...prev,
           [session]: (prev[session] ?? []).map((m) => (m.id === lucidId ? fn(m) : m)),
         }));
 
-      // A turn can bounce back from a lull — 'interrupted' (a drop/timeout the client is
-      // still recovering from) or a settled 'incomplete' — when a real event lands after a
-      // reconnect (see LucidRoomClient's lost/recover bookkeeping + the relay's #88 replay).
-      // The partial `text`/`tools` are REAL content the replay won't re-send (seq-dedup), so
-      // keep them and just resume streaming; clear the stale interruption note.
-      const resumed = (m: AskMessage): AskMessage =>
-        m.state === 'interrupted' || m.state === 'incomplete' ? { ...m, state: 'streaming', note: undefined } : m;
+      // A turn can bounce back from a lull — 'interrupted' (a drop/timeout the client is still
+      // recovering from) or a settled 'incomplete' — when a real event lands after a reconnect
+      // (LucidRoomClient's lost/recover bookkeeping + the relay's #88 replay). Resume streaming
+      // and clear the stale note. On a RECOVERY's first frame also wipe the persisted partial
+      // reply, since the relay replays from seq 1 and would otherwise double it; a normal turn
+      // starts already-cleared, so this is a no-op there and its partial `text` is kept as-is.
+      let cleared = !opts?.resetOnFirstFrame;
+      const prep = (m: AskMessage): AskMessage => {
+        let r: AskMessage =
+          m.state === 'interrupted' || m.state === 'incomplete'
+            ? { ...m, state: 'streaming', note: undefined }
+            : m;
+        if (!cleared) {
+          cleared = true;
+          r = { ...r, text: '', tools: [] };
+        }
+        return r;
+      };
 
       // Tokens land far faster than the UI needs to repaint, and each one used to be its own
       // setSessions. Buffer them and commit ~25×/sec instead. Every other callback flushes
       // first: `onToolCall` records `afterChars: text.length`, so a tool row would anchor at
       // the wrong offset if buffered text hadn't landed yet.
-      let pending = '';
+      let buffered = '';
       let flushTimer: ReturnType<typeof setTimeout> | null = null;
       const flush = () => {
         if (flushTimer) {
           clearTimeout(flushTimer);
           flushTimer = null;
         }
-        if (!pending) return;
-        const chunk = pending;
-        pending = '';
+        if (!buffered) return;
+        const chunk = buffered;
+        buffered = '';
         patch((m) => {
-          const r = resumed(m);
+          const r = prep(m);
           return { ...r, text: r.text + chunk, state: 'streaming' };
         });
       };
 
-      const requestId = invoke({
+      return {
         onDelta: (t) => {
-          pending += t;
+          buffered += t;
           if (!flushTimer) flushTimer = setTimeout(flush, DELTA_FLUSH_MS);
         },
         onToolCall: (name, phase) => {
           if (phase === 'start') {
             flush();
             patch((m) => {
-              const r = resumed(m);
+              const r = prep(m);
               return { ...r, tools: [...(r.tools ?? []), { name, afterChars: r.text.length }], state: 'streaming' };
             });
           }
         },
         onCodeResult: (diff, branch, mode, movedFrom) => {
           flush();
-          patch((m) => ({ ...resumed(m), diff, branch, mode, movedFrom, state: 'streaming' }));
+          patch((m) => ({ ...prep(m), diff, branch, mode, movedFrom, state: 'streaming' }));
           if (branch) setTurnBranches((prev) => (prev[session] === branch ? prev : { ...prev, [session]: branch }));
         },
         onDone: (full, meta) => {
           flush();
           patch((m) => {
-            const r = resumed(m);
+            const r = prep(m);
             return { ...r, text: full || r.text, state: 'done', freshStart: meta.freshStart || undefined };
           });
           if (meta.sessionId) setSessionIds((prev) => ({ ...prev, [session]: meta.sessionId as string }));
@@ -383,7 +404,7 @@ function useLucidAskState() {
         },
         onCancelled: () => {
           flush();
-          patch((m) => ({ ...resumed(m), state: 'cancelled' }));
+          patch((m) => ({ ...prep(m), state: 'cancelled' }));
         },
         // A drop/timeout mid-turn — keep the partial reply and mark it recoverable so the
         // UI shows a reconnecting spinner (not a red error); the daemon may still replay it.
@@ -392,7 +413,7 @@ function useLucidAskState() {
           patch((m) => ({ ...m, state: 'interrupted', note: msg || undefined }));
         },
         // The recovery window elapsed — settle the (kept) partial reply as a cut-off answer.
-        // A late replay delta can still resume it (see `resumed`), so nothing is latched shut.
+        // A late replay delta can still resume it (see `prep`), so nothing is latched shut.
         onGaveUp: () => {
           flush();
           patch((m) => (m.state === 'interrupted' ? { ...m, state: 'incomplete' } : m));
@@ -402,11 +423,63 @@ function useLucidAskState() {
           flush();
           patch((m) => ({ ...m, state: 'error', note: msg }));
         },
-      });
-      patch((m) => ({ ...m, requestId }));
+      };
     },
     [],
   );
+
+  // Append a user turn + a streaming Lucid turn to `session`'s transcript, then pipe the invoked
+  // stream into THAT message (captured session + lucidId) so a turn finishes in the session it
+  // began in even if you've switched away.
+  const runTurn = React.useCallback(
+    (session: string, userLabel: string, invoke: (cb: AskCallbacks) => string) => {
+      const userId = `u-${Date.now()}`;
+      const lucidId = `l-${Date.now()}`;
+      setSessions((prev) => ({
+        ...prev,
+        [session]: [
+          ...(prev[session] ?? []),
+          { id: userId, role: 'user', text: userLabel },
+          { id: lucidId, role: 'lucid', text: '', state: 'streaming' },
+        ],
+      }));
+      setCloseCode(null);
+
+      const requestId = invoke(makeCallbacks(session, lucidId));
+      setSessions((prev) => ({
+        ...prev,
+        [session]: (prev[session] ?? []).map((m) => (m.id === lucidId ? { ...m, requestId } : m)),
+      }));
+    },
+    [makeCallbacks],
+  );
+
+  // Once persisted sessions are back, RECOVER any turn that was mid-flight when the app was
+  // last killed (healOrphanedTurns kept it 'interrupted' with its requestId): re-subscribe to
+  // that requestId and force one rejoin so the relay replays the turn's buffered frames — incl.
+  // the terminal `done` with the full answer — and the reply finishes on its own instead of
+  // being abandoned as "cut off". Runs once, right after hydration, when the only 'interrupted'
+  // turns are these persisted orphans; `recoveredRef` guards against re-subscribing twice.
+  const recoveredRef = React.useRef<Set<string>>(new Set());
+  React.useEffect(() => {
+    if (!hydrated) return;
+    const client = clientRef.current;
+    if (!client) return;
+    let orphan = false;
+    for (const [session, msgs] of Object.entries(sessionsRef.current)) {
+      for (const m of msgs) {
+        if (m.role !== 'lucid' || m.state !== 'interrupted' || !m.requestId) continue;
+        if (recoveredRef.current.has(m.requestId)) continue;
+        recoveredRef.current.add(m.requestId);
+        if (client.resubscribe(m.requestId, makeCallbacks(session, m.id, { resetOnFirstFrame: true }))) {
+          orphan = true;
+        }
+      }
+    }
+    if (orphan) client.reconnect(); // replay only fires on (re)join — make one happen
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once post-hydrate; reads the
+    // just-hydrated transcript via ref, and makeCallbacks is stable.
+  }, [hydrated]);
 
   // The Lucid pod: ask the general Chat session, resuming its prior Claude session so
   // the thread has memory (continuity). In voice mode (#292) the SENT message carries a
@@ -449,6 +522,22 @@ function useLucidAskState() {
       );
     },
     [runTurn, sessionIds, modeFor, refreshRepos],
+  );
+
+  // Re-send the prompt behind a settled turn (the Resend affordance on a cut-off reply, shown
+  // once recovery has given up). The prompt is the user message immediately before this reply
+  // in its session; route it back through the same surface — Chat, or the repo's coding session.
+  const resend = React.useCallback(
+    (session: string, lucidId: string) => {
+      const msgs = sessionsRef.current[session] ?? [];
+      const idx = msgs.findIndex((m) => m.id === lucidId);
+      if (idx < 1) return;
+      const prompt = msgs.slice(0, idx).reverse().find((m) => m.role === 'user')?.text;
+      if (!prompt) return;
+      if (session === CHAT_SESSION) ask(prompt);
+      else code(session, prompt);
+    },
+    [ask, code],
   );
 
   const briefing = React.useCallback(
@@ -623,6 +712,7 @@ function useLucidAskState() {
       setViewing,
       ask,
       code,
+      resend,
       briefing,
       reconnect,
       stop,
@@ -652,6 +742,7 @@ function useLucidAskState() {
       setViewing,
       ask,
       code,
+      resend,
       briefing,
       reconnect,
       stop,
