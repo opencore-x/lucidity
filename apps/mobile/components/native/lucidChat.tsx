@@ -512,6 +512,29 @@ function TurnStatus({
   );
 }
 
+/** The shimmering sparkles that means a turn is actively working. Shared by the pre-first-token
+ *  "Thinking…" line and the in-flight tool line so the motion never drops out mid-turn (#313). */
+function WorkingGlyph({ size = 16 }: { size?: number }) {
+  return (
+    <Image
+      systemName="sparkles"
+      size={size}
+      color={ACCENT}
+      modifiers={[
+        symbolEffect(
+          {
+            effect: 'variableColor',
+            fillStyle: 'cumulative',
+            playbackStyle: 'reversing',
+            inactiveLayers: 'dim',
+          },
+          { options: { repeat: 'continuous' } }
+        ),
+      ]}
+    />
+  );
+}
+
 /**
  * The one line a reply spends on its tools, pinned below the narration.
  *
@@ -528,7 +551,7 @@ function ToolLine({ tools, working }: { tools: ToolMark[]; working: boolean }) {
     : rest === 0
       ? `${tools[0].name} used`
       : `${tools[0].name} and ${rest} more tool${rest === 1 ? '' : 's'} used`;
-  return (
+  const line = (
     <UIText
       modifiers={[
         foregroundStyle(MUTED),
@@ -537,6 +560,16 @@ function ToolLine({ tools, working }: { tools: ToolMark[]; working: boolean }) {
       ]}>
       {label}
     </UIText>
+  );
+  // While the turn is live, pair the tool line with the shimmering glyph so a long, tool-heavy
+  // exploration keeps moving on screen instead of sitting on a static `Read…` and reading as
+  // stuck (#313). Once the turn settles, the tally stands alone.
+  if (!working) return line;
+  return (
+    <HStack spacing={7} modifiers={[fullWidthLeading]}>
+      <WorkingGlyph size={12} />
+      {line}
+    </HStack>
   );
 }
 
@@ -582,22 +615,7 @@ const LucidBubble = React.memo(function LucidBubble({
     // inline with the rotating word — no floating overlay to mis-align over the text.
     return (
       <HStack spacing={7} modifiers={[fullWidthLeading]}>
-        <Image
-          systemName="sparkles"
-          size={16}
-          color={ACCENT}
-          modifiers={[
-            symbolEffect(
-              {
-                effect: 'variableColor',
-                fillStyle: 'cumulative',
-                playbackStyle: 'reversing',
-                inactiveLayers: 'dim',
-              },
-              { options: { repeat: 'continuous' } }
-            ),
-          ]}
-        />
+        <WorkingGlyph />
         <UIText
           modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{`${thinkingWord}…`}</UIText>
       </HStack>
