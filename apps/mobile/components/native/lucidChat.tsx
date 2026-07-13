@@ -577,10 +577,12 @@ const LucidBubble = React.memo(function LucidBubble({
   msg,
   dark,
   reconnecting,
+  onResend,
 }: {
   msg: AskMessage;
   dark: boolean;
   reconnecting: boolean;
+  onResend?: (lucidId: string) => void;
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
   const hasBody = !!msg.text || hasTools;
@@ -589,6 +591,18 @@ const LucidBubble = React.memo(function LucidBubble({
   // content is rendered normally (markdown), followed by a calm TurnStatus line.
   const abnormal =
     msg.state === 'interrupted' || msg.state === 'incomplete' || msg.state === 'error';
+  // Once a turn has SETTLED as unrecoverable (auto-recovery gave up, or a real error), offer a
+  // one-tap re-send of the prompt behind it. Not during 'interrupted' — that's still trying to
+  // reconnect/recover on its own, so a manual resend would race it.
+  const resendButton =
+    (msg.state === 'incomplete' || msg.state === 'error') && onResend ? (
+      <Button
+        systemImage="arrow.clockwise"
+        label="Resend"
+        onPress={() => onResend(msg.id)}
+        modifiers={[buttonStyle('borderless')]}
+      />
+    ) : null;
   // Copy the diff for a coding turn, else the raw markdown reply.
   const copyText = msg.diff ?? msg.text;
   const thinkingWord = useThinkingWord(working && !hasBody);
@@ -607,6 +621,7 @@ const LucidBubble = React.memo(function LucidBubble({
     return (
       <VStack alignment="leading" spacing={2} modifiers={[fullWidthLeading]}>
         <TurnStatus state={msg.state} note={msg.note} hasBody={false} reconnecting={reconnecting} />
+        {resendButton}
       </VStack>
     );
   }
@@ -658,6 +673,7 @@ const LucidBubble = React.memo(function LucidBubble({
         {abnormal ? (
           <TurnStatus state={msg.state} note={msg.note} hasBody reconnecting={reconnecting} />
         ) : null}
+        {resendButton}
         {msg.state === 'cancelled' ? (
           <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 }), fullWidthLeading]}>
             Stopped
@@ -687,6 +703,7 @@ export function ChatSurface({
   onStop,
   sending,
   reconnecting = false,
+  onResend,
   composerRef,
   scheme,
   dark,
@@ -706,6 +723,9 @@ export function ChatSurface({
   /** The room socket isn't currently open (connecting/closed) — an interrupted turn then
    *  shows a live "reconnecting" spinner instead of the settled "cut off" note. */
   reconnecting?: boolean;
+  /** Re-send the prompt behind a settled cut-off/errored reply. Wired per-surface (the screen
+   *  knows its session); absent → no Resend affordance. */
+  onResend?: (lucidId: string) => void;
   composerRef: React.RefObject<LucidComposerHandle | null>;
   scheme: 'dark' | 'light';
   dark: boolean;
@@ -913,7 +933,7 @@ export function ChatSurface({
                 m.role === 'user' ? (
                   <UserBubble key={m.id} text={m.text} scheme={scheme} />
                 ) : (
-                  <LucidBubble key={m.id} msg={m} dark={dark} reconnecting={reconnecting} />
+                  <LucidBubble key={m.id} msg={m} dark={dark} reconnecting={reconnecting} onResend={onResend} />
                 )
               )
             )}

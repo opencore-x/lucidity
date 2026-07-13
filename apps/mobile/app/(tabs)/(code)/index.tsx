@@ -223,6 +223,7 @@ export default function CodeScreen() {
     hydrated,
     setViewing,
     code,
+    resend,
     reconnect,
     stop,
     closeSession,
@@ -444,6 +445,7 @@ export default function CodeScreen() {
               onStop={() => {
                 if (activeRepo) stop(activeRepo);
               }}
+              onResend={activeRepo ? (id) => resend(activeRepo, id) : undefined}
               sending={sending}
               reconnecting={status !== 'open'}
               composerRef={composerRef}
