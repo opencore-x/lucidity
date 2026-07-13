@@ -20,6 +20,15 @@ export const RESUME_FIRST_OUTPUT_MS = 30_000;
  *  where the phone's own timeout + lost/recover grace already cover the wait. */
 export const RESUME_CODE_FIRST_OUTPUT_MS = 90_000;
 
+/** First-output budget for a resumed coding turn whose Claude Code session is CONFIRMED
+ *  present on disk (see `claudeSessionExists`). A live handle's slow first token is the
+ *  session planning/reading before it answers, not a dead handle hanging — and the phone
+ *  keeps the turn recoverable for 30 min (`LOST_GRACE_MS` in the mobile roomClient) — so
+ *  wait far longer before conceding a memoryless fresh restart (#107). Only an UNBACKED
+ *  handle (pruned, or created under a different cwd) keeps the tight
+ *  `RESUME_CODE_FIRST_OUTPUT_MS` bound, since that one really can hang silently forever. */
+export const RESUME_CODE_LIVE_FIRST_OUTPUT_MS = 10 * 60_000;
+
 /** Idle window for a streaming turn once output has started: reset on every
  *  streamed event, so an actively-producing run is NEVER capped — only one that
  *  emits nothing for this long is treated as hung. Deliberately generous: a coding

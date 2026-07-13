@@ -3,7 +3,14 @@ import type { WorkspaceMode } from '@lucidity/shared';
 import type { RepoEntry } from '../config.js';
 import { resolveRepo } from './repos.js';
 import { ensureWorkspace, snapshotTree, turnChanges, commitWorkspace, recordTurnSnapshot, type Workspace } from './worktree.js';
-import { consumeResumed, isAbortError, RESUME_CODE_FIRST_OUTPUT_MS, STREAM_IDLE_MS } from '../streamDeadline.js';
+import {
+  consumeResumed,
+  isAbortError,
+  RESUME_CODE_FIRST_OUTPUT_MS,
+  RESUME_CODE_LIVE_FIRST_OUTPUT_MS,
+  STREAM_IDLE_MS,
+} from '../streamDeadline.js';
+import { claudeSessionExists } from './claudeSession.js';
 
 /** Absolute backstop for one coding turn, handed to the executor as its hard cap so
  *  its DEFAULT 120s wall-clock timeout can't fire mid-stream and kill an actively
@@ -42,6 +49,8 @@ export interface RunCodeTurnDeps {
   firstOutputDeadlineMs?: number;
   /** Idle deadline (ms): reset on every streamed event; a silent gap this long aborts the turn. Test seam. */
   idleMs?: number;
+  /** Home dir Claude Code's session store lives under (`<home>/.claude/projects/...`). Test seam. */
+  claudeHome?: string;
 }
 
 function msg(e: unknown): string {
@@ -107,7 +116,6 @@ export function codeCommitMessage(prompt: string, summary: string): string {
  */
 export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): Promise<void> {
   const { repos, executor, send, signal, model, baseDir } = deps;
-  const firstOutputMs = deps.firstOutputDeadlineMs ?? RESUME_CODE_FIRST_OUTPUT_MS;
   const idleMs = deps.idleMs ?? STREAM_IDLE_MS;
   const mode: WorkspaceMode = req.mode ?? 'worktree';
 
@@ -156,6 +164,17 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
     send({ type: 'error', requestId: req.id, message: `Could not read the workspace: ${msg(err)}` });
     return;
   }
+
+  // A resumed handle whose Claude Code session is present on disk is LIVE — a slow first
+  // token is it planning, not a dead handle hanging — so give it a generous budget before
+  // conceding a memoryless fresh restart (#107, monitored in #139); the phone keeps it recoverable for
+  // 30 min meanwhile. An unbacked (pruned / cwd-migrated) handle keeps the tight 90s bound,
+  // which is really a dead-hang escape. A `deps` override wins outright (tests).
+  const firstOutputMs =
+    deps.firstOutputDeadlineMs ??
+    (req.resume && claudeSessionExists(ws.path, req.resume, deps.claudeHome)
+      ? RESUME_CODE_LIVE_FIRST_OUTPUT_MS
+      : RESUME_CODE_FIRST_OUTPUT_MS);
 
   const runStream = executor.runStream.bind(executor);
   // Set once we abandon the resume and restart fresh: the `done` we emit then came from a

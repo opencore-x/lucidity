@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentExecutor, ExecutorStreamEvent } from '@lucidity/runtime';
 import { runCodeTurn, codeCommitMessage } from './runCodeTurn.js';
-import { RESUME_FIRST_OUTPUT_MS, RESUME_CODE_FIRST_OUTPUT_MS } from '../streamDeadline.js';
+import { claudeSessionExists } from './claudeSession.js';
+import {
+  RESUME_FIRST_OUTPUT_MS,
+  RESUME_CODE_FIRST_OUTPUT_MS,
+  RESUME_CODE_LIVE_FIRST_OUTPUT_MS,
+} from '../streamDeadline.js';
 
 function initRepo(): string {
   const dir = mkdtempSync(join(tmpdir(), 'lucid-repo-'));
@@ -188,6 +193,37 @@ test('resume first-output deadlines are at least the phone first-token budgets (
   // conversations whenever a resumed coding turn planned for >15s before its first token.
   assert.ok(RESUME_FIRST_OUTPUT_MS >= 30_000, 'pod resume deadline ≥ phone 30s first-token timeout');
   assert.ok(RESUME_CODE_FIRST_OUTPUT_MS >= 90_000, 'code resume deadline ≥ phone 90s first-token timeout');
+  // A handle CONFIRMED live on disk gets more patience than an unbacked one — never less,
+  // or an on-disk session would be abandoned sooner than a pruned one, which is backwards.
+  assert.ok(
+    RESUME_CODE_LIVE_FIRST_OUTPUT_MS >= RESUME_CODE_FIRST_OUTPUT_MS,
+    'a live (on-disk) resume is at least as patient as an unbacked one',
+  );
+});
+
+test('claudeSessionExists: keys the session file by cwd the way Claude Code does', () => {
+  const home = mkdtempSync(join(tmpdir(), 'lucid-home-'));
+  try {
+    // The encoding is verified against a real ~/.claude/projects dir: every `/` and `.` in the
+    // ABSOLUTE cwd becomes `-`, so `.lucidity` yields the telltale double dash.
+    const cwd = '/Users/ankit/.lucidity/worktrees/osm';
+    const key = '-Users-ankit--lucidity-worktrees-osm';
+    const sid = '00000000-0000-7000-8000-000000000000';
+    mkdirSync(join(home, '.claude', 'projects', key), { recursive: true });
+
+    assert.equal(claudeSessionExists(cwd, sid, home), false, 'no session file yet → not a live handle');
+    writeFileSync(join(home, '.claude', 'projects', key, `${sid}.jsonl`), '');
+    assert.equal(claudeSessionExists(cwd, sid, home), true, 'session file present → live handle');
+    assert.equal(claudeSessionExists(cwd, 'some-other-id', home), false, 'a different session id is not this one');
+    assert.equal(
+      claudeSessionExists('/Users/ankit/Projects/osm', sid, home),
+      false,
+      'the same id under a different cwd is not resumable here (mode switch)',
+    );
+    assert.equal(claudeSessionExists(cwd, '', home), false, 'an empty id is never a handle');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test('a resumed turn slow to its first token (within budget) keeps its memory — no fresh retry', async () => {
