@@ -6,7 +6,7 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import * as React from 'react';
 import { Platform } from 'react-native';
 import { HStack, Button, Image, Spacer } from '@expo/ui/swift-ui';
-import { buttonStyle, controlSize, frame, resizable } from '@expo/ui/swift-ui/modifiers';
+import { buttonStyle, controlSize, frame, resizable } from '@/lib/ui/modifiers';
 
 WebBrowser.maybeCompleteAuthSession();
 

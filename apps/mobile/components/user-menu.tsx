@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Host, Menu, Section, Button, Image, Text, ZStack } from '@expo/ui/swift-ui';
-import { frame, glassEffect, resizable, clipShape } from '@expo/ui/swift-ui/modifiers';
+import { frame, glassEffect, resizable, clipShape } from '@/lib/ui/modifiers';
 import { Asset } from 'expo-asset';
 import { useAuth, useUser } from '@clerk/clerk-expo';
 import { useRouter } from 'expo-router';

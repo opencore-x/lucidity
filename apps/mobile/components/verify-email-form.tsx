@@ -16,7 +16,7 @@ import {
   frame,
   listRowSeparator,
   disabled,
-} from '@expo/ui/swift-ui/modifiers';
+} from '@/lib/ui/modifiers';
 
 const MUTED_GRAY = '#8E8E93';
 const RESEND_CODE_INTERVAL_SECONDS = 30;

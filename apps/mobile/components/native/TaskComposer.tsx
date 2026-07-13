@@ -8,7 +8,7 @@ import {
   textFieldStyle,
   background,
   shapes,
-} from '@expo/ui/swift-ui/modifiers';
+} from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 
 const MUTED_GRAY = '#8E8E93';

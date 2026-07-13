@@ -3,7 +3,7 @@ import { View, Alert } from 'react-native';
 import { Stack, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Host, Button, Image, Menu } from '@expo/ui/swift-ui';
-import { buttonStyle, frame } from '@expo/ui/swift-ui/modifiers';
+import { buttonStyle, frame } from '@/lib/ui/modifiers';
 import { ChatGlow } from '@/components/native/ChatGlow';
 import { useEnvStore } from '@/stores/envStore';
 import {

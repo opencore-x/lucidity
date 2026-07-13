@@ -4,7 +4,7 @@ import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePathname } from 'expo-router';
 import { Button, Host, HStack, Spacer, Text } from '@expo/ui/swift-ui';
-import { buttonStyle, frame, glassEffect, padding } from '@expo/ui/swift-ui/modifiers';
+import { buttonStyle, frame, glassEffect, padding } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useToastStore } from '@/stores/toastStore';
 

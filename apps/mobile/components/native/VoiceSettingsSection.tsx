@@ -18,7 +18,7 @@ import {
   foregroundStyle,
   font,
   frame,
-} from '@expo/ui/swift-ui/modifiers';
+} from '@/lib/ui/modifiers';
 import { useEnvStore } from '@/stores/envStore';
 import { useVoiceModels } from '@/hooks/useVoiceModels';
 import { useKokoroStatus, type KokoroStatus } from '@/lib/voice/tts/kokoroBridge';

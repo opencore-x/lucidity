@@ -9,7 +9,7 @@ import {
   shapes,
   onTapGesture,
   opacity,
-} from '@expo/ui/swift-ui/modifiers';
+} from '@/lib/ui/modifiers';
 
 /**
  * A small glass-capsule pill with a text label (no icon) — the glass cousin of the

@@ -13,7 +13,7 @@ import {
   controlSize,
   scaleEffect,
   tint,
-} from '@expo/ui/swift-ui/modifiers';
+} from '@/lib/ui/modifiers';
 import { formatRelativeTime } from '@/utils/helpers';
 import type { Task } from '@lucidity/shared';
 

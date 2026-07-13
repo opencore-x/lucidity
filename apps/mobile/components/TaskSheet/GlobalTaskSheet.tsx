@@ -44,7 +44,7 @@ import {
   textFieldStyle,
   scrollDismissesKeyboard,
   symbolEffect,
-} from '@expo/ui/swift-ui/modifiers';
+} from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSheetStore } from '@/stores/sheetStore';

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Menu, HStack, Image, Text, Button } from '@expo/ui/swift-ui';
-import { glassEffect, padding, foregroundStyle } from '@expo/ui/swift-ui/modifiers';
+import { glassEffect, padding, foregroundStyle } from '@/lib/ui/modifiers';
 import type { Task } from '@lucidity/shared';
 
 const STATUS_OPTIONS = [

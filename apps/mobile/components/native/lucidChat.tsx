@@ -42,7 +42,7 @@ import {
   disabled,
   symbolEffect,
   lineLimit,
-} from '@expo/ui/swift-ui/modifiers';
+} from '@/lib/ui/modifiers';
 import type { WorkspaceMode } from '@lucidity/shared';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import {
