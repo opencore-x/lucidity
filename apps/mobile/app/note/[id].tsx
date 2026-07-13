@@ -14,6 +14,7 @@ import Markdown from 'react-native-markdown-display';
 import { useNote, useWriteNote } from '@/hooks/useNotes';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
+import { ReadableColumn } from '@/components/native/ReadableColumn';
 
 const ACCENT = '#0A84FF';
 const MUTED = '#8E8E93';
@@ -69,7 +70,11 @@ export default function NoteScreen() {
   return (
     <>
       <Stack.Screen
-        options={{ title: note?.title ?? 'Note', headerBackButtonDisplayMode: 'minimal', headerRight }}
+        options={{
+          title: note?.title ?? 'Note',
+          headerBackButtonDisplayMode: 'minimal',
+          headerRight,
+        }}
       />
       <View style={[layout.flex1, { backgroundColor: colors.background }]}>
         {isLoading ? (
@@ -80,44 +85,89 @@ export default function NoteScreen() {
           <KeyboardAvoidingView
             style={{ flex: 1 }}
             behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-            <TextInput
-              value={draft}
-              onChangeText={setDraft}
-              multiline
-              autoFocus
-              placeholder={'# Title\n\nStart writing…'}
-              placeholderTextColor={MUTED}
-              style={{
-                flex: 1,
-                padding: 16,
-                fontSize: 15,
-                lineHeight: 22,
-                color: textColor,
-                fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-                textAlignVertical: 'top',
-              }}
-            />
+            <ReadableColumn style={{ flex: 1 }}>
+              <TextInput
+                value={draft}
+                onChangeText={setDraft}
+                multiline
+                autoFocus
+                placeholder={'# Title\n\nStart writing…'}
+                placeholderTextColor={MUTED}
+                style={{
+                  flex: 1,
+                  padding: 16,
+                  fontSize: 15,
+                  lineHeight: 22,
+                  color: textColor,
+                  fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+                  textAlignVertical: 'top',
+                }}
+              />
+            </ReadableColumn>
           </KeyboardAvoidingView>
         ) : (
           <ScrollView
             contentInsetAdjustmentBehavior="automatic"
             contentContainerStyle={{ padding: 16 }}>
-            <Markdown
-              style={{
-                body: { color: textColor, fontSize: 16, lineHeight: 24 },
-                // color the actual text spans, not just the wrapper (fixes dark mode)
-                text: { color: textColor },
-                heading1: { color: textColor, fontSize: 28, lineHeight: 36, fontWeight: '700', marginTop: 8, marginBottom: 8 },
-                heading2: { color: textColor, fontSize: 22, lineHeight: 30, fontWeight: '700', marginTop: 8, marginBottom: 6 },
-                heading3: { color: textColor, fontSize: 18, lineHeight: 26, fontWeight: '600', marginTop: 6, marginBottom: 4 },
-                link: { color: ACCENT },
-                code_inline: { color: textColor, backgroundColor: codeBg, borderRadius: 4, paddingHorizontal: 4 },
-                fence: { color: textColor, backgroundColor: codeBg, borderRadius: 8, padding: 12 },
-                code_block: { color: textColor, backgroundColor: codeBg, borderRadius: 8, padding: 12 },
-                blockquote: { backgroundColor: codeBg, borderColor: MUTED, borderLeftWidth: 3, paddingHorizontal: 12 },
-              }}>
-              {note?.body ?? ''}
-            </Markdown>
+            <ReadableColumn>
+              <Markdown
+                style={{
+                  body: { color: textColor, fontSize: 16, lineHeight: 24 },
+                  // color the actual text spans, not just the wrapper (fixes dark mode)
+                  text: { color: textColor },
+                  heading1: {
+                    color: textColor,
+                    fontSize: 28,
+                    lineHeight: 36,
+                    fontWeight: '700',
+                    marginTop: 8,
+                    marginBottom: 8,
+                  },
+                  heading2: {
+                    color: textColor,
+                    fontSize: 22,
+                    lineHeight: 30,
+                    fontWeight: '700',
+                    marginTop: 8,
+                    marginBottom: 6,
+                  },
+                  heading3: {
+                    color: textColor,
+                    fontSize: 18,
+                    lineHeight: 26,
+                    fontWeight: '600',
+                    marginTop: 6,
+                    marginBottom: 4,
+                  },
+                  link: { color: ACCENT },
+                  code_inline: {
+                    color: textColor,
+                    backgroundColor: codeBg,
+                    borderRadius: 4,
+                    paddingHorizontal: 4,
+                  },
+                  fence: {
+                    color: textColor,
+                    backgroundColor: codeBg,
+                    borderRadius: 8,
+                    padding: 12,
+                  },
+                  code_block: {
+                    color: textColor,
+                    backgroundColor: codeBg,
+                    borderRadius: 8,
+                    padding: 12,
+                  },
+                  blockquote: {
+                    backgroundColor: codeBg,
+                    borderColor: MUTED,
+                    borderLeftWidth: 3,
+                    paddingHorizontal: 12,
+                  },
+                }}>
+                {note?.body ?? ''}
+              </Markdown>
+            </ReadableColumn>
           </ScrollView>
         )}
       </View>
