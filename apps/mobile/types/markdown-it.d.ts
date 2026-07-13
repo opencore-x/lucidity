@@ -10,6 +10,8 @@ declare module 'markdown-it' {
     markup: string;
     nesting: number;
     level: number;
+    /** [lineStart, lineEnd) of the block's source, or null for inline/generated tokens. */
+    map: [number, number] | null;
     children: MarkdownItToken[] | null;
   }
 
