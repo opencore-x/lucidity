@@ -20,6 +20,17 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.lucidity.app',
+    infoPlist: {
+      // iPhone stays portrait (the top-level `orientation: 'portrait'`), but iPad gets all four so
+      // it's a real large-screen app instead of a portrait-locked phone blow-up. iOS reads the
+      // `~ipad` variant on iPad and falls back to the base key everywhere else. (M9 #298)
+      'UISupportedInterfaceOrientations~ipad': [
+        'UIInterfaceOrientationPortrait',
+        'UIInterfaceOrientationPortraitUpsideDown',
+        'UIInterfaceOrientationLandscapeLeft',
+        'UIInterfaceOrientationLandscapeRight',
+      ],
+    },
     entitlements: {
       'com.apple.security.application-groups': ['group.com.lucidity.app'],
     },
