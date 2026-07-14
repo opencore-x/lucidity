@@ -1,8 +1,9 @@
 import * as React from 'react';
-import { View } from 'react-native';
+import { View, useWindowDimensions } from 'react-native';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
+import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { Host, List, VStack, Button, Text as UIText } from '@expo/ui/swift-ui';
 import {
   listStyle,
@@ -35,10 +36,19 @@ export function AuthScreen({
 }) {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
+  const { width: windowWidth } = useWindowDimensions();
+  const largeScreen = useIsLargeScreen();
+  // Center the auth form into a readable column on a wide iPad; no-op on a phone (#305).
+  const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
   return (
     <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
       <Host style={{ flex: 1 }} colorScheme={scheme}>
-        <List modifiers={[listStyle('insetGrouped'), listSectionSpacing('compact')]}>
+        <List
+          modifiers={[
+            listStyle('insetGrouped'),
+            listSectionSpacing('compact'),
+            padding({ horizontal: gutter }),
+          ]}>
           <VStack
             spacing={4}
             alignment="leading"
