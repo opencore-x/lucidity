@@ -36,6 +36,7 @@ import {
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
+import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { useQueryClient } from '@tanstack/react-query';
 import { Text } from '@/components/ui/text';
 import { UserMenu } from '@/components/user-menu';
@@ -123,8 +124,14 @@ export default function MilestoneScreen() {
   // skip it and show "Edit" directly. insetGrouped content width ≈ window minus the
   // grouped section margins + row insets (~64pt total).
   const { width: windowWidth } = useWindowDimensions();
+  const largeScreen = useIsLargeScreen();
+  // On a wide iPad the list is clamped to a centered readable column (the ZStack gutter below), so
+  // the overflow estimate must use that capped width — the raw window would read ~157 chars/line
+  // and make "Read more" all but disappear. min() means phones are unchanged. (#302)
+  const contentWidth = Math.min(windowWidth, READABLE_CONTENT_WIDTH) - 64;
+  const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
   const descOverflows = milestone?.description
-    ? descriptionOverflowsPreview(milestone.description, windowWidth - 64)
+    ? descriptionOverflowsPreview(milestone.description, contentWidth)
     : false;
 
   const rootTasks = React.useMemo(
@@ -264,7 +271,10 @@ export default function MilestoneScreen() {
         <Host style={{ flex: 1 }} colorScheme={scheme}>
           <ZStack
             alignment="bottom"
-            modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
+            modifiers={[
+              frame({ maxWidth: Infinity, maxHeight: Infinity }),
+              padding({ horizontal: gutter }),
+            ]}>
             <List
               modifiers={[
                 listStyle('insetGrouped'),
