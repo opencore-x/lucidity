@@ -1129,10 +1129,11 @@ export function ChatSurface({
                 scrolled up, but that signal only ever fed the hidden arrow and stuck `false` (so
                 they read as permanently faded), and `scaleEffect` on a Menu label misaligned its
                 tap region, dropping taps through to the composer behind. */}
-            {fab}
-            {/* Sits below the session fabs (last child = nearest the composer); only present while a
-                reply is being spoken. */}
+            {/* Kept ABOVE the session fabs (first child = highest): it only shows while a reply is
+                being spoken, so parking it here means its appear/disappear never shifts the two
+                established fabs below it. */}
             <StopSpeakingFab scheme={scheme} />
+            {fab}
           </VStack>
           {/* The real composer stays mounted (drafts survive) but slides down + fades while
               scrolling history. `.offset` keeps the original hit-frame, so `disabled` is what

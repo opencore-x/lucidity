@@ -464,18 +464,9 @@ export default function CodeScreen() {
               }
               fab={
                 activeRepo ? (
-                  // Two circles, stacked by ChatSurface's fab column: the session's controls sit
-                  // above the session switcher, which keeps the slot nearest the thumb.
+                  // Two circles, stacked by ChatSurface's fab column: the session switcher sits
+                  // above the session's controls, which keeps the controls nearest the thumb.
                   <>
-                    <SessionActionsMenu
-                      mode={activeMode}
-                      inPlace={inPlace}
-                      scrim={FAB_SCRIM[scheme]}
-                      onSelectWorkspace={switchWorkspace}
-                      onShare={() => void shareConversation(messages, shortRepo(activeRepo))}
-                      onClear={() => clearSession(activeRepo)}
-                      onClose={() => closeSession(activeRepo)}
-                    />
                     <SessionMenu
                       repos={openRepos}
                       active={activeRepo}
@@ -487,6 +478,15 @@ export default function CodeScreen() {
                         composerRef.current?.dismissKeyboard();
                         setShowWheel(true);
                       }}
+                    />
+                    <SessionActionsMenu
+                      mode={activeMode}
+                      inPlace={inPlace}
+                      scrim={FAB_SCRIM[scheme]}
+                      onSelectWorkspace={switchWorkspace}
+                      onShare={() => void shareConversation(messages, shortRepo(activeRepo))}
+                      onClear={() => clearSession(activeRepo)}
+                      onClose={() => closeSession(activeRepo)}
                     />
                   </>
                 ) : null
