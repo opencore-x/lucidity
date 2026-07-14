@@ -34,7 +34,11 @@ function Tabs() {
     // onScrollDown: the tab bar collapses to a compact pill as you scroll a transcript, and
     // the accessory rides down into the `inline` placement alongside it (see usePlacement in
     // LucidAccessory). Needs a scroll view the tab controller can observe — verify on device.
-    <NativeTabs minimizeBehavior="onScrollDown">
+    // sidebarAdaptable: on iPadOS 18+ the native tab bar adopts a sidebar (macOS too); no effect on
+    // iPhone. This is the iPad "make it a real large-screen app" win — tab navigation becomes a
+    // left sidebar instead of a bottom bar. Verify on the iPad Pro that the role="search" Lucid pod
+    // and the BottomAccessory still read correctly in sidebar mode. (M9 #306/#307)
+    <NativeTabs minimizeBehavior="onScrollDown" sidebarAdaptable>
       {showAccessory ? (
         <NativeTabs.BottomAccessory>
           <LucidAccessory />
