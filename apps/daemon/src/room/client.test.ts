@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { ExecutorStreamEvent, LucidHarness } from '@lucidity/runtime';
-import { dispatchRequest, roomUrl, type DispatchDeps } from './client.js';
+import { createHeartbeat, dispatchRequest, roomUrl, type DispatchDeps } from './client.js';
 
 // Valid uuidv7 ids (version nibble 7, variant nibble 8) so HarnessRequestSchema accepts them.
 const rid = (n: number) => `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
@@ -209,6 +209,49 @@ test('code → the phone\'s workspace mode and expected branch reach the handler
   assert.equal((seen[1] as { mode?: string }).mode, undefined);
   assert.equal((seen[1] as { expectedBranch?: string }).expectedBranch, undefined);
   assert.equal(sent.length, 0, 'the handler replies, not the dispatcher');
+});
+
+function fakeSocket() {
+  const calls = { ping: 0, terminate: 0 };
+  return {
+    calls,
+    socket: {
+      ping: () => void calls.ping++,
+      terminate: () => void calls.terminate++,
+    },
+  };
+}
+
+test('heartbeat pings each tick and never terminates while pongs arrive (#146)', () => {
+  const { calls, socket } = fakeSocket();
+  const hb = createHeartbeat(socket, 2);
+  for (let i = 0; i < 5; i++) {
+    hb.tick(); // interval fires
+    hb.markAlive(); // pong (or any inbound frame) answers it
+  }
+  assert.equal(calls.ping, 5);
+  assert.equal(calls.terminate, 0);
+});
+
+test('heartbeat terminates a half-open socket after deadAfterMisses unanswered pings (#146)', () => {
+  const { calls, socket } = fakeSocket();
+  const hb = createHeartbeat(socket, 2);
+  hb.tick(); // ping #1, missed=1
+  hb.tick(); // ping #2, missed=2
+  hb.tick(); // missed>=2 → terminate, no further ping
+  assert.equal(calls.ping, 2);
+  assert.equal(calls.terminate, 1);
+});
+
+test('heartbeat markAlive resets the miss counter so a late pong rescues the socket (#146)', () => {
+  const { calls, socket } = fakeSocket();
+  const hb = createHeartbeat(socket, 2);
+  hb.tick(); // ping #1, missed=1
+  hb.markAlive(); // pong lands just in time → missed=0
+  hb.tick(); // ping #2, missed=1
+  hb.tick(); // ping #3, missed=2
+  assert.equal(calls.ping, 3);
+  assert.equal(calls.terminate, 0);
 });
 
 test('roomUrl upgrades http→ws and https→wss and sets role=daemon', () => {

@@ -187,6 +187,54 @@ export interface RoomClientHandle {
 
 const MAX_BACKOFF_MS = 30_000;
 
+// Client-side liveness watchdog (#146). The `ws` package auto-answers the server's
+// protocol pings, so the SERVER always sees us as alive — but nothing tells the daemon
+// when its OWN socket has gone half-open (the Mac's Wi-Fi dropped or its LAN IP changed,
+// leaving a zombie ESTABLISHED socket the OS never RSTs). No 'close'/'error' ever fires,
+// so the server reaps that socket in ~15s and the phone shows daemon=false while the
+// daemon sits "connected" forever and never re-dials. So we ping on our own interval and
+// force a reconnect when pings go unanswered. 15s matches the server's sweep cadence; two
+// missed pongs ≈ 30-45s of silence before we terminate — tolerant of one dropped pong.
+const HEARTBEAT_MS = 15_000;
+const DEAD_AFTER_MISSES = 2;
+
+/** The tiny `ws` surface the heartbeat drives — kept minimal so it's unit-testable with a fake. */
+export interface HeartbeatSocket {
+  ping(): void;
+  terminate(): void;
+}
+
+export interface Heartbeat {
+  /** Mark the socket alive. Call on every inbound frame, pong included. */
+  markAlive(): void;
+  /** One watchdog interval: terminate a silent socket, else send the next ping. */
+  tick(): void;
+}
+
+/**
+ * Build a liveness watchdog for one open socket. Each {@link Heartbeat.tick} either
+ * forces the socket closed (once `deadAfterMisses` pings have gone unanswered — the
+ * signature of a half-open zombie) or sends the next ping; {@link Heartbeat.markAlive}
+ * resets the miss counter. `terminate()` surfaces as the socket's `close`, which drives
+ * the existing backoff reconnect.
+ */
+export function createHeartbeat(socket: HeartbeatSocket, deadAfterMisses = DEAD_AFTER_MISSES): Heartbeat {
+  let missed = 0;
+  return {
+    markAlive() {
+      missed = 0;
+    },
+    tick() {
+      if (missed >= deadAfterMisses) {
+        socket.terminate();
+        return;
+      }
+      missed++;
+      socket.ping();
+    },
+  };
+}
+
 /** Build the daemon's room URL from the API base, upgrading the scheme to ws/wss.
  *  `machine` is advertised to the server for the phone's presence UI. */
 export function roomUrl(apiUrl: string, machine?: string): string {
@@ -231,6 +279,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     if (stopped) return;
     const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${config.apiKey}` } });
     socket = ws;
+    const heartbeat = createHeartbeat(ws);
+    let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
     const send = (obj: unknown) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
     };
@@ -238,8 +288,18 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     ws.on('open', () => {
       attempt = 0;
       log(`connected to ${url}`);
+      // Watch our own liveness (#146): a half-open socket never fires 'close', so without
+      // this ping loop a dropped network leaves the daemon falsely "connected" and offline
+      // to the phone. A terminate() from the watchdog surfaces as 'close' → reconnect.
+      heartbeat.markAlive();
+      heartbeatTimer = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) heartbeat.tick();
+      }, HEARTBEAT_MS);
+      heartbeatTimer.unref?.();
     });
+    ws.on('pong', () => heartbeat.markAlive());
     ws.on('message', (data: Buffer | ArrayBuffer | Buffer[]) => {
+      heartbeat.markAlive();
       const raw = Array.isArray(data) ? Buffer.concat(data).toString() : data.toString();
       void dispatchRequest(raw, {
         harness,
@@ -275,6 +335,10 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       });
     });
     ws.on('close', () => {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
       if (socket === ws) socket = null;
       scheduleReconnect();
     });
