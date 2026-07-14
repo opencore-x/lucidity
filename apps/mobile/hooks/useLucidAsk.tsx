@@ -45,6 +45,10 @@ export interface AskMessage {
    *  instant the short summary replaces it in `text` at settle. Retained so the bubble can offer a
    *  hidden-by-default "Show working" disclosure — the transcript stays clean, the log survives. */
   log?: string;
+  /** Set on a settled cut-off/errored reply once the user has tapped Resend, so its Resend button
+   *  retires instead of lingering to spawn duplicate turns on every tap. The failed bubble (and its
+   *  status line) stays as history — only the retry affordance goes. */
+  resent?: boolean;
 }
 
 /** Resolve the REST API base the same way api/client.ts does (env toggle → build config → default). */
@@ -570,6 +574,12 @@ function useLucidAskState() {
       if (idx < 1) return;
       const prompt = msgs.slice(0, idx).reverse().find((m) => m.role === 'user')?.text;
       if (!prompt) return;
+      // Retire this reply's Resend affordance the instant we retry, so it can't be tapped again to
+      // spawn duplicate turns (it otherwise stays 'incomplete'/'error' forever and keeps the button).
+      setSessions((prev) => ({
+        ...prev,
+        [session]: (prev[session] ?? []).map((m) => (m.id === lucidId ? { ...m, resent: true } : m)),
+      }));
       if (session === CHAT_SESSION) ask(prompt);
       else code(session, prompt);
     },

@@ -51,6 +51,7 @@ import {
   disabled,
   symbolEffect,
   lineLimit,
+  controlSize,
 } from '@/lib/ui/modifiers';
 import type { WorkspaceMode } from '@lucidity/shared';
 import { MarkdownView } from '@/components/native/MarkdownView';
@@ -709,12 +710,12 @@ const LucidBubble = React.memo(function LucidBubble({
   // one-tap re-send of the prompt behind it. Not during 'interrupted' — that's still trying to
   // reconnect/recover on its own, so a manual resend would race it.
   const resendButton =
-    (msg.state === 'incomplete' || msg.state === 'error') && onResend ? (
+    (msg.state === 'incomplete' || msg.state === 'error') && !msg.resent && onResend ? (
       <Button
         systemImage="arrow.clockwise"
         label="Resend"
         onPress={() => onResend(msg.id)}
-        modifiers={[buttonStyle('borderless')]}
+        modifiers={[buttonStyle('borderless'), controlSize('small')]}
       />
     ) : null;
   // Copy the diff for a coding turn that changed something, else the raw markdown reply/summary.
