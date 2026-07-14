@@ -1101,13 +1101,14 @@ export function ChatSurface({
             can't get stuck hidden because tapping anywhere in the transcript brings it straight
             back (see the `onTapGesture` above). */}
         <VStack
-          spacing={4}
+          spacing={12}
           alignment="trailing"
           modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: gutter })]}>
           {/* A right-aligned column holding the caller's session fabs, offset so it stays visible in
               both composer states. `.offset` shifts only the rendered pixels, not the layout slot, so
               the fab keeps its slot just above the composer's and we nudge from there:
-                • composer shown  → sit at the natural slot (4pt above the input).
+                • composer shown  → sit at the natural slot (12pt above the input, matching the
+                  inter-fab gap so the whole stack reads as evenly spaced).
                 • composer hidden → the input has slid 180pt down and faded out, leaving the fab's slot
                   floating high, so drop the fab down into the strip the composer just vacated.
               Overlapping the composer's (now empty) slot there is safe because it's `disabled` while
@@ -1128,10 +1129,10 @@ export function ChatSurface({
                 scrolled up, but that signal only ever fed the hidden arrow and stuck `false` (so
                 they read as permanently faded), and `scaleEffect` on a Menu label misaligned its
                 tap region, dropping taps through to the composer behind. */}
-            {/* Sits above the session fabs (first child = highest) so the established fabs keep their
-                slot nearest the composer; only present while a reply is being spoken. */}
-            <StopSpeakingFab scheme={scheme} />
             {fab}
+            {/* Sits below the session fabs (last child = nearest the composer); only present while a
+                reply is being spoken. */}
+            <StopSpeakingFab scheme={scheme} />
           </VStack>
           {/* The real composer stays mounted (drafts survive) but slides down + fades while
               scrolling history. `.offset` keeps the original hit-frame, so `disabled` is what
