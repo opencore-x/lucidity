@@ -840,6 +840,7 @@ export function ChatSurface({
   placeholder,
   onSubmit,
   onStop,
+  onChangeText,
   sending,
   reconnecting = false,
   onResend,
@@ -856,6 +857,8 @@ export function ChatSurface({
   placeholder: string;
   onSubmit: (text: string) => void;
   onStop: () => void;
+  /** Fires on every composer text change so a surface can persist a per-session draft. */
+  onChangeText?: (text: string) => void;
   sending: boolean;
   /** Voice-mode wiring, supplied only by the Ask Lucid pod (#290). Absent → text-only. */
   voice?: ComposerVoice;
@@ -1151,6 +1154,7 @@ export function ChatSurface({
               placeholder={placeholder}
               onSubmit={onSubmit}
               onStop={onStop}
+              onChangeText={onChangeText}
               disabled={sending}
               voice={voice}
             />
