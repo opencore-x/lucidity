@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert } from 'react-native';
+import { Alert, useWindowDimensions } from 'react-native';
 import {
   Host,
   List,
@@ -15,6 +15,7 @@ import {
   Spacer,
 } from '@expo/ui/swift-ui';
 import {
+  padding,
   listStyle,
   scrollDismissesKeyboard,
   frame,
@@ -31,6 +32,7 @@ import {
 } from '@/lib/ui/modifiers';
 import type { WorkspaceMode } from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
+import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { useRouter } from 'expo-router';
 import { findGlowVariant } from '@/components/native/glowVariants';
 import { VoiceSettingsSection } from '@/components/native/VoiceSettingsSection';
@@ -105,6 +107,10 @@ export default function SettingsScreen() {
   const router = useRouter();
   // iOS systemBlue (adaptive) for the non-destructive action rows.
   const accent = scheme === 'dark' ? '#0A84FF' : '#007AFF';
+  const { width: windowWidth } = useWindowDimensions();
+  const largeScreen = useIsLargeScreen();
+  // Center the grouped list into a readable column on a wide iPad; no-op on a phone (#303).
+  const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
 
   const { data: apiKeyData, isLoading } = useApiKey();
   const createApiKey = useCreateApiKey();
@@ -209,7 +215,12 @@ export default function SettingsScreen() {
 
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
-      <List modifiers={[listStyle('insetGrouped'), scrollDismissesKeyboard('interactively')]}>
+      <List
+        modifiers={[
+          listStyle('insetGrouped'),
+          scrollDismissesKeyboard('interactively'),
+          padding({ horizontal: gutter }),
+        ]}>
         <Section title="API Key" footer={<Text>{API_KEY_FOOTER}</Text>}>
           {isLoading ? (
             <HStack>
@@ -295,8 +306,9 @@ export default function SettingsScreen() {
           title="Chat Glow"
           footer={
             <Text>
-              The ambient glow behind the Ask Lucid chat. Subtle styles keep a faint glow between messages; others
-              appear only while Lucid is thinking. Tap the style to preview and choose.
+              The ambient glow behind the Ask Lucid chat. Subtle styles keep a faint glow between
+              messages; others appear only while Lucid is thinking. Tap the style to preview and
+              choose.
             </Text>
           }>
           <ActionRow
@@ -314,11 +326,18 @@ export default function SettingsScreen() {
 
         <VoiceSettingsSection accent={accent} />
 
-        <Section footer={<Text>Show developer options, like switching which backend the app talks to.</Text>}>
+        <Section
+          footer={
+            <Text>Show developer options, like switching which backend the app talks to.</Text>
+          }>
           <HStack>
             <Text>Developer Mode</Text>
             <Spacer />
-            <Toggle isOn={developerMode} onIsOnChange={setDeveloperMode} modifiers={[labelsHidden()]} />
+            <Toggle
+              isOn={developerMode}
+              onIsOnChange={setDeveloperMode}
+              modifiers={[labelsHidden()]}
+            />
           </HStack>
         </Section>
 
@@ -357,11 +376,14 @@ export default function SettingsScreen() {
             <HStack>
               <Text>Room follows environment</Text>
               <Spacer />
-              <Toggle isOn={roomFollowsEnv} onIsOnChange={setRoomFollowsEnv} modifiers={[labelsHidden()]} />
+              <Toggle
+                isOn={roomFollowsEnv}
+                onIsOnChange={setRoomFollowsEnv}
+                modifiers={[labelsHidden()]}
+              />
             </HStack>
           </Section>
         ) : null}
-
       </List>
     </Host>
   );
