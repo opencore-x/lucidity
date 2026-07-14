@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View, ActivityIndicator, Alert, ActionSheetIOS } from 'react-native';
+import { View, ActivityIndicator, Alert, ActionSheetIOS, useWindowDimensions } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import {
   Host,
@@ -30,6 +30,7 @@ import {
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
+import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { useQueryClient } from '@tanstack/react-query';
 import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
@@ -69,6 +70,10 @@ export default function MilestonesScreen() {
   const setSelectedProjectId = useMilestoneFilterStore((s) => s.setSelectedProjectId);
   // The composer for naming a new milestone; pendingProjectId is the project it lands in.
   const [pendingProjectId, setPendingProjectId] = React.useState<string | null>(null);
+  const { width: windowWidth } = useWindowDimensions();
+  const largeScreen = useIsLargeScreen();
+  // Center the list + composer into a readable column on a wide iPad; no-op on a phone (#304).
+  const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
 
   const projectsWithMilestones = React.useMemo(() => {
     const projectIds = new Set(milestones.map((m) => m.projectId));
@@ -175,7 +180,10 @@ export default function MilestonesScreen() {
         <Host style={{ flex: 1 }} colorScheme={scheme}>
           <ZStack
             alignment="bottom"
-            modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
+            modifiers={[
+              frame({ maxWidth: Infinity, maxHeight: Infinity }),
+              padding({ horizontal: gutter }),
+            ]}>
             <List
               modifiers={[
                 listStyle('insetGrouped'),
