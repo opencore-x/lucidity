@@ -1,17 +1,12 @@
 import * as React from 'react';
-import { View, ActivityIndicator, Alert } from 'react-native';
+import { View, ActivityIndicator, Alert, useWindowDimensions } from 'react-native';
 import { Stack, useRouter, type Href } from 'expo-router';
 import { Host, List, Text as UIText } from '@expo/ui/swift-ui';
-import {
-  listStyle,
-  refreshable,
-  frame,
-  foregroundStyle,
-  padding,
-} from '@/lib/ui/modifiers';
+import { listStyle, refreshable, frame, foregroundStyle, padding } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
+import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { NoteRow } from '@/components/native/NoteRow';
@@ -26,6 +21,10 @@ export default function NotesScreen() {
 
   const { data: notes = [], isLoading, refetch } = useNotes();
   const writeNote = useWriteNote();
+  const { width: windowWidth } = useWindowDimensions();
+  const largeScreen = useIsLargeScreen();
+  // Center the grouped list into a readable column on a wide iPad; no-op on a phone (#304).
+  const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
 
   const onRefresh = React.useCallback(async () => {
     await refetch();
@@ -33,7 +32,8 @@ export default function NotesScreen() {
 
   const openNote = React.useCallback(
     // The /note/[id] route is real; expo-router regenerates typed-route defs on dev start.
-    (path: string) => router.push({ pathname: '/note/[id]', params: { id: path } } as unknown as Href),
+    (path: string) =>
+      router.push({ pathname: '/note/[id]', params: { id: path } } as unknown as Href),
     [router]
   );
 
@@ -45,7 +45,10 @@ export default function NotesScreen() {
       const title = fileName.replace(/\.md$/i, '');
       try {
         await writeNote.mutateAsync({ path: fileName, content: `# ${title}\n\n`, mode: 'create' });
-        router.push({ pathname: '/note/[id]', params: { id: fileName, edit: '1' } } as unknown as Href);
+        router.push({
+          pathname: '/note/[id]',
+          params: { id: fileName, edit: '1' },
+        } as unknown as Href);
       } catch (e) {
         Alert.alert('Could not create note', e instanceof Error ? e.message : String(e));
       }
@@ -78,7 +81,12 @@ export default function NotesScreen() {
       <Stack.Screen options={{ title: 'Notes', headerRight }} />
       <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
         <Host style={{ flex: 1 }} colorScheme={scheme}>
-          <List modifiers={[listStyle('insetGrouped'), refreshable(onRefresh)]}>
+          <List
+            modifiers={[
+              listStyle('insetGrouped'),
+              refreshable(onRefresh),
+              padding({ horizontal: gutter }),
+            ]}>
             {notes.length === 0 ? (
               <UIText
                 modifiers={[
