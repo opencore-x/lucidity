@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
   Modal,
   TextInput,
+  ScrollView as RNScrollView,
   useWindowDimensions,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -312,42 +313,123 @@ function useRevealedText(target: string, streaming: boolean): string {
   return shown;
 }
 
+/** A read-only sheet that renders a message as fully selectable text, so any word or line
+ *  can be dragged out with the system callout (Copy / Look Up / Share). The long-press menu
+ *  reserves the whole-bubble gesture, so this is how you grab just part of a reply. */
+function SelectTextSheet({
+  visible,
+  text,
+  dark,
+  onClose,
+}: {
+  visible: boolean;
+  text: string;
+  dark: boolean;
+  onClose: () => void;
+}) {
+  const c = COLORS[dark ? 'dark' : 'light'];
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable
+        onPress={onClose}
+        style={{
+          flex: 1,
+          backgroundColor: 'rgba(0,0,0,0.45)',
+          justifyContent: 'center',
+          padding: 22,
+        }}>
+        <Pressable
+          onPress={() => {}}
+          style={{
+            backgroundColor: c.card,
+            borderRadius: 16,
+            borderWidth: 1,
+            borderColor: c.border,
+            maxHeight: '80%',
+          }}>
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingHorizontal: 18,
+              paddingTop: 16,
+              paddingBottom: 10,
+            }}>
+            <Text style={{ color: c.foreground, fontSize: 17, fontWeight: '600' }}>Select text</Text>
+            <Pressable onPress={onClose} hitSlop={8}>
+              <Text style={{ color: ACCENT, fontSize: 16, fontWeight: '600' }}>Done</Text>
+            </Pressable>
+          </View>
+          <RNScrollView
+            style={{ flexShrink: 1 }}
+            contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 20 }}>
+            <Text selectable style={{ color: c.foreground, fontSize: 16, lineHeight: 23 }}>
+              {text}
+            </Text>
+          </RNScrollView>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
 /** Wrap a message in the native long-press context menu — SwiftUI gives the lift,
- *  blur backdrop, and haptic for free. Always offers Copy; `speakText` adds a Speak/Stop
- *  item (used for Lucid replies) that reads it aloud via the active TTS voice. Empty → no menu. */
+ *  blur backdrop, and haptic for free. Always offers Copy and Select Text (opens
+ *  {@link SelectTextSheet} so part of a reply can be grabbed); `speakText` adds a
+ *  Speak/Stop item (Lucid replies) that reads it aloud via the active TTS voice.
+ *  Empty → no menu. */
 function CopyContextMenu({
   text,
   speakText,
+  dark,
   children,
 }: {
   text: string;
   speakText?: string;
+  dark: boolean;
   children: React.ReactNode;
 }) {
   const speaking = useAloudSpeaking();
+  const [selecting, setSelecting] = React.useState(false);
   if (!text) return <>{children}</>;
   return (
-    <ContextMenu>
-      <ContextMenu.Items>
-        <Button
-          systemImage="doc.on.doc"
-          label="Copy"
-          onPress={() => void Clipboard.setStringAsync(text)}
-        />
-        {speakText ? (
-          speaking ? (
-            <Button systemImage="stop.fill" label="Stop" onPress={() => void stopAloud()} />
-          ) : (
-            <Button
-              systemImage="speaker.wave.2.fill"
-              label="Speak"
-              onPress={() => void speakAloud(speakText)}
-            />
-          )
-        ) : null}
-      </ContextMenu.Items>
-      <ContextMenu.Trigger>{children}</ContextMenu.Trigger>
-    </ContextMenu>
+    <>
+      <ContextMenu>
+        <ContextMenu.Items>
+          <Button
+            systemImage="doc.on.doc"
+            label="Copy"
+            onPress={() => void Clipboard.setStringAsync(text)}
+          />
+          <Button
+            systemImage="character.cursor.ibeam"
+            label="Select Text"
+            // Let the native context menu finish dismissing before presenting the RN modal;
+            // presenting mid-dismiss can silently drop the sheet on iOS.
+            onPress={() => setTimeout(() => setSelecting(true), 200)}
+          />
+          {speakText ? (
+            speaking ? (
+              <Button systemImage="stop.fill" label="Stop" onPress={() => void stopAloud()} />
+            ) : (
+              <Button
+                systemImage="speaker.wave.2.fill"
+                label="Speak"
+                onPress={() => void speakAloud(speakText)}
+              />
+            )
+          ) : null}
+        </ContextMenu.Items>
+        <ContextMenu.Trigger>{children}</ContextMenu.Trigger>
+      </ContextMenu>
+      <SelectTextSheet
+        visible={selecting}
+        text={text}
+        dark={dark}
+        onClose={() => setSelecting(false)}
+      />
+    </>
   );
 }
 
@@ -363,7 +445,7 @@ const UserBubble = React.memo(function UserBubble({
 }) {
   return (
     <VStack alignment="trailing" modifiers={[frame({ maxWidth: Infinity, alignment: 'trailing' })]}>
-      <CopyContextMenu text={text}>
+      <CopyContextMenu text={text} dark={scheme === 'dark'}>
         <UIText
           modifiers={[
             foregroundStyle(BUBBLE_FG[scheme]),
@@ -585,6 +667,26 @@ function ToolLine({ tools, working }: { tools: ToolMark[]; working: boolean }) {
   );
 }
 
+/** Hidden-by-default disclosure for a coding turn's streamed working log (the long live narration
+ *  the short summary replaces at settle — see AskMessage.log). A single native toggle keeps the
+ *  transcript clean while leaving the full log one tap away. */
+function WorkingLog({ log, dark }: { log: string; dark: boolean }) {
+  const [open, setOpen] = React.useState(false);
+  return (
+    <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading]}>
+      <Button onPress={() => setOpen((v) => !v)} modifiers={[buttonStyle('plain')]}>
+        <HStack spacing={4}>
+          <Image systemName={open ? 'chevron.down' : 'chevron.right'} size={11} color={MUTED} />
+          <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 })]}>
+            {open ? 'Hide working' : 'Show working'}
+          </UIText>
+        </HStack>
+      </Button>
+      {open ? <MarkdownView content={log} dark={dark} /> : null}
+    </VStack>
+  );
+}
+
 const LucidBubble = React.memo(function LucidBubble({
   msg,
   dark,
@@ -615,8 +717,11 @@ const LucidBubble = React.memo(function LucidBubble({
         modifiers={[buttonStyle('borderless')]}
       />
     ) : null;
-  // Copy the diff for a coding turn, else the raw markdown reply.
-  const copyText = msg.diff ?? msg.text;
+  // Copy the diff for a coding turn that changed something, else the raw markdown reply/summary.
+  // A no-change coding turn has diff === '' (not nullish), so `??` wouldn't fall through — and an
+  // empty copyText makes CopyContextMenu bail out entirely, taking Speak with it. Prefer a
+  // non-blank diff, else the text, so the menu always shows on a settled reply.
+  const copyText = msg.diff?.trim() ? msg.diff : msg.text;
   const thinkingWord = useThinkingWord(working && !hasBody);
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(msg.text, working);
@@ -653,7 +758,7 @@ const LucidBubble = React.memo(function LucidBubble({
     msg.diff && msg.diff.length > 6000 ? msg.diff.slice(0, 6000) + '\n…(truncated)' : msg.diff;
 
   return (
-    <CopyContextMenu text={copyText} speakText={msg.text || undefined}>
+    <CopyContextMenu text={copyText} speakText={msg.text || undefined} dark={dark}>
       <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading]}>
         {msg.freshStart ? (
           // The daemon couldn't resume the prior session and answered fresh — this reply has no
@@ -683,6 +788,7 @@ const LucidBubble = React.memo(function LucidBubble({
             ) : null}
           </>
         ) : null}
+        {msg.log ? <WorkingLog log={msg.log} dark={dark} /> : null}
         {abnormal ? (
           <TurnStatus state={msg.state} note={msg.note} hasBody reconnecting={reconnecting} />
         ) : null}
@@ -701,6 +807,25 @@ const LucidBubble = React.memo(function LucidBubble({
  *  composer with `prompt` (educates on what Lucid can do without committing an action). */
 type SFSymbol = NonNullable<React.ComponentProps<typeof Image>['systemName']>;
 export type Suggestion = { icon: SFSymbol; label: string; prompt: string };
+
+/** A floating stop button that surfaces only while a reply is being read aloud, so the speech can
+ *  be silenced with a single tap instead of long-pressing the bubble to reach the menu's Stop. Same
+ *  glass platter as the other chat fabs; it unmounts the instant speech ends. The context-menu Stop
+ *  item stays too — this is an additional shortcut, not a replacement. */
+function StopSpeakingFab({ scheme }: { scheme: 'dark' | 'light' }) {
+  const speaking = useAloudSpeaking();
+  if (!speaking) return null;
+  return (
+    <Button onPress={() => void stopAloud()} modifiers={[buttonStyle('plain')]}>
+      <Image
+        systemName="speaker.slash.fill"
+        size={FAB_ICON_SIZE}
+        color={ACCENT}
+        modifiers={fabGlass(FAB_DIAMETER, FAB_SCRIM[scheme])}
+      />
+    </Button>
+  );
+}
 
 /**
  * The transcript + pinned composer, shared by both Lucid surfaces. A ZStack floats
@@ -1002,6 +1127,9 @@ export function ChatSurface({
                 scrolled up, but that signal only ever fed the hidden arrow and stuck `false` (so
                 they read as permanently faded), and `scaleEffect` on a Menu label misaligned its
                 tap region, dropping taps through to the composer behind. */}
+            {/* Sits above the session fabs (first child = highest) so the established fabs keep their
+                slot nearest the composer; only present while a reply is being spoken. */}
+            <StopSpeakingFab scheme={scheme} />
             {fab}
           </VStack>
           {/* The real composer stays mounted (drafts survive) but slides down + fades while
