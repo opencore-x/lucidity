@@ -42,6 +42,13 @@ export interface SttStartOptions {
   lang?: string;
 }
 
+/** A pre-synthesized utterance, ready to play. `play()` resolves when playback finishes (or is
+ *  stopped). Produced by {@link TtsEngine.synthesize} so a caller can synthesize the next sentence
+ *  while the current one is still playing. */
+export interface TtsClip {
+  play(): Promise<void>;
+}
+
 /** Text-to-speech engine. */
 export interface TtsEngine {
   readonly id: string;
@@ -50,6 +57,12 @@ export interface TtsEngine {
   /** Speak `text`. Resolves when the utterance has been *queued* (not when it finishes —
    *  use `opts.onDone` for that), so callers can pipeline sentences without gaps. */
   speak(text: string, opts?: TtsSpeakOptions): Promise<void>;
+  /** Optional split of `speak()` into synthesize-now / play-later. A synthesis-heavy on-device
+   *  voice (Kokoro runs model inference per sentence) otherwise leaves a multi-second gap between
+   *  sentences, because the next sentence is only synthesized once the current finishes playing.
+   *  Returning a {@link TtsClip} lets the caller kick off the next synthesis DURING playback, so
+   *  the gap disappears. Engines that don't implement it are driven sequentially via `speak()`. */
+  synthesize?(text: string, opts?: TtsSpeakOptions): Promise<TtsClip>;
   /** Stop immediately and drop anything queued (barge-in). */
   stop(): Promise<void>;
   isSpeaking(): Promise<boolean>;
