@@ -1,64 +1,78 @@
 import * as React from 'react';
 import { View, Text, Pressable, Modal, ScrollView, Linking } from 'react-native';
+import { Button, Image, Text as UIText } from '@expo/ui/swift-ui';
+import { foregroundStyle, font, buttonStyle } from '@/lib/ui/modifiers';
 import { COLORS } from '@/lib/theme';
-import { ACCENT, YELLOW } from '@/components/native/lucidChat';
+import {
+  ACCENT,
+  YELLOW,
+  fabGlass,
+  FAB_DIAMETER,
+  FAB_ICON_SIZE,
+  FAB_SCRIM,
+} from '@/components/native/lucidChat';
 import type { PrsResult } from '@/lib/roomClient';
 
 /**
- * The Code tab's PR affordance (mirrors Claude Code's terminal chip): a small yellow pill that
- * shows the open PR for the current session's branch, floated over the transcript near the
- * composer. Tapping it reveals every open PR in the repo. Renders nothing until the daemon has
- * answered with at least one PR — so a repo with none, or an unreachable `gh`, shows no chrome.
+ * The Code tab's PR affordance (mirrors Claude Code's terminal chip). A native glass circle in the
+ * fab column — the app's one always-visible, keyboard-aware zone, so it never collides with the
+ * composer or tab bar — shows the open PR for the current session's branch. Tapping it opens the
+ * repo-wide list. Split in two because the fab lives inside ChatSurface's SwiftUI Host while the
+ * list is a React Native modal: {@link PrFab} goes in the `fab` prop, {@link PrListSheet} renders
+ * as a sibling, and the Code tab shares the open state between them.
  */
-export function CodePrIndicator({
+
+/** Font size for the PR number inside the 56pt circle. Shrinks as the label grows so a 4- or
+ *  5-digit PR still fits; keyed off the whole label length (`#154` = 4). */
+function prLabelSize(len: number): number {
+  if (len <= 3) return 19; // #7, #54
+  if (len === 4) return 16; // #154
+  if (len === 5) return 13; // #1547
+  return 11; // #15479 and up
+}
+
+export function PrFab({
   result,
-  dark,
-  bottom,
+  scheme,
+  onPress,
 }: {
   result?: PrsResult;
-  dark: boolean;
-  /** Distance from the screen bottom — tuned by the caller to clear the tab bar/composer. */
-  bottom: number;
+  scheme: 'dark' | 'light';
+  onPress: () => void;
 }) {
-  const [open, setOpen] = React.useState(false);
-  const c = COLORS[dark ? 'dark' : 'light'];
   const prs = result?.prs ?? [];
-  // The PR for this session's branch (what Lucid commits onto) — the "this work" chip.
+  // The PR whose head is this session's branch (what Lucid commits onto) — the "this work" PR.
   const branchPr = result?.branch ? prs.find((p) => p.headRefName === result.branch) : undefined;
   if (!prs.length) return null;
+  const glass = fabGlass(FAB_DIAMETER, FAB_SCRIM[scheme]);
 
-  const label = branchPr ? `#${branchPr.number}` : `${prs.length} PR${prs.length > 1 ? 's' : ''}`;
+  // Repo has PRs but none on this branch → a pull-request glyph invites tapping to see them all,
+  // rather than a bare number that would read as "this branch's PR" when it isn't.
+  if (!branchPr) {
+    return (
+      <Button onPress={onPress} modifiers={[buttonStyle('plain')]}>
+        <Image systemName="arrow.triangle.branch" size={FAB_ICON_SIZE} color={YELLOW} modifiers={glass} />
+      </Button>
+    );
+  }
+
+  const label = `#${branchPr.number}`;
   return (
-    <>
-      <Pressable
-        onPress={() => setOpen(true)}
-        hitSlop={8}
-        style={{
-          position: 'absolute',
-          left: 16,
-          bottom,
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 5,
-          paddingHorizontal: 11,
-          paddingVertical: 6,
-          borderRadius: 14,
-          backgroundColor: dark ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.8)',
-          borderWidth: 1,
-          borderColor: c.border,
-        }}>
-        <Text style={{ color: YELLOW, fontSize: 13, fontWeight: '600' }}>{label}</Text>
-        {branchPr?.isDraft ? (
-          <Text style={{ color: c.mutedForeground, fontSize: 11 }}>draft</Text>
-        ) : null}
-      </Pressable>
-      <PrListSheet visible={open} onClose={() => setOpen(false)} result={result} dark={dark} />
-    </>
+    <Button onPress={onPress} modifiers={[buttonStyle('plain')]}>
+      <UIText
+        modifiers={[
+          foregroundStyle(YELLOW),
+          font({ size: prLabelSize(label.length), weight: 'semibold' }),
+          ...glass,
+        ]}>
+        {label}
+      </UIText>
+    </Button>
   );
 }
 
-/** The repo-wide list, opened by tapping the chip. Each row deep-links to the PR on GitHub. */
-function PrListSheet({
+/** The repo-wide list, opened by tapping the fab. Each row deep-links to the PR on GitHub. */
+export function PrListSheet({
   visible,
   onClose,
   result,

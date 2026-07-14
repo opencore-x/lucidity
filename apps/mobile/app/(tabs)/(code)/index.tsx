@@ -31,7 +31,7 @@ import {
   type Suggestion,
 } from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
-import { CodePrIndicator } from '@/components/native/PrIndicator';
+import { PrFab, PrListSheet } from '@/components/native/PrIndicator';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
@@ -242,6 +242,7 @@ export default function CodeScreen() {
   const composerRef = React.useRef<LucidComposerHandle>(null);
   const [showWheel, setShowWheel] = React.useState(false);
   const [cloneOpen, setCloneOpen] = React.useState(false);
+  const [prSheetOpen, setPrSheetOpen] = React.useState(false);
 
   // The wheel lists repos only (no general "Lucid" spoke — that lives on its own tab).
   const wheelItems = React.useMemo(
@@ -483,9 +484,16 @@ export default function CodeScreen() {
               }
               fab={
                 activeRepo ? (
-                  // Two circles, stacked by ChatSurface's fab column: the session switcher sits
-                  // above the session's controls, which keeps the controls nearest the thumb.
+                  // Stacked top→bottom by ChatSurface's fab column: the PR fab (only when the repo
+                  // has PRs), then the session switcher, then the session's controls nearest the
+                  // thumb. The whole column stays visible and rides the keyboard, so nothing here
+                  // fights the composer or tab bar.
                   <>
+                    <PrFab
+                      result={activePrs}
+                      scheme={scheme}
+                      onPress={() => setPrSheetOpen(true)}
+                    />
                     <SessionMenu
                       repos={openRepos}
                       active={activeRepo}
@@ -511,10 +519,6 @@ export default function CodeScreen() {
                 ) : null
               }
             />
-            {/* The PR chip floats over the transcript near the composer's left (the fabs own the
-                right). Only shows once the daemon has answered with a PR. Tune `bottom` on device
-                so it clears the composer/tab bar. */}
-            <CodePrIndicator result={activePrs} dark={dark} bottom={84} />
           </View>
           <HeaderBlurFade barHeight={headerHeight} />
         </>
@@ -553,6 +557,14 @@ export default function CodeScreen() {
         cloneRepo={cloneRepo}
         colors={colors}
         scheme={scheme}
+      />
+      {/* The repo-wide PR list, opened by tapping the PR fab. A sibling of ChatSurface (outside its
+          SwiftUI Host) so the RN modal presents correctly. */}
+      <PrListSheet
+        visible={prSheetOpen}
+        onClose={() => setPrSheetOpen(false)}
+        result={activePrs}
+        dark={dark}
       />
     </View>
   );
