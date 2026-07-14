@@ -10,6 +10,7 @@
     "dev:web": "turbo run dev --filter=@lucidity/web",
     "dev:desktop": "pnpm --filter @lucidity/desktop dev",
     "dev:daemon": "turbo run dev --filter=@lucidity/daemon...",
+    "daemon:reload": "pnpm --filter @lucidity/daemon reload",
     "ios:local": "pnpm --filter @lucidity/mobile ios:local",
     "ios:prod": "pnpm --filter @lucidity/mobile ios:prod",
     "lint": "turbo run lint",
