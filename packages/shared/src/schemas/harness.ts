@@ -68,6 +68,15 @@ export const RepoListRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('repos'),
 });
 
+// List the open GitHub PRs for a repo (the Code tab's PR chip + repo-wide list). The daemon
+// resolves them via the `gh` CLI on the Mac (the phone can't) and reports the session's own
+// branch so the phone can pick out "this session's" PR. `mode` decides which branch that is.
+export const ListPrsRequestSchema = HarnessRequestBase.extend({
+  kind: z.literal('prs'),
+  repoId: z.string().min(1),
+  mode: z.enum(WORKSPACE_MODES).optional(),
+});
+
 // Clone a new repo from the phone (#78). The phone sends a git URL — never a path;
 // the daemon clones into its configured workspaceRoot and it becomes pickable.
 export const CloneRepoRequestSchema = HarnessRequestBase.extend({
@@ -89,6 +98,7 @@ export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   JournalRequestSchema,
   CodeRequestSchema,
   RepoListRequestSchema,
+  ListPrsRequestSchema,
   CloneRepoRequestSchema,
   CancelRequestSchema,
 ]);
@@ -179,11 +189,33 @@ export const RepoListResponseSchema = HarnessResponseBase.extend({
   ),
 });
 
+// One open PR, trimmed to what the Code tab renders. `headRefName` is the PR's source branch —
+// the phone matches it against the session branch to pick the "this session" chip.
+export const PrInfoSchema = z.object({
+  number: z.number().int(),
+  title: z.string(),
+  url: z.string(),
+  headRefName: z.string(),
+  isDraft: z.boolean(),
+});
+
+export const PrListResponseSchema = HarnessResponseBase.extend({
+  kind: z.literal('prs'),
+  /** The branch this coding session commits onto (its `lucid/<repoId>` worktree branch, or the
+   *  live checkout branch in-place), so the phone can highlight the PR whose head matches. */
+  branch: z.string().optional(),
+  prs: z.array(PrInfoSchema),
+  /** Set when the lookup couldn't run — `gh` missing/unauthed, or no GitHub remote — so the phone
+   *  can explain an empty list instead of showing a bare blank. */
+  error: z.string().optional(),
+});
+
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
   AskResponseSchema,
   BriefingResponseSchema,
   JournalResponseSchema,
   RepoListResponseSchema,
+  PrListResponseSchema,
 ]);
 
 // ---- Streaming events (over SSE) ------------------------------------------

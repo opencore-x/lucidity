@@ -5,7 +5,7 @@ import { useAuth } from '@clerk/clerk-expo';
 import type { WorkspaceMode } from '@lucidity/shared';
 import { withSpokenReplyNudge } from '@lucidity/shared';
 import { useEnvStore, PROD_API_URL } from '@/stores/envStore';
-import { LucidRoomClient, roomWsUrl, type RoomStatus, type AskCallbacks, type RepoRow } from '@/lib/roomClient';
+import { LucidRoomClient, roomWsUrl, type RoomStatus, type AskCallbacks, type RepoRow, type PrsResult } from '@/lib/roomClient';
 import { loadSessions, saveSessions } from '@/lib/sessionStore';
 
 export interface AskMessage {
@@ -161,6 +161,8 @@ function useLucidAskState() {
   const [status, setStatus] = React.useState<RoomStatus>('idle');
   const [closeCode, setCloseCode] = React.useState<number | null>(null);
   const [repos, setRepos] = React.useState<RepoRow[]>([]);
+  // Open PRs per repo (Code tab chip + repo-wide list), fetched from the daemon on demand.
+  const [prs, setPrs] = React.useState<Record<string, PrsResult>>({});
   // Where each repo's turns run (#121) — sticky per repo, persisted, phone-owned. A repo
   // absent here has never been given an explicit workspace and follows the global default
   // (`envStore.defaultWorkspaceMode`). Resolve through `modeFor`, never read directly.
@@ -542,6 +544,14 @@ function useLucidAskState() {
     clientRef.current?.listRepos(setRepos);
   }, []);
 
+  // Re-read a repo's open PRs from the daemon (via `gh`), keyed by repo so switching sessions
+  // shows the right chip. Fire on Code-tab focus and after a turn — cheap, and a no-op if the
+  // daemon/gh can't answer (the result just carries an `error` and an empty list).
+  const refreshPrs = React.useCallback((repoId: string, mode?: WorkspaceMode) => {
+    if (!repoId) return;
+    clientRef.current?.listPrs(repoId, mode, (result) => setPrs((prev) => ({ ...prev, [repoId]: result })));
+  }, []);
+
   // The Code tab: code in `repoId`, resuming that repo's prior Claude session, in the
   // workspace that repo is set to (#121). `expectedBranch` is what the caller last showed
   // the user, so the daemon can refuse a turn aimed at a branch that has since moved.
@@ -744,6 +754,8 @@ function useLucidAskState() {
       daemonConnected,
       machine,
       repos,
+      prs,
+      refreshPrs,
       modes,
       modeFor,
       setRepoMode,
@@ -775,6 +787,8 @@ function useLucidAskState() {
       daemonConnected,
       machine,
       repos,
+      prs,
+      refreshPrs,
       modes,
       modeFor,
       setRepoMode,

@@ -31,6 +31,7 @@ import {
   type Suggestion,
 } from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
+import { CodePrIndicator } from '@/components/native/PrIndicator';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
@@ -213,6 +214,8 @@ export default function CodeScreen() {
     daemonConnected,
     machine,
     repos,
+    prs,
+    refreshPrs,
     modeFor,
     setRepoMode,
     activeRepo,
@@ -291,6 +294,22 @@ export default function CodeScreen() {
   );
   const activeMode: WorkspaceMode = activeRepo ? modeFor(activeRepo) : 'worktree';
   const inPlace = React.useMemo(() => inPlaceSupportOf(activeRow), [activeRow]);
+  const activePrs = activeRepo ? prs[activeRepo] : undefined;
+
+  // Pull the repo's open PRs when the tab gains focus (or the active repo/mode changes while
+  // focused), so the chip reflects the session you're looking at. Cheap and daemon-gated.
+  useFocusEffect(
+    React.useCallback(() => {
+      if (activeRepo) refreshPrs(activeRepo, activeMode);
+    }, [activeRepo, activeMode, refreshPrs])
+  );
+  // And once a turn finishes — Lucid may have just opened a PR — refresh so the chip appears
+  // without a manual re-focus. Fires only on the streaming → settled edge.
+  const prevSending = React.useRef(sending);
+  React.useEffect(() => {
+    if (prevSending.current && !sending && activeRepo) refreshPrs(activeRepo, activeMode);
+    prevSending.current = sending;
+  }, [sending, activeRepo, activeMode, refreshPrs]);
 
   // Confirm a workspace switch before it happens. Both directions end the conversation, so
   // both ask. Only one direction destroys anything: entering worktree mode resets
@@ -492,6 +511,10 @@ export default function CodeScreen() {
                 ) : null
               }
             />
+            {/* The PR chip floats over the transcript near the composer's left (the fabs own the
+                right). Only shows once the daemon has answered with a PR. Tune `bottom` on device
+                so it clears the composer/tab bar. */}
+            <CodePrIndicator result={activePrs} dark={dark} bottom={84} />
           </View>
           <HeaderBlurFade barHeight={headerHeight} />
         </>
