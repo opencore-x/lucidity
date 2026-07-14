@@ -240,6 +240,11 @@ export default function CodeScreen() {
   const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode));
   const [diagOpen, setDiagOpen] = React.useState(false);
   const composerRef = React.useRef<LucidComposerHandle>(null);
+  // Per-session composer drafts. The composer is a single shared instance across coding
+  // sessions, so without this the text you type in one repo bleeds into the next. `onChangeText`
+  // keeps each repo's live draft in this ref (no re-render); the seeding effect below restores
+  // the right one whenever the session on screen changes.
+  const draftsRef = React.useRef<Record<string, string>>({});
   const [showWheel, setShowWheel] = React.useState(false);
   const [cloneOpen, setCloneOpen] = React.useState(false);
   const [prSheetOpen, setPrSheetOpen] = React.useState(false);
@@ -288,6 +293,13 @@ export default function CodeScreen() {
   // Show the fan wheel when explicitly opened OR when no repo is open. Gated on `hydrated`
   // so a returning user's restored coding session doesn't flash the wheel.
   const wheelVisible = hydrated && (showWheel || activeRepo == null);
+
+  // Seed the composer with the on-screen session's saved draft — on every switch, and when the
+  // composer remounts after the wheel closes. `focus: false` leaves the keyboard state untouched.
+  React.useEffect(() => {
+    if (wheelVisible || activeRepo == null) return;
+    composerRef.current?.setText(draftsRef.current[activeRepo] ?? '', { focus: false });
+  }, [activeRepo, wheelVisible]);
 
   const activeRow = React.useMemo(
     () => repos.find((r) => r.id === activeRepo),
@@ -462,6 +474,9 @@ export default function CodeScreen() {
                 activeRepo ? `What should Lucid change in ${activeRepo}?` : 'Pick a repo…'
               }
               onSubmit={submit}
+              onChangeText={(t) => {
+                if (activeRepo != null) draftsRef.current[activeRepo] = t;
+              }}
               onStop={() => {
                 if (activeRepo) stop(activeRepo);
               }}
@@ -512,8 +527,14 @@ export default function CodeScreen() {
                       scrim={FAB_SCRIM[scheme]}
                       onSelectWorkspace={switchWorkspace}
                       onShare={() => void shareConversation(messages, shortRepo(activeRepo))}
-                      onClear={() => clearSession(activeRepo)}
-                      onClose={() => closeSession(activeRepo)}
+                      onClear={() => {
+                        clearSession(activeRepo);
+                        composerRef.current?.setText('', { focus: false });
+                      }}
+                      onClose={() => {
+                        delete draftsRef.current[activeRepo];
+                        closeSession(activeRepo);
+                      }}
                     />
                   </>
                 ) : null

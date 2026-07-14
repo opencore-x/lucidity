@@ -108,7 +108,7 @@ function RecordingWaveform({ color }: { color: string }) {
  */
 export type LucidComposerHandle = {
   dismissKeyboard: () => void;
-  setText: (text: string) => void;
+  setText: (text: string, opts?: { focus?: boolean }) => void;
   focus: () => void;
 };
 
@@ -131,8 +131,14 @@ export const LucidComposer = React.forwardRef<
     onStop?: () => void;
     disabled?: boolean;
     voice?: ComposerVoice;
+    /** Fires on every text change — typed, prefilled via `setText`, or cleared on send — so a
+     *  caller can keep a per-session draft. */
+    onChangeText?: (text: string) => void;
   }
->(function LucidComposer({ placeholder, onSubmit, onStop, disabled = false, voice }, ref) {
+>(function LucidComposer(
+  { placeholder, onSubmit, onStop, disabled = false, voice, onChangeText },
+  ref
+) {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const textState = useNativeState('');
@@ -145,6 +151,9 @@ export const LucidComposer = React.forwardRef<
   // a waveform in place of the field, so the interim transcript is no longer mirrored in — the hook
   // captures it and auto-submits the final on stop.
   const [hasText, setHasText] = React.useState(false);
+  // Held in a ref so the imperative handle's stable closures always call the latest callback.
+  const onChangeTextRef = React.useRef(onChangeText);
+  onChangeTextRef.current = onChangeText;
 
   React.useImperativeHandle(
     ref,
@@ -153,13 +162,15 @@ export const LucidComposer = React.forwardRef<
       // Focus without touching the text — used when the collapsed compose button reveals
       // the composer, so the keyboard opens on an intact draft.
       focus: () => void fieldRef.current?.focus(),
-      // Prefill the field from a suggestion pill (empty transcript) and focus so the
-      // keyboard opens ready to edit or send — we don't auto-submit, so the user stays in control.
-      setText: (t: string) => {
+      // Set the field's text: from a suggestion pill (`focus` defaults on, so the keyboard opens
+      // ready to edit or send — we never auto-submit), or when restoring a session's saved draft
+      // on switch (`focus: false`, leaving the keyboard state untouched).
+      setText: (t: string, opts?: { focus?: boolean }) => {
         valueRef.current = t;
         textState.value = t;
         setHasText(t.trim().length > 0);
-        void fieldRef.current?.focus();
+        onChangeTextRef.current?.(t);
+        if (opts?.focus !== false) void fieldRef.current?.focus();
       },
     }),
     []
@@ -176,6 +187,7 @@ export const LucidComposer = React.forwardRef<
     valueRef.current = '';
     textState.value = '';
     setHasText(false);
+    onChangeTextRef.current?.(''); // sent → the saved draft clears with the field
   };
 
   const micPress = () => voice?.onMic();
@@ -232,6 +244,7 @@ export const LucidComposer = React.forwardRef<
           onTextChange={(t) => {
             valueRef.current = t;
             setHasText(t.trim().length > 0);
+            onChangeTextRef.current?.(t);
           }}
           modifiers={[
             textFieldStyle('plain'),
