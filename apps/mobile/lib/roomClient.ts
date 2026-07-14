@@ -1,5 +1,16 @@
 import { uuidv7 } from 'uuidv7';
-import type { HarnessStreamEvent, HarnessResponse, WorkspaceMode } from '@lucidity/shared';
+import type { HarnessStreamEvent, HarnessResponse, WorkspaceMode, PrInfo } from '@lucidity/shared';
+
+export type { PrInfo };
+
+/** The daemon's answer to a `prs` request: the repo's open PRs, plus the branch this coding
+ *  session commits onto so the phone can highlight the PR whose head matches. `error` is set when
+ *  the lookup couldn't run (no `gh`, unauthed, no GitHub remote). */
+export interface PrsResult {
+  branch?: string;
+  prs: PrInfo[];
+  error?: string;
+}
 
 /**
  * Phone-side client for the Lucid harness room (M6). Opens ONE WebSocket to
@@ -89,6 +100,8 @@ export interface AskCallbacks {
   onCodeResult?: (diff: string, branch: string, mode?: WorkspaceMode, movedFrom?: string) => void;
   /** The daemon's allowlisted repos (answer to a `repos` request). */
   onRepos?: (repos: RepoRow[]) => void;
+  /** The repo's open PRs + session branch (answer to a `prs` request). */
+  onPrs?: (result: PrsResult) => void;
   /** A `clone` turn finished — the new repo's id, ready to pick (#78). */
   onCloneResult?: (repoId: string) => void;
   /** The user stopped this turn — daemon confirmed the run was aborted. */
@@ -136,7 +149,7 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
 
 function asResponse(m: Record<string, unknown>): HarnessResponse | null {
   const k = m.kind;
-  if (typeof m.requestId === 'string' && (k === 'ask' || k === 'briefing' || k === 'journal' || k === 'repos')) {
+  if (typeof m.requestId === 'string' && (k === 'ask' || k === 'briefing' || k === 'journal' || k === 'repos' || k === 'prs')) {
     return m as unknown as HarnessResponse;
   }
   return null;
@@ -476,6 +489,16 @@ export class LucidRoomClient {
     this.enqueue({ kind: 'repos' }, { onDelta: () => {}, onDone: () => {}, onError: () => {}, onRepos: cb });
   }
 
+  /** Fetch the open PRs for a repo (Code tab PR chip + repo-wide list). `mode` tells the daemon
+   *  which branch to match for the "this session" PR. Buffered reply → `cb`; on failure/timeout
+   *  the daemon's `error` (or nothing) comes back and the caller just shows no chip. */
+  listPrs(repoId: string, mode: WorkspaceMode | undefined, cb: (result: PrsResult) => void): void {
+    this.enqueue(
+      { kind: 'prs', repoId, mode },
+      { onDelta: () => {}, onDone: () => {}, onError: () => {}, onPrs: cb },
+    );
+  }
+
   /** Ask the daemon to abort an in-flight turn. Raw fire-and-forget send — the daemon
    *  normally replies with a `cancelled` event that settles the turn. Prefer {@link stop},
    *  which ALSO settles the turn locally so a wedged run that never echoes `cancelled`
@@ -696,6 +719,8 @@ export class LucidRoomClient {
       cb.onDone(resp.text, { sessionId, costUsd: resp.costUsd });
     } else if (resp.kind === 'repos') {
       cb.onRepos?.(resp.repos);
+    } else if (resp.kind === 'prs') {
+      cb.onPrs?.({ branch: resp.branch, prs: resp.prs, error: resp.error });
     }
   }
 

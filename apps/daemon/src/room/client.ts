@@ -1,6 +1,6 @@
 import { WebSocket } from 'ws';
 import { HarnessRequestSchema } from '@lucidity/shared';
-import type { WorkspaceMode } from '@lucidity/shared';
+import type { WorkspaceMode, PrInfo } from '@lucidity/shared';
 import type { ExecutorStreamEvent, LucidHarness } from '@lucidity/runtime';
 import type { DaemonConfig } from '../config.js';
 import type { Vault } from '../vault.js';
@@ -8,6 +8,7 @@ import { loadAskContext, loadBriefingContext, type AskContext, type BriefingCont
 import { resolveRepo } from '../coding/repos.js';
 import { listAllowlist } from '../coding/discover.js';
 import { currentBranch } from '../coding/worktree.js';
+import { listPrs as resolvePrs } from '../coding/listPrs.js';
 import { combineSignals, consumeResumed, isAbortError, RESUME_FIRST_OUTPUT_MS } from '../streamDeadline.js';
 
 /**
@@ -55,6 +56,9 @@ export interface DispatchDeps {
   /** The phone's repo picker (`repos` request). A callback, not a value: resolving each
    *  repo's live branch shells out to git, and only this one request kind needs it. */
   listRepos?: () => Promise<RepoInfo[]>;
+  /** The Code tab's PR chip + repo-wide list (`prs` request). Shells out to `gh`, so like
+   *  `listRepos` it's a per-request callback. Absent → the phone gets an empty list. */
+  listPrs?: (repoId: string, mode?: WorkspaceMode) => Promise<{ branch?: string; prs: PrInfo[]; error?: string }>;
   /** In-flight requests keyed by request id, so a `cancel` message can abort one (stop button). */
   inFlight?: Map<string, AbortController>;
   /** First-output deadline (ms) for a resumed run before it's treated as a dead handle. Test seam. */
@@ -147,6 +151,9 @@ export async function dispatchRequest(raw: string, deps: DispatchDeps): Promise<
       send({ requestId: req.id, kind: 'journal', entries: result.entries, nextBefore: result.nextBefore });
     } else if (req.kind === 'repos') {
       send({ requestId: req.id, kind: 'repos', repos: (await deps.listRepos?.()) ?? [] });
+    } else if (req.kind === 'prs') {
+      const r = (await deps.listPrs?.(req.repoId, req.mode)) ?? { prs: [] };
+      send({ requestId: req.id, kind: 'prs', branch: r.branch, prs: r.prs, error: r.error });
     } else if (req.kind === 'clone') {
       if (deps.cloneHandler) await deps.cloneHandler({ id: req.id, url: req.url }, { send, signal });
       else send({ type: 'error', requestId: req.id, message: 'Cloning is not enabled on this daemon yet.' });
@@ -330,6 +337,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
             }),
           );
         },
+        listPrs: (repoId, mode) => resolvePrs(repoId, mode, config),
       }).catch((err) => {
         log(`dispatch error: ${err instanceof Error ? err.message : String(err)}`);
       });
