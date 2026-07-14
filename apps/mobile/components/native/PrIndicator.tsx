@@ -25,10 +25,10 @@ import type { PrsResult } from '@/lib/roomClient';
 /** Font size for the PR number inside the 56pt circle. Shrinks as the label grows so a 4- or
  *  5-digit PR still fits; keyed off the whole label length (`#154` = 4). */
 function prLabelSize(len: number): number {
-  if (len <= 3) return 19; // #7, #54
-  if (len === 4) return 16; // #154
-  if (len === 5) return 13; // #1547
-  return 11; // #15479 and up
+  if (len <= 3) return 16; // #7, #54
+  if (len === 4) return 14; // #154
+  if (len === 5) return 12; // #1547
+  return 10; // #15479 and up
 }
 
 export function PrFab({
