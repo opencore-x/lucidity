@@ -1,4 +1,4 @@
-import type { TtsEngine, TtsSpeakOptions } from '../types';
+import type { TtsClip, TtsEngine, TtsSpeakOptions } from '../types';
 import { kokoroBridge } from './kokoroBridge';
 
 /**
@@ -49,6 +49,46 @@ export class KokoroTts implements TtsEngine {
       opts?.onError?.(e instanceof Error ? e.message : 'kokoro speech failed');
       opts?.onDone?.();
     }
+  }
+
+  /** Synthesize `text` now (the slow executorch inference) and hand back a clip that only PLAYS
+   *  when asked. The caller (speaker.ts) synthesizes the next sentence while the current one plays,
+   *  so the inference latency no longer lands as a gap between sentences. Never rejects: a synth
+   *  failure becomes a clip that reports the error on play, so a prefetched clip abandoned by a
+   *  barge-in can't surface as an unhandled rejection. */
+  async synthesize(text: string, opts?: TtsSpeakOptions): Promise<TtsClip> {
+    const handle = kokoroBridge.getHandle();
+    if (!handle || !handle.isReady()) {
+      // Not ready → a silent clip that still advances the caller's queue when played.
+      return { play: async () => opts?.onDone?.() };
+    }
+    this.cancelled = false;
+    let wave: Float32Array;
+    try {
+      wave = await handle.forward(text, rateToSpeed(opts?.rate));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'kokoro synth failed';
+      return {
+        play: async () => {
+          opts?.onError?.(msg);
+          opts?.onDone?.();
+        },
+      };
+    }
+    return {
+      play: async () => {
+        if (this.cancelled) {
+          opts?.onDone?.();
+          return;
+        }
+        try {
+          await handle.play(wave);
+        } catch (e) {
+          opts?.onError?.(e instanceof Error ? e.message : 'kokoro playback failed');
+        }
+        opts?.onDone?.();
+      },
+    };
   }
 
   async stop(): Promise<void> {
