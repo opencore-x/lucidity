@@ -487,7 +487,6 @@ export default function CodeScreen() {
               }}
               onResend={activeRepo ? (id) => resend(activeRepo, id) : undefined}
               sending={sending}
-              reconnecting={status !== 'open'}
               composerRef={composerRef}
               scheme={scheme}
               dark={dark}

@@ -37,6 +37,11 @@ export interface AskMessage {
   note?: string;
   /** The room request id backing a streaming turn, so the stop button can cancel it. */
   requestId?: string;
+  /** Highest daemon-authored `seq` whose content is already committed to this turn's
+   *  text/tools/diff. Persisted (it rides inside the message) and stamped in lockstep with
+   *  the content it counts, so a relaunch pull resumes from the right offset instead of
+   *  re-fetching from the start. Absent → treat as 0 (pull from the beginning, reset-rebuild). */
+  lastSeq?: number;
   /** Coding turns (M7): tools invoked, each anchored to the `text` offset at the
    *  moment it started, so the UI can interleave narration and tool calls in the
    *  order they actually happened (like the Claude Code CLI), plus the resulting
@@ -101,12 +106,12 @@ const DELTA_FLUSH_MS = 40;
 // did say survives as history — dropping it only when it's empty (nothing to show, and a
 // stop button that would cancel a long-finished request). An 'error' turn with no content is
 // a stale failure → dropped; one that carried partial text is kept. done/cancelled are kept.
-// A turn that was mid-flight when the app was killed can often be RECOVERED on relaunch (#143):
-// the relay still holds its frames for ~30 min (its replay TTL), so if we kept the room
-// requestId we can re-subscribe and let the replay finish it (see the recovery effect below for
-// the full picture). Past this age the buffer is surely gone, so don't bother trying. Matches
-// the relay's DEFAULT_TTL_MS / the client's LOST_GRACE_MS.
-const RECOVER_MAX_AGE_MS = 30 * 60 * 1000;
+// A turn that was mid-flight when the app was killed can be RECOVERED on relaunch: the daemon
+// write-ahead-logs every frame keyed by the request id and keeps it 24h, so if we kept the room
+// requestId we can PULL the tail and finish the turn (see the recovery effect below). Past this
+// age the log is surely pruned, so settle it instead of trying. Matches the daemon's turn-log
+// retention (TURN_LOG_MAX_AGE_MS).
+const RECOVER_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 function healOrphanedTurns(
   sessions: Record<string, AskMessage[]>,
@@ -118,10 +123,11 @@ function healOrphanedTurns(
       if (m.role !== 'lucid') return [m];
       const hasBody = !!m.text || !!(m.tools && m.tools.length);
       if (m.state === 'streaming' || m.state === 'interrupted') {
-        // Recoverable → hold it as 'interrupted' (keeping requestId + any partial reply) so the
-        // post-hydrate effect can re-subscribe and let the relay's replay finish it. `l-<ts>`
-        // ids carry the turn's start time, so an orphan whose buffer has surely expired skips
-        // straight to the settled 'incomplete' (or is dropped when it never streamed anything).
+        // Recoverable → hold it as 'interrupted' (keeping requestId + lastSeq + any partial
+        // reply) so the post-hydrate effect can PULL its tail from the daemon's turn log and
+        // finish it. `l-<ts>` ids carry the turn's start time, so an orphan whose log has surely
+        // been pruned skips straight to the settled 'incomplete' (or is dropped when it never
+        // streamed anything).
         const startedAt = Number(m.id.slice(2));
         const recoverable =
           !!m.requestId && Number.isFinite(startedAt) && now - startedAt < RECOVER_MAX_AGE_MS;
@@ -370,9 +376,10 @@ function useLucidAskState() {
   );
 
   // Build the streaming callbacks that fill ONE lucid message (`lucidId`) in `session`. Shared
-  // by a fresh turn (runTurn) and a relaunch RECOVERY (resubscribe): with `resetOnFirstFrame`,
-  // the first replayed frame wipes the persisted partial reply first, so the relay's from-seq-1
-  // replay rebuilds the reply cleanly instead of doubling what we already had on disk.
+  // by a fresh turn (runTurn) and a recovery PULL (syncInflightTurns): with `resetOnFirstFrame`,
+  // the first pulled frame wipes the persisted partial reply first, so a from-seq-1 replay
+  // rebuilds the reply cleanly instead of doubling what we already had on disk (used only when
+  // there's no persisted `lastSeq` to resume from — otherwise the pull appends the gap).
   const makeCallbacks = React.useCallback(
     (session: string, lucidId: string, opts?: { resetOnFirstFrame?: boolean }): AskCallbacks => {
       const patch = (fn: (m: AskMessage) => AskMessage) =>
@@ -405,6 +412,10 @@ function useLucidAskState() {
       // first: `onToolCall` records `afterChars: text.length`, so a tool row would anchor at
       // the wrong offset if buffered text hadn't landed yet.
       let buffered = '';
+      // The seq of the last buffered delta, committed WITH its text in `flush` — so `lastSeq`
+      // never runs ahead of the text on disk, and a kill mid-turn loses the frame and its seq
+      // together (the pull then re-fetches exactly what was lost).
+      let bufferedSeq: number | undefined;
       let flushTimer: ReturnType<typeof setTimeout> | null = null;
       const flush = () => {
         if (flushTimer) {
@@ -414,18 +425,26 @@ function useLucidAskState() {
         if (!buffered) return;
         const chunk = buffered;
         buffered = '';
+        const seq = bufferedSeq;
+        bufferedSeq = undefined;
         patch((m) => {
           const r = prep(m);
-          return { ...r, text: r.text + chunk, state: 'streaming' };
+          return {
+            ...r,
+            text: r.text + chunk,
+            state: 'streaming',
+            ...(seq !== undefined ? { lastSeq: seq } : {}),
+          };
         });
       };
 
       return {
-        onDelta: (t) => {
+        onDelta: (t, seq) => {
           buffered += t;
+          if (seq !== undefined) bufferedSeq = seq;
           if (!flushTimer) flushTimer = setTimeout(flush, DELTA_FLUSH_MS);
         },
-        onToolCall: (name, phase) => {
+        onToolCall: (name, phase, seq) => {
           if (phase === 'start') {
             flush();
             patch((m) => {
@@ -434,13 +453,22 @@ function useLucidAskState() {
                 ...r,
                 tools: [...(r.tools ?? []), { name, afterChars: r.text.length }],
                 state: 'streaming',
+                ...(seq !== undefined ? { lastSeq: seq } : {}),
               };
             });
           }
         },
-        onCodeResult: (diff, branch, mode, movedFrom) => {
+        onCodeResult: (diff, branch, mode, movedFrom, seq) => {
           flush();
-          patch((m) => ({ ...prep(m), diff, branch, mode, movedFrom, state: 'streaming' }));
+          patch((m) => ({
+            ...prep(m),
+            diff,
+            branch,
+            mode,
+            movedFrom,
+            state: 'streaming',
+            ...(seq !== undefined ? { lastSeq: seq } : {}),
+          }));
           if (branch)
             setTurnBranches((prev) =>
               prev[session] === branch ? prev : { ...prev, [session]: branch }
@@ -542,54 +570,45 @@ function useLucidAskState() {
     [makeCallbacks]
   );
 
-  // ── Relaunch turn recovery (#143) ─────────────────────────────────────────────────────────
-  // Problem: reload the app mid-turn (a dev-server refresh, or a real relaunch) and the running
-  // reply used to settle straight to "cut off" — even though the daemon runs the turn to
-  // completion regardless of the phone.
-  //
-  // Why it's recoverable: the socket is only a VIEW over server-held turn state. The room relay
-  // buffers each in-flight turn's frames — including the terminal `done` that carries the full
-  // answer — and replays them the instant the phone rejoins (#88); its TTL is in lockstep with
-  // the client's 30-min LOST_GRACE_MS. Within one JS session a socket drop recovers for free
-  // because the in-memory `pending` map still holds the turn's callbacks. A RELAUNCH throws that
-  // map away, so the replay lands on a phone that drops it — the only missing piece is a
-  // re-registered subscription.
-  //
-  // The fix is three cooperating parts:
-  //   1. healOrphanedTurns keeps a recent orphan (has a requestId, younger than the replay TTL)
-  //      as 'interrupted' instead of settling it — a candidate to recover.
-  //   2. this effect re-subscribes each orphan's requestId (client.resubscribe) and forces ONE
-  //      rejoin, because the relay only replays on join. Runs once, right after hydration, when
-  //      the only 'interrupted' turns are these persisted orphans; `recoveredRef` guards against
-  //      re-subscribing twice.
-  //   3. the relay replays → the recovery callbacks fill the message → it completes on its own,
-  //      the existing "Reconnecting to finish Lucid's reply…" spinner covering the wait.
-  // Silence past RECOVERY_GRACE_MS → the turn settles 'incomplete' with a one-tap Resend. We
-  // recover automatically but never auto-RESEND: the daemon usually finished, so re-running a
-  // coding turn could duplicate its edits — recovery fetches the real result, Resend is manual.
-  // (Two subtleties — seq-pollution and partial-duplication — live in resubscribe + makeCallbacks.)
-  const recoveredRef = React.useRef<Set<string>>(new Set());
-  React.useEffect(() => {
-    if (!hydrated) return;
+  // ── Automatic turn recovery (durable pull) ────────────────────────────────────────────────
+  // An interrupted turn — a mid-turn phone reconnect, an app relaunch, an API restart, or a
+  // daemon-side socket drop — is recovered by PULLING its tail from the daemon's durable turn
+  // log (#…), never by re-running it. The daemon write-ahead-logs every frame keyed by the
+  // request id (kept 24h), so `client.pull(requestId, sinceSeq)` replays everything after the
+  // seq we already have — including the terminal `done` if it finished while we were away, or a
+  // synthesized terminal if the run died. A pull re-fetches produced output, so it's safe even
+  // for a coding turn; the "Reconnecting to finish Lucid's reply…" spinner covers the wait, and
+  // the turn only settles 'incomplete' (with a one-tap Resend) when the daemon says the log is
+  // gone or the Mac stays offline past the grace window. Resend stays MANUAL — re-running is the
+  // one path that could duplicate edits.
+  const syncInflightTurns = React.useCallback(() => {
     const client = clientRef.current;
     if (!client) return;
-    let orphan = false;
     for (const [session, msgs] of Object.entries(sessionsRef.current)) {
       for (const m of msgs) {
         if (m.role !== 'lucid' || m.state !== 'interrupted' || !m.requestId) continue;
-        if (recoveredRef.current.has(m.requestId)) continue;
-        recoveredRef.current.add(m.requestId);
-        if (
-          client.resubscribe(m.requestId, makeCallbacks(session, m.id, { resetOnFirstFrame: true }))
-        ) {
-          orphan = true;
-        }
+        const hasBody = !!m.text || !!(m.tools && m.tools.length);
+        const sinceSeq = m.lastSeq ?? 0;
+        // sinceSeq 0 with existing body = a pre-lastSeq orphan → wipe-then-rebuild from seq 1;
+        // sinceSeq > 0 = append the gap cleanly. (The client also refuses to lower an in-memory
+        // high-water, so a same-session pull from a stale sinceSeq can't double a live delta.)
+        client.pull(
+          m.requestId,
+          sinceSeq,
+          makeCallbacks(session, m.id, { resetOnFirstFrame: sinceSeq === 0 && hasBody })
+        );
       }
     }
-    if (orphan) client.reconnect(); // replay only fires on (re)join — make one happen
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once post-hydrate; reads the
-    // just-hydrated transcript via ref, and makeCallbacks is stable.
-  }, [hydrated]);
+  }, [makeCallbacks]);
+
+  // Drive recovery once the socket is open AND the Mac's daemon is present in the room (a pull
+  // only lands if the daemon is there to serve it). Fires on the first post-hydrate open
+  // (relaunch orphans), on a reconnect (same-session drop → turns were marked interrupted), and
+  // when the daemon re-joins after being offline (presence flips true). `client.pull` dedups a
+  // pull already in flight, so re-firing is a safe retry.
+  React.useEffect(() => {
+    if (hydrated && status === 'open' && daemonConnected) syncInflightTurns();
+  }, [hydrated, status, daemonConnected, syncInflightTurns]);
 
   // The Lucid pod: ask the general Chat session, resuming its prior Claude session so
   // the thread has memory (continuity). In voice mode (#292) the SENT message carries a

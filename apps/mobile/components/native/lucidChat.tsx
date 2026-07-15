@@ -607,22 +607,21 @@ export async function shareConversation(messages: AskMessage[], name = 'lucid'):
   });
 }
 
-/** The status line for a turn that was interrupted, cut off, or errored. While the socket is
- *  reconnecting an interrupted turn shows a live native spinner ("still fetching the rest of
- *  the reply"); once settled it reads as a calm amber note — never the loud red failure text
- *  we used to flash. Any partial reply is rendered above it, unchanged. */
+/** The status line for a turn that was interrupted, cut off, or errored. An 'interrupted' turn
+ *  is actively recovering — the client is reconnecting and/or pulling the tail from the daemon's
+ *  turn log — so it shows a live native spinner; once settled ('incomplete'/'error') it reads as
+ *  a calm amber note, never the loud red failure text we used to flash. Any partial reply is
+ *  rendered above it, unchanged. */
 function TurnStatus({
   state,
   note,
   hasBody,
-  reconnecting,
 }: {
   state: AskMessage['state'];
   note?: string;
   hasBody: boolean;
-  reconnecting: boolean;
 }) {
-  if (state === 'interrupted' && reconnecting) {
+  if (state === 'interrupted') {
     return (
       <HStack spacing={7} modifiers={[fullWidthLeading]}>
         <ProgressView />
@@ -732,12 +731,10 @@ function WorkingLog({ log, dark }: { log: string; dark: boolean }) {
 const LucidBubble = React.memo(function LucidBubble({
   msg,
   dark,
-  reconnecting,
   onResend,
 }: {
   msg: AskMessage;
   dark: boolean;
-  reconnecting: boolean;
   onResend?: (lucidId: string) => void;
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
@@ -780,7 +777,7 @@ const LucidBubble = React.memo(function LucidBubble({
   if (abnormal && !hasBody) {
     return (
       <VStack alignment="leading" spacing={2} modifiers={[fullWidthLeading]}>
-        <TurnStatus state={msg.state} note={msg.note} hasBody={false} reconnecting={reconnecting} />
+        <TurnStatus state={msg.state} note={msg.note} hasBody={false} />
         {resendButton}
       </VStack>
     );
@@ -832,9 +829,7 @@ const LucidBubble = React.memo(function LucidBubble({
           </>
         ) : null}
         {msg.log ? <WorkingLog log={msg.log} dark={dark} /> : null}
-        {abnormal ? (
-          <TurnStatus state={msg.state} note={msg.note} hasBody reconnecting={reconnecting} />
-        ) : null}
+        {abnormal ? <TurnStatus state={msg.state} note={msg.note} hasBody /> : null}
         {resendButton}
         {msg.state === 'cancelled' ? (
           <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 }), fullWidthLeading]}>
@@ -884,7 +879,6 @@ export function ChatSurface({
   onStop,
   onChangeText,
   sending,
-  reconnecting = false,
   onResend,
   composerRef,
   scheme,
@@ -904,9 +898,6 @@ export function ChatSurface({
   sending: boolean;
   /** Voice-mode wiring, supplied only by the Ask Lucid pod (#290). Absent → text-only. */
   voice?: ComposerVoice;
-  /** The room socket isn't currently open (connecting/closed) — an interrupted turn then
-   *  shows a live "reconnecting" spinner instead of the settled "cut off" note. */
-  reconnecting?: boolean;
   /** Re-send the prompt behind a settled cut-off/errored reply. Wired per-surface (the screen
    *  knows its session); absent → no Resend affordance. */
   onResend?: (lucidId: string) => void;
@@ -1125,13 +1116,7 @@ export function ChatSurface({
                 m.role === 'user' ? (
                   <UserBubble key={m.id} text={m.text} images={m.images} scheme={scheme} />
                 ) : (
-                  <LucidBubble
-                    key={m.id}
-                    msg={m}
-                    dark={dark}
-                    reconnecting={reconnecting}
-                    onResend={onResend}
-                  />
+                  <LucidBubble key={m.id} msg={m} dark={dark} onResend={onResend} />
                 )
               )
             )}
