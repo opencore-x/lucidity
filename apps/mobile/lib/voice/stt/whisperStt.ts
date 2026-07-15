@@ -8,6 +8,22 @@ import type { WhisperContext, TranscribeRealtimeEvent } from 'whisper.rn/index.j
 import type { SttEngine, SttStartOptions } from '../types';
 import { modelPath, isInstalled } from '../modelStore';
 
+// Whisper labels non-speech sounds in brackets/parentheses — "(background murmurs)", "[BLANK_AUDIO]",
+// "(wind blowing)", "♪ music ♪" — especially when the mic is open but nobody's talking. Strip them so
+// room noise never reaches Lucid as a message. If only annotations were heard, this returns "" and the
+// turn commits nothing.
+export function sanitizeTranscript(text: string): string {
+  const cleaned = (text ?? '')
+    .replace(/\([^)]*\)/g, ' ') // (background noise)
+    .replace(/\[[^\]]*\]/g, ' ') // [BLANK_AUDIO], [MUSIC]
+    .replace(/\*[^*]*\*/g, ' ') // *laughs*
+    .replace(/[♪♫]+/g, ' ') // musical-note runs
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Nothing but annotations / punctuation left → treat as nothing said.
+  return /[a-zA-Z0-9]/.test(cleaned) ? cleaned : '';
+}
+
 /**
  * On-device Whisper STT (#296), consuming a model downloaded via the #295 catalog.
  *
@@ -98,16 +114,13 @@ export class WhisperStt implements SttEngine {
   }
 
   /** Best transcript in a realtime event: a multi-slice recording carries each slice's text in
-   *  `slices` (join them), otherwise the single running result in `data.result`. */
+   *  `slices` (join them), otherwise the single running result in `data.result`. Non-speech
+   *  annotations (background noise, music) are stripped — see {@link sanitizeTranscript}. */
   private textOf(e: TranscribeRealtimeEvent): string {
-    if (e?.slices?.length) {
-      return e.slices
-        .map((s) => s.data?.result ?? '')
-        .join(' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-    }
-    return (e?.data?.result ?? '').trim();
+    const raw = e?.slices?.length
+      ? e.slices.map((s) => s.data?.result ?? '').join(' ')
+      : (e?.data?.result ?? '');
+    return sanitizeTranscript(raw);
   }
 
   /** Stop capturing and commit the accumulated transcript (press-and-hold release). */

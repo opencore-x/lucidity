@@ -30,7 +30,10 @@ export class AppleStt implements SttEngine {
 
   private subs: { remove: () => void }[] = [];
   private finalSent = false;
-  private lastTranscript = '';
+  // Continuous mode finalizes a segment on each pause but keeps listening; accumulate those so the
+  // whole hold reads as one turn. `interim` is the in-progress (not-yet-final) tail.
+  private finalized = '';
+  private interim = '';
 
   async isAvailable(): Promise<boolean> {
     try {
@@ -49,35 +52,42 @@ export class AppleStt implements SttEngine {
     }
   }
 
+  /** Everything heard so far this turn: finalized segments + the in-progress tail. */
+  private running(): string {
+    return `${this.finalized} ${this.interim}`.replace(/\s+/g, ' ').trim();
+  }
+
   async start(opts: SttStartOptions): Promise<void> {
     const mod = await getModule();
     this.cleanup();
     this.finalSent = false;
-    this.lastTranscript = '';
+    this.finalized = '';
+    this.interim = '';
 
     const onResult = (e: ExpoSpeechRecognitionResultEvent) => {
-      // Once we've committed a final, ignore everything until the next start(). Without this a
-      // trailing result (or, in continuous mode, the recognizer hearing the spoken reply) would
-      // commit again — the TTS→STT echo loop.
       if (this.finalSent) return;
       const transcript = e.results?.[0]?.transcript ?? '';
-      this.lastTranscript = transcript;
       if (e.isFinal) {
-        this.finalSent = true;
-        opts.onFinal(transcript);
+        // A finalized segment. In continuous mode the recognizer keeps listening, so accumulate it
+        // rather than end the turn — end-of-turn is the user releasing the mic, not a pause.
+        this.finalized = `${this.finalized} ${transcript}`.replace(/\s+/g, ' ').trim();
+        this.interim = '';
       } else {
-        opts.onPartial?.(transcript);
+        this.interim = transcript;
       }
+      opts.onPartial?.(this.running());
     };
     const onError = (e: ExpoSpeechRecognitionErrorEvent) => {
+      // Expected during press-and-hold — held silently (no-speech) or released mid-recognition
+      // (aborted). Never surface these; they'd just be a nuisance alert.
+      if (e.error === 'no-speech' || e.error === 'aborted') return;
       opts.onError?.(e.message || e.error || 'speech recognition error');
     };
-    // `end` fires when the session stops. On iOS the final result normally lands first, but a
-    // stop with no speech can end without one — commit the last thing we heard rather than drop it.
+    // `end` fires when the session stops (our stop(), or the OS). Commit whatever we accumulated.
     const onEnd = () => {
-      if (!this.finalSent && this.lastTranscript) {
+      if (!this.finalSent) {
         this.finalSent = true;
-        opts.onFinal(this.lastTranscript);
+        opts.onFinal(this.running());
       }
       this.cleanup();
     };
@@ -89,11 +99,10 @@ export class AppleStt implements SttEngine {
     mod.start({
       lang: opts.lang ?? 'en-US',
       interimResults: true,
-      // Single-utterance: the recognizer ends after you stop speaking and fires one final, so the
-      // mic closes on its own before the reply is spoken. Continuous mode kept the mic hot while
-      // Lucid talked back, which fed the TTS into the recognizer — an endless self-conversation.
-      // (Tap-to-stop still works: stop() ends the session and commits the last transcript.)
-      continuous: false,
+      // Continuous: a pause never ends the turn — only the user releasing the mic does (press-and-
+      // hold). Safe now because the mic is live ONLY while held, so it can't hear a spoken reply and
+      // loop the way it did when it was left hot (the reason single-utterance was used before).
+      continuous: true,
       requiresOnDeviceRecognition: true,
       addsPunctuation: true,
       contextualStrings: opts.contextualStrings,
