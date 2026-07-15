@@ -22,7 +22,6 @@ import {
   type Suggestion,
 } from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
-import { HoldMicOverlay } from '@/components/native/HoldMicOverlay';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
@@ -138,9 +137,6 @@ export default function LucidChatScreen() {
   const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode));
   const [diagOpen, setDiagOpen] = React.useState(false);
   const composerRef = React.useRef<LucidComposerHandle>(null);
-  // Whether the composer field is empty — the mic (vs send) shows only then, so it also gates the
-  // hold-to-talk overlay that sits over the mic.
-  const [composerEmpty, setComposerEmpty] = React.useState(true);
 
   // Voice (#290/#291): one mic in the composer, no mode toggle. Talk → the reply is spoken;
   // type → silent. `speakNextRef` is flipped right before a spoken send and consumed by
@@ -207,7 +203,6 @@ export default function LucidChatScreen() {
           placeholder="Chat with Lucid"
           onSubmit={(t, images) => ask(t, { images })}
           onStop={() => stop('')}
-          onChangeText={(t) => setComposerEmpty(t.trim().length === 0)}
           onResend={(id) => resend('', id)}
           sending={sending}
           reconnecting={status !== 'open'}
@@ -228,10 +223,8 @@ export default function LucidChatScreen() {
                   active: true,
                   recording: voiceInput.recording,
                   tierLabel: voiceInput.tier,
-                  // The mic is a press-and-hold target (HoldMicOverlay). Its own tap only fires when
-                  // the keyboard is up (the overlay is hidden then) — just lower it so the hold mic
-                  // takes over.
-                  onMic: () => composerRef.current?.dismissKeyboard(),
+                  onPressIn: voiceInput.start,
+                  onPressOut: voiceInput.stop,
                 }
               : undefined
           }
@@ -249,14 +242,6 @@ export default function LucidChatScreen() {
         topInset={headerHeight}
         onReconnect={reconnect}
         colorScheme={scheme}
-      />
-      {/* Press-and-hold-to-talk over the composer's mic — an RN sibling of the SwiftUI chat surface
-          (it can't live inside the Host). Only while voice mode is on and the field is empty (the
-          mic is the trailing control) and not mid-reply. */}
-      <HoldMicOverlay
-        enabled={voiceMode && composerEmpty && !sending}
-        onPressIn={voiceInput.start}
-        onPressOut={voiceInput.stop}
       />
       <RoomDiagnostics
         visible={diagOpen}
