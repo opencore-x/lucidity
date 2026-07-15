@@ -24,6 +24,9 @@ export const CONFIG_DIR = join(homedir(), '.lucidity');
 export const CONFIG_PATH = join(CONFIG_DIR, 'config.json');
 export const RUNS_DIR = join(CONFIG_DIR, 'runs');
 export const LOGS_DIR = join(CONFIG_DIR, 'logs');
+/** Durable per-turn write-ahead logs (one `<requestId>.jsonl` per turn) so a dropped
+ *  reply can be pulled back by the phone. Pruned after 24h. */
+export const TURNS_DIR = join(CONFIG_DIR, 'turns');
 
 /** An allowlisted repo Lucid may code in (M7). The phone sends the `id`, never a path. */
 export interface RepoEntry {

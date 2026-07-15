@@ -50,7 +50,9 @@ export const SENDER_KINDS = ['human', 'agent'] as const;
 // The capabilities Lucid exposes over the harness, satisfied identically by both
 // transports — the local daemon gateway (free) and the hosted Pro server. `code`
 // (M7) drives Claude Code in a repo on the user's machine. `getConfig`/`setConfig`
-// let the phone read and edit the daemon's own config (Daemon Settings).
+// let the phone read and edit the daemon's own config (Daemon Settings). `pull`
+// re-fetches an interrupted turn's frames from the daemon's durable turn log
+// (`sinceSeq` onward) so a dropped reply is recovered, never re-run.
 export const HARNESS_REQUEST_KINDS = [
   'ask',
   'briefing',
@@ -60,6 +62,7 @@ export const HARNESS_REQUEST_KINDS = [
   'prs',
   'clone',
   'cancel',
+  'pull',
   'getConfig',
   'setConfig',
 ] as const;

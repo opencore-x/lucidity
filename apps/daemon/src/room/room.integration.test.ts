@@ -1,11 +1,22 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
-import type { LucidHarness } from '@lucidity/runtime';
+import type { ExecutorStreamEvent, LucidHarness } from '@lucidity/runtime';
 import type { DaemonConfig } from '../config.js';
 import type { Vault } from '../vault.js';
 import { startRoomClient } from './client.js';
+import { TurnLogStore } from '../turnLog.js';
+
+/** A turn-log store on a throwaway dir, cleaned up after the test file. */
+function tmpTurnStore(): TurnLogStore {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-turns-int-'));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  return new TurnLogStore({ dir });
+}
 
 /**
  * Drives the REAL daemon room client over an actual socket: a `ws` server stands
@@ -14,7 +25,8 @@ import { startRoomClient } from './client.js';
  * The harness is faked so no `claude -p` process is spawned.
  */
 
-const rid = (n: number) => `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
+const rid = (n: number) =>
+  `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
 
 const baseConfig = (port: number): DaemonConfig => ({
   apiKey: 'luc_test',
@@ -50,7 +62,11 @@ const fakeHarness: LucidHarness = {
   journal: async () => ({ entries: [] }),
 };
 
-function startTestServer(): Promise<{ server: Server; wss: WebSocketServer; port: number }> {
+function startTestServer(): Promise<{
+  server: Server;
+  wss: WebSocketServer;
+  port: number;
+}> {
   return new Promise((resolve) => {
     // 404 non-upgrade requests fast so the client's best-effort context fetch
     // (GET /api/users/me) fails immediately instead of hanging.
@@ -61,41 +77,237 @@ function startTestServer(): Promise<{ server: Server; wss: WebSocketServer; port
     const wss = new WebSocketServer({ server });
     server.listen(0, '127.0.0.1', () => {
       const addr = server.address();
-      resolve({ server, wss, port: typeof addr === 'object' && addr ? addr.port : 0 });
+      resolve({
+        server,
+        wss,
+        port: typeof addr === 'object' && addr ? addr.port : 0,
+      });
     });
   });
 }
 
-test('daemon client dials with auth, and an ask round-trips back as an AskResponse', { timeout: 5000 }, async () => {
-  const { server, wss, port } = await startTestServer();
+test(
+  'daemon client dials with auth, and an ask round-trips back as an AskResponse',
+  { timeout: 5000 },
+  async () => {
+    const { server, wss, port } = await startTestServer();
 
-  const gotResponse = new Promise<Record<string, unknown>>((resolve, reject) => {
-    wss.on('connection', (ws: WebSocket, req) => {
-      try {
-        assert.equal(req.headers.authorization, 'Bearer luc_test');
-        assert.ok(req.url?.includes('role=daemon'));
-      } catch (err) {
-        reject(err);
-        return;
-      }
+    const gotResponse = new Promise<Record<string, unknown>>(
+      (resolve, reject) => {
+        wss.on('connection', (ws: WebSocket, req) => {
+          try {
+            assert.equal(req.headers.authorization, 'Bearer luc_test');
+            assert.ok(req.url?.includes('role=daemon'));
+          } catch (err) {
+            reject(err);
+            return;
+          }
+          ws.on('message', (data) => {
+            const msg = JSON.parse(data.toString()) as Record<string, unknown>;
+            if (msg.kind === 'ask') resolve(msg);
+          });
+          ws.send(JSON.stringify({ id: rid(1), kind: 'ask', prompt: 'ping' }));
+        });
+      },
+    );
+
+    const client = startRoomClient({
+      config: baseConfig(port),
+      harness: fakeHarness,
+      vault: fakeVault,
+      logger: () => {},
+      turnLogs: tmpTurnStore(),
+    });
+
+    try {
+      const response = await gotResponse;
+      assert.equal(response.requestId, rid(1));
+      assert.equal(response.text, 'PONG');
+      assert.equal(response.sessionId, 'sess-1');
+    } finally {
+      client.stop();
+      wss.close();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  },
+);
+
+test(
+  'streamed frames carry a daemon-stamped seq, and a pull replays them',
+  { timeout: 5000 },
+  async () => {
+    const { server, wss, port } = await startTestServer();
+    const store = tmpTurnStore();
+
+    const streamHarness: LucidHarness = {
+      ...fakeHarness,
+      askStream: async function* () {
+        yield { type: 'delta', text: 'he' } as ExecutorStreamEvent;
+        yield { type: 'delta', text: 'llo' } as ExecutorStreamEvent;
+        yield {
+          type: 'done',
+          text: 'hello',
+          sessionId: 's2',
+        } as ExecutorStreamEvent;
+      },
+    };
+
+    // Every frame for rid(1) — the 3 live ones, then the 3 the pull replays under the same id.
+    const frames: Record<string, unknown>[] = [];
+    wss.on('connection', (ws: WebSocket) => {
       ws.on('message', (data) => {
         const msg = JSON.parse(data.toString()) as Record<string, unknown>;
-        if (msg.kind === 'ask') resolve(msg);
+        if (msg.requestId !== rid(1)) return;
+        frames.push(msg);
+        // The live turn is logged once its `done` lands → pull it back from scratch.
+        if (msg.type === 'done' && frames.length === 3) {
+          ws.send(
+            JSON.stringify({
+              id: rid(2),
+              kind: 'pull',
+              targetId: rid(1),
+              sinceSeq: 0,
+            }),
+          );
+        }
       });
-      ws.send(JSON.stringify({ id: rid(1), kind: 'ask', prompt: 'ping' }));
+      ws.send(
+        JSON.stringify({ id: rid(1), kind: 'ask', prompt: 'hi', stream: true }),
+      );
     });
-  });
 
-  const client = startRoomClient({ config: baseConfig(port), harness: fakeHarness, vault: fakeVault, logger: () => {} });
+    const client = startRoomClient({
+      config: baseConfig(port),
+      harness: streamHarness,
+      vault: fakeVault,
+      logger: () => {},
+      turnLogs: store,
+    });
+    try {
+      // Wait for the 3 live frames plus the 3 replayed ones.
+      await new Promise<void>((resolve, reject) => {
+        const t = setTimeout(
+          () => reject(new Error('timeout waiting for stream + replay')),
+          4000,
+        );
+        const iv = setInterval(() => {
+          if (frames.length >= 6) {
+            clearInterval(iv);
+            clearTimeout(t);
+            resolve();
+          }
+        }, 10);
+      });
 
-  try {
-    const response = await gotResponse;
-    assert.equal(response.requestId, rid(1));
-    assert.equal(response.text, 'PONG');
-    assert.equal(response.sessionId, 'sess-1');
-  } finally {
-    client.stop();
-    wss.close();
-    await new Promise<void>((r) => server.close(() => r()));
-  }
-});
+      const first3 = frames.slice(0, 3);
+      const replay3 = frames.slice(3, 6);
+      assert.deepEqual(
+        first3.map((f) => [f.type, f.seq]),
+        [
+          ['delta', 1],
+          ['delta', 2],
+          ['done', 3],
+        ],
+        'live frames are stamped with a monotonic seq starting at 1',
+      );
+      assert.deepEqual(
+        replay3,
+        first3,
+        'a pull replays the logged frames verbatim, same seqs',
+      );
+    } finally {
+      client.stop();
+      wss.close();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  },
+);
+
+test(
+  "an in-flight turn's tail is captured across a socket drop + reconnect (dead-closure fix)",
+  { timeout: 8000 },
+  async () => {
+    // The turn starts on socket A, A drops mid-stream, the daemon reconnects on socket B,
+    // and the turn finishes. The tail must NOT be lost to the dead socket-A closure: the
+    // turn keeps running, and every frame is written to the durable log (with a monotonic
+    // seq across the swap) so the phone can pull it. (Live delivery to B is best-effort and
+    // racy against B reaching OPEN — the WAL is the guarantee we assert.)
+    const { server, wss, port } = await startTestServer();
+    const store = tmpTurnStore();
+
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((r) => (releaseGate = r));
+
+    const gatedHarness: LucidHarness = {
+      ...fakeHarness,
+      askStream: async function* () {
+        yield { type: 'delta', text: 'first' } as ExecutorStreamEvent;
+        await gate; // pause mid-turn until the daemon has reconnected on a NEW socket
+        yield { type: 'delta', text: 'second' } as ExecutorStreamEvent;
+        yield { type: 'done', text: 'firstsecond' } as ExecutorStreamEvent;
+      },
+    };
+
+    let connCount = 0;
+    wss.on('connection', (ws: WebSocket) => {
+      connCount++;
+      const which = connCount;
+      ws.on('message', (data) => {
+        const msg = JSON.parse(data.toString()) as Record<string, unknown>;
+        // Drop socket A right after its first delta lands → forces a reconnect.
+        if (which === 1 && msg.type === 'delta') ws.close();
+      });
+      if (which === 1) {
+        ws.send(
+          JSON.stringify({
+            id: rid(1),
+            kind: 'ask',
+            prompt: 'hi',
+            stream: true,
+          }),
+        );
+      } else {
+        releaseGate(); // the daemon reconnected → let the paused turn finish
+      }
+    });
+
+    const client = startRoomClient({
+      config: baseConfig(port),
+      harness: gatedHarness,
+      vault: fakeVault,
+      logger: () => {},
+      turnLogs: store,
+    });
+    try {
+      // Wait until the turn terminated in the log — i.e. its tail was captured despite the
+      // socket A → B swap.
+      await new Promise<void>((resolve, reject) => {
+        const t = setTimeout(
+          () => reject(new Error('turn never terminated in the log')),
+          6000,
+        );
+        const iv = setInterval(() => {
+          if (store.read(rid(1)).terminated) {
+            clearInterval(iv);
+            clearTimeout(t);
+            resolve();
+          }
+        }, 20);
+      });
+      assert.ok(connCount >= 2, 'the daemon reconnected on a second socket');
+      assert.deepEqual(
+        store.read(rid(1)).frames.map((f) => [f.type, f.text, f.seq]),
+        [
+          ['delta', 'first', 1],
+          ['delta', 'second', 2],
+          ['done', 'firstsecond', 3],
+        ],
+        'the full turn — including the tail produced after the reconnect — is in the log with a monotonic seq',
+      );
+    } finally {
+      client.stop();
+      wss.close();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  },
+);

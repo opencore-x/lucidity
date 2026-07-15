@@ -118,6 +118,21 @@ export const CancelRequestSchema = HarnessRequestBase.extend({
   targetId: z.uuidv7(),
 });
 
+// Re-fetch an interrupted turn from the daemon's durable turn log (#…). `targetId` is
+// the ORIGINAL turn's id; the daemon replays every logged frame after `sinceSeq` UNDER
+// that same id (not this request's `id`), so the phone routes them to the existing turn
+// and de-dups by the frame's `seq`. A pull replays already-produced output — it never
+// re-runs the turn — so it is safe even for a `code` turn (no duplicate edits). The
+// daemon serves live frames past the log's end automatically when the turn is still
+// in-flight, and settles a dead turn (subprocess gone) with a synthesized terminal.
+export const PullRequestSchema = HarnessRequestBase.extend({
+  kind: z.literal('pull'),
+  targetId: z.uuidv7(),
+  /** Highest `seq` the phone already has for this turn; the daemon streams only frames
+   *  after it. 0 (or absent) → replay from the start. */
+  sinceSeq: z.number().int().nonnegative().default(0),
+});
+
 // ---- Daemon config (Daemon Settings) --------------------------------------
 
 // 24h HH:MM. The daemon re-validates on write; this is the wire-level shape guard.
@@ -206,6 +221,7 @@ export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   ListPrsRequestSchema,
   CloneRepoRequestSchema,
   CancelRequestSchema,
+  PullRequestSchema,
   GetConfigRequestSchema,
   SetConfigRequestSchema,
 ]);
@@ -344,6 +360,12 @@ export const HarnessResponseSchema = z.discriminatedUnion('kind', [
 // originating request so a single socket can multiplex concurrent streams. This
 // is the wire mirror of the runtime's ExecutorStreamEvent, plus correlation and
 // a `tool_call` event for surfacing agentic tool use on the phone.
+//
+// The daemon also stamps a top-level monotonic-per-`requestId` `seq` on every one of
+// these frames (starting at 1) as it writes them to its durable turn log — the phone
+// de-dups by it and a `pull` replays by it. `seq` is transport metadata, deliberately
+// kept OUT of this schema (the relay forwards frames verbatim and never validates them
+// through here), so it isn't a member below.
 export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('delta'),

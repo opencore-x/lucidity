@@ -23,6 +23,7 @@ import { createVault } from './vault.js';
 import { buildLucidityMcpConfig } from './mcp/config.js';
 import { startRoomClient } from './room/client.js';
 import { createSessionJournalSource } from './room/journalSource.js';
+import { TurnLogStore } from './turnLog.js';
 import { runCodeTurn } from './coding/runCodeTurn.js';
 import { cloneRepo } from './coding/cloneRepo.js';
 import { listAllowlist } from './coding/discover.js';
@@ -163,6 +164,14 @@ async function main(): Promise<void> {
   });
   chatServer.listen(config.chatPort, '127.0.0.1');
 
+  // Durable per-turn write-ahead logs so a dropped reply can be pulled back by the phone.
+  // Prune stale logs on boot (reclaims a crashed run's leftovers) and daily thereafter.
+  const turnLogs = new TurnLogStore();
+  turnLogs.prune();
+  scheduler.scheduleDaily('03:30', () => turnLogs.prune(), {
+    timezone: config.timezone,
+  });
+
   // Room client (free path): dial the hosted relay so the phone can reach Lucid,
   // serving ask/briefing/journal through the shared harness. Best-effort — it
   // reconnects on its own and never takes the daemon down.
@@ -185,6 +194,7 @@ async function main(): Promise<void> {
     harness,
     vault,
     signal: roomController.signal,
+    turnLogs,
     // Coding (M7/#78) is enabled when the config declares explicit repos OR
     // trusted roots. Each turn resolves against the LIVE allowlist so a repo
     // cloned into a root is codeable without a restart.

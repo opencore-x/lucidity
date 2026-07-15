@@ -26,6 +26,20 @@ import {
   isAbortError,
   RESUME_FIRST_OUTPUT_MS,
 } from '../streamDeadline.js';
+import { TurnLogStore } from '../turnLog.js';
+
+/** Frame `type`s that carry recoverable turn output — the ones written to the durable
+ *  turn log and stamped with a `seq`. Buffered responses (`kind` replies) and any other
+ *  control frame are forwarded verbatim, unlogged and unstamped. */
+const STREAM_EVENT_TYPES = new Set([
+  'delta',
+  'tool_call',
+  'done',
+  'code_result',
+  'clone_result',
+  'error',
+  'cancelled',
+]);
 
 /**
  * The daemon's outbound client to the hosted room (#255). It dials
@@ -69,8 +83,15 @@ export interface DispatchDeps {
   harness: LucidHarness;
   askContext: () => Promise<AskContext>;
   briefingContext: () => Promise<BriefingContext>;
-  /** Serialize + send one wire message to the counterpart (phone). */
+  /** Serialize + send one wire message to the counterpart (phone). For a stream frame
+   *  this appends it to the durable turn log and stamps a `seq` before sending; other
+   *  frames pass through verbatim. */
   send: (obj: unknown) => void;
+  /** Send a frame WITHOUT logging or stamping it — used to replay already-logged frames
+   *  for a `pull` (re-logging would duplicate them). */
+  sendRaw: (obj: unknown) => void;
+  /** The durable per-turn logs, for serving a `pull` (read the log, replay the gap). */
+  turnLogs: TurnLogStore;
   /** Aborts in-flight model runs on daemon shutdown. */
   signal?: AbortSignal;
   /** Handle a `code` turn (M7). Absent → coding stays disabled. */
@@ -155,7 +176,44 @@ export async function dispatchRequest(
     const controller = inFlight?.get(req.targetId);
     if (controller) {
       controller.abort();
+      // Route through `send` so the terminal is logged (shares the turn's seq counter,
+      // landing at maxSeq+1) — a later pull then sees a settled turn.
       send({ type: 'cancelled', requestId: req.targetId });
+    }
+    return;
+  }
+
+  // Re-fetch an interrupted turn from its durable log. Runs no model, so it's handled
+  // before the AbortController setup. Everything replays under `targetId` (never this
+  // request's own id), so the phone routes frames back to the existing turn.
+  if (req.kind === 'pull') {
+    const { turnLogs, sendRaw } = deps;
+    const state = turnLogs.read(req.targetId);
+    if (!state.exists) {
+      // Evicted (>24h) or never existed — tell the phone so it can settle + offer Resend.
+      sendRaw({
+        type: 'error',
+        requestId: req.targetId,
+        message: 'This turn is no longer available to resume.',
+      });
+      return;
+    }
+    // Replay the gap verbatim (already logged; don't re-log).
+    for (const frame of state.frames) {
+      if (frame.seq > req.sinceSeq) sendRaw(frame);
+    }
+    // Open log (no terminal) with no live run owning it → the subprocess died (the daemon
+    // restarted mid-turn). Settle it with a synthesized, persisted terminal so the phone
+    // stops waiting and a repeat pull is idempotent. If it's still in `inFlight`, live
+    // frames past maxSeq keep flowing on the current socket (deduped by seq) — leave it.
+    if (!state.terminated && !inFlight?.has(req.targetId)) {
+      sendRaw(
+        turnLogs.append(req.targetId, {
+          type: 'error',
+          requestId: req.targetId,
+          message: 'Lucid restarted before finishing this turn.',
+        }),
+      );
     }
     return;
   }
@@ -349,6 +407,9 @@ export interface RoomClientOptions {
   ) => { config: DaemonConfigView; needsRestart: boolean; restarting: boolean };
   /** Relaunch the daemon (launchd) to apply boot-wired config changes. */
   requestRestart?: () => void;
+  /** Durable per-turn logs for recovery. Defaults to a fresh store on the standard dir;
+   *  the daemon passes its own so it can also schedule pruning. */
+  turnLogs?: TurnLogStore;
 }
 
 export interface RoomClientHandle {
@@ -438,6 +499,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   const url = roomUrl(config.apiUrl, config.machineName);
   const askContext = () => loadAskContext(config, vault);
   const briefingContext = () => loadBriefingContext(config, vault);
+  const turnLogs = opts.turnLogs ?? new TurnLogStore();
 
   let stopped = false;
   let socket: WebSocket | null = null;
@@ -446,6 +508,32 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   // Survives reconnects — an in-flight run outlives a dropped socket, so a `cancel`
   // sent after re-dialing must still be able to find and abort it.
   const inFlight = new Map<string, AbortController>();
+
+  // Send to whatever socket is CURRENT, read fresh each call — an in-flight turn started
+  // on a socket that later dropped must deliver its remaining frames to the reconnected
+  // socket, not the dead closure it began with (the frames are also in the turn log, so a
+  // gap the phone missed is still pullable).
+  const sendRaw = (obj: unknown): void => {
+    if (socket && socket.readyState === WebSocket.OPEN)
+      socket.send(JSON.stringify(obj));
+  };
+  // The turn-aware send: a recoverable stream frame is logged (and stamped with `seq`)
+  // before it goes on the wire; everything else (buffered `kind` replies, control frames)
+  // passes through verbatim, unlogged.
+  const turnSend = (obj: unknown): void => {
+    if (obj && typeof obj === 'object') {
+      const rec = obj as Record<string, unknown>;
+      if (
+        typeof rec.type === 'string' &&
+        STREAM_EVENT_TYPES.has(rec.type) &&
+        typeof rec.requestId === 'string'
+      ) {
+        sendRaw(turnLogs.append(rec.requestId, rec));
+        return;
+      }
+    }
+    sendRaw(obj);
+  };
 
   function scheduleReconnect(): void {
     if (stopped || reconnectTimer) return;
@@ -468,9 +556,6 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     socket = ws;
     const heartbeat = createHeartbeat(ws);
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-    const send = (obj: unknown) => {
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
-    };
 
     ws.on('open', () => {
       attempt = 0;
@@ -494,7 +579,9 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         harness,
         askContext,
         briefingContext,
-        send,
+        send: turnSend,
+        sendRaw,
+        turnLogs,
         signal,
         codeHandler,
         cloneHandler,
