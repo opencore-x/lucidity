@@ -1,12 +1,12 @@
 # #296 — whisper.rn on-device STT engine (integration guide)
 
-Status: **IMPLEMENTED on `feat/lucid-voice`** — `whisperStt.ts` is wired into the seam
-(`resolveSttEngine` returns it for a selected model), `whisper.rn@0.5.5` is installed, the metro
-`.bin`/`.wav` assetExts tweak is applied, and it typechecks. **The one remaining step is on your
-device: confirm it compiles** (`pnpm ios:local`) — whisper.rn is a C++ native module and 0.5.5
-predates RN 0.85, so the native build is the only thing I couldn't verify here. If it won't
-build, fall back to `0.6.0` + `RealtimeTranscriber`. This guide records the approach + the
-gotchas; the code below matches what's committed.
+Status: **back on `whisper.rn@0.5.5` + `transcribeRealtime` (#135).** The `0.6.0` upgrade dropped
+`transcribeRealtime` for a `RealtimeTranscriber` whose slicer OOM'd before it ever transcribed, so
+`whisperStt.ts` was rewritten onto the simple `transcribeRealtime` engine below. End-of-turn is now
+**press-and-hold** (release → `stop()`), so there's no silence-timer auto-stop to be flaky — see
+`components/native/HoldToTalkBar.tsx` and `hooks/useVoiceInput.ts`. Device-verify still pending
+(`pnpm ios:local`): confirm 0.5.5 builds on RN 0.85 and transcription lands. This guide records the
+approach + gotchas; the code below matches what's committed.
 
 > Reference: **github.com/betomoedano/whisper-speech-recognition** (Expo + whisper.rn). Our
 > `modelStore`/`catalog` (#295) already mirror its download/model-management approach almost
