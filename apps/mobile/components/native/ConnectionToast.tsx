@@ -1,7 +1,5 @@
 import * as React from 'react';
-import { Keyboard, Platform } from 'react-native';
-import Animated, { FadeInUp, FadeOutDown } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, { FadeInDown, FadeOutUp } from 'react-native-reanimated';
 import { Button, Host, HStack, Image, ProgressView, Text as UIText } from '@expo/ui/swift-ui';
 import { buttonStyle, glassEffect, padding, font } from '@/lib/ui/modifiers';
 import { hostLabel, hostLabelAtStart } from '@/lib/hostLabel';
@@ -9,29 +7,9 @@ import { hostLabel, hostLabelAtStart } from '@/lib/hostLabel';
 const WARN = '#FF9F0A';
 const DANGER = '#FF6B6B';
 
-// Roughly the composer's height, so the toast lands just above the "Ask Lucid…" input
-// rather than on top of it. `insets.bottom` already accounts for the native tab bar, so
-// no extra tab-bar clearance is added — otherwise it double-counts and the toast floats
-// too far above the input when the keyboard is down. Tuned by eye, not exact.
-const COMPOSER_CLEARANCE = 72;
+// Gap below the transparent nav bar. The toast rides at the top, centered, so it stays
+// clear of the composer — a taller/stacked composer or the keyboard can't collide with it.
 const GAP = 8;
-
-/** Track the keyboard height so the toast rides just above the composer, which itself
- *  floats above the keyboard natively. Returns 0 when the keyboard is down. */
-function useKeyboardHeight(): number {
-  const [height, setHeight] = React.useState(0);
-  React.useEffect(() => {
-    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillChangeFrame' : 'keyboardDidShow', (e) =>
-      setHeight(e.endCoordinates?.height ?? 0),
-    );
-    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setHeight(0));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
-  return height;
-}
 
 export type ConnState = 'healthy' | 'connecting' | 'daemonOffline' | 'unauthorized' | 'unreachable';
 
@@ -61,31 +39,27 @@ export function useStableConnState(live: ConnState, ms = 600): ConnState {
 }
 
 /**
- * Connection status as a floating Liquid Glass capsule (native iOS 26 `glassEffect`),
- * matching {@link Toast}. Absolutely positioned just above the composer (and rides up
- * with the keyboard), so it floats over the transcript and never shifts layout.
- * Reanimated drives the fade; the glass material is the native SwiftUI `HStack`. Each
- * failure point gets its own machine-named line, and the phone-actionable ones (auth,
- * unreachable) carry a small refresh icon.
+ * Connection status as a small floating Liquid Glass capsule (native iOS 26 `glassEffect`),
+ * matching {@link Toast}. Absolutely positioned just below the transparent nav bar and
+ * centered, so it floats over the transcript, stays clear of the composer, and never
+ * shifts layout. Reanimated drives the fade; the glass material is the native SwiftUI
+ * `HStack`. Each failure point gets its own machine-named line, and the phone-actionable
+ * ones (auth, unreachable) carry a small refresh icon.
  */
 export function ConnectionToast({
   state,
   machine,
+  topInset,
   onReconnect,
   colorScheme,
 }: {
   state: ConnState;
   machine: string | null;
+  topInset: number;
   onReconnect: () => void;
   colorScheme: 'dark' | 'light';
 }) {
-  const insets = useSafeAreaInsets();
-  const keyboard = useKeyboardHeight();
   if (state === 'healthy') return null;
-
-  // Sit just above the composer: above the keyboard when it's up, else above the
-  // tab bar's safe area. The composer itself hugs whichever of those it's over.
-  const bottom = (keyboard > 0 ? keyboard : insets.bottom) + COMPOSER_CLEARANCE + GAP;
 
   let label: string;
   let icon: React.ReactNode;
@@ -97,27 +71,27 @@ export function ConnectionToast({
     // Our socket's up but the daemon isn't — a phone retry can't help; it must come
     // back where the daemon runs. So: name it, no refresh icon.
     label = `${hostLabelAtStart(machine)} is offline — start the Lucid daemon`;
-    icon = <Image systemName="exclamationmark.triangle.fill" size={15} color={WARN} />;
+    icon = <Image systemName="exclamationmark.triangle.fill" size={13} color={WARN} />;
   } else if (state === 'unauthorized') {
     label = 'Not signed in — sign in again';
-    icon = <Image systemName="person.crop.circle.badge.exclamationmark" size={15} color={WARN} />;
+    icon = <Image systemName="person.crop.circle.badge.exclamationmark" size={13} color={WARN} />;
     retry = true;
   } else {
     label = `Can’t reach Lucid — same Wi‑Fi as ${hostLabel(machine)}?`;
-    icon = <Image systemName="wifi.slash" size={15} color={DANGER} />;
+    icon = <Image systemName="wifi.slash" size={13} color={DANGER} />;
     retry = true;
   }
 
   return (
     <Animated.View
-      entering={FadeInUp.duration(220)}
-      exiting={FadeOutDown.duration(180)}
+      entering={FadeInDown.duration(220)}
+      exiting={FadeOutUp.duration(180)}
       pointerEvents="box-none"
-      style={{ position: 'absolute', bottom, left: 16, right: 16, alignItems: 'flex-start' }}>
+      style={{ position: 'absolute', top: topInset + GAP, left: 16, right: 16, alignItems: 'center' }}>
       <Host matchContents colorScheme={colorScheme}>
-        <HStack spacing={8} modifiers={[padding({ horizontal: 14, vertical: 9 }), glassEffect({ glass: { variant: 'regular' }, shape: 'capsule' })]}>
+        <HStack spacing={6} modifiers={[padding({ horizontal: 12, vertical: 7 }), glassEffect({ glass: { variant: 'regular' }, shape: 'capsule' })]}>
           {icon}
-          <UIText modifiers={[font({ size: 13 })]}>{label}</UIText>
+          <UIText modifiers={[font({ size: 12 })]}>{label}</UIText>
           {retry ? <Button systemImage="arrow.clockwise" onPress={onReconnect} modifiers={[buttonStyle('borderless')]} /> : null}
         </HStack>
       </Host>
