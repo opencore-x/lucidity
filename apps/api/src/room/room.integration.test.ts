@@ -92,15 +92,16 @@ test('a reconnecting phone re-pairs and bridging resumes', async () => {
   daemon.ws.close();
 });
 
-test('replays a turn buffered while the phone was absent to a (re)joining phone, seq-stamped', async () => {
+test('replays a turn buffered while the phone was absent to a (re)joining phone, seq preserved', async () => {
   // Daemon runs a whole turn with NO phone connected — a live-only relay would drop
-  // every frame. The room must buffer them and replay on the phone's first join.
+  // every frame. The room must buffer them and replay on the phone's first join. The
+  // daemon authors each frame's `seq`; the relay forwards/replays them verbatim.
   const daemon = connect('daemon', 'u3');
   await daemon.open;
 
-  daemon.ws.send(JSON.stringify({ type: 'delta', requestId: 'r1', text: 'Hel' }));
-  daemon.ws.send(JSON.stringify({ type: 'delta', requestId: 'r1', text: 'lo' }));
-  daemon.ws.send(JSON.stringify({ type: 'done', requestId: 'r1', text: 'Hello' }));
+  daemon.ws.send(JSON.stringify({ type: 'delta', requestId: 'r1', text: 'Hel', seq: 1 }));
+  daemon.ws.send(JSON.stringify({ type: 'delta', requestId: 'r1', text: 'lo', seq: 2 }));
+  daemon.ws.send(JSON.stringify({ type: 'done', requestId: 'r1', text: 'Hello', seq: 3 }));
 
   const phone = connect('phone', 'u3');
   await phone.open;
@@ -111,8 +112,8 @@ test('replays a turn buffered while the phone was absent to a (re)joining phone,
     frames.map((f) => f.text),
     ['Hel', 'lo', 'Hello'],
   );
-  // The terminal answer landed post-join, each frame carrying a monotonic seq the
-  // phone dedups on (a real client that already saw seq 1..N drops the replayed ones).
+  // The terminal answer landed post-join, each frame carrying the daemon's monotonic seq
+  // the phone dedups on (a real client that already saw seq 1..N drops the replayed ones).
   assert.deepEqual(
     frames.map((f) => f.seq),
     [1, 2, 3],

@@ -9,8 +9,13 @@
  * server-held turn state, so a screen-lock/backgrounding blip mid-turn no longer
  * drops the frames the daemon emits meanwhile — crucially the terminal `done`
  * that carries the full answer. To buffer/evict it reads ONLY the routing header
- * of a frame (`requestId`, and `type`/`kind` to know when a turn ends) and stamps
- * a top-level `seq` — never the prompt/reply text. See {@link readRouting}.
+ * of a frame (`requestId`, and `type`/`kind` to know when a turn ends) — never the
+ * prompt/reply text. See {@link readRouting}.
+ *
+ * The `seq` a frame carries is authored by the DAEMON (in its durable turn log), not
+ * here: this relay forwards and replays frames byte-for-byte, so the same `seq` is seen
+ * on a live forward, a replay-on-rejoin, and a daemon `pull`. That identity is what lets
+ * the phone de-dup across all three; a relay that re-stamped `seq` would break it.
  *
  * Single-instance, in-memory by design: Render has no sticky sessions, so one
  * `Map` is correct for ONE instance only. A multi-instance Redis backplane is
@@ -78,8 +83,6 @@ interface Routing {
   /** True if this frame ends the turn (a done/error/cancelled event, or any buffered
    *  `kind` reply). code_result/clone_result are NOT terminal — a `done` follows. */
   terminal: boolean;
-  /** The parsed envelope, re-serialized with a `seq` stamped on (content untouched). */
-  obj: Record<string, unknown>;
 }
 
 /**
@@ -89,7 +92,7 @@ interface Routing {
  * in index.ts): it classifies a frame for buffering/eviction from the envelope alone
  * and NEVER reads prompt/reply text, so E2E opacity still holds. Returns null for
  * anything that isn't a correlated JSON turn frame (keepalives, binary, uncorrelated
- * control frames) — those are forwarded byte-for-byte and never buffered or stamped.
+ * control frames) — those are forwarded byte-for-byte and never buffered.
  */
 function readRouting(data: string | ArrayBuffer | Uint8Array): Routing | null {
   if (typeof data !== 'string') return null;
@@ -105,17 +108,13 @@ function readRouting(data: string | ArrayBuffer | Uint8Array): Routing | null {
   const type = obj.type;
   const terminal =
     (typeof type === 'string' && TERMINAL_TYPES.has(type)) || typeof obj.kind === 'string';
-  return { requestId: obj.requestId, terminal, obj };
-}
-
-interface BufferedFrame {
-  seq: number;
-  data: string; // the seq-stamped JSON string, sent verbatim on live-forward and replay
+  return { requestId: obj.requestId, terminal };
 }
 
 interface Turn {
-  frames: BufferedFrame[];
-  nextSeq: number;
+  /** The daemon's frames, verbatim (the daemon already stamped each with a `seq`), sent
+   *  byte-for-byte on live-forward and replay. */
+  frames: string[];
   bytes: number;
   terminated: boolean;
   createdAt: number;
@@ -200,10 +199,10 @@ export class RoomRegistry {
    * a counterpart was connected and received it.
    *
    * Phone→daemon is unchanged opaque passthrough. Daemon→phone frames that parse as
-   * a correlated turn frame are stamped with a per-turn monotonic `seq` and buffered
-   * for replay before being delivered; a terminal frame delivered to a live phone
-   * evicts the turn. Everything else (binary, non-JSON, uncorrelated) passes through
-   * byte-for-byte and is never buffered — content stays opaque either way.
+   * a correlated turn frame are buffered for replay and delivered VERBATIM (the daemon
+   * already stamped each with a `seq` — the relay never rewrites it); a terminal frame
+   * delivered to a live phone evicts the turn. Everything else (binary, non-JSON,
+   * uncorrelated) passes through byte-for-byte and is never buffered.
    */
   forward(userId: string, from: Role, data: string | ArrayBuffer | Uint8Array): boolean {
     const r = this.rooms.get(userId);
@@ -224,9 +223,10 @@ export class RoomRegistry {
       other.send(data);
       return true;
     }
-    const stamped = this.buffer(userId, routing);
-    if (!other) return false; // phone away → the stamped frame waits in the buffer
-    other.send(stamped);
+    // `data` is a string here (readRouting returns null for anything else).
+    this.buffer(userId, routing, data as string);
+    if (!other) return false; // phone away → the frame waits in the buffer
+    other.send(data);
     if (routing.terminal) this.evict(userId, routing.requestId); // fully delivered live
     return true;
   }
@@ -248,7 +248,7 @@ export class RoomRegistry {
         userTurns.delete(requestId);
         continue;
       }
-      for (const f of turn.frames) phone.send(f.data);
+      for (const f of turn.frames) phone.send(f);
       if (turn.terminated) userTurns.delete(requestId);
     }
     if (userTurns.size === 0) this.turns.delete(userId);
@@ -266,8 +266,8 @@ export class RoomRegistry {
     }
   }
 
-  /** Stamp `seq`, append to the turn's buffer (bounded), and return the wire frame. */
-  private buffer(userId: string, routing: Routing): string {
+  /** Append the daemon's frame (verbatim) to the turn's buffer (bounded). */
+  private buffer(userId: string, routing: Routing, data: string): void {
     let userTurns = this.turns.get(userId);
     if (!userTurns) {
       userTurns = new Map();
@@ -281,22 +281,19 @@ export class RoomRegistry {
         if (oldest === undefined) break;
         userTurns.delete(oldest);
       }
-      turn = { frames: [], nextSeq: 0, bytes: 0, terminated: false, createdAt: this.now() };
+      turn = { frames: [], bytes: 0, terminated: false, createdAt: this.now() };
       userTurns.set(routing.requestId, turn);
     }
-    const seq = ++turn.nextSeq;
-    const stamped = JSON.stringify({ ...routing.obj, seq });
     // Always retain the terminal frame (it carries the full answer); retain other
     // frames only while under the per-turn caps, so a long turn stays bounded. A
     // replay can then be missing some middle deltas but never the final answer.
     const store =
       routing.terminal || (turn.frames.length < this.maxFramesPerTurn && turn.bytes < this.maxBytesPerTurn);
     if (store) {
-      turn.frames.push({ seq, data: stamped });
-      turn.bytes += stamped.length;
+      turn.frames.push(data);
+      turn.bytes += data.length;
     }
     if (routing.terminal) turn.terminated = true;
-    return stamped;
   }
 
   private evict(userId: string, requestId: string): void {

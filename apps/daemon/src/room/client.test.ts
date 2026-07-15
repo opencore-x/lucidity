@@ -1,5 +1,8 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { ExecutorStreamEvent, LucidHarness } from '@lucidity/runtime';
 import {
   createHeartbeat,
@@ -7,6 +10,20 @@ import {
   roomUrl,
   type DispatchDeps,
 } from './client.js';
+import { TurnLogStore } from '../turnLog.js';
+
+// A shared turn-log store on a throwaway dir. Most tests inject their own `send`, which
+// bypasses the WAL entirely, so this stays empty for them; the `pull` tests build their
+// own populated store.
+const sharedDir = mkdtempSync(join(tmpdir(), 'lucid-turns-client-'));
+const sharedStore = new TurnLogStore({ dir: sharedDir });
+after(() => rmSync(sharedDir, { recursive: true, force: true }));
+
+function tmpStore() {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-turns-'));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  return new TurnLogStore({ dir });
+}
 
 // Valid uuidv7 ids (version nibble 7, variant nibble 8) so HarnessRequestSchema accepts them.
 const rid = (n: number) =>
@@ -46,7 +63,10 @@ function fakeHarness(overrides: Partial<LucidHarness> = {}): LucidHarness {
   };
 }
 
-function harness(overrides: Partial<LucidHarness> = {}): {
+function harness(
+  overrides: Partial<LucidHarness> = {},
+  turnLogs: TurnLogStore = sharedStore,
+): {
   deps: DispatchDeps;
   sent: unknown[];
 } {
@@ -59,6 +79,8 @@ function harness(overrides: Partial<LucidHarness> = {}): {
       tasks: [],
     }),
     send: (obj) => sent.push(obj),
+    sendRaw: (obj) => sent.push(obj),
+    turnLogs,
     inFlight: new Map(),
   };
   return { deps, sent };
@@ -196,6 +218,130 @@ test('cancel with an unknown targetId is a no-op', async () => {
     deps,
   );
   assert.equal(sent.length, 0);
+});
+
+test('pull replays a completed turn from seq 0', async () => {
+  const store = tmpStore();
+  const target = rid(30);
+  store.append(target, { type: 'delta', requestId: target, text: 'he' });
+  store.append(target, { type: 'delta', requestId: target, text: 'llo' });
+  store.append(target, {
+    type: 'done',
+    requestId: target,
+    text: 'hello',
+    sessionId: 's',
+  });
+  const { deps, sent } = harness({}, store);
+  await dispatchRequest(
+    JSON.stringify({
+      id: rid(31),
+      kind: 'pull',
+      targetId: target,
+      sinceSeq: 0,
+    }),
+    deps,
+  );
+  assert.deepEqual(sent, [
+    { type: 'delta', requestId: target, text: 'he', seq: 1 },
+    { type: 'delta', requestId: target, text: 'llo', seq: 2 },
+    { type: 'done', requestId: target, text: 'hello', sessionId: 's', seq: 3 },
+  ]);
+});
+
+test('pull replays only frames after sinceSeq', async () => {
+  const store = tmpStore();
+  const target = rid(32);
+  store.append(target, { type: 'delta', requestId: target, text: 'he' });
+  store.append(target, { type: 'delta', requestId: target, text: 'llo' });
+  store.append(target, { type: 'done', requestId: target, text: 'hello' });
+  const { deps, sent } = harness({}, store);
+  await dispatchRequest(
+    JSON.stringify({
+      id: rid(33),
+      kind: 'pull',
+      targetId: target,
+      sinceSeq: 2,
+    }),
+    deps,
+  );
+  assert.deepEqual(sent, [
+    { type: 'done', requestId: target, text: 'hello', seq: 3 },
+  ]);
+});
+
+test('pull for a turn with no log → a "no longer available" error', async () => {
+  const store = tmpStore();
+  const target = rid(40);
+  const { deps, sent } = harness({}, store);
+  await dispatchRequest(
+    JSON.stringify({
+      id: rid(41),
+      kind: 'pull',
+      targetId: target,
+      sinceSeq: 0,
+    }),
+    deps,
+  );
+  assert.deepEqual(sent, [
+    {
+      type: 'error',
+      requestId: target,
+      message: 'This turn is no longer available to resume.',
+    },
+  ]);
+});
+
+test('pull for an open turn with no live run settles it with a synthesized terminal', async () => {
+  const store = tmpStore();
+  const target = rid(42);
+  store.append(target, { type: 'delta', requestId: target, text: 'partial' });
+  // inFlight is empty → the run died (daemon restarted mid-turn).
+  const { deps, sent } = harness({}, store);
+  await dispatchRequest(
+    JSON.stringify({
+      id: rid(43),
+      kind: 'pull',
+      targetId: target,
+      sinceSeq: 0,
+    }),
+    deps,
+  );
+  assert.deepEqual(sent, [
+    { type: 'delta', requestId: target, text: 'partial', seq: 1 },
+    {
+      type: 'error',
+      requestId: target,
+      message: 'Lucid restarted before finishing this turn.',
+      seq: 2,
+    },
+  ]);
+  // The synthesized terminal is persisted, so a repeat pull is idempotent.
+  assert.equal(store.read(target).terminated, true);
+});
+
+test('pull for an open turn that is still in-flight replays without a terminal', async () => {
+  const store = tmpStore();
+  const target = rid(44);
+  store.append(target, { type: 'delta', requestId: target, text: 'partial' });
+  const { deps, sent } = harness({}, store);
+  deps.inFlight?.set(target, new AbortController()); // the run is alive
+  await dispatchRequest(
+    JSON.stringify({
+      id: rid(45),
+      kind: 'pull',
+      targetId: target,
+      sinceSeq: 0,
+    }),
+    deps,
+  );
+  assert.deepEqual(sent, [
+    { type: 'delta', requestId: target, text: 'partial', seq: 1 },
+  ]);
+  assert.equal(
+    store.read(target).terminated,
+    false,
+    'a live turn is left open for its own frames to continue',
+  );
 });
 
 test('ask (stream) with a dead --resume that HANGS → first-output deadline retries fresh', async () => {

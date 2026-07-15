@@ -31,6 +31,19 @@ test('unknown request kind is rejected', () => {
   assert.throws(() => HarnessRequestSchema.parse({ id: ID, kind: 'delete-everything' }));
 });
 
+test('pull request carries the target turn id and defaults sinceSeq to 0', () => {
+  const parsed = HarnessRequestSchema.parse({ id: ID, kind: 'pull', targetId: ID2 });
+  assert.equal(parsed.kind, 'pull');
+  assert.equal(parsed.kind === 'pull' && parsed.targetId, ID2);
+  assert.equal(parsed.kind === 'pull' && parsed.sinceSeq, 0);
+});
+
+test('pull request keeps an explicit sinceSeq and rejects a negative one', () => {
+  const parsed = HarnessRequestSchema.parse({ id: ID, kind: 'pull', targetId: ID2, sinceSeq: 7 });
+  assert.equal(parsed.kind === 'pull' && parsed.sinceSeq, 7);
+  assert.throws(() => HarnessRequestSchema.parse({ id: ID, kind: 'pull', targetId: ID2, sinceSeq: -1 }));
+});
+
 test('journal response carries entries and an optional cursor', () => {
   const parsed = HarnessResponseSchema.parse({
     requestId: ID,
