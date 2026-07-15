@@ -548,6 +548,7 @@ export default function CodeScreen() {
       <ConnectionToast
         state={connState}
         machine={machine}
+        topInset={headerHeight}
         onReconnect={reconnect}
         colorScheme={scheme}
       />

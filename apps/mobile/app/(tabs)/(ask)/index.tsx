@@ -200,7 +200,7 @@ export default function LucidChatScreen() {
         <ChatSurface
           messages={messages}
           emptyHint="Lucid can help with your day — tap one, or just ask:"
-          placeholder="Ask Lucid…"
+          placeholder="Ask…"
           onSubmit={(t, images) => ask(t, { images })}
           onStop={() => stop('')}
           onResend={(id) => resend('', id)}
@@ -237,6 +237,7 @@ export default function LucidChatScreen() {
       <ConnectionToast
         state={connState}
         machine={machine}
+        topInset={headerHeight}
         onReconnect={reconnect}
         colorScheme={scheme}
       />
