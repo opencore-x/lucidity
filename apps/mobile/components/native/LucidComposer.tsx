@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { AppState } from 'react-native';
+import { AppState, Pressable } from 'react-native';
+import { Mic } from 'lucide-react-native';
 import {
   HStack,
   VStack,
@@ -10,6 +11,7 @@ import {
   TextField,
   Text,
   Spacer,
+  RNHostView,
   useNativeState,
   type TextFieldRef,
 } from '@expo/ui/swift-ui';
@@ -139,10 +141,12 @@ export type LucidComposerHandle = {
 export type ComposerVoice = {
   /** Voice mode is on → the trailing control shows the mic while the field is empty. */
   active: boolean;
-  /** Currently capturing → a waveform replaces the field and the control becomes a red stop. */
+  /** Currently capturing → a waveform replaces the field and the mic turns red. */
   recording: boolean;
-  /** Tap the mic: start / stop-and-commit. */
-  onMic: () => void;
+  /** Press-and-hold-to-talk: finger down on the mic → start capturing. */
+  onPressIn: () => void;
+  /** Finger up / off the mic → stop capturing and commit. */
+  onPressOut: () => void;
   /** Which voice engine is live — a small caption by the mic ("Basic" = Apple, "Advanced" = Whisper). */
   tierLabel?: string;
 };
@@ -251,25 +255,24 @@ export const LucidComposer = React.forwardRef<
     onChangeTextRef.current?.(''); // sent → the saved draft clears with the field
   };
 
-  const micPress = () => voice?.onMic();
-  // Exactly one trailing control at a time. Priority: a streaming reply's Stop outranks all; then an
-  // active recording's Stop; then (voice mode + empty) the Mic; otherwise Send (blue with text, a
-  // muted grey when empty so it reads as inert).
+  // The mic is a press-and-hold control, and @expo/ui's SwiftUI Button can't report press-in/out —
+  // so it's a real RN Pressable embedded via RNHostView (SwiftUI still lays it out in the trailing
+  // slot, so it rides the keyboard and needs no overlay). Shown in voice mode while the field is
+  // empty and no reply is streaming — i.e. the idle-mic and the actively-recording states.
+  const showHoldMic = !canStop && !!voice?.active && !hasContent;
+  // The tap control for every other state: a streaming reply's Stop, otherwise Send (blue with
+  // content, muted grey when empty so it reads as inert).
   const trailing: {
-    icon: 'stop.circle.fill' | 'mic.circle.fill' | 'arrow.up.circle.fill';
+    icon: 'stop.circle.fill' | 'arrow.up.circle.fill';
     color: string;
     onPress: () => void;
   } = canStop
     ? { icon: 'stop.circle.fill', color: STOP_RED, onPress: submit }
-    : recording
-      ? { icon: 'stop.circle.fill', color: STOP_RED, onPress: micPress }
-      : voice?.active && !hasContent
-        ? { icon: 'mic.circle.fill', color: ICON_BLUE, onPress: micPress }
-        : {
-            icon: 'arrow.up.circle.fill',
-            color: hasContent ? ICON_BLUE : MUTED_GRAY,
-            onPress: submit,
-          };
+    : {
+        icon: 'arrow.up.circle.fill',
+        color: hasContent ? ICON_BLUE : MUTED_GRAY,
+        onPress: submit,
+      };
 
   return (
     <VStack
@@ -397,16 +400,39 @@ export const LucidComposer = React.forwardRef<
           </Button>
         ) : null}
         <Spacer />
-        {/* Which voice engine is live, captioned by the mic — only in the mic/recording state (not
-            while typing or when a reply's stop button is up). */}
-        {voice?.active && voice.tierLabel && !hasContent && !canStop ? (
+        {/* Which voice engine is live, captioned by the mic (not while typing or streaming). */}
+        {showHoldMic && voice?.tierLabel ? (
           <Text modifiers={[font({ size: 12 }), foregroundStyle(MUTED_GRAY)]}>
             {voice.tierLabel}
           </Text>
         ) : null}
-        <Button onPress={trailing.onPress} modifiers={[buttonStyle('plain')]}>
-          <Image systemName={trailing.icon} size={28} color={trailing.color} />
-        </Button>
+        {showHoldMic && voice ? (
+          // Real RN Pressable hosted inside the SwiftUI row: press-and-hold to talk, release to send.
+          // Turns red while capturing. `hitSlop` gives a forgiving target so a little finger drift
+          // doesn't drop the hold. matchContents so the host sizes to the 30pt mic.
+          <RNHostView matchContents>
+            <Pressable
+              onPressIn={voice.onPressIn}
+              onPressOut={voice.onPressOut}
+              hitSlop={16}
+              accessibilityRole="button"
+              accessibilityLabel="Hold to talk"
+              style={{
+                width: 30,
+                height: 30,
+                borderRadius: 15,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: recording ? STOP_RED : ICON_BLUE,
+              }}>
+              <Mic size={17} color="#FFFFFF" />
+            </Pressable>
+          </RNHostView>
+        ) : (
+          <Button onPress={trailing.onPress} modifiers={[buttonStyle('plain')]}>
+            <Image systemName={trailing.icon} size={28} color={trailing.color} />
+          </Button>
+        )}
       </HStack>
     </VStack>
   );
