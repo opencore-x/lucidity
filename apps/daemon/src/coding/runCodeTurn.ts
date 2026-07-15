@@ -1,8 +1,15 @@
 import type { AgentExecutor, ExecutorStreamEvent } from '@lucidity/runtime';
-import type { WorkspaceMode } from '@lucidity/shared';
+import type { WorkspaceMode, HarnessImage } from '@lucidity/shared';
 import type { RepoEntry } from '../config.js';
 import { resolveRepo } from './repos.js';
-import { ensureWorkspace, snapshotTree, turnChanges, commitWorkspace, recordTurnSnapshot, type Workspace } from './worktree.js';
+import {
+  ensureWorkspace,
+  snapshotTree,
+  turnChanges,
+  commitWorkspace,
+  recordTurnSnapshot,
+  type Workspace,
+} from './worktree.js';
 import {
   consumeResumed,
   isAbortError,
@@ -24,6 +31,8 @@ export interface CodeTurnRequest {
   id: string;
   repoId: string;
   prompt: string;
+  /** Photos attached to the request (e.g. a screenshot of the bug), passed to the model as vision. */
+  images?: HarnessImage[];
   /** Claude Code session id to continue this repo session (conversation + files). */
   resume?: string;
   /** Where to work (#121). Absent → `worktree`. */
@@ -77,7 +86,13 @@ function firstProseLine(text: string): string {
 
 /** Cap at `max` chars without splitting a word, and drop a trailing period. */
 function clampSubject(text: string, max: number): string {
-  let s = text.length <= max ? text : text.slice(0, max + 1).replace(/\s+\S*$/, '').slice(0, max);
+  let s =
+    text.length <= max
+      ? text
+      : text
+          .slice(0, max + 1)
+          .replace(/\s+\S*$/, '')
+          .slice(0, max);
   s = s.replace(/[.,;:]+$/, '');
   return s;
 }
@@ -92,8 +107,11 @@ function clampSubject(text: string, max: number): string {
  * here must be subject / blank / body, in that order.
  */
 export function codeCommitMessage(prompt: string, summary: string): string {
-  const headline = firstProseLine(summary) || firstProseLine(prompt) || 'coding turn';
-  const subject = SUBJECT_PREFIX + clampSubject(headline, SUBJECT_MAX - SUBJECT_PREFIX.length);
+  const headline =
+    firstProseLine(summary) || firstProseLine(prompt) || 'coding turn';
+  const subject =
+    SUBJECT_PREFIX +
+    clampSubject(headline, SUBJECT_MAX - SUBJECT_PREFIX.length);
   const body = prompt.trim();
   return body ? `${subject}\n\n${body}\n` : `${subject}\n`;
 }
@@ -114,22 +132,37 @@ export function codeCommitMessage(prompt: string, summary: string): string {
  * directories, so switching mode strands the old session id; the phone starts a fresh
  * conversation on a switch, and the first-output deadline below catches it if it doesn't.
  */
-export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): Promise<void> {
+export async function runCodeTurn(
+  req: CodeTurnRequest,
+  deps: RunCodeTurnDeps,
+): Promise<void> {
   const { repos, executor, send, signal, model, baseDir } = deps;
   const idleMs = deps.idleMs ?? STREAM_IDLE_MS;
   const mode: WorkspaceMode = req.mode ?? 'worktree';
 
   const repo = resolveRepo(req.repoId, repos);
   if (!repo) {
-    send({ type: 'error', requestId: req.id, message: `Repo "${req.repoId}" isn't on this daemon's allowlist.` });
+    send({
+      type: 'error',
+      requestId: req.id,
+      message: `Repo "${req.repoId}" isn't on this daemon's allowlist.`,
+    });
     return;
   }
   if (mode === 'in-place' && !deps.allowInPlace) {
-    send({ type: 'error', requestId: req.id, message: 'This machine does not allow coding directly in a checkout.' });
+    send({
+      type: 'error',
+      requestId: req.id,
+      message: 'This machine does not allow coding directly in a checkout.',
+    });
     return;
   }
   if (!executor.runStream) {
-    send({ type: 'error', requestId: req.id, message: 'Coding needs a streaming executor.' });
+    send({
+      type: 'error',
+      requestId: req.id,
+      message: 'Coding needs a streaming executor.',
+    });
     return;
   }
 
@@ -139,9 +172,17 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
   let ws: Workspace;
   let baseTree: string;
   try {
-    ws = await ensureWorkspace(repo.root, req.repoId, { mode, fresh: !req.resume, baseDir });
+    ws = await ensureWorkspace(repo.root, req.repoId, {
+      mode,
+      fresh: !req.resume,
+      baseDir,
+    });
   } catch (err) {
-    send({ type: 'error', requestId: req.id, message: `Could not prepare a workspace: ${msg(err)}` });
+    send({
+      type: 'error',
+      requestId: req.id,
+      message: `Could not prepare a workspace: ${msg(err)}`,
+    });
     return;
   }
 
@@ -153,14 +194,20 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
   // live and, when it differs from what the phone expected, flag `movedFrom` on the result so
   // the phone shows a quiet non-blocking notice on the turn bubble.
   const movedFrom =
-    ws.mode === 'in-place' && req.expectedBranch && req.expectedBranch !== ws.branch
+    ws.mode === 'in-place' &&
+    req.expectedBranch &&
+    req.expectedBranch !== ws.branch
       ? req.expectedBranch
       : undefined;
 
   try {
     baseTree = await snapshotTree(ws);
   } catch (err) {
-    send({ type: 'error', requestId: req.id, message: `Could not read the workspace: ${msg(err)}` });
+    send({
+      type: 'error',
+      requestId: req.id,
+      message: `Could not read the workspace: ${msg(err)}`,
+    });
     return;
   }
 
@@ -185,9 +232,16 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
     if (ev.type === 'delta') {
       send({ type: 'delta', requestId: req.id, text: ev.text });
     } else if (ev.type === 'tool_call') {
-      send({ type: 'tool_call', requestId: req.id, name: ev.name, phase: ev.phase });
+      send({
+        type: 'tool_call',
+        requestId: req.id,
+        name: ev.name,
+        phase: ev.phase,
+      });
     } else if (ev.type === 'done') {
-      const { diff, paths, tree } = await turnChanges(ws, baseTree).catch(() => ({ diff: '', paths: [] as string[], tree: '' }));
+      const { diff, paths, tree } = await turnChanges(ws, baseTree).catch(
+        () => ({ diff: '', paths: [] as string[], tree: '' }),
+      );
       // The two modes want opposite things from a commit, so they get different answers (#128).
       //
       // Worktree: `lucid/<repoId>` is Lucid's own branch, and `ensureWorkspace(fresh)` resets it
@@ -200,9 +254,18 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
       // already excluded from `diff`, which was taken against a pre-turn snapshot.
       if (diff.trim()) {
         if (ws.mode === 'in-place') {
-          await recordTurnSnapshot(ws, req.repoId, tree, codeCommitMessage(req.prompt, ev.text)).catch(() => null);
+          await recordTurnSnapshot(
+            ws,
+            req.repoId,
+            tree,
+            codeCommitMessage(req.prompt, ev.text),
+          ).catch(() => null);
         } else {
-          await commitWorkspace(ws, codeCommitMessage(req.prompt, ev.text), paths).catch(() => false);
+          await commitWorkspace(
+            ws,
+            codeCommitMessage(req.prompt, ev.text),
+            paths,
+          ).catch(() => false);
         }
       }
       send({
@@ -227,7 +290,16 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
   const run = (resume: string | undefined, sig: AbortSignal | undefined) =>
     // `timeoutMs` overrides the executor's default 120s wall-clock cap with a wide
     // backstop; a coding turn is idle-guarded here instead (see CODE_TURN_MAX_MS).
-    runStream({ userPrompt: req.prompt, cwd: ws.path, permissionMode: 'auto', model, resume, signal: sig, timeoutMs: CODE_TURN_MAX_MS });
+    runStream({
+      userPrompt: req.prompt,
+      images: req.images,
+      cwd: ws.path,
+      permissionMode: 'auto',
+      model,
+      resume,
+      signal: sig,
+      timeoutMs: CODE_TURN_MAX_MS,
+    });
 
   try {
     // Self-heal a dead resume handle (session pruned, or predating the stable-path
@@ -239,14 +311,22 @@ export async function runCodeTurn(req: CodeTurnRequest, deps: RunCodeTurnDeps): 
     // every streamed event) so a long-but-active turn runs freely while a genuinely
     // silent hang is still bounded.
     const resumed = req.resume
-      ? await consumeResumed((sig) => run(req.resume, sig), handle, { signal, deadlineMs: firstOutputMs, idleMs })
+      ? await consumeResumed((sig) => run(req.resume, sig), handle, {
+          signal,
+          deadlineMs: firstOutputMs,
+          idleMs,
+        })
       : false;
     if (!resumed && !signal?.aborted) {
       // The resume yielded nothing → we're about to answer from a fresh, memoryless session.
       // Flag it only when the user actually expected continuity (had a resume handle), so the
       // phone can surface "started a new thread" rather than silently losing the conversation.
       fellBackToFresh = Boolean(req.resume);
-      await consumeResumed((sig) => run(undefined, sig), handle, { signal, deadlineMs: idleMs, idleMs });
+      await consumeResumed((sig) => run(undefined, sig), handle, {
+        signal,
+        deadlineMs: idleMs,
+        idleMs,
+      });
     }
   } catch (err) {
     // A deadline/cancel abort surfaces as an AbortError whose message is the literal

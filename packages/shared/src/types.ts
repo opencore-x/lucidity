@@ -53,6 +53,7 @@ import {
 } from './schemas/projectMember.js';
 
 import {
+  HarnessImageSchema,
   AskRequestSchema,
   BriefingRequestSchema,
   JournalRequestSchema,
@@ -117,6 +118,7 @@ export type WorkspaceMode = (typeof WORKSPACE_MODES)[number];
 
 // Per-variant inputs use z.input so client-set defaults (senderKind) stay
 // optional at construction; the validated union (HarnessRequest) has them filled.
+export type HarnessImage = z.infer<typeof HarnessImageSchema>;
 export type AskRequest = z.input<typeof AskRequestSchema>;
 export type BriefingRequest = z.input<typeof BriefingRequestSchema>;
 export type JournalRequest = z.input<typeof JournalRequestSchema>;

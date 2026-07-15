@@ -1,8 +1,28 @@
+/**
+ * A base64 image attached to a run (a vision input). Sent to `claude -p` as a
+ * stream-json content block — exactly like a pasted image in interactive Claude
+ * Code — and never written to disk, so the conversational deny-list stays intact.
+ */
+export interface ExecutorImage {
+  /** IANA media type Anthropic vision accepts: `image/jpeg | image/png | image/gif | image/webp`. */
+  mediaType: string;
+  /** Raw base64 payload, with no `data:` URI prefix. */
+  dataBase64: string;
+}
+
 export interface ExecutorRunInput {
   /** The main prompt (passed to `claude -p "<userPrompt>"`). */
   userPrompt: string;
   /** System prompt appended to the engine's default (`--append-system-prompt`). */
   systemPrompt?: string;
+  /**
+   * Vision inputs. When present the run switches to `--input-format stream-json`
+   * and the prompt + images are sent as one user message with content blocks
+   * (image blocks first, then the text), just like a pasted image in interactive
+   * Claude Code. Nothing touches the filesystem, so a conversational run keeps its
+   * file/shell deny-list. Absent (the common case) → today's plain-text stdin path.
+   */
+  images?: ExecutorImage[];
   /** Model alias or full id (`--model`). Falls back to the executor default. */
   model?: string;
   /** Hard timeout in ms; the run is aborted/killed if exceeded. */
@@ -28,7 +48,12 @@ export interface ExecutorRunInput {
   /** Working directory for the run (the target repo for a coding turn, M7). */
   cwd?: string;
   /** Permission mode (`--permission-mode`), e.g. `"auto"` for agentic coding runs (M7). */
-  permissionMode?: 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions';
+  permissionMode?:
+    | 'default'
+    | 'acceptEdits'
+    | 'plan'
+    | 'auto'
+    | 'bypassPermissions';
   /** Tools to pre-approve (`--allowedTools`), the static first filter before auto mode. */
   allowedTools?: string[];
 }

@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { SENDER_KINDS, HARNESS_REQUEST_KINDS, APPROVAL_DECISIONS, WORKSPACE_MODES } from '../constants.js';
+import {
+  SENDER_KINDS,
+  HARNESS_REQUEST_KINDS,
+  APPROVAL_DECISIONS,
+  WORKSPACE_MODES,
+} from '../constants.js';
 
 /**
  * The Lucid harness wire contract (M6). One shape that every transport speaks:
@@ -20,10 +25,27 @@ const HarnessRequestBase = z.object({
   stream: z.boolean().optional(),
 });
 
+// A photo attached to an ask/code turn — a base64 vision input sent inline through
+// the (opaque) room, then handed to the model as a content block. Capped hard: the
+// room buffers each frame in memory for replay, so an unbounded payload is a memory
+// risk. The phone downscales well under these ceilings (≈1568px long edge, JPEG)
+// before sending; these are the safety ceiling, not the target. Media types are the
+// four Anthropic vision accepts.
+export const HarnessImageSchema = z.object({
+  mediaType: z.enum(['image/jpeg', 'image/png', 'image/gif', 'image/webp']),
+  /** Raw base64 (no `data:` prefix). ~5M chars ≈ 3.7MB decoded, above any downscaled photo. */
+  dataBase64: z.string().min(1).max(5_000_000),
+});
+
+// At most a handful per turn — keeps the worst-case replay-buffer footprint bounded.
+const harnessImagesField = z.array(HarnessImageSchema).max(4).optional();
+
 // One-shot question to Lucid ("Ask Lucid"). The only kind that carries free text.
 export const AskRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('ask'),
   prompt: z.string().min(1).max(8000),
+  /** Photos attached to the question (vision). Optional; absent on a text-only ask. */
+  images: harnessImagesField,
   /** Claude Code session id to continue (conversation continuity via --resume). */
   resume: z.string().optional(),
 });
@@ -49,6 +71,8 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('code'),
   repoId: z.string().min(1),
   prompt: z.string().min(1).max(8000),
+  /** Photos attached to the request (e.g. a screenshot of the bug). Optional. */
+  images: harnessImagesField,
   /** Claude Code session id to continue — threads both the conversation (--resume)
    *  and the files (re-attach the session's lucid/<repoId> branch) across turns. */
   resume: z.string().optional(),
@@ -225,7 +249,11 @@ export const HarnessResponseSchema = z.discriminatedUnion('kind', [
 // is the wire mirror of the runtime's ExecutorStreamEvent, plus correlation and
 // a `tool_call` event for surfacing agentic tool use on the phone.
 export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('delta'), requestId: z.uuidv7(), text: z.string() }),
+  z.object({
+    type: z.literal('delta'),
+    requestId: z.uuidv7(),
+    text: z.string(),
+  }),
   z.object({
     type: z.literal('tool_call'),
     requestId: z.uuidv7(),
@@ -268,7 +296,11 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     requestId: z.uuidv7(),
     repoId: z.string(),
   }),
-  z.object({ type: z.literal('error'), requestId: z.uuidv7(), message: z.string() }),
+  z.object({
+    type: z.literal('error'),
+    requestId: z.uuidv7(),
+    message: z.string(),
+  }),
   // A `cancel` request successfully stopped this in-flight turn.
   z.object({ type: z.literal('cancelled'), requestId: z.uuidv7() }),
 ]);

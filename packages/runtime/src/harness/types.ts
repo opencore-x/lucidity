@@ -1,5 +1,9 @@
 import type { Task, User, JournalEntry } from '@lucidity/shared';
-import type { AgentExecutor, ExecutorStreamEvent } from '../executor/types.js';
+import type {
+  AgentExecutor,
+  ExecutorImage,
+  ExecutorStreamEvent,
+} from '../executor/types.js';
 
 /**
  * The callable harness seam (M6). It wraps the existing prompt builders so the
@@ -12,6 +16,8 @@ export interface AskInput {
   user: Pick<User, 'name'>;
   /** The one-shot question ("Ask Lucid"). */
   prompt: string;
+  /** Optional photos attached to the question — sent to the model as vision inputs. */
+  images?: ExecutorImage[];
   /** Durable facts (MEMORY.md), woven into the system prompt when present. */
   memory?: string;
   /** Bounded recent-notes digest from the vault. */

@@ -1,6 +1,11 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import type { AgentExecutor, ExecutorRunInput, ExecutorResult, ExecutorStreamEvent } from './types.js';
+import type {
+  AgentExecutor,
+  ExecutorRunInput,
+  ExecutorResult,
+  ExecutorStreamEvent,
+} from './types.js';
 
 /**
  * Env vars that, if present, make `claude -p` bill that path instead of the
@@ -39,7 +44,15 @@ const UNSAFE_ENV_KEYS = [
   'RUBYOPT',
   'RUBYLIB',
 ] as const;
-const UNSAFE_ENV_PREFIXES = ['LD_', 'DYLD_', 'BASH_FUNC_', 'GIT_CONFIG', 'NPM_CONFIG_', 'YARN_', 'TF_VAR_'];
+const UNSAFE_ENV_PREFIXES = [
+  'LD_',
+  'DYLD_',
+  'BASH_FUNC_',
+  'GIT_CONFIG',
+  'NPM_CONFIG_',
+  'YARN_',
+  'TF_VAR_',
+];
 
 /**
  * Conversational + MCP-agentic runs (ask / briefing / chat, with or without the
@@ -51,16 +64,65 @@ const UNSAFE_ENV_PREFIXES = ['LD_', 'DYLD_', 'BASH_FUNC_', 'GIT_CONFIG', 'NPM_CO
  */
 // Passed as separate args (--disallowedTools is variadic in Claude Code 2.x).
 // MultiEdit is gone in 2.x (folded into Edit) — including it just logs a warning.
-const CONVERSATIONAL_DISALLOWED_TOOLS = ['Bash', 'Write', 'Edit', 'NotebookEdit'];
+const CONVERSATIONAL_DISALLOWED_TOOLS = [
+  'Bash',
+  'Write',
+  'Edit',
+  'NotebookEdit',
+];
 
-/** Feed the prompt to `claude --print` over stdin, not as a positional arg — the
+/**
+ * Build the stdin payload for a run. Text-only runs send the raw prompt (the
+ * cheap default, on `--input-format text`). Image runs send one `--input-format
+ * stream-json` user message whose content is each image as a base64 block
+ * (images first — Anthropic's recommended ordering) followed by the text prompt.
+ */
+export function buildStdinPayload(input: ExecutorRunInput): string {
+  if (!input.images?.length) return input.userPrompt;
+  const content: Array<Record<string, unknown>> = input.images.map((img) => ({
+    type: 'image',
+    source: { type: 'base64', media_type: img.mediaType, data: img.dataBase64 },
+  }));
+  if (input.userPrompt) content.push({ type: 'text', text: input.userPrompt });
+  return `${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`;
+}
+
+/** Feed the payload to `claude --print` over stdin, not as a positional arg — the
  *  variadic `--disallowedTools` would otherwise swallow a trailing prompt. */
-function writePromptToStdin(child: ReturnType<typeof spawn>, prompt: string): void {
+function writeStdin(child: ReturnType<typeof spawn>, payload: string): void {
   const stdin = child.stdin;
   if (!stdin) return;
   stdin.on('error', () => {}); // ignore EPIPE if the CLI exits before we finish writing
-  stdin.write(prompt);
+  stdin.write(payload);
   stdin.end();
+}
+
+/**
+ * Extract the terminal result object from either `--output-format json` (a single
+ * object) or `--output-format stream-json` (NDJSON — the last `type:"result"` line,
+ * which image runs produce). Returns undefined when neither shape is present.
+ */
+export function parseResultObject(
+  stdout: string,
+): ClaudeJsonResult | undefined {
+  try {
+    const single = JSON.parse(stdout) as ClaudeJsonResult;
+    if (single && typeof single === 'object') return single;
+  } catch {
+    // Not a single object — fall through to NDJSON scan.
+  }
+  let result: ClaudeJsonResult | undefined;
+  for (const line of stdout.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const evt = JSON.parse(trimmed) as ClaudeJsonResult & { type?: string };
+      if (evt.type === 'result') result = evt;
+    } catch {
+      // Skip partial/non-JSON lines.
+    }
+  }
+  return result;
 }
 
 /** Remove exec-hijack env vars (exact keys + prefixes). Returns a fresh object. */
@@ -89,7 +151,7 @@ export interface ClaudeCodeExecutorOptions {
 }
 
 /** Shape of `claude --print --output-format json` stdout. */
-interface ClaudeJsonResult {
+export interface ClaudeJsonResult {
   result?: string;
   session_id?: string;
   total_cost_usd?: number;
@@ -100,7 +162,11 @@ interface ClaudeJsonResult {
 /** One line of `--output-format stream-json` output. */
 interface StreamLine {
   type?: string;
-  event?: { type?: string; delta?: { text?: string }; content_block?: { type?: string; name?: string } };
+  event?: {
+    type?: string;
+    delta?: { text?: string };
+    content_block?: { type?: string; name?: string };
+  };
   result?: string;
   session_id?: string;
   total_cost_usd?: number;
@@ -144,7 +210,8 @@ export class ClaudeCodeExecutor implements AgentExecutor {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        if (input.signal) input.signal.removeEventListener('abort', onExternalAbort);
+        if (input.signal)
+          input.signal.removeEventListener('abort', onExternalAbort);
         fn();
       };
 
@@ -156,7 +223,10 @@ export class ClaudeCodeExecutor implements AgentExecutor {
       const onExternalAbort = () => controller.abort();
       if (input.signal) {
         if (input.signal.aborted) controller.abort();
-        else input.signal.addEventListener('abort', onExternalAbort, { once: true });
+        else
+          input.signal.addEventListener('abort', onExternalAbort, {
+            once: true,
+          });
       }
 
       const child = spawn(this.command, args, {
@@ -165,7 +235,7 @@ export class ClaudeCodeExecutor implements AgentExecutor {
         stdio: ['pipe', 'pipe', 'pipe'],
         signal: controller.signal,
       });
-      writePromptToStdin(child, input.userPrompt);
+      writeStdin(child, buildStdinPayload(input));
 
       let stdout = '';
       let stderr = '';
@@ -202,7 +272,11 @@ export class ClaudeCodeExecutor implements AgentExecutor {
         }
         if (code !== 0) {
           const detail = stderr.trim() || stdout.trim() || `exit code ${code}`;
-          finish(() => reject(new Error(`Claude Code exited with code ${code}: ${detail}`)));
+          finish(() =>
+            reject(
+              new Error(`Claude Code exited with code ${code}: ${detail}`),
+            ),
+          );
           return;
         }
         finish(() => {
@@ -216,7 +290,9 @@ export class ClaudeCodeExecutor implements AgentExecutor {
     });
   }
 
-  async *runStream(input: ExecutorRunInput): AsyncIterable<ExecutorStreamEvent> {
+  async *runStream(
+    input: ExecutorRunInput,
+  ): AsyncIterable<ExecutorStreamEvent> {
     const args = this.buildStreamArgs(input);
     const env = this.buildEnv();
     const timeoutMs = input.timeoutMs ?? this.defaultTimeoutMs;
@@ -232,8 +308,13 @@ export class ClaudeCodeExecutor implements AgentExecutor {
       else input.signal.addEventListener('abort', onAbort, { once: true });
     }
 
-    const child = spawn(this.command, args, { env, cwd: input.cwd, stdio: ['pipe', 'pipe', 'pipe'], signal: controller.signal });
-    writePromptToStdin(child, input.userPrompt);
+    const child = spawn(this.command, args, {
+      env,
+      cwd: input.cwd,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      signal: controller.signal,
+    });
+    writeStdin(child, buildStdinPayload(input));
     let stderr = '';
     child.stderr?.on('data', (chunk: Buffer) => {
       stderr += chunk.toString();
@@ -244,7 +325,8 @@ export class ClaudeCodeExecutor implements AgentExecutor {
     });
 
     try {
-      if (!child.stdout) throw new Error('Claude Code produced no stdout stream.');
+      if (!child.stdout)
+        throw new Error('Claude Code produced no stdout stream.');
       const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
       for await (const line of rl) {
         const trimmed = line.trim();
@@ -255,9 +337,13 @@ export class ClaudeCodeExecutor implements AgentExecutor {
         } catch {
           continue;
         }
-        if (evt.type === 'stream_event' && evt.event?.type === 'content_block_delta') {
+        if (
+          evt.type === 'stream_event' &&
+          evt.event?.type === 'content_block_delta'
+        ) {
           const text = evt.event.delta?.text;
-          if (typeof text === 'string' && text.length > 0) yield { type: 'delta', text };
+          if (typeof text === 'string' && text.length > 0)
+            yield { type: 'delta', text };
         } else if (
           evt.type === 'stream_event' &&
           evt.event?.type === 'content_block_start' &&
@@ -266,12 +352,20 @@ export class ClaudeCodeExecutor implements AgentExecutor {
           // Agentic (coding) runs: surface each tool call so the phone can show a
           // tool-use timeline. `phase:'end'` (via tool_result correlation) is a follow-up.
           const name = evt.event.content_block.name;
-          if (typeof name === 'string' && name.length > 0) yield { type: 'tool_call', name, phase: 'start' };
+          if (typeof name === 'string' && name.length > 0)
+            yield { type: 'tool_call', name, phase: 'start' };
         } else if (evt.type === 'result') {
           if (evt.is_error) {
-            throw new Error(`Claude Code reported an error: ${evt.result ?? evt.subtype ?? 'unknown'}`);
+            throw new Error(
+              `Claude Code reported an error: ${evt.result ?? evt.subtype ?? 'unknown'}`,
+            );
           }
-          yield { type: 'done', text: (evt.result ?? '').trim(), sessionId: evt.session_id, costUsd: evt.total_cost_usd };
+          yield {
+            type: 'done',
+            text: (evt.result ?? '').trim(),
+            sessionId: evt.session_id,
+            costUsd: evt.total_cost_usd,
+          };
         }
       }
     } finally {
@@ -283,11 +377,17 @@ export class ClaudeCodeExecutor implements AgentExecutor {
     if (spawnError) {
       const err: NodeJS.ErrnoException = spawnError;
       throw err.code === 'ENOENT'
-        ? new Error(`Claude Code CLI not found (tried "${this.command}"). Install it and ensure it is on PATH.`)
+        ? new Error(
+            `Claude Code CLI not found (tried "${this.command}"). Install it and ensure it is on PATH.`,
+          )
         : err;
     }
     if (controller.signal.aborted) {
-      throw new Error(timedOut ? `Claude Code stream timed out after ${timeoutMs}ms.` : 'Claude Code stream was aborted.');
+      throw new Error(
+        timedOut
+          ? `Claude Code stream timed out after ${timeoutMs}ms.`
+          : 'Claude Code stream was aborted.',
+      );
     }
     if (stderr.trim()) {
       // Non-fatal: surface engine warnings for debugging without failing the stream.
@@ -295,39 +395,67 @@ export class ClaudeCodeExecutor implements AgentExecutor {
   }
 
   private buildStreamArgs(input: ExecutorRunInput): string[] {
-    const args = ['--print', '--output-format', 'stream-json', '--include-partial-messages', '--verbose'];
+    const args = [
+      '--print',
+      '--output-format',
+      'stream-json',
+      '--include-partial-messages',
+      '--verbose',
+    ];
+    // Image runs send a stream-json user message (text + image blocks) on stdin;
+    // text-only runs keep the default `text` input format (a raw prompt string).
+    if (input.images?.length) args.push('--input-format', 'stream-json');
     if (input.resume) {
       // Resuming a session keeps its system prompt + model; just send the new message.
       args.push('--resume', input.resume);
     } else {
       if (input.sessionId) args.push('--session-id', input.sessionId);
-      if (input.systemPrompt) args.push('--append-system-prompt', input.systemPrompt);
+      if (input.systemPrompt)
+        args.push('--append-system-prompt', input.systemPrompt);
       const model = input.model ?? this.defaultModel;
       if (model) args.push('--model', model);
     }
-    if (input.permissionMode) args.push('--permission-mode', input.permissionMode);
-    if (input.allowedTools?.length) args.push('--allowedTools', input.allowedTools.join(','));
+    if (input.permissionMode)
+      args.push('--permission-mode', input.permissionMode);
+    if (input.allowedTools?.length)
+      args.push('--allowedTools', input.allowedTools.join(','));
     // MCP tools are re-supplied on every invocation (each `claude -p` is a fresh
     // process), so this sits OUTSIDE the resume branch to reach resumed turns too.
     if (input.mcp) {
       args.push('--mcp-config', input.mcp.configPath, '--strict-mcp-config');
-      if (input.mcp.allowedTools?.length) args.push('--allowedTools', input.mcp.allowedTools.join(','));
+      if (input.mcp.allowedTools?.length)
+        args.push('--allowedTools', input.mcp.allowedTools.join(','));
     }
     // Deny raw file/shell on every non-coding run — even MCP-agentic chat: the scoped
     // MCP tools are the only new surface, machine access stays off. Kept last (variadic).
-    if (!input.permissionMode) args.push('--disallowedTools', ...CONVERSATIONAL_DISALLOWED_TOOLS);
+    if (!input.permissionMode)
+      args.push('--disallowedTools', ...CONVERSATIONAL_DISALLOWED_TOOLS);
     // Prompt goes on stdin, never as a positional arg: --disallowedTools is variadic
     // in Claude Code 2.x and would otherwise swallow the trailing prompt as deny rules.
     return args;
   }
 
   private buildArgs(input: ExecutorRunInput): string[] {
-    const args = ['--print', '--output-format', 'json'];
-    if (input.systemPrompt) args.push('--append-system-prompt', input.systemPrompt);
+    // stream-json input requires stream-json output; buffered image runs parse the
+    // terminal `result` line out of the NDJSON. Text-only runs keep single-object json.
+    const args = input.images?.length
+      ? [
+          '--print',
+          '--input-format',
+          'stream-json',
+          '--output-format',
+          'stream-json',
+          '--verbose',
+        ]
+      : ['--print', '--output-format', 'json'];
+    if (input.systemPrompt)
+      args.push('--append-system-prompt', input.systemPrompt);
     const model = input.model ?? this.defaultModel;
     if (model) args.push('--model', model);
-    if (input.permissionMode) args.push('--permission-mode', input.permissionMode);
-    if (input.allowedTools?.length) args.push('--allowedTools', input.allowedTools.join(','));
+    if (input.permissionMode)
+      args.push('--permission-mode', input.permissionMode);
+    if (input.allowedTools?.length)
+      args.push('--allowedTools', input.allowedTools.join(','));
     if (input.mcp) {
       args.push('--mcp-config', input.mcp.configPath, '--strict-mcp-config');
       if (input.mcp.allowedTools?.length) {
@@ -337,7 +465,8 @@ export class ClaudeCodeExecutor implements AgentExecutor {
     // --disallowedTools is variadic — keep it last so it can't swallow a later flag,
     // and pass the prompt on stdin (below) rather than as a trailing positional.
     // Applied whenever there's no permission mode, so scoped-MCP runs keep file/shell off.
-    if (!input.permissionMode) args.push('--disallowedTools', ...CONVERSATIONAL_DISALLOWED_TOOLS);
+    if (!input.permissionMode)
+      args.push('--disallowedTools', ...CONVERSATIONAL_DISALLOWED_TOOLS);
     return args;
   }
 
@@ -351,15 +480,12 @@ export class ClaudeCodeExecutor implements AgentExecutor {
 
   private parse(stdout: string): ExecutorResult {
     const trimmed = stdout.trim();
-    let json: ClaudeJsonResult | undefined;
-    try {
-      json = JSON.parse(trimmed) as ClaudeJsonResult;
-    } catch {
-      // Not JSON — fall through to raw text.
-    }
-    if (json && typeof json === 'object') {
+    const json = parseResultObject(trimmed);
+    if (json) {
       if (json.is_error) {
-        throw new Error(`Claude Code reported an error: ${json.result ?? json.subtype ?? 'unknown'}`);
+        throw new Error(
+          `Claude Code reported an error: ${json.result ?? json.subtype ?? 'unknown'}`,
+        );
       }
       return {
         text: (json.result ?? '').trim(),
