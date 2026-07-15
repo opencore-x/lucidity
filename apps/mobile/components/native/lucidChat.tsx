@@ -365,9 +365,16 @@ function SelectTextSheet({
           <RNScrollView
             style={{ flexShrink: 1 }}
             contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 20 }}>
-            <Text selectable style={{ color: c.foreground, fontSize: 16, lineHeight: 23 }}>
-              {text}
-            </Text>
+            {/* A non-editable multiline TextInput is the reliable way to get real drag
+             *  selection (with handles + highlight) on iOS — <Text selectable> only
+             *  surfaces the long-press callout and never highlights the selection. */}
+            <TextInput
+              value={text}
+              editable={false}
+              multiline
+              scrollEnabled={false}
+              style={{ color: c.foreground, fontSize: 16, lineHeight: 23 }}
+            />
           </RNScrollView>
         </Pressable>
       </Pressable>
