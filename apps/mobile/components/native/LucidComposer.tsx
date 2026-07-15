@@ -8,6 +8,7 @@ import {
   Image,
   Menu,
   TextField,
+  Text,
   Spacer,
   useNativeState,
   type TextFieldRef,
@@ -27,8 +28,13 @@ import {
   clipShape,
   resizable,
   aspectRatio,
+  font,
+  foregroundStyle,
 } from '@/lib/ui/modifiers';
+import { claudeModelLabel, effortLabel } from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
+import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
+import { useModelSheetStore } from '@/stores/modelSheetStore';
 import {
   type ComposerImage,
   MAX_IMAGES,
@@ -157,6 +163,10 @@ export const LucidComposer = React.forwardRef<
 ) {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
+  // The daemon's live model/effort (shared with the Daemon Settings screen). Null until the
+  // config hydrates or when the Mac's daemon is offline → the pill shows a muted placeholder.
+  const daemonConfig = useDaemonConfigStore((s) => s.config);
+  const openModelSheet = useModelSheetStore((s) => s.open);
   const textState = useNativeState('');
   const valueRef = React.useRef('');
   const fieldRef = React.useRef<TextFieldRef>(null);
@@ -315,7 +325,10 @@ export const LucidComposer = React.forwardRef<
             setHasText(t.trim().length > 0);
             onChangeTextRef.current?.(t);
           }}
-          modifiers={[textFieldStyle('plain'), frame({ maxWidth: Infinity, minHeight: CONTROL_BOX })]}
+          modifiers={[
+            textFieldStyle('plain'),
+            frame({ maxWidth: Infinity, minHeight: CONTROL_BOX }),
+          ]}
         />
       )}
       <HStack spacing={8} alignment="center" modifiers={[frame({ maxWidth: Infinity })]}>
@@ -349,6 +362,37 @@ export const LucidComposer = React.forwardRef<
               ) : null}
             </Menu>
           )
+        ) : null}
+        {/* Model/effort pill (like the Claude iOS composer). Reads the daemon's live model +
+            effort; tap to open the picker sheet. Muted, inert placeholder until config loads
+            or when the daemon is offline. Hidden while recording, like the attach button. */}
+        {!recording ? (
+          <Button
+            onPress={() => {
+              if (daemonConfig) openModelSheet();
+            }}
+            modifiers={[buttonStyle('plain')]}>
+            <HStack
+              spacing={5}
+              modifiers={[
+                padding({ horizontal: 12, vertical: 6 }),
+                background(scheme === 'dark' ? '#FFFFFF1A' : '#0000000D', shapes.capsule()),
+              ]}>
+              <Text
+                modifiers={
+                  daemonConfig
+                    ? [font({ size: 14 })]
+                    : [font({ size: 14 }), foregroundStyle(MUTED_GRAY)]
+                }>
+                {daemonConfig ? claudeModelLabel(daemonConfig.model) : 'Model'}
+              </Text>
+              {daemonConfig ? (
+                <Text modifiers={[font({ size: 14 }), foregroundStyle(MUTED_GRAY)]}>
+                  {effortLabel(daemonConfig.effort)}
+                </Text>
+              ) : null}
+            </HStack>
+          </Button>
         ) : null}
         <Spacer />
         <Button onPress={trailing.onPress} modifiers={[buttonStyle('plain')]}>

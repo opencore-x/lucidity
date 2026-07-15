@@ -69,6 +69,36 @@ export const HARNESS_REQUEST_KINDS = [
 // wire schema share one list; the daemon re-validates authoritatively on write.
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
+// Model aliases the daemon passes straight to `claude -p --model <alias>`. Only these are
+// known-good on the subscription path, so the phone offers exactly this set (splicing in
+// the live value if a machine is configured to something else). Labels/blurbs are cosmetic
+// — deliberately no version numbers, which go stale and don't map to a stable CLI alias.
+export const CLAUDE_MODEL_OPTIONS = [
+  { alias: 'opus', label: 'Opus', blurb: 'For complex tasks' },
+  { alias: 'sonnet', label: 'Sonnet', blurb: 'Balanced for everyday work' },
+  { alias: 'haiku', label: 'Haiku', blurb: 'Fastest for quick answers' },
+] as const;
+
+// Reasoning-effort levels with display labels/blurbs for the phone's picker (values are
+// `EFFORT_LEVELS`). `high` is the CLI default. "Extra" is the friendly name for `xhigh`.
+export const EFFORT_OPTIONS = [
+  { value: 'low', label: 'Low', blurb: 'Fastest, least thorough' },
+  { value: 'medium', label: 'Medium', blurb: 'Quick, some reasoning' },
+  { value: 'high', label: 'High', blurb: 'The balanced default' },
+  { value: 'xhigh', label: 'Extra', blurb: 'Deeper reasoning' },
+  { value: 'max', label: 'Max', blurb: 'Most thorough, slowest' },
+] as const;
+
+/** Friendly label for a model alias; falls back to the raw alias for an unknown one. */
+export function claudeModelLabel(alias: string): string {
+  return CLAUDE_MODEL_OPTIONS.find((m) => m.alias === alias)?.label ?? alias;
+}
+
+/** Friendly label for an effort level; unset (null) reads as the CLI default, "High". */
+export function effortLabel(value: string | null | undefined): string {
+  return EFFORT_OPTIONS.find((e) => e.value === value)?.label ?? 'High';
+}
+
 // The daemon's user-facing delivery channels (macOS notification vs stdout). Mirror of
 // the daemon's own `DELIVERY_CHANNELS`; the daemon re-validates on write.
 export const DELIVERY_CHANNELS = ['macos', 'stdout'] as const;

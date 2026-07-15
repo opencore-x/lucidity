@@ -29,6 +29,7 @@ import {
   type DaemonConfigPatch,
 } from '@lucidity/shared';
 import { getSharedRoomClient } from '@/lib/roomClient';
+import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
 import { EditableField } from '@/components/native/EditableField';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
@@ -127,6 +128,8 @@ export default function LucidDaemonScreen() {
     setLoading(false);
     setRestarting(false);
     setError(null);
+    // Keep the shared cache (composer model pill) in step with what Settings just read/wrote.
+    useDaemonConfigStore.getState().applyServerConfig(c);
   }, []);
 
   const load = React.useCallback(
@@ -183,7 +186,10 @@ export default function LucidDaemonScreen() {
       client.setConfig(
         patch,
         false,
-        (c) => setConfig(c),
+        (c) => {
+          setConfig(c);
+          useDaemonConfigStore.getState().applyServerConfig(c); // reflect into the pill's cache
+        },
         (msg) => {
           setError(msg);
           load(true); // re-sync from truth on failure

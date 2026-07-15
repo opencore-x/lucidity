@@ -15,6 +15,7 @@ import {
   type PrsResult,
 } from '@/lib/roomClient';
 import { loadSessions, saveSessions } from '@/lib/sessionStore';
+import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
 import type { ComposerImage } from '@/lib/imageAttachments';
 
 export interface AskMessage {
@@ -275,7 +276,12 @@ function useLucidAskState() {
   // its socket before the daemon has (re)connected, and a `repos` request sent then just
   // errors with no retry, leaving the picker blank until a manual reconnect/relaunch.
   React.useEffect(() => {
-    if (status === 'open' && daemonConnected) clientRef.current?.listRepos(setRepos);
+    if (status === 'open' && daemonConnected) {
+      clientRef.current?.listRepos(setRepos);
+      // Hydrate the shared daemon-config cache (model/effort) that backs the composer pill and
+      // the Daemon Settings screen — same open+connected gate as repos, re-fetched on rejoin.
+      useDaemonConfigStore.getState().hydrate();
+    }
   }, [status, daemonConnected]);
 
   // Diagnostics accessors for the dev transparency panel — stable identities that read
