@@ -106,7 +106,10 @@ export interface RoomSnapshot {
 }
 
 export interface AskCallbacks {
-  onDelta: (text: string) => void;
+  /** A streamed token. `seq` is the frame's daemon-authored sequence number (absent from an
+   *  older daemon) — the caller persists it as the turn's high-water mark so a later `pull`
+   *  resumes from the right offset after a relaunch. */
+  onDelta: (text: string, seq?: number) => void;
   onDone: (
     full: string,
     meta: { sessionId?: string; costUsd?: number; freshStart?: boolean }
@@ -120,11 +123,18 @@ export interface AskCallbacks {
   /** The grace window elapsed with no recovery — the turn is truly abandoned. The UI settles
    *  the (kept) partial reply as a cut-off answer. */
   onGaveUp?: () => void;
-  /** A tool the agent invoked during a coding turn (M7). */
-  onToolCall?: (name: string, phase: 'start' | 'end') => void;
+  /** A tool the agent invoked during a coding turn (M7). `seq` as in {@link onDelta}. */
+  onToolCall?: (name: string, phase: 'start' | 'end', seq?: number) => void;
   /** The diff produced by a coding turn on `branch`. Whether it was *committed* there depends on
-   *  `mode`: worktree commits onto `lucid/<repoId>`; in-place leaves the checkout dirty (#128). */
-  onCodeResult?: (diff: string, branch: string, mode?: WorkspaceMode, movedFrom?: string) => void;
+   *  `mode`: worktree commits onto `lucid/<repoId>`; in-place leaves the checkout dirty (#128).
+   *  `seq` as in {@link onDelta}. */
+  onCodeResult?: (
+    diff: string,
+    branch: string,
+    mode?: WorkspaceMode,
+    movedFrom?: string,
+    seq?: number
+  ) => void;
   /** The daemon's allowlisted repos (answer to a `repos` request). */
   onRepos?: (repos: RepoRow[]) => void;
   /** The repo's open PRs + session branch (answer to a `prs` request). */
@@ -232,14 +242,6 @@ const RETRY_DELAY_MS = 2_500; // room says daemon offline → wait for it to re-
 // stays replayable exactly as long as we keep waiting for it.
 const LOST_GRACE_MS = 30 * 60 * 1000;
 
-// How long a turn RE-SUBSCRIBED after a reload/relaunch waits for the relay's replay before
-// it's declared unrecoverable. The relay replays a still-buffered turn's frames the instant
-// our socket rejoins, so a recoverable turn's first frame lands within a couple seconds of
-// the dial; nothing within this window means the relay had already evicted it (TTL elapsed)
-// or it was never buffered. Far shorter than LOST_GRACE_MS — we're awaiting an immediate
-// replay, not a whole turn's runtime — so a genuinely gone turn settles quickly.
-const RECOVERY_GRACE_MS = 25_000;
-
 export class LucidRoomClient {
   private ws: WebSocket | null = null;
   private status: RoomStatus = 'idle';
@@ -260,6 +262,10 @@ export class LucidRoomClient {
   // reply can still land and correct the UI instead of being silently dropped.
   private readonly lost = new Set<string>();
   private readonly lostTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  // Turns with a `pull` (durable turn-log re-fetch) currently outstanding. Dedups concurrent
+  // pulls, and routes an unrecoverable pull error to a settled cut-off reply (onGaveUp) rather
+  // than a red error. Cleared on the turn's terminal frame and on a socket drop.
+  private readonly pulling = new Set<string>();
   private outbox: string[] = [];
   private closedByUser = false;
   // Auto-reconnect state: a dropped socket heals itself with capped backoff, so
@@ -424,6 +430,9 @@ export class LucidRoomClient {
       // Quietly end any in-flight turns on a drop — the connection toast now owns all
       // disconnect messaging, so no red "Disconnected from Lucid." line in the transcript.
       // They stay recoverable: a late event within the grace window still revives them.
+      // Any outstanding pulls died with the socket; clear the guard so the reconnect can
+      // re-issue them.
+      this.pulling.clear();
       this.failAll('');
       if (typeof e?.code === 'number') this.opts.onClose?.(e.code);
       if (this.closedByUser) {
@@ -716,15 +725,16 @@ export class LucidRoomClient {
     // Drop anything at or below the highest seq we've processed for this request so
     // a replayed frame we already handled is ignored. Frames without a `seq`
     // (keepalive echo, presence, an older server) are unaffected.
-    if (typeof msg.seq === 'number' && typeof msg.requestId === 'string') {
+    const seq = typeof msg.seq === 'number' ? msg.seq : undefined;
+    if (seq !== undefined && typeof msg.requestId === 'string') {
       const lastSeq = this.seenSeq.get(msg.requestId) ?? 0;
-      if (msg.seq <= lastSeq) return;
-      this.seenSeq.set(msg.requestId, msg.seq);
+      if (seq <= lastSeq) return;
+      this.seenSeq.set(msg.requestId, seq);
     }
 
     const ev = asStreamEvent(msg);
     if (ev) {
-      this.dispatchStream(ev);
+      this.dispatchStream(ev, seq);
       return;
     }
     const resp = asResponse(msg);
@@ -733,20 +743,20 @@ export class LucidRoomClient {
     }
   }
 
-  private dispatchStream(ev: HarnessStreamEvent): void {
+  private dispatchStream(ev: HarnessStreamEvent, seq?: number): void {
     const cb = this.pending.get(ev.requestId);
     if (!cb) return;
     this.recoverIfLost(ev.requestId); // proof of life — this request wasn't actually dead
     if (ev.type === 'delta') {
       this.clearTimeout(ev.requestId); // first/any token → not unreachable
       this.buffers.set(ev.requestId, (this.buffers.get(ev.requestId) ?? '') + ev.text);
-      cb.onDelta(ev.text);
+      cb.onDelta(ev.text, seq);
     } else if (ev.type === 'tool_call') {
       this.clearTimeout(ev.requestId);
-      cb.onToolCall?.(ev.name, ev.phase);
+      cb.onToolCall?.(ev.name, ev.phase, seq);
     } else if (ev.type === 'code_result') {
       this.clearTimeout(ev.requestId);
-      cb.onCodeResult?.(ev.diff, ev.branch, ev.mode, ev.movedFrom);
+      cb.onCodeResult?.(ev.diff, ev.branch, ev.mode, ev.movedFrom, seq);
     } else if (ev.type === 'clone_result') {
       this.clearTimeout(ev.requestId);
       cb.onCloneResult?.(ev.repoId);
@@ -762,22 +772,44 @@ export class LucidRoomClient {
       cb.onCancelled?.();
     } else if (ev.type === 'error') {
       const retryable = (ev as unknown as { retryable?: boolean }).retryable === true;
-      const rec = this.sent.get(ev.requestId);
-      if (retryable && rec && !this.retried.has(ev.requestId)) {
-        // Daemon was mid-reconnect. Resend once after a beat instead of failing —
-        // keep the turn "streaming" so the UI doesn't flash an error.
-        this.retried.add(ev.requestId);
-        this.clearTimeout(ev.requestId);
-        this.diag('retry');
-        setTimeout(() => {
-          if (!this.pending.has(ev.requestId)) return; // finished/cancelled meanwhile
-          this.armTimeout(ev.requestId, rec.timeoutMs);
-          if (this.ws && this.status === 'open') this.ws.send(rec.payload);
-          else {
-            this.outbox.push(rec.payload);
-            void this.connect();
-          }
-        }, RETRY_DELAY_MS);
+      const isPull = this.pulling.has(ev.requestId);
+      if (retryable) {
+        // Daemon mid-reconnect / offline. An in-flight PULL just waits: don't re-run anything
+        // and don't give up — keep the turn interrupted; the reconnect/presence trigger
+        // re-issues the pull once the Mac is back.
+        if (isPull) {
+          this.pulling.delete(ev.requestId);
+          this.diag('retry', 'pull deferred (daemon offline)');
+          return;
+        }
+        // Otherwise resend the ORIGINAL request once — but ONLY for a turn that has produced no
+        // output yet. Re-running one that already streamed (or is being recovered by a pull)
+        // would duplicate work, and a coding turn's edits. `seenSeq > 0` proves output arrived.
+        const rec = this.sent.get(ev.requestId);
+        const hasOutput = (this.seenSeq.get(ev.requestId) ?? 0) > 0;
+        if (rec && !this.retried.has(ev.requestId) && !hasOutput) {
+          // Keep the turn "streaming" so the UI doesn't flash an error.
+          this.retried.add(ev.requestId);
+          this.clearTimeout(ev.requestId);
+          this.diag('retry');
+          setTimeout(() => {
+            if (!this.pending.has(ev.requestId)) return; // finished/cancelled meanwhile
+            this.armTimeout(ev.requestId, rec.timeoutMs);
+            if (this.ws && this.status === 'open') this.ws.send(rec.payload);
+            else {
+              this.outbox.push(rec.payload);
+              void this.connect();
+            }
+          }, RETRY_DELAY_MS);
+          return;
+        }
+      }
+      // A pull that came back unrecoverable (no log / >24h) settles as a cut-off reply — keep
+      // the partial text and offer Resend — rather than flashing a red error.
+      if (isPull) {
+        this.finish(ev.requestId);
+        this.diag('lost', 'pull unrecoverable');
+        cb.onGaveUp?.();
         return;
       }
       this.finish(ev.requestId);
@@ -840,6 +872,7 @@ export class LucidRoomClient {
     this.sent.delete(id);
     this.retried.delete(id);
     this.lost.delete(id);
+    this.pulling.delete(id);
     const lt = this.lostTimers.get(id);
     if (lt) {
       clearTimeout(lt);
@@ -878,32 +911,58 @@ export class LucidRoomClient {
   }
 
   /**
-   * Re-attach to an in-flight turn whose in-memory subscription was lost across an app
-   * reload/relaunch (#143 has the full architecture). The relay replays a still-buffered
-   * turn's frames — including the
-   * terminal `done` that carries the full answer — to a rejoining phone (#88), but only a
-   * `pending` entry makes us act on them; a fresh JS process has none, so those frames would
-   * be dropped and the turn left stuck "cut off". This re-registers the callbacks and marks
-   * the turn recoverable on a short window ({@link RECOVERY_GRACE_MS}). The caller then
-   * {@link reconnect}s once so the relay actually replays: a replayed frame runs
-   * `recoverIfLost` and completes the turn; silence past the window settles it as gave-up
-   * (the relay had already evicted it, or the phone was reloaded long after the turn).
+   * Re-fetch an interrupted turn from the daemon's durable turn log (#…), resuming from
+   * `sinceSeq`. Mints a fresh `pull` request; the daemon replays every logged frame after
+   * `sinceSeq` UNDER the original `targetId`, so the frames route back to this turn's callbacks
+   * and dedup by `seq`. A pull re-fetches already-produced output — it never re-runs the turn —
+   * so it is safe even for a coding turn (no duplicate edits). This is what makes recovery
+   * automatic: after a phone reconnect, a relaunch, an API restart, or a daemon-side drop, the
+   * phone pulls the tail instead of settling the turn as "cut off".
    *
-   * Returns true if it registered a new subscription — false if `id` is already tracked
-   * (a live turn from this same session needs no recovery), so the caller can skip the
-   * reconnect when nothing was actually orphaned.
+   * For a turn still tracked in THIS session (a same-session reconnect) the existing
+   * subscription/buffer are kept; one orphaned across a relaunch is registered fresh from `cb`.
+   * Seeds the seq high-water so a daemon that ignores `sinceSeq` (replays from 1) has its
+   * already-seen frames deduped away — and it never LOWERS an in-memory high-water, so a
+   * same-session pull from a stale persisted `sinceSeq` can't double a delta the live socket
+   * already showed. Never arms a first-token timeout (a pull has no model run to wait on).
    */
-  resubscribe(id: string, cb: AskCallbacks): boolean {
-    if (!id || this.pending.has(id)) return false;
-    this.pending.set(id, cb);
-    this.buffers.set(id, '');
-    // Reset the seq high-water mark: a replay that raced in on the initial dial (before we
-    // registered `cb`) was dropped for want of a subscriber, but still advanced `seenSeq` — so
-    // without this the caller's reconnect would replay the same frames and we'd dedup them all
-    // away. Cleared, the post-reconnect replay is processed from seq 1 and rebuilds the reply.
-    this.seenSeq.delete(id);
-    this.markLost(id, cb, 'Reconnecting to your last turn…', RECOVERY_GRACE_MS);
-    return true;
+  pull(targetId: string, sinceSeq: number, cb: AskCallbacks): void {
+    if (!targetId || this.pulling.has(targetId)) return; // one pull per turn at a time
+    this.pulling.add(targetId);
+    const fresh = !this.pending.has(targetId);
+    if (fresh) {
+      // A relaunch orphan — no live subscription. A relay replay-on-join may have advanced
+      // seenSeq with no cb to receive those frames, so RESET it to sinceSeq or the pull's
+      // frames (sinceSeq+1…) would be deduped away.
+      this.pending.set(targetId, cb);
+      this.buffers.set(targetId, '');
+      this.seenSeq.set(targetId, sinceSeq);
+    } else {
+      // A same-session turn — its live subscription kept the true high-water. Only RAISE it
+      // toward sinceSeq, never lower it, so a pull from a stale persisted sinceSeq can't
+      // re-show a delta the live socket already displayed.
+      const cur = this.seenSeq.get(targetId) ?? 0;
+      if (sinceSeq > cur) this.seenSeq.set(targetId, sinceSeq);
+    }
+    const active = this.pending.get(targetId) ?? cb;
+    // Mark it recoverable (spinner, not a red error). A no-op if it's already 'lost' (a
+    // same-session drop already did this), so the existing grace timer stands.
+    this.markLost(targetId, active, 'Reconnecting to finish Lucid’s reply…');
+    const payload = JSON.stringify({
+      id: uuidv7(),
+      stream: true,
+      kind: 'pull',
+      targetId,
+      sinceSeq,
+    });
+    this.diag('send', 'pull');
+    if (this.ws && this.status === 'open' && !this.isSocketLikelyDead()) {
+      this.ws.send(payload);
+    } else {
+      this.outbox.push(payload);
+      if (this.status === 'open' || this.status === 'closed') this.reconnect();
+      else void this.connect();
+    }
   }
 
   /** A real event arrived for `id` — it wasn't actually dead. Clears the grace timer;
