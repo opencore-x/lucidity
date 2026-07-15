@@ -5,9 +5,12 @@ import type {
   WorkspaceMode,
   PrInfo,
   HarnessImage,
+  DaemonConfigView,
+  DaemonConfigPatch,
+  ConfigResponse,
 } from '@lucidity/shared';
 
-export type { PrInfo };
+export type { PrInfo, DaemonConfigView, DaemonConfigPatch };
 
 /** The daemon's answer to a `prs` request: the repo's open PRs, plus the branch this coding
  *  session commits onto so the phone can highlight the PR whose head matches. `error` is set when
@@ -126,6 +129,12 @@ export interface AskCallbacks {
   onRepos?: (repos: RepoRow[]) => void;
   /** The repo's open PRs + session branch (answer to a `prs` request). */
   onPrs?: (result: PrsResult) => void;
+  /** The daemon's config (answer to a `getConfig`/`setConfig` request), plus whether a
+   *  `setConfig` change needs / triggered a daemon restart. */
+  onConfig?: (
+    config: DaemonConfigView,
+    meta: { needsRestart?: boolean; restarting?: boolean; error?: string }
+  ) => void;
   /** A `clone` turn finished — the new repo's id, ready to pick (#78). */
   onCloneResult?: (repoId: string) => void;
   /** The user stopped this turn — daemon confirmed the run was aborted. */
@@ -175,7 +184,12 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
   const k = m.kind;
   if (
     typeof m.requestId === 'string' &&
-    (k === 'ask' || k === 'briefing' || k === 'journal' || k === 'repos' || k === 'prs')
+    (k === 'ask' ||
+      k === 'briefing' ||
+      k === 'journal' ||
+      k === 'repos' ||
+      k === 'prs' ||
+      k === 'config')
   ) {
     return m as unknown as HarnessResponse;
   }
@@ -538,6 +552,29 @@ export class LucidRoomClient {
     );
   }
 
+  /** Read the daemon's current config for the Daemon Settings screen (buffered reply). */
+  getConfig(cb: AskCallbacks['onConfig'], onError?: (m: string) => void): void {
+    this.enqueue(
+      { kind: 'getConfig' },
+      { onDelta: () => {}, onDone: () => {}, onError: onError ?? (() => {}), onConfig: cb }
+    );
+  }
+
+  /** Persist a config patch (Daemon Settings write). `restart` asks the daemon to relaunch so
+   *  boot-wired changes take effect — set it only when the patch touches a restart field. The
+   *  reply (via `onConfig`) carries the new config + `needsRestart`/`restarting` flags. */
+  setConfig(
+    patch: DaemonConfigPatch,
+    restart: boolean,
+    cb: AskCallbacks['onConfig'],
+    onError?: (m: string) => void
+  ): void {
+    this.enqueue(
+      { kind: 'setConfig', patch, restart },
+      { onDelta: () => {}, onDone: () => {}, onError: onError ?? (() => {}), onConfig: cb }
+    );
+  }
+
   /** Ask the daemon to abort an in-flight turn. Raw fire-and-forget send — the daemon
    *  normally replies with a `cancelled` event that settles the turn. Prefer {@link stop},
    *  which ALSO settles the turn locally so a wedged run that never echoes `cancelled`
@@ -761,6 +798,13 @@ export class LucidRoomClient {
       cb.onRepos?.(resp.repos);
     } else if (resp.kind === 'prs') {
       cb.onPrs?.({ branch: resp.branch, prs: resp.prs, error: resp.error });
+    } else if (resp.kind === 'config') {
+      const r = resp as ConfigResponse;
+      cb.onConfig?.(r.config, {
+        needsRestart: r.needsRestart,
+        restarting: r.restarting,
+        error: r.error,
+      });
     }
   }
 
@@ -899,4 +943,17 @@ export class LucidRoomClient {
 export function roomWsUrl(apiUrl: string): string {
   const base = apiUrl.replace(/\/+$/, '').replace(/^http/, 'ws');
   return `${base}/api/room?role=phone`;
+}
+
+// The live room client, published by LucidProvider so screens mounted OUTSIDE the
+// provider (Settings, and the Daemon Settings screen it pushes) can reach the socket
+// without opening a second one — the relay pairs one phone per user, so a duplicate
+// socket would knock the tabs' connection offline. The provider stays mounted beneath a
+// pushed screen, so this reference is live whenever a settings screen is on top.
+let sharedRoomClient: LucidRoomClient | null = null;
+export function setSharedRoomClient(client: LucidRoomClient | null): void {
+  sharedRoomClient = client;
+}
+export function getSharedRoomClient(): LucidRoomClient | null {
+  return sharedRoomClient;
 }

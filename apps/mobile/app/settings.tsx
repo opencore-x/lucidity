@@ -292,6 +292,22 @@ export default function SettingsScreen() {
           )}
         </Section>
 
+        <Section
+          title="Lucid Daemon"
+          footer={
+            <Text>
+              Model, effort, briefing schedule, delivery, and capabilities for the Lucid daemon
+              running on your computer.
+            </Text>
+          }>
+          <ActionRow
+            systemImage="gearshape.2.fill"
+            label="Daemon Settings"
+            color={accent}
+            onPress={() => router.push('/lucid-daemon')}
+          />
+        </Section>
+
         <Section title="Lucid Coding" footer={<Text>{WORKSPACE_FOOTER}</Text>}>
           <Picker
             selection={defaultWorkspaceMode}

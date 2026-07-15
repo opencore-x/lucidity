@@ -60,6 +60,11 @@ import {
   CodeRequestSchema,
   RepoListRequestSchema,
   ListPrsRequestSchema,
+  GetConfigRequestSchema,
+  SetConfigRequestSchema,
+  DaemonConfigViewSchema,
+  DaemonConfigPatchSchema,
+  ConfigResponseSchema,
   HarnessRequestSchema,
   ApprovalRequestSchema,
   ApprovalResponseSchema,
@@ -128,6 +133,11 @@ export type RepoListResponse = z.infer<typeof RepoListResponseSchema>;
 export type ListPrsRequest = z.input<typeof ListPrsRequestSchema>;
 export type PrInfo = z.infer<typeof PrInfoSchema>;
 export type PrListResponse = z.infer<typeof PrListResponseSchema>;
+export type GetConfigRequest = z.input<typeof GetConfigRequestSchema>;
+export type SetConfigRequest = z.input<typeof SetConfigRequestSchema>;
+export type DaemonConfigView = z.infer<typeof DaemonConfigViewSchema>;
+export type DaemonConfigPatch = z.infer<typeof DaemonConfigPatchSchema>;
+export type ConfigResponse = z.infer<typeof ConfigResponseSchema>;
 export type HarnessRequest = z.infer<typeof HarnessRequestSchema>;
 export type HarnessRequestInput = z.input<typeof HarnessRequestSchema>;
 

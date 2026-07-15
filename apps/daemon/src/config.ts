@@ -1,7 +1,24 @@
 import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { DELIVERY_CHANNELS, isDeliveryChannel, type DeliveryChannel } from './delivery/index.js';
+import {
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  chmodSync,
+  statSync,
+} from 'node:fs';
+import type { DaemonConfigView, DaemonConfigPatch } from '@lucidity/shared';
+import {
+  DELIVERY_CHANNELS,
+  isDeliveryChannel,
+  type DeliveryChannel,
+} from './delivery/index.js';
+
+/** Valid `--effort` levels the Claude Code CLI accepts (ascending). Unset in
+ *  config leaves the CLI's own default (`high`). Note: "ultracode" is a separate
+ *  multi-agent feature, not an effort level, so it is not one of these. */
+export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type EffortLevel = (typeof EFFORT_LEVELS)[number];
 
 export const CONFIG_DIR = join(homedir(), '.lucidity');
 export const CONFIG_PATH = join(CONFIG_DIR, 'config.json');
@@ -45,6 +62,9 @@ export interface DaemonConfig {
   briefingTime: string;
   /** Optional model alias/id for the executor. Defaults to `opus`; set `haiku` to stay frugal. */
   model?: string;
+  /** Optional reasoning-effort level for every Lucid run (`--effort`): one of
+   *  `low | medium | high | xhigh | max`. Unset leaves the CLI default (`high`). */
+  effort?: EffortLevel;
   /** Optional IANA timezone for scheduling (e.g. `Asia/Kolkata`). Default: system tz. */
   timezone?: string;
   /** Optional long-lived token from `claude setup-token` for headless hosts. */
@@ -87,6 +107,7 @@ const EXAMPLE = `{
   "apiUrl": "http://localhost:3001",
   "briefingTime": "08:00",
   "model": "opus",                // optional; defaults to opus, "haiku" to stay frugal
+  "effort": "high",               // optional; low | medium | high | xhigh | max (CLI default: high)
   "timezone": "Asia/Kolkata",     // optional; IANA name
   "delivery": "macos",            // optional; "macos" | "stdout"
   "vaultPath": "~/.lucidity/vault", // optional; Lucid's memory files
@@ -146,7 +167,9 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
   try {
     raw = JSON.parse(readFileSync(configPath, 'utf8'));
   } catch (err) {
-    fail(`Could not parse ${CONFIG_PATH}: ${err instanceof Error ? err.message : String(err)}`);
+    fail(
+      `Could not parse ${CONFIG_PATH}: ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
 
   if (typeof raw !== 'object' || raw === null) {
@@ -159,19 +182,51 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
     fail(`${CONFIG_PATH}: "apiKey" is required and must start with "luc_".`);
   }
 
-  const apiUrl = typeof obj['apiUrl'] === 'string' && obj['apiUrl'] ? obj['apiUrl'] : 'http://localhost:3001';
+  const apiUrl =
+    typeof obj['apiUrl'] === 'string' && obj['apiUrl']
+      ? obj['apiUrl']
+      : 'http://localhost:3001';
 
   const machineName =
-    typeof obj['machineName'] === 'string' && obj['machineName'].trim() ? obj['machineName'].trim() : hostname();
+    typeof obj['machineName'] === 'string' && obj['machineName'].trim()
+      ? obj['machineName'].trim()
+      : hostname();
 
-  const briefingTime = typeof obj['briefingTime'] === 'string' && obj['briefingTime'] ? obj['briefingTime'] : '08:00';
+  const briefingTime =
+    typeof obj['briefingTime'] === 'string' && obj['briefingTime']
+      ? obj['briefingTime']
+      : '08:00';
   if (!isValidTime(briefingTime)) {
-    fail(`${CONFIG_PATH}: "briefingTime" must be 24h "HH:MM" (got "${briefingTime}").`);
+    fail(
+      `${CONFIG_PATH}: "briefingTime" must be 24h "HH:MM" (got "${briefingTime}").`,
+    );
   }
 
-  const model = typeof obj['model'] === 'string' && obj['model'] ? obj['model'] : 'opus';
-  const timezone = typeof obj['timezone'] === 'string' && obj['timezone'] ? obj['timezone'] : undefined;
-  const oauthToken = typeof obj['oauthToken'] === 'string' && obj['oauthToken'] ? obj['oauthToken'] : undefined;
+  const model =
+    typeof obj['model'] === 'string' && obj['model'] ? obj['model'] : 'opus';
+
+  const effortRaw = obj['effort'];
+  let effort: EffortLevel | undefined;
+  if (effortRaw !== undefined) {
+    if (
+      typeof effortRaw !== 'string' ||
+      !EFFORT_LEVELS.includes(effortRaw as EffortLevel)
+    ) {
+      fail(
+        `${CONFIG_PATH}: "effort" must be one of: ${EFFORT_LEVELS.join(', ')}.`,
+      );
+    }
+    effort = effortRaw as EffortLevel;
+  }
+
+  const timezone =
+    typeof obj['timezone'] === 'string' && obj['timezone']
+      ? obj['timezone']
+      : undefined;
+  const oauthToken =
+    typeof obj['oauthToken'] === 'string' && obj['oauthToken']
+      ? obj['oauthToken']
+      : undefined;
 
   const deliveryRaw = obj['delivery'];
   let delivery: DeliveryChannel;
@@ -180,48 +235,272 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
   } else if (isDeliveryChannel(deliveryRaw)) {
     delivery = deliveryRaw;
   } else {
-    fail(`${CONFIG_PATH}: "delivery" must be one of: ${DELIVERY_CHANNELS.join(', ')}.`);
+    fail(
+      `${CONFIG_PATH}: "delivery" must be one of: ${DELIVERY_CHANNELS.join(', ')}.`,
+    );
   }
 
-  const vaultRaw = typeof obj['vaultPath'] === 'string' && obj['vaultPath'] ? obj['vaultPath'] : undefined;
+  const vaultRaw =
+    typeof obj['vaultPath'] === 'string' && obj['vaultPath']
+      ? obj['vaultPath']
+      : undefined;
   const vaultPath = vaultRaw ? expandHome(vaultRaw) : join(CONFIG_DIR, 'vault');
 
-  const notesRaw = typeof obj['notesPath'] === 'string' && obj['notesPath'] ? obj['notesPath'] : undefined;
+  const notesRaw =
+    typeof obj['notesPath'] === 'string' && obj['notesPath']
+      ? obj['notesPath']
+      : undefined;
   const notesPath = notesRaw ? expandHome(notesRaw) : undefined;
 
   const reflect = obj['reflect'] === undefined ? true : obj['reflect'] === true;
 
   const portRaw = obj['chatPort'];
   const chatPort =
-    typeof portRaw === 'number' && Number.isInteger(portRaw) && portRaw > 0 && portRaw < 65536 ? portRaw : 4849;
+    typeof portRaw === 'number' &&
+    Number.isInteger(portRaw) &&
+    portRaw > 0 &&
+    portRaw < 65536
+      ? portRaw
+      : 4849;
 
-  const weeklyReview = obj['weeklyReview'] === undefined ? true : obj['weeklyReview'] === true;
+  const weeklyReview =
+    obj['weeklyReview'] === undefined ? true : obj['weeklyReview'] === true;
   const weeklyReviewDay = parseDay(obj['weeklyReviewDay']);
   const weeklyReviewTime =
-    typeof obj['weeklyReviewTime'] === 'string' && obj['weeklyReviewTime'] ? obj['weeklyReviewTime'] : '18:00';
+    typeof obj['weeklyReviewTime'] === 'string' && obj['weeklyReviewTime']
+      ? obj['weeklyReviewTime']
+      : '18:00';
   if (!isValidTime(weeklyReviewTime)) {
-    fail(`${CONFIG_PATH}: "weeklyReviewTime" must be 24h "HH:MM" (got "${weeklyReviewTime}").`);
+    fail(
+      `${CONFIG_PATH}: "weeklyReviewTime" must be 24h "HH:MM" (got "${weeklyReviewTime}").`,
+    );
   }
 
   const repos = parseRepos(obj['repos'], configPath);
   const repoRoots = parseRoots(obj['repoRoots'], configPath);
-  const workspaceRaw = typeof obj['workspaceRoot'] === 'string' && obj['workspaceRoot'] ? obj['workspaceRoot'] : undefined;
+  const workspaceRaw =
+    typeof obj['workspaceRoot'] === 'string' && obj['workspaceRoot']
+      ? obj['workspaceRoot']
+      : undefined;
   const workspaceRoot = workspaceRaw ? expandHome(workspaceRaw) : repoRoots[0];
-  const allowInPlace = obj['allowInPlace'] === undefined ? true : obj['allowInPlace'] === true;
+  const allowInPlace =
+    obj['allowInPlace'] === undefined ? true : obj['allowInPlace'] === true;
 
   const capabilities = parseCapabilities(obj['capabilities'], configPath);
 
   return {
-    apiKey, apiUrl, machineName, briefingTime, model, timezone, oauthToken, delivery, vaultPath, notesPath, reflect,
-    chatPort, weeklyReview, weeklyReviewDay, weeklyReviewTime, repos, repoRoots, workspaceRoot, allowInPlace,
+    apiKey,
+    apiUrl,
+    machineName,
+    briefingTime,
+    model,
+    effort,
+    timezone,
+    oauthToken,
+    delivery,
+    vaultPath,
+    notesPath,
+    reflect,
+    chatPort,
+    weeklyReview,
+    weeklyReviewDay,
+    weeklyReviewTime,
+    repos,
+    repoRoots,
+    workspaceRoot,
+    allowInPlace,
     capabilities,
   };
+}
+
+/** The editable, non-secret keys `writeConfigPatch` will persist. Anything else in a
+ *  patch (secrets, paths, repo allowlist) is ignored — the wire schema already excludes
+ *  them, this is the authoritative second gate. `capabilities` is merged separately. */
+const EDITABLE_KEYS = [
+  'model',
+  'effort',
+  'reflect',
+  'allowInPlace',
+  'briefingTime',
+  'weeklyReview',
+  'weeklyReviewDay',
+  'weeklyReviewTime',
+  'delivery',
+  'machineName',
+  'timezone',
+] as const;
+
+/**
+ * The daemon's config as shown to the phone (Daemon Settings): every displayable field,
+ * with secrets redacted — `apiKey`/`oauthToken` never leave the machine (only a
+ * `hasOauthToken` presence bit does).
+ */
+export function configView(config: DaemonConfig): DaemonConfigView {
+  return {
+    model: config.model ?? 'opus',
+    effort: config.effort ?? null,
+    reflect: config.reflect,
+    allowInPlace: config.allowInPlace,
+    briefingTime: config.briefingTime,
+    weeklyReview: config.weeklyReview,
+    weeklyReviewDay: config.weeklyReviewDay,
+    weeklyReviewTime: config.weeklyReviewTime,
+    delivery: config.delivery,
+    machineName: config.machineName,
+    timezone: config.timezone ?? null,
+    capabilities: config.capabilities,
+    apiUrl: config.apiUrl,
+    chatPort: config.chatPort,
+    vaultPath: config.vaultPath,
+    notesPath: config.notesPath ?? null,
+    workspaceRoot: config.workspaceRoot ?? null,
+    repos: config.repos.map((r) => ({ id: r.id, path: r.path })),
+    repoRoots: config.repoRoots,
+    hasOauthToken: Boolean(config.oauthToken),
+  };
+}
+
+/**
+ * Persist a sparse config patch to `~/.lucidity/config.json` (Daemon Settings write).
+ * Re-reads the raw JSON and merges only the editable keys, so untouched keys — secrets,
+ * repo allowlist, paths — are preserved verbatim. `capabilities` is a shallow merge so a
+ * partial `{ tasks }` patch doesn't drop `memory`/`connected`. Restores `chmod 600`.
+ *
+ * The patch is already schema-validated on the wire (`DaemonConfigPatchSchema`); this
+ * trusts that shape and re-validates only implicitly by writing known keys.
+ */
+export function writeConfigPatch(
+  configPath: string,
+  patch: DaemonConfigPatch,
+): void {
+  let raw: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(readFileSync(configPath, 'utf8'));
+    raw =
+      typeof parsed === 'object' && parsed !== null
+        ? (parsed as Record<string, unknown>)
+        : {};
+  } catch (err) {
+    fail(
+      `Could not read ${configPath} to update it: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  const p = patch as Record<string, unknown>;
+  for (const key of EDITABLE_KEYS) {
+    if (p[key] !== undefined) raw[key] = p[key];
+  }
+  if (patch.capabilities) {
+    const cur =
+      typeof raw['capabilities'] === 'object' && raw['capabilities'] !== null
+        ? (raw['capabilities'] as Record<string, unknown>)
+        : {};
+    raw['capabilities'] = { ...cur, ...patch.capabilities };
+  }
+
+  writeFileSync(configPath, `${JSON.stringify(raw, null, 2)}\n`, {
+    mode: 0o600,
+  });
+  // writeFileSync's mode only applies on create; force 0600 on an existing file too.
+  try {
+    if (process.platform !== 'win32') chmodSync(configPath, 0o600);
+  } catch {
+    // non-fatal; the loose-permission warning on next load will catch it.
+  }
+}
+
+/**
+ * Whether a patch changes any field the daemon only reads at startup (scheduler,
+ * notifier, MCP capability dial) — meaning it needs a restart to take effect. Compares
+ * against the CURRENT config, so re-saving the same value is not treated as a change.
+ * Mirrors `DAEMON_RESTART_FIELDS` in `@lucidity/shared` (the phone's copy of this list).
+ */
+export function patchNeedsRestart(
+  config: DaemonConfig,
+  patch: DaemonConfigPatch,
+): boolean {
+  if (
+    patch.briefingTime !== undefined &&
+    patch.briefingTime !== config.briefingTime
+  )
+    return true;
+  if (
+    patch.weeklyReview !== undefined &&
+    patch.weeklyReview !== config.weeklyReview
+  )
+    return true;
+  if (
+    patch.weeklyReviewDay !== undefined &&
+    patch.weeklyReviewDay !== config.weeklyReviewDay
+  )
+    return true;
+  if (
+    patch.weeklyReviewTime !== undefined &&
+    patch.weeklyReviewTime !== config.weeklyReviewTime
+  )
+    return true;
+  if (patch.delivery !== undefined && patch.delivery !== config.delivery)
+    return true;
+  if (
+    patch.machineName !== undefined &&
+    patch.machineName !== config.machineName
+  )
+    return true;
+  if (
+    patch.timezone !== undefined &&
+    patch.timezone !== (config.timezone ?? undefined)
+  )
+    return true;
+  if (patch.capabilities) {
+    const { tasks, memory } = patch.capabilities;
+    if (tasks !== undefined && tasks !== config.capabilities.tasks) return true;
+    if (memory !== undefined && memory !== config.capabilities.memory)
+      return true;
+  }
+  return false;
+}
+
+/**
+ * Apply a patch to the in-memory config object (mutates in place). The daemon's job
+ * closures read `config.*` per run, so this makes the live fields (model/effort/reflect/
+ * allowInPlace) take effect immediately; boot-wired fields are updated too so a
+ * `configView` right after reflects the new values (they apply for real on restart).
+ */
+export function applyPatchInMemory(
+  config: DaemonConfig,
+  patch: DaemonConfigPatch,
+): void {
+  if (patch.model !== undefined) config.model = patch.model;
+  if (patch.effort !== undefined) config.effort = patch.effort;
+  if (patch.reflect !== undefined) config.reflect = patch.reflect;
+  if (patch.allowInPlace !== undefined)
+    config.allowInPlace = patch.allowInPlace;
+  if (patch.briefingTime !== undefined)
+    config.briefingTime = patch.briefingTime;
+  if (patch.weeklyReview !== undefined)
+    config.weeklyReview = patch.weeklyReview;
+  if (patch.weeklyReviewDay !== undefined)
+    config.weeklyReviewDay = patch.weeklyReviewDay;
+  if (patch.weeklyReviewTime !== undefined)
+    config.weeklyReviewTime = patch.weeklyReviewTime;
+  if (patch.delivery !== undefined) config.delivery = patch.delivery;
+  if (patch.machineName !== undefined) config.machineName = patch.machineName;
+  if (patch.timezone !== undefined) config.timezone = patch.timezone;
+  if (patch.capabilities) {
+    if (patch.capabilities.tasks !== undefined)
+      config.capabilities.tasks = patch.capabilities.tasks;
+    if (patch.capabilities.memory !== undefined)
+      config.capabilities.memory = patch.capabilities.memory;
+  }
 }
 
 /** Parse the optional `capabilities` dial (GitHub #98). Every group defaults OFF —
  *  the user opts in. A present-but-non-object value is an error; unknown keys are
  *  ignored; each known key is honored only when explicitly `true`. */
-export function parseCapabilities(value: unknown, configPath: string = CONFIG_PATH): Capabilities {
+export function parseCapabilities(
+  value: unknown,
+  configPath: string = CONFIG_PATH,
+): Capabilities {
   const off: Capabilities = { tasks: false, memory: false, connected: false };
   if (value === undefined) return off;
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -236,27 +515,39 @@ export function parseCapabilities(value: unknown, configPath: string = CONFIG_PA
 }
 
 /** Parse the optional `repoRoots`: an array of trusted parent dirs, `~`-expanded. */
-export function parseRoots(value: unknown, configPath: string = CONFIG_PATH): string[] {
+export function parseRoots(
+  value: unknown,
+  configPath: string = CONFIG_PATH,
+): string[] {
   if (value === undefined) return [];
-  if (!Array.isArray(value)) fail(`${configPath}: "repoRoots" must be an array of directory paths.`);
+  if (!Array.isArray(value))
+    fail(`${configPath}: "repoRoots" must be an array of directory paths.`);
   return value.map((raw, i) => {
-    if (typeof raw !== 'string' || !raw.trim()) fail(`${configPath}: repoRoots[${i}] must be a non-empty string.`);
+    if (typeof raw !== 'string' || !raw.trim())
+      fail(`${configPath}: repoRoots[${i}] must be a non-empty string.`);
     return expandHome(raw);
   });
 }
 
 /** Parse the optional `repos` allowlist: an array of `{ id, path }`, paths `~`-expanded. */
-export function parseRepos(value: unknown, configPath: string = CONFIG_PATH): RepoEntry[] {
+export function parseRepos(
+  value: unknown,
+  configPath: string = CONFIG_PATH,
+): RepoEntry[] {
   if (value === undefined) return [];
-  if (!Array.isArray(value)) fail(`${configPath}: "repos" must be an array of { id, path }.`);
+  if (!Array.isArray(value))
+    fail(`${configPath}: "repos" must be an array of { id, path }.`);
   const seen = new Set<string>();
   return value.map((raw, i) => {
-    if (typeof raw !== 'object' || raw === null) fail(`${configPath}: repos[${i}] must be an object with id + path.`);
+    if (typeof raw !== 'object' || raw === null)
+      fail(`${configPath}: repos[${i}] must be an object with id + path.`);
     const entry = raw as Record<string, unknown>;
     const id = entry['id'];
     const path = entry['path'];
-    if (typeof id !== 'string' || !id.trim()) fail(`${configPath}: repos[${i}].id must be a non-empty string.`);
-    if (typeof path !== 'string' || !path.trim()) fail(`${configPath}: repos[${i}].path must be a non-empty string.`);
+    if (typeof id !== 'string' || !id.trim())
+      fail(`${configPath}: repos[${i}].id must be a non-empty string.`);
+    if (typeof path !== 'string' || !path.trim())
+      fail(`${configPath}: repos[${i}].path must be a non-empty string.`);
     if (seen.has(id)) fail(`${configPath}: duplicate repo id "${id}".`);
     seen.add(id);
     return { id, path: expandHome(path) };
@@ -271,7 +562,13 @@ const DAY_NAMES = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
 /** Accepts 0-6 or sun..sat (case-insensitive); defaults to Sunday (0). */
 function parseDay(value: unknown): number {
-  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 6) return value;
+  if (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= 6
+  )
+    return value;
   if (typeof value === 'string') {
     const idx = DAY_NAMES.indexOf(value.trim().toLowerCase().slice(0, 3));
     if (idx >= 0) return idx;

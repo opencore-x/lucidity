@@ -356,6 +356,132 @@ test('code → attached photos reach the handler as vision inputs', async () => 
   assert.deepEqual(seen[0]?.images, images);
 });
 
+// A redacted config view the daemon's getConfig/setConfig deps would return.
+function sampleView(over: Record<string, unknown> = {}) {
+  return {
+    model: 'opus',
+    effort: 'high',
+    reflect: true,
+    allowInPlace: true,
+    briefingTime: '08:00',
+    weeklyReview: true,
+    weeklyReviewDay: 0,
+    weeklyReviewTime: '18:00',
+    delivery: 'macos',
+    machineName: 'Mac Mini',
+    timezone: null,
+    capabilities: { tasks: false, memory: false, connected: false },
+    apiUrl: 'https://api.lucidity.my',
+    chatPort: 4849,
+    vaultPath: '/Users/me/.lucidity/vault',
+    notesPath: null,
+    workspaceRoot: null,
+    repos: [],
+    repoRoots: [],
+    hasOauthToken: false,
+    ...over,
+  };
+}
+
+test('getConfig → replies with the redacted config view', async () => {
+  const { deps, sent } = harness();
+  deps.getConfig = () => sampleView() as never;
+  await dispatchRequest(
+    JSON.stringify({ id: rid(20), kind: 'getConfig' }),
+    deps,
+  );
+  assert.deepEqual(sent, [
+    { requestId: rid(20), kind: 'config', config: sampleView() },
+  ]);
+});
+
+test('getConfig → error when the daemon exposes no config handler', async () => {
+  const { deps, sent } = harness();
+  await dispatchRequest(
+    JSON.stringify({ id: rid(21), kind: 'getConfig' }),
+    deps,
+  );
+  assert.equal((sent[0] as { type?: string }).type, 'error');
+});
+
+test('setConfig (live-only patch) → acks with new config, no restart, does not relaunch', async () => {
+  const { deps, sent } = harness();
+  const seen: unknown[] = [];
+  let restarted = 0;
+  deps.setConfig = (patch, restart) => {
+    seen.push({ patch, restart });
+    return {
+      config: sampleView({ effort: 'max' }) as never,
+      needsRestart: false,
+      restarting: false,
+    };
+  };
+  deps.requestRestart = () => void restarted++;
+  await dispatchRequest(
+    JSON.stringify({
+      id: rid(22),
+      kind: 'setConfig',
+      patch: { effort: 'max' },
+      restart: false,
+    }),
+    deps,
+  );
+  assert.deepEqual(seen, [{ patch: { effort: 'max' }, restart: false }]);
+  assert.deepEqual(sent, [
+    {
+      requestId: rid(22),
+      kind: 'config',
+      config: sampleView({ effort: 'max' }),
+      needsRestart: false,
+      restarting: false,
+    },
+  ]);
+  assert.equal(restarted, 0, 'a live-only change never restarts');
+});
+
+test('setConfig (boot-wired field, restart requested) → acks restarting AND relaunches after send', async () => {
+  const { deps, sent } = harness();
+  const order: string[] = [];
+  deps.setConfig = () => ({
+    config: sampleView({ briefingTime: '09:00' }) as never,
+    needsRestart: true,
+    restarting: true,
+  });
+  deps.requestRestart = () => order.push('restart');
+  deps.send = (obj) => {
+    order.push('send');
+    sent.push(obj);
+  };
+  await dispatchRequest(
+    JSON.stringify({
+      id: rid(23),
+      kind: 'setConfig',
+      patch: { briefingTime: '09:00' },
+      restart: true,
+    }),
+    deps,
+  );
+  assert.equal((sent[0] as { restarting?: boolean }).restarting, true);
+  assert.deepEqual(
+    order,
+    ['send', 'restart'],
+    'ack flushes before the restart is triggered',
+  );
+});
+
+test('setConfig → error when the daemon exposes no setConfig handler', async () => {
+  const { deps, sent } = harness();
+  await dispatchRequest(
+    JSON.stringify({
+      id: rid(24),
+      kind: 'setConfig',
+      patch: { effort: 'low' },
+    }),
+    deps,
+  );
+  assert.equal((sent[0] as { type?: string }).type, 'error');
+});
+
 function fakeSocket() {
   const calls = { ping: 0, terminate: 0 };
   return {

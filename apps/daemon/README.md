@@ -39,21 +39,23 @@ Create `~/.lucidity/config.json` (chmod 600 — it holds your key):
 
 ```jsonc
 {
-  "apiKey": "luc_xxx",              // required; from Lucidity → Settings → API Key
-  "apiUrl": "http://localhost:3001",// API base URL (default shown)
-  "briefingTime": "08:00",          // daily briefing, 24h HH:MM
-  "model": "sonnet",                // optional; "haiku" to stay frugal
-  "timezone": "Asia/Kolkata",       // optional; IANA name (default: system tz)
-  "delivery": "macos",              // "macos" | "stdout"  (default macos on macOS)
+  "apiKey": "luc_xxx", // required; from Lucidity → Settings → API Key
+  "apiUrl": "http://localhost:3001", // API base URL (default shown)
+  "briefingTime": "08:00", // daily briefing, 24h HH:MM
+  "model": "sonnet", // optional; "haiku" to stay frugal
+  "effort": "high", // optional; low | medium | high | xhigh | max (CLI default: high)
+  "timezone": "Asia/Kolkata", // optional; IANA name (default: system tz)
+  "delivery": "macos", // "macos" | "stdout"  (default macos on macOS)
   "vaultPath": "~/.lucidity/vault", // optional; where Lucid's memory files live
-  "reflect": true,                  // optional; update MEMORY.md after each briefing
-  "weeklyReview": true,             // optional; run the weekly review
-  "weeklyReviewDay": "sun",         // optional; sun..sat or 0-6
-  "weeklyReviewTime": "18:00",      // optional; 24h HH:MM
-  "chatPort": 4849,                 // optional; loopback chat-server port
-  "repos": [                        // optional; repos Lucid may code in (M7). Empty/absent = coding OFF.
-    { "id": "lucidity", "path": "~/Projects/opencore/lucidity" }
-  ]
+  "reflect": true, // optional; update MEMORY.md after each briefing
+  "weeklyReview": true, // optional; run the weekly review
+  "weeklyReviewDay": "sun", // optional; sun..sat or 0-6
+  "weeklyReviewTime": "18:00", // optional; 24h HH:MM
+  "chatPort": 4849, // optional; loopback chat-server port
+  "repos": [
+    // optional; repos Lucid may code in (M7). Empty/absent = coding OFF.
+    { "id": "lucidity", "path": "~/Projects/opencore/lucidity" },
+  ],
 }
 ```
 
@@ -65,16 +67,16 @@ chmod 600 ~/.lucidity/config.json
 
 The `lucidity` command (and the `lucidity-daemon` alias) is the entry point. `install` links it onto your PATH.
 
-| Command | What it does |
-|---|---|
-| `lucidity install` | Register the macOS LaunchAgent (runs at login, keeps alive), link the `lucidity` CLI, generate the notifier app. Re-run to upgrade/restart. |
-| `lucidity uninstall` | Stop and remove the LaunchAgent. |
-| `lucidity status` | Whether the daemon is installed and running. |
-| `lucidity chat` | Talk to Lucid in your terminal — memory-aware, multi-turn, streamed. Ctrl-C / Ctrl-D to exit. |
-| `lucidity --run-now briefing` | Run today's briefing once, now. |
-| `lucidity --run-now weekly-review` | Run the weekly review once, now. |
-| `lucidity --deliver stdout` | Override the delivery channel for a `--run-now` (e.g. print instead of notify). |
-| `lucidity` *(no args)* | Run the scheduler + chat server in the foreground (the LaunchAgent normally does this). |
+| Command                            | What it does                                                                                                                                |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lucidity install`                 | Register the macOS LaunchAgent (runs at login, keeps alive), link the `lucidity` CLI, generate the notifier app. Re-run to upgrade/restart. |
+| `lucidity uninstall`               | Stop and remove the LaunchAgent.                                                                                                            |
+| `lucidity status`                  | Whether the daemon is installed and running.                                                                                                |
+| `lucidity chat`                    | Talk to Lucid in your terminal — memory-aware, multi-turn, streamed. Ctrl-C / Ctrl-D to exit.                                               |
+| `lucidity --run-now briefing`      | Run today's briefing once, now.                                                                                                             |
+| `lucidity --run-now weekly-review` | Run the weekly review once, now.                                                                                                            |
+| `lucidity --deliver stdout`        | Override the delivery channel for a `--run-now` (e.g. print instead of notify).                                                             |
+| `lucidity` _(no args)_             | Run the scheduler + chat server in the foreground (the LaunchAgent normally does this).                                                     |
 
 ## Jobs
 
@@ -110,6 +112,7 @@ allowlist. Only listed repos are reachable — nothing else on the machine is to
 coding is disabled.**
 
 Each coding turn:
+
 - runs Claude Code in **auto mode** (`claude -p --permission-mode auto`) in the session's **workspace**
   (below), streaming its tool use to the phone;
 - on completion, commits the files it touched and returns a **diff** to review. (Applying the diff /
@@ -126,7 +129,7 @@ worktree is kept between turns — it's the session's home, and Claude Code's `-
 turn when every turn runs in the same directory. Starting a **new conversation** resets that branch to HEAD,
 discarding what earlier sessions committed there.
 
-Pick **in place** from the Code tab's session menu instead (the glass button, under *Workspace*), and the turn
+Pick **in place** from the Code tab's session menu instead (the glass button, under _Workspace_), and the turn
 runs in the repo's own checkout, on whatever branch you have live — so Lucid continues from the work you left
 uncommitted. It commits only the files it touched; your other uncommitted changes stay uncommitted, exactly as
 you left them. The subtitle under the repo name always names the workspace in play.

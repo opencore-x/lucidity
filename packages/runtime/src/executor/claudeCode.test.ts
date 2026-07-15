@@ -17,6 +17,11 @@ type ArgBuilder = {
 };
 const builder = (): ArgBuilder =>
   new ClaudeCodeExecutor({ defaultModel: 'opus' }) as unknown as ArgBuilder;
+const builderWithEffort = (): ArgBuilder =>
+  new ClaudeCodeExecutor({
+    defaultModel: 'opus',
+    defaultEffort: 'high',
+  }) as unknown as ArgBuilder;
 const MCP = { configPath: '/tmp/mcp.json', allowedTools: ['mcp__lucidity__*'] };
 const DENY = ['Bash', 'Write', 'Edit', 'NotebookEdit'];
 
@@ -125,6 +130,75 @@ test('buildArgs (buffered): MCP run wires --mcp-config and keeps the deny-list',
   assert.ok(args.includes('--strict-mcp-config'));
   for (const t of DENY) assert.ok(args.includes(t));
   assert.equal(args[args.length - 1], 'NotebookEdit');
+});
+
+test('buildStreamArgs: a per-run effort emits --effort and reaches resumed turns (outside the resume branch)', () => {
+  const args = builder().buildStreamArgs({
+    userPrompt: 'hi',
+    effort: 'xhigh',
+    resume: 'sess-1',
+  });
+  const i = args.indexOf('--effort');
+  assert.ok(
+    i >= 0 && args[i + 1] === 'xhigh',
+    'emits --effort <level> even when resuming',
+  );
+});
+
+test('buildStreamArgs: falls back to the executor defaultEffort when the run omits one', () => {
+  const args = builderWithEffort().buildStreamArgs({ userPrompt: 'hi' });
+  const i = args.indexOf('--effort');
+  assert.ok(
+    i >= 0 && args[i + 1] === 'high',
+    'defaultEffort applies when no per-run effort',
+  );
+});
+
+test('buildStreamArgs: no effort configured emits no --effort (CLI keeps its own default)', () => {
+  const args = builder().buildStreamArgs({ userPrompt: 'hi' });
+  assert.ok(!args.includes('--effort'));
+});
+
+test('buildArgs (buffered): effort emits --effort', () => {
+  const args = builder().buildArgs({ userPrompt: 'hi', effort: 'max' });
+  const i = args.indexOf('--effort');
+  assert.ok(i >= 0 && args[i + 1] === 'max');
+});
+
+test('setDefaults: swaps the default model + effort applied to future runs (Daemon Settings live-apply)', () => {
+  const ex = new ClaudeCodeExecutor({
+    defaultModel: 'opus',
+    defaultEffort: 'high',
+  });
+  const b = ex as unknown as ArgBuilder;
+  (
+    ex as unknown as {
+      setDefaults(d: { model?: string; effort?: string }): void;
+    }
+  ).setDefaults({
+    model: 'haiku',
+    effort: 'max',
+  });
+  const args = b.buildStreamArgs({ userPrompt: 'hi' });
+  const mi = args.indexOf('--model');
+  const ei = args.indexOf('--effort');
+  assert.ok(mi >= 0 && args[mi + 1] === 'haiku', 'new default model applies');
+  assert.ok(ei >= 0 && args[ei + 1] === 'max', 'new default effort applies');
+});
+
+test('setDefaults: an absent key leaves that default unchanged', () => {
+  const ex = new ClaudeCodeExecutor({
+    defaultModel: 'opus',
+    defaultEffort: 'high',
+  });
+  const b = ex as unknown as ArgBuilder;
+  (ex as unknown as { setDefaults(d: { effort?: string }): void }).setDefaults({
+    effort: 'low',
+  });
+  const args = b.buildStreamArgs({ userPrompt: 'hi' });
+  const mi = args.indexOf('--model');
+  assert.ok(mi >= 0 && args[mi + 1] === 'opus', 'model default untouched');
+  assert.equal(args[args.indexOf('--effort') + 1], 'low');
 });
 
 test('buildStreamArgs: image run switches stdin to --input-format stream-json', () => {

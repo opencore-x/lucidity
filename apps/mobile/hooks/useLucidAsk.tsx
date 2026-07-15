@@ -8,6 +8,7 @@ import { useEnvStore, PROD_API_URL } from '@/stores/envStore';
 import {
   LucidRoomClient,
   roomWsUrl,
+  setSharedRoomClient,
   type RoomStatus,
   type AskCallbacks,
   type RepoRow,
@@ -244,8 +245,14 @@ function useLucidAskState() {
       },
     });
     clientRef.current = client;
+    // Publish for out-of-provider screens (Settings → Daemon Settings). Cleared on
+    // teardown so a stale client is never handed out.
+    setSharedRoomClient(client);
     void client.connect();
-    return () => client.close();
+    return () => {
+      setSharedRoomClient(null);
+      client.close();
+    };
   }, [url]);
 
   // Re-dial when the app returns to the foreground (the #1 real drop: backgrounded long

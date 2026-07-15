@@ -25,6 +25,9 @@ export interface ExecutorRunInput {
   images?: ExecutorImage[];
   /** Model alias or full id (`--model`). Falls back to the executor default. */
   model?: string;
+  /** Reasoning-effort level (`--effort`): `low | medium | high | xhigh | max`.
+   *  Falls back to the executor default; unset leaves the CLI's own default. */
+  effort?: string;
   /** Hard timeout in ms; the run is aborted/killed if exceeded. */
   timeoutMs?: number;
   /**
