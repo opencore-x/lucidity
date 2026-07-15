@@ -121,6 +121,7 @@ export type {
   SenderKind,
   HarnessRequestKind,
   WorkspaceMode,
+  HarnessImage,
   AskRequest,
   BriefingRequest,
   JournalRequest,

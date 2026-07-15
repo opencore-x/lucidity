@@ -1,15 +1,25 @@
 import { WebSocket } from 'ws';
 import { HarnessRequestSchema } from '@lucidity/shared';
-import type { WorkspaceMode, PrInfo } from '@lucidity/shared';
+import type { WorkspaceMode, PrInfo, HarnessImage } from '@lucidity/shared';
 import type { ExecutorStreamEvent, LucidHarness } from '@lucidity/runtime';
 import type { DaemonConfig } from '../config.js';
 import type { Vault } from '../vault.js';
-import { loadAskContext, loadBriefingContext, type AskContext, type BriefingContext } from './context.js';
+import {
+  loadAskContext,
+  loadBriefingContext,
+  type AskContext,
+  type BriefingContext,
+} from './context.js';
 import { resolveRepo } from '../coding/repos.js';
 import { listAllowlist } from '../coding/discover.js';
 import { currentBranch } from '../coding/worktree.js';
 import { listPrs as resolvePrs } from '../coding/listPrs.js';
-import { combineSignals, consumeResumed, isAbortError, RESUME_FIRST_OUTPUT_MS } from '../streamDeadline.js';
+import {
+  combineSignals,
+  consumeResumed,
+  isAbortError,
+  RESUME_FIRST_OUTPUT_MS,
+} from '../streamDeadline.js';
 
 /**
  * The daemon's outbound client to the hosted room (#255). It dials
@@ -24,7 +34,15 @@ import { combineSignals, consumeResumed, isAbortError, RESUME_FIRST_OUTPUT_MS } 
  */
 
 export type CodeHandler = (
-  req: { id: string; repoId: string; prompt: string; resume?: string; mode?: WorkspaceMode; expectedBranch?: string },
+  req: {
+    id: string;
+    repoId: string;
+    prompt: string;
+    images?: HarnessImage[];
+    resume?: string;
+    mode?: WorkspaceMode;
+    expectedBranch?: string;
+  },
   ctx: { send: (obj: unknown) => void; signal?: AbortSignal },
 ) => Promise<void>;
 
@@ -58,7 +76,10 @@ export interface DispatchDeps {
   listRepos?: () => Promise<RepoInfo[]>;
   /** The Code tab's PR chip + repo-wide list (`prs` request). Shells out to `gh`, so like
    *  `listRepos` it's a per-request callback. Absent → the phone gets an empty list. */
-  listPrs?: (repoId: string, mode?: WorkspaceMode) => Promise<{ branch?: string; prs: PrInfo[]; error?: string }>;
+  listPrs?: (
+    repoId: string,
+    mode?: WorkspaceMode,
+  ) => Promise<{ branch?: string; prs: PrInfo[]; error?: string }>;
   /** In-flight requests keyed by request id, so a `cancel` message can abort one (stop button). */
   inFlight?: Map<string, AbortController>;
   /** First-output deadline (ms) for a resumed run before it's treated as a dead handle. Test seam. */
@@ -72,8 +93,17 @@ function sendStreamEvent(
   freshStart = false,
 ): void {
   if (ev.type === 'delta') send({ type: 'delta', requestId, text: ev.text });
-  else if (ev.type === 'tool_call') send({ type: 'tool_call', requestId, name: ev.name, phase: ev.phase });
-  else send({ type: 'done', requestId, text: ev.text, sessionId: ev.sessionId, costUsd: ev.costUsd, ...(freshStart ? { freshStart: true } : {}) });
+  else if (ev.type === 'tool_call')
+    send({ type: 'tool_call', requestId, name: ev.name, phase: ev.phase });
+  else
+    send({
+      type: 'done',
+      requestId,
+      text: ev.text,
+      sessionId: ev.sessionId,
+      costUsd: ev.costUsd,
+      ...(freshStart ? { freshStart: true } : {}),
+    });
 }
 
 /**
@@ -82,8 +112,18 @@ function sendStreamEvent(
  * capturing `send`. Unparseable input is dropped (no id to correlate a reply);
  * a mid-run failure becomes a correlated `error` stream event.
  */
-export async function dispatchRequest(raw: string, deps: DispatchDeps): Promise<void> {
-  const { harness, askContext, briefingContext, send, signal: outerSignal, inFlight } = deps;
+export async function dispatchRequest(
+  raw: string,
+  deps: DispatchDeps,
+): Promise<void> {
+  const {
+    harness,
+    askContext,
+    briefingContext,
+    send,
+    signal: outerSignal,
+    inFlight,
+  } = deps;
 
   let json: unknown;
   try {
@@ -112,12 +152,18 @@ export async function dispatchRequest(raw: string, deps: DispatchDeps): Promise<
 
   try {
     if (req.kind === 'ask') {
-      const base = { ...(await askContext()), prompt: req.prompt, signal };
+      const base = {
+        ...(await askContext()),
+        prompt: req.prompt,
+        images: req.images,
+        signal,
+      };
       if (req.stream) {
         // Set once we abandon the resume and answer fresh, so the `done` we emit then is
         // flagged as memoryless for the phone. Read by `onEvent` at emit time.
         let freshStart = false;
-        const onEvent = (ev: ExecutorStreamEvent) => sendStreamEvent(send, req.id, ev, freshStart);
+        const onEvent = (ev: ExecutorStreamEvent) =>
+          sendStreamEvent(send, req.id, ev, freshStart);
         // Self-heal a dead resume handle: Claude Code's --resume fails silently
         // (no result event) when the session id is stale/pruned or predates a cwd
         // change — and it *hangs* rather than ending, so we bound the resumed
@@ -125,51 +171,112 @@ export async function dispatchRequest(raw: string, deps: DispatchDeps): Promise<
         // fresh so the turn still lands and a new session id is captured. A user
         // cancel (`signal.aborted`) must not retry. Mirrors runCodeTurn.
         const resumed = req.resume
-          ? await consumeResumed((sig) => harness.askStream({ ...base, resume: req.resume, signal: sig }), onEvent, {
-              signal,
-              deadlineMs: deps.resumeDeadlineMs ?? RESUME_FIRST_OUTPUT_MS,
-            })
+          ? await consumeResumed(
+              (sig) =>
+                harness.askStream({ ...base, resume: req.resume, signal: sig }),
+              onEvent,
+              {
+                signal,
+                deadlineMs: deps.resumeDeadlineMs ?? RESUME_FIRST_OUTPUT_MS,
+              },
+            )
           : false;
         if (!resumed && !signal?.aborted) {
           freshStart = Boolean(req.resume); // only a "reset" if the user expected continuity
-          for await (const ev of harness.askStream({ ...base, resume: undefined })) onEvent(ev);
+          for await (const ev of harness.askStream({
+            ...base,
+            resume: undefined,
+          }))
+            onEvent(ev);
         }
       } else {
         const reply = await harness.ask({ ...base, resume: req.resume });
-        send({ requestId: req.id, kind: 'ask', text: reply.text, sessionId: reply.sessionId, costUsd: reply.costUsd });
+        send({
+          requestId: req.id,
+          kind: 'ask',
+          text: reply.text,
+          sessionId: reply.sessionId,
+          costUsd: reply.costUsd,
+        });
       }
     } else if (req.kind === 'briefing') {
       const input = { ...(await briefingContext()), signal };
       if (req.stream) {
-        for await (const ev of harness.briefingStream(input)) sendStreamEvent(send, req.id, ev);
+        for await (const ev of harness.briefingStream(input))
+          sendStreamEvent(send, req.id, ev);
       } else {
         const reply = await harness.briefing(input);
-        send({ requestId: req.id, kind: 'briefing', text: reply.text, costUsd: reply.costUsd });
+        send({
+          requestId: req.id,
+          kind: 'briefing',
+          text: reply.text,
+          costUsd: reply.costUsd,
+        });
       }
     } else if (req.kind === 'journal') {
-      const result = await harness.journal({ limit: req.limit, before: req.before });
-      send({ requestId: req.id, kind: 'journal', entries: result.entries, nextBefore: result.nextBefore });
+      const result = await harness.journal({
+        limit: req.limit,
+        before: req.before,
+      });
+      send({
+        requestId: req.id,
+        kind: 'journal',
+        entries: result.entries,
+        nextBefore: result.nextBefore,
+      });
     } else if (req.kind === 'repos') {
-      send({ requestId: req.id, kind: 'repos', repos: (await deps.listRepos?.()) ?? [] });
+      send({
+        requestId: req.id,
+        kind: 'repos',
+        repos: (await deps.listRepos?.()) ?? [],
+      });
     } else if (req.kind === 'prs') {
       const r = (await deps.listPrs?.(req.repoId, req.mode)) ?? { prs: [] };
-      send({ requestId: req.id, kind: 'prs', branch: r.branch, prs: r.prs, error: r.error });
+      send({
+        requestId: req.id,
+        kind: 'prs',
+        branch: r.branch,
+        prs: r.prs,
+        error: r.error,
+      });
     } else if (req.kind === 'clone') {
-      if (deps.cloneHandler) await deps.cloneHandler({ id: req.id, url: req.url }, { send, signal });
-      else send({ type: 'error', requestId: req.id, message: 'Cloning is not enabled on this daemon yet.' });
+      if (deps.cloneHandler)
+        await deps.cloneHandler({ id: req.id, url: req.url }, { send, signal });
+      else
+        send({
+          type: 'error',
+          requestId: req.id,
+          message: 'Cloning is not enabled on this daemon yet.',
+        });
     } else if (deps.codeHandler) {
       await deps.codeHandler(
-        { id: req.id, repoId: req.repoId, prompt: req.prompt, resume: req.resume, mode: req.mode, expectedBranch: req.expectedBranch },
+        {
+          id: req.id,
+          repoId: req.repoId,
+          prompt: req.prompt,
+          images: req.images,
+          resume: req.resume,
+          mode: req.mode,
+          expectedBranch: req.expectedBranch,
+        },
         { send, signal },
       );
     } else {
-      send({ type: 'error', requestId: req.id, message: 'Coding is not enabled on this daemon yet.' });
+      send({
+        type: 'error',
+        requestId: req.id,
+        message: 'Coding is not enabled on this daemon yet.',
+      });
     }
   } catch (err) {
     // A deadline/cancel abort surfaces as an AbortError ("The operation was aborted").
     // Never forward that literal text to the phone — end the turn quietly instead.
     if (isAbortError(err)) return;
-    send({ type: 'error', requestId: req.id, message: err instanceof Error ? err.message : String(err) });
+    send({
+      type: 'error',
+      requestId: req.id,
+      message: err instanceof Error ? err.message : String(err),
+    });
   } finally {
     inFlight?.delete(req.id);
   }
@@ -225,7 +332,10 @@ export interface Heartbeat {
  * resets the miss counter. `terminate()` surfaces as the socket's `close`, which drives
  * the existing backoff reconnect.
  */
-export function createHeartbeat(socket: HeartbeatSocket, deadAfterMisses = DEAD_AFTER_MISSES): Heartbeat {
+export function createHeartbeat(
+  socket: HeartbeatSocket,
+  deadAfterMisses = DEAD_AFTER_MISSES,
+): Heartbeat {
   let missed = 0;
   return {
     markAlive() {
@@ -273,7 +383,9 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
 
   function scheduleReconnect(): void {
     if (stopped || reconnectTimer) return;
-    const delay = Math.min(1000 * 2 ** attempt, MAX_BACKOFF_MS) + Math.floor(Math.random() * 500);
+    const delay =
+      Math.min(1000 * 2 ** attempt, MAX_BACKOFF_MS) +
+      Math.floor(Math.random() * 500);
     attempt++;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
@@ -284,7 +396,9 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
 
   function connect(): void {
     if (stopped) return;
-    const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${config.apiKey}` } });
+    const ws = new WebSocket(url, {
+      headers: { Authorization: `Bearer ${config.apiKey}` },
+    });
     socket = ws;
     const heartbeat = createHeartbeat(ws);
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -307,7 +421,9 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     ws.on('pong', () => heartbeat.markAlive());
     ws.on('message', (data: Buffer | ArrayBuffer | Buffer[]) => {
       heartbeat.markAlive();
-      const raw = Array.isArray(data) ? Buffer.concat(data).toString() : data.toString();
+      const raw = Array.isArray(data)
+        ? Buffer.concat(data).toString()
+        : data.toString();
       void dispatchRequest(raw, {
         harness,
         askContext,
@@ -339,7 +455,9 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         },
         listPrs: (repoId, mode) => resolvePrs(repoId, mode, config),
       }).catch((err) => {
-        log(`dispatch error: ${err instanceof Error ? err.message : String(err)}`);
+        log(
+          `dispatch error: ${err instanceof Error ? err.message : String(err)}`,
+        );
       });
     });
     ws.on('close', () => {

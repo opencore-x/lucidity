@@ -1,39 +1,63 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { ExecutorStreamEvent, LucidHarness } from '@lucidity/runtime';
-import { createHeartbeat, dispatchRequest, roomUrl, type DispatchDeps } from './client.js';
+import {
+  createHeartbeat,
+  dispatchRequest,
+  roomUrl,
+  type DispatchDeps,
+} from './client.js';
 
 // Valid uuidv7 ids (version nibble 7, variant nibble 8) so HarnessRequestSchema accepts them.
-const rid = (n: number) => `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
+const rid = (n: number) =>
+  `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
 
-async function* streamOf(events: ExecutorStreamEvent[]): AsyncIterable<ExecutorStreamEvent> {
+async function* streamOf(
+  events: ExecutorStreamEvent[],
+): AsyncIterable<ExecutorStreamEvent> {
   for (const ev of events) yield ev;
 }
 
 function fakeHarness(overrides: Partial<LucidHarness> = {}): LucidHarness {
   return {
     ask: async () => ({ text: 'ask-answer', sessionId: 's1', costUsd: 0.01 }),
-    askStream: () => streamOf([
-      { type: 'delta', text: 'he' },
-      { type: 'delta', text: 'llo' },
-      { type: 'done', text: 'hello', sessionId: 's2', costUsd: 0.02 },
-    ]),
+    askStream: () =>
+      streamOf([
+        { type: 'delta', text: 'he' },
+        { type: 'delta', text: 'llo' },
+        { type: 'done', text: 'hello', sessionId: 's2', costUsd: 0.02 },
+      ]),
     briefing: async () => ({ text: 'briefing-answer', costUsd: 0.03 }),
-    briefingStream: () => streamOf([{ type: 'done', text: 'brief', costUsd: 0.04 }]),
+    briefingStream: () =>
+      streamOf([{ type: 'done', text: 'brief', costUsd: 0.04 }]),
     journal: async () => ({
-      entries: [{ id: 'f1', kind: 'briefing', title: 'Briefing', body: 'b', createdAt: '2026-07-02T08:00:00.000Z' }],
+      entries: [
+        {
+          id: 'f1',
+          kind: 'briefing',
+          title: 'Briefing',
+          body: 'b',
+          createdAt: '2026-07-02T08:00:00.000Z',
+        },
+      ],
       nextBefore: '2026-07-02T08:00:00.000Z',
     }),
     ...overrides,
   };
 }
 
-function harness(overrides: Partial<LucidHarness> = {}): { deps: DispatchDeps; sent: unknown[] } {
+function harness(overrides: Partial<LucidHarness> = {}): {
+  deps: DispatchDeps;
+  sent: unknown[];
+} {
   const sent: unknown[] = [];
   const deps: DispatchDeps = {
     harness: fakeHarness(overrides),
     askContext: async () => ({ user: { name: 'Ankit' } }),
-    briefingContext: async () => ({ user: { name: 'Ankit', email: 'a@b.c' }, tasks: [] }),
+    briefingContext: async () => ({
+      user: { name: 'Ankit', email: 'a@b.c' },
+      tasks: [],
+    }),
     send: (obj) => sent.push(obj),
     inFlight: new Map(),
   };
@@ -42,34 +66,72 @@ function harness(overrides: Partial<LucidHarness> = {}): { deps: DispatchDeps; s
 
 test('ask (buffered) → AskResponse correlated by request id', async () => {
   const { deps, sent } = harness();
-  await dispatchRequest(JSON.stringify({ id: rid(1), kind: 'ask', prompt: 'hi' }), deps);
-  assert.deepEqual(sent, [{ requestId: rid(1), kind: 'ask', text: 'ask-answer', sessionId: 's1', costUsd: 0.01 }]);
+  await dispatchRequest(
+    JSON.stringify({ id: rid(1), kind: 'ask', prompt: 'hi' }),
+    deps,
+  );
+  assert.deepEqual(sent, [
+    {
+      requestId: rid(1),
+      kind: 'ask',
+      text: 'ask-answer',
+      sessionId: 's1',
+      costUsd: 0.01,
+    },
+  ]);
 });
 
 test('ask (stream) → delta events then a done event', async () => {
   const { deps, sent } = harness();
-  await dispatchRequest(JSON.stringify({ id: rid(2), kind: 'ask', prompt: 'hi', stream: true }), deps);
+  await dispatchRequest(
+    JSON.stringify({ id: rid(2), kind: 'ask', prompt: 'hi', stream: true }),
+    deps,
+  );
   assert.deepEqual(sent, [
     { type: 'delta', requestId: rid(2), text: 'he' },
     { type: 'delta', requestId: rid(2), text: 'llo' },
-    { type: 'done', requestId: rid(2), text: 'hello', sessionId: 's2', costUsd: 0.02 },
+    {
+      type: 'done',
+      requestId: rid(2),
+      text: 'hello',
+      sessionId: 's2',
+      costUsd: 0.02,
+    },
   ]);
 });
 
 test('briefing (buffered) → BriefingResponse', async () => {
   const { deps, sent } = harness();
   await dispatchRequest(JSON.stringify({ id: rid(3), kind: 'briefing' }), deps);
-  assert.deepEqual(sent, [{ requestId: rid(3), kind: 'briefing', text: 'briefing-answer', costUsd: 0.03 }]);
+  assert.deepEqual(sent, [
+    {
+      requestId: rid(3),
+      kind: 'briefing',
+      text: 'briefing-answer',
+      costUsd: 0.03,
+    },
+  ]);
 });
 
 test('journal → JournalResponse with entries + cursor', async () => {
   const { deps, sent } = harness();
-  await dispatchRequest(JSON.stringify({ id: rid(4), kind: 'journal', limit: 10 }), deps);
+  await dispatchRequest(
+    JSON.stringify({ id: rid(4), kind: 'journal', limit: 10 }),
+    deps,
+  );
   assert.deepEqual(sent, [
     {
       requestId: rid(4),
       kind: 'journal',
-      entries: [{ id: 'f1', kind: 'briefing', title: 'Briefing', body: 'b', createdAt: '2026-07-02T08:00:00.000Z' }],
+      entries: [
+        {
+          id: 'f1',
+          kind: 'briefing',
+          title: 'Briefing',
+          body: 'b',
+          createdAt: '2026-07-02T08:00:00.000Z',
+        },
+      ],
       nextBefore: '2026-07-02T08:00:00.000Z',
     },
   ]);
@@ -81,19 +143,27 @@ test('a harness failure becomes a correlated error event', async () => {
       throw new Error('engine down');
     },
   });
-  await dispatchRequest(JSON.stringify({ id: rid(5), kind: 'ask', prompt: 'hi' }), deps);
-  assert.deepEqual(sent, [{ type: 'error', requestId: rid(5), message: 'engine down' }]);
+  await dispatchRequest(
+    JSON.stringify({ id: rid(5), kind: 'ask', prompt: 'hi' }),
+    deps,
+  );
+  assert.deepEqual(sent, [
+    { type: 'error', requestId: rid(5), message: 'engine down' },
+  ]);
 });
 
 test('invalid JSON and schema-invalid requests are dropped (no reply)', async () => {
   const { deps, sent } = harness();
   await dispatchRequest('not json', deps);
-  await dispatchRequest(JSON.stringify({ id: 'not-a-uuid', kind: 'ask', prompt: 'hi' }), deps);
+  await dispatchRequest(
+    JSON.stringify({ id: 'not-a-uuid', kind: 'ask', prompt: 'hi' }),
+    deps,
+  );
   await dispatchRequest(JSON.stringify({ id: rid(6), kind: 'unknown' }), deps);
   assert.equal(sent.length, 0);
 });
 
-test('cancel aborts the in-flight request\'s signal and replies cancelled', async () => {
+test("cancel aborts the in-flight request's signal and replies cancelled", async () => {
   const { deps, sent } = harness({
     askStream: (input) => {
       assert.equal(input.signal?.aborted, false);
@@ -101,12 +171,18 @@ test('cancel aborts the in-flight request\'s signal and replies cancelled', asyn
         input.signal?.addEventListener('abort', () => {}, { once: true });
         yield { type: 'delta', text: 'wo' } as ExecutorStreamEvent;
         // Simulate the phone cancelling mid-stream.
-        await dispatchRequest(JSON.stringify({ id: rid(8), kind: 'cancel', targetId: rid(7) }), deps);
+        await dispatchRequest(
+          JSON.stringify({ id: rid(8), kind: 'cancel', targetId: rid(7) }),
+          deps,
+        );
         assert.equal(input.signal?.aborted, true);
       })();
     },
   });
-  await dispatchRequest(JSON.stringify({ id: rid(7), kind: 'ask', prompt: 'hi', stream: true }), deps);
+  await dispatchRequest(
+    JSON.stringify({ id: rid(7), kind: 'ask', prompt: 'hi', stream: true }),
+    deps,
+  );
   assert.deepEqual(sent, [
     { type: 'delta', requestId: rid(7), text: 'wo' },
     { type: 'cancelled', requestId: rid(7) },
@@ -115,7 +191,10 @@ test('cancel aborts the in-flight request\'s signal and replies cancelled', asyn
 
 test('cancel with an unknown targetId is a no-op', async () => {
   const { deps, sent } = harness();
-  await dispatchRequest(JSON.stringify({ id: rid(9), kind: 'cancel', targetId: rid(10) }), deps);
+  await dispatchRequest(
+    JSON.stringify({ id: rid(9), kind: 'cancel', targetId: rid(10) }),
+    deps,
+  );
   assert.equal(sent.length, 0);
 });
 
@@ -129,7 +208,9 @@ test('ask (stream) with a dead --resume that HANGS → first-output deadline ret
         return (async function* () {
           await new Promise<void>((resolve) => {
             if (input.signal?.aborted) return resolve();
-            input.signal?.addEventListener('abort', () => resolve(), { once: true });
+            input.signal?.addEventListener('abort', () => resolve(), {
+              once: true,
+            });
           });
         })();
       }
@@ -140,11 +221,27 @@ test('ask (stream) with a dead --resume that HANGS → first-output deadline ret
     },
   });
   deps.resumeDeadlineMs = 20;
-  await dispatchRequest(JSON.stringify({ id: rid(11), kind: 'ask', prompt: 'hi', stream: true, resume: 'dead' }), deps);
+  await dispatchRequest(
+    JSON.stringify({
+      id: rid(11),
+      kind: 'ask',
+      prompt: 'hi',
+      stream: true,
+      resume: 'dead',
+    }),
+    deps,
+  );
   assert.deepEqual(sent, [
     { type: 'delta', requestId: rid(11), text: 'fresh' },
     // The dropped resume → fresh session is flagged so the phone can surface the memory reset.
-    { type: 'done', requestId: rid(11), text: 'fresh', sessionId: 's-new', costUsd: 0.01, freshStart: true },
+    {
+      type: 'done',
+      requestId: rid(11),
+      text: 'fresh',
+      sessionId: 's-new',
+      costUsd: 0.01,
+      freshStart: true,
+    },
   ]);
 });
 
@@ -160,7 +257,16 @@ test('ask (stream) with a live --resume streams it and does NOT retry fresh', as
     },
   });
   deps.resumeDeadlineMs = 50;
-  await dispatchRequest(JSON.stringify({ id: rid(12), kind: 'ask', prompt: 'hi', stream: true, resume: 'good' }), deps);
+  await dispatchRequest(
+    JSON.stringify({
+      id: rid(12),
+      kind: 'ask',
+      prompt: 'hi',
+      stream: true,
+      resume: 'good',
+    }),
+    deps,
+  );
   assert.deepEqual(calls, ['good']); // only the resumed attempt ran — no fresh retry
   assert.deepEqual(sent, [
     { type: 'delta', requestId: rid(12), text: 'r' },
@@ -168,7 +274,7 @@ test('ask (stream) with a live --resume streams it and does NOT retry fresh', as
   ]);
 });
 
-test('repos → each row carries its live branch and the daemon\'s in-place stance (#121)', async () => {
+test("repos → each row carries its live branch and the daemon's in-place stance (#121)", async () => {
   const { deps, sent } = harness();
   deps.listRepos = async () => [
     { id: 'opencore/lucidity', branch: 'main', allowInPlace: true },
@@ -193,22 +299,61 @@ test('repos → an empty list when the daemon exposes no repos', async () => {
   assert.deepEqual(sent, [{ requestId: rid(10), kind: 'repos', repos: [] }]);
 });
 
-test('code → the phone\'s workspace mode and expected branch reach the handler verbatim', async () => {
+test("code → the phone's workspace mode and expected branch reach the handler verbatim", async () => {
   const { deps, sent } = harness();
   const seen: unknown[] = [];
   deps.codeHandler = async (req) => void seen.push(req);
-  const body = { id: rid(11), kind: 'code', repoId: 'r', prompt: 'p', mode: 'in-place', expectedBranch: 'feature/wip' };
+  const body = {
+    id: rid(11),
+    kind: 'code',
+    repoId: 'r',
+    prompt: 'p',
+    mode: 'in-place',
+    expectedBranch: 'feature/wip',
+  };
   await dispatchRequest(JSON.stringify(body), deps);
   assert.deepEqual(seen, [
-    { id: rid(11), repoId: 'r', prompt: 'p', resume: undefined, mode: 'in-place', expectedBranch: 'feature/wip' },
+    {
+      id: rid(11),
+      repoId: 'r',
+      prompt: 'p',
+      images: undefined,
+      resume: undefined,
+      mode: 'in-place',
+      expectedBranch: 'feature/wip',
+    },
   ]);
 
   // Both stay absent when unsent — runCodeTurn, not the wire, owns the worktree default,
   // and an absent expectedBranch means "don't check".
-  await dispatchRequest(JSON.stringify({ id: rid(12), kind: 'code', repoId: 'r', prompt: 'p' }), deps);
+  await dispatchRequest(
+    JSON.stringify({ id: rid(12), kind: 'code', repoId: 'r', prompt: 'p' }),
+    deps,
+  );
   assert.equal((seen[1] as { mode?: string }).mode, undefined);
-  assert.equal((seen[1] as { expectedBranch?: string }).expectedBranch, undefined);
+  assert.equal(
+    (seen[1] as { expectedBranch?: string }).expectedBranch,
+    undefined,
+  );
   assert.equal(sent.length, 0, 'the handler replies, not the dispatcher');
+});
+
+test('code → attached photos reach the handler as vision inputs', async () => {
+  const { deps } = harness();
+  const seen: { images?: unknown[] }[] = [];
+  deps.codeHandler = async (req) => void seen.push(req);
+  const images = [{ mediaType: 'image/png', dataBase64: 'AAAA' }];
+  await dispatchRequest(
+    JSON.stringify({
+      id: rid(13),
+      kind: 'code',
+      repoId: 'r',
+      prompt: 'fix this',
+      images,
+    }),
+    deps,
+  );
+  assert.deepEqual(seen[0]?.images, images);
 });
 
 function fakeSocket() {
@@ -255,6 +400,12 @@ test('heartbeat markAlive resets the miss counter so a late pong rescues the soc
 });
 
 test('roomUrl upgrades http→ws and https→wss and sets role=daemon', () => {
-  assert.equal(roomUrl('http://localhost:3001'), 'ws://localhost:3001/api/room?role=daemon');
-  assert.equal(roomUrl('https://api.lucidity.my'), 'wss://api.lucidity.my/api/room?role=daemon');
+  assert.equal(
+    roomUrl('http://localhost:3001'),
+    'ws://localhost:3001/api/room?role=daemon',
+  );
+  assert.equal(
+    roomUrl('https://api.lucidity.my'),
+    'wss://api.lucidity.my/api/room?role=daemon',
+  );
 });

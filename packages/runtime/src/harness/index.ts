@@ -55,7 +55,7 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
       context: input.context,
       tools: buildChatToolsNote(input.user.name, !!mcp, capabilities),
     });
-    return { systemPrompt, userPrompt: input.prompt };
+    return { systemPrompt, userPrompt: input.prompt, images: input.images };
   }
 
   function briefingPrompts(input: BriefingInput) {
@@ -71,32 +71,40 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
 
   function streamFn(): NonNullable<AgentExecutor['runStream']> {
     if (!executor.runStream) {
-      throw new Error(`Executor "${executor.name}" does not support streaming.`);
+      throw new Error(
+        `Executor "${executor.name}" does not support streaming.`,
+      );
     }
     return executor.runStream.bind(executor);
   }
 
   return {
     async ask(input) {
-      const { systemPrompt, userPrompt } = askPrompts(input);
+      const { systemPrompt, userPrompt, images } = askPrompts(input);
       const result = await executor.run({
         systemPrompt,
         userPrompt,
+        images,
         model: input.model,
         timeoutMs: input.timeoutMs,
         signal: input.signal,
         resume: input.resume,
         mcp,
       });
-      return { text: result.text, sessionId: result.sessionId, costUsd: result.costUsd };
+      return {
+        text: result.text,
+        sessionId: result.sessionId,
+        costUsd: result.costUsd,
+      };
     },
 
     askStream(input) {
       const run = streamFn();
-      const { systemPrompt, userPrompt } = askPrompts(input);
+      const { systemPrompt, userPrompt, images } = askPrompts(input);
       return run({
         systemPrompt,
         userPrompt,
+        images,
         model: input.model,
         timeoutMs: input.timeoutMs,
         signal: input.signal,
@@ -114,7 +122,11 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
         timeoutMs: input.timeoutMs,
         signal: input.signal,
       });
-      return { text: result.text, sessionId: result.sessionId, costUsd: result.costUsd };
+      return {
+        text: result.text,
+        sessionId: result.sessionId,
+        costUsd: result.costUsd,
+      };
     },
 
     briefingStream(input) {
