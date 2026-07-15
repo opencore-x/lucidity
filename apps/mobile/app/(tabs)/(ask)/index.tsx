@@ -200,7 +200,7 @@ export default function LucidChatScreen() {
         <ChatSurface
           messages={messages}
           emptyHint="Lucid can help with your day — tap one, or just ask:"
-          placeholder="Ask Lucid"
+          placeholder="Chat with Lucid"
           onSubmit={(t, images) => ask(t, { images })}
           onStop={() => stop('')}
           onResend={(id) => resend('', id)}
