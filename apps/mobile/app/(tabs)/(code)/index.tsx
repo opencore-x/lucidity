@@ -31,6 +31,7 @@ import {
   type Suggestion,
 } from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
+import { HoldToTalkBar } from '@/components/native/HoldToTalkBar';
 import { PrFab, PrListSheet } from '@/components/native/PrIndicator';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -241,6 +242,9 @@ export default function CodeScreen() {
   const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode));
   const [diagOpen, setDiagOpen] = React.useState(false);
   const composerRef = React.useRef<LucidComposerHandle>(null);
+  // Voice mode: tapping the composer mic dismisses the keyboard and reveals the press-and-hold
+  // bar (the SwiftUI mic can't do a hold gesture — see HoldToTalkBar). The bar owns start/stop.
+  const [holdMode, setHoldMode] = React.useState(false);
   // Per-session composer drafts. The composer is a single shared instance across coding
   // sessions, so without this the text you type in one repo bleeds into the next. `onChangeText`
   // keeps each repo's live draft in this ref (no re-render); the seeding effect below restores
@@ -409,6 +413,15 @@ export default function CodeScreen() {
   React.useEffect(() => {
     if (voiceInput.error) Alert.alert('Voice', voiceInput.error);
   }, [voiceInput.error]);
+  // Voice went unavailable (turned off in Settings, or the repo closed) while the hold bar is up →
+  // close it and drop any capture.
+  const voiceLive = voiceMode && activeRepo != null;
+  React.useEffect(() => {
+    if (!voiceLive && holdMode) {
+      voiceInput.cancel();
+      setHoldMode(false);
+    }
+  }, [voiceLive, holdMode, voiceInput]);
 
   // While focused with a repo open the user is viewing it — clears its attention dot;
   // re-runs when the open repo changes. null while on the wheel / off-tab.
@@ -498,7 +511,11 @@ export default function CodeScreen() {
                   ? {
                       active: true,
                       recording: voiceInput.recording,
-                      onMic: voiceInput.toggle,
+                      // Tap the mic → dismiss the keyboard and reveal the press-and-hold bar.
+                      onMic: () => {
+                        composerRef.current?.dismissKeyboard();
+                        setHoldMode(true);
+                      },
                     }
                   : undefined
               }
@@ -555,6 +572,20 @@ export default function CodeScreen() {
         topInset={headerHeight}
         onReconnect={reconnect}
         colorScheme={scheme}
+      />
+      {/* Press-and-hold-to-talk bar — an RN sibling of the SwiftUI chat surface (it can't live
+          inside the Host), shown only in voice mode with the keyboard dismissed. */}
+      <HoldToTalkBar
+        visible={holdMode}
+        recording={voiceInput.recording}
+        onPressIn={voiceInput.start}
+        onPressOut={voiceInput.stop}
+        onClose={() => {
+          voiceInput.cancel();
+          setHoldMode(false);
+        }}
+        scheme={scheme}
+        bottomInset={insets.bottom}
       />
       <RoomDiagnostics
         visible={diagOpen}
