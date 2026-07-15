@@ -309,8 +309,8 @@ export const LucidComposer = React.forwardRef<
           // Attach a photo (library / camera / paste). Muted once the per-turn cap is reached.
           <Button onPress={() => void openAttachMenu()} modifiers={[buttonStyle('plain')]}>
             <Image
-              systemName="photo.on.rectangle"
-              size={24}
+              systemName="plus.circle.fill"
+              size={28}
               color={images.length >= MAX_IMAGES || disabled ? MUTED_GRAY : ICON_BLUE}
               modifiers={[frame({ height: CONTROL_BOX })]}
             />
