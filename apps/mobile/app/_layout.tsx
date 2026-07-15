@@ -22,6 +22,7 @@ import { requestNotificationPermissions } from '@/lib/notifications';
 import { useQuickActions } from '@/hooks/useQuickActions';
 import { GlobalTaskSheet } from '@/components/TaskSheet/GlobalTaskSheet';
 import { GlobalProjectSheet } from '@/components/ProjectSheet/GlobalProjectSheet';
+import { GlobalModelSheet } from '@/components/native/GlobalModelSheet';
 import { KokoroProvider } from '@/lib/voice/tts/KokoroProvider';
 
 export {
@@ -124,6 +125,7 @@ function Routes() {
       {/* Single global native sheets (replace per-screen mounts) */}
       {isSignedIn && <GlobalTaskSheet />}
       {isSignedIn && <GlobalProjectSheet />}
+      {isSignedIn && <GlobalModelSheet />}
     </>
   );
 }

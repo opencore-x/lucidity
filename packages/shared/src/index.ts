@@ -14,6 +14,10 @@ export {
   HARNESS_REQUEST_KINDS,
   WORKSPACE_MODES,
   EFFORT_LEVELS,
+  EFFORT_OPTIONS,
+  CLAUDE_MODEL_OPTIONS,
+  claudeModelLabel,
+  effortLabel,
   DELIVERY_CHANNELS,
   DAEMON_RESTART_FIELDS,
 } from './constants.js';
