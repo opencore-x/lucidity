@@ -18,6 +18,9 @@ export interface VoiceInput {
   stop: () => void;
   /** Discard the in-flight capture without committing (e.g. voice mode turned off). */
   cancel: () => void;
+  /** Human label for the active engine's tier — "Basic" (Apple) or "Advanced" (Whisper). Reflects
+   *  the engine actually in use, so it reads "Basic" if a selected Whisper model isn't downloaded. */
+  tier: 'Basic' | 'Advanced';
 }
 
 // Absolute ceiling on a single hold so the mic can never run away (a stuck press, a phone in a
@@ -165,8 +168,11 @@ export function useVoiceInput(opts: {
           commit(lastPartialRef.current);
         },
         onError: (m) => {
+          // A mid-capture recognizer hiccup (no speech, a transient service error). Just end the
+          // capture quietly — surfacing it as an alert while you're holding the mic is only noise.
+          // Actionable, pre-flight problems (permission off, model missing) still alert above.
           finish();
-          setError(m);
+          if (__DEV__) console.warn('[voice] capture error (ignored):', m);
         },
       });
       maxTimer.current = setTimeout(() => {
@@ -239,5 +245,7 @@ export function useVoiceInput(opts: {
     [engine, clearTimers]
   );
 
-  return { supported, recording, partial, error, start, stop, cancel };
+  const tier: 'Basic' | 'Advanced' = engine.id === 'apple' ? 'Basic' : 'Advanced';
+
+  return { supported, recording, partial, error, start, stop, cancel, tier };
 }

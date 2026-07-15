@@ -143,6 +143,8 @@ export type ComposerVoice = {
   recording: boolean;
   /** Tap the mic: start / stop-and-commit. */
   onMic: () => void;
+  /** Which voice engine is live — a small caption by the mic ("Basic" = Apple, "Advanced" = Whisper). */
+  tierLabel?: string;
 };
 
 export const LucidComposer = React.forwardRef<
@@ -395,6 +397,13 @@ export const LucidComposer = React.forwardRef<
           </Button>
         ) : null}
         <Spacer />
+        {/* Which voice engine is live, captioned by the mic — only in the mic/recording state (not
+            while typing or when a reply's stop button is up). */}
+        {voice?.active && voice.tierLabel && !hasContent && !canStop ? (
+          <Text modifiers={[font({ size: 12 }), foregroundStyle(MUTED_GRAY)]}>
+            {voice.tierLabel}
+          </Text>
+        ) : null}
         <Button onPress={trailing.onPress} modifiers={[buttonStyle('plain')]}>
           <Image systemName={trailing.icon} size={28} color={trailing.color} />
         </Button>
