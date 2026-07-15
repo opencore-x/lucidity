@@ -5,13 +5,25 @@ import { useAuth } from '@clerk/clerk-expo';
 import type { WorkspaceMode } from '@lucidity/shared';
 import { withSpokenReplyNudge } from '@lucidity/shared';
 import { useEnvStore, PROD_API_URL } from '@/stores/envStore';
-import { LucidRoomClient, roomWsUrl, type RoomStatus, type AskCallbacks, type RepoRow, type PrsResult } from '@/lib/roomClient';
+import {
+  LucidRoomClient,
+  roomWsUrl,
+  type RoomStatus,
+  type AskCallbacks,
+  type RepoRow,
+  type PrsResult,
+} from '@/lib/roomClient';
 import { loadSessions, saveSessions } from '@/lib/sessionStore';
+import type { ComposerImage } from '@/lib/imageAttachments';
 
 export interface AskMessage {
   id: string;
   role: 'user' | 'lucid';
   text: string;
+  /** User turns only: local file uris of the photos attached to this message, echoed as
+   *  thumbnails in the sent bubble. Only the (downscaled) uri is kept — the base64 vision
+   *  payload is sent once and not retained. */
+  images?: { uri: string }[];
   // 'interrupted' = a drop/timeout cut the turn off but it's still recoverable (the client
   //   is reconnecting; the daemon may replay it) → the UI keeps the partial reply and shows
   //   a reconnecting spinner, never a red failure.
@@ -61,6 +73,21 @@ function resolveApiUrl(): string {
 }
 
 const CHAT_SESSION = ''; // the general (no-repo) Chat session — the Lucid pod
+// Sent to the model when a turn carries photos but no caption (the composer allows an
+// image-only send). The wire schema requires a non-empty prompt, and Claude reads better
+// with a nudge than with a lone image; the on-screen bubble still shows only the photos.
+const IMAGE_ONLY_ASK_PROMPT = 'What do you make of this?';
+const IMAGE_ONLY_CODE_PROMPT = 'Take a look at this screenshot.';
+
+/** Split picked attachments into the wire payload (base64, sent once) and the local echo
+ *  (uri only, kept on the user bubble). Returns undefineds when there are no images. */
+function splitImages(images?: ComposerImage[]) {
+  if (!images?.length) return { wire: undefined, echo: undefined };
+  return {
+    wire: images.map((i) => ({ mediaType: i.mediaType, dataBase64: i.dataBase64 })),
+    echo: images.map((i) => ({ uri: i.uri })),
+  };
+}
 const EMPTY: AskMessage[] = []; // stable ref for sessions with no transcript yet
 /** How long streamed tokens accumulate before one commit (~25 repaints/sec). */
 const DELTA_FLUSH_MS = 40;
@@ -81,7 +108,7 @@ const RECOVER_MAX_AGE_MS = 30 * 60 * 1000;
 
 function healOrphanedTurns(
   sessions: Record<string, AskMessage[]>,
-  now: number = Date.now(),
+  now: number = Date.now()
 ): Record<string, AskMessage[]> {
   const out: Record<string, AskMessage[]> = {};
   for (const [key, msgs] of Object.entries(sessions)) {
@@ -199,7 +226,7 @@ function useLucidAskState() {
   React.useEffect(() => useEnvStore.persist.onFinishHydration(() => setEnvHydrated(true)), []);
   const url = React.useMemo(
     () => roomWsUrl(roomFollowsEnv ? resolveApiUrl() : PROD_API_URL),
-    [roomFollowsEnv, apiEnvUrl],
+    [roomFollowsEnv, apiEnvUrl]
   );
 
   React.useEffect(() => {
@@ -264,7 +291,9 @@ function useLucidAskState() {
           ? data.openRepos
           : Object.keys(healed).filter((k) => k !== CHAT_SESSION && healed[k]!.length);
         const withActive =
-          data.activeRepo && !seeded.includes(data.activeRepo) ? [...seeded, data.activeRepo] : seeded;
+          data.activeRepo && !seeded.includes(data.activeRepo)
+            ? [...seeded, data.activeRepo]
+            : seeded;
         setOpenRepos(withActive);
         setModes(data.modes ?? {});
         setTurnBranches(data.turnBranches ?? {});
@@ -282,7 +311,7 @@ function useLucidAskState() {
     if (!hydratedRef.current) return;
     const t = setTimeout(
       () => void saveSessions({ sessions, sessionIds, activeRepo, openRepos, modes, turnBranches }),
-      600,
+      600
     );
     return () => clearTimeout(t);
   }, [sessions, sessionIds, activeRepo, openRepos, modes, turnBranches]);
@@ -320,10 +349,11 @@ function useLucidAskState() {
   const modeFor = React.useCallback(
     (repoId: string): WorkspaceMode => {
       const mode = modes[repoId] ?? defaultWorkspaceMode;
-      if (mode === 'in-place' && repos.find((r) => r.id === repoId)?.allowInPlace === false) return 'worktree';
+      if (mode === 'in-place' && repos.find((r) => r.id === repoId)?.allowInPlace === false)
+        return 'worktree';
       return mode;
     },
-    [modes, defaultWorkspaceMode, repos],
+    [modes, defaultWorkspaceMode, repos]
   );
 
   // Build the streaming callbacks that fill ONE lucid message (`lucidId`) in `session`. Shared
@@ -387,14 +417,21 @@ function useLucidAskState() {
             flush();
             patch((m) => {
               const r = prep(m);
-              return { ...r, tools: [...(r.tools ?? []), { name, afterChars: r.text.length }], state: 'streaming' };
+              return {
+                ...r,
+                tools: [...(r.tools ?? []), { name, afterChars: r.text.length }],
+                state: 'streaming',
+              };
             });
           }
         },
         onCodeResult: (diff, branch, mode, movedFrom) => {
           flush();
           patch((m) => ({ ...prep(m), diff, branch, mode, movedFrom, state: 'streaming' }));
-          if (branch) setTurnBranches((prev) => (prev[session] === branch ? prev : { ...prev, [session]: branch }));
+          if (branch)
+            setTurnBranches((prev) =>
+              prev[session] === branch ? prev : { ...prev, [session]: branch }
+            );
         },
         onDone: (full, meta) => {
           flush();
@@ -409,11 +446,17 @@ function useLucidAskState() {
             const isCoding = r.diff !== undefined;
             const narration = r.text.trim();
             const log =
-              r.log ??
-              (isCoding && narration && narration !== summary.trim() ? r.text : undefined);
-            return { ...r, text: summary, log, state: 'done', freshStart: meta.freshStart || undefined };
+              r.log ?? (isCoding && narration && narration !== summary.trim() ? r.text : undefined);
+            return {
+              ...r,
+              text: summary,
+              log,
+              state: 'done',
+              freshStart: meta.freshStart || undefined,
+            };
           });
-          if (meta.sessionId) setSessionIds((prev) => ({ ...prev, [session]: meta.sessionId as string }));
+          if (meta.sessionId)
+            setSessionIds((prev) => ({ ...prev, [session]: meta.sessionId as string }));
           // Reply landed in a session you're not viewing → flag it for attention.
           if (session !== viewingRef.current) {
             setNeedsAttention((prev) => {
@@ -447,21 +490,31 @@ function useLucidAskState() {
         },
       };
     },
-    [],
+    []
   );
 
   // Append a user turn + a streaming Lucid turn to `session`'s transcript, then pipe the invoked
   // stream into THAT message (captured session + lucidId) so a turn finishes in the session it
   // began in even if you've switched away.
   const runTurn = React.useCallback(
-    (session: string, userLabel: string, invoke: (cb: AskCallbacks) => string) => {
+    (
+      session: string,
+      userLabel: string,
+      invoke: (cb: AskCallbacks) => string,
+      userImages?: { uri: string }[]
+    ) => {
       const userId = `u-${Date.now()}`;
       const lucidId = `l-${Date.now()}`;
       setSessions((prev) => ({
         ...prev,
         [session]: [
           ...(prev[session] ?? []),
-          { id: userId, role: 'user', text: userLabel },
+          {
+            id: userId,
+            role: 'user',
+            text: userLabel,
+            ...(userImages?.length ? { images: userImages } : {}),
+          },
           { id: lucidId, role: 'lucid', text: '', state: 'streaming' },
         ],
       }));
@@ -473,7 +526,7 @@ function useLucidAskState() {
         [session]: (prev[session] ?? []).map((m) => (m.id === lucidId ? { ...m, requestId } : m)),
       }));
     },
-    [makeCallbacks],
+    [makeCallbacks]
   );
 
   // ── Relaunch turn recovery (#143) ─────────────────────────────────────────────────────────
@@ -513,7 +566,9 @@ function useLucidAskState() {
         if (m.role !== 'lucid' || m.state !== 'interrupted' || !m.requestId) continue;
         if (recoveredRef.current.has(m.requestId)) continue;
         recoveredRef.current.add(m.requestId);
-        if (client.resubscribe(m.requestId, makeCallbacks(session, m.id, { resetOnFirstFrame: true }))) {
+        if (
+          client.resubscribe(m.requestId, makeCallbacks(session, m.id, { resetOnFirstFrame: true }))
+        ) {
           orphan = true;
         }
       }
@@ -528,14 +583,18 @@ function useLucidAskState() {
   // "reply will be read aloud, keep it short" nudge while the transcript bubble shows only
   // the user's plain words — the display label and the sent text are already separate here.
   const ask = React.useCallback(
-    (prompt: string, options?: { spoken?: boolean }) => {
+    (prompt: string, options?: { spoken?: boolean; images?: ComposerImage[] }) => {
       const client = clientRef.current;
       const p = prompt.trim();
-      if (!client || !p) return;
-      const sent = options?.spoken ? withSpokenReplyNudge(p) : p;
-      runTurn(CHAT_SESSION, p, (cb) => client.ask(sent, cb, sessionIds[CHAT_SESSION]));
+      const { wire, echo } = splitImages(options?.images);
+      if (!client || (!p && !wire)) return;
+      // Image-only turns display an empty bubble (just the photos) but send a caption so the
+      // wire's non-empty-prompt rule holds and Lucid has something to answer.
+      const toSend = p || IMAGE_ONLY_ASK_PROMPT;
+      const sent = options?.spoken ? withSpokenReplyNudge(toSend) : toSend;
+      runTurn(CHAT_SESSION, p, (cb) => client.ask(sent, cb, sessionIds[CHAT_SESSION], wire), echo);
     },
-    [runTurn, sessionIds],
+    [runTurn, sessionIds]
   );
 
   // Re-read the daemon's repo list (ids, live branches, in-place stance). Called on connect,
@@ -549,29 +608,44 @@ function useLucidAskState() {
   // daemon/gh can't answer (the result just carries an `error` and an empty list).
   const refreshPrs = React.useCallback((repoId: string, mode?: WorkspaceMode) => {
     if (!repoId) return;
-    clientRef.current?.listPrs(repoId, mode, (result) => setPrs((prev) => ({ ...prev, [repoId]: result })));
+    clientRef.current?.listPrs(repoId, mode, (result) =>
+      setPrs((prev) => ({ ...prev, [repoId]: result }))
+    );
   }, []);
 
   // The Code tab: code in `repoId`, resuming that repo's prior Claude session, in the
   // workspace that repo is set to (#121). `expectedBranch` is what the caller last showed
   // the user, so the daemon can refuse a turn aimed at a branch that has since moved.
   const code = React.useCallback(
-    (repoId: string, prompt: string, expectedBranch?: string) => {
+    (repoId: string, prompt: string, expectedBranch?: string, images?: ComposerImage[]) => {
       const client = clientRef.current;
       const p = prompt.trim();
-      if (!client || !p || !repoId) return;
-      runTurn(repoId, p, (cb) =>
-        client.code(
-          repoId,
-          p,
-          { ...cb, onError: (m) => { refreshRepos(); cb.onError(m); } },
-          sessionIds[repoId],
-          modeFor(repoId),
-          expectedBranch,
-        ),
+      const { wire, echo } = splitImages(images);
+      if (!client || (!p && !wire) || !repoId) return;
+      const toSend = p || IMAGE_ONLY_CODE_PROMPT;
+      runTurn(
+        repoId,
+        p,
+        (cb) =>
+          client.code(
+            repoId,
+            toSend,
+            {
+              ...cb,
+              onError: (m) => {
+                refreshRepos();
+                cb.onError(m);
+              },
+            },
+            sessionIds[repoId],
+            modeFor(repoId),
+            expectedBranch,
+            wire
+          ),
+        echo
       );
     },
-    [runTurn, sessionIds, modeFor, refreshRepos],
+    [runTurn, sessionIds, modeFor, refreshRepos]
   );
 
   // Re-send the prompt behind a settled turn (the Resend affordance on a cut-off reply, shown
@@ -582,18 +656,23 @@ function useLucidAskState() {
       const msgs = sessionsRef.current[session] ?? [];
       const idx = msgs.findIndex((m) => m.id === lucidId);
       if (idx < 1) return;
-      const prompt = msgs.slice(0, idx).reverse().find((m) => m.role === 'user')?.text;
+      const prompt = msgs
+        .slice(0, idx)
+        .reverse()
+        .find((m) => m.role === 'user')?.text;
       if (!prompt) return;
       // Retire this reply's Resend affordance the instant we retry, so it can't be tapped again to
       // spawn duplicate turns (it otherwise stays 'incomplete'/'error' forever and keeps the button).
       setSessions((prev) => ({
         ...prev,
-        [session]: (prev[session] ?? []).map((m) => (m.id === lucidId ? { ...m, resent: true } : m)),
+        [session]: (prev[session] ?? []).map((m) =>
+          m.id === lucidId ? { ...m, resent: true } : m
+        ),
       }));
       if (session === CHAT_SESSION) ask(prompt);
       else code(session, prompt);
     },
-    [ask, code],
+    [ask, code]
   );
 
   const briefing = React.useCallback(
@@ -602,7 +681,7 @@ function useLucidAskState() {
       if (!client) return;
       runTurn(session, '📋 Briefing', (cb) => client.briefing(cb));
     },
-    [runTurn],
+    [runTurn]
   );
 
   const reconnect = React.useCallback(() => {
@@ -618,10 +697,12 @@ function useLucidAskState() {
   const stop = React.useCallback(
     (session: string) => {
       const client = clientRef.current;
-      const streaming = (sessions[session] ?? []).find((m) => m.role === 'lucid' && m.state === 'streaming');
+      const streaming = (sessions[session] ?? []).find(
+        (m) => m.role === 'lucid' && m.state === 'streaming'
+      );
       if (client && streaming?.requestId) client.stop(streaming.requestId);
     },
-    [sessions],
+    [sessions]
   );
 
   // Close a coding session: drop its transcript + resume handle. If it was the repo
@@ -703,7 +784,10 @@ function useLucidAskState() {
     if (!hydrated || !envHydrated || prev === null || prev === defaultWorkspaceMode) return;
     setModes((current) => {
       const pinned = { ...current };
-      for (const repoId of new Set([...openReposRef.current, ...Object.keys(sessionIdsRef.current)])) {
+      for (const repoId of new Set([
+        ...openReposRef.current,
+        ...Object.keys(sessionIdsRef.current),
+      ])) {
         if (repoId && !(repoId in pinned)) pinned[repoId] = prev;
       }
       return pinned;
@@ -720,13 +804,20 @@ function useLucidAskState() {
       setModes((prev) => (prev[repoId] === mode ? prev : { ...prev, [repoId]: mode }));
       clearSession(repoId);
     },
-    [clearSession],
+    [clearSession]
   );
 
   // Clone a repo from a git URL (#78). Streams progress to `onProgress`; on success
   // refreshes the picker, opens the new repo session, and calls `onDone(repoId)`.
   const cloneRepo = React.useCallback(
-    (url: string, handlers: { onProgress: (t: string) => void; onDone: (repoId: string) => void; onError: (m: string) => void }) => {
+    (
+      url: string,
+      handlers: {
+        onProgress: (t: string) => void;
+        onDone: (repoId: string) => void;
+        onError: (m: string) => void;
+      }
+    ) => {
       const client = clientRef.current;
       if (!client) return;
       client.clone(url, {
@@ -740,7 +831,7 @@ function useLucidAskState() {
         onError: handlers.onError,
       });
     },
-    [openRepo],
+    [openRepo]
   );
 
   // A fresh object literal here would re-render every `useLucid()` consumer on every streamed
@@ -811,7 +902,7 @@ function useLucidAskState() {
       cloneRepo,
       getSnapshot,
       getDiagLog,
-    ],
+    ]
   );
 }
 

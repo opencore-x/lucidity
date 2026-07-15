@@ -35,6 +35,7 @@ import { PrFab, PrListSheet } from '@/components/native/PrIndicator';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
+import type { ComposerImage } from '@/lib/imageAttachments';
 import { layout } from '@/lib/layout';
 import { hostLabelAtStart } from '@/lib/hostLabel';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
@@ -380,10 +381,10 @@ export default function CodeScreen() {
    * flags `movedFrom`, which the turn bubble surfaces as a quiet non-blocking notice.
    */
   const submit = React.useCallback(
-    (prompt: string) => {
+    (prompt: string, images?: ComposerImage[]) => {
       if (!activeRepo) return;
-      if (activeMode !== 'in-place') return code(activeRepo, prompt);
-      code(activeRepo, prompt, activeRow?.branch);
+      if (activeMode !== 'in-place') return code(activeRepo, prompt, undefined, images);
+      code(activeRepo, prompt, activeRow?.branch, images);
     },
     [activeRepo, activeMode, activeRow, code]
   );

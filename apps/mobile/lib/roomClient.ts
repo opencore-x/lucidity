@@ -1,5 +1,11 @@
 import { uuidv7 } from 'uuidv7';
-import type { HarnessStreamEvent, HarnessResponse, WorkspaceMode, PrInfo } from '@lucidity/shared';
+import type {
+  HarnessStreamEvent,
+  HarnessResponse,
+  WorkspaceMode,
+  PrInfo,
+  HarnessImage,
+} from '@lucidity/shared';
 
 export type { PrInfo };
 
@@ -36,13 +42,28 @@ export interface RepoRow {
 }
 
 export type RoomDiagKind =
-  | 'connect' | 'open' | 'close' | 'reconnect' | 'keepalive' | 'pong'
-  | 'presence' | 'send' | 'timeout' | 'lost' | 'recover' | 'retry' | 'error' | 'dead'
+  | 'connect'
+  | 'open'
+  | 'close'
+  | 'reconnect'
+  | 'keepalive'
+  | 'pong'
+  | 'presence'
+  | 'send'
+  | 'timeout'
+  | 'lost'
+  | 'recover'
+  | 'retry'
+  | 'error'
+  | 'dead'
   // App-lifecycle + freeze visibility: `background`/`foreground` AppState transitions, a
   // `suspend` keepalive that fired long-late (JS timers were frozen), and a `stale-send`
   // routed to the outbox because the socket only looked open. These turn the tell-tale
   // "silent hole in the log" of a background freeze into named, legible events.
-  | 'background' | 'foreground' | 'suspend' | 'stale-send'
+  | 'background'
+  | 'foreground'
+  | 'suspend'
+  | 'stale-send'
   // The daemon answered from a FRESH, memoryless session because a `resume` handle produced
   // nothing in time — the silent conversation reset behind the #107 memory-wipe, now logged.
   | 'session-reset';
@@ -83,7 +104,10 @@ export interface RoomSnapshot {
 
 export interface AskCallbacks {
   onDelta: (text: string) => void;
-  onDone: (full: string, meta: { sessionId?: string; costUsd?: number; freshStart?: boolean }) => void;
+  onDone: (
+    full: string,
+    meta: { sessionId?: string; costUsd?: number; freshStart?: boolean }
+  ) => void;
   onError: (message: string) => void;
   /** A drop/timeout interrupted the turn but it's kept recoverable for the grace window —
    *  the daemon may still be working and the room replays the turn on reconnect. Distinct
@@ -127,7 +151,7 @@ export interface RoomClientOptions {
 type RNWebSocketCtor = new (
   url: string,
   protocols?: string | string[],
-  options?: { headers?: Record<string, string> },
+  options?: { headers?: Record<string, string> }
 ) => WebSocket;
 
 function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
@@ -149,7 +173,10 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
 
 function asResponse(m: Record<string, unknown>): HarnessResponse | null {
   const k = m.kind;
-  if (typeof m.requestId === 'string' && (k === 'ask' || k === 'briefing' || k === 'journal' || k === 'repos' || k === 'prs')) {
+  if (
+    typeof m.requestId === 'string' &&
+    (k === 'ask' || k === 'briefing' || k === 'journal' || k === 'repos' || k === 'prs')
+  ) {
     return m as unknown as HarnessResponse;
   }
   return null;
@@ -352,7 +379,7 @@ export class LucidRoomClient {
     const ws = new (WebSocket as unknown as RNWebSocketCtor)(
       this.opts.url,
       undefined,
-      token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
+      token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
     );
     this.ws = ws;
     this.connecting = false;
@@ -407,7 +434,10 @@ export class LucidRoomClient {
       // "resumed after Ns suspended" instead of an unexplained gap.
       const now = Date.now();
       if (this.lastKeepaliveAt != null && now - this.lastKeepaliveAt > KEEPALIVE_MS * 2) {
-        this.diag('suspend', `resumed after ${Math.round((now - this.lastKeepaliveAt) / 1000)}s suspended`);
+        this.diag(
+          'suspend',
+          `resumed after ${Math.round((now - this.lastKeepaliveAt) / 1000)}s suspended`
+        );
       }
       this.lastKeepaliveAt = now;
       // Half-open watchdog: if the server has proven it echoes (pongsSeen > 0) yet a run of
@@ -453,9 +483,10 @@ export class LucidRoomClient {
     }, delay);
   }
 
-  /** Send a streamed ask. Pass `resume` (a prior Claude session id) to continue that thread. */
-  ask(prompt: string, cb: AskCallbacks, resume?: string): string {
-    return this.enqueue({ kind: 'ask', prompt, resume }, cb);
+  /** Send a streamed ask. Pass `resume` (a prior Claude session id) to continue that thread,
+   *  and `images` (base64 vision inputs) to attach photos to the question. */
+  ask(prompt: string, cb: AskCallbacks, resume?: string, images?: HarnessImage[]): string {
+    return this.enqueue({ kind: 'ask', prompt, resume, images }, cb);
   }
 
   /** Request today's briefing (streamed). Returns the request id. */
@@ -474,8 +505,13 @@ export class LucidRoomClient {
     resume?: string,
     mode?: WorkspaceMode,
     expectedBranch?: string,
+    images?: HarnessImage[]
   ): string {
-    return this.enqueue({ kind: 'code', repoId, prompt, resume, mode, expectedBranch }, cb, CODE_FIRST_TOKEN_TIMEOUT);
+    return this.enqueue(
+      { kind: 'code', repoId, prompt, resume, mode, expectedBranch, images },
+      cb,
+      CODE_FIRST_TOKEN_TIMEOUT
+    );
   }
 
   /** Clone a repo from a git URL (#78). Streams progress via `onDelta`; `onCloneResult`
@@ -486,7 +522,10 @@ export class LucidRoomClient {
 
   /** Fetch the daemon's allowlisted repos, for the repo picker. */
   listRepos(cb: (repos: RepoRow[]) => void): void {
-    this.enqueue({ kind: 'repos' }, { onDelta: () => {}, onDone: () => {}, onError: () => {}, onRepos: cb });
+    this.enqueue(
+      { kind: 'repos' },
+      { onDelta: () => {}, onDone: () => {}, onError: () => {}, onRepos: cb }
+    );
   }
 
   /** Fetch the open PRs for a repo (Code tab PR chip + repo-wide list). `mode` tells the daemon
@@ -495,7 +534,7 @@ export class LucidRoomClient {
   listPrs(repoId: string, mode: WorkspaceMode | undefined, cb: (result: PrsResult) => void): void {
     this.enqueue(
       { kind: 'prs', repoId, mode },
-      { onDelta: () => {}, onDone: () => {}, onError: () => {}, onPrs: cb },
+      { onDelta: () => {}, onDone: () => {}, onError: () => {}, onPrs: cb }
     );
   }
 
@@ -677,7 +716,8 @@ export class LucidRoomClient {
     } else if (ev.type === 'done') {
       const full = ev.text || this.buffers.get(ev.requestId) || '';
       const freshStart = ev.freshStart === true;
-      if (freshStart) this.diag('session-reset', 'daemon answered from a fresh, memoryless session');
+      if (freshStart)
+        this.diag('session-reset', 'daemon answered from a fresh, memoryless session');
       this.finish(ev.requestId);
       cb.onDone(full, { sessionId: ev.sessionId, costUsd: ev.costUsd, freshStart });
     } else if (ev.type === 'cancelled') {
@@ -731,7 +771,11 @@ export class LucidRoomClient {
       if (!cb) return;
       this.clearTimeout(id);
       this.diag('timeout');
-      this.markLost(id, cb, "Lucid didn't respond. Is the Lucid daemon running on your computer and signed in to the same account?");
+      this.markLost(
+        id,
+        cb,
+        "Lucid didn't respond. Is the Lucid daemon running on your computer and signed in to the same account?"
+      );
     }, ms);
     this.timers.set(id, timer);
   }
@@ -768,7 +812,12 @@ export class LucidRoomClient {
    * reconnects before it replies, the real event still lands and `recoverIfLost`
    * un-does this — turning a false "didn't respond" into the actual answer.
    */
-  private markLost(id: string, cb: AskCallbacks, message: string, graceMs: number = LOST_GRACE_MS): void {
+  private markLost(
+    id: string,
+    cb: AskCallbacks,
+    message: string,
+    graceMs: number = LOST_GRACE_MS
+  ): void {
     if (this.lost.has(id)) return; // already in limbo (e.g. a second disconnect)
     this.lost.add(id);
     this.diag('lost');

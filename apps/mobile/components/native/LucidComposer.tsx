@@ -1,6 +1,9 @@
 import * as React from 'react';
+import { ActionSheetIOS } from 'react-native';
 import {
   HStack,
+  VStack,
+  ZStack,
   Button,
   Image,
   TextField,
@@ -20,8 +23,19 @@ import {
   animation,
   Animation,
   onAppear,
+  clipShape,
+  resizable,
+  aspectRatio,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
+import {
+  type ComposerImage,
+  MAX_IMAGES,
+  pickFromLibrary,
+  takePhoto,
+  hasClipboardImage,
+  pasteImageFromClipboard,
+} from '@/lib/imageAttachments';
 
 const ICON_BLUE = '#0A84FF';
 const MUTED_GRAY = '#8E8E93';
@@ -34,6 +48,9 @@ const SURFACE = { light: '#FFFFFF', dark: '#1C1C1E' } as const;
  *  bottom-flush and vertically-centred the same thing on line one; past that the field is the
  *  taller child and the box stops mattering. */
 const CONTROL_BOX = 30;
+
+/** Side length of an attached-image thumbnail chip shown above the field. */
+const THUMB = 56;
 
 // Decorative recording waveform: a full-width row of capsule bars that pulse in a wave travelling
 // right→left. It's purely cosmetic — not driven by mic amplitude (the STT engines expose no level).
@@ -127,7 +144,7 @@ export const LucidComposer = React.forwardRef<
   LucidComposerHandle,
   {
     placeholder: string;
-    onSubmit: (text: string) => void;
+    onSubmit: (text: string, images?: ComposerImage[]) => void;
     onStop?: () => void;
     disabled?: boolean;
     voice?: ComposerVoice;
@@ -151,9 +168,39 @@ export const LucidComposer = React.forwardRef<
   // a waveform in place of the field, so the interim transcript is no longer mirrored in — the hook
   // captures it and auto-submits the final on stop.
   const [hasText, setHasText] = React.useState(false);
+  // Attached photos (vision inputs), downscaled on pick. Cleared on send alongside the text.
+  const [images, setImages] = React.useState<ComposerImage[]>([]);
+  const hasContent = hasText || images.length > 0;
   // Held in a ref so the imperative handle's stable closures always call the latest callback.
   const onChangeTextRef = React.useRef(onChangeText);
   onChangeTextRef.current = onChangeText;
+
+  const addImages = (picked: ComposerImage[]) => {
+    if (!picked.length) return;
+    setImages((prev) => [...prev, ...picked].slice(0, MAX_IMAGES));
+  };
+  const removeImage = (uri: string) => setImages((prev) => prev.filter((i) => i.uri !== uri));
+
+  // Attach affordance: a native action sheet to pick the source. The library/camera/paste
+  // helpers each downscale to JPEG before returning, so what lands in state is already
+  // wire-ready. Guarded by the remaining-slot count so we never exceed the daemon's per-turn cap.
+  const openAttachMenu = async () => {
+    const remaining = MAX_IMAGES - images.length;
+    if (remaining <= 0 || disabled) return;
+    const canPaste = await hasClipboardImage();
+    const actions: { label: string; run: () => Promise<ComposerImage[]> }[] = [
+      { label: 'Photo Library', run: () => pickFromLibrary(remaining) },
+      { label: 'Take Photo', run: () => takePhoto() },
+      ...(canPaste ? [{ label: 'Paste', run: () => pasteImageFromClipboard() }] : []),
+    ];
+    ActionSheetIOS.showActionSheetWithOptions(
+      { options: [...actions.map((a) => a.label), 'Cancel'], cancelButtonIndex: actions.length },
+      (index) => {
+        const chosen = actions[index];
+        if (chosen) void chosen.run().then(addImages);
+      }
+    );
+  };
 
   React.useImperativeHandle(
     ref,
@@ -182,11 +229,13 @@ export const LucidComposer = React.forwardRef<
       return;
     }
     const v = valueRef.current.trim();
-    if (!v || disabled) return;
-    onSubmit(v);
+    // Send on text OR attachments — an image with no caption is a valid "look at this".
+    if ((!v && images.length === 0) || disabled) return;
+    onSubmit(v, images.length ? images : undefined);
     valueRef.current = '';
     textState.value = '';
     setHasText(false);
+    setImages([]);
     onChangeTextRef.current?.(''); // sent → the saved draft clears with the field
   };
 
@@ -202,22 +251,18 @@ export const LucidComposer = React.forwardRef<
     ? { icon: 'stop.circle.fill', color: STOP_RED, onPress: submit }
     : recording
       ? { icon: 'stop.circle.fill', color: STOP_RED, onPress: micPress }
-      : voice?.active && !hasText
+      : voice?.active && !hasContent
         ? { icon: 'mic.circle.fill', color: ICON_BLUE, onPress: micPress }
         : {
             icon: 'arrow.up.circle.fill',
-            color: hasText ? ICON_BLUE : MUTED_GRAY,
+            color: hasContent ? ICON_BLUE : MUTED_GRAY,
             onPress: submit,
           };
 
   return (
-    <HStack
+    <VStack
       spacing={8}
-      // Bottom, not center: the field is `axis="vertical"` and grows with the draft, and a
-      // centered button drifts to the middle of a wrapped message. Not `lastTextBaseline` either
-      // — the ▲ is a 28pt SF Symbol with its own baseline, so pinning it to the text's baseline
-      // reserves room for the glyph's ascender and inflates the row by a phantom line.
-      alignment="bottom"
+      alignment="leading"
       modifiers={[
         frame({ maxWidth: Infinity }),
         padding({ horizontal: 16, vertical: 12 }),
@@ -231,35 +276,76 @@ export const LucidComposer = React.forwardRef<
         }),
         padding({ leading: 8, trailing: 8, bottom: 6 }),
       ]}>
-      {voice?.active && recording ? (
-        // Recording: a decorative full-width waveform stands in for the field — no live transcript,
-        // no timer. The bars still capture and auto-submit on stop; this is just the "listening" cue.
-        <RecordingWaveform color={ICON_BLUE} />
-      ) : (
-        <TextField
-          ref={fieldRef}
-          text={textState}
-          placeholder={placeholder}
-          axis="vertical"
-          onTextChange={(t) => {
-            valueRef.current = t;
-            setHasText(t.trim().length > 0);
-            onChangeTextRef.current?.(t);
-          }}
-          modifiers={[
-            textFieldStyle('plain'),
-            frame({ maxWidth: Infinity, minHeight: CONTROL_BOX }),
-          ]}
-        />
-      )}
-      <Button onPress={trailing.onPress} modifiers={[buttonStyle('plain')]}>
-        <Image
-          systemName={trailing.icon}
-          size={28}
-          color={trailing.color}
-          modifiers={[frame({ height: CONTROL_BOX })]}
-        />
-      </Button>
-    </HStack>
+      {images.length > 0 ? (
+        // Attached-photo strip above the field: each thumbnail carries a corner ✕ to drop it.
+        <HStack spacing={8} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+          {images.map((img) => (
+            <ZStack key={img.uri} alignment="topTrailing">
+              <Image
+                uiImage={img.uri}
+                modifiers={[
+                  resizable(),
+                  aspectRatio({ contentMode: 'fill' }),
+                  frame({ width: THUMB, height: THUMB }),
+                  clipShape('roundedRectangle', 10),
+                ]}
+              />
+              <Button onPress={() => removeImage(img.uri)} modifiers={[buttonStyle('plain')]}>
+                <Image systemName="xmark.circle.fill" size={20} color="#FFFFFFEE" />
+              </Button>
+            </ZStack>
+          ))}
+        </HStack>
+      ) : null}
+      <HStack
+        spacing={8}
+        // Bottom, not center: the field is `axis="vertical"` and grows with the draft, and a
+        // centered button drifts to the middle of a wrapped message. Not `lastTextBaseline` either
+        // — the ▲ is a 28pt SF Symbol with its own baseline, so pinning it to the text's baseline
+        // reserves room for the glyph's ascender and inflates the row by a phantom line.
+        alignment="bottom"
+        modifiers={[frame({ maxWidth: Infinity })]}>
+        {!recording ? (
+          // Attach a photo (library / camera / paste). Muted once the per-turn cap is reached.
+          <Button onPress={() => void openAttachMenu()} modifiers={[buttonStyle('plain')]}>
+            <Image
+              systemName="photo.on.rectangle"
+              size={24}
+              color={images.length >= MAX_IMAGES || disabled ? MUTED_GRAY : ICON_BLUE}
+              modifiers={[frame({ height: CONTROL_BOX })]}
+            />
+          </Button>
+        ) : null}
+        {voice?.active && recording ? (
+          // Recording: a decorative full-width waveform stands in for the field — no live transcript,
+          // no timer. The bars still capture and auto-submit on stop; this is just the "listening" cue.
+          <RecordingWaveform color={ICON_BLUE} />
+        ) : (
+          <TextField
+            ref={fieldRef}
+            text={textState}
+            placeholder={placeholder}
+            axis="vertical"
+            onTextChange={(t) => {
+              valueRef.current = t;
+              setHasText(t.trim().length > 0);
+              onChangeTextRef.current?.(t);
+            }}
+            modifiers={[
+              textFieldStyle('plain'),
+              frame({ maxWidth: Infinity, minHeight: CONTROL_BOX }),
+            ]}
+          />
+        )}
+        <Button onPress={trailing.onPress} modifiers={[buttonStyle('plain')]}>
+          <Image
+            systemName={trailing.icon}
+            size={28}
+            color={trailing.color}
+            modifiers={[frame({ height: CONTROL_BOX })]}
+          />
+        </Button>
+      </HStack>
+    </VStack>
   );
 });
