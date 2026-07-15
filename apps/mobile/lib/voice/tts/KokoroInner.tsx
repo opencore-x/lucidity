@@ -53,6 +53,23 @@ export default function KokoroInner() {
     });
   }, [tts.isReady, tts.downloadProgress, tts.error]);
 
+  // Warm up the graph the moment the model is ready, so the FIRST real reply doesn't pay
+  // executorch's cold-start cost — the first `forward()` lazily allocates buffers and builds
+  // the XNNPACK graph, which lands as a multi-second delay on the very first spoken sentence.
+  // One throwaway synth (discarded, never played) absorbs that cost up front. Errors are
+  // ignored: a failed warm-up just means the first real utterance pays the cost as before.
+  // Re-arms whenever the model reloads (e.g. a voice change flips `isReady` false→true).
+  const warmedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!tts.isReady) {
+      warmedRef.current = false;
+      return;
+    }
+    if (warmedRef.current) return;
+    warmedRef.current = true;
+    void ttsRef.current.forward({ text: 'Hi', speed: 1 }).catch(() => {});
+  }, [tts.isReady]);
+
   // Publish the imperative handle for KokoroTts. Set once; its methods read live refs.
   React.useEffect(() => {
     const getCtx = () => (ctxRef.current ??= new AudioContext({ sampleRate: SAMPLE_RATE }));
