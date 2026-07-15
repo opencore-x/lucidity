@@ -471,7 +471,13 @@ export default function CodeScreen() {
               emptyHint={
                 activeRepo ? `Ask Lucid to work on ${activeRepo} — tap one, or just ask:` : ''
               }
-              placeholder={activeRepo ? 'Ask Lucid to Code' : 'Pick a repo…'}
+              placeholder={
+                activeRepo
+                  ? activeMode === 'in-place'
+                    ? 'Ask Lucid to code · your checkout'
+                    : 'Ask Lucid to code · worktree'
+                  : 'Pick a repo…'
+              }
               onSubmit={submit}
               onChangeText={(t) => {
                 if (activeRepo != null) draftsRef.current[activeRepo] = t;
