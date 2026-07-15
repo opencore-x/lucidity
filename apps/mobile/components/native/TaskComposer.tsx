@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { HStack, Button, Image, TextField, useNativeState } from '@expo/ui/swift-ui';
+import { HStack, VStack, Spacer, Button, Image, TextField, useNativeState } from '@expo/ui/swift-ui';
 import {
   frame,
   padding,
@@ -16,9 +16,8 @@ const ICON_BLUE = '#0A84FF';
 // Opaque card drawn behind the glass for the inline composers, which float over a
 // transparent list host (the in-sheet composer sits on the opaque sheet, so it opts out).
 const COMPOSER_SURFACE = { light: '#FFFFFF', dark: '#1C1C1E' } as const;
-/** The row's single-line height — see the same constant in LucidComposer. An SF Symbol's view
- *  box is taller than a line of text, so without a shared box `alignment="bottom"` strands the
- *  text low on line one. */
+/** Min height for the field's single-line state — see the same constant in LucidComposer — so an
+ *  empty composer reads as one comfortable text row before the controls sit beneath it. */
 const CONTROL_BOX = 30;
 
 /**
@@ -55,12 +54,9 @@ export function TaskComposer({
   };
 
   return (
-    <HStack
-      spacing={8}
-      // Same reasoning as LucidComposer: the field is `axis="vertical"` and grows with the
-      // title, so centred buttons drift to the middle of a wrapped one. Both ✕ and ▲ belong
-      // beside the line you're typing on.
-      alignment="bottom"
+    <VStack
+      spacing={10}
+      alignment="leading"
       modifiers={[
         frame({ maxWidth: Infinity }),
         padding({ horizontal: 16, vertical: 12 }),
@@ -76,9 +72,8 @@ export function TaskComposer({
         glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'roundedRectangle', cornerRadius: 22 }),
         padding({ leading: 8, trailing: 8, bottom: 6 }),
       ]}>
-      <Button onPress={onClose} modifiers={[buttonStyle('plain')]}>
-        <Image systemName="xmark.circle.fill" size={26} color={MUTED_GRAY} modifiers={[frame({ height: CONTROL_BOX })]} />
-      </Button>
+      {/* Stacked like LucidComposer: the field owns the full width and grows upward, and the ✕ / ▲
+          controls sit on their own row beneath it — so a wrapped title never runs behind them. */}
       <TextField
         text={textState}
         autoFocus
@@ -92,9 +87,15 @@ export function TaskComposer({
         }}
         modifiers={[textFieldStyle('plain'), frame({ maxWidth: Infinity, minHeight: CONTROL_BOX })]}
       />
-      <Button onPress={submit} modifiers={[buttonStyle('plain')]}>
-        <Image systemName="arrow.up.circle.fill" size={28} color={ICON_BLUE} modifiers={[frame({ height: CONTROL_BOX })]} />
-      </Button>
-    </HStack>
+      <HStack spacing={8} alignment="center" modifiers={[frame({ maxWidth: Infinity })]}>
+        <Button onPress={onClose} modifiers={[buttonStyle('plain')]}>
+          <Image systemName="xmark.circle.fill" size={26} color={MUTED_GRAY} />
+        </Button>
+        <Spacer />
+        <Button onPress={submit} modifiers={[buttonStyle('plain')]}>
+          <Image systemName="arrow.up.circle.fill" size={28} color={ICON_BLUE} />
+        </Button>
+      </HStack>
+    </VStack>
   );
 }
