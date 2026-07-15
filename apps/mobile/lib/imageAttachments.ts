@@ -98,6 +98,14 @@ export async function hasClipboardImage(): Promise<boolean> {
   }
 }
 
+/** Fire `onChange` whenever the clipboard changes while the app is foregrounded, so a declarative
+ *  attach menu can add/drop its Paste item live. Returns an unsubscribe fn. iOS suppresses change
+ *  events for copies made in *other* apps, so callers should also re-check on app-foreground. */
+export function watchClipboardImage(onChange: () => void): () => void {
+  const sub = Clipboard.addClipboardListener(onChange);
+  return () => sub.remove();
+}
+
 /** Paste an image off the clipboard. `getImageAsync` returns a `data:` URI, which the manipulator
  *  can't read directly, so we strip the prefix, stage the bytes in a cache file, then downscale it
  *  the same way as a picked photo. Returns [] when there's no image or it can't be staged. */

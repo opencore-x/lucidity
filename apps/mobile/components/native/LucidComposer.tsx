@@ -1,11 +1,12 @@
 import * as React from 'react';
-import { ActionSheetIOS } from 'react-native';
+import { AppState } from 'react-native';
 import {
   HStack,
   VStack,
   ZStack,
   Button,
   Image,
+  Menu,
   TextField,
   Spacer,
   useNativeState,
@@ -34,6 +35,7 @@ import {
   pickFromLibrary,
   takePhoto,
   hasClipboardImage,
+  watchClipboardImage,
   pasteImageFromClipboard,
 } from '@/lib/imageAttachments';
 
@@ -42,11 +44,8 @@ const MUTED_GRAY = '#8E8E93';
 const STOP_RED = '#FF3B30';
 const SURFACE = { light: '#FFFFFF', dark: '#1C1C1E' } as const;
 
-/** The row's single-line height. A 28pt SF Symbol draws in a ~33pt view box while one line of
- *  text is ~22pt, so under `alignment="bottom"` the shorter field bottom-flushes against the
- *  taller icon and the slack piles up above the text. Boxing both to the same height makes
- *  bottom-flush and vertically-centred the same thing on line one; past that the field is the
- *  taller child and the box stops mattering. */
+/** Min height for the field's single-line state (and the recording waveform), so an empty composer
+ *  reads as one comfortable text row before the controls sit beneath it. */
 const CONTROL_BOX = 30;
 
 /** Side length of an attached-image thumbnail chip shown above the field. */
@@ -181,26 +180,27 @@ export const LucidComposer = React.forwardRef<
   };
   const removeImage = (uri: string) => setImages((prev) => prev.filter((i) => i.uri !== uri));
 
-  // Attach affordance: a native action sheet to pick the source. The library/camera/paste
-  // helpers each downscale to JPEG before returning, so what lands in state is already
-  // wire-ready. Guarded by the remaining-slot count so we never exceed the daemon's per-turn cap.
-  const openAttachMenu = async () => {
-    const remaining = MAX_IMAGES - images.length;
-    if (remaining <= 0 || disabled) return;
-    const canPaste = await hasClipboardImage();
-    const actions: { label: string; run: () => Promise<ComposerImage[]> }[] = [
-      { label: 'Photo Library', run: () => pickFromLibrary(remaining) },
-      { label: 'Take Photo', run: () => takePhoto() },
-      ...(canPaste ? [{ label: 'Paste', run: () => pasteImageFromClipboard() }] : []),
-    ];
-    ActionSheetIOS.showActionSheetWithOptions(
-      { options: [...actions.map((a) => a.label), 'Cancel'], cancelButtonIndex: actions.length },
-      (index) => {
-        const chosen = actions[index];
-        if (chosen) void chosen.run().then(addImages);
-      }
-    );
-  };
+  // Remaining free slots (per-turn cap). Drives the menu's picker limit and greys the trigger.
+  const remaining = MAX_IMAGES - images.length;
+  const attachDisabled = disabled || remaining <= 0;
+
+  // Whether the attach menu offers Paste — the native `Menu` is declarative, so the clipboard
+  // state has to live in React (not be probed in a tap handler like the old action sheet did).
+  // Refreshed on mount, on any foregrounded clipboard change, and on app-foreground (iOS hides
+  // change events for copies made in other apps, so returning to the app re-checks).
+  const [canPaste, setCanPaste] = React.useState(false);
+  React.useEffect(() => {
+    let alive = true;
+    const refresh = () => void hasClipboardImage().then((v) => alive && setCanPaste(v));
+    refresh();
+    const unwatch = watchClipboardImage(refresh);
+    const appSub = AppState.addEventListener('change', (s) => s === 'active' && refresh());
+    return () => {
+      alive = false;
+      unwatch();
+      appSub.remove();
+    };
+  }, []);
 
   React.useImperativeHandle(
     ref,
@@ -261,7 +261,7 @@ export const LucidComposer = React.forwardRef<
 
   return (
     <VStack
-      spacing={8}
+      spacing={10}
       alignment="leading"
       modifiers={[
         frame({ maxWidth: Infinity }),
@@ -297,53 +297,62 @@ export const LucidComposer = React.forwardRef<
           ))}
         </HStack>
       ) : null}
-      <HStack
-        spacing={8}
-        // Bottom, not center: the field is `axis="vertical"` and grows with the draft, and a
-        // centered button drifts to the middle of a wrapped message. Not `lastTextBaseline` either
-        // — the ▲ is a 28pt SF Symbol with its own baseline, so pinning it to the text's baseline
-        // reserves room for the glyph's ascender and inflates the row by a phantom line.
-        alignment="bottom"
-        modifiers={[frame({ maxWidth: Infinity })]}>
+      {/* ChatGPT-style stacking: the field owns the full width and grows upward with the draft, and
+          the controls live on their own row beneath it — so a wrapped message never runs behind the
+          + or send buttons the way it did in the old single-row, three-column layout. */}
+      {voice?.active && recording ? (
+        // Recording: a decorative full-width waveform stands in for the field — no live transcript,
+        // no timer. The bars still capture and auto-submit on stop; this is just the "listening" cue.
+        <RecordingWaveform color={ICON_BLUE} />
+      ) : (
+        <TextField
+          ref={fieldRef}
+          text={textState}
+          placeholder={placeholder}
+          axis="vertical"
+          onTextChange={(t) => {
+            valueRef.current = t;
+            setHasText(t.trim().length > 0);
+            onChangeTextRef.current?.(t);
+          }}
+          modifiers={[textFieldStyle('plain'), frame({ maxWidth: Infinity, minHeight: CONTROL_BOX })]}
+        />
+      )}
+      <HStack spacing={8} alignment="center" modifiers={[frame({ maxWidth: Infinity })]}>
         {!recording ? (
-          // Attach a photo (library / camera / paste). Muted once the per-turn cap is reached.
-          <Button onPress={() => void openAttachMenu()} modifiers={[buttonStyle('plain')]}>
-            <Image
-              systemName="plus.circle.fill"
-              size={28}
-              color={images.length >= MAX_IMAGES || disabled ? MUTED_GRAY : ICON_BLUE}
-              modifiers={[frame({ height: CONTROL_BOX })]}
-            />
-          </Button>
+          attachDisabled ? (
+            // Cap reached (or a reply streaming): an inert, greyed + keeps the row's shape.
+            <Image systemName="plus.circle.fill" size={28} color={MUTED_GRAY} />
+          ) : (
+            // Tap the + for a dropdown of image sources — a native menu anchored to the button
+            // (ChatGPT-style), not a bottom action sheet. Each item downscales to JPEG before it
+            // lands in state. Paste only appears when the clipboard holds an image.
+            <Menu
+              label={<Image systemName="plus.circle.fill" size={28} color={ICON_BLUE} />}
+              modifiers={[buttonStyle('plain')]}>
+              <Button
+                label="Photo Library"
+                systemImage="photo.on.rectangle"
+                onPress={() => void pickFromLibrary(remaining).then(addImages)}
+              />
+              <Button
+                label="Take Photo"
+                systemImage="camera"
+                onPress={() => void takePhoto().then(addImages)}
+              />
+              {canPaste ? (
+                <Button
+                  label="Paste"
+                  systemImage="doc.on.clipboard"
+                  onPress={() => void pasteImageFromClipboard().then(addImages)}
+                />
+              ) : null}
+            </Menu>
+          )
         ) : null}
-        {voice?.active && recording ? (
-          // Recording: a decorative full-width waveform stands in for the field — no live transcript,
-          // no timer. The bars still capture and auto-submit on stop; this is just the "listening" cue.
-          <RecordingWaveform color={ICON_BLUE} />
-        ) : (
-          <TextField
-            ref={fieldRef}
-            text={textState}
-            placeholder={placeholder}
-            axis="vertical"
-            onTextChange={(t) => {
-              valueRef.current = t;
-              setHasText(t.trim().length > 0);
-              onChangeTextRef.current?.(t);
-            }}
-            modifiers={[
-              textFieldStyle('plain'),
-              frame({ maxWidth: Infinity, minHeight: CONTROL_BOX }),
-            ]}
-          />
-        )}
+        <Spacer />
         <Button onPress={trailing.onPress} modifiers={[buttonStyle('plain')]}>
-          <Image
-            systemName={trailing.icon}
-            size={28}
-            color={trailing.color}
-            modifiers={[frame({ height: CONTROL_BOX })]}
-          />
+          <Image systemName={trailing.icon} size={28} color={trailing.color} />
         </Button>
       </HStack>
     </VStack>
