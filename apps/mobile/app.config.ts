@@ -84,10 +84,21 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'expo-speech-recognition',
       {
         microphonePermission: 'Lucid uses the microphone so you can talk to it instead of typing.',
-        speechRecognitionPermission: 'Lucid transcribes your speech on-device to understand what you say.',
+        speechRecognitionPermission:
+          'Lucid transcribes your speech on-device to understand what you say.',
       },
     ],
     // './plugins/withAppIntents',  // TODO: Fix Swift file path
+    // Attach photos to Lucid (#157): library + camera permission strings for the composer
+    // attach button. Downscaling/paste use expo-image-manipulator/expo-clipboard (no plugin).
+    [
+      'expo-image-picker',
+      {
+        photosPermission:
+          'Lucid uses your photos so you can attach a screenshot or picture to a message.',
+        cameraPermission: 'Lucid uses the camera so you can attach a photo you take to a message.',
+      },
+    ],
     // MUST be last: strips aps-environment + app-groups (autolinked by
     // expo-notifications) so a free/personal Apple team can sign device builds.
     // Local task reminders still work; remove once on a paid Apple team.

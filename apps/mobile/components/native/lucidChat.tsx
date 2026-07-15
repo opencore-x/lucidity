@@ -52,6 +52,9 @@ import {
   symbolEffect,
   lineLimit,
   controlSize,
+  clipShape,
+  resizable,
+  aspectRatio,
 } from '@/lib/ui/modifiers';
 import type { WorkspaceMode } from '@lucidity/shared';
 import { MarkdownView } from '@/components/native/MarkdownView';
@@ -63,6 +66,7 @@ import {
 import { COLORS } from '@/lib/theme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import type { AskMessage } from '@/hooks/useLucidAsk';
+import type { ComposerImage } from '@/lib/imageAttachments';
 
 // Shared building blocks for the two Lucid surfaces — the Lucid pod (general chat)
 // and the Code tab (repo coding). Kept in one place so bubbles, the thinking
@@ -357,7 +361,9 @@ function SelectTextSheet({
               paddingTop: 16,
               paddingBottom: 10,
             }}>
-            <Text style={{ color: c.foreground, fontSize: 17, fontWeight: '600' }}>Select text</Text>
+            <Text style={{ color: c.foreground, fontSize: 17, fontWeight: '600' }}>
+              Select text
+            </Text>
             <Pressable onPress={onClose} hitSlop={8}>
               <Text style={{ color: ACCENT, fontSize: 16, fontWeight: '600' }}>Done</Text>
             </Pressable>
@@ -444,31 +450,59 @@ function CopyContextMenu({
 // Memoized: a streamed token replaces only the streaming message's object, so every settled
 // bubble keeps its `msg` identity and skips re-rendering. Without this each token re-rendered
 // the whole transcript, and the cost grew with its length.
+/** Thumbnail size for the attached photos echoed inside a sent user bubble. */
+const SENT_THUMB = 132;
+
 const UserBubble = React.memo(function UserBubble({
   text,
+  images,
   scheme,
 }: {
   text: string;
+  images?: { uri: string }[];
   scheme: 'dark' | 'light';
 }) {
   return (
-    <VStack alignment="trailing" modifiers={[frame({ maxWidth: Infinity, alignment: 'trailing' })]}>
-      <CopyContextMenu text={text} dark={scheme === 'dark'}>
-        <UIText
-          modifiers={[
-            foregroundStyle(BUBBLE_FG[scheme]),
-            font({ size: 16 }),
-            padding({ horizontal: 15, vertical: 9 }),
-            background(BUBBLE[scheme], shapes.roundedRectangle({ cornerRadius: 20 })),
-            glassEffect({
-              glass: { variant: 'regular' },
-              shape: 'roundedRectangle',
-              cornerRadius: 20,
-            }),
-          ]}>
-          {text}
-        </UIText>
-      </CopyContextMenu>
+    <VStack
+      alignment="trailing"
+      spacing={6}
+      modifiers={[frame({ maxWidth: Infinity, alignment: 'trailing' })]}>
+      {images && images.length > 0 ? (
+        // Echo the photos the user attached, above their text — a trailing-aligned strip so the
+        // thumbnails hug the right edge like the bubble. Local file uris (already downscaled).
+        <HStack spacing={6} modifiers={[frame({ maxWidth: Infinity, alignment: 'trailing' })]}>
+          {images.map((img) => (
+            <Image
+              key={img.uri}
+              uiImage={img.uri}
+              modifiers={[
+                resizable(),
+                aspectRatio({ contentMode: 'fill' }),
+                frame({ width: SENT_THUMB, height: SENT_THUMB }),
+                clipShape('roundedRectangle', 14),
+              ]}
+            />
+          ))}
+        </HStack>
+      ) : null}
+      {text ? (
+        <CopyContextMenu text={text} dark={scheme === 'dark'}>
+          <UIText
+            modifiers={[
+              foregroundStyle(BUBBLE_FG[scheme]),
+              font({ size: 16 }),
+              padding({ horizontal: 15, vertical: 9 }),
+              background(BUBBLE[scheme], shapes.roundedRectangle({ cornerRadius: 20 })),
+              glassEffect({
+                glass: { variant: 'regular' },
+                shape: 'roundedRectangle',
+                cornerRadius: 20,
+              }),
+            ]}>
+            {text}
+          </UIText>
+        </CopyContextMenu>
+      ) : null}
     </VStack>
   );
 });
@@ -862,7 +896,7 @@ export function ChatSurface({
   messages: AskMessage[];
   emptyHint: string;
   placeholder: string;
-  onSubmit: (text: string) => void;
+  onSubmit: (text: string, images?: ComposerImage[]) => void;
   onStop: () => void;
   /** Fires on every composer text change so a surface can persist a per-session draft. */
   onChangeText?: (text: string) => void;
@@ -1088,9 +1122,15 @@ export function ChatSurface({
             ) : (
               shown.map((m) =>
                 m.role === 'user' ? (
-                  <UserBubble key={m.id} text={m.text} scheme={scheme} />
+                  <UserBubble key={m.id} text={m.text} images={m.images} scheme={scheme} />
                 ) : (
-                  <LucidBubble key={m.id} msg={m} dark={dark} reconnecting={reconnecting} onResend={onResend} />
+                  <LucidBubble
+                    key={m.id}
+                    msg={m}
+                    dark={dark}
+                    reconnecting={reconnecting}
+                    onResend={onResend}
+                  />
                 )
               )
             )}

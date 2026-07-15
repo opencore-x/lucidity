@@ -201,7 +201,7 @@ export default function LucidChatScreen() {
           messages={messages}
           emptyHint="Lucid can help with your day — tap one, or just ask:"
           placeholder="Ask Lucid…"
-          onSubmit={(t) => ask(t)}
+          onSubmit={(t, images) => ask(t, { images })}
           onStop={() => stop('')}
           onResend={(id) => resend('', id)}
           sending={sending}
