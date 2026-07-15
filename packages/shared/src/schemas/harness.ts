@@ -4,6 +4,8 @@ import {
   HARNESS_REQUEST_KINDS,
   APPROVAL_DECISIONS,
   WORKSPACE_MODES,
+  EFFORT_LEVELS,
+  DELIVERY_CHANNELS,
 } from '../constants.js';
 
 /**
@@ -116,6 +118,85 @@ export const CancelRequestSchema = HarnessRequestBase.extend({
   targetId: z.uuidv7(),
 });
 
+// ---- Daemon config (Daemon Settings) --------------------------------------
+
+// 24h HH:MM. The daemon re-validates on write; this is the wire-level shape guard.
+const timeString = z
+  .string()
+  .regex(/^([01]?\d|2[0-3]):[0-5]\d$/, 'expected 24h HH:MM');
+
+// The capability dial the phone can flip (GitHub #98). `connected` is reserved and not
+// editable, so it's absent from the patch; the view reports it read-only.
+export const DaemonCapabilitiesPatchSchema = z
+  .object({ tasks: z.boolean(), memory: z.boolean() })
+  .partial();
+
+// The daemon's config as shown to the phone — every displayable field, with secrets
+// (`apiKey`, `oauthToken`) redacted to a presence boolean. Read-only fields (paths,
+// repo allowlist, apiUrl) are included so the screen can surface the whole config.
+export const DaemonConfigViewSchema = z.object({
+  // Editable, applied live
+  model: z.string(),
+  effort: z.enum(EFFORT_LEVELS).nullable(),
+  reflect: z.boolean(),
+  allowInPlace: z.boolean(),
+  // Editable, applied on daemon restart
+  briefingTime: z.string(),
+  weeklyReview: z.boolean(),
+  weeklyReviewDay: z.number().int().min(0).max(6),
+  weeklyReviewTime: z.string(),
+  delivery: z.enum(DELIVERY_CHANNELS),
+  machineName: z.string(),
+  timezone: z.string().nullable(),
+  capabilities: z.object({
+    tasks: z.boolean(),
+    memory: z.boolean(),
+    connected: z.boolean(),
+  }),
+  // Read-only display
+  apiUrl: z.string(),
+  chatPort: z.number().int(),
+  vaultPath: z.string(),
+  notesPath: z.string().nullable(),
+  workspaceRoot: z.string().nullable(),
+  repos: z.array(z.object({ id: z.string(), path: z.string() })),
+  repoRoots: z.array(z.string()),
+  hasOauthToken: z.boolean(),
+});
+
+// The editable subset the phone may write. Every field optional (a sparse patch); secrets
+// and read-only fields are intentionally excluded, so the daemon rejects anything else.
+export const DaemonConfigPatchSchema = z
+  .object({
+    model: z.string().min(1),
+    effort: z.enum(EFFORT_LEVELS),
+    reflect: z.boolean(),
+    allowInPlace: z.boolean(),
+    briefingTime: timeString,
+    weeklyReview: z.boolean(),
+    weeklyReviewDay: z.number().int().min(0).max(6),
+    weeklyReviewTime: timeString,
+    delivery: z.enum(DELIVERY_CHANNELS),
+    machineName: z.string().min(1),
+    timezone: z.string().min(1),
+    capabilities: DaemonCapabilitiesPatchSchema,
+  })
+  .partial();
+
+// Read the daemon's current config for the Daemon Settings screen.
+export const GetConfigRequestSchema = HarnessRequestBase.extend({
+  kind: z.literal('getConfig'),
+});
+
+// Write a config patch. `restart` asks the daemon to relaunch after persisting, so that
+// boot-wired fields (schedules/delivery/capabilities) actually take effect — the phone
+// sets it only when the patch touches one of those.
+export const SetConfigRequestSchema = HarnessRequestBase.extend({
+  kind: z.literal('setConfig'),
+  patch: DaemonConfigPatchSchema,
+  restart: z.boolean().optional(),
+});
+
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   AskRequestSchema,
   BriefingRequestSchema,
@@ -125,6 +206,8 @@ export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   ListPrsRequestSchema,
   CloneRepoRequestSchema,
   CancelRequestSchema,
+  GetConfigRequestSchema,
+  SetConfigRequestSchema,
 ]);
 
 // ---- Approval control channel (M7 permission bridge) ----------------------
@@ -234,12 +317,25 @@ export const PrListResponseSchema = HarnessResponseBase.extend({
   error: z.string().optional(),
 });
 
+// Answer to a `getConfig`/`setConfig` request. Always carries the daemon's current
+// (redacted) config so the phone re-renders from truth. `needsRestart` is true when a
+// `setConfig` patch touched a boot-wired field; `restarting` is true when the daemon is
+// about to relaunch to apply it (the socket will drop and presence will blip).
+export const ConfigResponseSchema = HarnessResponseBase.extend({
+  kind: z.literal('config'),
+  config: DaemonConfigViewSchema,
+  needsRestart: z.boolean().optional(),
+  restarting: z.boolean().optional(),
+  error: z.string().optional(),
+});
+
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
   AskResponseSchema,
   BriefingResponseSchema,
   JournalResponseSchema,
   RepoListResponseSchema,
   PrListResponseSchema,
+  ConfigResponseSchema,
 ]);
 
 // ---- Streaming events (over SSE) ------------------------------------------

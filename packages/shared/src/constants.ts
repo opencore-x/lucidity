@@ -1,24 +1,39 @@
-export const TASK_STATUS_VALUES = ['pending', 'in_progress', 'completed', 'blocked', 'deferred'] as const;
+export const TASK_STATUS_VALUES = [
+  'pending',
+  'in_progress',
+  'completed',
+  'blocked',
+  'deferred',
+] as const;
 
 export const TASK_STATUS = {
-    PENDING: 'pending',
-    IN_PROGRESS: 'in_progress',
-    COMPLETED: 'completed',
-    BLOCKED: 'blocked',
-    DEFERRED: 'deferred',
+  PENDING: 'pending',
+  IN_PROGRESS: 'in_progress',
+  COMPLETED: 'completed',
+  BLOCKED: 'blocked',
+  DEFERRED: 'deferred',
 } as const;
 
 export const PRIORITY_MIN = 1;
 export const PRIORITY_MAX = 1000;
 
-export const RECURRING_FREQUENCY_VALUES = ['daily', 'weekly', 'monthly', 'yearly'] as const;
+export const RECURRING_FREQUENCY_VALUES = [
+  'daily',
+  'weekly',
+  'monthly',
+  'yearly',
+] as const;
 
 export const COMMENT_SOURCE_VALUES = ['user', 'claude'] as const;
 export const AI_REVIEW_DEPTH_VALUES = ['deep', 'light', 'none'] as const;
 
 export const TIME_SESSION_DEVICE_VALUES = ['mobile', 'watch', 'web'] as const;
 
-export const PROJECT_VISIBILITY_VALUES = ['private', 'shared', 'public'] as const;
+export const PROJECT_VISIBILITY_VALUES = [
+  'private',
+  'shared',
+  'public',
+] as const;
 export const MEMBER_ACCESS_VALUES = ['view', 'edit'] as const;
 
 // The current user's effective access to a project, resolved server-side and
@@ -34,8 +49,43 @@ export const SENDER_KINDS = ['human', 'agent'] as const;
 
 // The capabilities Lucid exposes over the harness, satisfied identically by both
 // transports — the local daemon gateway (free) and the hosted Pro server. `code`
-// (M7) drives Claude Code in a repo on the user's machine.
-export const HARNESS_REQUEST_KINDS = ['ask', 'briefing', 'journal', 'code', 'repos', 'prs', 'clone', 'cancel'] as const;
+// (M7) drives Claude Code in a repo on the user's machine. `getConfig`/`setConfig`
+// let the phone read and edit the daemon's own config (Daemon Settings).
+export const HARNESS_REQUEST_KINDS = [
+  'ask',
+  'briefing',
+  'journal',
+  'code',
+  'repos',
+  'prs',
+  'clone',
+  'cancel',
+  'getConfig',
+  'setConfig',
+] as const;
+
+// Reasoning-effort levels the Claude Code CLI accepts (ascending). Mirrored on the
+// daemon (`EFFORT_LEVELS` in its config) — kept here too so the phone's picker and the
+// wire schema share one list; the daemon re-validates authoritatively on write.
+export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+// The daemon's user-facing delivery channels (macOS notification vs stdout). Mirror of
+// the daemon's own `DELIVERY_CHANNELS`; the daemon re-validates on write.
+export const DELIVERY_CHANNELS = ['macos', 'stdout'] as const;
+
+// Config fields the daemon wires once at startup (scheduler, notifier, MCP), so editing
+// them only takes effect after a daemon restart. The phone reads this to decide when a
+// change needs the "Save & restart Lucid" flow; everything else applies live.
+export const DAEMON_RESTART_FIELDS = [
+  'briefingTime',
+  'weeklyReview',
+  'weeklyReviewDay',
+  'weeklyReviewTime',
+  'delivery',
+  'machineName',
+  'timezone',
+  'capabilities',
+] as const;
 
 // The phone's answer to an approval request during a `code` turn (M7 permission
 // bridge): a mutating/risky tool call auto mode escalated to the human.
@@ -51,4 +101,3 @@ export const APPROVAL_DECISIONS = ['allow', 'deny'] as const;
 // phone's default for a repo the user hasn't chosen for is 'in-place'. The phone always
 // sends `mode` explicitly, so the wire default only ever catches an old or non-phone client.
 export const WORKSPACE_MODES = ['worktree', 'in-place'] as const;
-

@@ -1,6 +1,12 @@
 import { WebSocket } from 'ws';
 import { HarnessRequestSchema } from '@lucidity/shared';
-import type { WorkspaceMode, PrInfo, HarnessImage } from '@lucidity/shared';
+import type {
+  WorkspaceMode,
+  PrInfo,
+  HarnessImage,
+  DaemonConfigView,
+  DaemonConfigPatch,
+} from '@lucidity/shared';
 import type { ExecutorStreamEvent, LucidHarness } from '@lucidity/runtime';
 import type { DaemonConfig } from '../config.js';
 import type { Vault } from '../vault.js';
@@ -82,6 +88,16 @@ export interface DispatchDeps {
   ) => Promise<{ branch?: string; prs: PrInfo[]; error?: string }>;
   /** In-flight requests keyed by request id, so a `cancel` message can abort one (stop button). */
   inFlight?: Map<string, AbortController>;
+  /** Read the daemon's redacted config (`getConfig`, Daemon Settings). Absent → editing disabled. */
+  getConfig?: () => DaemonConfigView;
+  /** Persist + live-apply a config patch (`setConfig`). Returns the new redacted config plus
+   *  whether the change needs a restart and whether one was triggered. Absent → editing disabled. */
+  setConfig?: (
+    patch: DaemonConfigPatch,
+    restart: boolean,
+  ) => { config: DaemonConfigView; needsRestart: boolean; restarting: boolean };
+  /** Relaunch the daemon so boot-wired changes take effect. Called AFTER the ack is sent. */
+  requestRestart?: () => void;
   /** First-output deadline (ms) for a resumed run before it's treated as a dead handle. Test seam. */
   resumeDeadlineMs?: number;
 }
@@ -248,6 +264,37 @@ export async function dispatchRequest(
           requestId: req.id,
           message: 'Cloning is not enabled on this daemon yet.',
         });
+    } else if (req.kind === 'getConfig') {
+      // Daemon Settings read: reply with the redacted config (secrets stripped).
+      if (deps.getConfig)
+        send({ requestId: req.id, kind: 'config', config: deps.getConfig() });
+      else
+        send({
+          type: 'error',
+          requestId: req.id,
+          message: 'Config is not available on this daemon.',
+        });
+    } else if (req.kind === 'setConfig') {
+      // Daemon Settings write: persist + live-apply, ack with the new config, THEN (if the
+      // patch touched a boot-wired field and a restart was requested) relaunch — the ack
+      // must go out before the socket drops, so requestRestart runs after send.
+      if (!deps.setConfig) {
+        send({
+          type: 'error',
+          requestId: req.id,
+          message: 'Editing config is not available on this daemon.',
+        });
+      } else {
+        const r = deps.setConfig(req.patch, req.restart ?? false);
+        send({
+          requestId: req.id,
+          kind: 'config',
+          config: r.config,
+          needsRestart: r.needsRestart,
+          restarting: r.restarting,
+        });
+        if (r.restarting) deps.requestRestart?.();
+      }
     } else if (deps.codeHandler) {
       await deps.codeHandler(
         {
@@ -293,6 +340,15 @@ export interface RoomClientOptions {
   codeHandler?: CodeHandler;
   /** Handle `clone` turns (#78). Absent → phone cloning disabled. */
   cloneHandler?: CloneHandler;
+  /** Read the daemon's redacted config for the phone's Daemon Settings screen. */
+  getConfig?: () => DaemonConfigView;
+  /** Persist + live-apply a config patch from Daemon Settings; reports restart intent. */
+  setConfig?: (
+    patch: DaemonConfigPatch,
+    restart: boolean,
+  ) => { config: DaemonConfigView; needsRestart: boolean; restarting: boolean };
+  /** Relaunch the daemon (launchd) to apply boot-wired config changes. */
+  requestRestart?: () => void;
 }
 
 export interface RoomClientHandle {
@@ -367,7 +423,17 @@ export function roomUrl(apiUrl: string, machine?: string): string {
  * halts reconnection. Also stops automatically if `signal` aborts.
  */
 export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
-  const { config, harness, vault, signal, codeHandler, cloneHandler } = opts;
+  const {
+    config,
+    harness,
+    vault,
+    signal,
+    codeHandler,
+    cloneHandler,
+    getConfig,
+    setConfig,
+    requestRestart,
+  } = opts;
   const log = opts.logger ?? ((m: string) => console.error(`[room] ${m}`));
   const url = roomUrl(config.apiUrl, config.machineName);
   const askContext = () => loadAskContext(config, vault);
@@ -454,6 +520,9 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
           );
         },
         listPrs: (repoId, mode) => resolvePrs(repoId, mode, config),
+        getConfig,
+        setConfig,
+        requestRestart,
       }).catch((err) => {
         log(
           `dispatch error: ${err instanceof Error ? err.message : String(err)}`,

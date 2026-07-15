@@ -1,7 +1,14 @@
 #!/usr/bin/env node
 import { join } from 'node:path';
 import { ClaudeCodeExecutor, createLucidHarness } from '@lucidity/runtime';
-import { loadConfig } from './config.js';
+import {
+  loadConfig,
+  configView,
+  writeConfigPatch,
+  patchNeedsRestart,
+  applyPatchInMemory,
+  CONFIG_PATH,
+} from './config.js';
 import { LaneQueue } from './queue.js';
 import { Scheduler } from './scheduler.js';
 import { runJob } from './jobs/runner.js';
@@ -21,6 +28,10 @@ import { cloneRepo } from './coding/cloneRepo.js';
 import { listAllowlist } from './coding/discover.js';
 
 const KNOWN_JOBS = ['briefing', 'weekly-review'] as const;
+
+/** Delay between acking a restart-inducing `setConfig` and exiting, so the reply flushes
+ *  to the phone before the socket drops (launchd then relaunches with the new config). */
+const RESTART_ACK_FLUSH_MS = 250;
 
 interface CliArgs {
   command?: string;
@@ -81,6 +92,7 @@ async function main(): Promise<void> {
 
   const executor = new ClaudeCodeExecutor({
     defaultModel: config.model,
+    defaultEffort: config.effort,
     oauthToken: config.oauthToken,
   });
   const queue = new LaneQueue();
@@ -92,7 +104,9 @@ async function main(): Promise<void> {
   // Delivery channel: --deliver overrides config.delivery.
   const channel = args.deliver ?? config.delivery;
   if (!isDeliveryChannel(channel)) {
-    console.error(`Unknown delivery channel "${channel}". Known: macos, stdout.`);
+    console.error(
+      `Unknown delivery channel "${channel}". Known: macos, stdout.`,
+    );
     process.exit(1);
   }
   const deliverer = createDeliverer(channel);
@@ -101,11 +115,17 @@ async function main(): Promise<void> {
   if (args.runNow !== undefined) {
     const jobName = args.runNow;
     if (jobName === 'briefing') {
-      await runJob('briefing', queue, () => runBriefing(config, executor, deliverer));
+      await runJob('briefing', queue, () =>
+        runBriefing(config, executor, deliverer),
+      );
     } else if (jobName === 'weekly-review') {
-      await runJob('weekly-review', queue, () => runWeeklyReview(config, executor, deliverer));
+      await runJob('weekly-review', queue, () =>
+        runWeeklyReview(config, executor, deliverer),
+      );
     } else {
-      console.error(`Unknown job "${jobName}". Known jobs: ${KNOWN_JOBS.join(', ')}.`);
+      console.error(
+        `Unknown job "${jobName}". Known jobs: ${KNOWN_JOBS.join(', ')}.`,
+      );
       process.exit(1);
     }
     return;
@@ -115,20 +135,32 @@ async function main(): Promise<void> {
   const scheduler = new Scheduler();
   const briefingJob = scheduler.scheduleDaily(
     config.briefingTime,
-    () => void runJob('briefing', queue, () => runBriefing(config, executor, deliverer)),
+    () =>
+      void runJob('briefing', queue, () =>
+        runBriefing(config, executor, deliverer),
+      ),
     { timezone: config.timezone },
   );
   if (config.weeklyReview) {
     scheduler.scheduleWeekly(
       config.weeklyReviewDay,
       config.weeklyReviewTime,
-      () => void runJob('weekly-review', queue, () => runWeeklyReview(config, executor, deliverer)),
+      () =>
+        void runJob('weekly-review', queue, () =>
+          runWeeklyReview(config, executor, deliverer),
+        ),
       { timezone: config.timezone },
     );
   }
 
   // Interactive chat server (lite local gateway): loopback + token auth.
-  const chatServer = createChatServer({ config, executor, token: ensureChatToken(), queue, mcp });
+  const chatServer = createChatServer({
+    config,
+    executor,
+    token: ensureChatToken(),
+    queue,
+    mcp,
+  });
   chatServer.listen(config.chatPort, '127.0.0.1');
 
   // Room client (free path): dial the hosted relay so the phone can reach Lucid,
@@ -139,9 +171,14 @@ async function main(): Promise<void> {
   const harness = createLucidHarness({
     executor,
     persona: vault.readPersona(),
-    journalSource: createSessionJournalSource(join(config.vaultPath, 'sessions')),
+    journalSource: createSessionJournalSource(
+      join(config.vaultPath, 'sessions'),
+    ),
     mcp,
-    capabilities: { tasks: config.capabilities.tasks, memory: config.capabilities.memory },
+    capabilities: {
+      tasks: config.capabilities.tasks,
+      memory: config.capabilities.memory,
+    },
   });
   const roomClient = startRoomClient({
     config,
@@ -165,17 +202,49 @@ async function main(): Promise<void> {
         : undefined,
     // Phone-initiated clone (#78) is enabled when a workspace root is configured.
     cloneHandler: config.workspaceRoot
-      ? (req, ctx) => cloneRepo(req, { workspaceRoot: config.workspaceRoot, send: ctx.send, signal: ctx.signal })
+      ? (req, ctx) =>
+          cloneRepo(req, {
+            workspaceRoot: config.workspaceRoot,
+            send: ctx.send,
+            signal: ctx.signal,
+          })
       : undefined,
+    // Daemon Settings (phone-driven config). getConfig returns the redacted view;
+    // setConfig persists to disk, applies the live half in-process (mutate `config` — the
+    // job closures read it per run — and swap the executor's model/effort defaults), and
+    // reports whether boot-wired fields changed so the phone can offer a restart.
+    getConfig: () => configView(config),
+    setConfig: (patch, restart) => {
+      const needsRestart = patchNeedsRestart(config, patch);
+      writeConfigPatch(CONFIG_PATH, patch);
+      applyPatchInMemory(config, patch);
+      executor.setDefaults({ model: config.model, effort: config.effort });
+      return {
+        config: configView(config),
+        needsRestart,
+        restarting: needsRestart && restart,
+      };
+    },
+    // Relaunch by exiting cleanly: the LaunchAgent's KeepAlive=true brings the daemon back
+    // with the fresh config (loadConfig at boot). Delayed so the ack flushes before the
+    // socket dies. A foreground/dev daemon (no launchd) just exits — the dev restarts it.
+    requestRestart: () => {
+      console.error('[daemon] restarting to apply a config change.');
+      setTimeout(() => process.exit(0), RESTART_ACK_FLUSH_MS);
+    },
   });
 
   const tz = config.timezone ? ` ${config.timezone}` : '';
   const next = briefingJob.nextRun();
-  const weekly = config.weeklyReview ? `; weekly review ${config.weeklyReviewTime} (day ${config.weeklyReviewDay})` : '';
+  const weekly = config.weeklyReview
+    ? `; weekly review ${config.weeklyReviewTime} (day ${config.weeklyReviewDay})`
+    : '';
   const enabledCaps = Object.entries(config.capabilities)
     .filter(([, on]) => on)
     .map(([name]) => name);
-  const tools = enabledCaps.length ? `chat tools: ${enabledCaps.join(', ')}` : 'chat tools: off (read-only)';
+  const tools = enabledCaps.length
+    ? `chat tools: ${enabledCaps.join(', ')}`
+    : 'chat tools: off (read-only)';
   console.error(
     `[daemon] Lucid daemon started. Briefing ${config.briefingTime}${tz} → ${deliverer.name}${weekly}. ` +
       `Next briefing: ${next ? next.toISOString() : 'unknown'}. Chat on 127.0.0.1:${config.chatPort}. ` +

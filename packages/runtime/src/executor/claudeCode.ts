@@ -140,6 +140,9 @@ export interface ClaudeCodeExecutorOptions {
   command?: string;
   /** Default model alias/id when a run doesn't specify one (e.g. `"opus"`). */
   defaultModel?: string;
+  /** Default reasoning-effort level (`--effort`) when a run doesn't specify one
+   *  (`low | medium | high | xhigh | max`). Unset leaves the CLI's own default. */
+  defaultEffort?: string;
   /** Default hard timeout in ms. Default: 120_000. */
   defaultTimeoutMs?: number;
   /**
@@ -186,15 +189,28 @@ interface StreamLine {
 export class ClaudeCodeExecutor implements AgentExecutor {
   readonly name = 'claude-code';
   private readonly command: string;
-  private readonly defaultModel?: string;
+  // Mutable so the daemon can swap the default model/effort live from a `setConfig`
+  // (Daemon Settings) without restarting — a per-run `input.model`/`input.effort` still
+  // overrides these. See {@link setDefaults}.
+  private defaultModel?: string;
+  private defaultEffort?: string;
   private readonly defaultTimeoutMs: number;
   private readonly oauthToken?: string;
 
   constructor(opts: ClaudeCodeExecutorOptions = {}) {
     this.command = opts.command ?? 'claude';
     this.defaultModel = opts.defaultModel;
+    this.defaultEffort = opts.defaultEffort;
     this.defaultTimeoutMs = opts.defaultTimeoutMs ?? 120_000;
     this.oauthToken = opts.oauthToken;
+  }
+
+  /** Swap the default model/effort applied to future runs (the live half of Daemon
+   *  Settings). A key present with `undefined` clears that default; an absent key is
+   *  left unchanged, so `setDefaults({ effort: 'max' })` won't disturb the model. */
+  setDefaults(defaults: { model?: string; effort?: string }): void {
+    if ('model' in defaults) this.defaultModel = defaults.model;
+    if ('effort' in defaults) this.defaultEffort = defaults.effort;
   }
 
   run(input: ExecutorRunInput): Promise<ExecutorResult> {
@@ -415,6 +431,10 @@ export class ClaudeCodeExecutor implements AgentExecutor {
       const model = input.model ?? this.defaultModel;
       if (model) args.push('--model', model);
     }
+    // Effort is a per-invocation session flag (each `claude -p` is a fresh process),
+    // so it sits OUTSIDE the resume branch to reach resumed turns too.
+    const effort = input.effort ?? this.defaultEffort;
+    if (effort) args.push('--effort', effort);
     if (input.permissionMode)
       args.push('--permission-mode', input.permissionMode);
     if (input.allowedTools?.length)
@@ -452,6 +472,8 @@ export class ClaudeCodeExecutor implements AgentExecutor {
       args.push('--append-system-prompt', input.systemPrompt);
     const model = input.model ?? this.defaultModel;
     if (model) args.push('--model', model);
+    const effort = input.effort ?? this.defaultEffort;
+    if (effort) args.push('--effort', effort);
     if (input.permissionMode)
       args.push('--permission-mode', input.permissionMode);
     if (input.allowedTools?.length)
