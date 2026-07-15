@@ -759,11 +759,12 @@ const LucidBubble = React.memo(function LucidBubble({
         modifiers={[buttonStyle('borderless'), controlSize('small')]}
       />
     ) : null;
-  // Copy the diff for a coding turn that changed something, else the raw markdown reply/summary.
-  // A no-change coding turn has diff === '' (not nullish), so `??` wouldn't fall through — and an
-  // empty copyText makes CopyContextMenu bail out entirely, taking Speak with it. Prefer a
-  // non-blank diff, else the text, so the menu always shows on a settled reply.
-  const copyText = msg.diff?.trim() ? msg.diff : msg.text;
+  // Copy / Select Text should grab the prose reply, not the diff — a coding turn's diff was
+  // drowning out the message you actually want to copy. Fall back to the diff only when there's no
+  // prose (a pure code turn) so the menu still has something and doesn't bail out, taking Speak
+  // with it. A no-change turn has diff === '', which is falsy → copyText stays empty and the menu
+  // bails, same as a truly empty reply.
+  const copyText = msg.text.trim() ? msg.text : msg.diff ?? '';
   const thinkingWord = useThinkingWord(working && !hasBody);
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(msg.text, working);
