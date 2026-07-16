@@ -27,6 +27,10 @@ export const LOGS_DIR = join(CONFIG_DIR, 'logs');
 /** Durable per-turn write-ahead logs (one `<requestId>.jsonl` per turn) so a dropped
  *  reply can be pulled back by the phone. Pruned after 24h. */
 export const TURNS_DIR = join(CONFIG_DIR, 'turns');
+/** Connection incident bundles (#314): the phone's per-message ledger joined to the turn
+ *  log, one `<ISO-ts>.json` per incident. Read by Claude Code (see CLAUDE.md "Connection
+ *  Diagnostics & Incidents") and surfaced at session start by `.claude/hooks/incident-digest.sh`. */
+export const INCIDENTS_DIR = join(CONFIG_DIR, 'incidents');
 
 /** An allowlisted repo Lucid may code in (M7). The phone sends the `id`, never a path. */
 export interface RepoEntry {
