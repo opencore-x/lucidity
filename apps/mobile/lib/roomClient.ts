@@ -9,8 +9,11 @@ import type {
   DaemonConfigPatch,
   ConfigResponse,
 } from '@lucidity/shared';
+import { FlightRecorder, type TurnRecord } from './flightRecorder';
+import { fileFlightRecorderStore } from './flightRecorderStore';
 
 export type { PrInfo, DaemonConfigView, DaemonConfigPatch };
+export type { TurnRecord } from './flightRecorder';
 
 /** The daemon's answer to a `prs` request: the repo's open PRs, plus the branch this coding
  *  session commits onto so the phone can highlight the PR whose head matches. `error` is set when
@@ -76,6 +79,11 @@ export interface RoomDiagEvent {
   at: number; // Date.now() when it happened
   kind: RoomDiagKind;
   detail?: string;
+  /** The turn this event belongs to, when it's message-scoped (send/timeout/lost/recover/
+   *  retry/stale-send/session-reset/error). Absent on connection-lifecycle events
+   *  (connect/open/close/keepalive/pong/presence/…). Lets a connection event be attributed to
+   *  the turn(s) in flight when it fired — the correlation the incident merge is built on. */
+  requestId?: string;
 }
 
 /** A point-in-time view of the socket's internals — what the diagnostics panel renders. */
@@ -305,8 +313,15 @@ export class LucidRoomClient {
   // Server-pushed daemon presence, mirrored for the diagnostics snapshot.
   private daemonConnected = false;
   private daemonMachine: string | null = null;
+  // Durable per-message ledger (#314). Survives relaunch, so a turn that was mid-flight when
+  // the app was killed stays on record — the phone half of an incident bundle. Fed from the
+  // same transition points that fire diag events; persistence is async and best-effort.
+  private readonly recorder: FlightRecorder;
 
-  constructor(private readonly opts: RoomClientOptions) {}
+  constructor(private readonly opts: RoomClientOptions) {
+    this.recorder = new FlightRecorder({ store: fileFlightRecorderStore });
+    void this.recorder.hydrate();
+  }
 
   getStatus(): RoomStatus {
     return this.status;
@@ -350,6 +365,9 @@ export class LucidRoomClient {
    *  freezes our timers regardless; `resumeForeground` owns the recovery on return. */
   noteBackground(): void {
     this.diag('background');
+    // The app is being suspended — persist the ledger now so a turn that was mid-flight
+    // survives even if iOS kills us before the debounced save would have fired.
+    this.flushRecorder();
   }
 
   /** A point-in-time view of the connection's internals — for the dev diagnostics panel. */
@@ -379,9 +397,21 @@ export class LucidRoomClient {
     return this.diagLog;
   }
 
-  private diag(kind: RoomDiagKind, detail?: string): void {
+  /** The durable per-message ledger (#314), oldest first — for the diagnostics panel and
+   *  the incident bundle. Every prompt turn's full lifecycle, keyed by its `requestId`. */
+  getLedger(): readonly TurnRecord[] {
+    return this.recorder.list();
+  }
+
+  /** Persist the ledger now (best-effort) — on background and before teardown, so a turn
+   *  that was mid-flight survives the app being killed right after. */
+  flushRecorder(): void {
+    void this.recorder.flush();
+  }
+
+  private diag(kind: RoomDiagKind, detail?: string, requestId?: string): void {
     this.counters[kind] = (this.counters[kind] ?? 0) + 1;
-    const e: RoomDiagEvent = { at: Date.now(), kind, detail };
+    const e: RoomDiagEvent = { at: Date.now(), kind, detail, ...(requestId ? { requestId } : {}) };
     this.diagLog.push(e);
     if (this.diagLog.length > DIAG_LOG_MAX) this.diagLog.shift();
     this.opts.onDiag?.(e);
@@ -433,6 +463,9 @@ export class LucidRoomClient {
       const out = this.outbox;
       this.outbox = [];
       for (const payload of out) ws.send(payload);
+      // Everything queued while we were down is now on the wire — advance those turns
+      // from `queued` to `sent` in the ledger.
+      if (out.length) this.recorder.flushQueued();
       this.startKeepalive();
     };
     ws.onmessage = (e: WebSocketMessageEvent) => {
@@ -628,6 +661,7 @@ export class LucidRoomClient {
     const cb = this.pending.get(requestId);
     if (!cb) return;
     this.cancel(requestId); // fire the abort while the request is still pending
+    this.recorder.cancelled(requestId);
     this.finish(requestId); // forget locally — don't wait on a `cancelled` echo
     cb.onCancelled?.(); // settle the UI via the same path a real `cancelled` would take
   }
@@ -640,28 +674,40 @@ export class LucidRoomClient {
 
     const payload = JSON.stringify({ id, stream: true, ...body });
     this.sent.set(id, { payload, timeoutMs });
-    this.diag('send', typeof body.kind === 'string' ? body.kind : undefined);
+    const kind = typeof body.kind === 'string' ? body.kind : undefined;
+    this.diag('send', kind, id);
     // Don't trust a stale 'open': a `ws.send` on a frozen socket iOS never closed vanishes,
     // and the payload — kept in `sent` but never `outbox` — is orphaned, surfacing later as
     // "Lucid didn't respond." Route it to the outbox and force a fresh dial so `onopen`
     // flushes it onto a live socket instead of into the void.
+    let transport: 'socket' | 'outbox';
+    let stale = false;
     if (this.ws && this.status === 'open' && !this.isSocketLikelyDead()) {
       this.ws.send(payload);
+      transport = 'socket';
     } else {
       // A losable event made legible: a send while the socket only looked open would have
       // been orphaned before the fix — count it so a lost message shows up in diagnostics.
-      if (this.status === 'open') this.diag('stale-send', 'socket looked open but was dead');
+      if (this.status === 'open') {
+        this.diag('stale-send', 'socket looked open but was dead', id);
+        stale = true;
+      }
       this.outbox.push(payload);
+      transport = 'outbox';
       // A user send is a retry intent: reconnect if auto-reconnect gave up OR the socket
       // only looked open (dead-frozen); otherwise connect from a clean idle/closed state.
       if (this.status === 'open' || this.status === 'closed') this.reconnect();
       else void this.connect();
     }
+    // Ledger: record how the prompt actually left the phone (#314). The recorder ignores
+    // untracked kinds (repos/prs/config), so only real prompt turns land in the window.
+    if (kind) this.recorder.send(id, kind, transport, stale);
     return id;
   }
 
   close(): void {
     this.closedByUser = true;
+    this.flushRecorder(); // persist the ledger before the client is torn down
     this.stopKeepalive();
     this.clearAllTimers();
     if (this.reconnectTimer) {
@@ -769,6 +815,15 @@ export class LucidRoomClient {
     const cb = this.pending.get(ev.requestId);
     if (!cb) return;
     this.recoverIfLost(ev.requestId); // proof of life — this request wasn't actually dead
+    // Ledger: any streamed frame is inbound proof — advances the turn to `streaming` and
+    // carries the phone's seq high-water (compared to the daemon log's `maxSeq` at merge).
+    if (
+      ev.type === 'delta' ||
+      ev.type === 'tool_call' ||
+      ev.type === 'code_result' ||
+      ev.type === 'clone_result'
+    )
+      this.recorder.frame(ev.requestId, seq);
     if (ev.type === 'delta') {
       this.clearTimeout(ev.requestId); // first/any token → not unreachable
       this.buffers.set(ev.requestId, (this.buffers.get(ev.requestId) ?? '') + ev.text);
@@ -785,11 +840,19 @@ export class LucidRoomClient {
     } else if (ev.type === 'done') {
       const full = ev.text || this.buffers.get(ev.requestId) || '';
       const freshStart = ev.freshStart === true;
-      if (freshStart)
-        this.diag('session-reset', 'daemon answered from a fresh, memoryless session');
+      if (freshStart) {
+        this.diag(
+          'session-reset',
+          'daemon answered from a fresh, memoryless session',
+          ev.requestId
+        );
+        this.recorder.sessionReset(ev.requestId);
+      }
+      this.recorder.done(ev.requestId);
       this.finish(ev.requestId);
       cb.onDone(full, { sessionId: ev.sessionId, costUsd: ev.costUsd, freshStart });
     } else if (ev.type === 'cancelled') {
+      this.recorder.cancelled(ev.requestId);
       this.finish(ev.requestId);
       cb.onCancelled?.();
     } else if (ev.type === 'error') {
@@ -801,7 +864,7 @@ export class LucidRoomClient {
         // re-issues the pull once the Mac is back.
         if (isPull) {
           this.pulling.delete(ev.requestId);
-          this.diag('retry', 'pull deferred (daemon offline)');
+          this.diag('retry', 'pull deferred (daemon offline)', ev.requestId);
           return;
         }
         // Otherwise resend the ORIGINAL request once — but ONLY for a turn that has produced no
@@ -813,7 +876,8 @@ export class LucidRoomClient {
           // Keep the turn "streaming" so the UI doesn't flash an error.
           this.retried.add(ev.requestId);
           this.clearTimeout(ev.requestId);
-          this.diag('retry');
+          this.diag('retry', undefined, ev.requestId);
+          this.recorder.retry(ev.requestId);
           setTimeout(() => {
             if (!this.pending.has(ev.requestId)) return; // finished/cancelled meanwhile
             this.armTimeout(ev.requestId, rec.timeoutMs);
@@ -829,13 +893,15 @@ export class LucidRoomClient {
       // A pull that came back unrecoverable (no log / >24h) settles as a cut-off reply — keep
       // the partial text and offer Resend — rather than flashing a red error.
       if (isPull) {
+        this.diag('lost', 'pull unrecoverable', ev.requestId);
+        this.recorder.gaveUp(ev.requestId);
         this.finish(ev.requestId);
-        this.diag('lost', 'pull unrecoverable');
         cb.onGaveUp?.();
         return;
       }
+      this.diag('error', ev.message, ev.requestId);
+      this.recorder.error(ev.requestId, ev.message);
       this.finish(ev.requestId);
-      this.diag('error', ev.message);
       cb.onError(ev.message);
     }
   }
@@ -844,6 +910,7 @@ export class LucidRoomClient {
     const cb = this.pending.get(resp.requestId);
     if (!cb) return;
     this.recoverIfLost(resp.requestId);
+    if (resp.kind === 'ask' || resp.kind === 'briefing') this.recorder.done(resp.requestId);
     this.finish(resp.requestId);
     if (resp.kind === 'ask' || resp.kind === 'briefing') {
       const sessionId = 'sessionId' in resp ? resp.sessionId : undefined;
@@ -868,7 +935,8 @@ export class LucidRoomClient {
       const cb = this.pending.get(id);
       if (!cb) return;
       this.clearTimeout(id);
-      this.diag('timeout');
+      this.diag('timeout', undefined, id);
+      this.recorder.timeout(id);
       this.markLost(
         id,
         cb,
@@ -919,13 +987,15 @@ export class LucidRoomClient {
   ): void {
     if (this.lost.has(id)) return; // already in limbo (e.g. a second disconnect)
     this.lost.add(id);
-    this.diag('lost');
+    this.diag('lost', undefined, id);
+    this.recorder.lost(id);
     // A disconnect/timeout is NOT a real error — surface it as a recoverable interruption
     // (the UI shows a "reconnecting" spinner and keeps the partial reply). Callers that
     // don't distinguish (repos, clone) fall back to onError, preserving prior behavior.
     (cb.onInterrupted ?? cb.onError)(message);
     const timer = setTimeout(() => {
       if (!this.lost.has(id)) return; // recovered meanwhile
+      this.recorder.gaveUp(id); // grace elapsed → the kept partial reply is now cut off
       this.finish(id);
       cb.onGaveUp?.(); // grace elapsed with no recovery → settle as a cut-off reply
     }, graceMs);
@@ -977,7 +1047,8 @@ export class LucidRoomClient {
       targetId,
       sinceSeq,
     });
-    this.diag('send', 'pull');
+    this.diag('send', 'pull', targetId);
+    this.recorder.pull(targetId);
     if (this.ws && this.status === 'open' && !this.isSocketLikelyDead()) {
       this.ws.send(payload);
     } else {
@@ -991,7 +1062,8 @@ export class LucidRoomClient {
    *  callers still run their normal handling afterward. */
   private recoverIfLost(id: string): void {
     if (!this.lost.delete(id)) return;
-    this.diag('recover');
+    this.diag('recover', undefined, id);
+    this.recorder.recovered(id);
     const t = this.lostTimers.get(id);
     if (t) {
       clearTimeout(t);

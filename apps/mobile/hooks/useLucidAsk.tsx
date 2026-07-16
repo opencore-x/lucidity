@@ -294,6 +294,8 @@ function useLucidAskState() {
   // the live client on demand (the panel polls; we never re-render the screen per event).
   const getSnapshot = React.useCallback(() => clientRef.current?.snapshot() ?? null, []);
   const getDiagLog = React.useCallback(() => clientRef.current?.getDiagLog() ?? [], []);
+  // The durable per-message ledger (#314) — every prompt turn's lifecycle keyed by requestId.
+  const getLedger = React.useCallback(() => clientRef.current?.getLedger() ?? [], []);
 
   // Hydrate persisted sessions once on mount…
   React.useEffect(() => {
@@ -902,6 +904,7 @@ function useLucidAskState() {
       cloneRepo,
       getSnapshot,
       getDiagLog,
+      getLedger,
     }),
     [
       sessions,
@@ -934,6 +937,7 @@ function useLucidAskState() {
       cloneRepo,
       getSnapshot,
       getDiagLog,
+      getLedger,
     ]
   );
 }
