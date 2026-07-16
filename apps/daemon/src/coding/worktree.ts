@@ -49,6 +49,33 @@ export async function currentBranch(repoRoot: string): Promise<string> {
   return (await git(repoRoot, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
 }
 
+/** Canonical `https://github.com/owner/repo` for a git remote URL, or undefined when it isn't a
+ *  github.com remote. Normalises the three spellings and strips a trailing `.git`:
+ *    git@github.com:owner/repo.git          (scp-like SSH)
+ *    ssh://git@github.com/owner/repo.git
+ *    https://[token@]github.com/owner/repo.git
+ *  Kept pure (no git call) so the normalisation is unit-testable. */
+export function githubWebUrlFromRemote(raw: string): string | undefined {
+  const url = raw.trim();
+  if (!url) return undefined;
+  const m =
+    url.match(/^git@([^:]+):(.+)$/) ??
+    url.match(/^ssh:\/\/git@([^/]+)\/(.+)$/) ??
+    url.match(/^https?:\/\/(?:[^@]+@)?([^/]+)\/(.+)$/);
+  if (!m || m[1] !== 'github.com') return undefined; // the fab is GitHub-specific
+  const path = (m[2] ?? '').replace(/\.git$/, '').replace(/\/$/, '');
+  return path ? `https://github.com/${path}` : undefined;
+}
+
+/** The repo's GitHub web base (e.g. `https://github.com/owner/repo`), derived from its `origin`
+ *  remote, or undefined when there's no origin or it isn't a github.com remote. Deliberately uses
+ *  `git remote` rather than `gh` so it needs no auth and works even when `gh` is absent — the phone
+ *  appends `/pulls`, `/issues`, `/projects` to jump straight there. */
+export async function repoWebUrl(repoRoot: string): Promise<string | undefined> {
+  const raw = await git(repoRoot, ['remote', 'get-url', 'origin']).catch(() => '');
+  return githubWebUrlFromRemote(raw);
+}
+
 /**
  * Prepare the workspace for a coding turn.
  *
