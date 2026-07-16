@@ -98,6 +98,11 @@ const LOAD_EARLIER_THRESHOLD = 600;
 /** Glyph point size for the floating glass circles above the composer. */
 export const FAB_ICON_SIZE = 24;
 export const FAB_DIAMETER = 56;
+/** How far to slide the session-fab column past the right edge when it hides on scroll — its own
+ *  diameter plus the trailing inset and a margin, so the whole glass circle clears the screen.
+ *  A translate (never an opacity/scale fade) is deliberate: opacity/scaleEffect on a SwiftUI Menu
+ *  misaligns its tap region, which is what dropped taps through in the reverted first attempt. */
+const FAB_HIDE_OFFSET = FAB_DIAMETER + 64;
 /** The scroll-to-bottom arrow is deliberately smaller than the two primary fabs — a transient
  *  "take me back" affordance, not a peer of the session menu. */
 const ARROW_DIAMETER = 44;
@@ -920,6 +925,12 @@ export function ChatSurface({
   // bottom-anchored scroll settles back at the latest message. The session fabs stay visible at
   // all times.
   const [composerHidden, setComposerHidden] = React.useState(false);
+  // The session fabs slide fully off the right edge while the transcript is being actively
+  // scrolled, and snap back the instant it settles. Unlike `composerHidden` this is keyed purely
+  // on scroll PHASE, not on being near the bottom — so it can never get stuck hidden: any idle
+  // settle (even scrolled far up) returns them. It only ever translates + `disabled`s the column,
+  // never fades it, because opacity/scaleEffect on a SwiftUI Menu breaks its tap target.
+  const [fabHidden, setFabHidden] = React.useState(false);
   // Focusing the composer straight from the transcript tap handler races its own re-render: the
   // field still carries `disabled(true)` at that instant, and SwiftUI drops a focus on a disabled
   // TextField — which is why the keyboard only came up on some taps. Instead the tap records
@@ -989,6 +1000,11 @@ export function ChatSurface({
       phase: 'idle' | 'tracking' | 'interacting' | 'animating' | 'decelerating',
       geo: { contentOffsetY: number; contentHeight: number; containerHeight: number }
     ) => {
+      // The fabs hide on any *user-driven* scroll motion and return on `idle`. `animating` is a
+      // programmatic scroll (e.g. the bottom anchor pinning a new message), so it must NOT hide
+      // them — otherwise every incoming reply would flick them away.
+      setFabHidden(phase === 'tracking' || phase === 'interacting' || phase === 'decelerating');
+
       const nearBottom = geo.contentOffsetY >= geo.contentHeight - geo.containerHeight - 48;
       // `atBottom` moves only on the same two edges as `composerHidden`, never on a bare `idle`.
       // A settled scroll that ISN'T near the bottom is also what mount looks like — one `idle` with
@@ -1140,24 +1156,23 @@ export function ChatSurface({
           spacing={12}
           alignment="trailing"
           modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: gutter })]}>
-          {/* A right-aligned column holding the caller's session fabs, offset so it stays visible in
-              both composer states. `.offset` shifts only the rendered pixels, not the layout slot, so
-              the fab keeps its slot just above the composer's and we nudge from there:
-                • composer shown  → sit at the natural slot (12pt above the input, matching the
-                  inter-fab gap so the whole stack reads as evenly spaced).
-                • composer hidden → the input has slid 180pt down and faded out, leaving the fab's slot
-                  floating high, so drop the fab down into the strip the composer just vacated.
-              Overlapping the composer's (now empty) slot there is safe because it's `disabled` while
-              hidden — same reason the old keyboard fab could overlap it. Animated on `composerHidden`
-              in lockstep with the composer's own slide. Tune the +44 drop on device. */}
+          {/* A right-aligned column holding the caller's session fabs. While the transcript is being
+              scrolled it slides fully off the right edge (`FAB_HIDE_OFFSET`) and returns the moment
+              the scroll settles, so it's out of the way of content but never permanently in it.
+              Two hard-won rules from the reverted first attempt (see `fabHidden`):
+                • Translate, don't fade. `.offset` moves the pixels; opacity/scaleEffect on a Menu
+                  misaligns its tap region and drops taps through to the composer behind.
+                • `.offset` keeps the hit-frame at the original slot, so a slid-away fab would still
+                  catch taps over the transcript — `disabled(fabHidden)` is what removes it. */}
           <VStack
             spacing={12}
             alignment="trailing"
             modifiers={[
               frame({ maxWidth: Infinity, alignment: 'trailing' }),
               padding({ trailing: 16 }),
-              offset({ y: composerHidden ? 44 : 0 }),
-              animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
+              offset({ x: fabHidden ? FAB_HIDE_OFFSET : 0 }),
+              disabled(fabHidden),
+              animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
             ]}>
             {/* The caller's fabs, full-opacity and directly tappable. The scrim disc behind each
                 glass circle (see FAB_SCRIM) is what stops the transcript bleeding through — an
