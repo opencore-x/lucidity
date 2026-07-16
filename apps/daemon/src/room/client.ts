@@ -18,7 +18,7 @@ import {
 } from './context.js';
 import { resolveRepo } from '../coding/repos.js';
 import { listAllowlist } from '../coding/discover.js';
-import { currentBranch } from '../coding/worktree.js';
+import { currentBranch, repoWebUrl } from '../coding/worktree.js';
 import { listPrs as resolvePrs } from '../coding/listPrs.js';
 import {
   combineSignals,
@@ -77,6 +77,9 @@ export interface RepoInfo {
   id: string;
   branch?: string;
   allowInPlace: boolean;
+  /** The repo's GitHub web base (`https://github.com/owner/repo`), when `origin` is a github.com
+   *  remote — lets the phone jump to its PRs/Issues/Project pages. Absent for non-GitHub repos. */
+  htmlUrl?: string;
 }
 
 export interface DispatchDeps {
@@ -597,11 +600,15 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
           return Promise.all(
             resolved.map(async (r) => {
               // A detached HEAD reports the literal "HEAD" — not a branch, so send none.
-              const branch = await currentBranch(r.root).catch(() => '');
+              const [branch, htmlUrl] = await Promise.all([
+                currentBranch(r.root).catch(() => ''),
+                repoWebUrl(r.root).catch(() => undefined),
+              ]);
               return {
                 id: r.id,
                 branch: branch && branch !== 'HEAD' ? branch : undefined,
                 allowInPlace: config.allowInPlace,
+                htmlUrl,
               };
             }),
           );

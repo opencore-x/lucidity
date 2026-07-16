@@ -13,6 +13,8 @@ import {
   turnSnapshotRef,
   removeWorktree,
   currentBranch,
+  githubWebUrlFromRemote,
+  repoWebUrl,
   type Workspace,
 } from './worktree.js';
 
@@ -316,6 +318,37 @@ test('recordTurnSnapshot: the first turn has no parent', async () => {
     const sha = await recordTurnSnapshot(ws, 'osm', (await turnChanges(ws, base)).tree, 'first');
     assert.ok(sha);
     assert.equal(git(repo, ['rev-list', '--count', sha]).trim(), '1');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('githubWebUrlFromRemote normalises the remote spellings and skips non-GitHub', () => {
+  const cases: [string, string | undefined][] = [
+    ['git@github.com:opencore-x/lucidity.git', 'https://github.com/opencore-x/lucidity'],
+    ['https://github.com/opencore-x/lucidity.git', 'https://github.com/opencore-x/lucidity'],
+    ['https://github.com/opencore-x/lucidity', 'https://github.com/opencore-x/lucidity'],
+    ['ssh://git@github.com/opencore-x/lucidity.git', 'https://github.com/opencore-x/lucidity'],
+    // A tokenised HTTPS clone (CI checkouts) still resolves to the plain web base.
+    ['https://x-access-token:abc123@github.com/opencore-x/lucidity.git', 'https://github.com/opencore-x/lucidity'],
+    ['  git@github.com:opencore-x/lucidity.git\n', 'https://github.com/opencore-x/lucidity'],
+    // Not GitHub, or not a usable remote → undefined so the fab's web links stay disabled.
+    ['git@gitlab.com:owner/repo.git', undefined],
+    ['https://bitbucket.org/owner/repo.git', undefined],
+    ['', undefined],
+    ['not a url', undefined],
+  ];
+  for (const [raw, want] of cases) {
+    assert.equal(githubWebUrlFromRemote(raw), want, raw);
+  }
+});
+
+test('repoWebUrl reads the origin remote, and is undefined without one', async () => {
+  const repo = initRepo();
+  try {
+    assert.equal(await repoWebUrl(repo), undefined); // no origin yet
+    git(repo, ['remote', 'add', 'origin', 'git@github.com:opencore-x/lucidity.git']);
+    assert.equal(await repoWebUrl(repo), 'https://github.com/opencore-x/lucidity');
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }

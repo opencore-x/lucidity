@@ -31,7 +31,8 @@ import {
   type Suggestion,
 } from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
-import { PrFab, PrListSheet } from '@/components/native/PrIndicator';
+import { PrListSheet } from '@/components/native/PrIndicator';
+import { GitHubFab } from '@/components/native/GitHubFab';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
@@ -505,15 +506,15 @@ export default function CodeScreen() {
               }
               fab={
                 activeRepo ? (
-                  // Stacked top→bottom by ChatSurface's fab column: the PR fab (only when the repo
-                  // has PRs), then the session switcher, then the session's controls nearest the
-                  // thumb. The whole column stays visible and rides the keyboard, so nothing here
-                  // fights the composer or tab bar.
+                  // Stacked top→bottom by ChatSurface's fab column: the always-on GitHub fab (jump
+                  // to PRs/Issues/Project), then the session switcher, then the session's controls
+                  // nearest the thumb. The whole column stays visible and rides the keyboard (and
+                  // slides away on scroll), so nothing here fights the composer or transcript.
                   <>
-                    <PrFab
-                      result={activePrs}
+                    <GitHubFab
+                      base={activeRow?.htmlUrl}
                       scheme={scheme}
-                      onPress={() => setPrSheetOpen(true)}
+                      onOpenPrs={() => setPrSheetOpen(true)}
                     />
                     <SessionMenu
                       repos={openRepos}

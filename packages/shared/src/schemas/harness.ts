@@ -308,6 +308,10 @@ export const RepoListResponseSchema = HarnessResponseBase.extend({
       /** Whether this daemon permits in-place turns at all. Absent → treat as false,
        *  so an older daemon never has the option offered for it. */
       allowInPlace: z.boolean().optional(),
+      /** The repo's GitHub web base (`https://github.com/owner/repo`), when `origin` is a
+       *  github.com remote — the phone's GitHub fab appends `/pulls`, `/issues`, `/projects`.
+       *  Absent for non-GitHub repos and for daemons predating this field. */
+      htmlUrl: z.string().optional(),
     }),
   ),
 });
