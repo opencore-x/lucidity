@@ -275,6 +275,13 @@ export class LucidRoomClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
   private attempt = 0;
+  // Monotonic dial counter. `connect()` awaits a token before opening its socket; a
+  // reconnect() (foreground resume, a send onto a stale socket) fired during that gap would
+  // otherwise start a SECOND dial while the first is still pending — and since the relay pairs
+  // exactly one phone per user, the two sockets evict each other in an endless "Reconnecting…"
+  // loop (the screen-off storm). Each dial claims an epoch; one superseded mid-await abandons
+  // itself so only a single socket is ever in flight.
+  private connectEpoch = 0;
   // — Diagnostics / liveness (dev transparency + half-open detection) —
   private readonly diagLog: RoomDiagEvent[] = [];
   private readonly counters: Record<string, number> = {};
@@ -383,6 +390,9 @@ export class LucidRoomClient {
   async connect(): Promise<void> {
     if (this.closedByUser || this.ws || this.connecting) return;
     this.connecting = true;
+    // Claim this dial. If a reconnect() supersedes us while we await the token below, its
+    // fresh connect() bumps the epoch past ours and we abandon rather than open a rival socket.
+    const epoch = ++this.connectEpoch;
     this.diag('connect');
     this.setStatus('connecting');
     let token: string | null = null;
@@ -390,6 +400,11 @@ export class LucidRoomClient {
       token = await this.opts.getToken();
     } catch {
       // fall through with no token → the room rejects and we surface it via onClose
+    }
+    if (epoch !== this.connectEpoch) {
+      // A newer dial (reconnect) started while we awaited the token — it now owns
+      // `this.ws`/`this.connecting`. Abandon silently so the two never race on the relay.
+      return;
     }
     if (this.closedByUser) {
       this.connecting = false;
@@ -404,7 +419,12 @@ export class LucidRoomClient {
     this.ws = ws;
     this.connecting = false;
 
+    // Every handler below is guarded on `this.ws === ws`: once a socket is superseded (a
+    // reconnect detached and replaced it) its late open/message/close events must not touch
+    // shared state — a stray onclose nulling the live `this.ws` or stopping its keepalive is
+    // exactly what turned one drop into a self-sustaining reconnect storm.
     ws.onopen = () => {
+      if (this.ws !== ws) return;
       this.attempt = 0;
       this.keepalivesSinceProof = 0;
       this.lastOpenAt = Date.now();
@@ -416,12 +436,14 @@ export class LucidRoomClient {
       this.startKeepalive();
     };
     ws.onmessage = (e: WebSocketMessageEvent) => {
+      if (this.ws !== ws) return;
       this.handleMessage(typeof e.data === 'string' ? e.data : String(e.data));
     };
     ws.onerror = () => {
       // onclose follows; nothing to do here.
     };
     ws.onclose = (e: WebSocketCloseEvent) => {
+      if (this.ws !== ws) return; // a superseded/orphaned socket closing — leave live state alone
       this.ws = null;
       this.stopKeepalive();
       this.daemonConnected = false; // socket down → the Mac's presence in this room is unknown
