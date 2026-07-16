@@ -62,6 +62,10 @@ import {
   ListPrsRequestSchema,
   GetConfigRequestSchema,
   SetConfigRequestSchema,
+  IncidentTransitionSchema,
+  IncidentTurnSchema,
+  IncidentReportRequestSchema,
+  IncidentAckResponseSchema,
   DaemonConfigViewSchema,
   DaemonConfigPatchSchema,
   ConfigResponseSchema,
@@ -138,6 +142,10 @@ export type SetConfigRequest = z.input<typeof SetConfigRequestSchema>;
 export type DaemonConfigView = z.infer<typeof DaemonConfigViewSchema>;
 export type DaemonConfigPatch = z.infer<typeof DaemonConfigPatchSchema>;
 export type ConfigResponse = z.infer<typeof ConfigResponseSchema>;
+export type IncidentTransition = z.infer<typeof IncidentTransitionSchema>;
+export type IncidentTurn = z.infer<typeof IncidentTurnSchema>;
+export type IncidentReportRequest = z.input<typeof IncidentReportRequestSchema>;
+export type IncidentAckResponse = z.infer<typeof IncidentAckResponseSchema>;
 export type HarnessRequest = z.infer<typeof HarnessRequestSchema>;
 export type HarnessRequestInput = z.input<typeof HarnessRequestSchema>;
 

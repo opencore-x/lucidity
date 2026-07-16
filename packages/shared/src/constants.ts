@@ -65,6 +65,7 @@ export const HARNESS_REQUEST_KINDS = [
   'pull',
   'getConfig',
   'setConfig',
+  'incident',
 ] as const;
 
 // Reasoning-effort levels the Claude Code CLI accepts (ascending). Mirrored on the

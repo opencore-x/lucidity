@@ -133,6 +133,53 @@ export const PullRequestSchema = HarnessRequestBase.extend({
   sinceSeq: z.number().int().nonnegative().default(0),
 });
 
+// ---- Connection incident (flight recorder #314) ---------------------------
+
+// One transition in a turn's phone-side lifeline. `state`/`detail` are free strings so a
+// newer phone's states parse on an older daemon without a schema bump.
+export const IncidentTransitionSchema = z.object({
+  at: z.number(),
+  state: z.string(),
+  detail: z.string().optional(),
+});
+
+// The phone's durable per-message record for one turn — the phone half of an incident
+// bundle. Keyed by `requestId`, which is what joins it to the daemon's turn log. Kept
+// deliberately permissive: the daemon reads only a handful of fields to classify the
+// failure and must tolerate a phone that's ahead of (or behind) its own schema.
+export const IncidentTurnSchema = z.object({
+  requestId: z.string(),
+  kind: z.string(),
+  startedAt: z.number(),
+  updatedAt: z.number().optional(),
+  endedAt: z.number().optional(),
+  state: z.string(),
+  /** How the first send left the phone; `outbox` (esp. with `staleSend`) is an
+   *  outbound-loss tell when the daemon's turn log has no record of the id. */
+  transport: z.enum(['socket', 'outbox']).optional(),
+  staleSend: z.boolean().optional(),
+  sessionReset: z.boolean().optional(),
+  retried: z.boolean().optional(),
+  pulled: z.boolean().optional(),
+  frames: z.number().optional(),
+  /** The phone's highest processed daemon `seq` — compared to the turn log's `maxSeq`. */
+  seq: z.number().optional(),
+  transitions: z.array(IncidentTransitionSchema).max(64).optional(),
+});
+
+// Phone → daemon: ship the flight recorder's ledger to the Mac so the daemon can join it
+// against its turn log and write a correlated incident bundle (#314). One-shot; the daemon
+// replies with an `incident` ack carrying the written bundle's path + the class it found.
+export const IncidentReportRequestSchema = HarnessRequestBase.extend({
+  kind: z.literal('incident'),
+  ledger: z.array(IncidentTurnSchema).max(200),
+  /** The turn the phone (or a detector) flagged, so the bundle's summary leads with it.
+   *  Absent → the daemon picks the most severe non-delivered turn. */
+  focusRequestId: z.string().optional(),
+  /** Why the incident was raised — a manual tap, or a named detector. */
+  reason: z.string().max(500).optional(),
+});
+
 // ---- Daemon config (Daemon Settings) --------------------------------------
 
 // 24h HH:MM. The daemon re-validates on write; this is the wire-level shape guard.
@@ -224,6 +271,7 @@ export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   PullRequestSchema,
   GetConfigRequestSchema,
   SetConfigRequestSchema,
+  IncidentReportRequestSchema,
 ]);
 
 // ---- Approval control channel (M7 permission bridge) ----------------------
@@ -345,6 +393,15 @@ export const ConfigResponseSchema = HarnessResponseBase.extend({
   error: z.string().optional(),
 });
 
+// Daemon → phone: the incident bundle was written (or couldn't be). `path` + `summary` let
+// the phone confirm and show the failure class the daemon found in the join (#314).
+export const IncidentAckResponseSchema = HarnessResponseBase.extend({
+  kind: z.literal('incident'),
+  written: z.boolean(),
+  path: z.string().optional(),
+  summary: z.string().optional(),
+});
+
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
   AskResponseSchema,
   BriefingResponseSchema,
@@ -352,6 +409,7 @@ export const HarnessResponseSchema = z.discriminatedUnion('kind', [
   RepoListResponseSchema,
   PrListResponseSchema,
   ConfigResponseSchema,
+  IncidentAckResponseSchema,
 ]);
 
 // ---- Streaming events (over SSE) ------------------------------------------

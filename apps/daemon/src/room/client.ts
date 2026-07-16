@@ -27,6 +27,8 @@ import {
   RESUME_FIRST_OUTPUT_MS,
 } from '../streamDeadline.js';
 import { TurnLogStore } from '../turnLog.js';
+import { RoomTelemetry } from './telemetry.js';
+import { buildIncidentBundle, writeIncidentBundle } from './incidents.js';
 
 /** Frame `type`s that carry recoverable turn output — the ones written to the durable
  *  turn log and stamped with a `seq`. Buffered responses (`kind` replies) and any other
@@ -121,6 +123,13 @@ export interface DispatchDeps {
   requestRestart?: () => void;
   /** First-output deadline (ms) for a resumed run before it's treated as a dead handle. Test seam. */
   resumeDeadlineMs?: number;
+  /** Structured connection telemetry (#314) — the daemon's side of the join. Records the
+   *  request timeline and supplies it as the incident bundle's connection context. */
+  telemetry?: RoomTelemetry;
+  /** The daemon's friendly machine name, stamped on incident bundles. */
+  machine?: string;
+  /** Where to write incident bundles. Absent → the standard `~/.lucidity/incidents`. */
+  incidentsDir?: string;
 }
 
 function sendStreamEvent(
@@ -171,6 +180,34 @@ export async function dispatchRequest(
   const parsed = HarnessRequestSchema.safeParse(json);
   if (!parsed.success) return;
   const req = parsed.data;
+  deps.telemetry?.record('request', req.kind, req.id);
+
+  // The phone shipped its flight-recorder ledger (#314). Join it to the turn log and write a
+  // correlated incident bundle. Runs no model, so it's handled before the AbortController setup.
+  if (req.kind === 'incident') {
+    const bundle = buildIncidentBundle({
+      ledger: req.ledger,
+      turnLogs: deps.turnLogs,
+      timeline: deps.telemetry?.recent() ?? [],
+      machine: deps.machine ?? '',
+      focusRequestId: req.focusRequestId,
+      reason: req.reason,
+    });
+    const path = writeIncidentBundle(bundle, deps.incidentsDir);
+    deps.telemetry?.record(
+      'incident',
+      bundle.summary,
+      bundle.requestId ?? undefined,
+    );
+    send({
+      requestId: req.id,
+      kind: 'incident',
+      written: path != null,
+      ...(path ? { path } : {}),
+      summary: bundle.summary,
+    });
+    return;
+  }
 
   if (req.kind === 'cancel') {
     const controller = inFlight?.get(req.targetId);
@@ -377,11 +414,9 @@ export async function dispatchRequest(
     // A deadline/cancel abort surfaces as an AbortError ("The operation was aborted").
     // Never forward that literal text to the phone — end the turn quietly instead.
     if (isAbortError(err)) return;
-    send({
-      type: 'error',
-      requestId: req.id,
-      message: err instanceof Error ? err.message : String(err),
-    });
+    const message = err instanceof Error ? err.message : String(err);
+    deps.telemetry?.record('dispatch-error', message, req.id);
+    send({ type: 'error', requestId: req.id, message });
   } finally {
     inFlight?.delete(req.id);
   }
@@ -500,6 +535,9 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   const askContext = () => loadAskContext(config, vault);
   const briefingContext = () => loadBriefingContext(config, vault);
   const turnLogs = opts.turnLogs ?? new TurnLogStore();
+  // The daemon's side of an incident bundle (#314): a rolling connection timeline the
+  // `incident` handler joins to the turn log. In-memory — the durable evidence is the turn log.
+  const telemetry = new RoomTelemetry();
 
   let stopped = false;
   let socket: WebSocket | null = null;
@@ -540,6 +578,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     const delay =
       Math.min(1000 * 2 ** attempt, MAX_BACKOFF_MS) +
       Math.floor(Math.random() * 500);
+    telemetry.record('reconnect', `#${attempt + 1} in ${delay}ms`);
     attempt++;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
@@ -559,6 +598,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
 
     ws.on('open', () => {
       attempt = 0;
+      telemetry.record('open', url);
       log(`connected to ${url}`);
       // Watch our own liveness (#146): a half-open socket never fires 'close', so without
       // this ping loop a dropped network leaves the daemon falsely "connected" and offline
@@ -610,21 +650,28 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         getConfig,
         setConfig,
         requestRestart,
+        telemetry,
+        machine: config.machineName,
       }).catch((err) => {
         log(
           `dispatch error: ${err instanceof Error ? err.message : String(err)}`,
         );
       });
     });
-    ws.on('close', () => {
+    ws.on('close', (code: number, reason: Buffer) => {
       if (heartbeatTimer) {
         clearInterval(heartbeatTimer);
         heartbeatTimer = null;
       }
       if (socket === ws) socket = null;
+      const why = reason?.length
+        ? `${code} ${reason.toString()}`
+        : String(code);
+      telemetry.record('close', why);
       scheduleReconnect();
     });
     ws.on('error', (err: Error) => {
+      telemetry.record('error', err.message);
       log(`socket error: ${err.message}`);
       // A 'close' follows and drives reconnection.
     });

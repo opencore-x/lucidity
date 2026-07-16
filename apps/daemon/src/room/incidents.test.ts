@@ -1,0 +1,344 @@
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { IncidentTurn } from '@lucidity/shared';
+import type { LucidHarness } from '@lucidity/runtime';
+import {
+  classifyTurn,
+  buildIncidentBundle,
+  writeIncidentBundle,
+  type DaemonTurnView,
+  type IncidentBundle,
+} from './incidents.js';
+import { dispatchRequest, type DispatchDeps } from './client.js';
+import { RoomTelemetry } from './telemetry.js';
+import { TurnLogStore } from '../turnLog.js';
+
+const rid = (n: number) =>
+  `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
+
+function phone(
+  over: Partial<IncidentTurn> & { requestId: string },
+): IncidentTurn {
+  return { kind: 'ask', startedAt: 1000, state: 'sent', ...over };
+}
+
+const daemon = (over: Partial<DaemonTurnView> = {}): DaemonTurnView => ({
+  exists: false,
+  terminated: false,
+  maxSeq: 0,
+  frameCount: 0,
+  ...over,
+});
+
+// ── classifyTurn — the join decides the class from requestId/seq/terminal, never the clock ──
+
+test('outbound-loss: no turn log + the phone gave up or sent via a dead outbox', () => {
+  assert.equal(
+    classifyTurn(
+      phone({ requestId: rid(1), state: 'lost', staleSend: true }),
+      daemon(),
+    ),
+    'outbound-loss',
+  );
+  assert.equal(
+    classifyTurn(
+      phone({ requestId: rid(1), state: 'lost', transport: 'outbox' }),
+      daemon(),
+    ),
+    'outbound-loss',
+  );
+  assert.equal(
+    classifyTurn(phone({ requestId: rid(1), state: 'timeout' }), daemon()),
+    'outbound-loss',
+  );
+});
+
+test('inbound-loss: the Mac finished (or wrote more) but the phone settled short', () => {
+  // Daemon terminated, phone never reached done.
+  assert.equal(
+    classifyTurn(
+      phone({ requestId: rid(1), state: 'lost', seq: 2 }),
+      daemon({ exists: true, terminated: true, maxSeq: 5, frameCount: 5 }),
+    ),
+    'inbound-loss',
+  );
+  // Daemon still open but ahead of the phone's seq high-water.
+  assert.equal(
+    classifyTurn(
+      phone({ requestId: rid(1), state: 'streaming', seq: 3 }),
+      daemon({ exists: true, terminated: false, maxSeq: 7, frameCount: 7 }),
+    ),
+    'inbound-loss',
+  );
+});
+
+test('session-reset overrides delivery — a memoryless answer is its own class', () => {
+  assert.equal(
+    classifyTurn(
+      phone({ requestId: rid(1), state: 'done', sessionReset: true, seq: 4 }),
+      daemon({ exists: true, terminated: true, maxSeq: 4, frameCount: 4 }),
+    ),
+    'session-reset',
+  );
+});
+
+test('ok: a clean done, and a delivered daemon error, are not connection failures', () => {
+  assert.equal(
+    classifyTurn(
+      phone({ requestId: rid(1), state: 'done' }),
+      daemon({ exists: true, terminated: true, maxSeq: 3, frameCount: 3 }),
+    ),
+    'ok',
+  );
+  assert.equal(
+    classifyTurn(
+      phone({ requestId: rid(1), state: 'error' }),
+      daemon({ exists: true, terminated: true, maxSeq: 1, frameCount: 1 }),
+    ),
+    'ok',
+  );
+  // A buffered ask completes with no turn log and no frames — must NOT read as outbound-loss.
+  assert.equal(
+    classifyTurn(
+      phone({ requestId: rid(1), state: 'done', frames: 0 }),
+      daemon(),
+    ),
+    'ok',
+  );
+});
+
+test('cancelled and pending are neither delivered nor lost', () => {
+  assert.equal(
+    classifyTurn(phone({ requestId: rid(1), state: 'cancelled' }), daemon()),
+    'cancelled',
+  );
+  // Sent, no log yet, phone hasn't given up — too early to call.
+  assert.equal(
+    classifyTurn(phone({ requestId: rid(1), state: 'sent' }), daemon()),
+    'pending',
+  );
+  // Mac still working, phone caught up to its output.
+  assert.equal(
+    classifyTurn(
+      phone({ requestId: rid(1), state: 'streaming', seq: 4 }),
+      daemon({ exists: true, maxSeq: 4, frameCount: 4 }),
+    ),
+    'pending',
+  );
+});
+
+// ── buildIncidentBundle — the join, the headline, and the verdict ──
+
+function stubLogs(map: Record<string, DaemonTurnView>) {
+  return {
+    read(requestId: string) {
+      const v = map[requestId] ?? daemon();
+      return {
+        exists: v.exists,
+        terminated: v.terminated,
+        maxSeq: v.maxSeq,
+        frames: Array.from({ length: v.frameCount }, (_, i) => ({
+          seq: i + 1,
+        })),
+      };
+    },
+  };
+}
+
+test('bundle headlines the most severe turn and states the offending requestId', () => {
+  const ledger: IncidentTurn[] = [
+    phone({ requestId: rid(1), state: 'lost', seq: 1 }), // inbound-loss
+    phone({
+      requestId: rid(2),
+      state: 'lost',
+      staleSend: true,
+      transport: 'outbox',
+    }), // outbound-loss
+    phone({ requestId: rid(3), state: 'done' }), // ok
+  ];
+  const bundle = buildIncidentBundle({
+    ledger,
+    turnLogs: stubLogs({
+      [rid(1)]: daemon({
+        exists: true,
+        terminated: true,
+        maxSeq: 6,
+        frameCount: 6,
+      }),
+    }),
+    timeline: [],
+    machine: 'Mac mini',
+    now: () => 1_700_000_000_000,
+  });
+  assert.equal(bundle.class, 'outbound-loss'); // severity 4 wins over inbound-loss
+  assert.equal(bundle.requestId, rid(2));
+  assert.match(bundle.summary, /^outbound-loss: /);
+  assert.ok(bundle.summary.includes(rid(2)));
+  assert.equal(bundle.machine, 'Mac mini');
+  assert.equal(bundle.turns.length, 3);
+  assert.equal(
+    bundle.turns.find((t) => t.requestId === rid(1))!.class,
+    'inbound-loss',
+  );
+  assert.equal(
+    bundle.turns.find((t) => t.requestId === rid(1))!.recoverable,
+    true,
+  );
+});
+
+test('focusRequestId overrides severity — the flagged turn is headlined', () => {
+  const ledger: IncidentTurn[] = [
+    phone({ requestId: rid(1), state: 'lost', seq: 1 }), // inbound-loss (flagged)
+    phone({ requestId: rid(2), state: 'lost', staleSend: true }), // outbound-loss (worse)
+  ];
+  const bundle = buildIncidentBundle({
+    ledger,
+    turnLogs: stubLogs({
+      [rid(1)]: daemon({
+        exists: true,
+        terminated: true,
+        maxSeq: 6,
+        frameCount: 6,
+      }),
+    }),
+    timeline: [],
+    machine: 'Mac',
+    focusRequestId: rid(1),
+    now: () => 1,
+  });
+  assert.equal(bundle.requestId, rid(1));
+  assert.equal(bundle.class, 'inbound-loss');
+});
+
+test('a clean ledger yields a no-incident bundle', () => {
+  const bundle = buildIncidentBundle({
+    ledger: [phone({ requestId: rid(1), state: 'done' })],
+    turnLogs: stubLogs({}),
+    timeline: [],
+    machine: 'Mac',
+    now: () => 1,
+  });
+  assert.equal(bundle.class, 'ok');
+  assert.equal(bundle.requestId, null);
+  assert.match(bundle.summary, /no incident/);
+});
+
+// ── writeIncidentBundle — durable, sortable, never throws ──
+
+test('writeIncidentBundle writes a sortable file and round-trips', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-incidents-'));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  const bundle = {
+    summary: 's',
+    class: 'inbound-loss',
+    requestId: rid(1),
+    turns: [],
+  } as unknown as IncidentBundle;
+  const path = writeIncidentBundle(bundle, dir, () => 1_700_000_000_000);
+  assert.ok(path);
+  assert.ok(path!.endsWith('.json'));
+  assert.ok(!path!.includes(':')); // colons stripped so it's filesystem-safe
+  const round = JSON.parse(readFileSync(path!, 'utf8'));
+  assert.equal(round.summary, 's');
+});
+
+test('writeIncidentBundle never throws on an unwritable dir', () => {
+  const path = writeIncidentBundle(
+    {} as IncidentBundle,
+    '/proc/nonexistent/incidents',
+    () => 1,
+  );
+  assert.equal(path, null);
+});
+
+// ── dispatchRequest end-to-end — the phone's frame in, a bundle on disk out ──
+
+const fakeHarness = (): LucidHarness =>
+  ({
+    ask: async () => ({ text: '', sessionId: 's', costUsd: 0 }),
+    askStream: async function* () {},
+    briefing: async () => ({ text: '', costUsd: 0 }),
+    briefingStream: async function* () {},
+    journal: async () => ({ entries: [], nextBefore: undefined }),
+  }) as unknown as LucidHarness;
+
+test('an incident request joins the turn log and writes a bundle', async () => {
+  const turnsDir = mkdtempSync(join(tmpdir(), 'lucid-turns-'));
+  const incidentsDir = mkdtempSync(join(tmpdir(), 'lucid-incidents-'));
+  after(() => {
+    rmSync(turnsDir, { recursive: true, force: true });
+    rmSync(incidentsDir, { recursive: true, force: true });
+  });
+  const turnLogs = new TurnLogStore({ dir: turnsDir });
+  // Turn rid(1) ran to completion on the Mac (seq 1..3, terminal done).
+  turnLogs.append(rid(1), { type: 'delta', requestId: rid(1), text: 'he' });
+  turnLogs.append(rid(1), { type: 'delta', requestId: rid(1), text: 'llo' });
+  turnLogs.append(rid(1), { type: 'done', requestId: rid(1), text: 'hello' });
+
+  const sent: Record<string, unknown>[] = [];
+  const deps: DispatchDeps = {
+    harness: fakeHarness(),
+    askContext: async () => ({}) as never,
+    briefingContext: async () => ({}) as never,
+    send: (o) => sent.push(o as Record<string, unknown>),
+    sendRaw: () => {},
+    turnLogs,
+    telemetry: new RoomTelemetry(),
+    machine: 'Mac mini',
+    incidentsDir,
+  };
+
+  const req = {
+    id: rid(99),
+    kind: 'incident',
+    ledger: [
+      // Phone gave up at seq 1 though the Mac finished at seq 3 → inbound-loss, recoverable.
+      {
+        requestId: rid(1),
+        kind: 'ask',
+        startedAt: 1000,
+        state: 'lost',
+        seq: 1,
+        frames: 1,
+      },
+      // Never reached the Mac (no log) and the send was stale → outbound-loss.
+      {
+        requestId: rid(2),
+        kind: 'code',
+        startedAt: 2000,
+        state: 'lost',
+        staleSend: true,
+        transport: 'outbox',
+      },
+    ],
+    reason: 'manual tap',
+  };
+  await dispatchRequest(JSON.stringify(req), deps);
+
+  // Acked back to the phone with the class it found.
+  const ack = sent.find((m) => m.kind === 'incident');
+  assert.ok(ack, 'expected an incident ack');
+  assert.equal(ack!.written, true);
+  assert.equal(ack!.requestId, rid(99));
+  assert.match(String(ack!.summary), /outbound-loss/);
+
+  // A bundle landed on disk with the correct join.
+  const files = readdirSync(incidentsDir).filter((f) => f.endsWith('.json'));
+  assert.equal(files.length, 1);
+  const bundle = JSON.parse(
+    readFileSync(join(incidentsDir, files[0]!), 'utf8'),
+  );
+  assert.equal(bundle.class, 'outbound-loss');
+  assert.equal(bundle.requestId, rid(2));
+  assert.equal(bundle.machine, 'Mac mini');
+  assert.equal(bundle.reason, 'manual tap');
+  const a = bundle.turns.find(
+    (t: { requestId: string }) => t.requestId === rid(1),
+  );
+  assert.equal(a.class, 'inbound-loss');
+  assert.equal(a.daemon.maxSeq, 3);
+  assert.equal(a.daemon.terminated, true);
+});
