@@ -235,6 +235,7 @@ export default function CodeScreen() {
     cloneRepo,
     getSnapshot,
     getDiagLog,
+    getLedger,
   } = useLucid();
   const messages = activeRepo != null ? (sessions[activeRepo] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
@@ -562,6 +563,7 @@ export default function CodeScreen() {
         onClose={() => setDiagOpen(false)}
         getSnapshot={getSnapshot}
         getDiagLog={getDiagLog}
+        getLedger={getLedger}
         scheme={scheme}
         colors={colors}
       />

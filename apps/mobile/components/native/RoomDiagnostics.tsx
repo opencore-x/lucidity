@@ -3,7 +3,8 @@ import { View, Text, Pressable, ScrollView, Modal } from 'react-native';
 import { Host, Button as UIButton } from '@expo/ui/swift-ui';
 import { buttonStyle } from '@/lib/ui/modifiers';
 import * as Clipboard from 'expo-clipboard';
-import { roomWsUrl, type RoomSnapshot, type RoomDiagEvent, type RoomStatus, type RoomDiagKind } from '@/lib/roomClient';
+import { roomWsUrl, type RoomSnapshot, type RoomDiagEvent, type RoomStatus, type RoomDiagKind, type TurnRecord } from '@/lib/roomClient';
+import type { TurnState } from '@/lib/flightRecorder';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { useEnvStore, PROD_API_URL } from '@/stores/envStore';
 import { COLORS } from '@/lib/theme';
@@ -88,6 +89,31 @@ const KIND_COLOR: Partial<Record<RoomDiagKind, string>> = {
   'session-reset': RED,
 };
 
+// Per-turn state colours for the ledger section — green = delivered, red = failed/degraded.
+const TURN_STATE_COLOR: Record<TurnState, string> = {
+  queued: GRAY,
+  sent: '#0A84FF',
+  streaming: AMBER,
+  done: GREEN,
+  recovered: GREEN,
+  timeout: RED,
+  lost: RED,
+  cancelled: MUTED,
+  error: RED,
+};
+
+/** Compact flag string for a turn: the outbound/degradation tells that survive the daemon join
+ *  (stale send, session-reset, retry, pull) plus the seq high-water when frames streamed. */
+function turnFlags(t: TurnRecord): string {
+  const flags: string[] = [];
+  if (t.transport === 'outbox') flags.push(t.staleSend ? 'stale-send' : 'outbox');
+  if (t.frames > 0) flags.push(`seq${t.seq}`);
+  if (t.sessionReset) flags.push('reset');
+  if (t.retried) flags.push('retry');
+  if (t.pulled) flags.push('pull');
+  return flags.join(' ');
+}
+
 function ago(now: number, t: number | null): string {
   if (t == null) return '—';
   const s = Math.max(0, Math.round((now - t) / 1000));
@@ -101,7 +127,13 @@ function clock(at: number): string {
   return new Date(at).toISOString().substring(11, 23);
 }
 
-function buildDump(apiUrl: string, roomTarget: string, snap: RoomSnapshot, log: readonly RoomDiagEvent[]): string {
+function buildDump(
+  apiUrl: string,
+  roomTarget: string,
+  snap: RoomSnapshot,
+  log: readonly RoomDiagEvent[],
+  ledger: readonly TurnRecord[],
+): string {
   const now = Date.now();
   const lines: string[] = [];
   lines.push(`Lucid room diagnostics @ ${new Date(now).toISOString()}`);
@@ -120,8 +152,18 @@ function buildDump(apiUrl: string, roomTarget: string, snap: RoomSnapshot, log: 
       `maxInboundGap=${Math.round(snap.longestInboundGapMs / 1000)}s`,
   );
   lines.push(`counters: ${Object.entries(snap.counters).map(([k, v]) => `${k}=${v}`).join(' ')}`);
+  // The per-message ledger (#314) — keyed by requestId so it joins to the daemon's turn log.
+  lines.push('--- turns (newest last) ---');
+  for (const t of ledger) {
+    const flags = turnFlags(t);
+    lines.push(
+      `${clock(t.startedAt)}  ${t.kind.padEnd(8)} ${t.state.padEnd(10)} ${t.requestId}` +
+        `${flags ? `  ${flags}` : ''}`,
+    );
+  }
   lines.push('--- log (newest last) ---');
-  for (const e of log) lines.push(`${clock(e.at)}  ${e.kind}${e.detail ? `  ${e.detail}` : ''}`);
+  for (const e of log)
+    lines.push(`${clock(e.at)}  ${e.kind}${e.requestId ? ` <${e.requestId.slice(0, 8)}>` : ''}${e.detail ? `  ${e.detail}` : ''}`);
   return lines.join('\n');
 }
 
@@ -153,6 +195,7 @@ export function RoomDiagnostics({
   onClose,
   getSnapshot,
   getDiagLog,
+  getLedger,
   scheme,
   colors,
 }: {
@@ -160,6 +203,7 @@ export function RoomDiagnostics({
   onClose: () => void;
   getSnapshot: () => RoomSnapshot | null;
   getDiagLog: () => readonly RoomDiagEvent[];
+  getLedger: () => readonly TurnRecord[];
   scheme: 'dark' | 'light';
   colors: { card: string; border: string };
 }) {
@@ -169,6 +213,7 @@ export function RoomDiagnostics({
   const roomTarget = roomFollowsEnv ? apiUrl : PROD_API_URL;
   const [snap, setSnap] = React.useState<RoomSnapshot | null>(null);
   const [log, setLog] = React.useState<readonly RoomDiagEvent[]>([]);
+  const [ledger, setLedger] = React.useState<readonly TurnRecord[]>([]);
   const [now, setNow] = React.useState(() => Date.now());
   const [copied, setCopied] = React.useState(false);
   const fg = COLORS[scheme].foreground;
@@ -178,17 +223,18 @@ export function RoomDiagnostics({
     const tick = () => {
       setSnap(getSnapshot());
       setLog(getDiagLog().slice(-160));
+      setLedger(getLedger());
       setNow(Date.now());
     };
     tick();
     const id = setInterval(tick, POLL_MS);
     return () => clearInterval(id);
-  }, [visible, getSnapshot, getDiagLog]);
+  }, [visible, getSnapshot, getDiagLog, getLedger]);
 
   const copy = () => {
     const s = getSnapshot();
     if (!s) return;
-    void Clipboard.setStringAsync(buildDump(apiUrl, roomTarget, s, getDiagLog()));
+    void Clipboard.setStringAsync(buildDump(apiUrl, roomTarget, s, getDiagLog(), getLedger()));
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
@@ -255,7 +301,28 @@ export function RoomDiagnostics({
                 {Object.entries(snap.counters).map(([k, v]) => `${k}:${v}`).join('  ')}
               </Text>
 
-              <View style={{ height: 1, backgroundColor: colors.border, marginBottom: 6 }} />
+              {/* Per-message ledger (#314): every prompt turn's outcome, newest first. This is
+                  the phone half of an incident bundle — copy joins it to the daemon's turn log. */}
+              <Text style={{ color: MUTED, fontSize: 11, marginBottom: 4 }}>
+                Recent turns ({ledger.length})
+              </Text>
+              {ledger.length ? (
+                [...ledger].reverse().slice(0, 14).map((t) => {
+                  const flags = turnFlags(t);
+                  return (
+                    <View key={t.requestId} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 1.5 }}>
+                      <Text style={{ color: MUTED, fontSize: 11, fontFamily: 'Menlo' }}>{ago(now, t.startedAt)}</Text>
+                      <Text style={{ color: fg, fontSize: 11, fontFamily: 'Menlo', width: 56 }} numberOfLines={1}>{t.kind}</Text>
+                      <Text style={{ color: TURN_STATE_COLOR[t.state] ?? fg, fontSize: 11, fontFamily: 'Menlo', fontWeight: '600', width: 66 }}>{t.state}</Text>
+                      {flags ? <Text style={{ color: t.staleSend ? RED : MUTED, fontSize: 11, fontFamily: 'Menlo', flex: 1 }} numberOfLines={1}>{flags}</Text> : null}
+                    </View>
+                  );
+                })
+              ) : (
+                <Text style={{ color: MUTED, fontSize: 12, marginBottom: 4 }}>No turns yet.</Text>
+              )}
+
+              <View style={{ height: 1, backgroundColor: colors.border, marginVertical: 6 }} />
               <ScrollView style={{ maxHeight: 320 }} showsVerticalScrollIndicator>
                 {[...log].reverse().map((e, i) => (
                   <View key={`${e.at}-${i}`} style={{ flexDirection: 'row', gap: 8, paddingVertical: 1.5 }}>

@@ -98,3 +98,15 @@ Neon PostgreSQL → Drizzle ORM (@lucidity/db) → Hono API (@lucidity/api)
 Single `.env` file at monorepo root. The API loads it via `tsx --env-file=../../.env`. Mobile uses `APP_ENV` to select config.
 
 Required variables: `DATABASE_URL`, `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY`, `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`.
+
+## Connection Diagnostics & Incidents
+
+Lucid's phone↔Mac connection has a flight recorder. When a chat turn fails or a socket misbehaves, an **incident bundle** is written to `~/.lucidity/incidents/<ISO-ts>.json` on the Mac (where the daemon and Claude Code both run). Each bundle is the phone's per-message ledger joined to the daemon's turn log, keyed by the prompt's uuidv7 `requestId`, plus the surrounding connection timeline.
+
+To diagnose a failure, read the newest file in that directory and reason about the join. Three failure classes:
+
+- **outbound-loss** — a `requestId` the phone marked `sent`/`stale-send` that the daemon's turn log never received. The prompt never reached the Mac (frozen socket / unflushed outbox).
+- **inbound-loss** — the daemon completed the turn (seq 1..N in its log) but the phone settled `timeout`/`lost`/"cut off". The reply exists and is recoverable via a `pull`.
+- **session-reset** — delivered, but the daemon answered from a fresh memoryless session (`freshStart`). The turn succeeded yet lost its thread memory.
+
+Correlate by `requestId`/`seq`, never wall-clock (phone and Mac clocks skew). A top-level `summary` field on each bundle states the class and the offending `requestId`. New incidents are surfaced automatically at session start by `.claude/hooks/incident-digest.sh`. The producer side is tracked as a Lucidity task (connection flight recorder); until it ships the directory stays empty and the hook is a no-op.
