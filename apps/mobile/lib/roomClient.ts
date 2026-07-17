@@ -45,7 +45,7 @@ export interface RepoRow {
   branch?: string;
   allowInPlace?: boolean;
   /** The repo's GitHub web base (`https://github.com/owner/repo`), when the daemon's `origin` is a
-   *  github.com remote. The Code tab's GitHub fab appends `/pulls`, `/issues`, `/projects`. Absent
+   *  github.com remote. The Code tab's GitHub fab opens it directly and appends `/issues`. Absent
    *  for non-GitHub repos and daemons predating the field. */
   htmlUrl?: string;
 }
