@@ -5,7 +5,13 @@
 // platform-agnostic (the file store + WebSocket are injected), so it loads without expo/RN.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LucidRoomClient, type AskCallbacks, type TurnRecord } from './roomClient';
+import {
+  LucidRoomClient,
+  collapseHeartbeats,
+  type AskCallbacks,
+  type RoomDiagEvent,
+  type TurnRecord,
+} from './roomClient';
 import type { FlightRecorderStore } from './flightRecorder';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
@@ -134,6 +140,20 @@ test('timeout → lost → recovered → done when a late frame arrives', async 
   const states = turn(client, id)!.transitions.map((t) => t.state);
   for (const s of ['sent', 'timeout', 'lost', 'recovered', 'streaming', 'done'])
     assert.ok(states.includes(s as never), `expected a ${s} transition, got ${states.join(',')}`);
+  client.close();
+});
+
+test('snapshot.lastTurnDropped flips true on an abandoned turn, clears on a newer done', async () => {
+  const { client, socket } = await makeClient({ firstTokenTimeoutMs: 10, lostGraceMs: 10 });
+  socket().open();
+  const id = client.ask('hi', NOOP);
+  await tick(50); // first-token deadline → lost, then grace elapses → gave up
+  assert.equal(turn(client, id)!.transitions.at(-1)!.detail, 'gave up');
+  assert.equal(client.snapshot().lastTurnDropped, true); // the drop a green dot would hide
+  // A newer turn that lands clears the signal — the dot goes green again.
+  const id2 = client.ask('hi again', NOOP);
+  socket().message({ type: 'done', requestId: id2, text: 'ok', seq: 1 });
+  assert.equal(client.snapshot().lastTurnDropped, false);
   client.close();
 });
 
@@ -288,4 +308,39 @@ test('a retryable pull-deferred error keeps the grace timer, so the turn still s
   await tick(60); // let the original grace window elapse
   assert.equal(turn(client, id)!.transitions.at(-1)!.detail, 'gave up'); // settled, not orphaned
   client.close();
+});
+
+test('collapseHeartbeats summarizes healthy runs but keeps anomalies + imbalance', () => {
+  const ev = (at: number, kind: RoomDiagEvent['kind'], detail?: string): RoomDiagEvent => ({
+    at,
+    kind,
+    detail,
+  });
+  // A long healthy run collapses to one summary carrying both counts.
+  const healthy: RoomDiagEvent[] = [];
+  for (let i = 0; i < 6; i++) {
+    healthy.push(ev(i * 1000, 'keepalive'), ev(i * 1000 + 100, 'pong'));
+  }
+  let out = collapseHeartbeats(healthy);
+  assert.equal(out.length, 1);
+  assert.match(out[0]!.detail!, /6 keepalive \/ 6 pong/);
+
+  // A `send` in the middle breaks the run — it and the context around it survive; both runs fold.
+  const withSend: RoomDiagEvent[] = [
+    ...healthy.slice(0, 12),
+    ev(5500, 'send', 'code'),
+    ...healthy.slice(0, 12).map((e) => ev(e.at + 6000, e.kind)),
+  ];
+  out = collapseHeartbeats(withSend);
+  assert.equal(out.filter((e) => e.kind === 'send').length, 1);
+  assert.equal(out.filter((e) => e.detail?.includes('collapsed')).length, 2);
+
+  // A short run (≤ MIN) is kept verbatim, not collapsed.
+  const shortRun: RoomDiagEvent[] = [ev(0, 'keepalive'), ev(1, 'pong'), ev(2, 'send', 'ask')];
+  assert.deepEqual(collapseHeartbeats(shortRun), shortRun);
+
+  // An imbalance (keepalives with no pong — a stale socket) stays visible in the counts.
+  const stale: RoomDiagEvent[] = [];
+  for (let i = 0; i < 6; i++) stale.push(ev(i * 1000, 'keepalive'));
+  assert.match(collapseHeartbeats(stale)[0]!.detail!, /6 keepalive \/ 0 pong/);
 });
