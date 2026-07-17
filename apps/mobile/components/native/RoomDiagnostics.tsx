@@ -362,15 +362,15 @@ export function RoomDiagnostics({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      {/* Tap the dimmed backdrop to dismiss; the sheet swallows its own taps (no-op onPress)
-          so touches inside it never reach the backdrop. */}
-      <Pressable
-        onPress={onClose}
-        style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' }}>
+      {/* Tap the dim area ABOVE the sheet to dismiss. The sheet is a plain View, NOT a Pressable —
+          a Pressable wrapper claims the touch responder and swallows the inner ScrollView's pan,
+          which is why the log wouldn't scroll. The backdrop is a separate sibling (so taps inside
+          the sheet never reach it) and the opaque sheet needs no dim of its own. */}
+      <View style={{ flex: 1, justifyContent: 'flex-end' }}>
+        <Pressable onPress={onClose} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }} />
         {/* Fixed height so the tab list below can flex:1 and scroll — the whole reason the event
             log used to clip: a shrink-to-fit sheet gives a flex child no room. */}
-        <Pressable
-          onPress={() => {}}
+        <View
           style={{
             height: '86%',
             backgroundColor: colors.card,
@@ -628,8 +628,8 @@ export function RoomDiagnostics({
           ) : (
             <Text style={{ color: MUTED, fontSize: 13 }}>No client yet.</Text>
           )}
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     </Modal>
   );
 }
