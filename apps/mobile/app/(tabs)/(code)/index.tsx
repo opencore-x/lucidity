@@ -312,6 +312,15 @@ export default function CodeScreen() {
   const activeMode: WorkspaceMode = activeRepo ? modeFor(activeRepo) : 'worktree';
   const inPlace = React.useMemo(() => inPlaceSupportOf(activeRow), [activeRow]);
   const activePrs = activeRepo ? prs[activeRepo] : undefined;
+  // The PR whose head is this session's branch — the "this work" PR. When it exists the GitHub fab's
+  // octocat goes yellow, the way the old branch-PR chip showed its #number in yellow.
+  const activeBranchPr = React.useMemo(
+    () =>
+      activePrs?.branch
+        ? activePrs.prs.find((p) => p.headRefName === activePrs.branch)
+        : undefined,
+    [activePrs]
+  );
 
   // Pull the repo's open PRs when the tab gains focus (or the active repo/mode changes while
   // focused), so the chip reflects the session you're looking at. Cheap and daemon-gated.
@@ -516,6 +525,7 @@ export default function CodeScreen() {
                     <GitHubFab
                       base={activeRow?.htmlUrl}
                       scheme={scheme}
+                      branchPrNumber={activeBranchPr?.number}
                       onOpenPrs={() => setPrSheetOpen(true)}
                     />
                     <SessionMenu
