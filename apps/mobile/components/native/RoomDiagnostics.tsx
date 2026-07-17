@@ -87,6 +87,7 @@ const KIND_COLOR: Partial<Record<RoomDiagKind, string>> = {
   suspend: AMBER,
   'stale-send': RED,
   'session-reset': RED,
+  'auto-incident': '#BF5AF2',
 };
 
 // Per-turn state colours for the ledger section — green = delivered, red = failed/degraded.

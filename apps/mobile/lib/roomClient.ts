@@ -75,7 +75,10 @@ export type RoomDiagKind =
   | 'stale-send'
   // The daemon answered from a FRESH, memoryless session because a `resume` handle produced
   // nothing in time — the silent conversation reset behind the #107 memory-wipe, now logged.
-  | 'session-reset';
+  | 'session-reset'
+  // A turn settled badly (cut off / memoryless) and the phone auto-filed an incident to the
+  // Mac with no tap (#314 step 5). Throttled hard so it can never spam.
+  | 'auto-incident';
 
 /** One connection-lifecycle event for the dev diagnostics panel. */
 export interface RoomDiagEvent {
@@ -185,6 +188,12 @@ export interface RoomClientOptions {
   /** WebSocket factory seam — defaults to the platform `WebSocket`. A test injects a fake to
    *  drive the connection lifecycle (open/message/close) without a real socket. */
   socketFactory?: (url: string, options?: { headers?: Record<string, string> }) => WebSocket;
+  /** Auto-file an incident to the Mac when a turn settles badly, with no tap (#314 step 5).
+   *  Default on; set false to require the manual paperplane only. Throttled either way. */
+  autoIncident?: boolean;
+  /** Grace window before a lost turn is truly abandoned. Defaults to {@link LOST_GRACE_MS};
+   *  a test shortens it to drive the give-up → auto-incident path quickly. */
+  lostGraceMs?: number;
 }
 
 // RN's WebSocket accepts an options bag (headers) as the 3rd arg; the DOM lib type doesn't model it.
@@ -235,6 +244,11 @@ const CODE_FIRST_TOKEN_TIMEOUT = 90_000; // coding turns can plan for a while be
 // session's ring can't bloat the frame (the wire schema caps it at 400).
 const INCIDENT_ACK_TIMEOUT = 15_000;
 const DIAG_INCIDENT_TAIL = 200;
+// Auto-incident guardrails (#314 step 5): a whole ledger rides on every incident, so ONE report
+// captures a whole burst — file at most this many per client lifetime, no more than one per gap.
+// Filing only writes a diagnostic bundle (no remediation), so the risk is spam, not the storm.
+const AUTO_INCIDENT_MIN_GAP_MS = 5 * 60 * 1000;
+const AUTO_INCIDENT_MAX_PER_SESSION = 3;
 
 // The room server pings every 15s and terminates a socket that doesn't answer.
 // React Native's WebSocket doesn't reliably auto-pong protocol pings, so we send a
@@ -336,6 +350,11 @@ export class LucidRoomClient {
   // the app was killed stays on record — the phone half of an incident bundle. Fed from the
   // same transition points that fire diag events; persistence is async and best-effort.
   private readonly recorder: FlightRecorder;
+  // Auto-incident throttle state (#314 step 5): when the last auto-report went out, how many
+  // this session, and which turns already triggered one — so a turn is never reported twice.
+  private autoIncidentAt = 0;
+  private autoIncidentCount = 0;
+  private readonly autoIncidentReported = new Set<string>();
 
   constructor(private readonly opts: RoomClientOptions) {
     this.recorder = new FlightRecorder({ store: opts.recorderStore });
@@ -472,6 +491,32 @@ export class LucidRoomClient {
         onIncident: handlers.onAck,
       },
       INCIDENT_ACK_TIMEOUT
+    );
+  }
+
+  /**
+   * Full-auto incident (#314 step 5): a turn just settled badly (abandoned as a cut-off, or
+   * answered from a fresh memoryless session), so file an incident with no tap. The daemon does
+   * the classifying + detector run; the phone only decides "this is worth a look" and ships the
+   * evidence. Guarded hard, because auto-anything on this socket has bitten before (the reconnect
+   * storm): only real prompt turns, only when the Mac can actually receive it, once per turn, and
+   * capped per session — one report carries the whole ledger, so a burst still files just one.
+   */
+  private maybeAutoIncident(requestId: string, why: string): void {
+    if (this.opts.autoIncident === false) return;
+    if (!this.recorder.get(requestId)) return; // not a tracked prompt turn (e.g. the incident send itself)
+    if (this.autoIncidentReported.has(requestId)) return; // this turn already triggered one
+    if (!this.daemonConnected) return; // can't deliver right now — a manual tap later still can
+    if (this.autoIncidentCount >= AUTO_INCIDENT_MAX_PER_SESSION) return;
+    const now = Date.now();
+    if (now - this.autoIncidentAt < AUTO_INCIDENT_MIN_GAP_MS) return;
+    this.autoIncidentReported.add(requestId);
+    this.autoIncidentAt = now;
+    this.autoIncidentCount += 1;
+    this.diag('auto-incident', why, requestId);
+    this.sendIncident(
+      { onAck: () => {}, onError: () => {} },
+      { focusRequestId: requestId, reason: `auto: ${why}` }
     );
   }
 
@@ -918,6 +963,7 @@ export class LucidRoomClient {
         this.recorder.sessionReset(ev.requestId);
       }
       this.recorder.done(ev.requestId, seq);
+      if (freshStart) this.maybeAutoIncident(ev.requestId, 'session reset'); // #314 step 5
       this.finish(ev.requestId);
       cb.onDone(full, { sessionId: ev.sessionId, costUsd: ev.costUsd, freshStart });
     } else if (ev.type === 'cancelled') {
@@ -964,6 +1010,7 @@ export class LucidRoomClient {
       if (isPull) {
         this.diag('lost', 'pull unrecoverable', ev.requestId);
         this.recorder.gaveUp(ev.requestId);
+        this.maybeAutoIncident(ev.requestId, 'turn cut off'); // #314 step 5
         this.finish(ev.requestId);
         cb.onGaveUp?.();
         return;
@@ -1055,7 +1102,7 @@ export class LucidRoomClient {
     id: string,
     cb: AskCallbacks,
     message: string,
-    graceMs: number = LOST_GRACE_MS
+    graceMs: number = this.opts.lostGraceMs ?? LOST_GRACE_MS
   ): void {
     if (this.lost.has(id)) return; // already in limbo (e.g. a second disconnect)
     this.lost.add(id);
@@ -1068,6 +1115,7 @@ export class LucidRoomClient {
     const timer = setTimeout(() => {
       if (!this.lost.has(id)) return; // recovered meanwhile
       this.recorder.gaveUp(id); // grace elapsed → the kept partial reply is now cut off
+      this.maybeAutoIncident(id, 'turn cut off'); // #314 step 5 — file before we forget it
       this.finish(id);
       cb.onGaveUp?.(); // grace elapsed with no recovery → settle as a cut-off reply
     }, graceMs);
