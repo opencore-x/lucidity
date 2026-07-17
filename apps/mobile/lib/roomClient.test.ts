@@ -1,0 +1,157 @@
+// Headless integration test for the room client's ledger wiring (#314). The FSM transitions are
+// unit-tested in flightRecorder.test.ts; this drives the REAL LucidRoomClient against a fake
+// WebSocket to prove each socket event maps to the right ledger transition — the wiring that
+// otherwise only shows up on a device. Runs under node:test via tsx: the client is now
+// platform-agnostic (the file store + WebSocket are injected), so it loads without expo/RN.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { LucidRoomClient, type AskCallbacks, type TurnRecord } from './roomClient';
+import type { FlightRecorderStore } from './flightRecorder';
+
+const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+
+/** A fake WebSocket the test drives by hand — open()/message()/drop() stand in for the network. */
+class FakeSocket {
+  onopen: (() => void) | null = null;
+  onmessage: ((e: { data: string }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  onclose: ((e: { code?: number }) => void) | null = null;
+  sent: string[] = [];
+  closed = false;
+  send(data: string): void {
+    this.sent.push(data);
+  }
+  close(): void {
+    this.closed = true;
+  }
+  open(): void {
+    this.onopen?.();
+  }
+  message(obj: unknown): void {
+    this.onmessage?.({ data: JSON.stringify(obj) });
+  }
+  drop(code = 1006): void {
+    this.onclose?.({ code });
+  }
+}
+
+/** An in-memory recorder store so persistence is observable without expo-file-system. */
+function memStore() {
+  const box: { saved: TurnRecord[] | null } = { saved: null };
+  const store: FlightRecorderStore = {
+    async load() {
+      return box.saved;
+    },
+    async save(records) {
+      box.saved = records;
+    },
+  };
+  return { store, box };
+}
+
+async function makeClient(opts: { firstTokenTimeoutMs?: number } = {}) {
+  const sockets: FakeSocket[] = [];
+  const { store, box } = memStore();
+  const client = new LucidRoomClient({
+    url: 'ws://test/api/room?role=phone',
+    getToken: async () => 'tok',
+    recorderStore: store,
+    firstTokenTimeoutMs: opts.firstTokenTimeoutMs,
+    socketFactory: () => {
+      const s = new FakeSocket();
+      sockets.push(s);
+      return s as unknown as WebSocket;
+    },
+  });
+  await client.connect(); // awaits the token, then creates the first fake socket
+  return { client, sockets, box, socket: () => sockets[sockets.length - 1]! };
+}
+
+function turn(client: LucidRoomClient, id: string): TurnRecord | undefined {
+  return client.getLedger().find((t) => t.requestId === id);
+}
+
+test('happy path: a socket ask streams to done in the ledger', async () => {
+  const { client, socket } = await makeClient();
+  socket().open();
+  const id = client.ask('hi', NOOP);
+  assert.equal(turn(client, id)!.state, 'sent');
+  assert.equal(turn(client, id)!.transport, 'socket');
+  socket().message({ type: 'delta', requestId: id, text: 'he', seq: 1 });
+  assert.equal(turn(client, id)!.state, 'streaming');
+  socket().message({ type: 'done', requestId: id, text: 'hello', seq: 2 });
+  const rec = turn(client, id)!;
+  assert.equal(rec.state, 'done');
+  assert.equal(rec.seq, 2);
+  assert.equal(rec.frames, 1);
+  client.close();
+});
+
+test('a send before the socket opens is queued, then flushed to sent on open', async () => {
+  const { client, socket } = await makeClient();
+  const id = client.ask('hi', NOOP); // status is 'connecting' → routed to the outbox
+  assert.equal(turn(client, id)!.state, 'queued');
+  assert.equal(turn(client, id)!.transport, 'outbox');
+  socket().open(); // onopen flushes the outbox
+  assert.equal(turn(client, id)!.state, 'sent');
+  client.close();
+});
+
+test('a drop mid-stream marks the turn lost', async () => {
+  const { client, socket } = await makeClient();
+  socket().open();
+  const id = client.ask('hi', NOOP);
+  socket().message({ type: 'delta', requestId: id, text: 'he', seq: 1 });
+  assert.equal(turn(client, id)!.state, 'streaming');
+  socket().drop();
+  assert.equal(turn(client, id)!.state, 'lost');
+  client.close();
+});
+
+test('timeout → lost → recovered → done when a late frame arrives', async () => {
+  const { client, socket } = await makeClient({ firstTokenTimeoutMs: 30 });
+  socket().open();
+  const id = client.ask('hi', NOOP);
+  await tick(60); // first-token deadline elapses with no frame
+  assert.equal(turn(client, id)!.state, 'lost'); // timeout → markLost
+  socket().message({ type: 'delta', requestId: id, text: 'he', seq: 1 }); // it wasn't dead
+  assert.equal(turn(client, id)!.state, 'streaming');
+  socket().message({ type: 'done', requestId: id, text: 'he', seq: 2 });
+  const states = turn(client, id)!.transitions.map((t) => t.state);
+  for (const s of ['sent', 'timeout', 'lost', 'recovered', 'streaming', 'done'])
+    assert.ok(states.includes(s as never), `expected a ${s} transition, got ${states.join(',')}`);
+  client.close();
+});
+
+test('a freshStart done is recorded as a session reset', async () => {
+  const { client, socket } = await makeClient();
+  socket().open();
+  const id = client.ask('hi', NOOP);
+  socket().message({ type: 'done', requestId: id, text: 'x', seq: 1, freshStart: true });
+  const rec = turn(client, id)!;
+  assert.equal(rec.state, 'done');
+  assert.equal(rec.sessionReset, true);
+  client.close();
+});
+
+test('the stop button records a cancelled turn', async () => {
+  const { client, socket } = await makeClient();
+  socket().open();
+  const id = client.ask('hi', NOOP);
+  client.stop(id);
+  assert.equal(turn(client, id)!.state, 'cancelled');
+  client.close();
+});
+
+test('the ledger persists to the injected store on background', async () => {
+  const { client, socket, box } = await makeClient();
+  socket().open();
+  const id = client.ask('hi', NOOP);
+  socket().message({ type: 'done', requestId: id, text: 'x', seq: 1 });
+  client.noteBackground(); // flushes the recorder
+  await tick(10);
+  assert.ok(box.saved, 'expected a persisted ledger');
+  assert.equal(box.saved!.find((t) => t.requestId === id)?.state, 'done');
+  client.close();
+});

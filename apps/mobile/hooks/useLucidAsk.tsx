@@ -15,6 +15,7 @@ import {
   type PrsResult,
 } from '@/lib/roomClient';
 import { loadSessions, saveSessions } from '@/lib/sessionStore';
+import { fileFlightRecorderStore } from '@/lib/flightRecorderStore';
 import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
 import type { ComposerImage } from '@/lib/imageAttachments';
 
@@ -241,6 +242,7 @@ function useLucidAskState() {
     const client = new LucidRoomClient({
       url,
       getToken: () => getTokenRef.current(),
+      recorderStore: fileFlightRecorderStore, // durable ledger (#314); the client stays expo-agnostic
       onStatus: (s) => {
         setStatus(s);
         if (s !== 'open') setDaemonConnected(false); // stale once our socket drops

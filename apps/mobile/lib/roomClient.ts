@@ -9,8 +9,7 @@ import type {
   DaemonConfigPatch,
   ConfigResponse,
 } from '@lucidity/shared';
-import { FlightRecorder, type TurnRecord } from './flightRecorder';
-import { fileFlightRecorderStore } from './flightRecorderStore';
+import { FlightRecorder, type TurnRecord, type FlightRecorderStore } from './flightRecorder';
 
 export type { PrInfo, DaemonConfigView, DaemonConfigPatch };
 export type { TurnRecord } from './flightRecorder';
@@ -172,6 +171,13 @@ export interface RoomClientOptions {
   firstTokenTimeoutMs?: number;
   /** Diagnostics tap (dev transparency panel) — fires on every connection lifecycle event. */
   onDiag?: (e: RoomDiagEvent) => void;
+  /** Persistence for the flight-recorder ledger (#314). The provider injects the file-backed
+   *  store; omitted (e.g. a headless test) → the ledger stays in memory. Keeping it injected
+   *  is also why this module has no expo-file-system import — it stays platform-agnostic. */
+  recorderStore?: FlightRecorderStore;
+  /** WebSocket factory seam — defaults to the platform `WebSocket`. A test injects a fake to
+   *  drive the connection lifecycle (open/message/close) without a real socket. */
+  socketFactory?: (url: string, options?: { headers?: Record<string, string> }) => WebSocket;
 }
 
 // RN's WebSocket accepts an options bag (headers) as the 3rd arg; the DOM lib type doesn't model it.
@@ -319,7 +325,7 @@ export class LucidRoomClient {
   private readonly recorder: FlightRecorder;
 
   constructor(private readonly opts: RoomClientOptions) {
-    this.recorder = new FlightRecorder({ store: fileFlightRecorderStore });
+    this.recorder = new FlightRecorder({ store: opts.recorderStore });
     void this.recorder.hydrate();
   }
 
@@ -441,9 +447,12 @@ export class LucidRoomClient {
       return;
     }
 
-    const ws = new (WebSocket as unknown as RNWebSocketCtor)(
+    const makeSocket =
+      this.opts.socketFactory ??
+      ((url: string, options?: { headers?: Record<string, string> }) =>
+        new (WebSocket as unknown as RNWebSocketCtor)(url, undefined, options));
+    const ws = makeSocket(
       this.opts.url,
-      undefined,
       token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
     );
     this.ws = ws;
@@ -848,11 +857,11 @@ export class LucidRoomClient {
         );
         this.recorder.sessionReset(ev.requestId);
       }
-      this.recorder.done(ev.requestId);
+      this.recorder.done(ev.requestId, seq);
       this.finish(ev.requestId);
       cb.onDone(full, { sessionId: ev.sessionId, costUsd: ev.costUsd, freshStart });
     } else if (ev.type === 'cancelled') {
-      this.recorder.cancelled(ev.requestId);
+      this.recorder.cancelled(ev.requestId, seq);
       this.finish(ev.requestId);
       cb.onCancelled?.();
     } else if (ev.type === 'error') {
@@ -900,7 +909,7 @@ export class LucidRoomClient {
         return;
       }
       this.diag('error', ev.message, ev.requestId);
-      this.recorder.error(ev.requestId, ev.message);
+      this.recorder.error(ev.requestId, ev.message, seq);
       this.finish(ev.requestId);
       cb.onError(ev.message);
     }
