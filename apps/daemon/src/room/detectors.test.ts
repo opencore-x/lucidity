@@ -158,6 +158,31 @@ test('SESSION_SWAP: reply on a different session id than we sent as resume', () 
   assert.equal(swaps[0]!.requestId, rid(1));
 });
 
+test('RECOVERY_STALL: pulled + abandoned though the Mac finished it (#178)', () => {
+  const turns: IncidentTurn[] = [
+    // pulled, still lost, and the Mac shows done → a stalled recovery
+    { requestId: rid(1), kind: 'code', startedAt: 1000, endedAt: 2000, state: 'lost', pulled: true },
+    // pulled + lost but the Mac did NOT finish it (it died) → not a stall, stays silent
+    { requestId: rid(2), kind: 'code', startedAt: 1000, endedAt: 2000, state: 'lost', pulled: true },
+    // lost + Mac done but never pulled → an ordinary inbound-loss, not a recovery failure
+    { requestId: rid(3), kind: 'code', startedAt: 1000, endedAt: 2000, state: 'lost' },
+  ];
+  const found = detectInvariants({
+    turns,
+    diag: [],
+    now: NOW,
+    snapshot: healthy,
+    daemonDone: new Set([rid(1), rid(3)]),
+  });
+  const stalls = found.filter((f) => f.invariant === 'RECOVERY_STALL');
+  assert.equal(stalls.length, 1);
+  assert.equal(stalls[0]!.requestId, rid(1));
+  assert.equal(stalls[0]!.scope, 'turn');
+  // Without the daemon-done set the detector can't tell a stall from a dead turn → silent.
+  const blind = detectInvariants({ turns, diag: [], now: NOW, snapshot: healthy });
+  assert.equal(blind.filter((f) => f.invariant === 'RECOVERY_STALL').length, 0);
+});
+
 test('several invariants co-fire, session-wide first', () => {
   const found = detectInvariants({
     turns: [

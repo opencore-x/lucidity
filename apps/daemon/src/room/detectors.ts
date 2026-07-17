@@ -22,7 +22,8 @@ export type Invariant =
   | 'HALF_OPEN' // open + echoing, but no inbound frame for far too long (background-freeze zombie)
   | 'SUSPEND_GAP' // the JS timers froze — a keepalive fired long after its interval
   | 'DEADLINE_COLLISION' // a resume deadline fired and the turn answered from a fresh session (#139)
-  | 'SESSION_SWAP'; // the reply came back on a different session id than we sent as resume
+  | 'SESSION_SWAP' // the reply came back on a different session id than we sent as resume
+  | 'RECOVERY_STALL'; // a pull was issued but the turn was still abandoned though the Mac finished it (#178)
 
 export interface InvariantFinding {
   invariant: Invariant;
@@ -32,11 +33,25 @@ export interface InvariantFinding {
   detail: string;
 }
 
+/** Session invariants that describe the connection STATE at incident time — they plausibly explain
+ *  every loss in the same bundle, so they belong in the offending turn's one-line summary tag. A
+ *  historical event (a past SUSPEND_GAP that may not have overlapped the turn at all) does not; it
+ *  stays in the full `findings` list as context but is not stapled to a specific turn's verdict. */
+export const SESSION_STATE_INVARIANTS: ReadonlySet<Invariant> = new Set<Invariant>([
+  'WRONG_ROOM',
+  'STALE_LIVE_SOCKET',
+  'HALF_OPEN',
+]);
+
 export interface DetectorEvidence {
   turns: IncidentTurn[];
   snapshot?: IncidentSnapshot;
   diag: IncidentDiagEvent[];
   now: number;
+  /** The requestIds the daemon's turn log shows finished with a real reply (`done`). Lets
+   *  RECOVERY_STALL tell a stalled recovery from a turn that genuinely died — the phone ledger
+   *  alone can't see the Mac's terminal type. Absent → RECOVERY_STALL stays silent. */
+  daemonDone?: ReadonlySet<string>;
 }
 
 // Mirrors the phone's roomClient thresholds so the daemon reasons about the same lines the phone
@@ -139,6 +154,34 @@ function sessionSwaps(turns: IncidentTurn[]): InvariantFinding[] {
     }));
 }
 
+function recoveryStalls(
+  turns: IncidentTurn[],
+  daemonDone?: ReadonlySet<string>,
+): InvariantFinding[] {
+  // The sharpest #178 signal, now that the phone records pull outcomes: a turn we PULLED to
+  // recover that still ended abandoned, while the Mac's log shows it finished with a real reply.
+  // That is the recovery machinery failing on a turn that was on disk and pullable — distinct from
+  // a turn that genuinely died (an `error` terminal, #179), which is why it's gated on `daemonDone`.
+  if (!daemonDone) return [];
+  return turns
+    .filter(
+      (t) =>
+        t.pulled === true &&
+        t.endedAt != null &&
+        (t.state === 'lost' || t.state === 'timeout') &&
+        daemonDone.has(t.requestId),
+    )
+    .map((t) => ({
+      invariant: 'RECOVERY_STALL' as const,
+      scope: 'turn' as const,
+      requestId: t.requestId,
+      detail: `Turn ${t.requestId.slice(
+        0,
+        8,
+      )} was pulled to recover but still settled '${t.state}', even though the Mac's turn log shows it finished with a real reply (done). The recovery gave up on a turn that was on disk and pullable — the core of #178. The reply is not lost; a re-pull or a fresh app launch should surface it. Check what the pull returned (its "got=N" line in the ledger) against the daemon's frames.`,
+    }));
+}
+
 /**
  * Run every invariant against the incident evidence and return the findings, session-wide first.
  * Empty when nothing tripped — the common, healthy case.
@@ -154,5 +197,6 @@ export function detectInvariants(ev: DetectorEvidence): InvariantFinding[] {
     ...session,
     ...deadlineCollisions(ev.turns),
     ...sessionSwaps(ev.turns),
+    ...recoveryStalls(ev.turns, ev.daemonDone),
   ];
 }
