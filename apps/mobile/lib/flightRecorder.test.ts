@@ -118,6 +118,51 @@ test('retry and pull flags', () => {
   assert.equal(rec.pulled, true);
 });
 
+test('pull records sinceSeq, frames received, and a done outcome (#178)', () => {
+  const r = new FlightRecorder(opts());
+  r.send('a', 'code', 'socket');
+  r.frame('a', 1); // one live frame before the drop
+  r.lost('a');
+  r.pull('a', 1); // resume from seq 1
+  r.frame('a', 2);
+  r.frame('a', 3); // the pull brought back two frames
+  r.done('a', 3);
+  const details = r
+    .get('a')!
+    .transitions.map((t) => t.detail)
+    .filter(Boolean);
+  assert.ok(details.includes('pull since=1'), details.join(' | '));
+  assert.ok(details.includes('pull since=1 got=2 → done'), details.join(' | '));
+});
+
+test('a pull that brings back nothing then gives up is the #178 tell', () => {
+  const r = new FlightRecorder(opts());
+  r.send('a', 'code', 'socket');
+  r.lost('a');
+  r.pull('a', 4);
+  // no frames come back — the daemon errored the pull
+  r.gaveUp('a', 'pull unrecoverable');
+  const details = r.get('a')!.transitions.map((t) => t.detail);
+  assert.ok(details.includes('pull since=4 got=0 → pull unrecoverable'), details.join(' | '));
+  assert.equal(details.at(-1), 'gave up'); // still stamps the cut-off
+});
+
+test('a deferred pull records what it fetched, and a re-pull starts fresh', () => {
+  const r = new FlightRecorder(opts());
+  r.send('a', 'code', 'socket');
+  r.lost('a');
+  r.pull('a', 2);
+  r.frame('a', 3); // one frame arrived before the daemon went offline
+  r.pullDeferred('a', 'daemon offline');
+  let details = r.get('a')!.transitions.map((t) => t.detail);
+  assert.ok(details.includes('pull since=2 got=1 → deferred (daemon offline)'), details.join(' | '));
+  // A re-issued pull accounts only for its own frames, not the earlier one's.
+  r.pull('a', 3);
+  r.done('a', 3);
+  details = r.get('a')!.transitions.map((t) => t.detail);
+  assert.ok(details.includes('pull since=3 got=0 → done'), details.join(' | '));
+});
+
 test('~N cap evicts oldest', () => {
   const r = new FlightRecorder({ ...opts(), maxTurns: 3 });
   for (const id of ['a', 'b', 'c', 'd']) r.send(id, 'ask', 'socket');
