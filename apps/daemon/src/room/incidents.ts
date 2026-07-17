@@ -8,7 +8,11 @@ import type {
 import type { TurnState } from '../turnLog.js';
 import { INCIDENTS_DIR } from '../config.js';
 import type { RoomTelemetryEvent } from './telemetry.js';
-import { detectInvariants, type InvariantFinding } from './detectors.js';
+import {
+  detectInvariants,
+  SESSION_STATE_INVARIANTS,
+  type InvariantFinding,
+} from './detectors.js';
 
 /**
  * The incident merge (#314, step 2): join the phone's per-message ledger to the daemon's turn
@@ -348,16 +352,30 @@ export function buildIncidentBundle(
 
   // Run the invariant detectors over the full evidence (#314 step 3). Session-wide findings
   // apply to every turn; the offender's own turn-scoped findings name why IT failed.
+  // Which turns the Mac actually finished with a real reply — RECOVERY_STALL needs this to tell a
+  // stalled recovery (reply on disk, pull failed) from a turn that genuinely died.
+  const daemonDone = new Set(
+    turns.filter((t) => t.daemon.terminalType === 'done').map((t) => t.requestId),
+  );
   const findings = detectInvariants({
     turns: opts.ledger,
     snapshot: opts.snapshot,
     diag: opts.diag ?? [],
     now: now(),
+    daemonDone,
   });
-  const relevant = findings.filter(
-    (f) =>
-      f.scope === 'session' || (offender && f.requestId === offender.requestId),
-  );
+  // The offender's one-line summary is tagged with its OWN turn-scoped findings plus session
+  // conditions that describe the connection state (WRONG_ROOM/STALE_LIVE_SOCKET/HALF_OPEN) — those
+  // plausibly explain its loss. A historical session event (a past SUSPEND_GAP that may not have
+  // overlapped this turn) is deliberately left out of the tag; it still rides in `findings`. With
+  // no offender, everything that tripped is named — there's no specific turn to mislead.
+  const relevant = offender
+    ? findings.filter(
+        (f) =>
+          (f.scope === 'turn' && f.requestId === offender.requestId) ||
+          (f.scope === 'session' && SESSION_STATE_INVARIANTS.has(f.invariant)),
+      )
+    : findings;
   const tag = relevant.length
     ? ` [${relevant.map((f) => f.invariant).join(', ')}]`
     : '';

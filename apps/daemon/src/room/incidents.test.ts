@@ -307,6 +307,47 @@ test('a done terminal is recoverable, and focus lists exactly the missed frames'
   assert.match(bundle.verdict.note, /recoverable via a pull/);
 });
 
+test('RECOVERY_STALL: a pulled, abandoned turn the Mac finished is named in the bundle (#178)', () => {
+  const bundle = buildIncidentBundle({
+    ledger: [
+      phone({ requestId: rid(1), state: 'lost', endedAt: 2000, seq: 2, pulled: true }),
+    ],
+    turnLogs: framesLog([
+      { seq: 1, type: 'delta', text: 'a' },
+      { seq: 2, type: 'delta', text: 'b' },
+      { seq: 3, type: 'done', text: 'the answer' },
+    ]),
+    timeline: [],
+    machine: 'Mac',
+    focusRequestId: rid(1),
+    now: () => 1,
+  });
+  assert.equal(bundle.verdict.terminalType, 'done');
+  assert.ok(
+    bundle.findings.some(
+      (f) => f.invariant === 'RECOVERY_STALL' && f.requestId === rid(1),
+    ),
+  );
+  assert.match(bundle.summary, /\[RECOVERY_STALL\]/);
+});
+
+test('a historical session SUSPEND_GAP is context, not stapled onto the turn summary', () => {
+  const bundle = buildIncidentBundle({
+    ledger: [phone({ requestId: rid(1), state: 'lost', seq: 1 })], // inbound-loss offender
+    turnLogs: stubLogs({
+      [rid(1)]: daemon({ exists: true, terminated: true, maxSeq: 6, frameCount: 6 }),
+    }),
+    timeline: [],
+    machine: 'Mac',
+    // Healthy live socket — nothing about the connection STATE tripped, only a past freeze.
+    snapshot: { status: 'open', daemonConnected: true, pongsSeen: 5, lastInboundAt: 1 },
+    diag: [{ at: 5, kind: 'suspend', detail: 'resumed after 120s suspended' }],
+    now: () => 1,
+  });
+  assert.ok(bundle.findings.some((f) => f.invariant === 'SUSPEND_GAP')); // still recorded as context
+  assert.doesNotMatch(bundle.summary, /SUSPEND_GAP/); // but not presented as this turn's cause
+});
+
 // ── writeIncidentBundle — durable, sortable, never throws ──
 
 test('writeIncidentBundle writes a sortable file and round-trips', () => {
