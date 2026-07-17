@@ -50,7 +50,9 @@ function memStore() {
   return { store, box };
 }
 
-async function makeClient(opts: { firstTokenTimeoutMs?: number } = {}) {
+async function makeClient(
+  opts: { firstTokenTimeoutMs?: number; autoIncident?: boolean; lostGraceMs?: number } = {}
+) {
   const sockets: FakeSocket[] = [];
   const { store, box } = memStore();
   const client = new LucidRoomClient({
@@ -58,6 +60,8 @@ async function makeClient(opts: { firstTokenTimeoutMs?: number } = {}) {
     getToken: async () => 'tok',
     recorderStore: store,
     firstTokenTimeoutMs: opts.firstTokenTimeoutMs,
+    autoIncident: opts.autoIncident,
+    lostGraceMs: opts.lostGraceMs,
     socketFactory: () => {
       const s = new FakeSocket();
       sockets.push(s);
@@ -67,6 +71,15 @@ async function makeClient(opts: { firstTokenTimeoutMs?: number } = {}) {
   await client.connect(); // awaits the token, then creates the first fake socket
   return { client, sockets, box, socket: () => sockets[sockets.length - 1]! };
 }
+
+/** How many auto-filed incident frames the phone has put on the wire. */
+function autoIncidents(socket: FakeSocket): Record<string, unknown>[] {
+  return socket.sent
+    .map((s) => JSON.parse(s) as Record<string, unknown>)
+    .filter((m) => m.kind === 'incident' && String(m.reason ?? '').startsWith('auto:'));
+}
+const presence = (socket: FakeSocket, daemonConnected: boolean) =>
+  socket.message({ type: 'presence', daemonConnected, machine: 'Mac' });
 
 function turn(client: LucidRoomClient, id: string): TurnRecord | undefined {
   return client.getLedger().find((t) => t.requestId === id);
@@ -184,5 +197,63 @@ test('sendIncident ships the ledger + snapshot and surfaces the daemon ack (#314
   assert.ok(ack, 'expected an ack');
   assert.equal(ack!.written, true);
   assert.match(ack!.summary!, /inbound-loss/);
+  client.close();
+});
+
+// ── Full-auto incidents (#314 step 5) — file with no tap, guarded hard ──
+
+test('a session-reset auto-files an incident when the Mac is reachable', async () => {
+  const { client, socket } = await makeClient();
+  socket().open();
+  presence(socket(), true);
+  const id = client.ask('hi', NOOP);
+  socket().message({ type: 'done', requestId: id, text: 'x', seq: 1, freshStart: true });
+  const auto = autoIncidents(socket());
+  assert.equal(auto.length, 1);
+  assert.equal(auto[0]!.focusRequestId, id);
+  assert.match(String(auto[0]!.reason), /session reset/);
+  client.close();
+});
+
+test('no auto-incident when the daemon is not in the room (undeliverable)', async () => {
+  const { client, socket } = await makeClient();
+  socket().open(); // daemon presence never announced → daemonConnected stays false
+  const id = client.ask('hi', NOOP);
+  socket().message({ type: 'done', requestId: id, text: 'x', seq: 1, freshStart: true });
+  assert.equal(autoIncidents(socket()).length, 0);
+  client.close();
+});
+
+test('autoIncident:false disables it — the manual paperplane still works', async () => {
+  const { client, socket } = await makeClient({ autoIncident: false });
+  socket().open();
+  presence(socket(), true);
+  const id = client.ask('hi', NOOP);
+  socket().message({ type: 'done', requestId: id, text: 'x', seq: 1, freshStart: true });
+  assert.equal(autoIncidents(socket()).length, 0);
+  client.close();
+});
+
+test('a burst of bad turns files ONE auto-incident (throttled, whole ledger rides along)', async () => {
+  const { client, socket } = await makeClient();
+  socket().open();
+  presence(socket(), true);
+  for (let i = 0; i < 3; i++) {
+    const id = client.ask('hi', NOOP);
+    socket().message({ type: 'done', requestId: id, text: 'x', seq: 1, freshStart: true });
+  }
+  assert.equal(autoIncidents(socket()).length, 1); // 5-min gap throttles the rest
+  client.close();
+});
+
+test('a turn that gives up (timeout → lost → gave up) auto-files', async () => {
+  const { client, socket } = await makeClient({ firstTokenTimeoutMs: 20, lostGraceMs: 30 });
+  socket().open();
+  presence(socket(), true);
+  const id = client.ask('hi', NOOP); // no frames ever arrive
+  await tick(90); // first-token deadline, then the (shortened) grace, both elapse
+  assert.equal(turn(client, id)!.state, 'lost');
+  assert.equal(autoIncidents(socket()).length, 1);
+  assert.match(String(autoIncidents(socket())[0]!.reason), /cut off/);
   client.close();
 });
