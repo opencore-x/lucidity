@@ -1,9 +1,14 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { IncidentTurn } from '@lucidity/shared';
+import type {
+  IncidentTurn,
+  IncidentSnapshot,
+  IncidentDiagEvent,
+} from '@lucidity/shared';
 import type { TurnState } from '../turnLog.js';
 import { INCIDENTS_DIR } from '../config.js';
 import type { RoomTelemetryEvent } from './telemetry.js';
+import { detectInvariants, type InvariantFinding } from './detectors.js';
 
 /**
  * The incident merge (#314, step 2): join the phone's per-message ledger to the daemon's turn
@@ -59,7 +64,7 @@ export interface IncidentVerdict {
 }
 
 export interface IncidentBundle {
-  /** The one-line class + offending requestId — the first thing Claude reads. */
+  /** The one-line class + offending requestId (+ any tripped invariants) — read first. */
   summary: string;
   class: IncidentClass;
   requestId: string | null;
@@ -67,8 +72,15 @@ export interface IncidentBundle {
   machine: string;
   reason?: string;
   verdict: IncidentVerdict;
+  /** Named invariants the detectors tripped (#314 step 3) — the specific "why" behind the class. */
+  findings: InvariantFinding[];
   turns: JoinedTurn[];
+  /** The daemon's connection timeline (its telemetry ring). */
   timeline: RoomTelemetryEvent[];
+  /** The phone socket's internals at incident time, when the frame carried them. */
+  snapshot?: IncidentSnapshot;
+  /** The tail of the phone's diag ring, when the frame carried it. */
+  phoneDiag?: IncidentDiagEvent[];
 }
 
 /** Severity for picking which turn a bundle headlines. Higher = worse. */
@@ -177,6 +189,9 @@ export interface BuildIncidentOptions {
   machine: string;
   focusRequestId?: string;
   reason?: string;
+  /** The phone socket snapshot + diag ring, when the frame carried them — feeds the detectors. */
+  snapshot?: IncidentSnapshot;
+  diag?: IncidentDiagEvent[];
   now?: () => number;
 }
 
@@ -224,9 +239,27 @@ export function buildIncidentBundle(
         note: `All ${turns.length} recorded turns delivered cleanly.`,
       };
 
+  // Run the invariant detectors over the full evidence (#314 step 3). Session-wide findings
+  // apply to every turn; the offender's own turn-scoped findings name why IT failed.
+  const findings = detectInvariants({
+    turns: opts.ledger,
+    snapshot: opts.snapshot,
+    diag: opts.diag ?? [],
+    now: now(),
+  });
+  const relevant = findings.filter(
+    (f) =>
+      f.scope === 'session' || (offender && f.requestId === offender.requestId),
+  );
+  const tag = relevant.length
+    ? ` [${relevant.map((f) => f.invariant).join(', ')}]`
+    : '';
+
   const summary = offender
-    ? `${offender.class}: ${offender.requestId} — ${noteFor(offender)}`
-    : `no incident — all ${turns.length} recorded turns delivered cleanly`;
+    ? `${offender.class}: ${offender.requestId} — ${noteFor(offender)}${tag}`
+    : findings.length
+      ? `no delivery failure, but invariants tripped${tag}`
+      : `no incident — all ${turns.length} recorded turns delivered cleanly`;
 
   return {
     summary,
@@ -236,8 +269,11 @@ export function buildIncidentBundle(
     machine: opts.machine,
     ...(opts.reason ? { reason: opts.reason } : {}),
     verdict,
+    findings,
     turns,
     timeline: opts.timeline,
+    ...(opts.snapshot ? { snapshot: opts.snapshot } : {}),
+    ...(opts.diag ? { phoneDiag: opts.diag } : {}),
   };
 }
 

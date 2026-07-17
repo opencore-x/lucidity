@@ -223,7 +223,26 @@ test('a clean ledger yields a no-incident bundle', () => {
   });
   assert.equal(bundle.class, 'ok');
   assert.equal(bundle.requestId, null);
+  assert.equal(bundle.findings.length, 0);
   assert.match(bundle.summary, /no incident/);
+});
+
+test('detector findings flow into the bundle and tag the summary (#314 step 3)', () => {
+  const bundle = buildIncidentBundle({
+    ledger: [phone({ requestId: rid(1), state: 'lost', staleSend: true })], // outbound-loss
+    turnLogs: stubLogs({}),
+    timeline: [],
+    machine: 'Mac',
+    // Socket open but the daemon isn't in the room → explains WHY every turn is lost.
+    snapshot: { status: 'open', daemonConnected: false, pongsSeen: 3 },
+    diag: [{ at: 5, kind: 'stale-send', requestId: rid(1) }],
+    now: () => 1,
+  });
+  assert.equal(bundle.class, 'outbound-loss');
+  assert.ok(bundle.findings.some((f) => f.invariant === 'WRONG_ROOM'));
+  assert.match(bundle.summary, /\[WRONG_ROOM\]/);
+  assert.equal(bundle.snapshot?.daemonConnected, false);
+  assert.equal(bundle.phoneDiag?.length, 1);
 });
 
 // ── writeIncidentBundle — durable, sortable, never throws ──
