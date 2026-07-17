@@ -122,6 +122,11 @@ export class FlightRecorder {
   private readonly scheduleSaveFn?: (flush: () => void) => void;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private dirty = false;
+  /** Transient (never persisted) tracking of an outstanding `pull` per turn: the seq it asked
+   *  from and the frame high-water when it began, so when the pull settles its outcome can be
+   *  annotated with how many frames it actually brought back (#178). Cleared on resolution or
+   *  eviction. */
+  private readonly activePull = new Map<string, { sinceSeq: number; baseFrames: number }>();
 
   constructor(opts: FlightRecorderOptions = {}) {
     this.store = opts.store;
@@ -234,10 +239,13 @@ export class FlightRecorder {
     this.markDirty();
   }
 
-  /** The recovery grace elapsed with no reply — the (kept) partial reply is now cut off. */
-  gaveUp(requestId: string): void {
+  /** The recovery grace elapsed (or a pull came back unrecoverable) — the kept partial reply is
+   *  now cut off. `reason` records WHY the give-up happened (e.g. 'pull unrecoverable' vs a silent
+   *  grace elapse) and is folded into the pull's outcome when one was outstanding. */
+  gaveUp(requestId: string, reason?: string): void {
     const rec = this.turns.get(requestId);
     if (!rec || TURN_TERMINAL.has(rec.state)) return;
+    this.resolvePull(rec, reason ?? 'gave up');
     rec.endedAt = this.now();
     this.push(rec, rec.state === 'timeout' ? 'timeout' : 'lost', rec.endedAt, 'gave up');
     this.markDirty();
@@ -261,12 +269,26 @@ export class FlightRecorder {
     this.markDirty();
   }
 
-  /** A durable `pull` was issued for this turn (re-fetch the tail from the daemon's log). */
-  pull(requestId: string): void {
+  /** A durable `pull` was issued for this turn (re-fetch the tail from the daemon's log) asking
+   *  for frames after `sinceSeq`. Records the ask and marks the frame high-water so the matching
+   *  resolution ({@link done}/{@link error}/{@link gaveUp}/{@link pullDeferred}) can report how
+   *  many frames it brought back — the decisive "did the pull return anything" signal (#178). */
+  pull(requestId: string, sinceSeq?: number): void {
     const rec = this.turns.get(requestId);
     if (!rec) return;
     rec.pulled = true;
-    this.annotate(rec, 'pull');
+    this.activePull.set(requestId, { sinceSeq: sinceSeq ?? 0, baseFrames: rec.frames });
+    this.annotate(rec, sinceSeq !== undefined ? `pull since=${sinceSeq}` : 'pull');
+    this.markDirty();
+  }
+
+  /** An in-flight pull was deferred (daemon offline / mid-reconnect) and will be re-issued once
+   *  the Mac is back. Records what it fetched before deferring, so a pull that keeps deferring is
+   *  visible in the ledger instead of looking like it never ran. */
+  pullDeferred(requestId: string, reason?: string): void {
+    const rec = this.turns.get(requestId);
+    if (!rec) return;
+    this.resolvePull(rec, `deferred${reason ? ` (${reason})` : ''}`);
     this.markDirty();
   }
 
@@ -311,9 +333,23 @@ export class FlightRecorder {
     // into the high-water so the ledger's seq matches what the phone actually processed, which
     // is what the incident merge compares against the turn log's maxSeq.
     if (typeof seq === 'number' && seq > rec.seq) rec.seq = seq;
+    // If a pull was in flight, close it out first so its frame-count/outcome is recorded before
+    // the terminal — a `done` after a pull that brought back 0 frames is the exact #178 tell.
+    this.resolvePull(rec, to);
     rec.endedAt = this.now();
     this.push(rec, to, rec.endedAt, detail);
     this.markDirty();
+  }
+
+  /** Close out the outstanding pull for a turn (if any), annotating the seq it asked from, how
+   *  many frames it brought back, and how it settled. Non-persisted bookkeeping — the annotation
+   *  it writes is what survives. */
+  private resolvePull(rec: TurnRecord, outcome: string): void {
+    const p = this.activePull.get(rec.requestId);
+    if (!p) return;
+    this.activePull.delete(rec.requestId);
+    const got = Math.max(0, rec.frames - p.baseFrames);
+    this.annotate(rec, `pull since=${p.sinceSeq} got=${got} → ${outcome}`);
   }
 
   /** Move to `state`, stamp `updatedAt`, and append to the (capped) timeline. */
@@ -343,7 +379,10 @@ export class FlightRecorder {
   private trim(): void {
     while (this.order.length > this.maxTurns) {
       const evicted = this.order.shift();
-      if (evicted !== undefined) this.turns.delete(evicted);
+      if (evicted !== undefined) {
+        this.turns.delete(evicted);
+        this.activePull.delete(evicted); // don't leak pull bookkeeping for an evicted turn
+      }
     }
   }
 

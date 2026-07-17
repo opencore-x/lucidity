@@ -478,7 +478,7 @@ export class LucidRoomClient {
           longestInboundGapMs: snap.longestInboundGapMs,
           url: snap.url,
         },
-        diag: this.diagLog.slice(-DIAG_INCIDENT_TAIL),
+        diag: this.incidentDiag(opts?.focusRequestId),
         ...(opts?.focusRequestId ? { focusRequestId: opts.focusRequestId } : {}),
         ...(opts?.reason ? { reason: opts.reason } : {}),
       },
@@ -518,6 +518,29 @@ export class LucidRoomClient {
       { onAck: () => {}, onError: () => {} },
       { focusRequestId: requestId, reason: `auto: ${why}` }
     );
+  }
+
+  /**
+   * The diag events to ship with an incident. Always the recent tail; plus — so a focus turn
+   * that's minutes old isn't invisible when its own send/lost/pull/recover events have aged past
+   * the tail (#178) — every still-retained event that either carries the focus id or falls inside
+   * the focus turn's window (which pulls in the interleaved background/suspend/close context that
+   * actually explains the failure). Deduped, time-ordered, bounded by what the ring still holds.
+   */
+  private incidentDiag(focusRequestId?: string): RoomDiagEvent[] {
+    const tail = this.diagLog.slice(-DIAG_INCIDENT_TAIL);
+    if (!focusRequestId) return tail;
+    const rec = this.recorder.get(focusRequestId);
+    if (!rec) return tail;
+    const from = rec.startedAt;
+    const to = rec.endedAt ?? rec.updatedAt;
+    const inTail = new Set(tail);
+    const focusSlice = this.diagLog.filter(
+      (e) =>
+        !inTail.has(e) && (e.requestId === focusRequestId || (e.at >= from && e.at <= to)),
+    );
+    if (focusSlice.length === 0) return tail;
+    return [...focusSlice, ...tail].sort((a, b) => a.at - b.at);
   }
 
   private diag(kind: RoomDiagKind, detail?: string, requestId?: string): void {
@@ -986,6 +1009,7 @@ export class LucidRoomClient {
         if (isPull) {
           this.pulling.delete(ev.requestId);
           this.diag('retry', 'pull deferred (daemon offline)', ev.requestId);
+          this.recorder.pullDeferred(ev.requestId, 'daemon offline');
           return;
         }
         // Otherwise resend the ORIGINAL request once — but ONLY for a turn that has produced no
@@ -1015,7 +1039,7 @@ export class LucidRoomClient {
       // the partial text and offer Resend — rather than flashing a red error.
       if (isPull) {
         this.diag('lost', 'pull unrecoverable', ev.requestId);
-        this.recorder.gaveUp(ev.requestId);
+        this.recorder.gaveUp(ev.requestId, 'pull unrecoverable');
         this.maybeAutoIncident(ev.requestId, 'turn cut off'); // #314 step 5
         this.finish(ev.requestId);
         cb.onGaveUp?.();
@@ -1120,7 +1144,7 @@ export class LucidRoomClient {
     (cb.onInterrupted ?? cb.onError)(message);
     const timer = setTimeout(() => {
       if (!this.lost.has(id)) return; // recovered meanwhile
-      this.recorder.gaveUp(id); // grace elapsed → the kept partial reply is now cut off
+      this.recorder.gaveUp(id, 'grace elapsed'); // no recovery in the window → cut off
       this.maybeAutoIncident(id, 'turn cut off'); // #314 step 5 — file before we forget it
       this.finish(id);
       cb.onGaveUp?.(); // grace elapsed with no recovery → settle as a cut-off reply
@@ -1174,7 +1198,7 @@ export class LucidRoomClient {
       sinceSeq,
     });
     this.diag('send', 'pull', targetId);
-    this.recorder.pull(targetId);
+    this.recorder.pull(targetId, sinceSeq);
     if (this.ws && this.status === 'open' && !this.isSocketLikelyDead()) {
       this.ws.send(payload);
     } else {
