@@ -190,12 +190,21 @@ export function DiagDot({ onPress, getSnapshot }: { onPress: () => void; getSnap
   );
 }
 
+type IncidentSend = (
+  handlers: {
+    onAck: (ack: { written: boolean; path?: string; summary?: string }) => void;
+    onError?: (message: string) => void;
+  },
+  opts?: { focusRequestId?: string; reason?: string }
+) => void;
+
 export function RoomDiagnostics({
   visible,
   onClose,
   getSnapshot,
   getDiagLog,
   getLedger,
+  sendIncident,
   scheme,
   colors,
 }: {
@@ -204,6 +213,7 @@ export function RoomDiagnostics({
   getSnapshot: () => RoomSnapshot | null;
   getDiagLog: () => readonly RoomDiagEvent[];
   getLedger: () => readonly TurnRecord[];
+  sendIncident: IncidentSend;
   scheme: 'dark' | 'light';
   colors: { card: string; border: string };
 }) {
@@ -216,6 +226,10 @@ export function RoomDiagnostics({
   const [ledger, setLedger] = React.useState<readonly TurnRecord[]>([]);
   const [now, setNow] = React.useState(() => Date.now());
   const [copied, setCopied] = React.useState(false);
+  // 'idle' | 'sending' | a result banner after a "Send to Mac" tap (#314 step 4).
+  const [sendState, setSendState] = React.useState<
+    { kind: 'idle' } | { kind: 'sending' } | { kind: 'ok'; text: string } | { kind: 'err'; text: string }
+  >({ kind: 'idle' });
   const fg = COLORS[scheme].foreground;
 
   React.useEffect(() => {
@@ -239,6 +253,26 @@ export function RoomDiagnostics({
     setTimeout(() => setCopied(false), 1500);
   };
 
+  // Ship the recorder to the Mac. The daemon joins + writes the bundle and acks with the class it
+  // found; a drop/timeout (usually the Mac not being in the room) settles as an error.
+  const send = () => {
+    if (sendState.kind === 'sending') return;
+    setSendState({ kind: 'sending' });
+    sendIncident(
+      {
+        onAck: (ack) =>
+          setSendState(
+            ack.written
+              ? { kind: 'ok', text: ack.summary || 'Wrote incident bundle on the Mac.' }
+              : { kind: 'err', text: 'The Mac couldn’t write the bundle.' }
+          ),
+        onError: () =>
+          setSendState({ kind: 'err', text: 'Couldn’t reach the Mac — is the daemon running?' }),
+      },
+      { reason: 'manual tap (diagnostics panel)' }
+    );
+  };
+
   const liveStale = snap != null && snap.status === 'open' && snap.pongsSeen > 0 && snap.keepalivesSinceProof >= 2;
   const mismatch = roomMismatch(roomTarget, snap);
 
@@ -254,6 +288,11 @@ export function RoomDiagnostics({
               <Text style={{ color: fg, fontSize: 17, fontWeight: '600' }}>Room diagnostics</Text>
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              {/* Send the recorder to the Mac (#314): paperplane → checkmark once written. */}
+              <HeaderGlassButton
+                systemImage={sendState.kind === 'ok' ? 'checkmark' : 'paperplane'}
+                onPress={send}
+              />
               {/* Copy the full dump as a round glass icon (doc.on.doc → checkmark once copied). */}
               <HeaderGlassButton systemImage={copied ? 'checkmark' : 'doc.on.doc'} onPress={copy} />
               {/* Done: a native liquid-glass pill, matching the glass buttons used across the app. */}
@@ -262,6 +301,25 @@ export function RoomDiagnostics({
               </Host>
             </View>
           </View>
+
+          {/* Result of a "Send to Mac" tap — the class the daemon found, or why it couldn't. */}
+          {sendState.kind !== 'idle' ? (
+            <Text
+              style={{
+                color:
+                  sendState.kind === 'ok' ? GREEN : sendState.kind === 'err' ? RED : MUTED,
+                fontSize: 12,
+                fontFamily: 'Menlo',
+                marginBottom: 8,
+              }}
+              numberOfLines={3}>
+              {sendState.kind === 'sending'
+                ? 'Sending incident to the Mac…'
+                : sendState.kind === 'ok'
+                  ? `✓ ${sendState.text}`
+                  : `⚠︎ ${sendState.text}`}
+            </Text>
+          ) : null}
 
           {snap ? (
             <>

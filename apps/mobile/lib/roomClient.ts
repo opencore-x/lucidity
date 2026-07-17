@@ -160,6 +160,9 @@ export interface AskCallbacks {
   onCloneResult?: (repoId: string) => void;
   /** The user stopped this turn — daemon confirmed the run was aborted. */
   onCancelled?: () => void;
+  /** The daemon ack'd an `incident` report (#314): whether it wrote the bundle, where, and
+   *  the failure class it found in the join. */
+  onIncident?: (ack: { written: boolean; path?: string; summary?: string }) => void;
 }
 
 export interface RoomClientOptions {
@@ -217,7 +220,8 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
       k === 'journal' ||
       k === 'repos' ||
       k === 'prs' ||
-      k === 'config')
+      k === 'config' ||
+      k === 'incident')
   ) {
     return m as unknown as HarnessResponse;
   }
@@ -226,6 +230,11 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
 
 const DEFAULT_FIRST_TOKEN_TIMEOUT = 30_000;
 const CODE_FIRST_TOKEN_TIMEOUT = 90_000; // coding turns can plan for a while before the first tool call
+// Incident report (#314): how long to wait for the daemon's ack, and how much of the diag ring
+// to ship. The merge is instant on the Mac, so the ack is fast; the tail is bounded so a long
+// session's ring can't bloat the frame (the wire schema caps it at 400).
+const INCIDENT_ACK_TIMEOUT = 15_000;
+const DIAG_INCIDENT_TAIL = 200;
 
 // The room server pings every 15s and terminates a socket that doesn't answer.
 // React Native's WebSocket doesn't reliably auto-pong protocol pings, so we send a
@@ -417,6 +426,53 @@ export class LucidRoomClient {
    *  that was mid-flight survives the app being killed right after. */
   flushRecorder(): void {
     void this.recorder.flush();
+  }
+
+  /**
+   * Ship the flight recorder to the Mac (#314, step 4). Sends an `incident` request carrying the
+   * full ledger + the current snapshot + the tail of the diag ring; the daemon joins it to its
+   * turn log, runs the invariant detectors, and writes a bundle to `~/.lucidity/incidents`, then
+   * acks with the class it found. This is the "Send incident to Mac" button: bug → tap → then, in
+   * Claude Code, "look at the last incident". `focusRequestId` points the bundle at a specific
+   * turn; `reason` records why it was raised. Persist the ledger first so what's on disk matches
+   * what we send.
+   */
+  sendIncident(
+    handlers: {
+      onAck: (ack: { written: boolean; path?: string; summary?: string }) => void;
+      onError?: (message: string) => void;
+    },
+    opts?: { focusRequestId?: string; reason?: string }
+  ): void {
+    this.flushRecorder();
+    const snap = this.snapshot();
+    this.enqueue(
+      {
+        kind: 'incident',
+        ledger: this.recorder.list(),
+        snapshot: {
+          status: snap.status,
+          daemonConnected: snap.daemonConnected,
+          keepalivesSinceProof: snap.keepalivesSinceProof,
+          pongsSeen: snap.pongsSeen,
+          lastInboundAt: snap.lastInboundAt,
+          longestInboundGapMs: snap.longestInboundGapMs,
+          url: snap.url,
+        },
+        diag: this.diagLog.slice(-DIAG_INCIDENT_TAIL),
+        ...(opts?.focusRequestId ? { focusRequestId: opts.focusRequestId } : {}),
+        ...(opts?.reason ? { reason: opts.reason } : {}),
+      },
+      {
+        onDelta: () => {},
+        onDone: () => {},
+        // A drop/timeout before the ack (e.g. the Mac isn't in the room) surfaces as an error.
+        onError: handlers.onError ?? (() => {}),
+        onInterrupted: handlers.onError,
+        onIncident: handlers.onAck,
+      },
+      INCIDENT_ACK_TIMEOUT
+    );
   }
 
   private diag(kind: RoomDiagKind, detail?: string, requestId?: string): void {
@@ -939,6 +995,9 @@ export class LucidRoomClient {
         restarting: r.restarting,
         error: r.error,
       });
+    } else if (resp.kind === 'incident') {
+      const r = resp as unknown as { written?: boolean; path?: string; summary?: string };
+      cb.onIncident?.({ written: r.written === true, path: r.path, summary: r.summary });
     }
   }
 

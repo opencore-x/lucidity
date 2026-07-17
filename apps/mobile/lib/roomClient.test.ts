@@ -155,3 +155,34 @@ test('the ledger persists to the injected store on background', async () => {
   assert.equal(box.saved!.find((t) => t.requestId === id)?.state, 'done');
   client.close();
 });
+
+test('sendIncident ships the ledger + snapshot and surfaces the daemon ack (#314 step 4)', async () => {
+  const { client, socket } = await makeClient();
+  socket().open();
+  const id = client.ask('hi', NOOP);
+  socket().message({ type: 'done', requestId: id, text: 'x', seq: 1 });
+
+  let ack: { written: boolean; path?: string; summary?: string } | undefined;
+  client.sendIncident({ onAck: (a) => (ack = a) }, { reason: 'test' });
+
+  // An `incident` frame went out carrying the ledger, the snapshot, and the reason.
+  const sent = socket().sent.map((s) => JSON.parse(s) as Record<string, unknown>);
+  const inc = sent.find((m) => m.kind === 'incident')!;
+  assert.ok(inc, 'expected an incident frame on the wire');
+  assert.ok(Array.isArray(inc.ledger) && (inc.ledger as unknown[]).length >= 1);
+  assert.equal((inc.snapshot as { status?: string }).status, 'open');
+  assert.equal(inc.reason, 'test');
+
+  // The daemon acks under the incident request's own id → onAck fires with the class.
+  socket().message({
+    requestId: inc.id,
+    kind: 'incident',
+    written: true,
+    path: '/Users/x/.lucidity/incidents/z.json',
+    summary: 'inbound-loss: 0190… [HALF_OPEN]',
+  });
+  assert.ok(ack, 'expected an ack');
+  assert.equal(ack!.written, true);
+  assert.match(ack!.summary!, /inbound-loss/);
+  client.close();
+});
