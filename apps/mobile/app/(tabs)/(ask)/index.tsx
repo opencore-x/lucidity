@@ -131,6 +131,7 @@ export default function LucidChatScreen() {
     getSnapshot,
     getDiagLog,
     getLedger,
+    sendIncident,
   } = useLucid();
   const messages = sessions[''] ?? EMPTY_MESSAGES;
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
@@ -249,6 +250,7 @@ export default function LucidChatScreen() {
         getSnapshot={getSnapshot}
         getDiagLog={getDiagLog}
         getLedger={getLedger}
+        sendIncident={sendIncident}
         scheme={scheme}
         colors={colors}
       />

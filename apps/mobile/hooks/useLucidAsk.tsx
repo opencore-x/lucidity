@@ -298,6 +298,17 @@ function useLucidAskState() {
   const getDiagLog = React.useCallback(() => clientRef.current?.getDiagLog() ?? [], []);
   // The durable per-message ledger (#314) — every prompt turn's lifecycle keyed by requestId.
   const getLedger = React.useCallback(() => clientRef.current?.getLedger() ?? [], []);
+  // Ship the flight recorder to the Mac (#314, step 4) — the "Send incident to Mac" action.
+  const sendIncident = React.useCallback(
+    (
+      handlers: {
+        onAck: (ack: { written: boolean; path?: string; summary?: string }) => void;
+        onError?: (message: string) => void;
+      },
+      opts?: { focusRequestId?: string; reason?: string }
+    ) => clientRef.current?.sendIncident(handlers, opts),
+    []
+  );
 
   // Hydrate persisted sessions once on mount…
   React.useEffect(() => {
@@ -907,6 +918,7 @@ function useLucidAskState() {
       getSnapshot,
       getDiagLog,
       getLedger,
+      sendIncident,
     }),
     [
       sessions,
@@ -940,6 +952,7 @@ function useLucidAskState() {
       getSnapshot,
       getDiagLog,
       getLedger,
+      sendIncident,
     ]
   );
 }
