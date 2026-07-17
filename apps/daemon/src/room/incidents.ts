@@ -40,6 +40,66 @@ export interface DaemonTurnView {
   terminated: boolean;
   maxSeq: number;
   frameCount: number;
+  /** The KIND of terminal the Mac logged, which `terminated` alone hides. A `done` is a real
+   *  reply on disk (pullable); an `error` means the turn died mid-flight (a daemon restart or
+   *  crash) — there's nothing to recover, so re-send. This distinction is the difference between
+   *  "your answer is waiting" and "that turn is gone", and the classifier now reads it. */
+  terminalType: 'done' | 'error' | 'cancelled' | null;
+  /** A preview of the terminal frame's text/message — e.g. the error reason ("Lucid restarted…"). */
+  terminalDetail?: string;
+}
+
+/** One daemon frame, trimmed for the bundle so a huge code turn can't bloat it. */
+export interface FrameBrief {
+  seq: number;
+  type: string;
+  preview?: string;
+}
+
+/** The offending turn seen frame-by-frame from the Mac's side (#178) — the tail of what the
+ *  daemon logged, and exactly which frames the phone never received. This is what lets a reader
+ *  compare "what the Mac had" against "what the phone got" without guessing. */
+export interface IncidentFocus {
+  requestId: string;
+  phoneSeq: number;
+  daemonMaxSeq: number;
+  terminalType: 'done' | 'error' | 'cancelled' | null;
+  /** The last frames the daemon logged for this turn (seq-ordered). */
+  frames: FrameBrief[];
+  /** The frames the phone is missing — daemon frames past the phone's seq high-water. */
+  missed: FrameBrief[];
+}
+
+const FRAME_TERMINALS = new Set(['done', 'error', 'cancelled']);
+const FOCUS_FRAME_TAIL = 30; // last N daemon frames to ship for the focus turn
+const FOCUS_MISSED_MAX = 25; // cap the missed list so a badly-behind turn can't bloat the bundle
+const PREVIEW_LEN = 120;
+
+function framePreview(f: Record<string, unknown>): string | undefined {
+  const raw = f.text ?? f.message ?? f.summary ?? f.diff ?? f.name;
+  if (typeof raw !== 'string' || !raw) return undefined;
+  return raw.slice(0, PREVIEW_LEN).replace(/\s+/g, ' ').trim();
+}
+
+function briefFrame(f: Record<string, unknown>): FrameBrief {
+  const preview = framePreview(f);
+  return {
+    seq: typeof f.seq === 'number' ? f.seq : 0,
+    type: typeof f.type === 'string' ? f.type : '?',
+    ...(preview ? { preview } : {}),
+  };
+}
+
+/** The kind of the LAST terminal frame (done/error/cancelled), or null if the turn never ended. */
+function terminalTypeOf(
+  frames: readonly Record<string, unknown>[],
+): DaemonTurnView['terminalType'] {
+  for (let i = frames.length - 1; i >= 0; i--) {
+    const t = frames[i]!.type;
+    if (typeof t === 'string' && FRAME_TERMINALS.has(t))
+      return t as DaemonTurnView['terminalType'];
+  }
+  return null;
 }
 
 /** One turn after the join: the phone's record ⋈ the daemon's turn log, with a verdict. */
@@ -59,6 +119,8 @@ export interface IncidentVerdict {
   phoneSeq?: number;
   daemonMaxSeq?: number;
   daemonTerminated?: boolean;
+  /** What the Mac's terminal actually was — `done` (reply waiting) vs `error` (turn died). */
+  terminalType?: DaemonTurnView['terminalType'];
   recoverable: boolean;
   note: string;
 }
@@ -75,6 +137,9 @@ export interface IncidentBundle {
   /** Named invariants the detectors tripped (#314 step 3) — the specific "why" behind the class. */
   findings: InvariantFinding[];
   turns: JoinedTurn[];
+  /** The offending turn frame-by-frame from the Mac's side (#178) — the daemon's own frames and
+   *  the exact ones the phone missed. Present when the offender has a turn log. */
+  focus?: IncidentFocus;
   /** The daemon's connection timeline (its telemetry ring). */
   timeline: RoomTelemetryEvent[];
   /** The phone socket's internals at incident time, when the frame carried them. */
@@ -130,26 +195,39 @@ export function classifyTurn(
   return 'pending';
 }
 
-function isRecoverable(cls: IncidentClass): boolean {
-  return cls === 'inbound-loss'; // the reply is on disk — a pull replays its tail
+/** A turn is truly recoverable only when the Mac finished it with a real reply (`done`). An
+ *  `error` terminal is a turn that died mid-flight — a pull just re-serves the error, so it's
+ *  "resend", not "recover". A non-terminated turn's tail may still be pullable. */
+function isRecoverable(cls: IncidentClass, daemon: DaemonTurnView): boolean {
+  if (cls !== 'inbound-loss') return false;
+  return daemon.terminalType === 'done' || daemon.terminalType === null;
 }
 
 function noteFor(t: JoinedTurn): string {
   const { phone, daemon, requestId } = t;
   const id = requestId.slice(0, 8);
+  const missed = Math.max(0, daemon.maxSeq - (phone.seq ?? 0));
   switch (t.class) {
     case 'outbound-loss':
       return `Turn ${id} (${phone.kind}) left the phone ${
         phone.staleSend ? 'on a socket that only looked open' : 'via the outbox'
       } but the daemon's turn log has no record of it — the prompt never reached the Mac.`;
     case 'inbound-loss':
-      return `The Mac ${
-        daemon.terminated
-          ? 'ran turn ' + id + ' to completion'
-          : 'produced ' + daemon.maxSeq + ' frames for turn ' + id
-      } (seq up to ${daemon.maxSeq}) but the phone settled '${phone.state}' at seq ${
+      // Terminal TYPE decides whether this is a waiting reply or a dead turn — the crux the old
+      // "recoverable via a pull" note got wrong (it called a restart-killed turn recoverable).
+      if (daemon.terminalType === 'error')
+        return `The Mac terminated turn ${id} with an error${
+          daemon.terminalDetail ? ` ("${daemon.terminalDetail}")` : ''
+        } at seq ${daemon.maxSeq}; the phone settled '${phone.state}' at seq ${
+          phone.seq ?? 0
+        } — the turn died mid-flight (a daemon restart or crash), so there's no reply to pull. Re-send it.`;
+      if (daemon.terminalType === 'done')
+        return `The Mac ran turn ${id} to completion (done at seq ${daemon.maxSeq}) but the phone settled '${phone.state}' at seq ${
+          phone.seq ?? 0
+        } — it is missing ${missed} frame${missed === 1 ? '' : 's'} incl. the reply, which is on disk and recoverable via a pull.`;
+      return `The Mac produced ${daemon.maxSeq} frames for turn ${id} (not yet terminated) but the phone settled '${phone.state}' at seq ${
         phone.seq ?? 0
-      } — the reply is on disk and recoverable via a pull.`;
+      } — it is ${missed} frame${missed === 1 ? '' : 's'} behind; a pull replays the gap.`;
     case 'session-reset':
       return `Turn ${id} (${phone.kind}) was delivered and answered, but from a fresh memoryless session (freshStart) — it succeeded yet lost its thread memory.`;
     case 'pending':
@@ -202,24 +280,52 @@ export function buildIncidentBundle(
   const now = opts.now ?? Date.now;
   const turns: JoinedTurn[] = opts.ledger.map((phone) => {
     const st = opts.turnLogs.read(phone.requestId);
+    const terminalFrame = [...st.frames]
+      .reverse()
+      .find(
+        (f) =>
+          typeof f.type === 'string' && FRAME_TERMINALS.has(f.type as string),
+      );
     const daemon: DaemonTurnView = {
       exists: st.exists,
       terminated: st.terminated,
       maxSeq: st.maxSeq,
       frameCount: st.frames.length,
+      terminalType: terminalTypeOf(st.frames),
+      ...(terminalFrame && framePreview(terminalFrame)
+        ? { terminalDetail: framePreview(terminalFrame) }
+        : {}),
     };
     const cls = classifyTurn(phone, daemon);
     return {
       requestId: phone.requestId,
       kind: phone.kind,
       class: cls,
-      recoverable: isRecoverable(cls),
+      recoverable: isRecoverable(cls, daemon),
       phone,
       daemon,
     };
   });
 
   const offender = pickOffender(turns, opts.focusRequestId);
+  // Frame-by-frame view of the offender from the Mac's side (#178): what the daemon logged, and
+  // exactly which frames the phone never got. Re-reads just the one turn's log (cheap, on-demand).
+  let focus: IncidentFocus | undefined;
+  if (offender && offender.daemon.exists) {
+    const frames = opts.turnLogs.read(offender.requestId).frames;
+    const phoneSeq = offender.phone.seq ?? 0;
+    focus = {
+      requestId: offender.requestId,
+      phoneSeq,
+      daemonMaxSeq: offender.daemon.maxSeq,
+      terminalType: offender.daemon.terminalType,
+      frames: frames.slice(-FOCUS_FRAME_TAIL).map(briefFrame),
+      missed: frames
+        .filter((f) => typeof f.seq === 'number' && f.seq > phoneSeq)
+        .slice(0, FOCUS_MISSED_MAX)
+        .map(briefFrame),
+    };
+  }
   const cls = offender?.class ?? 'ok';
   const verdict: IncidentVerdict = offender
     ? {
@@ -229,6 +335,7 @@ export function buildIncidentBundle(
         phoneSeq: offender.phone.seq,
         daemonMaxSeq: offender.daemon.maxSeq,
         daemonTerminated: offender.daemon.terminated,
+        terminalType: offender.daemon.terminalType,
         recoverable: offender.recoverable,
         note: noteFor(offender),
       }
@@ -271,6 +378,7 @@ export function buildIncidentBundle(
     verdict,
     findings,
     turns,
+    ...(focus ? { focus } : {}),
     timeline: opts.timeline,
     ...(opts.snapshot ? { snapshot: opts.snapshot } : {}),
     ...(opts.diag ? { phoneDiag: opts.diag } : {}),

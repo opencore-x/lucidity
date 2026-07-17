@@ -30,6 +30,7 @@ const daemon = (over: Partial<DaemonTurnView> = {}): DaemonTurnView => ({
   terminated: false,
   maxSeq: 0,
   frameCount: 0,
+  terminalType: null,
   ...over,
 });
 
@@ -243,6 +244,67 @@ test('detector findings flow into the bundle and tag the summary (#314 step 3)',
   assert.match(bundle.summary, /\[WRONG_ROOM\]/);
   assert.equal(bundle.snapshot?.daemonConnected, false);
   assert.equal(bundle.phoneDiag?.length, 1);
+});
+
+// ── Terminal-type awareness + the focus frame tail (#178) ──
+
+// A turn-log stub that returns real typed frames for one turn, so terminalType + focus resolve.
+function framesLog(frames: Array<Record<string, unknown> & { seq: number }>) {
+  const maxSeq = frames.reduce((m, f) => Math.max(m, f.seq), 0);
+  const terminated = frames.some((f) =>
+    ['done', 'error', 'cancelled'].includes(f.type as string),
+  );
+  return { read: () => ({ exists: true, terminated, maxSeq, frames }) };
+}
+
+test('an error terminal is a dead turn, not a recoverable reply', () => {
+  const bundle = buildIncidentBundle({
+    ledger: [phone({ requestId: rid(1), state: 'lost', seq: 9 })],
+    turnLogs: framesLog([
+      { seq: 8, type: 'delta', text: 'working' },
+      { seq: 9, type: 'tool_call', name: 'Bash' },
+      {
+        seq: 10,
+        type: 'error',
+        message: 'Lucid restarted before finishing this turn.',
+      },
+    ]),
+    timeline: [],
+    machine: 'Mac',
+    focusRequestId: rid(1),
+    now: () => 1,
+  });
+  assert.equal(bundle.class, 'inbound-loss');
+  assert.equal(bundle.verdict.terminalType, 'error');
+  assert.equal(bundle.verdict.recoverable, false); // an error terminal is not "pullable"
+  assert.match(bundle.verdict.note, /died mid-flight|re-send/i);
+  assert.equal(bundle.focus?.missed[0]?.seq, 10);
+  assert.equal(bundle.focus?.missed[0]?.type, 'error');
+  assert.match(bundle.focus?.missed[0]?.preview ?? '', /restarted/);
+});
+
+test('a done terminal is recoverable, and focus lists exactly the missed frames', () => {
+  const bundle = buildIncidentBundle({
+    ledger: [phone({ requestId: rid(1), state: 'lost', seq: 2 })],
+    turnLogs: framesLog([
+      { seq: 1, type: 'delta', text: 'a' },
+      { seq: 2, type: 'delta', text: 'b' },
+      { seq: 3, type: 'tool_call', name: 'Edit' },
+      { seq: 4, type: 'done', text: 'the answer' },
+    ]),
+    timeline: [],
+    machine: 'Mac',
+    focusRequestId: rid(1),
+    now: () => 1,
+  });
+  assert.equal(bundle.verdict.terminalType, 'done');
+  assert.equal(bundle.verdict.recoverable, true);
+  assert.deepEqual(
+    bundle.focus?.missed.map((f) => f.seq),
+    [3, 4], // exactly the frames past the phone's seq high-water (2)
+  );
+  assert.equal(bundle.focus?.frames.length, 4);
+  assert.match(bundle.verdict.note, /recoverable via a pull/);
 });
 
 // ── writeIncidentBundle — durable, sortable, never throws ──
