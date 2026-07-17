@@ -447,6 +447,9 @@ export interface RoomClientOptions {
   /** Durable per-turn logs for recovery. Defaults to a fresh store on the standard dir;
    *  the daemon passes its own so it can also schedule pruning. */
   turnLogs?: TurnLogStore;
+  /** Where incident bundles are written (#314). Defaults to `~/.lucidity/incidents`; a test
+   *  points it at a throwaway dir so it never touches the real one. */
+  incidentsDir?: string;
 }
 
 export interface RoomClientHandle {
@@ -654,6 +657,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         requestRestart,
         telemetry,
         machine: config.machineName,
+        incidentsDir: opts.incidentsDir,
       }).catch((err) => {
         log(
           `dispatch error: ${err instanceof Error ? err.message : String(err)}`,

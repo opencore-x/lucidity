@@ -1,7 +1,7 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -304,6 +304,102 @@ test(
         ],
         'the full turn — including the tail produced after the reconnect — is in the log with a monotonic seq',
       );
+    } finally {
+      client.stop();
+      wss.close();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  },
+);
+
+test(
+  'a phone incident frame round-trips into a real bundle on disk + an ack (#314)',
+  { timeout: 5000 },
+  async () => {
+    const { server, wss, port } = await startTestServer();
+    const store = tmpTurnStore();
+    const incidentsDir = mkdtempSync(join(tmpdir(), 'lucid-incidents-int-'));
+    after(() => rmSync(incidentsDir, { recursive: true, force: true }));
+
+    // The daemon really ran rid(1) to completion (seq 1..3, terminal done) — so the phone's
+    // "lost at seq 1" for it is an inbound-loss, and rid(2) with no log is an outbound-loss.
+    store.append(rid(1), { type: 'delta', requestId: rid(1), text: 'he' });
+    store.append(rid(1), { type: 'delta', requestId: rid(1), text: 'llo' });
+    store.append(rid(1), { type: 'done', requestId: rid(1), text: 'hello' });
+
+    const gotAck = new Promise<Record<string, unknown>>((resolve) => {
+      wss.on('connection', (ws: WebSocket) => {
+        ws.on('message', (data) => {
+          const msg = JSON.parse(data.toString()) as Record<string, unknown>;
+          if (msg.kind === 'incident') resolve(msg);
+        });
+        // The phone ships its ledger + a snapshot that's open-but-daemonless (WRONG_ROOM).
+        ws.send(
+          JSON.stringify({
+            id: rid(9),
+            kind: 'incident',
+            reason: 'integration test',
+            ledger: [
+              {
+                requestId: rid(1),
+                kind: 'ask',
+                startedAt: 1000,
+                state: 'lost',
+                seq: 1,
+              },
+              {
+                requestId: rid(2),
+                kind: 'code',
+                startedAt: 2000,
+                state: 'lost',
+                staleSend: true,
+                transport: 'outbox',
+              },
+            ],
+            snapshot: { status: 'open', daemonConnected: false, pongsSeen: 4 },
+            diag: [{ at: 5, kind: 'stale-send', requestId: rid(2) }],
+          }),
+        );
+      });
+    });
+
+    const client = startRoomClient({
+      config: baseConfig(port),
+      harness: fakeHarness,
+      vault: fakeVault,
+      logger: () => {},
+      turnLogs: store,
+      incidentsDir,
+    });
+
+    try {
+      const ack = await gotAck;
+      assert.equal(ack.requestId, rid(9));
+      assert.equal(ack.written, true);
+      assert.match(String(ack.summary), /outbound-loss/);
+      assert.match(String(ack.summary), /WRONG_ROOM/); // the detector enriched the class
+
+      // A real bundle file landed, and re-reading it (as Claude/the hook would) shows the join.
+      const files = readdirSync(incidentsDir).filter((f) =>
+        f.endsWith('.json'),
+      );
+      assert.equal(files.length, 1);
+      const bundle = JSON.parse(
+        readFileSync(join(incidentsDir, files[0]!), 'utf8'),
+      );
+      assert.equal(bundle.class, 'outbound-loss');
+      assert.equal(bundle.requestId, rid(2));
+      assert.ok(
+        bundle.findings.some(
+          (f: { invariant: string }) => f.invariant === 'WRONG_ROOM',
+        ),
+      );
+      const inbound = bundle.turns.find(
+        (t: { requestId: string }) => t.requestId === rid(1),
+      );
+      assert.equal(inbound.class, 'inbound-loss');
+      assert.equal(inbound.daemon.maxSeq, 3);
+      assert.equal(inbound.daemon.terminated, true);
     } finally {
       client.stop();
       wss.close();
