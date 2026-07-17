@@ -257,3 +257,78 @@ test('a turn that gives up (timeout → lost → gave up) auto-files', async () 
   assert.match(String(autoIncidents(socket())[0]!.reason), /cut off/);
   client.close();
 });
+
+// ── Pull-error recovery race (bug from the live #314 bundle) ──
+
+test('a non-retryable pull error gives up without a phantom "recovered"', async () => {
+  const { client, socket } = await makeClient({ firstTokenTimeoutMs: 20, lostGraceMs: 10_000 });
+  socket().open();
+  const id = client.ask('hi', NOOP);
+  await tick(40); // no frames → first-token deadline → markLost
+  assert.equal(turn(client, id)!.state, 'lost');
+  client.pull(id, 0, NOOP); // a durable pull is now outstanding
+  // The daemon says the log is gone — a non-retryable error under the turn's id.
+  socket().message({ type: 'error', requestId: id, message: 'This turn is no longer available.' });
+  const states = turn(client, id)!.transitions.map((t) => t.state);
+  assert.ok(!states.includes('recovered'), `no phantom recovered; got ${states.join(',')}`);
+  assert.equal(turn(client, id)!.transitions.at(-1)!.detail, 'gave up');
+  assert.ok(turn(client, id)!.endedAt);
+  client.close();
+});
+
+test('a retryable pull-deferred error keeps the grace timer, so the turn still settles', async () => {
+  const { client, socket } = await makeClient({ firstTokenTimeoutMs: 20, lostGraceMs: 40 });
+  socket().open();
+  const id = client.ask('hi', NOOP);
+  await tick(30); // first-token deadline → markLost (grace timer armed)
+  client.pull(id, 0, NOOP);
+  // Daemon mid-reconnect → a RETRYABLE pull error. Before the fix this phantom-recovered the turn
+  // and cleared its grace timer, orphaning it forever; now it stays lost with the timer running.
+  socket().message({ type: 'error', requestId: id, retryable: true, message: 'daemon offline' });
+  await tick(60); // let the original grace window elapse
+  assert.equal(turn(client, id)!.transitions.at(-1)!.detail, 'gave up'); // settled, not orphaned
+  client.close();
+});
+
+// ── Pull-error recovery race (the #314 bundle's recovered→gaveUp same-ms artifact) ──
+
+test("a pull's error frame does not log a phantom 'recovered' before giving up", async () => {
+  const { client, socket } = await makeClient({ firstTokenTimeoutMs: 20 });
+  socket().open();
+  const id = client.ask('hi', NOOP);
+  await tick(35); // no first token → timeout → lost
+  assert.equal(turn(client, id)!.state, 'lost');
+  client.pull(id, 0, NOOP); // marks it pulling
+  // The daemon says the log is gone → a non-retryable error under the same id.
+  socket().message({
+    type: 'error',
+    requestId: id,
+    message: 'This turn is no longer available to resume.',
+  });
+  const states = turn(client, id)!.transitions.map(
+    (t) => t.state + (t.detail ? '/' + t.detail : '')
+  );
+  assert.ok(!states.includes('recovered'), `no phantom recover, got ${states.join(',')}`);
+  assert.ok(
+    states.some((s) => s.endsWith('gave up')),
+    'the turn settles as gave up'
+  );
+  assert.ok(turn(client, id)!.endedAt, 'ended');
+  client.close();
+});
+
+test('a retryable pull-deferred error keeps the turn lost WITH its grace timer (still settles)', async () => {
+  const { client, socket } = await makeClient({ firstTokenTimeoutMs: 20, lostGraceMs: 40 });
+  socket().open();
+  const id = client.ask('hi', NOOP);
+  await tick(30); // timeout → lost, grace timer now running
+  client.pull(id, 0, NOOP);
+  // Daemon mid-reconnect → a retryable error: the pull is deferred, NOT given up.
+  socket().message({ type: 'error', requestId: id, retryable: true, message: 'daemon offline' });
+  const midStates = turn(client, id)!.transitions.map((t) => t.state);
+  assert.ok(!midStates.includes('recovered'), 'the deferred error is not a recovery');
+  // Because recovering never cleared the grace timer, it still fires and settles the turn.
+  await tick(60);
+  assert.ok(turn(client, id)!.endedAt, 'the grace timer still settled it (no orphaned turn)');
+  client.close();
+});

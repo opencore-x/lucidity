@@ -928,7 +928,13 @@ export class LucidRoomClient {
   private dispatchStream(ev: HarnessStreamEvent, seq?: number): void {
     const cb = this.pending.get(ev.requestId);
     if (!cb) return;
-    this.recoverIfLost(ev.requestId); // proof of life — this request wasn't actually dead
+    // Proof of life — this request wasn't actually dead. An `error` frame is NOT proof of life,
+    // though: it's about to give up (unrecoverable pull) or defer (retryable). Recovering on it
+    // logged a phantom `recovered` right before `gaveUp` (the same-millisecond artifact in the
+    // #314 bundle) and, worse, on a retryable `pull deferred` it cleared the turn's grace timer
+    // while the branch just returned — orphaning it with no timer to ever settle. So recover on a
+    // real content/terminal frame, never on an error; the error branch owns lost-state from here.
+    if (ev.type !== 'error') this.recoverIfLost(ev.requestId);
     // Ledger: any streamed frame is inbound proof — advances the turn to `streaming` and
     // carries the phone's seq high-water (compared to the daemon log's `maxSeq` at merge).
     if (
