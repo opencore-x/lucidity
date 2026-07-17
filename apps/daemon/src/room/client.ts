@@ -192,6 +192,8 @@ export async function dispatchRequest(
       machine: deps.machine ?? '',
       focusRequestId: req.focusRequestId,
       reason: req.reason,
+      snapshot: req.snapshot,
+      diag: req.diag,
     });
     const path = writeIncidentBundle(bundle, deps.incidentsDir);
     deps.telemetry?.record(

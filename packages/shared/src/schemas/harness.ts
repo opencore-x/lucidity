@@ -164,7 +164,33 @@ export const IncidentTurnSchema = z.object({
   frames: z.number().optional(),
   /** The phone's highest processed daemon `seq` — compared to the turn log's `maxSeq`. */
   seq: z.number().optional(),
+  /** The Claude session id the phone sent as `resume`, and the one the reply came back on.
+   *  A mismatch is a SESSION_SWAP (the thread's memory silently changed). Present only once
+   *  the phone records them; the detector stays silent otherwise. */
+  resume: z.string().optional(),
+  sessionId: z.string().optional(),
   transitions: z.array(IncidentTransitionSchema).max(64).optional(),
+});
+
+// A snapshot of the phone socket's internals at incident time — the subset the daemon's
+// invariant detectors read (a mirror of the mobile RoomSnapshot). All optional so a partial
+// or older phone still produces a usable bundle.
+export const IncidentSnapshotSchema = z.object({
+  status: z.string().optional(),
+  daemonConnected: z.boolean().optional(),
+  keepalivesSinceProof: z.number().optional(),
+  pongsSeen: z.number().optional(),
+  lastInboundAt: z.number().nullable().optional(),
+  longestInboundGapMs: z.number().optional(),
+  url: z.string().optional(),
+});
+
+// One connection-lifecycle event from the phone's diag ring (its `RoomDiagEvent`).
+export const IncidentDiagEventSchema = z.object({
+  at: z.number(),
+  kind: z.string(),
+  detail: z.string().optional(),
+  requestId: z.string().optional(),
 });
 
 // Phone → daemon: ship the flight recorder's ledger to the Mac so the daemon can join it
@@ -178,6 +204,11 @@ export const IncidentReportRequestSchema = HarnessRequestBase.extend({
   focusRequestId: z.string().optional(),
   /** Why the incident was raised — a manual tap, or a named detector. */
   reason: z.string().max(500).optional(),
+  /** The phone socket's live internals — feeds the session-wide invariant detectors
+   *  (WRONG_ROOM, STALE_LIVE_SOCKET, HALF_OPEN). */
+  snapshot: IncidentSnapshotSchema.optional(),
+  /** The tail of the phone's diag ring — feeds SUSPEND_GAP and enriches the timeline. */
+  diag: z.array(IncidentDiagEventSchema).max(400).optional(),
 });
 
 // ---- Daemon config (Daemon Settings) --------------------------------------
