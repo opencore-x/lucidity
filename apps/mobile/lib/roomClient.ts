@@ -425,22 +425,39 @@ export class LucidRoomClient {
     return this.lastInboundAt != null && now - this.lastInboundAt > STALE_INBOUND_MS;
   }
 
+  /** The socket we're on is a corpse — an iOS background-freeze left it reading 'open' with no
+   *  `onclose`, or the half-open watchdog just proved it dead. Strand every in-flight turn as
+   *  recoverable (exactly what a real `onclose` does) BEFORE {@link reconnect} detaches the stale
+   *  socket — because detaching nulls its `onclose`, so `failAll` would otherwise never run and a
+   *  turn caught mid-stream would hang 'streaming' forever: never marked interrupted, so the
+   *  recovery pull never fires and the reply reads as a permanent spinner / "no reply" after
+   *  unlocking. Mirrors the `onclose` path. Only called at genuine socket-death sites (never from
+   *  `enqueue`/`pull`, which reconnect to SEND and mustn't strand the turn they just queued). */
+  private strandInFlight(): void {
+    this.pulling.clear();
+    this.failAll('');
+  }
+
   /** Call when the app returns to the foreground. A background freeze can leave the socket
    *  dead while `status` still reads 'open' (no `onclose` fired — our timers were frozen),
    *  so don't trust the status: if we're not open, or we're "open" but the socket looks
    *  dead, force a fresh dial NOW — before the user can send onto a corpse. This closes the
    *  "sent right after unlocking → no reply" gap: the fresh open flushes the outbox, and a
-   *  send made in the meantime is routed there by `enqueue` instead of vanishing. */
+   *  send made in the meantime is routed there by `enqueue` instead of vanishing. Any turn that
+   *  was mid-stream when we froze is stranded recoverable first (see {@link strandInFlight}) so
+   *  the recovery pull picks it up once we're back — instead of leaving it a dead spinner. */
   resumeForeground(): void {
     if (this.closedByUser) return;
     this.diag('foreground');
     if (this.status !== 'open') {
+      this.strandInFlight();
       this.reconnect();
       return;
     }
     if (this.isSocketLikelyDead()) {
       const gap = Math.round((Date.now() - (this.lastInboundAt ?? Date.now())) / 1000);
       this.diag('dead', `foreground: ${gap}s since inbound`);
+      this.strandInFlight();
       this.reconnect();
     }
   }
@@ -724,6 +741,7 @@ export class LucidRoomClient {
       if (this.pongsSeen > 0 && this.keepalivesSinceProof >= DEAD_AFTER_KEEPALIVES) {
         this.diag('dead', `${this.keepalivesSinceProof} keepalives unanswered`);
         this.stopKeepalive();
+        this.strandInFlight(); // same corpse as a foreground freeze — keep in-flight turns recoverable
         this.reconnect();
         return;
       }

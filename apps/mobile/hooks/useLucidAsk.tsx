@@ -217,6 +217,11 @@ function useLucidAskState() {
   const [machine, setMachine] = React.useState<string | null>(null);
   const clientRef = React.useRef<LucidRoomClient | null>(null);
   const hydratedRef = React.useRef(false);
+  // Live mirrors for the foreground listener (empty-deps effect, so it can't read reactive state
+  // without going stale): the current daemon presence, and the latest `syncInflightTurns`.
+  const daemonConnectedRef = React.useRef(daemonConnected);
+  daemonConnectedRef.current = daemonConnected;
+  const syncInflightTurnsRef = React.useRef<() => void>(() => {});
 
   // The room is transport infra, decoupled from the Dev/Prod REST switch: it always
   // dials the prod relay, where the Mac's daemon always lives — so chat works at home
@@ -272,8 +277,16 @@ function useLucidAskState() {
   React.useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       const client = clientRef.current;
-      if (state === 'active') client?.resumeForeground();
-      else if (state === 'background') client?.noteBackground();
+      if (state === 'active') {
+        client?.resumeForeground();
+        // Ankit's auto-heal-on-visible-blank: a dead/"Stopped"/blank bubble should heal itself on
+        // return, not only after a reconnect. If the socket SURVIVED the background (a short lock)
+        // neither `status` nor daemon presence changes, so the recovery effect below never re-fires
+        // — pull any reply-less turn right here. A longer freeze that dropped the socket reconnects
+        // instead → that effect fires once it's open+present, and `client.pull` dedups the overlap.
+        if (client?.getStatus() === 'open' && daemonConnectedRef.current)
+          syncInflightTurnsRef.current();
+      } else if (state === 'background') client?.noteBackground();
     });
     return () => sub.remove();
   }, []);
@@ -596,13 +609,35 @@ function useLucidAskState() {
   // the turn only settles 'incomplete' (with a one-tap Resend) when the daemon says the log is
   // gone or the Mac stays offline past the grace window. Resend stays MANUAL — re-running is the
   // one path that could duplicate edits.
+  // A settled reply-less turn we've already tried to heal once this session — so a turn that's
+  // genuinely blank (an empty done, a deliberate stop) isn't re-pulled on every foreground. An
+  // 'interrupted' turn is exempt: it's actively recovering and legitimately retries each trigger.
+  const healedOnce = React.useRef<Set<string>>(new Set());
   const syncInflightTurns = React.useCallback(() => {
     const client = clientRef.current;
     if (!client) return;
+    const now = Date.now();
     for (const [session, msgs] of Object.entries(sessionsRef.current)) {
       for (const m of msgs) {
-        if (m.role !== 'lucid' || m.state !== 'interrupted' || !m.requestId) continue;
+        if (m.role !== 'lucid' || !m.requestId) continue;
         const hasBody = !!m.text || !!(m.tools && m.tools.length);
+        // Ankit's principle — if the user can SEE a turn with no answer, so can the code, and it
+        // should pull the reply without being asked. That's an 'interrupted' turn still recovering,
+        // or a SETTLED turn showing nothing: a body-less 'done' (the reply vanished under a green
+        // dot), an empty 'cancelled' ("Stopped"), or an 'incomplete' cut-off. A pull re-fetches
+        // produced output and never re-runs, so one the Mac actually finished fills in, and one
+        // that's genuinely gone settles 'incomplete' with a Resend — safe even for a coding turn.
+        const blank =
+          m.state === 'interrupted' ||
+          ((m.state === 'cancelled' || m.state === 'incomplete' || m.state === 'done') && !hasBody);
+        if (!blank) continue;
+        // Only within the daemon's 24h log window (past it the tail is pruned — a pull can't help).
+        const startedAt = Number(m.id.slice(2)); // `l-<ts>`
+        if (!(Number.isFinite(startedAt) && now - startedAt < RECOVER_MAX_AGE_MS)) continue;
+        if (m.state !== 'interrupted') {
+          if (healedOnce.current.has(m.requestId)) continue;
+          healedOnce.current.add(m.requestId);
+        }
         const sinceSeq = m.lastSeq ?? 0;
         // sinceSeq 0 with existing body = a pre-lastSeq orphan → wipe-then-rebuild from seq 1;
         // sinceSeq > 0 = append the gap cleanly. (The client also refuses to lower an in-memory
@@ -615,6 +650,7 @@ function useLucidAskState() {
       }
     }
   }, [makeCallbacks]);
+  syncInflightTurnsRef.current = syncInflightTurns;
 
   // Drive recovery once the socket is open AND the Mac's daemon is present in the room (a pull
   // only lands if the daemon is there to serve it). Fires on the first post-hydrate open
