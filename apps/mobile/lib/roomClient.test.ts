@@ -310,6 +310,36 @@ test('a retryable pull-deferred error keeps the grace timer, so the turn still s
   client.close();
 });
 
+// ── Background-freeze stranding (the "no reply after unlocking" gap) ──
+
+test('resumeForeground strands an in-flight turn the reconnect left dangling', async () => {
+  const { client, socket } = await makeClient();
+  socket().open();
+  const id = client.ask('hi', NOOP);
+  socket().message({ type: 'delta', requestId: id, text: 'he', seq: 1 });
+  assert.equal(turn(client, id)!.state, 'streaming');
+  // Supersede the socket the way a foreground redial of a frozen corpse does: reconnect() detaches
+  // the old socket's onclose, so failAll never runs and the turn is left 'streaming' with no
+  // recovery armed — the reply is on the Mac but the phone would never pull it (a dead spinner).
+  client.reconnect();
+  assert.equal(turn(client, id)!.state, 'streaming'); // the stranding gap: still not recoverable
+  // Returning to the foreground now marks it recoverable, so the open+present pull can finish it.
+  client.resumeForeground();
+  assert.equal(turn(client, id)!.state, 'lost');
+  client.close();
+});
+
+test('a healthy foreground leaves a live streaming turn untouched', async () => {
+  const { client, socket } = await makeClient();
+  socket().open();
+  const id = client.ask('hi', NOOP);
+  socket().message({ type: 'delta', requestId: id, text: 'he', seq: 1 });
+  assert.equal(turn(client, id)!.state, 'streaming');
+  client.resumeForeground(); // socket open + fresh (not dead) → must NOT strand a live turn
+  assert.equal(turn(client, id)!.state, 'streaming');
+  client.close();
+});
+
 test('collapseHeartbeats summarizes healthy runs but keeps anomalies + imbalance', () => {
   const ev = (at: number, kind: RoomDiagEvent['kind'], detail?: string): RoomDiagEvent => ({
     at,
