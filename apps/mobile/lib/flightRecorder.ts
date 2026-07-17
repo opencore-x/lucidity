@@ -270,16 +270,16 @@ export class FlightRecorder {
     this.markDirty();
   }
 
-  done(requestId: string, detail?: string): void {
-    this.terminate(requestId, 'done', detail);
+  done(requestId: string, seq?: number): void {
+    this.terminate(requestId, 'done', undefined, seq);
   }
 
-  cancelled(requestId: string): void {
-    this.terminate(requestId, 'cancelled');
+  cancelled(requestId: string, seq?: number): void {
+    this.terminate(requestId, 'cancelled', undefined, seq);
   }
 
-  error(requestId: string, detail?: string): void {
-    this.terminate(requestId, 'error', detail);
+  error(requestId: string, detail?: string, seq?: number): void {
+    this.terminate(requestId, 'error', detail, seq);
   }
 
   /** Cancel the debounce and persist now — called on background and on incident. */
@@ -304,9 +304,13 @@ export class FlightRecorder {
     this.markDirty();
   }
 
-  private terminate(requestId: string, to: TurnState, detail?: string): void {
+  private terminate(requestId: string, to: TurnState, detail?: string, seq?: number): void {
     const rec = this.turns.get(requestId);
     if (!rec || TURN_TERMINAL.has(rec.state)) return;
+    // The terminal frame carries a seq too (the daemon stamps done/error/cancelled) — fold it
+    // into the high-water so the ledger's seq matches what the phone actually processed, which
+    // is what the incident merge compares against the turn log's maxSeq.
+    if (typeof seq === 'number' && seq > rec.seq) rec.seq = seq;
     rec.endedAt = this.now();
     this.push(rec, to, rec.endedAt, detail);
     this.markDirty();
