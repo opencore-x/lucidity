@@ -81,6 +81,11 @@ export interface TurnRecord {
   retried?: boolean;
   /** A durable `pull` was issued to re-fetch this turn's tail from the daemon's log. */
   pulled?: boolean;
+  /** The Claude session id sent as `resume` (the thread we asked to continue) and the one the
+   *  reply actually came back on. A mismatch is a SESSION_SWAP — the daemon silently swapped
+   *  threads (#139/#178). Both are needed for the detector; only set when a resume was sent. */
+  resume?: string;
+  sessionId?: string;
   /** How many stream frames came back (deltas + tool calls + results). 0 = nothing inbound. */
   frames: number;
   /** The phone's highest processed daemon `seq`. Compared to the daemon log's `maxSeq` at
@@ -165,8 +170,15 @@ export class FlightRecorder {
   // ── Transitions — one per point where the room client changes a turn's fate ──────────────
 
   /** A turn was enqueued. `transport` is how it left; `stale` marks a send routed to the
-   *  outbox because the socket only looked open (a strong outbound-loss signal). */
-  send(requestId: string, kind: string, transport: 'socket' | 'outbox', stale = false): void {
+   *  outbox because the socket only looked open (a strong outbound-loss signal). `resume` is the
+   *  Claude session id this turn asked to continue — half of the SESSION_SWAP check. */
+  send(
+    requestId: string,
+    kind: string,
+    transport: 'socket' | 'outbox',
+    stale = false,
+    resume?: string,
+  ): void {
     if (!this.isTracked(kind)) return;
     const at = this.now();
     const existing = this.turns.get(requestId);
@@ -190,6 +202,7 @@ export class FlightRecorder {
       transitions: [{ at, state: transport === 'socket' && !stale ? 'sent' : 'queued' }],
     };
     if (stale) rec.staleSend = true;
+    if (resume) rec.resume = resume;
     this.turns.set(requestId, rec);
     this.order.push(requestId);
     this.trim();
@@ -257,6 +270,16 @@ export class FlightRecorder {
     if (!rec) return;
     rec.sessionReset = true;
     this.annotate(rec, 'session-reset');
+    this.markDirty();
+  }
+
+  /** The session id the reply actually came back on (from the `done` frame). Compared against the
+   *  `resume` we sent to detect a silent SESSION_SWAP. Pure metadata — fires no transition. */
+  session(requestId: string, sessionId?: string): void {
+    if (!sessionId) return;
+    const rec = this.turns.get(requestId);
+    if (!rec || rec.sessionId === sessionId) return;
+    rec.sessionId = sessionId;
     this.markDirty();
   }
 

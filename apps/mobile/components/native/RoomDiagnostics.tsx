@@ -32,13 +32,16 @@ function statusColor(s: RoomStatus): string {
   return s === 'open' ? GREEN : s === 'connecting' ? AMBER : s === 'closed' ? RED : GRAY;
 }
 
-/** Dot color that tells the WHOLE truth: green only when the socket is open AND the Mac is
- *  in this room. Open-but-no-daemon (wrong room / daemon offline) shows amber, not green —
- *  a green dot must never sit above a "Mac is offline" toast again. */
+/** Dot color that tells the WHOLE truth: green only when the socket is open, the Mac is in this
+ *  room, AND the last reply actually landed. Open-but-no-daemon (wrong room / daemon offline)
+ *  shows amber; so does a healthy socket whose last turn was abandoned — a green dot must never
+ *  sit above a "Mac is offline" toast, nor above a reply that silently vanished (#178). */
 function dotColor(snap: RoomSnapshot | null): string {
   if (!snap) return GRAY;
   if (snap.status !== 'open') return statusColor(snap.status);
-  return snap.daemonConnected ? GREEN : AMBER;
+  if (!snap.daemonConnected) return AMBER;
+  if (snap.lastTurnDropped) return AMBER;
+  return GREEN;
 }
 
 /** The room's actually-dialed URL disagrees with where the room policy says it should be
@@ -354,6 +357,9 @@ export function RoomDiagnostics({
                 <Row label="last keepalive echo" value={ago(now, snap.lastPongAt)} color={liveStale ? RED : undefined} />
                 <Row label="unanswered keepalives" value={`${snap.keepalivesSinceProof}${snap.pongsSeen === 0 ? ' (server not echoing)' : ''}`} color={liveStale ? RED : undefined} />
                 <Row label="in-flight / lost / outbox" value={`${snap.pending} / ${snap.lost} / ${snap.outbox}`} color={snap.lost > 0 ? AMBER : undefined} />
+                {snap.lastTurnDropped ? (
+                  <Row label="last reply" value="dropped — the Mac may have finished it" color={RED} />
+                ) : null}
               </View>
 
               <Text style={{ color: MUTED, fontSize: 11, fontFamily: 'Menlo', marginBottom: 6 }}>

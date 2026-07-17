@@ -116,6 +116,10 @@ export interface RoomSnapshot {
    *  window where the socket went silent — e.g. an iOS background freeze — even after it
    *  has since recovered, so a past stall is still visible in the summary. */
   longestInboundGapMs: number;
+  /** The most recent prompt turn ended abandoned (settled `lost`/`timeout` past its grace with no
+   *  reply) — the dropped-reply the socket-only status can't see, since the socket is fine and the
+   *  Mac may well have finished the turn. Clears the moment a newer turn succeeds. */
+  lastTurnDropped: boolean;
   counters: Record<string, number>;
 }
 
@@ -267,6 +271,49 @@ const DEAD_AFTER_KEEPALIVES = 3;
 const STALE_INBOUND_MS = KEEPALIVE_MS + 5_000;
 // Rolling in-memory diagnostics log cap (dev transparency panel).
 const DIAG_LOG_MAX = 300;
+// A run of more than this many consecutive keepalive/pong events is collapsed to one summary
+// line in a shipped incident — healthy heartbeat is the bulk of the ring and drowns the events
+// a reader actually needs. Anomalies survive: a `suspend`/`close`/`send` breaks the run, and a
+// keepalive/pong imbalance (stale socket) shows in the summary's counts.
+const HEARTBEAT_COLLAPSE_MIN = 4;
+const HEARTBEAT_KINDS: ReadonlySet<RoomDiagKind> = new Set(['keepalive', 'pong']);
+
+/** Collapse runs of >{@link HEARTBEAT_COLLAPSE_MIN} consecutive keepalive/pong events into one
+ *  summary event, so a shipped incident isn't mostly healthy heartbeat. The summary keeps the
+ *  keepalive and pong counts (an imbalance = a stale socket, still visible) and the span; any
+ *  other kind — a `suspend`, `close`, `send` — breaks the run and is kept verbatim, so the
+ *  context around a real event survives. Time order in, time order out. Pure (exported for test). */
+export function collapseHeartbeats(events: readonly RoomDiagEvent[]): RoomDiagEvent[] {
+  const out: RoomDiagEvent[] = [];
+  for (let i = 0; i < events.length; ) {
+    if (!HEARTBEAT_KINDS.has(events[i]!.kind)) {
+      out.push(events[i]!);
+      i++;
+      continue;
+    }
+    let j = i;
+    let keepalive = 0;
+    let pong = 0;
+    while (j < events.length && HEARTBEAT_KINDS.has(events[j]!.kind)) {
+      if (events[j]!.kind === 'pong') pong++;
+      else keepalive++;
+      j++;
+    }
+    if (j - i > HEARTBEAT_COLLAPSE_MIN) {
+      const first = events[i]!;
+      const secs = Math.round((events[j - 1]!.at - first.at) / 1000);
+      out.push({
+        at: first.at,
+        kind: 'keepalive',
+        detail: `${keepalive} keepalive / ${pong} pong over ${secs}s (healthy heartbeat collapsed)`,
+      });
+    } else {
+      for (let k = i; k < j; k++) out.push(events[k]!);
+    }
+    i = j;
+  }
+  return out;
+}
 
 const MAX_RECONNECT_ATTEMPTS = 6;
 const RETRY_DELAY_MS = 2_500; // room says daemon offline → wait for it to re-dial, then resend once
@@ -426,8 +473,21 @@ export class LucidRoomClient {
       keepalivesSinceProof: this.keepalivesSinceProof,
       pongsSeen: this.pongsSeen,
       longestInboundGapMs: this.longestInboundGapMs,
+      lastTurnDropped: this.lastTurnDropped(),
       counters: { ...this.counters },
     };
+  }
+
+  /** Whether the most recent prompt turn ended abandoned — settled `lost`/`timeout` after its
+   *  grace window with no reply. This is the drop a green (socket + daemon) dot can't reflect:
+   *  the connection is healthy, but a reply the Mac may have finished never landed. Clears when a
+   *  newer turn succeeds, since the ledger's last entry is then that newer turn. */
+  private lastTurnDropped(): boolean {
+    const turns = this.recorder.list();
+    const latest = turns[turns.length - 1];
+    return (
+      !!latest && latest.endedAt != null && (latest.state === 'lost' || latest.state === 'timeout')
+    );
   }
 
   /** The rolling connection-event log (oldest first), capped at DIAG_LOG_MAX. */
@@ -525,22 +585,23 @@ export class LucidRoomClient {
    * that's minutes old isn't invisible when its own send/lost/pull/recover events have aged past
    * the tail (#178) — every still-retained event that either carries the focus id or falls inside
    * the focus turn's window (which pulls in the interleaved background/suspend/close context that
-   * actually explains the failure). Deduped, time-ordered, bounded by what the ring still holds.
+   * actually explains the failure). Runs of healthy keepalive/pong are then collapsed so the real
+   * events aren't drowned. Deduped, time-ordered, bounded by what the ring still holds.
    */
   private incidentDiag(focusRequestId?: string): RoomDiagEvent[] {
     const tail = this.diagLog.slice(-DIAG_INCIDENT_TAIL);
-    if (!focusRequestId) return tail;
-    const rec = this.recorder.get(focusRequestId);
-    if (!rec) return tail;
-    const from = rec.startedAt;
-    const to = rec.endedAt ?? rec.updatedAt;
-    const inTail = new Set(tail);
-    const focusSlice = this.diagLog.filter(
-      (e) =>
-        !inTail.has(e) && (e.requestId === focusRequestId || (e.at >= from && e.at <= to)),
-    );
-    if (focusSlice.length === 0) return tail;
-    return [...focusSlice, ...tail].sort((a, b) => a.at - b.at);
+    let events: RoomDiagEvent[] = tail;
+    const rec = focusRequestId ? this.recorder.get(focusRequestId) : undefined;
+    if (rec) {
+      const from = rec.startedAt;
+      const to = rec.endedAt ?? rec.updatedAt;
+      const inTail = new Set(tail);
+      const focusSlice = this.diagLog.filter(
+        (e) => !inTail.has(e) && (e.requestId === focusRequestId || (e.at >= from && e.at <= to)),
+      );
+      if (focusSlice.length > 0) events = [...focusSlice, ...tail].sort((a, b) => a.at - b.at);
+    }
+    return collapseHeartbeats(events);
   }
 
   private diag(kind: RoomDiagKind, detail?: string, requestId?: string): void {
@@ -838,7 +899,10 @@ export class LucidRoomClient {
     }
     // Ledger: record how the prompt actually left the phone (#314). The recorder ignores
     // untracked kinds (repos/prs/config), so only real prompt turns land in the window.
-    if (kind) this.recorder.send(id, kind, transport, stale);
+    if (kind) {
+      const resume = typeof body.resume === 'string' ? body.resume : undefined;
+      this.recorder.send(id, kind, transport, stale, resume);
+    }
     return id;
   }
 
@@ -991,6 +1055,7 @@ export class LucidRoomClient {
         );
         this.recorder.sessionReset(ev.requestId);
       }
+      this.recorder.session(ev.requestId, ev.sessionId);
       this.recorder.done(ev.requestId, seq);
       if (freshStart) this.maybeAutoIncident(ev.requestId, 'session reset'); // #314 step 5
       this.finish(ev.requestId);
@@ -1056,7 +1121,10 @@ export class LucidRoomClient {
     const cb = this.pending.get(resp.requestId);
     if (!cb) return;
     this.recoverIfLost(resp.requestId);
-    if (resp.kind === 'ask' || resp.kind === 'briefing') this.recorder.done(resp.requestId);
+    if (resp.kind === 'ask' || resp.kind === 'briefing') {
+      this.recorder.session(resp.requestId, 'sessionId' in resp ? resp.sessionId : undefined);
+      this.recorder.done(resp.requestId);
+    }
     this.finish(resp.requestId);
     if (resp.kind === 'ask' || resp.kind === 'briefing') {
       const sessionId = 'sessionId' in resp ? resp.sessionId : undefined;

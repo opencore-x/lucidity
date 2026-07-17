@@ -163,6 +163,23 @@ test('a deferred pull records what it fetched, and a re-pull starts fresh', () =
   assert.ok(details.includes('pull since=3 got=0 → done'), details.join(' | '));
 });
 
+test('records the resume sent and the sessionId returned (SESSION_SWAP data)', () => {
+  const r = new FlightRecorder(opts());
+  r.send('a', 'ask', 'socket', false, 'sess-1'); // asked to continue sess-1
+  r.frame('a', 1);
+  r.session('a', 'sess-2'); // daemon answered on a DIFFERENT session
+  r.done('a');
+  const rec = r.get('a')!;
+  assert.equal(rec.resume, 'sess-1');
+  assert.equal(rec.sessionId, 'sess-2');
+  // No resume + no session id on a fresh turn — the detector must stay silent.
+  const r2 = new FlightRecorder(opts());
+  r2.send('b', 'ask', 'socket');
+  r2.done('b');
+  assert.equal(r2.get('b')!.resume, undefined);
+  assert.equal(r2.get('b')!.sessionId, undefined);
+});
+
 test('~N cap evicts oldest', () => {
   const r = new FlightRecorder({ ...opts(), maxTurns: 3 });
   for (const id of ['a', 'b', 'c', 'd']) r.send(id, 'ask', 'socket');
