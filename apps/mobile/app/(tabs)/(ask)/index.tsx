@@ -224,8 +224,7 @@ export default function LucidChatScreen() {
                   active: true,
                   recording: voiceInput.recording,
                   tierLabel: voiceInput.tier,
-                  onPressIn: voiceInput.start,
-                  onPressOut: voiceInput.stop,
+                  onToggle: voiceInput.toggle,
                 }
               : undefined
           }

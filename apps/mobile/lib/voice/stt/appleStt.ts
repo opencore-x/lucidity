@@ -78,7 +78,7 @@ export class AppleStt implements SttEngine {
       opts.onPartial?.(this.running());
     };
     const onError = (e: ExpoSpeechRecognitionErrorEvent) => {
-      // Expected during press-and-hold — held silently (no-speech) or released mid-recognition
+      // Expected during a capture — a silent stretch (no-speech) or stopped mid-recognition
       // (aborted). Never surface these; they'd just be a nuisance alert.
       if (e.error === 'no-speech' || e.error === 'aborted') return;
       opts.onError?.(e.message || e.error || 'speech recognition error');

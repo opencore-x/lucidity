@@ -29,7 +29,7 @@ export function sanitizeTranscript(text: string): string {
  *
  * Uses whisper.rn 0.5.5's built-in `context.transcribeRealtime()`, which captures the mic itself
  * and streams live interim results (no external PCM stream, no separate VAD). We drive end-of-turn
- * explicitly from the UI (press-and-hold: release → `stop()`), so there's no reliance on silence
+ * explicitly from the UI (tap-to-talk: the second tap → `stop()`), so there's no reliance on silence
  * detection — which is exactly what made the older auto-stop unreliable (Whisper hallucinates words
  * during silence, so a trailing-silence timer never fired). `stop()` ends capture and commits the
  * accumulated transcript; `abort()` ends capture and discards it (barge-in / voice mode off).
@@ -123,7 +123,7 @@ export class WhisperStt implements SttEngine {
     return sanitizeTranscript(raw);
   }
 
-  /** Stop capturing and commit the accumulated transcript (press-and-hold release). */
+  /** Stop capturing and commit the accumulated transcript (the user's second mic tap). */
   async stop(): Promise<void> {
     const stopFn = this.stopFn;
     this.stopFn = null;

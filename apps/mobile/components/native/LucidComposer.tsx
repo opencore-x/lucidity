@@ -1,6 +1,5 @@
 import * as React from 'react';
-import { AppState, Pressable } from 'react-native';
-import { Mic } from 'lucide-react-native';
+import { AppState } from 'react-native';
 import {
   HStack,
   VStack,
@@ -11,7 +10,6 @@ import {
   TextField,
   Text,
   Spacer,
-  RNHostView,
   useNativeState,
   type TextFieldRef,
 } from '@expo/ui/swift-ui';
@@ -141,12 +139,10 @@ export type LucidComposerHandle = {
 export type ComposerVoice = {
   /** Voice mode is on → the trailing control shows the mic while the field is empty. */
   active: boolean;
-  /** Currently capturing → a waveform replaces the field and the mic turns red. */
+  /** Currently capturing → a waveform replaces the field and the mic becomes a red stop button. */
   recording: boolean;
-  /** Press-and-hold-to-talk: finger down on the mic → start capturing. */
-  onPressIn: () => void;
-  /** Finger up / off the mic → stop capturing and commit. */
-  onPressOut: () => void;
+  /** Tap-to-talk: tap the mic to start capturing, tap again to stop and commit. */
+  onToggle: () => void;
   /** Which voice engine is live — a small caption by the mic ("Basic" = Apple, "Advanced" = Whisper). */
   tierLabel?: string;
 };
@@ -255,11 +251,9 @@ export const LucidComposer = React.forwardRef<
     onChangeTextRef.current?.(''); // sent → the saved draft clears with the field
   };
 
-  // The mic is a press-and-hold control, and @expo/ui's SwiftUI Button can't report press-in/out —
-  // so it's a real RN Pressable embedded via RNHostView (SwiftUI still lays it out in the trailing
-  // slot, so it rides the keyboard and needs no overlay). Shown in voice mode while the field is
-  // empty and no reply is streaming — i.e. the idle-mic and the actively-recording states.
-  const showHoldMic = !canStop && !!voice?.active && !hasContent;
+  // Shown in voice mode while the field is empty and no reply is streaming — i.e. the idle-mic and
+  // the actively-recording states.
+  const showMic = !canStop && !!voice?.active && !hasContent;
   // The tap control for every other state: a streaming reply's Stop, otherwise Send (blue with
   // content, muted grey when empty so it reads as inert).
   const trailing: {
@@ -401,33 +395,21 @@ export const LucidComposer = React.forwardRef<
         ) : null}
         <Spacer />
         {/* Which voice engine is live, captioned by the mic (not while typing or streaming). */}
-        {showHoldMic && voice?.tierLabel ? (
+        {showMic && voice?.tierLabel ? (
           <Text modifiers={[font({ size: 12 }), foregroundStyle(MUTED_GRAY)]}>
             {voice.tierLabel}
           </Text>
         ) : null}
-        {showHoldMic && voice ? (
-          // Real RN Pressable hosted inside the SwiftUI row: press-and-hold to talk, release to send.
-          // Turns red while capturing. `hitSlop` gives a forgiving target so a little finger drift
-          // doesn't drop the hold. matchContents so the host sizes to the 30pt mic.
-          <RNHostView matchContents>
-            <Pressable
-              onPressIn={voice.onPressIn}
-              onPressOut={voice.onPressOut}
-              hitSlop={16}
-              accessibilityRole="button"
-              accessibilityLabel="Hold to talk"
-              style={{
-                width: 30,
-                height: 30,
-                borderRadius: 15,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: recording ? STOP_RED : ICON_BLUE,
-              }}>
-              <Mic size={17} color="#FFFFFF" />
-            </Pressable>
-          </RNHostView>
+        {showMic && voice ? (
+          // Tap to talk, tap again to send. While listening it becomes a red stop button, so the
+          // way out of a capture is the same control and reads the same as the streaming-reply Stop.
+          <Button onPress={voice.onToggle} modifiers={[buttonStyle('plain')]}>
+            <Image
+              systemName={recording ? 'stop.circle.fill' : 'mic.circle.fill'}
+              size={28}
+              color={recording ? STOP_RED : ICON_BLUE}
+            />
+          </Button>
         ) : (
           <Button onPress={trailing.onPress} modifiers={[buttonStyle('plain')]}>
             <Image systemName={trailing.icon} size={28} color={trailing.color} />
