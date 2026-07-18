@@ -113,6 +113,9 @@ const BOTTOM_RESERVE_MIN = 154;
 /** Breathing room between the newest message and the top of the fab column, so the bubble clears it
  *  rather than sitting flush against it. */
 const BOTTOM_RESERVE_GAP = 12;
+/** Gap between the fab column and the composer in the floating bottom stack. Named because the
+ *  transcript's end reserve has to add it back when summing the two measured halves. */
+const BOTTOM_STACK_SPACING = 12;
 /** A faint disc drawn *behind* the glass so transcript text stops bleeding through the translucent
  *  platter — the "blocked text" that reads as garble under a clear fab. `background` applied after
  *  `glassEffect` lands at the very back of the fab's layer stack, so each circle still reads as
@@ -938,13 +941,21 @@ export function ChatSurface({
   // settle (even scrolled far up) returns them. It only ever translates + `disabled`s the column,
   // never fades it, because opacity/scaleEffect on a SwiftUI Menu breaks its tap target.
   const [fabHidden, setFabHidden] = React.useState(false);
-  // Height of the floating bottom stack (fab column + composer), measured rather than assumed. The
-  // transcript reserves exactly this much at its end, so the newest message always clears it. A
-  // fixed guess can't work: the Ask pod floats one fab, the Code tab three, and StopSpeakingFab
-  // comes and goes mid-conversation — and since user bubbles are right-aligned they land squarely
-  // under the fab column, which is what buried them. No feedback loop here: this only changes the
-  // ScrollView's content height, never the overlay's.
-  const [bottomStackHeight, setBottomStackHeight] = React.useState(BOTTOM_RESERVE_MIN);
+  // The floating bottom stack, measured rather than assumed, so the transcript can reserve exactly
+  // what it covers and the newest message always clears the fab column. A fixed guess can't work:
+  // the Ask pod floats one fab, the Code tab three, and StopSpeakingFab comes and goes
+  // mid-conversation — and since user bubbles are right-aligned they land squarely under the fabs.
+  //
+  // Measured as two parts, not one, because the composer collapses to nothing while hidden. Summing
+  // a latched composer height keeps the reserve constant through a hide/show, instead of resizing
+  // the transcript's content underneath an in-progress scroll. No feedback loop either way: the
+  // reserve lives in the ScrollView's content and these views are its siblings in the ZStack.
+  const [fabStackHeight, setFabStackHeight] = React.useState(FAB_DIAMETER);
+  const [composerHeight, setComposerHeight] = React.useState(BOTTOM_RESERVE_MIN - FAB_DIAMETER);
+  const bottomReserve = Math.max(
+    BOTTOM_RESERVE_MIN,
+    fabStackHeight + composerHeight + BOTTOM_STACK_SPACING + BOTTOM_RESERVE_GAP
+  );
   // Focusing the composer straight from the transcript tap handler races its own re-render: the
   // field still carries `disabled(true)` at that instant, and SwiftUI drops a focus on a disabled
   // TextField — which is why the keyboard only came up on some taps. Instead the tap records
@@ -1160,7 +1171,7 @@ export function ChatSurface({
                 `scrollPosition(id:)` resolves against identified *views* in the target layout. */}
             <HStack
               modifiers={[
-                frame({ maxWidth: Infinity, height: bottomStackHeight + BOTTOM_RESERVE_GAP }),
+                frame({ maxWidth: Infinity, height: bottomReserve }),
                 id(BOTTOM_ID),
               ]}>
               <Spacer />
@@ -1177,12 +1188,6 @@ export function ChatSurface({
           modifiers={[
             frame({ maxWidth: Infinity }),
             padding({ horizontal: gutter }),
-            // Feeds the transcript's end reserve above. Guarded against no-op writes because this
-            // fires on every layout pass and an unconditional setState would re-render the whole
-            // transcript each time.
-            onGeometryChange(({ height }) => {
-              setBottomStackHeight((h) => (Math.abs(h - height) > 1 ? height : h));
-            }),
           ]}>
           {/* A right-aligned column holding the caller's session fabs. While the transcript is being
               scrolled it slides fully off the right edge (`FAB_HIDE_OFFSET`) and returns the moment
@@ -1201,6 +1206,12 @@ export function ChatSurface({
               offset({ x: fabHidden ? FAB_HIDE_OFFSET : 0 }),
               disabled(fabHidden),
               animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
+              // Half of the transcript's end reserve. Guarded against no-op writes: geometry fires
+              // on every layout pass, and an unconditional setState would re-render the transcript
+              // each time. Unaffected by the x-hide, which offsets without changing layout.
+              onGeometryChange(({ height }) => {
+                setFabStackHeight((h) => (Math.abs(h - height) > 1 ? height : h));
+              }),
             ]}>
             {/* The caller's fabs, full-opacity and directly tappable. The scrim disc behind each
                 glass circle (see FAB_SCRIM) is what stops the transcript bleeding through — an
@@ -1216,14 +1227,26 @@ export function ChatSurface({
           </VStack>
           {/* The real composer stays mounted (drafts survive) but slides down + fades while
               scrolling history. `.offset` keeps the original hit-frame, so `disabled` is what
-              stops a hidden composer invisibly focusing. */}
+              stops a hidden composer invisibly focusing.
+
+              The collapsing height is what `.offset` alone can't do: offset moves pixels but keeps
+              the layout slot, so a faded-out composer still held the fab column ~100pt up the
+              screen with nothing under it. Zeroing the frame drops the fabs to the bottom edge with
+              it, and they animate down together. */}
           <VStack
             modifiers={[
-              frame({ maxWidth: Infinity }),
+              frame({ maxWidth: Infinity, height: composerHidden ? 0 : undefined }),
               offset({ y: composerHidden ? 180 : 0 }),
               opacity(composerHidden ? 0 : 1),
               disabled(composerHidden),
               animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
+              // The other half of the reserve. Only latched while visible — a hidden composer
+              // measures 0, and letting that through would shrink the transcript's content height
+              // partway through the very scroll that hid it.
+              onGeometryChange(({ height }) => {
+                if (composerHidden || height < 1) return;
+                setComposerHeight((h) => (Math.abs(h - height) > 1 ? height : h));
+              }),
             ]}>
             <LucidComposer
               ref={composerRef}
