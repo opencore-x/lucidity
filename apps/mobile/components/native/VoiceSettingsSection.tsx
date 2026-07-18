@@ -30,7 +30,7 @@ const MUTED = '#8E8E93';
 const RED = '#FF3B30';
 
 const TALK_FOOTER =
-  'Dictate instead of typing: tap the mic, speak, and it stops on its own when you pause. Recognition runs entirely on-device. Apple is instant but fumbles technical terms — download a Whisper model for far better accuracy.';
+  'Dictate instead of typing: tap the mic, speak, then tap again when you’re done and it sends. Recognition runs entirely on-device. Apple is instant but fumbles technical terms — download a Whisper model for far better accuracy.';
 const LUCID_VOICE_FOOTER =
   'Lucid speaks replies with Kokoro, a natural on-device voice — download the ~300 MB model once and it’s free and offline forever. Also used by “Speak” when you long-press a reply. Until it’s downloaded, replies are shown as text.';
 

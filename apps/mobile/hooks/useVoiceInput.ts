@@ -12,10 +12,8 @@ export interface VoiceInput {
   /** Live interim transcript to show while speaking. */
   partial: string;
   error: string | null;
-  /** Press-and-hold: begin capturing (mic button pressed down). */
-  start: () => void;
-  /** Press-and-hold: stop capturing and commit the transcript (mic button released / finger left). */
-  stop: () => void;
+  /** Tap the mic: idle → start capturing; capturing → stop and commit the transcript. */
+  toggle: () => void;
   /** Discard the in-flight capture without committing (e.g. voice mode turned off). */
   cancel: () => void;
   /** Human label for the active engine's tier — "Basic" (Apple) or "Advanced" (Whisper). Reflects
@@ -23,17 +21,19 @@ export interface VoiceInput {
   tier: 'Basic' | 'Advanced';
 }
 
-// Absolute ceiling on a single hold so the mic can never run away (a stuck press, a phone in a
-// pocket). Release normally ends a turn long before this.
-const MAX_MS = 30000;
+// Absolute ceiling on one capture so the mic can never run away (a session left open, a phone
+// pocketed mid-dictation). The second tap normally ends a turn long before this. Generous, because
+// tap-to-start/tap-to-stop invites longer hands-free dictation than the old press-and-hold did.
+const MAX_MS = 120000;
 
 /**
- * Press-and-hold speech input for the Lucid composer (#290). Wraps whichever `SttEngine` is active
- * (Apple default; a downloaded Whisper model) behind a hold-to-talk button.
+ * Tap-to-talk speech input for the Lucid composer (#290). Wraps whichever `SttEngine` is active
+ * (Apple default; a downloaded Whisper model) behind a single toggling mic button: tap to start
+ * listening, tap again when you're done.
  *
- * The end of a turn is the user releasing the button — `stop()` calls `engine.stop()`, which commits
- * the transcript (Whisper transcribes the buffered tail; Apple fires its final). No silence timer,
- * no reliance on the recognizer auto-stopping — which is what made the old auto-stop flaky (Whisper
+ * The end of a turn is the user's second tap — `toggle()` calls `engine.stop()`, which commits the
+ * transcript (Whisper transcribes the buffered tail; Apple fires its final). No silence timer, no
+ * reliance on the recognizer auto-stopping — which is what made the old auto-stop flaky (Whisper
  * hallucinates words during quiet, so a trailing-silence timer never fired). `abort()` is reserved
  * for discard (barge-in / voice mode off).
  */
@@ -58,8 +58,9 @@ export function useVoiceInput(opts: {
   const [partial, setPartial] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
 
-  // True while the user is holding the button. Checked after every await in start() so a quick
-  // tap (release before the mic finished opening) never leaves the mic hot.
+  // True from the opening tap until the capture ends (second tap, engine final, cap, cancel). It's
+  // also the toggle's own state, and is re-checked after every await in startCapture() so a fast
+  // double tap (stop before the mic finished opening) never leaves the mic hot.
   const activeRef = React.useRef(false);
   const recordingRef = React.useRef(false);
   const committedRef = React.useRef(false);
@@ -99,7 +100,12 @@ export function useVoiceInput(opts: {
     maxTimer.current = null;
   }, []);
 
+  // Every way a capture can end funnels through here, so the toggle always lands back on "idle" —
+  // including the ends the user didn't ask for (engine final, recognizer error, the MAX_MS cap).
+  // Without this an errored session would leave activeRef set and the next tap would try to stop a
+  // capture that isn't running.
   const finish = React.useCallback(() => {
+    activeRef.current = false;
     recordingRef.current = false;
     setRecording(false);
     setPartial('');
@@ -123,8 +129,11 @@ export function useVoiceInput(opts: {
     if (recordingRef.current) return;
     setError(null);
     // Belt-and-suspenders: never try to start an engine whose model isn't there (avoids the raw
-    // native "model not found" error if the mic is held before the Apple fallback resolves).
+    // native "model not found" error if the mic is tapped before the Apple fallback resolves).
+    // Both pre-flight bailouts finish() so the toggle falls back to idle — otherwise the tap that
+    // raised the alert would leave it "listening" and the next tap would cancel instead of retry.
     if (!(await engine.isAvailable())) {
+      finish();
       setError(
         'Voice recognition is not ready — download a model in Settings, or switch to Apple.'
       );
@@ -132,10 +141,11 @@ export function useVoiceInput(opts: {
     }
     const granted = await engine.requestPermissions();
     if (!granted) {
+      finish();
       setError('Microphone / speech permission is off — enable it in Settings.');
       return;
     }
-    if (!activeRef.current) return; // released before the mic could open (a quick tap)
+    if (!activeRef.current) return; // stopped before the mic could open (a fast double tap)
 
     committedRef.current = false;
     lastPartialRef.current = '';
@@ -196,7 +206,7 @@ export function useVoiceInput(opts: {
     activeRef.current = false;
     clearTimers();
     if (!recordingRef.current) {
-      // Released before capture actually opened — make sure nothing lingers.
+      // Stopped before the capture actually opened — make sure nothing lingers.
       void engine.abort();
       return;
     }
@@ -219,16 +229,17 @@ export function useVoiceInput(opts: {
     finish();
   }, [engine, finish]);
 
-  // Press the mic button (down): begin a hold-to-talk capture.
-  const start = React.useCallback(() => {
+  // The mic button. Idle → open a capture; listening → end it and commit. `activeRef` (not the
+  // `recording` state) is what's tested, so a tap that lands while the mic is still opening stops
+  // that pending capture instead of being swallowed.
+  const toggle = React.useCallback(() => {
+    if (activeRef.current) {
+      void endCapture();
+      return;
+    }
     activeRef.current = true;
     void startCapture();
-  }, [startCapture]);
-
-  // Release the mic button (up / finger left): end the capture and commit.
-  const stop = React.useCallback(() => {
-    void endCapture();
-  }, [endCapture]);
+  }, [startCapture, endCapture]);
 
   // Voice mode off (or unmount) while capturing → discard, don't leave the mic hot.
   React.useEffect(() => {
@@ -247,5 +258,5 @@ export function useVoiceInput(opts: {
 
   const tier: 'Basic' | 'Advanced' = engine.id === 'apple' ? 'Basic' : 'Advanced';
 
-  return { supported, recording, partial, error, start, stop, cancel, tier };
+  return { supported, recording, partial, error, toggle, cancel, tier };
 }
