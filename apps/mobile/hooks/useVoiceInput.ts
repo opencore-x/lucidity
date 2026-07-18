@@ -9,6 +9,10 @@ export interface VoiceInput {
   supported: boolean | null;
   /** Actively capturing. */
   recording: boolean;
+  /** Stop tapped, transcript not committed yet. `engine.stop()` has to unwind a native transcribe
+   *  job (~1s on Whisper), so this is the window where the capture is over but the text hasn't
+   *  arrived — the composer shows it as "Transcribing…" rather than a frozen waveform. */
+  stopping: boolean;
   /** Live interim transcript to show while speaking. */
   partial: string;
   error: string | null;
@@ -25,6 +29,10 @@ export interface VoiceInput {
 // pocketed mid-dictation). The second tap normally ends a turn long before this. Generous, because
 // tap-to-start/tap-to-stop invites longer hands-free dictation than the old press-and-hold did.
 const MAX_MS = 120000;
+
+// How long we'll wait for `engine.stop()` to unwind before committing anyway. Whisper's teardown
+// (abort the in-flight inference slice, restore the audio session) is normally about a second.
+const SETTLE_MAX_MS = 4000;
 
 /**
  * Tap-to-talk speech input for the Lucid composer (#290). Wraps whichever `SttEngine` is active
@@ -55,6 +63,7 @@ export function useVoiceInput(opts: {
 
   const [supported, setSupported] = React.useState<boolean | null>(null);
   const [recording, setRecording] = React.useState(false);
+  const [stopping, setStopping] = React.useState(false);
   const [partial, setPartial] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
 
@@ -63,6 +72,9 @@ export function useVoiceInput(opts: {
   // double tap (stop before the mic finished opening) never leaves the mic hot.
   const activeRef = React.useRef(false);
   const recordingRef = React.useRef(false);
+  // Mirrors `stopping` for the synchronous checks in toggle() — a tap during the teardown window
+  // must be ignored, and React state won't have landed yet.
+  const stoppingRef = React.useRef(false);
   const committedRef = React.useRef(false);
   const lastPartialRef = React.useRef('');
   const maxTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -107,7 +119,9 @@ export function useVoiceInput(opts: {
   const finish = React.useCallback(() => {
     activeRef.current = false;
     recordingRef.current = false;
+    stoppingRef.current = false;
     setRecording(false);
+    setStopping(false);
     setPartial('');
     clearTimers();
   }, [clearTimers]);
@@ -208,15 +222,31 @@ export function useVoiceInput(opts: {
     if (!recordingRef.current) {
       // Stopped before the capture actually opened — make sure nothing lingers.
       void engine.abort();
+      finish();
       return;
     }
-    try {
-      await engine.stop();
-    } catch {
-      // already stopped
-    }
+    // Drop out of the recording UI NOW, before the await. `engine.stop()` takes about a second on
+    // Whisper — it has to let the in-flight inference slice unwind and restore the audio session —
+    // and waiting on it to flip the UI is what made the tap feel dead enough to tap twice. Nothing
+    // is lost by not waiting: the transcript we commit is the last streamed partial, which we
+    // already hold. `stopping` covers the gap so a stray tap can't open a new capture on top of
+    // the one still tearing down.
+    recordingRef.current = false;
+    stoppingRef.current = true;
+    setRecording(false);
+    setStopping(true);
+    // Bounded, because `stopping` is now the only thing gating the mic: an engine that never
+    // returns from stop() would leave the button permanently inert. We already hold the transcript,
+    // so giving up on the teardown costs nothing but a possible trailing word.
+    await Promise.race([
+      engine.stop().catch(() => {}),
+      new Promise((r) => setTimeout(r, SETTLE_MAX_MS)),
+    ]);
     if (!committedRef.current) commit(lastPartialRef.current);
-  }, [engine, clearTimers, commit]);
+    // commit() finishes for us, but it early-returns if the engine's own onFinal already committed
+    // during the await — so clear the teardown state unconditionally. finish() is idempotent.
+    finish();
+  }, [engine, clearTimers, commit, finish]);
   // start() references endCapture (release-during-start race) before it's defined in closure order;
   // a ref keeps that call pointed at the latest implementation.
   const endCaptureRef = React.useRef(endCapture);
@@ -233,6 +263,9 @@ export function useVoiceInput(opts: {
   // `recording` state) is what's tested, so a tap that lands while the mic is still opening stops
   // that pending capture instead of being swallowed.
   const toggle = React.useCallback(() => {
+    // Mid-teardown: the capture is already over and the transcript is on its way. Starting a new
+    // one here would race engine.start() against the stop that's still unwinding.
+    if (stoppingRef.current) return;
     if (activeRef.current) {
       void endCapture();
       return;
@@ -258,5 +291,5 @@ export function useVoiceInput(opts: {
 
   const tier: 'Basic' | 'Advanced' = engine.id === 'apple' ? 'Basic' : 'Advanced';
 
-  return { supported, recording, partial, error, toggle, cancel, tier };
+  return { supported, recording, stopping, partial, error, toggle, cancel, tier };
 }
