@@ -164,6 +164,9 @@ export type ComposerVoice = {
   active: boolean;
   /** Currently capturing → a waveform replaces the field and the mic becomes a red stop button. */
   recording: boolean;
+  /** Stopped, transcript still landing (~1s of native teardown). The waveform gives way to
+   *  "Transcribing…" so the tap reads as acknowledged instead of ignored. */
+  stopping: boolean;
   /** Tap-to-talk: tap the mic to start capturing, tap again to stop and commit. */
   onToggle: () => void;
   /** Throw away the in-flight capture instead of sending it — the Cancel button shown while
@@ -200,6 +203,10 @@ export const LucidComposer = React.forwardRef<
   const fieldRef = React.useRef<TextFieldRef>(null);
   const canStop = disabled && !!onStop;
   const recording = voice?.recording ?? false;
+  const stopping = voice?.stopping ?? false;
+  // Capturing or settling — either way the field is stood in for and the attach/model controls are
+  // out, so the row doesn't flicker them back for the second the transcript takes to arrive.
+  const voiceBusy = recording || stopping;
   // Drives the trailing control: an empty voice-mode composer shows the mic, any text shows send.
   // Tracked in React (not just `valueRef`) so the button swaps as you type. While recording we show
   // a waveform in place of the field, so the interim transcript is no longer mirrored in — the hook
@@ -339,6 +346,16 @@ export const LucidComposer = React.forwardRef<
         // Recording: a full-width waveform stands in for the field — no live transcript, no timer,
         // just the "listening" cue. It doubles as the stop button (tap anywhere on it).
         <RecordingWaveform color={ICON_BLUE} onPress={voice.onToggle} />
+      ) : voice?.active && stopping ? (
+        // The tap landed and the capture is over; the engine is still unwinding its native
+        // transcribe job. Standing in for the field keeps the composer from resizing twice, and
+        // says plainly that the text is coming.
+        <HStack
+          spacing={0}
+          modifiers={[frame({ maxWidth: Infinity, minHeight: CONTROL_BOX, alignment: 'leading' })]}>
+          <Text modifiers={[font({ size: 16 }), foregroundStyle(MUTED_GRAY)]}>Transcribing…</Text>
+          <Spacer />
+        </HStack>
       ) : (
         <TextField
           ref={fieldRef}
@@ -364,7 +381,7 @@ export const LucidComposer = React.forwardRef<
             <Text modifiers={[font({ size: 15 }), foregroundStyle(MUTED_GRAY)]}>Cancel</Text>
           </Button>
         ) : null}
-        {!recording ? (
+        {!voiceBusy ? (
           attachDisabled ? (
             // Cap reached (or a reply streaming): an inert, greyed + keeps the row's shape.
             <Image systemName="plus.circle.fill" size={28} color={MUTED_GRAY} />
@@ -398,7 +415,7 @@ export const LucidComposer = React.forwardRef<
         {/* Model/effort pill (like the Claude iOS composer). Reads the daemon's live model +
             effort; tap to open the picker sheet. Muted, inert placeholder until config loads
             or when the daemon is offline. Hidden while recording, like the attach button. */}
-        {!recording ? (
+        {!voiceBusy ? (
           <Button
             onPress={() => {
               if (daemonConfig) openModelSheet();
@@ -436,11 +453,13 @@ export const LucidComposer = React.forwardRef<
         {showMic && voice ? (
           // Tap to talk, tap again to send. While listening it becomes a red stop button, so the
           // way out of a capture is the same control and reads the same as the streaming-reply Stop.
+          // It greys back to a mic the moment you tap stop — the fastest acknowledgement available,
+          // since the transcript itself is still a beat away.
           <Button onPress={voice.onToggle} modifiers={[buttonStyle('plain')]}>
             <Image
               systemName={recording ? 'stop.circle.fill' : 'mic.circle.fill'}
               size={28}
-              color={recording ? STOP_RED : ICON_BLUE}
+              color={recording ? STOP_RED : stopping ? MUTED_GRAY : ICON_BLUE}
               modifiers={micHitSlop()}
             />
           </Button>
