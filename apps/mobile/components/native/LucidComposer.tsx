@@ -25,6 +25,8 @@ import {
   animation,
   Animation,
   onAppear,
+  onTapGesture,
+  contentShape,
   clipShape,
   resizable,
   aspectRatio,
@@ -57,6 +59,21 @@ const CONTROL_BOX = 30;
 /** Side length of an attached-image thumbnail chip shown above the field. */
 const THUMB = 56;
 
+/** Apple's minimum comfortable target. The mic draws at 28pt, so on its own it's well under this —
+ *  `micHitSlop()` below grows the hit rect to HIT_BOX without moving anything on screen. */
+const HIT_BOX = 44;
+
+/** SwiftUI has no `hitSlop`, so this is the equivalent: size the frame up to HIT_BOX, make that
+ *  whole frame hit-testable, then pull the *layout* footprint back to CONTROL_BOX with negative
+ *  padding. The symbol still draws at its own size and the row geometry is unchanged — only the
+ *  touch target grows, into the composer's existing padding (so it stays inside the glass card,
+ *  where SwiftUI will still hit-test it). */
+const micHitSlop = () => [
+  frame({ width: HIT_BOX, height: HIT_BOX }),
+  contentShape(shapes.rectangle()),
+  padding({ all: -(HIT_BOX - CONTROL_BOX) / 2 }),
+];
+
 // Decorative recording waveform: a full-width row of capsule bars that pulse in a wave travelling
 // right→left. It's purely cosmetic — not driven by mic amplitude (the STT engines expose no level).
 // Each bar scales on Y between WAVE_MIN and WAVE_MAX forever (autoreversing), and a per-bar start
@@ -71,8 +88,10 @@ const WAVE_MAX = 1; // crest scale
 const WAVE_HALF_CYCLE = 0.6; // seconds for one trough→crest sweep (a full cycle is twice this)
 const WAVE_PHASE_STEP = 0.06; // per-bar delay → how tight the travelling wave is
 
-/** The animated bars shown in place of the field while a voice capture is running. */
-function RecordingWaveform({ color }: { color: string }) {
+/** The animated bars shown in place of the field while a voice capture is running. Tapping anywhere
+ *  on them ends the capture — while recording the bars can't mean anything else, and a full-width
+ *  target is far easier to hit than the 28pt mic (which is why stopping felt fiddly). */
+function RecordingWaveform({ color, onPress }: { color: string; onPress: () => void }) {
   // A modifier value that's already at its target on first render never animates. Start the bars
   // low and flip to their animated state from SwiftUI's `onAppear`, which fires only AFTER the view
   // is on screen with the low state committed — so the false→true change is a real transition that
@@ -86,6 +105,10 @@ function RecordingWaveform({ color }: { color: string }) {
       alignment="center"
       modifiers={[
         frame({ maxWidth: Infinity, minHeight: CONTROL_BOX }),
+        // Without contentShape only the bars themselves take a tap — the gaps between them (most of
+        // the row) would fall through. This makes the whole strip one target.
+        contentShape(shapes.rectangle()),
+        onTapGesture(onPress),
         onAppear(() => setRunning(true)),
       ]}>
       {Array.from({ length: WAVE_BARS }, (_, i) => (
@@ -143,6 +166,9 @@ export type ComposerVoice = {
   recording: boolean;
   /** Tap-to-talk: tap the mic to start capturing, tap again to stop and commit. */
   onToggle: () => void;
+  /** Throw away the in-flight capture instead of sending it — the Cancel button shown while
+   *  recording. Without this the only way out of a mis-started capture is to send it. */
+  onCancel: () => void;
   /** Which voice engine is live — a small caption by the mic ("Basic" = Apple, "Advanced" = Whisper). */
   tierLabel?: string;
 };
@@ -310,9 +336,9 @@ export const LucidComposer = React.forwardRef<
           the controls live on their own row beneath it — so a wrapped message never runs behind the
           + or send buttons the way it did in the old single-row, three-column layout. */}
       {voice?.active && recording ? (
-        // Recording: a decorative full-width waveform stands in for the field — no live transcript,
-        // no timer. The bars still capture and auto-submit on stop; this is just the "listening" cue.
-        <RecordingWaveform color={ICON_BLUE} />
+        // Recording: a full-width waveform stands in for the field — no live transcript, no timer,
+        // just the "listening" cue. It doubles as the stop button (tap anywhere on it).
+        <RecordingWaveform color={ICON_BLUE} onPress={voice.onToggle} />
       ) : (
         <TextField
           ref={fieldRef}
@@ -331,6 +357,13 @@ export const LucidComposer = React.forwardRef<
         />
       )}
       <HStack spacing={8} alignment="center" modifiers={[frame({ maxWidth: Infinity })]}>
+        {/* Bail out of a capture without sending it — sits in the space the attach button and model
+            pill vacate while recording, so it costs the row nothing. */}
+        {recording && voice ? (
+          <Button onPress={voice.onCancel} modifiers={[buttonStyle('plain')]}>
+            <Text modifiers={[font({ size: 15 }), foregroundStyle(MUTED_GRAY)]}>Cancel</Text>
+          </Button>
+        ) : null}
         {!recording ? (
           attachDisabled ? (
             // Cap reached (or a reply streaming): an inert, greyed + keeps the row's shape.
@@ -408,6 +441,7 @@ export const LucidComposer = React.forwardRef<
               systemName={recording ? 'stop.circle.fill' : 'mic.circle.fill'}
               size={28}
               color={recording ? STOP_RED : ICON_BLUE}
+              modifiers={micHitSlop()}
             />
           </Button>
         ) : (

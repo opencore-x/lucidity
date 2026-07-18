@@ -511,6 +511,7 @@ export default function CodeScreen() {
                       recording: voiceInput.recording,
                       tierLabel: voiceInput.tier,
                       onToggle: voiceInput.toggle,
+                      onCancel: voiceInput.cancel,
                     }
                   : undefined
               }
