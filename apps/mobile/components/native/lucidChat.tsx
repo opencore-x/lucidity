@@ -44,6 +44,7 @@ import {
   contentShape,
   onTapGesture,
   onScrollPhaseChange,
+  onGeometryChange,
   offset,
   opacity,
   animation,
@@ -106,6 +107,12 @@ const FAB_HIDE_OFFSET = FAB_DIAMETER + 64;
 /** The scroll-to-bottom arrow is deliberately smaller than the two primary fabs — a transient
  *  "take me back" affordance, not a peer of the session menu. */
 const ARROW_DIAMETER = 44;
+/** What the transcript reserves at its end before the floating stack has been measured — roughly a
+ *  composer plus one fab. The real value replaces it on the first layout pass. */
+const BOTTOM_RESERVE_MIN = 154;
+/** Breathing room between the newest message and the top of the fab column, so the bubble clears it
+ *  rather than sitting flush against it. */
+const BOTTOM_RESERVE_GAP = 12;
 /** A faint disc drawn *behind* the glass so transcript text stops bleeding through the translucent
  *  platter — the "blocked text" that reads as garble under a clear fab. `background` applied after
  *  `glassEffect` lands at the very back of the fab's layer stack, so each circle still reads as
@@ -931,6 +938,13 @@ export function ChatSurface({
   // settle (even scrolled far up) returns them. It only ever translates + `disabled`s the column,
   // never fades it, because opacity/scaleEffect on a SwiftUI Menu breaks its tap target.
   const [fabHidden, setFabHidden] = React.useState(false);
+  // Height of the floating bottom stack (fab column + composer), measured rather than assumed. The
+  // transcript reserves exactly this much at its end, so the newest message always clears it. A
+  // fixed guess can't work: the Ask pod floats one fab, the Code tab three, and StopSpeakingFab
+  // comes and goes mid-conversation — and since user bubbles are right-aligned they land squarely
+  // under the fab column, which is what buried them. No feedback loop here: this only changes the
+  // ScrollView's content height, never the overlay's.
+  const [bottomStackHeight, setBottomStackHeight] = React.useState(BOTTOM_RESERVE_MIN);
   // Focusing the composer straight from the transcript tap handler races its own re-render: the
   // field still carries `disabled(true)` at that instant, and SwiftUI drops a focus on a disabled
   // TextField — which is why the keyboard only came up on some taps. Instead the tap records
@@ -1136,14 +1150,19 @@ export function ChatSurface({
                 )
               )
             )}
-            {/* Reserves the room the composer + fabs float over (154 + the stack's 12pt spacing),
-                and doubles as the scroll target: anchoring THIS to the container's bottom lands on
-                the true end of the scroll. An id on the last bubble instead would park it under
-                the composer.
+            {/* Reserves the room the composer + fabs float over — their measured height, so the
+                newest message clears the fab column instead of hiding behind it (user bubbles are
+                right-aligned, which is exactly where the fabs sit). Doubles as the scroll target:
+                anchoring THIS to the container's bottom lands on the true end of the scroll. An id
+                on the last bubble instead would park it under the composer.
 
                 A real HStack, not a bare `Spacer` — SwiftUI's `Spacer` is a layout primitive, and
                 `scrollPosition(id:)` resolves against identified *views* in the target layout. */}
-            <HStack modifiers={[frame({ maxWidth: Infinity, height: 154 }), id(BOTTOM_ID)]}>
+            <HStack
+              modifiers={[
+                frame({ maxWidth: Infinity, height: bottomStackHeight + BOTTOM_RESERVE_GAP }),
+                id(BOTTOM_ID),
+              ]}>
               <Spacer />
             </HStack>
           </VStack>
@@ -1155,7 +1174,16 @@ export function ChatSurface({
         <VStack
           spacing={12}
           alignment="trailing"
-          modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: gutter })]}>
+          modifiers={[
+            frame({ maxWidth: Infinity }),
+            padding({ horizontal: gutter }),
+            // Feeds the transcript's end reserve above. Guarded against no-op writes because this
+            // fires on every layout pass and an unconditional setState would re-render the whole
+            // transcript each time.
+            onGeometryChange(({ height }) => {
+              setBottomStackHeight((h) => (Math.abs(h - height) > 1 ? height : h));
+            }),
+          ]}>
           {/* A right-aligned column holding the caller's session fabs. While the transcript is being
               scrolled it slides fully off the right edge (`FAB_HIDE_OFFSET`) and returns the moment
               the scroll settles, so it's out of the way of content but never permanently in it.
