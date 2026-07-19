@@ -35,14 +35,7 @@ export interface AskMessage {
   //   Deliberately not a kind of in-flight: it has no `requestId`, nothing is streaming it, and
   //   the recovery paths (`healOrphanedTurns`, `syncInflightTurns`) must skip it or they'll try
   //   to pull a turn the daemon has never heard of.
-  state?:
-    | 'queued'
-    | 'streaming'
-    | 'done'
-    | 'error'
-    | 'cancelled'
-    | 'interrupted'
-    | 'incomplete';
+  state?: 'queued' | 'streaming' | 'done' | 'error' | 'cancelled' | 'interrupted' | 'incomplete';
   /** A reason/hint attached to a non-normal end state: the daemon's error text, or the
    *  disconnect/timeout hint. Kept separate from `text` (the real partial reply) so an
    *  error message never clobbers the content Lucid did stream. */
@@ -679,12 +672,7 @@ function useLucidAskState() {
   // it behind whatever is already running there. Either way the pair lands in the transcript
   // immediately, so a queued message is visible the moment you send it.
   const runTurn = React.useCallback(
-    (
-      session: string,
-      userLabel: string,
-      invoke: TurnInvoke,
-      userImages?: { uri: string }[]
-    ) => {
+    (session: string, userLabel: string, invoke: TurnInvoke, userImages?: { uri: string }[]) => {
       const userId = `u-${nextStamp()}`;
       const lucidId = `l-${nextStamp()}`;
       setSessions((prev) => ({

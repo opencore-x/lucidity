@@ -126,6 +126,7 @@ export default function LucidChatScreen() {
     briefing,
     reconnect,
     stop,
+    dropQueued,
     clearSession,
     setViewing,
     getSnapshot,
@@ -206,6 +207,7 @@ export default function LucidChatScreen() {
           onSubmit={(t, images) => ask(t, { images })}
           onStop={() => stop('')}
           onResend={(id) => resend('', id)}
+          onDropQueued={(id) => dropQueued('', id)}
           sending={sending}
           composerRef={composerRef}
           scheme={scheme}
