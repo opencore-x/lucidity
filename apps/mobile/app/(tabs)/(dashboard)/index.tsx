@@ -4,7 +4,7 @@ import { Stack } from 'expo-router';
 import { UserMenu } from '@/components/user-menu';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Deck, preferredDeckHeight } from '@/components/native/deck/Deck';
-import { DECK_CARDS } from '@/components/native/deck/registry';
+import { useVisibleDeckCards } from '@/components/native/deck/registry';
 import { JumpRow, JUMP_ROW_HEIGHT } from '@/components/native/deck/JumpRow';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
@@ -45,6 +45,7 @@ export default function DashboardScreen() {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const largeScreen = useIsLargeScreen();
   const insets = useSafeAreaInsets();
+  const cards = useVisibleDeckCards();
 
   // Center into a readable column on a wide iPad; no-op on a phone (#304).
   const contentWidth = largeScreen
@@ -82,9 +83,12 @@ export default function DashboardScreen() {
             // reachable on a short device where the Deck bottomed out at MIN_DECK_HEIGHT.
             { paddingHorizontal: gutter, paddingBottom: TAB_BAR_HEIGHT + insets.bottom + 16 },
           ]}>
-          <View style={{ paddingHorizontal: H_INSET }}>
-            <Deck cards={DECK_CARDS} width={deckWidth} height={deckH} scheme={scheme} />
-          </View>
+          {/* No card has anything to say — show the shortcuts alone rather than an empty board. */}
+          {cards.length > 0 ? (
+            <View style={{ paddingHorizontal: H_INSET }}>
+              <Deck cards={cards} width={deckWidth} height={deckH} scheme={scheme} />
+            </View>
+          ) : null}
 
           <Text
             style={[styles.heading, { color: COLORS[scheme].foreground, marginHorizontal: H_INSET }]}>
