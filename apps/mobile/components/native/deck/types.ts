@@ -30,7 +30,7 @@ export type DeckCard = {
    * finite attention, and a page saying "nothing to report" spends a swipe to tell you nothing.
    * Better to drop out and let a card with something to say take the slot.
    *
-   * It's a hook, so a card can decide from live state (the notice store, a query). That makes
+   * It's a hook, so a card can decide from live state (the attention store, a query). That makes
    * hook order a real constraint — see {@link import('./registry').useVisibleDeckCards}.
    */
   useIsAvailable?: () => boolean;

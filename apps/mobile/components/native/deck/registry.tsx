@@ -1,5 +1,5 @@
 import type { DeckCard } from './types';
-import { NoticeCard, useNoticeAvailable } from './cards/NoticeCard';
+import { AttentionCard, useAttentionAvailable } from './cards/AttentionCard';
 import { TodayCard } from './cards/TodayCard';
 
 /**
@@ -14,7 +14,12 @@ import { TodayCard } from './cards/TodayCard';
  * constant — never build it conditionally or reorder it at runtime.
  */
 export const DECK_CARDS: DeckCard[] = [
-  { id: 'notice', title: 'Notice', render: () => <NoticeCard />, useIsAvailable: useNoticeAvailable },
+  {
+    id: 'attention',
+    title: 'Attention',
+    render: () => <AttentionCard />,
+    useIsAvailable: useAttentionAvailable,
+  },
   { id: 'today', title: 'Today', render: () => <TodayCard /> },
 ];
 

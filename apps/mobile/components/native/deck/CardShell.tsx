@@ -28,7 +28,7 @@ export function CardShell({
   children,
 }: {
   icon: SFSymbol;
-  /** Small all-caps label naming the card ("Notice", "Today"). */
+  /** Small all-caps label naming the card ("Attention", "Today"). */
   eyebrow: string;
   /** Optional right-aligned eyebrow text — a timestamp, a count. */
   trailing?: string;
