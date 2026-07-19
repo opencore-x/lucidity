@@ -316,9 +316,7 @@ export default function CodeScreen() {
   // octocat goes yellow, the way the old branch-PR chip showed its #number in yellow.
   const activeBranchPr = React.useMemo(
     () =>
-      activePrs?.branch
-        ? activePrs.prs.find((p) => p.headRefName === activePrs.branch)
-        : undefined,
+      activePrs?.branch ? activePrs.prs.find((p) => p.headRefName === activePrs.branch) : undefined,
     [activePrs]
   );
 
@@ -508,11 +506,14 @@ export default function CodeScreen() {
                 voiceMode && activeRepo
                   ? {
                       active: true,
+                      open: voiceInput.open,
                       recording: voiceInput.recording,
                       stopping: voiceInput.stopping,
                       tierLabel: voiceInput.tier,
+                      onOpen: voiceInput.openSession,
                       onToggle: voiceInput.toggle,
                       onCancel: voiceInput.cancel,
+                      onClose: voiceInput.closeSession,
                     }
                   : undefined
               }

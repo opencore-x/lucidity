@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { resolveTtsEngine } from '@/lib/voice/tts';
+import { setReplySpeaking } from '@/lib/voice/tts/speaker';
 import { SentenceStreamer } from '@/lib/voice/speakable';
 import { useEnvStore } from '@/stores/envStore';
 import type { AskMessage } from '@/hooks/useLucidAsk';
@@ -49,18 +50,26 @@ export function useSpeakReply(opts: {
     queueRef.current = [];
     speakingRef.current = false;
     setSpeaking(false);
+    setReplySpeaking(false);
     void engine.stop();
   }, [engine]);
+  // `stop` is handed to the shared speaker so the Stop fab can reach in here; a ref keeps that
+  // registration pointing at the latest closure.
+  const stopRef = React.useRef(stop);
+  stopRef.current = stop;
 
   const pump = React.useCallback(() => {
     if (speakingRef.current) return;
     const next = queueRef.current.shift();
     if (next == null) {
       setSpeaking(false);
+      setReplySpeaking(false); // queue drained → the Stop fab goes away with the audio
       return;
     }
     speakingRef.current = true;
     setSpeaking(true);
+    // Mirror into the shared flag so StopSpeakingFab appears for auto-spoken replies too.
+    setReplySpeaking(true, () => stopRef.current());
     void engine.speak(next, {
       rate: rateRef.current,
       onDone: () => {
