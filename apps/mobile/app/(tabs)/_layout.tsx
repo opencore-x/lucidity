@@ -4,10 +4,10 @@ import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area
 import { LucidProvider } from '@/hooks/useLucidAsk';
 import { LucidTabBar } from '@/components/tabbar/LucidTabBar';
 import { BAR_RESERVED } from '@/components/tabbar/geometry';
-import { VoiceFab } from '@/components/native/voice/VoiceFab';
 import { VoiceOverlay } from '@/components/native/voice/VoiceOverlay';
 import { TranscriptSheet } from '@/components/native/voice/TranscriptSheet';
 import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
+import { useEnvStore } from '@/stores/envStore';
 import { useColorScheme } from '@/hooks/useColorScheme';
 
 /**
@@ -26,6 +26,7 @@ export default function TabLayout() {
   // indicator rather than against its own reserved height.
   const realInsets = useSafeAreaInsets();
   const openVoice = useVoiceOverlayStore((s) => s.openVoice);
+  const voiceMode = useEnvStore((s) => s.voiceMode);
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
 
@@ -50,7 +51,12 @@ export default function TabLayout() {
                 navigation={props.navigation}
                 insets={realInsets}
                 scheme={scheme}
-                showLucid={false}
+                // Only the env toggle hides this, and that's deliberate. The old FAB also hid
+                // itself on Code (which has its own composer) and while the overlay was up, but
+                // the capsule is structural now — anything that hides it per-route or per-state
+                // resizes the pill underneath it. The overlay's scrim already covers the bar, and
+                // Code's composer is a different control for a different session.
+                showLucid={voiceMode}
                 onLucidPress={openVoice}
               />
             )}>
@@ -60,7 +66,6 @@ export default function TabLayout() {
             <Tabs.Screen name="(search)" />
           </Tabs>
         </SafeAreaInsetsContext.Provider>
-        <VoiceFab />
         <VoiceOverlay />
         <TranscriptSheet />
       </View>
