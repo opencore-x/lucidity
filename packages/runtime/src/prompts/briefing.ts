@@ -17,6 +17,14 @@ export interface BuildBriefingPromptInput {
   /** Bounded recent-notes digest from the notes vault. Woven in when provided. */
   notes?: string;
   /**
+   * Tasks flagged important by priority, wherever they sit in the hierarchy (#320).
+   *
+   * Separate from `tasks` because they answer different questions — `tasks` is what's *due*,
+   * this is what was *said to matter*. A flagged task often has no due date at all, and would be
+   * invisible to a date-driven list even when it's the thing that should lead the board.
+   */
+  flagged?: Task[];
+  /**
    * Also write the phone's attention board (#320) in the same turn, appended after
    * {@link BOARD_DELIMITER}. Split the result with {@link splitBriefingOutput}.
    *
@@ -114,6 +122,15 @@ export interface BriefingPrompt {
   userPrompt: string;
 }
 
+/**
+ * Priority at or below which a task counts as flagged-important (1–1000, lower = more urgent).
+ *
+ * Shared so three things agree: what the chat prompt tells Lucid to set when you say something
+ * matters, what `describeTask` marks as high priority, and what the daemon fetches for the
+ * board. If they drift, a task can be "important" to one and ordinary to another.
+ */
+export const FLAGGED_PRIORITY_MAX = 250;
+
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -155,7 +172,10 @@ function describeTask(task: Task, today: Date): string {
     when = 'due today';
   }
   // priority: 1–1000, lower = more urgent. Flag the sharp end only.
-  const urgent = typeof task.priority === 'number' && task.priority <= 250 ? ', high priority' : '';
+  const urgent =
+    typeof task.priority === 'number' && task.priority <= FLAGGED_PRIORITY_MAX
+      ? ', high priority'
+      : '';
   return `- ${task.title} — ${when}${urgent}`;
 }
 
@@ -165,6 +185,10 @@ function describeTask(task: Task, today: Date): string {
  */
 export function buildBriefingPrompt(input: BuildBriefingPromptInput): BriefingPrompt {
   const { user, tasks, persona, memory, notes, withBoard } = input;
+  // Anything already listed as due today is dropped from the flagged block — one task shouldn't
+  // appear twice under two headings and read as two problems.
+  const dueIds = new Set(tasks.map((t) => t.id));
+  const flagged = (input.flagged ?? []).filter((t) => !dueIds.has(t.id));
   const now = input.now ?? new Date();
   const today = startOfDay(now);
   const name = user.name?.trim() || 'there';
@@ -194,6 +218,17 @@ export function buildBriefingPrompt(input: BuildBriefingPromptInput): BriefingPr
     }
   }
 
+  if (flagged.length) {
+    lines.push('');
+    lines.push(
+      'Flagged as important — they told you these matter, regardless of when they are due:',
+    );
+    lines.push('');
+    for (const task of flagged) {
+      lines.push(describeTask(task, today));
+    }
+  }
+
   if (memory) {
     lines.push('');
     lines.push('What you remember about them:');
@@ -208,9 +243,13 @@ export function buildBriefingPrompt(input: BuildBriefingPromptInput): BriefingPr
 
   lines.push('');
   lines.push(
-    tasks.length === 0
+    tasks.length === 0 && flagged.length === 0
       ? 'Write a brief, warm note acknowledging the clear plate. One or two sentences.'
-      : 'Write the briefing: a short greeting, then call out what to focus on first and why. Two or three sentences, plus the top one or two tasks if it helps. No headings.',
+      : 'Write the briefing: a short greeting, then call out what to focus on first and why. ' +
+        (flagged.length
+          ? 'Something they flagged as important outranks something merely due today. '
+          : '') +
+        'Two or three sentences, plus the top one or two tasks if it helps. No headings.',
   );
 
   if (withBoard) {
