@@ -865,18 +865,58 @@ export type Suggestion = { icon: SFSymbol; label: string; prompt: string };
  *  be silenced with a single tap instead of long-pressing the bubble to reach the menu's Stop. Same
  *  glass platter as the other chat fabs; it unmounts the instant speech ends. The context-menu Stop
  *  item stays too — this is an additional shortcut, not a replacement. */
-function StopSpeakingFab({ scheme }: { scheme: 'dark' | 'light' }) {
+/**
+ * The left-hand fab column: the two ways to interrupt Lucid, kept away from the session controls on
+ * the right so "make it stop" is never mixed in with "switch repo" or "clear chat".
+ *
+ * Silence at the bottom, nearest the thumb, and stop-the-reply above it — the same order and glass
+ * as the right column. Both matter most in a voice session, where the composer is a bare waveform
+ * with no controls of its own (#316) and there'd otherwise be no way to cut a reply short.
+ *
+ * The speaker fab stays PUT for the whole session rather than appearing only mid-speech: a button
+ * that pops in exactly when you need it is a moving target, and this one is worth being able to hit
+ * without looking. Muted when there's nothing to silence — tapping then is a harmless no-op.
+ */
+function InterruptFabs({
+  scheme,
+  voiceOpen,
+  canStop,
+  onStop,
+}: {
+  scheme: 'dark' | 'light';
+  voiceOpen: boolean;
+  canStop: boolean;
+  onStop?: () => void;
+}) {
   const speaking = useAloudSpeaking();
-  if (!speaking) return null;
+  // Outside a session the composer carries its own stop button, so this column only earns its
+  // space while something is actually speaking.
+  const showSpeaker = voiceOpen || speaking;
+  const showStop = voiceOpen && canStop && !!onStop;
+  if (!showSpeaker && !showStop) return null;
   return (
-    <Button onPress={() => void stopAloud()} modifiers={[buttonStyle('plain')]}>
-      <Image
-        systemName="speaker.slash.fill"
-        size={FAB_ICON_SIZE}
-        color={ACCENT}
-        modifiers={fabGlass(FAB_DIAMETER, FAB_SCRIM[scheme])}
-      />
-    </Button>
+    <VStack spacing={12} alignment="leading">
+      {showStop ? (
+        <Button onPress={() => onStop?.()} modifiers={[buttonStyle('plain')]}>
+          <Image
+            systemName="stop.fill"
+            size={FAB_ICON_SIZE}
+            color={ACCENT}
+            modifiers={fabGlass(FAB_DIAMETER, FAB_SCRIM[scheme])}
+          />
+        </Button>
+      ) : null}
+      {showSpeaker ? (
+        <Button onPress={() => void stopAloud()} modifiers={[buttonStyle('plain')]}>
+          <Image
+            systemName="speaker.slash.fill"
+            size={FAB_ICON_SIZE}
+            color={speaking ? ACCENT : MUTED}
+            modifiers={fabGlass(FAB_DIAMETER, FAB_SCRIM[scheme])}
+          />
+        </Button>
+      ) : null}
+    </VStack>
   );
 }
 
@@ -943,7 +983,7 @@ export function ChatSurface({
   const [fabHidden, setFabHidden] = React.useState(false);
   // The floating bottom stack, measured rather than assumed, so the transcript can reserve exactly
   // what it covers and the newest message always clears the fab column. A fixed guess can't work:
-  // the Ask pod floats one fab, the Code tab three, and StopSpeakingFab comes and goes
+  // the Ask pod floats one fab, the Code tab three, and the interrupt column comes and goes
   // mid-conversation — and since user bubbles are right-aligned they land squarely under the fabs.
   //
   // Measured as two parts, not one, because the composer collapses to nothing while hidden. Summing
@@ -1198,15 +1238,13 @@ export function ChatSurface({
                   misaligns its tap region and drops taps through to the composer behind.
                 • `.offset` keeps the hit-frame at the original slot, so a slid-away fab would still
                   catch taps over the transcript — `disabled(fabHidden)` is what removes it. */}
-          <VStack
-            spacing={12}
-            alignment="trailing"
+          {/* Both columns share a row so they hide together and are measured together. Bottom-
+              aligned: the two stacks are different heights, and what has to line up is their
+              lowest circle, not their tops. */}
+          <HStack
+            alignment="bottom"
             modifiers={[
-              frame({ maxWidth: Infinity, alignment: 'trailing' }),
-              padding({ trailing: 16 }),
-              offset({ x: fabHidden ? FAB_HIDE_OFFSET : 0 }),
-              disabled(fabHidden),
-              animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
+              frame({ maxWidth: Infinity }),
               // Half of the transcript's end reserve. Guarded against no-op writes: geometry fires
               // on every layout pass, and an unconditional setState would re-render the transcript
               // each time. Unaffected by the x-hide, which offsets without changing layout.
@@ -1214,18 +1252,43 @@ export function ChatSurface({
                 setFabStackHeight((h) => (Math.abs(h - height) > 1 ? height : h));
               }),
             ]}>
-            {/* The caller's fabs, full-opacity and directly tappable. The scrim disc behind each
-                glass circle (see FAB_SCRIM) is what stops the transcript bleeding through — an
-                earlier `scaleEffect`/`opacity` fade keyed on `atBottom` also dimmed them while
-                scrolled up, but that signal only ever fed the hidden arrow and stuck `false` (so
-                they read as permanently faded), and `scaleEffect` on a Menu label misaligned its
-                tap region, dropping taps through to the composer behind. */}
-            {/* Kept ABOVE the session fabs (first child = highest): it only shows while a reply is
-                being spoken, so parking it here means its appear/disappear never shifts the two
-                established fabs below it. */}
-            <StopSpeakingFab scheme={scheme} />
-            {fab}
-          </VStack>
+            {/* Interrupts on the left, sliding off the LEFT edge when the transcript scrolls —
+                mirror of the session column's exit, so neither crosses the other on its way out. */}
+            <VStack
+              spacing={12}
+              alignment="leading"
+              modifiers={[
+                padding({ leading: 16 }),
+                offset({ x: fabHidden ? -FAB_HIDE_OFFSET : 0 }),
+                disabled(fabHidden),
+                animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
+              ]}>
+              <InterruptFabs
+                scheme={scheme}
+                voiceOpen={!!voice?.open}
+                canStop={sending}
+                onStop={onStop}
+              />
+            </VStack>
+            <Spacer />
+            <VStack
+              spacing={12}
+              alignment="trailing"
+              modifiers={[
+                padding({ trailing: 16 }),
+                offset({ x: fabHidden ? FAB_HIDE_OFFSET : 0 }),
+                disabled(fabHidden),
+                animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
+              ]}>
+              {/* The caller's fabs, full-opacity and directly tappable. The scrim disc behind each
+                  glass circle (see FAB_SCRIM) is what stops the transcript bleeding through — an
+                  earlier `scaleEffect`/`opacity` fade keyed on `atBottom` also dimmed them while
+                  scrolled up, but that signal only ever fed the hidden arrow and stuck `false` (so
+                  they read as permanently faded), and `scaleEffect` on a Menu label misaligned its
+                  tap region, dropping taps through to the composer behind. */}
+              {fab}
+            </VStack>
+          </HStack>
           {/* The real composer stays mounted (drafts survive) but slides down + fades while
               scrolling history. `.offset` keeps the original hit-frame, so `disabled` is what
               stops a hidden composer invisibly focusing.
