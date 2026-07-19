@@ -1,8 +1,16 @@
 import * as React from 'react';
 import { Modal, View, Pressable, StyleSheet, Alert } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Host, HStack, Image, Button, Spacer } from '@expo/ui/swift-ui';
-import { frame, padding, glassEffect, shapes, contentShape, onTapGesture } from '@/lib/ui/modifiers';
+import { Host, HStack, Image, Button, Spacer, Text } from '@expo/ui/swift-ui';
+import {
+  frame,
+  glassEffect,
+  shapes,
+  contentShape,
+  onTapGesture,
+  font,
+  foregroundStyle,
+} from '@/lib/ui/modifiers';
 import { RecordingWaveform, VOICE_BOX } from '../LucidComposer';
 import { BottomGlow, type GlowState } from './BottomGlow';
 import { VoiceScrim } from './VoiceScrim';
@@ -18,7 +26,7 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 const EMPTY_MESSAGES: never[] = [];
 /** How tall the frosted band is. Deep enough to swallow the tab bar and the row of content just
  *  above it, which is what the waveform was previously drawing over. */
-const SCRIM_HEIGHT = 400;
+const SCRIM_HEIGHT = 560;
 /** Gap under the controls row. The scrim hides the tab bar, so the dock only has to clear the
  *  home indicator rather than the bar. */
 const DOCK_GAP = 12;
@@ -152,11 +160,21 @@ export function VoiceOverlay() {
             `frame(maxWidth: Infinity)` to its intrinsic width, which left the bars bunched
             mid-screen instead of spanning the row. */}
         <Host style={styles.wave} colorScheme={scheme}>
-          <RecordingWaveform
-            color={voice.recording ? ACCENT : MUTED}
-            active={voice.recording}
-            onPress={voice.toggle}
-          />
+          {voice.stopping ? (
+            <Text modifiers={[font({ size: 15 }), foregroundStyle(MUTED)]}>Transcribing…</Text>
+          ) : (
+            // Keyed on `active` so flipping it REMOUNTS the bars. A SwiftUI `repeatForever`
+            // animation doesn't reliably stop when the value driving it goes false — the bars
+            // kept travelling after a tap to stop. The composer never hit this because it
+            // swaps the waveform out for "Transcribing…" entirely (LucidComposer:379); here the
+            // waveform stays on screen between turns, so it has to actually settle.
+            <RecordingWaveform
+              key={voice.recording ? 'live' : 'idle'}
+              color={voice.recording ? ACCENT : MUTED}
+              active={voice.recording}
+              onPress={voice.toggle}
+            />
+          )}
         </Host>
         <Host style={styles.controls} colorScheme={scheme}>
           <HStack spacing={14}>
