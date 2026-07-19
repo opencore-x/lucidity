@@ -89,7 +89,7 @@ const WAVE_BAR_W = 4; // capsule width — a touch wider now the bars are tall, 
 const WAVE_BAR_H = 58;
 /** Height of the waveform's box in a session. Roughly the old field + control row + their spacing,
  *  so the composer card stays the size it was and the bars simply fill what the buttons vacated. */
-const VOICE_BOX = 68;
+export const VOICE_BOX = 68;
 const WAVE_MIN = 0.28; // trough scale
 const WAVE_MAX = 1; // crest scale
 const WAVE_HALF_CYCLE = 0.6; // seconds for one trough→crest sweep (a full cycle is twice this)
@@ -101,7 +101,7 @@ const WAVE_PHASE_STEP = 0.06; // per-bar delay → how tight the travelling wave
  *  `active` is what separates the two states the session has: listening (bars travelling, full
  *  strength) and idle between turns (bars settled and dimmed, waiting for a tap). Without that
  *  distinction a persistent waveform would claim to be listening the entire time. */
-function RecordingWaveform({
+export function RecordingWaveform({
   color,
   active,
   onPress,
