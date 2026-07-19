@@ -5,6 +5,7 @@ export {
   splitBriefingOutput,
   parseBoards,
   BOARD_DELIMITER,
+  FLAGGED_PRIORITY_MAX,
 } from './prompts/briefing.js';
 export type { BuildBriefingPromptInput, BriefingPrompt, AttentionBoardEntry } from './prompts/briefing.js';
 export { buildMemoryReflectionPrompt } from './prompts/reflection.js';

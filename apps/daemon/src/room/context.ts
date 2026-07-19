@@ -3,6 +3,7 @@ import type { Task, User } from '@lucidity/shared';
 import type { DaemonConfig } from '../config.js';
 import type { Vault } from '../vault.js';
 import { loadNotesContext } from '../notesContext.js';
+import { loadFlaggedTasks } from '../importantTasks.js';
 
 /**
  * Per-request context gatherers for the room client. The harness bakes in the
@@ -22,6 +23,8 @@ export interface AskContext {
 export interface BriefingContext {
   user: Pick<User, 'name' | 'email'>;
   tasks: Task[];
+  /** Flagged-important tasks, hierarchy-independent (#320). See loadFlaggedTasks. */
+  flagged: Task[];
   memory?: string;
   notes?: string;
 }
@@ -56,16 +59,19 @@ export async function loadBriefingContext(config: DaemonConfig, vault: Vault): P
   const notes = loadNotesContext(config);
   let user: Pick<User, 'name' | 'email'> = { name: '', email: '' };
   let tasks: Task[] = [];
+  let flagged: Task[] = [];
   try {
     const api = createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey });
-    const [todayTasks, me] = await Promise.all([
+    const [todayTasks, me, flaggedTasks] = await Promise.all([
       api.request<Task[]>('/api/tasks/today'),
       api.request<User>('/api/users/me'),
+      loadFlaggedTasks(api),
     ]);
     tasks = todayTasks;
+    flagged = flaggedTasks;
     user = { name: me.name ?? '', email: me.email ?? '' };
   } catch {
     // Offline / API down → briefing still generates, just with no live tasks.
   }
-  return { user, tasks, memory, notes };
+  return { user, tasks, flagged, memory, notes };
 }

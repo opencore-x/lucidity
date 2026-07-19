@@ -199,3 +199,46 @@ test('parseBoards caps at three boards', () => {
   const many = ['[A] one', '[B] two', '[C] three', '[D] four'].join('\n---\n');
   assert.equal(parseBoards(many).length, 3);
 });
+
+// ---- Flagged-important tasks (#320) ----------------------------------------
+// /api/tasks/today filters to root tasks, so a subtask you flagged as important was
+// invisible to the board it was created to appear on. These lock in the separate channel.
+
+test('flagged tasks appear under their own heading', () => {
+  const prompt = buildBriefingPrompt({
+    user: USER,
+    tasks: [],
+    flagged: [makeTask({ id: 'f1', title: 'Verify the Deck on device', priority: 120 })],
+    persona: PERSONA,
+    now: NOW,
+  });
+  assert.match(prompt.userPrompt, /Flagged as important/);
+  assert.match(prompt.userPrompt, /Verify the Deck on device/);
+});
+
+// A task that's both due today and flagged is one problem, not two.
+test('a flagged task already listed as due today is not repeated', () => {
+  const due = makeTask({ id: 'same', title: 'Pay the card', priority: 100 });
+  const prompt = buildBriefingPrompt({
+    user: USER,
+    tasks: [due],
+    flagged: [due],
+    persona: PERSONA,
+    now: NOW,
+  });
+  assert.equal(prompt.userPrompt.match(/Pay the card/g)?.length, 1);
+  assert.doesNotMatch(prompt.userPrompt, /Flagged as important/);
+});
+
+// Nothing due but something flagged is NOT a clear plate — the old wording would have
+// congratulated you on an empty day while an urgent task sat in the list.
+test('flagged work means the day is not called clear', () => {
+  const prompt = buildBriefingPrompt({
+    user: USER,
+    tasks: [],
+    flagged: [makeTask({ id: 'f1', title: 'Ship it', priority: 100 })],
+    persona: PERSONA,
+    now: NOW,
+  });
+  assert.doesNotMatch(prompt.userPrompt, /clear plate/);
+});

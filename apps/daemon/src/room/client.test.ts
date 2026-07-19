@@ -79,6 +79,7 @@ function harness(
     briefingContext: async () => ({
       user: { name: 'Ankit', email: 'a@b.c' },
       tasks: [],
+      flagged: [],
     }),
     send: (obj) => sent.push(obj),
     sendRaw: (obj) => sent.push(obj),

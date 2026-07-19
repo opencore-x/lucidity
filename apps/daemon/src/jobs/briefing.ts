@@ -13,6 +13,7 @@ import type { Deliverer } from '../delivery/index.js';
 import type { AttentionPublisher } from '../attention.js';
 import { createVault } from '../vault.js';
 import { loadNotesContext } from '../notesContext.js';
+import { loadFlaggedTasks } from '../importantTasks.js';
 
 export interface BriefingResult {
   text: string;
@@ -49,9 +50,10 @@ export async function runBriefing(
   // day, not from whenever the model happened to finish writing about it.
   const startedAt = new Date();
   const api = createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey });
-  const [tasks, user] = await Promise.all([
+  const [tasks, user, flagged] = await Promise.all([
     api.request<Task[]>('/api/tasks/today'),
     api.request<User>('/api/users/me'),
+    loadFlaggedTasks(api),
   ]);
 
   const vault = createVault(config.vaultPath);
@@ -68,6 +70,7 @@ export async function runBriefing(
     persona,
     memory,
     notes,
+    flagged,
     withBoard: attention != null,
   });
   const briefing = await executor.run({

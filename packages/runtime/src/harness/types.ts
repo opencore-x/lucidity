@@ -33,6 +33,8 @@ export interface AskInput {
 }
 
 export interface BriefingInput {
+  /** Flagged-important tasks, independent of due date and hierarchy (#320). */
+  flagged?: Task[];
   user: Pick<User, 'name' | 'email'>;
   /** Tasks due today or overdue (e.g. `GET /api/tasks/today`). */
   tasks: Task[];

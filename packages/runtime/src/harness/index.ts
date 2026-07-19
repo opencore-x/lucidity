@@ -62,6 +62,7 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
     return buildBriefingPrompt({
       user: input.user,
       tasks: input.tasks,
+      flagged: input.flagged,
       persona,
       now: input.now,
       memory: input.memory,
@@ -145,6 +146,7 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
       const { systemPrompt, userPrompt } = buildAttentionBoardPrompt({
         user: input.user,
         tasks: input.tasks,
+        flagged: input.flagged,
         persona,
         now: input.now,
         memory: input.memory,
