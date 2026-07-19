@@ -16,6 +16,14 @@ export interface SpeakReply {
    * queue's current head, which this hook already tracked; it just wasn't visible.
    */
   utterance: string | null;
+  /**
+   * Audio is on its way but hasn't started — Kokoro is synthesising (#326).
+   *
+   * Its own flag because `speaking` is false here and `utterance` is still null, so from the
+   * outside this window is indistinguishable from idle. It isn't: it's several seconds of the
+   * user waiting, and anything showing progress needs to keep showing it.
+   */
+  preparing: boolean;
   /** Stop immediately and drop the queue — barge-in (the user starts talking again). */
   stop: () => void;
 }
@@ -47,6 +55,7 @@ export function useSpeakReply(opts: {
 
   const [speaking, setSpeaking] = React.useState(false);
   const [utterance, setUtterance] = React.useState<string | null>(null);
+  const [preparing, setPreparing] = React.useState(false);
   const queueRef = React.useRef<string[]>([]);
   const speakingRef = React.useRef(false);
   /** The pump loop is running. Cleared by `stop` to break it mid-flight. */
@@ -65,6 +74,7 @@ export function useSpeakReply(opts: {
     runningRef.current = false;
     speakingRef.current = false;
     setSpeaking(false);
+    setPreparing(false);
     setUtterance(null);
     setReplySpeaking(false);
     void engine.stop();
@@ -89,6 +99,7 @@ export function useSpeakReply(opts: {
     if (runningRef.current) return;
     runningRef.current = true;
 
+    setPreparing(true); // synthesis starts now; nothing is audible yet
     void (async () => {
       const opts = { rate: rateRef.current };
       let prefetch: Promise<TtsClip> | null = null;
@@ -123,6 +134,7 @@ export function useSpeakReply(opts: {
           if (upcoming != null) prefetch = synth(upcoming);
 
           setSpeaking(true);
+          setPreparing(false);
           setUtterance(text);
           setReplySpeaking(true, () => stopRef.current());
           await clip.play();
@@ -132,6 +144,7 @@ export function useSpeakReply(opts: {
         runningRef.current = false;
         speakingRef.current = false;
         setSpeaking(false);
+        setPreparing(false);
         setUtterance(null);
         setReplySpeaking(false); // queue drained → the Stop fab goes away with the audio
       }
@@ -171,5 +184,5 @@ export function useSpeakReply(opts: {
   // Stop speaking if the screen unmounts.
   React.useEffect(() => stop, [stop]);
 
-  return { speaking, utterance, stop };
+  return { speaking, utterance, preparing, stop };
 }
