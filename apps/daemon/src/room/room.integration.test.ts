@@ -58,6 +58,7 @@ const fakeHarness: LucidHarness = {
   ask: async () => ({ text: 'PONG', sessionId: 'sess-1' }),
   askStream: async function* () {},
   briefing: async () => ({ text: 'brief' }),
+  attentionBoard: async () => ({ text: 'board' }),
   briefingStream: async function* () {},
   journal: async () => ({ entries: [] }),
 };

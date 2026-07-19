@@ -27,6 +27,7 @@ import {
   RESUME_FIRST_OUTPUT_MS,
 } from '../streamDeadline.js';
 import { TurnLogStore } from '../turnLog.js';
+import type { AttentionPublisher } from '../attention.js';
 import { LaneQueue } from '../queue.js';
 import { RoomTelemetry } from './telemetry.js';
 import { buildIncidentBundle, writeIncidentBundle } from './incidents.js';
@@ -34,6 +35,11 @@ import { buildIncidentBundle, writeIncidentBundle } from './incidents.js';
 /** Frame `type`s that carry recoverable turn output — the ones written to the durable
  *  turn log and stamped with a `seq`. Buffered responses (`kind` replies) and any other
  *  control frame are forwarded verbatim, unlogged and unstamped. */
+/** How long a composed board is reused before a plain `attention` fetch pays for a new one.
+ *  The Dashboard fetches on every open, so without this a few app switches would each cost a
+ *  model turn to re-say the same thing. Pull-to-refresh bypasses it. */
+const BOARD_CACHE_MS = 15 * 60 * 1000;
+
 const STREAM_EVENT_TYPES = new Set([
   'delta',
   'tool_call',
@@ -115,6 +121,11 @@ export interface DispatchDeps {
   ) => Promise<{ branch?: string; prs: PrInfo[]; error?: string }>;
   /** In-flight requests keyed by request id, so a `cancel` message can abort one (stop button). */
   inFlight?: Map<string, AbortController>;
+  /** The Dashboard's attention board (#320): serves a phone `attention` pull from the cache, and
+   *  caches + pushes whatever it composes. Absent → the phone gets a null board. */
+  attention?: AttentionPublisher;
+  /** Diagnostics/warning sink. Defaults to stderr. */
+  logger?: (msg: string) => void;
   /** Read the daemon's redacted config (`getConfig`, Daemon Settings). Absent → editing disabled. */
   getConfig?: () => DaemonConfigView;
   /** Persist + live-apply a config patch (`setConfig`). Returns the new redacted config plus
@@ -179,7 +190,9 @@ export async function dispatchRequest(
     send,
     signal: outerSignal,
     inFlight,
+    attention,
   } = deps;
+  const log = deps.logger ?? ((m: string) => console.error(`[room] ${m}`));
 
   let json: unknown;
   try {
@@ -344,6 +357,42 @@ export async function dispatchRequest(
           costUsd: reply.costUsd,
         });
       }
+    } else if (req.kind === 'attention') {
+      // The Dashboard asking for its board (#320). Serve the cached one when it's recent enough
+      // — the screen fetches on every open, and spending a model turn to re-say what Lucid said
+      // four minutes ago is pure cost. Pull-to-refresh sets `refresh` to bypass that.
+      const cached = attention?.latest();
+      const fresh =
+        cached && Date.now() - new Date(cached.writtenAt).getTime() < BOARD_CACHE_MS;
+      if (cached && fresh && !req.refresh) {
+        send({
+          requestId: req.id,
+          kind: 'attention',
+          board: { text: cached.text, writtenAt: cached.writtenAt },
+        });
+      } else {
+        const writtenAt = new Date();
+        let board: { text: string; writtenAt: string } | null = null;
+        try {
+          const reply = await harness.attentionBoard({ ...(await briefingContext()), signal });
+          const text = reply.text.trim();
+          // publish() rather than replying alone: it caches for the next pull and pushes to any
+          // other device, so a board composed for one phone isn't invisible to the rest.
+          if (text) {
+            attention?.publish(text, writtenAt);
+            board = { text, writtenAt: writtenAt.toISOString() };
+          }
+        } catch (err) {
+          log(`attention board failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        // A null board leaves the phone's cached one alone — a failed refresh shouldn't blank
+        // the card. Falls back to whatever was cached here if the compose produced nothing.
+        send({
+          requestId: req.id,
+          kind: 'attention',
+          board: board ?? (cached ? { text: cached.text, writtenAt: cached.writtenAt } : null),
+        });
+      }
     } else if (req.kind === 'journal') {
       const result = await harness.journal({
         limit: req.limit,
@@ -472,6 +521,9 @@ export interface RoomClientOptions {
   /** Durable per-turn logs for recovery. Defaults to a fresh store on the standard dir;
    *  the daemon passes its own so it can also schedule pruning. */
   turnLogs?: TurnLogStore;
+  /** The Dashboard's attention board (#320). Also the thing this client hands its sender to, so
+   *  a scheduled job can push a board once the socket is up. */
+  attention?: AttentionPublisher;
   /** Where incident bundles are written (#314). Defaults to `~/.lucidity/incidents`; a test
    *  points it at a throwaway dir so it never touches the real one. */
   incidentsDir?: string;
@@ -670,6 +722,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         cloneHandler,
         queue,
         inFlight,
+        attention: opts.attention,
+        logger: log,
         // Live allowlist (#78): explicit entries + repos discovered under the trusted
         // roots, recomputed per request so a freshly-cloned repo appears with no
         // restart. Only advertise ids that resolve to a git checkout, so a stale entry

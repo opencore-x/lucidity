@@ -78,6 +78,12 @@ export interface LucidHarness {
   askStream(input: AskInput): AsyncIterable<ExecutorStreamEvent>;
   briefing(input: BriefingInput): Promise<HarnessReply>;
   briefingStream(input: BriefingInput): AsyncIterable<ExecutorStreamEvent>;
+  /**
+   * Write just the phone's attention board (#320) — the same context a briefing reads, rendered
+   * as the two sentences that go on the Dashboard card. Used when the phone pulls a fresh board;
+   * the scheduled briefing gets its board out of its own turn instead, via `withBoard`.
+   */
+  attentionBoard(input: BriefingInput): Promise<HarnessReply>;
   /** Read the agent journal. Throws if no {@link JournalSource} was configured. */
   journal(query?: JournalQuery): Promise<JournalResult>;
 }

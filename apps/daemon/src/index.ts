@@ -200,6 +200,7 @@ async function main(): Promise<void> {
     vault,
     signal: roomController.signal,
     turnLogs,
+    attention,
     // The same lane queue the scheduler and local chat use, so a phone turn can't run a second
     // `claude` on a session that a briefing (or another device) already has open.
     queue,

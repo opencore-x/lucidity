@@ -1,11 +1,19 @@
 import * as React from 'react';
-import { View, ScrollView, Text, StyleSheet, useWindowDimensions } from 'react-native';
+import {
+  View,
+  ScrollView,
+  Text,
+  StyleSheet,
+  RefreshControl,
+  useWindowDimensions,
+} from 'react-native';
 import { Stack } from 'expo-router';
 import { UserMenu } from '@/components/user-menu';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Deck, preferredDeckHeight } from '@/components/native/deck/Deck';
 import { useVisibleDeckCards } from '@/components/native/deck/registry';
 import { JumpRow, JUMP_ROW_HEIGHT } from '@/components/native/deck/JumpRow';
+import { useAttentionFetch } from '@/hooks/useAttention';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
@@ -46,6 +54,19 @@ export default function DashboardScreen() {
   const largeScreen = useIsLargeScreen();
   const insets = useSafeAreaInsets();
   const cards = useVisibleDeckCards();
+  const { refresh } = useAttentionFetch();
+  const [refreshing, setRefreshing] = React.useState(false);
+
+  // Pull-to-refresh asks Lucid to write a new board, which is a real model turn — hence the
+  // spinner staying up until it lands rather than resolving optimistically.
+  const onRefresh = React.useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await refresh();
+    } finally {
+      setRefreshing(false);
+    }
+  }, [refresh]);
 
   // Center into a readable column on a wide iPad; no-op on a phone (#304).
   const contentWidth = largeScreen
@@ -77,6 +98,7 @@ export default function DashboardScreen() {
       <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
           contentContainerStyle={[
             styles.content,
             // Clear the floating tab bar so the shortcut row is fully visible at rest, and stays

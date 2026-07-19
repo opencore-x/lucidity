@@ -290,6 +290,14 @@ export const SetConfigRequestSchema = HarnessRequestBase.extend({
   restart: z.boolean().optional(),
 });
 
+// Phone → daemon: give me the attention board for the Dashboard (#320). `refresh` forces a
+// recompose even when the daemon has a recent one cached — that's the pull-to-refresh gesture,
+// as opposed to the cheap fetch the screen does when it opens.
+export const AttentionRequestSchema = HarnessRequestBase.extend({
+  kind: z.literal('attention'),
+  refresh: z.boolean().optional(),
+});
+
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   AskRequestSchema,
   BriefingRequestSchema,
@@ -303,6 +311,7 @@ export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   GetConfigRequestSchema,
   SetConfigRequestSchema,
   IncidentReportRequestSchema,
+  AttentionRequestSchema,
 ]);
 
 // ---- Approval control channel (M7 permission bridge) ----------------------
@@ -454,6 +463,14 @@ export const IncidentAckResponseSchema = HarnessResponseBase.extend({
   summary: z.string().optional(),
 });
 
+// Daemon → phone reply to an `attention` request. `board` is null when the daemon has nothing
+// and couldn't compose one (offline, or the model returned empty) — the phone keeps whatever it
+// had cached rather than clearing the card on a failed refresh.
+export const AttentionResponseSchema = HarnessResponseBase.extend({
+  kind: z.literal('attention'),
+  board: z.object({ text: z.string(), writtenAt: z.string() }).nullable(),
+});
+
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
   AskResponseSchema,
   BriefingResponseSchema,
@@ -462,6 +479,7 @@ export const HarnessResponseSchema = z.discriminatedUnion('kind', [
   PrListResponseSchema,
   ConfigResponseSchema,
   IncidentAckResponseSchema,
+  AttentionResponseSchema,
 ]);
 
 // ---- Streaming events (over SSE) ------------------------------------------

@@ -11,6 +11,7 @@ import {
   type DispatchDeps,
 } from './client.js';
 import { TurnLogStore } from '../turnLog.js';
+import { createAttentionPublisher } from '../attention.js';
 
 // A shared turn-log store on a throwaway dir. Most tests inject their own `send`, which
 // bypasses the WAL entirely, so this stays empty for them; the `pull` tests build their
@@ -45,6 +46,7 @@ function fakeHarness(overrides: Partial<LucidHarness> = {}): LucidHarness {
         { type: 'done', text: 'hello', sessionId: 's2', costUsd: 0.02 },
       ]),
     briefing: async () => ({ text: 'briefing-answer', costUsd: 0.03 }),
+    attentionBoard: async () => ({ text: 'board-answer', costUsd: 0.01 }),
     briefingStream: () =>
       streamOf([{ type: 'done', text: 'brief', costUsd: 0.04 }]),
     journal: async () => ({
@@ -680,4 +682,90 @@ test('roomUrl upgrades http→ws and https→wss and sets role=daemon', () => {
     roomUrl('https://api.lucidity.my'),
     'wss://api.lucidity.my/api/room?role=daemon',
   );
+});
+
+// ---- Attention board pull (#320) -------------------------------------------
+// The Dashboard fetches on every open, so the cache-vs-recompose decision is what keeps
+// opening the app from costing a model turn each time.
+
+test('attention → composes a board when nothing is cached', async () => {
+  const { deps, sent } = harness();
+  let composed = 0;
+  const attention = createAttentionPublisher(() => {});
+  deps.attention = attention;
+  deps.harness = fakeHarness({
+    attentionBoard: async () => {
+      composed++;
+      return { text: 'Two overdue. Start with the deploy.' };
+    },
+  });
+
+  await dispatchRequest(JSON.stringify({ id: rid(90), kind: 'attention' }), deps);
+
+  assert.equal(composed, 1);
+  const resp = sent.at(-1) as { kind: string; board: { text: string } | null };
+  assert.equal(resp.kind, 'attention');
+  assert.equal(resp.board?.text, 'Two overdue. Start with the deploy.');
+  // Publishing caches it, which is what the next fetch reads.
+  assert.equal(attention.latest()?.text, 'Two overdue. Start with the deploy.');
+});
+
+test('attention → serves a fresh cached board without spending a turn', async () => {
+  const { deps, sent } = harness();
+  let composed = 0;
+  const attention = createAttentionPublisher(() => {});
+  attention.publish('Cached board.', new Date());
+  deps.attention = attention;
+  deps.harness = fakeHarness({
+    attentionBoard: async () => {
+      composed++;
+      return { text: 'freshly written' };
+    },
+  });
+
+  await dispatchRequest(JSON.stringify({ id: rid(91), kind: 'attention' }), deps);
+
+  assert.equal(composed, 0, 'a recent board should not be recomposed');
+  const resp = sent.at(-1) as { board: { text: string } | null };
+  assert.equal(resp.board?.text, 'Cached board.');
+});
+
+test('attention with refresh → recomposes even when the cache is fresh', async () => {
+  const { deps, sent } = harness();
+  let composed = 0;
+  const attention = createAttentionPublisher(() => {});
+  attention.publish('Cached board.', new Date());
+  deps.attention = attention;
+  deps.harness = fakeHarness({
+    attentionBoard: async () => {
+      composed++;
+      return { text: 'freshly written' };
+    },
+  });
+
+  await dispatchRequest(
+    JSON.stringify({ id: rid(92), kind: 'attention', refresh: true }),
+    deps,
+  );
+
+  assert.equal(composed, 1);
+  const resp = sent.at(-1) as { board: { text: string } | null };
+  assert.equal(resp.board?.text, 'freshly written');
+});
+
+test('attention → a failed compose keeps the cached board rather than nulling it', async () => {
+  const { deps, sent } = harness();
+  const attention = createAttentionPublisher(() => {});
+  attention.publish('Cached board.', new Date(Date.now() - 60 * 60 * 1000)); // stale enough to recompose
+  deps.attention = attention;
+  deps.harness = fakeHarness({
+    attentionBoard: async () => {
+      throw new Error('claude is not available');
+    },
+  });
+
+  await dispatchRequest(JSON.stringify({ id: rid(93), kind: 'attention' }), deps);
+
+  const resp = sent.at(-1) as { board: { text: string } | null };
+  assert.equal(resp.board?.text, 'Cached board.');
 });

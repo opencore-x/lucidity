@@ -1,3 +1,5 @@
+import * as React from 'react';
+import { getSharedRoomClient } from '@/lib/roomClient';
 import { useAttentionStore } from '@/stores/attentionStore';
 import { formatRelativeTime } from '@/utils/helpers';
 
@@ -36,4 +38,43 @@ export function useAttention(): { board: string | null; writtenAt: string | null
   }
 
   return { board: text, writtenAt: formatRelativeTime(at) };
+}
+
+/**
+ * Fetch side of the attention board (#320) — what the Dashboard calls to ask for one.
+ *
+ * Two different asks, deliberately. On mount it does the cheap fetch: the daemon answers from its
+ * own cache when it composed recently, so opening the app repeatedly doesn't spend a model turn
+ * each time. Pull-to-refresh passes `refresh`, which forces Lucid to actually write a new board.
+ *
+ * Both are best-effort. A failed fetch leaves the cached board alone rather than clearing the
+ * card — the Mac being asleep shouldn't wipe what Lucid last said.
+ */
+export function useAttentionFetch(): { refresh: () => Promise<void> } {
+  const setAttention = useAttentionStore((s) => s.setAttention);
+
+  const fetchBoard = React.useCallback(
+    (refresh: boolean) =>
+      new Promise<void>((resolve) => {
+        const client = getSharedRoomClient();
+        if (!client) return resolve();
+        client.attention(
+          (board) => {
+            if (board) setAttention(board.text, board.writtenAt);
+            resolve();
+          },
+          { refresh },
+          () => resolve() // offline / daemon down → keep the cached board
+        );
+      }),
+    [setAttention]
+  );
+
+  // The cheap one, on mount. The daemon decides whether that costs a turn.
+  React.useEffect(() => {
+    void fetchBoard(false);
+  }, [fetchBoard]);
+
+  const refresh = React.useCallback(() => fetchBoard(true), [fetchBoard]);
+  return { refresh };
 }

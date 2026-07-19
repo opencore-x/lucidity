@@ -172,6 +172,9 @@ export interface AskCallbacks {
   /** The daemon ack'd an `incident` report (#314): whether it wrote the bundle, where, and
    *  the failure class it found in the join. */
   onIncident?: (ack: { written: boolean; path?: string; summary?: string }) => void;
+  /** Reply to an `attention` pull (#320). `board` is null when the daemon has nothing and
+   *  couldn't compose one — keep whatever is cached rather than clearing the card. */
+  onAttention?: (board: { text: string; writtenAt: string } | null) => void;
 }
 
 export interface RoomClientOptions {
@@ -845,6 +848,23 @@ export class LucidRoomClient {
     );
   }
 
+  /** Fetch the Dashboard's attention board (#320). The daemon serves a recently-composed board
+   *  from its cache; `refresh` forces it to write a new one, which is the pull-to-refresh
+   *  gesture and costs a model turn. */
+  attention(
+    cb: AskCallbacks['onAttention'],
+    opts: { refresh?: boolean } = {},
+    onError?: (m: string) => void
+  ): void {
+    this.enqueue(
+      { kind: 'attention', refresh: opts.refresh },
+      { onDelta: () => {}, onDone: () => {}, onError: onError ?? (() => {}), onAttention: cb },
+      // Composing a board is a full model turn, so it needs the slower deadline a code turn
+      // gets — the default first-token timeout would give up while Lucid was still writing.
+      CODE_FIRST_TOKEN_TIMEOUT
+    );
+  }
+
   /** Persist a config patch (Daemon Settings write). `restart` asks the daemon to relaunch so
    *  boot-wired changes take effect — set it only when the patch touches a restart field. The
    *  reply (via `onConfig`) carries the new config + `needsRestart`/`restarting` flags. */
@@ -1176,6 +1196,8 @@ export class LucidRoomClient {
         restarting: r.restarting,
         error: r.error,
       });
+    } else if (resp.kind === 'attention') {
+      cb.onAttention?.(resp.board);
     } else if (resp.kind === 'incident') {
       const r = resp as unknown as { written?: boolean; path?: string; summary?: string };
       cb.onIncident?.({ written: r.written === true, path: r.path, summary: r.summary });
