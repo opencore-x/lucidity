@@ -152,7 +152,7 @@ export function VoiceOverlay() {
 
   // Same rule the transcript uses: cycle a word only until the reply has actual body, then get
   // out of the way and let the words themselves be the feedback.
-  const thinkingWord = useThinkingWord(sending && !reply);
+  const thinkingWord = useThinkingWord(sending || speak.preparing);
 
   /**
    * One line above the waveform, covering every stage between "you stopped talking" and "Lucid
@@ -182,11 +182,19 @@ export function VoiceOverlay() {
 
   const speakingNow = spoken.length > 0 && (speak.speaking || !!speak.utterance);
   // Before any audio starts there's nothing to caption, so the line reports the stage instead.
-  const pending = voice.stopping ? 'Transcribing…' : sending ? `${thinkingWord}…` : '';
+  // Crucially this covers `preparing` too: the reply has finished streaming but Kokoro is still
+  // synthesising, which used to show nothing at all — several silent seconds reading as a stall.
+  // The reply text is deliberately NOT shown here; racing ahead of the voice is what it looked
+  // like before, and the point of the caption is that it keeps step with what you're hearing.
+  const pending =
+    voice.stopping ? 'Transcribing…' : sending || speak.preparing ? `${thinkingWord}…` : '';
 
+  // `preparing` belongs with thinking, not idle. Without it the glow faded out in the window
+  // between the reply landing and the audio starting — the one moment the user most needs to see
+  // that something is still happening.
   const state: GlowState = voice.recording
     ? 'listening'
-    : sending || voice.stopping
+    : sending || voice.stopping || speak.preparing
       ? 'thinking'
       : speak.speaking
         ? 'speaking'
@@ -226,7 +234,10 @@ export function VoiceOverlay() {
                       // spoken right now — is always the one your eye lands on.
                       opacity(i === spoken.length - 1 ? 1 : 0.35 + i * 0.15),
                       foregroundStyle({ type: 'hierarchical', style: 'primary' }),
-                      lineLimit(1),
+                      // The newest line is the one being spoken and the one you're reading, so
+                      // let it wrap rather than swallowing the end in an ellipsis. Older lines
+                      // stay single so the stack keeps a predictable height.
+                      lineLimit(i === spoken.length - 1 ? 2 : 1),
                       truncationMode('tail'),
                       multilineTextAlignment('center'),
                       // Keyed on the line's position, which shifts as each new line pushes the
@@ -307,8 +318,9 @@ const styles = StyleSheet.create({
   // The waveform is the one thing here you tap deliberately, so it gets the full row as a target —
   // a near-miss shouldn't cancel the session mid-thought, the way the composer's card swallows
   // taps during a session.
-  // Three lines plus their spacing, fixed so the dock doesn't jump as lines accumulate.
-  status: { width: '100%', height: 66, justifyContent: 'flex-end' },
+  // Three lines plus their spacing, with room for the newest to run to two. Fixed so the dock
+  // doesn't jump as lines accumulate.
+  status: { width: '100%', height: 88, justifyContent: 'flex-end' },
   wave: { width: '100%', height: VOICE_BOX, paddingHorizontal: 20 },
   controls: { width: '100%', height: 52 },
 });
