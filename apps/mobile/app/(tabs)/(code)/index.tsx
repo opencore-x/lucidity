@@ -219,8 +219,11 @@ function SessionActionsMenu({
             onPress={() => githubBase && void Linking.openURL(githubBase)}
           />
         )}
+        {/* Abbreviated once a number is appended: "Pull requests · #191" is wide enough to wrap
+            onto a second line, and a menu row that reflows as PRs open and close makes the whole
+            menu change height. "Pull requests" alone fits, so only the numbered form contracts. */}
         <Button
-          label={prOpen ? `Pull requests · #${branchPrNumber}` : 'Pull requests'}
+          label={prOpen ? `PR · #${branchPrNumber}` : 'Pull requests'}
           systemImage="arrow.triangle.branch"
           onPress={onOpenPrs}
         />
