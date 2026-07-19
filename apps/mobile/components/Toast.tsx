@@ -7,6 +7,7 @@ import { Button, Host, HStack, Spacer, Text } from '@expo/ui/swift-ui';
 import { buttonStyle, frame, glassEffect, padding } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useToastStore } from '@/stores/toastStore';
+import { BAR_RESERVED } from '@/components/tabbar/geometry';
 
 // Routes pushed at the root stack (no native tab bar). On these the toast sits snug
 // above the home indicator; everywhere else it clears the floating glass tab bar.
@@ -27,9 +28,11 @@ export function Toast() {
 
   if (!visible) return null;
 
-  // Tab screens show the native glass tab bar, so clear it (+60). Pushed detail screens
-  // have no tab bar, so sit just above the home indicator (+8).
-  const bottomOffset = insets.bottom + (PUSHED_ROUTE.test(pathname) ? 8 : 60);
+  // Tab screens show the floating bar, so clear it. Pushed detail screens have none, so sit just
+  // above the home indicator. The toast mounts at the root layout, *outside* the inflated
+  // safe-area provider in `(tabs)/_layout.tsx`, so it sees the real inset and has to add the
+  // bar's height itself — hence BAR_RESERVED rather than a hand-copied number.
+  const bottomOffset = insets.bottom + (PUSHED_ROUTE.test(pathname) ? 8 : BAR_RESERVED);
 
   // matchContents sizes the Host to the SwiftUI content, so give the HStack an explicit
   // width for the Spacer to push Undo to the edge. The frame sizes the *content*, and

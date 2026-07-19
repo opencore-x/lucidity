@@ -26,8 +26,6 @@ const H_INSET = 16;
 const CONTENT_GAP = 18;
 /** Compact (title-less) nav bar. */
 const NAV_BAR_HEIGHT = 44;
-/** The floating iOS 26 glass tab bar, which overlays content instead of displacing it. */
-const TAB_BAR_HEIGHT = 68;
 /** "Jump in" line plus its top margin. */
 const HEADING_BLOCK = 34;
 /** Below this the Deck stops shrinking and the page is allowed to scroll instead — a card has to
@@ -78,10 +76,10 @@ export default function DashboardScreen() {
   // Everything on this screen has to be reachable without scrolling — a dashboard you have to
   // scroll isn't doing its job. So the Deck takes its preferred portrait height only if it fits,
   // and otherwise shrinks to whatever is left once the chrome has taken its share. The floating
-  // tab bar is the piece that's easy to forget: it overlays content rather than displacing it,
-  // so nothing reserves room for it unless we do it here.
+  // tab bar used to need its own allowance here; since GH #96 `insets.bottom` already includes it
+  // (see BAR_RESERVED), so adding it again would shrink the Deck by a bar's height for nothing.
   const reserved =
-    insets.top + NAV_BAR_HEIGHT + insets.bottom + TAB_BAR_HEIGHT + HEADING_BLOCK + JUMP_ROW_HEIGHT + CONTENT_GAP * 2 + 24;
+    insets.top + NAV_BAR_HEIGHT + insets.bottom + HEADING_BLOCK + JUMP_ROW_HEIGHT + CONTENT_GAP * 2 + 24;
   const available = windowHeight - reserved;
   const deckH = Math.max(
     MIN_DECK_HEIGHT,
@@ -104,9 +102,8 @@ export default function DashboardScreen() {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
           contentContainerStyle={[
             styles.content,
-            // Clear the floating tab bar so the shortcut row is fully visible at rest, and stays
-            // reachable on a short device where the Deck bottomed out at MIN_DECK_HEIGHT.
-            { paddingHorizontal: gutter, paddingBottom: TAB_BAR_HEIGHT + insets.bottom + 16 },
+            // `insets.bottom` already clears the floating bar, so this only adds breathing room.
+            { paddingHorizontal: gutter, paddingBottom: insets.bottom + 16 },
           ]}>
           {/* Nothing has anything to say — show the shortcuts alone rather than an empty board. */}
           {pages.length > 0 ? (
