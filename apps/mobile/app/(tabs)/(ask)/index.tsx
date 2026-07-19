@@ -228,7 +228,6 @@ export default function LucidChatScreen() {
                   tierLabel: voiceInput.tier,
                   onOpen: voiceInput.openSession,
                   onToggle: voiceInput.toggle,
-                  onCancel: voiceInput.cancel,
                   onClose: voiceInput.closeSession,
                 }
               : undefined

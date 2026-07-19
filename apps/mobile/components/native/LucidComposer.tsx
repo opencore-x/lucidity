@@ -37,6 +37,7 @@ import {
 import { claudeModelLabel, effortLabel } from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
+import { useEnvStore } from '@/stores/envStore';
 import { useModelSheetStore } from '@/stores/modelSheetStore';
 import {
   type ComposerImage,
@@ -81,9 +82,14 @@ const micHitSlop = () => [
 // `delay` staggers the phase so the crest slides across. Delay grows leftward (rightmost bar leads)
 // → the wave reads as flowing right→left. All tunables — bump WAVE_BARS for density.
 const WAVE_BARS = 24;
-const WAVE_BAR_W = 3; // capsule width
-const WAVE_BAR_H = 22; // base (crest) height; scaleEffect only ever shrinks from here, so it can't
-// outgrow the CONTROL_BOX row
+const WAVE_BAR_W = 4; // capsule width — a touch wider now the bars are tall, or they read spindly
+// Base (crest) height; scaleEffect only ever shrinks from here, so a bar can't outgrow its box.
+// Sized against VOICE_BOX rather than the old one-line CONTROL_BOX: a voice session has no button
+// row under it any more, so the waveform inherits that space (#316).
+const WAVE_BAR_H = 58;
+/** Height of the waveform's box in a session. Roughly the old field + control row + their spacing,
+ *  so the composer card stays the size it was and the bars simply fill what the buttons vacated. */
+const VOICE_BOX = 68;
 const WAVE_MIN = 0.28; // trough scale
 const WAVE_MAX = 1; // crest scale
 const WAVE_HALF_CYCLE = 0.6; // seconds for one trough→crest sweep (a full cycle is twice this)
@@ -117,7 +123,7 @@ function RecordingWaveform({
       spacing={0}
       alignment="center"
       modifiers={[
-        frame({ maxWidth: Infinity, minHeight: CONTROL_BOX }),
+        frame({ maxWidth: Infinity, minHeight: VOICE_BOX }),
         opacity(active ? 1 : 0.4),
         // Without contentShape only the bars themselves take a tap — the gaps between them (most of
         // the row) would fall through. This makes the whole strip one target.
@@ -188,9 +194,8 @@ export type ComposerVoice = {
   onOpen: () => void;
   /** Waveform tapped → stop and send if listening, start listening again if idle. */
   onToggle: () => void;
-  /** Throw away the utterance in progress, staying in the session. */
-  onCancel: () => void;
-  /** Leave the session and give the text field back. */
+  /** Leave the session, discarding anything in flight. There's no button for this — the transcript
+   *  tap outside the composer is what calls it (#316). */
   onClose: () => void;
   /** Which voice engine is live — a small caption by the mic ("Basic" = Apple, "Advanced" = Whisper). */
   tierLabel?: string;
@@ -218,6 +223,8 @@ export const LucidComposer = React.forwardRef<
   // config hydrates or when the Mac's daemon is offline → the pill shows a muted placeholder.
   const daemonConfig = useDaemonConfigStore((s) => s.config);
   const openModelSheet = useModelSheetStore((s) => s.open);
+  const voiceHintSeen = useEnvStore((s) => s.voiceHintSeen);
+  const setVoiceHintSeen = useEnvStore((s) => s.setVoiceHintSeen);
   const textState = useNativeState('');
   const valueRef = React.useRef('');
   const fieldRef = React.useRef<TextFieldRef>(null);
@@ -338,6 +345,12 @@ export const LucidComposer = React.forwardRef<
           cornerRadius: 22,
         }),
         padding({ leading: 8, trailing: 8, bottom: 6 }),
+        // In a session the card is a deliberate dead zone: cancelling is a tap OUTSIDE the composer,
+        // and losing a capture because you caught the padding a few points wide of the bars would be
+        // a rotten trade. Swallowing taps here gives the waveform a generous forgiving margin — the
+        // mitigation task #316 asks for against accidental cancels. Only while a session is open, so
+        // nothing changes for the text composer.
+        ...(inVoice ? [contentShape(shapes.rectangle()), onTapGesture(() => {})] : []),
       ]}>
       {images.length > 0 ? (
         // Attached-photo strip above the field: each thumbnail carries a corner ✕ to drop it.
@@ -369,15 +382,38 @@ export const LucidComposer = React.forwardRef<
         // says plainly that the text is coming.
         <HStack
           spacing={0}
-          modifiers={[frame({ maxWidth: Infinity, minHeight: CONTROL_BOX, alignment: 'leading' })]}>
+          alignment="center"
+          modifiers={[frame({ maxWidth: Infinity, minHeight: VOICE_BOX, alignment: 'leading' })]}>
           <Text modifiers={[font({ size: 16 }), foregroundStyle(MUTED_GRAY)]}>Transcribing…</Text>
           <Spacer />
         </HStack>
       ) : inVoice && voice ? (
-        // The session's standing UI. Travelling bars while listening, settled and dimmed between
-        // turns — tap either way. It stays put through send/reply/speak, which is the whole point:
-        // you talk, hear the answer, and talk again without reopening anything.
-        <RecordingWaveform color={ICON_BLUE} active={recording} onPress={voice.onToggle} />
+        // The session's standing UI, and now the ONLY control in it. Travelling bars while
+        // listening, settled and dimmed between turns — tap either way. It stays put through
+        // send/reply/speak: you talk, hear the answer, and talk again without reopening anything.
+        <VStack spacing={6} modifiers={[frame({ maxWidth: Infinity })]}>
+          <RecordingWaveform
+            color={ICON_BLUE}
+            active={recording}
+            onPress={() => {
+              setVoiceHintSeen(true); // learned by doing — the hint has done its job
+              voice.onToggle();
+            }}
+          />
+          {/* Both actions here are gestures with nothing to look at, so the first session gets one
+              line telling you the important half. Retired permanently the first time you stop a
+              capture; after that the waveform gets the space back. */}
+          {!voiceHintSeen ? (
+            <Text
+              modifiers={[
+                font({ size: 12 }),
+                foregroundStyle(MUTED_GRAY),
+                frame({ maxWidth: Infinity, alignment: 'center' }),
+              ]}>
+              Tap to stop · tap outside to cancel
+            </Text>
+          ) : null}
+        </VStack>
       ) : (
         <TextField
           ref={fieldRef}
@@ -395,122 +431,94 @@ export const LucidComposer = React.forwardRef<
           ]}
         />
       )}
-      <HStack spacing={8} alignment="center" modifiers={[frame({ maxWidth: Infinity })]}>
-        {inVoice && voice ? (
-          // The session's own row, replacing attach/model/send for as long as it's open: discard
-          // this utterance on the left, which engine is listening in the middle, leave on the right.
-          // Close is deliberately the only way out — the waveform tap now means "send and keep
-          // going", so without it there'd be nothing that ends the mode.
-          <React.Fragment>
-            <Button onPress={voice.onCancel} modifiers={[buttonStyle('plain')]}>
-              <Text modifiers={[font({ size: 15 }), foregroundStyle(MUTED_GRAY)]}>Cancel</Text>
-            </Button>
-            <Spacer />
-            {voice.tierLabel ? (
-              <Text modifiers={[font({ size: 12 }), foregroundStyle(MUTED_GRAY)]}>
-                {voice.tierLabel}
+      {/* A session has no controls at all (#316) — the waveform is the whole interface, and the row
+          that used to sit here is the space it grew into. Stop is a tap on it, cancel is a tap
+          outside the composer (wired in ChatSurface). */}
+      {inVoice ? null : (
+        <HStack spacing={8} alignment="center" modifiers={[frame({ maxWidth: Infinity })]}>
+          {attachDisabled ? (
+            // Cap reached (or a reply streaming): an inert, greyed + keeps the row's shape.
+            <Image systemName="plus.circle.fill" size={28} color={MUTED_GRAY} />
+          ) : (
+            // Tap the + for a dropdown of image sources — a native menu anchored to the button
+            // (ChatGPT-style), not a bottom action sheet. Each item downscales to JPEG before it
+            // lands in state. Paste only appears when the clipboard holds an image.
+            <Menu
+              label={<Image systemName="plus.circle.fill" size={28} color={ICON_BLUE} />}
+              modifiers={[buttonStyle('plain')]}>
+              <Button
+                label="Photo Library"
+                systemImage="photo.on.rectangle"
+                onPress={() => void pickFromLibrary(remaining).then(addImages)}
+              />
+              <Button
+                label="Take Photo"
+                systemImage="camera"
+                onPress={() => void takePhoto().then(addImages)}
+              />
+              {canPaste ? (
+                <Button
+                  label="Paste"
+                  systemImage="doc.on.clipboard"
+                  onPress={() => void pasteImageFromClipboard().then(addImages)}
+                />
+              ) : null}
+            </Menu>
+          )}
+          {/* Model/effort pill (like the Claude iOS composer). Reads the daemon's live model +
+            effort; tap to open the picker sheet. Muted, inert placeholder until config loads
+            or when the daemon is offline. Absent entirely in a voice session, with the whole row. */}
+          <Button
+            onPress={() => {
+              if (daemonConfig) openModelSheet();
+            }}
+            modifiers={[buttonStyle('plain')]}>
+            <HStack
+              spacing={5}
+              modifiers={[
+                padding({ horizontal: 12, vertical: 6 }),
+                background(scheme === 'dark' ? '#FFFFFF1A' : '#0000000D', shapes.capsule()),
+              ]}>
+              <Text
+                modifiers={
+                  daemonConfig
+                    ? [font({ size: 14 })]
+                    : [font({ size: 14 }), foregroundStyle(MUTED_GRAY)]
+                }>
+                {daemonConfig ? claudeModelLabel(daemonConfig.model) : 'Model'}
               </Text>
-            ) : null}
-            <Spacer />
-            <Button onPress={voice.onClose} modifiers={[buttonStyle('plain')]}>
+              {daemonConfig ? (
+                <Text modifiers={[font({ size: 14 }), foregroundStyle(MUTED_GRAY)]}>
+                  {effortLabel(daemonConfig.effort)}
+                </Text>
+              ) : null}
+            </HStack>
+          </Button>
+          <Spacer />
+          {/* Which voice engine is live, captioned by the mic (not while typing or streaming). */}
+          {showMic && voice?.tierLabel ? (
+            <Text modifiers={[font({ size: 12 }), foregroundStyle(MUTED_GRAY)]}>
+              {voice.tierLabel}
+            </Text>
+          ) : null}
+          {showMic && voice ? (
+            // Opens the voice session and starts listening in one tap. Everything after that
+            // happens on the waveform, so this button has no other states.
+            <Button onPress={voice.onOpen} modifiers={[buttonStyle('plain')]}>
               <Image
-                systemName="xmark.circle.fill"
+                systemName="mic.circle.fill"
                 size={28}
-                color={MUTED_GRAY}
+                color={ICON_BLUE}
                 modifiers={micHitSlop()}
               />
             </Button>
-          </React.Fragment>
-        ) : (
-          <React.Fragment>
-            {!inVoice ? (
-              attachDisabled ? (
-                // Cap reached (or a reply streaming): an inert, greyed + keeps the row's shape.
-                <Image systemName="plus.circle.fill" size={28} color={MUTED_GRAY} />
-              ) : (
-                // Tap the + for a dropdown of image sources — a native menu anchored to the button
-                // (ChatGPT-style), not a bottom action sheet. Each item downscales to JPEG before it
-                // lands in state. Paste only appears when the clipboard holds an image.
-                <Menu
-                  label={<Image systemName="plus.circle.fill" size={28} color={ICON_BLUE} />}
-                  modifiers={[buttonStyle('plain')]}>
-                  <Button
-                    label="Photo Library"
-                    systemImage="photo.on.rectangle"
-                    onPress={() => void pickFromLibrary(remaining).then(addImages)}
-                  />
-                  <Button
-                    label="Take Photo"
-                    systemImage="camera"
-                    onPress={() => void takePhoto().then(addImages)}
-                  />
-                  {canPaste ? (
-                    <Button
-                      label="Paste"
-                      systemImage="doc.on.clipboard"
-                      onPress={() => void pasteImageFromClipboard().then(addImages)}
-                    />
-                  ) : null}
-                </Menu>
-              )
-            ) : null}
-            {/* Model/effort pill (like the Claude iOS composer). Reads the daemon's live model +
-            effort; tap to open the picker sheet. Muted, inert placeholder until config loads
-            or when the daemon is offline. Hidden in a voice session, like the attach button. */}
-            {!inVoice ? (
-              <Button
-                onPress={() => {
-                  if (daemonConfig) openModelSheet();
-                }}
-                modifiers={[buttonStyle('plain')]}>
-                <HStack
-                  spacing={5}
-                  modifiers={[
-                    padding({ horizontal: 12, vertical: 6 }),
-                    background(scheme === 'dark' ? '#FFFFFF1A' : '#0000000D', shapes.capsule()),
-                  ]}>
-                  <Text
-                    modifiers={
-                      daemonConfig
-                        ? [font({ size: 14 })]
-                        : [font({ size: 14 }), foregroundStyle(MUTED_GRAY)]
-                    }>
-                    {daemonConfig ? claudeModelLabel(daemonConfig.model) : 'Model'}
-                  </Text>
-                  {daemonConfig ? (
-                    <Text modifiers={[font({ size: 14 }), foregroundStyle(MUTED_GRAY)]}>
-                      {effortLabel(daemonConfig.effort)}
-                    </Text>
-                  ) : null}
-                </HStack>
-              </Button>
-            ) : null}
-            <Spacer />
-            {/* Which voice engine is live, captioned by the mic (not while typing or streaming). */}
-            {showMic && voice?.tierLabel ? (
-              <Text modifiers={[font({ size: 12 }), foregroundStyle(MUTED_GRAY)]}>
-                {voice.tierLabel}
-              </Text>
-            ) : null}
-            {showMic && voice ? (
-              // Opens the voice session and starts listening in one tap. Everything after that happens
-              // on the waveform and the session's own row, so this button has no other states.
-              <Button onPress={voice.onOpen} modifiers={[buttonStyle('plain')]}>
-                <Image
-                  systemName="mic.circle.fill"
-                  size={28}
-                  color={ICON_BLUE}
-                  modifiers={micHitSlop()}
-                />
-              </Button>
-            ) : (
-              <Button onPress={trailing.onPress} modifiers={[buttonStyle('plain')]}>
-                <Image systemName={trailing.icon} size={28} color={trailing.color} />
-              </Button>
-            )}
-          </React.Fragment>
-        )}
-      </HStack>
+          ) : (
+            <Button onPress={trailing.onPress} modifiers={[buttonStyle('plain')]}>
+              <Image systemName={trailing.icon} size={28} color={trailing.color} />
+            </Button>
+          )}
+        </HStack>
+      )}
     </VStack>
   );
 });

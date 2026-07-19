@@ -512,7 +512,6 @@ export default function CodeScreen() {
                       tierLabel: voiceInput.tier,
                       onOpen: voiceInput.openSession,
                       onToggle: voiceInput.toggle,
-                      onCancel: voiceInput.cancel,
                       onClose: voiceInput.closeSession,
                     }
                   : undefined
