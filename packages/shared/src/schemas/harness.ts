@@ -336,6 +336,23 @@ export const RoomPresenceSchema = z.object({
   machine: z.string().nullable(),
 });
 
+// Daemon → phone attention board (#320): the short piece of prose Lucid writes for the
+// Dashboard's top card. Unsolicited — it is not a reply to anything the phone asked for, so it
+// carries no `requestId` and is not part of a turn. That's deliberate on two counts: the relay
+// forwards a requestId-less frame verbatim without trying to buffer or seq-stamp it, and the
+// daemon must send it with the raw sender rather than the turn-aware one.
+//
+// The cost of having no `requestId` is that the relay won't hold it for a phone that's offline,
+// so a push can be missed. The phone caches the last board and the daemon recomposes on its next
+// trigger, so a miss heals rather than persisting.
+export const AttentionBoardSchema = z.object({
+  type: z.literal('attention_board'),
+  text: z.string(),
+  /** When the daemon composed it (ISO). The phone renders its age, and drops the card once it's
+   *  stale, so this is the composition time — never the send or receive time. */
+  writtenAt: z.string(),
+});
+
 // ---- Journal entries -------------------------------------------------------
 
 // One past run in Lucid's journal — a briefing, weekly review, or ask. Sourced

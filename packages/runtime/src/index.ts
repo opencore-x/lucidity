@@ -1,5 +1,5 @@
 // Prompt assembly (Lucid's "brain" — pure, stateless)
-export { buildBriefingPrompt } from './prompts/briefing.js';
+export { buildBriefingPrompt, splitBriefingOutput, BOARD_DELIMITER } from './prompts/briefing.js';
 export type { BuildBriefingPromptInput, BriefingPrompt } from './prompts/briefing.js';
 export { buildMemoryReflectionPrompt } from './prompts/reflection.js';
 export type { BuildMemoryReflectionPromptInput, ReflectionPrompt } from './prompts/reflection.js';

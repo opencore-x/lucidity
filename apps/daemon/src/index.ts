@@ -15,6 +15,7 @@ import { runJob } from './jobs/runner.js';
 import { runBriefing } from './jobs/briefing.js';
 import { runWeeklyReview } from './jobs/weeklyReview.js';
 import { createDeliverer, isDeliveryChannel } from './delivery/index.js';
+import { createAttentionPublisher } from './attention.js';
 import { installAgent, uninstallAgent, agentStatus } from './install.js';
 import { createChatServer } from './chat/server.js';
 import { ensureChatToken } from './chat/token.js';
@@ -112,12 +113,16 @@ async function main(): Promise<void> {
   }
   const deliverer = createDeliverer(channel);
 
+  // The phone's attention board (#320). Constructed here so jobs can be wired against it now, and
+  // handed the room's sender further down once the socket exists — see createAttentionPublisher.
+  const attention = createAttentionPublisher();
+
   // One-shot mode: run a job once and exit.
   if (args.runNow !== undefined) {
     const jobName = args.runNow;
     if (jobName === 'briefing') {
       await runJob('briefing', queue, () =>
-        runBriefing(config, executor, deliverer),
+        runBriefing(config, executor, deliverer, attention),
       );
     } else if (jobName === 'weekly-review') {
       await runJob('weekly-review', queue, () =>
@@ -138,7 +143,7 @@ async function main(): Promise<void> {
     config.briefingTime,
     () =>
       void runJob('briefing', queue, () =>
-        runBriefing(config, executor, deliverer),
+        runBriefing(config, executor, deliverer, attention),
       ),
     { timezone: config.timezone },
   );
@@ -246,6 +251,10 @@ async function main(): Promise<void> {
       setTimeout(() => process.exit(0), RESTART_ACK_FLUSH_MS);
     },
   });
+
+  // Now that the socket exists, the publisher wired into the jobs above can actually reach the
+  // phone. A board composed before this point is logged and dropped rather than queued (#320).
+  attention.attach(roomClient.push);
 
   const tz = config.timezone ? ` ${config.timezone}` : '';
   const next = briefingJob.nextRun();

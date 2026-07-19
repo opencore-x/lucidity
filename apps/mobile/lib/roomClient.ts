@@ -58,6 +58,8 @@ export type RoomDiagKind =
   | 'keepalive'
   | 'pong'
   | 'presence'
+  // The daemon pushed an attention board for the Dashboard (#320) — unsolicited, no requestId.
+  | 'attention'
   | 'send'
   | 'timeout'
   | 'lost'
@@ -185,6 +187,9 @@ export interface RoomClientOptions {
   firstTokenTimeoutMs?: number;
   /** Diagnostics tap (dev transparency panel) — fires on every connection lifecycle event. */
   onDiag?: (e: RoomDiagEvent) => void;
+  /** The daemon pushed a new attention board for the Dashboard (#320). Unsolicited — it arrives
+   *  whenever Lucid composes one, not in reply to a request, so it can't go through `pending`. */
+  onAttentionBoard?: (text: string, writtenAt: string) => void;
   /** Persistence for the flight-recorder ledger (#314). The provider injects the file-backed
    *  store; omitted (e.g. a headless test) → the ledger stays in memory. Keeping it injected
    *  is also why this module has no expo-file-system import — it stays platform-agnostic. */
@@ -1004,6 +1009,19 @@ export class LucidRoomClient {
       if (m) this.daemonMachine = m;
       this.diag('presence', `daemon=${connected}${m ? ` (${m})` : ''}`);
       this.opts.onPresence?.(connected, m);
+      return;
+    }
+
+    // Daemon-pushed attention board (#320). Like presence, it isn't a reply to anything, so it
+    // has to be handled here — above the seq dedup and the pending-request lookup below, both of
+    // which key on `requestId` and would drop it on the floor.
+    if (msg.type === 'attention_board') {
+      const text = typeof msg.text === 'string' ? msg.text : null;
+      const writtenAt = typeof msg.writtenAt === 'string' ? msg.writtenAt : null;
+      if (text && writtenAt) {
+        this.diag('attention', `board (${text.length} chars)`);
+        this.opts.onAttentionBoard?.(text, writtenAt);
+      }
       return;
     }
 

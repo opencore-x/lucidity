@@ -479,6 +479,18 @@ export interface RoomClientOptions {
 
 export interface RoomClientHandle {
   stop(): void;
+  /**
+   * Send an unsolicited frame to the phone (#320).
+   *
+   * The escape hatch for things that aren't replies — the attention board is the first. Uses the
+   * raw sender, not the turn-aware one: an unsolicited frame has no `requestId`, so there's no
+   * turn to log it against and nothing to stamp a `seq` on.
+   *
+   * Silently drops when the socket is down. That's the honest behaviour rather than a queue: the
+   * relay won't buffer a requestId-less frame either, and every producer recomposes on its next
+   * trigger, so a missed push heals instead of needing to be replayed.
+   */
+  push(frame: unknown): void;
 }
 
 const MAX_BACKOFF_MS = 30_000;
@@ -731,5 +743,5 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   }
   if (!stopped) connect();
 
-  return { stop };
+  return { stop, push: sendRaw };
 }

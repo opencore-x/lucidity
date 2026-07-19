@@ -1,5 +1,6 @@
 import {
   buildBriefingPrompt,
+  splitBriefingOutput,
   buildMemoryReflectionPrompt,
   createApiClient,
   mergeFacts,
@@ -9,6 +10,7 @@ import {
 import type { Task, User } from '@lucidity/shared';
 import type { DaemonConfig } from '../config.js';
 import type { Deliverer } from '../delivery/index.js';
+import type { AttentionPublisher } from '../attention.js';
 import { createVault } from '../vault.js';
 import { loadNotesContext } from '../notesContext.js';
 
@@ -22,6 +24,8 @@ export interface BriefingResult {
   deliveryError?: string;
   /** Number of new durable facts learned this run. */
   factsLearned: number;
+  /** Whether this run also produced an attention board for the phone (#320). */
+  boardPublished: boolean;
 }
 
 /**
@@ -39,7 +43,11 @@ export async function runBriefing(
   config: DaemonConfig,
   executor: AgentExecutor,
   deliverer: Deliverer,
+  attention?: AttentionPublisher,
 ): Promise<BriefingResult> {
+  // Stamped once, up front: the board's age should read from when this run started reading the
+  // day, not from whenever the model happened to finish writing about it.
+  const startedAt = new Date();
   const api = createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey });
   const [tasks, user] = await Promise.all([
     api.request<Task[]>('/api/tasks/today'),
@@ -52,15 +60,29 @@ export async function runBriefing(
   const memory = facts.length ? facts.map((f) => `- ${f}`).join('\n') : undefined;
   const notes = loadNotesContext(config);
 
-  // 1. Briefing
-  const prompt = buildBriefingPrompt({ user, tasks, persona, memory, notes });
+  // 1. Briefing — and, in the same turn, the phone's attention board (#320). One model call
+  //    producing both, so the two framings come from one reading of the day and can't disagree.
+  const prompt = buildBriefingPrompt({
+    user,
+    tasks,
+    persona,
+    memory,
+    notes,
+    withBoard: attention != null,
+  });
   const briefing = await executor.run({
     systemPrompt: prompt.systemPrompt,
     userPrompt: prompt.userPrompt,
     model: config.model,
   });
-  const text = briefing.text;
+  // Everything downstream — delivery, reflection, the session log — uses the briefing half only.
+  // A board that failed to parse costs us the board, never the briefing.
+  const split = attention ? splitBriefingOutput(briefing.text) : { briefing: briefing.text, board: null };
+  const text = split.briefing;
   let costUsd = briefing.costUsd;
+
+  if (attention && split.board) attention.publish(split.board, startedAt);
+  else if (attention) console.error('[briefing] no attention board in the model output');
 
   // 2. Deliver
   let deliveryError: string | undefined;
@@ -104,5 +126,6 @@ export async function runBriefing(
     delivered: deliverer.name,
     deliveryError,
     factsLearned: learned.length,
+    boardPublished: attention != null && split.board != null,
   };
 }
