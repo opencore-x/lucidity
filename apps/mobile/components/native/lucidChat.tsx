@@ -877,7 +877,34 @@ export type Suggestion = { icon: SFSymbol; label: string; prompt: string };
  * that pops in exactly when you need it is a moving target, and this one is worth being able to hit
  * without looking. Muted when there's nothing to silence — tapping then is a harmless no-op.
  */
-function InterruptFabs({
+function SilenceFab({ scheme, voiceOpen }: { scheme: 'dark' | 'light'; voiceOpen: boolean }) {
+  const speaking = useAloudSpeaking();
+  // Outside a session the composer carries its own controls, so this only earns its space while
+  // something is actually speaking. Inside one it stays put for the whole session — a button that
+  // pops in exactly when you need it is a moving target — and mutes when there's nothing to
+  // silence, where a tap is a harmless no-op.
+  if (!voiceOpen && !speaking) return null;
+  return (
+    <Button onPress={() => void stopAloud()} modifiers={[buttonStyle('plain')]}>
+      <Image
+        systemName="speaker.slash.fill"
+        size={FAB_ICON_SIZE}
+        color={speaking ? ACCENT : MUTED}
+        modifiers={fabGlass(FAB_DIAMETER, FAB_SCRIM[scheme])}
+      />
+    </Button>
+  );
+}
+
+/**
+ * Cut a streaming reply short. Centred between the two columns rather than stacked on either,
+ * so the one control that's about the reply *in flight* isn't filed under silence-on-the-left or
+ * session-admin-on-the-right — and it only ever appears mid-reply, so nothing shifts to make room.
+ *
+ * Voice-session only: outside one the composer still has its own stop button, and two stop
+ * buttons for one action is worse than either alone.
+ */
+function StopReplyFab({
   scheme,
   voiceOpen,
   canStop,
@@ -888,35 +915,16 @@ function InterruptFabs({
   canStop: boolean;
   onStop?: () => void;
 }) {
-  const speaking = useAloudSpeaking();
-  // Outside a session the composer carries its own stop button, so this column only earns its
-  // space while something is actually speaking.
-  const showSpeaker = voiceOpen || speaking;
-  const showStop = voiceOpen && canStop && !!onStop;
-  if (!showSpeaker && !showStop) return null;
+  if (!voiceOpen || !canStop || !onStop) return null;
   return (
-    <VStack spacing={12} alignment="leading">
-      {showStop ? (
-        <Button onPress={() => onStop?.()} modifiers={[buttonStyle('plain')]}>
-          <Image
-            systemName="stop.fill"
-            size={FAB_ICON_SIZE}
-            color={ACCENT}
-            modifiers={fabGlass(FAB_DIAMETER, FAB_SCRIM[scheme])}
-          />
-        </Button>
-      ) : null}
-      {showSpeaker ? (
-        <Button onPress={() => void stopAloud()} modifiers={[buttonStyle('plain')]}>
-          <Image
-            systemName="speaker.slash.fill"
-            size={FAB_ICON_SIZE}
-            color={speaking ? ACCENT : MUTED}
-            modifiers={fabGlass(FAB_DIAMETER, FAB_SCRIM[scheme])}
-          />
-        </Button>
-      ) : null}
-    </VStack>
+    <Button onPress={() => onStop()} modifiers={[buttonStyle('plain')]}>
+      <Image
+        systemName="stop.fill"
+        size={FAB_ICON_SIZE}
+        color={ACCENT}
+        modifiers={fabGlass(FAB_DIAMETER, FAB_SCRIM[scheme])}
+      />
+    </Button>
   );
 }
 
@@ -1238,9 +1246,9 @@ export function ChatSurface({
                   misaligns its tap region and drops taps through to the composer behind.
                 • `.offset` keeps the hit-frame at the original slot, so a slid-away fab would still
                   catch taps over the transcript — `disabled(fabHidden)` is what removes it. */}
-          {/* Both columns share a row so they hide together and are measured together. Bottom-
-              aligned: the two stacks are different heights, and what has to line up is their
-              lowest circle, not their tops. */}
+          {/* One row, three slots — silence left, stop-the-reply centre, session fabs right — so
+              they hide together and are measured together. Bottom-aligned: the stacks are
+              different heights, and what has to line up is their lowest circle, not their tops. */}
           <HStack
             alignment="bottom"
             modifiers={[
@@ -1252,7 +1260,7 @@ export function ChatSurface({
                 setFabStackHeight((h) => (Math.abs(h - height) > 1 ? height : h));
               }),
             ]}>
-            {/* Interrupts on the left, sliding off the LEFT edge when the transcript scrolls —
+            {/* Silence on the left, sliding off the LEFT edge when the transcript scrolls —
                 mirror of the session column's exit, so neither crosses the other on its way out. */}
             <VStack
               spacing={12}
@@ -1263,7 +1271,20 @@ export function ChatSurface({
                 disabled(fabHidden),
                 animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
               ]}>
-              <InterruptFabs
+              <SilenceFab scheme={scheme} voiceOpen={!!voice?.open} />
+            </VStack>
+            <Spacer />
+            {/* Stop-the-reply sits centred between the two columns. Both columns are a single
+                56pt circle wide, so a Spacer either side lands it on the true centre. It slides
+                DOWN behind the composer on scroll rather than sideways — either sideways exit
+                would cross the column it's travelling toward. */}
+            <VStack
+              modifiers={[
+                offset({ y: fabHidden ? FAB_DIAMETER + 64 : 0 }),
+                disabled(fabHidden),
+                animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
+              ]}>
+              <StopReplyFab
                 scheme={scheme}
                 voiceOpen={!!voice?.open}
                 canStop={sending}
