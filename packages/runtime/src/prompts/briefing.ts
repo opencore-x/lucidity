@@ -16,6 +16,35 @@ export interface BuildBriefingPromptInput {
   memory?: string;
   /** Bounded recent-notes digest from the notes vault. Woven in when provided. */
   notes?: string;
+  /**
+   * Also write the phone's attention board (#320) in the same turn, appended after
+   * {@link BOARD_DELIMITER}. Split the result with {@link splitBriefingOutput}.
+   *
+   * One turn rather than two so the briefing and the board can't disagree — they're two framings
+   * of one reading of the day, not two independent readings of it — and so a scheduled run stays
+   * a single model call.
+   */
+  withBoard?: boolean;
+}
+
+/**
+ * Separates the briefing from the attention board when both are written in one turn. Chosen to be
+ * something a model won't emit by accident and won't be tempted to prettify.
+ */
+export const BOARD_DELIMITER = '===ATTENTION BOARD===';
+
+/**
+ * Split a `withBoard` briefing run into its two outputs.
+ *
+ * The board is `null` when the model didn't emit the delimiter, which is treated as "no board this
+ * run" rather than an error: the briefing is the load-bearing output and must survive the board
+ * failing to parse. Callers should skip the push instead of pushing a half-parsed board.
+ */
+export function splitBriefingOutput(text: string): { briefing: string; board: string | null } {
+  const at = text.indexOf(BOARD_DELIMITER);
+  if (at === -1) return { briefing: text.trim(), board: null };
+  const board = text.slice(at + BOARD_DELIMITER.length).trim();
+  return { briefing: text.slice(0, at).trim(), board: board.length > 0 ? board : null };
 }
 
 export interface BriefingPrompt {
@@ -75,7 +104,7 @@ function describeTask(task: Task, today: Date): string {
  * optional `now`. Kept deliberately lean (one system prompt + one user prompt).
  */
 export function buildBriefingPrompt(input: BuildBriefingPromptInput): BriefingPrompt {
-  const { user, tasks, persona, memory, notes } = input;
+  const { user, tasks, persona, memory, notes, withBoard } = input;
   const now = input.now ?? new Date();
   const today = startOfDay(now);
   const name = user.name?.trim() || 'there';
@@ -123,6 +152,15 @@ export function buildBriefingPrompt(input: BuildBriefingPromptInput): BriefingPr
       ? 'Write a brief, warm note acknowledging the clear plate. One or two sentences.'
       : 'Write the briefing: a short greeting, then call out what to focus on first and why. Two or three sentences, plus the top one or two tasks if it helps. No headings.',
   );
+
+  if (withBoard) {
+    lines.push('');
+    lines.push(`Then output the line ${BOARD_DELIMITER} on its own, and after it write the`);
+    lines.push('attention board: the same day, but for a card on their phone home screen that');
+    lines.push('they read in about two seconds while unlocking. One or two short sentences.');
+    lines.push('Lead with the single thing that most deserves their attention right now. No');
+    lines.push('greeting, no sign-off, no markdown, no lists — just the sentences.');
+  }
 
   return { systemPrompt, userPrompt: lines.join('\n') };
 }

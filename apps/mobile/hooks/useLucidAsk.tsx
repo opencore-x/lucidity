@@ -17,6 +17,7 @@ import {
 import { loadSessions, saveSessions } from '@/lib/sessionStore';
 import { fileFlightRecorderStore } from '@/lib/flightRecorderStore';
 import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
+import { useAttentionStore } from '@/stores/attentionStore';
 import type { ComposerImage } from '@/lib/imageAttachments';
 
 export interface AskMessage {
@@ -299,6 +300,11 @@ function useLucidAskState() {
         setDaemonConnected(connected);
         if (m) setMachine(m); // remember the name across reconnects
       },
+      // Straight into the persisted store rather than React state (#320): the Dashboard is
+      // usually not mounted when a board arrives, and the store is what makes a cold open paint
+      // the last-known board instead of nothing.
+      onAttentionBoard: (text, writtenAt) =>
+        useAttentionStore.getState().setAttention(text, writtenAt),
     });
     clientRef.current = client;
     // Publish for out-of-provider screens (Settings → Daemon Settings). Cleared on

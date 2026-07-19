@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildBriefingPrompt } from './briefing.js';
+import { buildBriefingPrompt, splitBriefingOutput, BOARD_DELIMITER } from './briefing.js';
 import type { Task, User } from '@lucidity/shared';
 
 // Run via the package `test` script with TZ=UTC so Date getters are deterministic.
@@ -138,4 +138,36 @@ test('weaves in the notes seam', () => {
   assert.ok(
     userPrompt.includes('Recent notes from their vault:\n- Project ideas (ideas.md)\n- Trip plan (trip.md)'),
   );
+});
+
+// ---- Attention board split (#320) ------------------------------------------
+// The briefing and the phone's board come out of one turn separated by a delimiter. The
+// briefing is load-bearing and must survive the board half being absent or malformed.
+
+test('splitBriefingOutput separates the briefing from the board', () => {
+  const { briefing, board } = splitBriefingOutput(
+    `Morning, Ankit. Two things are overdue.\n\n${BOARD_DELIMITER}\nTwo overdue. Start with the deploy.`,
+  );
+  assert.equal(briefing, 'Morning, Ankit. Two things are overdue.');
+  assert.equal(board, 'Two overdue. Start with the deploy.');
+});
+
+test('no delimiter means no board, and the briefing is still whole', () => {
+  const { briefing, board } = splitBriefingOutput('Morning, Ankit. Nothing is due.');
+  assert.equal(briefing, 'Morning, Ankit. Nothing is due.');
+  assert.equal(board, null);
+});
+
+test('a delimiter with nothing after it yields no board', () => {
+  const { briefing, board } = splitBriefingOutput(`The briefing.\n\n${BOARD_DELIMITER}\n   \n`);
+  assert.equal(briefing, 'The briefing.');
+  assert.equal(board, null);
+});
+
+test('only the first delimiter splits — a board may mention it', () => {
+  const { briefing, board } = splitBriefingOutput(
+    `Brief.\n${BOARD_DELIMITER}\nBoard text ${BOARD_DELIMITER} still board.`,
+  );
+  assert.equal(briefing, 'Brief.');
+  assert.equal(board, `Board text ${BOARD_DELIMITER} still board.`);
 });

@@ -57,7 +57,12 @@ function memStore() {
 }
 
 async function makeClient(
-  opts: { firstTokenTimeoutMs?: number; autoIncident?: boolean; lostGraceMs?: number } = {}
+  opts: {
+    firstTokenTimeoutMs?: number;
+    autoIncident?: boolean;
+    lostGraceMs?: number;
+    onAttentionBoard?: (text: string, writtenAt: string) => void;
+  } = {}
 ) {
   const sockets: FakeSocket[] = [];
   const { store, box } = memStore();
@@ -68,6 +73,7 @@ async function makeClient(
     firstTokenTimeoutMs: opts.firstTokenTimeoutMs,
     autoIncident: opts.autoIncident,
     lostGraceMs: opts.lostGraceMs,
+    onAttentionBoard: opts.onAttentionBoard,
     socketFactory: () => {
       const s = new FakeSocket();
       sockets.push(s);
@@ -373,4 +379,50 @@ test('collapseHeartbeats summarizes healthy runs but keeps anomalies + imbalance
   const stale: RoomDiagEvent[] = [];
   for (let i = 0; i < 6; i++) stale.push(ev(i * 1000, 'keepalive'));
   assert.match(collapseHeartbeats(stale)[0]!.detail!, /6 keepalive \/ 0 pong/);
+});
+
+// ---- Attention board (#320) ------------------------------------------------
+// The board is pushed by the daemon unprompted, so it has no `requestId` and no pending
+// request behind it. Everything below the presence branch in handleMessage keys on
+// `requestId`, so these prove it's handled above that and never reaches the pending lookup.
+
+test('an unsolicited attention board reaches the callback', async () => {
+  const got: Array<[string, string]> = [];
+  const { client, socket } = await makeClient({ onAttentionBoard: (t, w) => got.push([t, w]) });
+  socket().open();
+
+  socket().message({
+    type: 'attention_board',
+    text: 'Two things are overdue and the deploy is still red.',
+    writtenAt: '2026-07-19T07:30:00.000Z',
+  });
+
+  assert.deepEqual(got, [
+    ['Two things are overdue and the deploy is still red.', '2026-07-19T07:30:00.000Z'],
+  ]);
+  client.close();
+});
+
+test('back-to-back boards both land — no seq dedup on an unsolicited frame', async () => {
+  const got: string[] = [];
+  const { client, socket } = await makeClient({ onAttentionBoard: (t) => got.push(t) });
+  socket().open();
+
+  socket().message({ type: 'attention_board', text: 'first', writtenAt: '2026-07-19T07:30:00.000Z' });
+  socket().message({ type: 'attention_board', text: 'second', writtenAt: '2026-07-19T09:00:00.000Z' });
+
+  assert.deepEqual(got, ['first', 'second']);
+  client.close();
+});
+
+test('a malformed board is dropped rather than delivered half-empty', async () => {
+  const got: string[] = [];
+  const { client, socket } = await makeClient({ onAttentionBoard: (t) => got.push(t) });
+  socket().open();
+
+  socket().message({ type: 'attention_board', text: 'no timestamp' });
+  socket().message({ type: 'attention_board', writtenAt: '2026-07-19T07:30:00.000Z' });
+
+  assert.deepEqual(got, []);
+  client.close();
 });
