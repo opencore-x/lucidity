@@ -44,11 +44,12 @@ function Tabs() {
           <LucidAccessory />
         </NativeTabs.BottomAccessory>
       ) : null}
-      {/* Dashboard · Projects · Code · Lucid, with Search detached into its own pod (#320).
+      {/* Dash · Projects · Code · Lucid, with Search detached into its own pod (#320).
           Milestones, Notes and Today gave up their tab slots and are now squircle shortcuts on
           the Dashboard, pushed inside its stack — see components/native/deck/JumpRow.tsx. */}
       <NativeTabs.Trigger name="(dashboard)">
-        <NativeTabs.Trigger.Label>Dashboard</NativeTabs.Trigger.Label>
+        {/* "Dash", not "Dashboard" — the long word crowds a five-item bar. */}
+        <NativeTabs.Trigger.Label>Dash</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="square.grid.2x2.fill" />
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="(projects)">
