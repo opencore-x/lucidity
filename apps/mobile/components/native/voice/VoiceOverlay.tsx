@@ -3,8 +3,9 @@ import { Modal, View, Pressable, StyleSheet, Alert } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Host, HStack, Image, Button, Spacer } from '@expo/ui/swift-ui';
 import { frame, padding, glassEffect, shapes, contentShape, onTapGesture } from '@/lib/ui/modifiers';
-import { RecordingWaveform } from '../LucidComposer';
+import { RecordingWaveform, VOICE_BOX } from '../LucidComposer';
 import { BottomGlow, type GlowState } from './BottomGlow';
+import { VoiceScrim } from './VoiceScrim';
 import { ACCENT, MUTED } from '../lucidChat';
 import { useLucid } from '@/hooks/useLucidAsk';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
@@ -15,8 +16,12 @@ import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
 import { useColorScheme } from '@/hooks/useColorScheme';
 
 const EMPTY_MESSAGES: never[] = [];
-/** Breathing room around the waveform that does NOT dismiss — see the note on the backdrop. */
-const DEAD_ZONE = 28;
+/** How tall the frosted band is. Deep enough to swallow the tab bar and the row of content just
+ *  above it, which is what the waveform was previously drawing over. */
+const SCRIM_HEIGHT = 300;
+/** Gap under the controls row. The scrim hides the tab bar, so the dock only has to clear the
+ *  home indicator rather than the bar. */
+const DOCK_GAP = 12;
 
 /**
  * The global voice overlay (#326) — Lucid summoned over whatever screen you're on.
@@ -100,21 +105,25 @@ export function VoiceOverlay() {
           waveform would claim the touch responder and swallow its tap — the same trap documented
           on RoomDiagnostics' sheet. */}
       <Pressable style={StyleSheet.absoluteFill} onPress={dismiss} />
+      {/* Frost first, then glow: a BlurView only blurs what's rendered BEHIND it, so this order
+          softens the app underneath while leaving the glow and waveform crisp on top. */}
+      <VoiceScrim height={SCRIM_HEIGHT} scheme={scheme} />
       <BottomGlow state={state} />
       <View
         pointerEvents="box-none"
-        style={[styles.dock, { paddingBottom: insets.bottom + 24 }]}>
-        <View style={styles.pad}>
-          <Host matchContents colorScheme={scheme}>
-            <RecordingWaveform
-              color={voice.recording ? ACCENT : MUTED}
-              active={voice.recording}
-              onPress={voice.toggle}
-            />
-          </Host>
-        </View>
-        <Host matchContents colorScheme={scheme}>
-          <HStack spacing={14} modifiers={[padding({ top: 4 })]}>
+        style={[styles.dock, { paddingBottom: insets.bottom + DOCK_GAP }]}>
+        {/* Explicit width, not `matchContents`: a content-sized Host collapses the waveform's
+            `frame(maxWidth: Infinity)` to its intrinsic width, which left the bars bunched
+            mid-screen instead of spanning the row. */}
+        <Host style={styles.wave} colorScheme={scheme}>
+          <RecordingWaveform
+            color={voice.recording ? ACCENT : MUTED}
+            active={voice.recording}
+            onPress={voice.toggle}
+          />
+        </Host>
+        <Host style={styles.controls} colorScheme={scheme}>
+          <HStack spacing={14}>
             <Spacer />
             <RoundButton systemName="text.alignleft" onPress={openSheet} />
             <RoundButton systemName="xmark" onPress={dismiss} />
@@ -152,9 +161,10 @@ function RoundButton({
 }
 
 const styles = StyleSheet.create({
-  dock: { position: 'absolute', left: 0, right: 0, bottom: 0 },
-  // Horizontal inset plus a dead zone under the bars: the waveform is the one thing here you tap
-  // deliberately, and a near-miss should not cancel the session mid-thought. The composer does the
-  // same by swallowing taps on its card during a session.
-  pad: { paddingHorizontal: 20, paddingBottom: DEAD_ZONE / 2 },
+  dock: { position: 'absolute', left: 0, right: 0, bottom: 0, gap: 16 },
+  // The waveform is the one thing here you tap deliberately, so it gets the full row as a target —
+  // a near-miss shouldn't cancel the session mid-thought, the way the composer's card swallows
+  // taps during a session.
+  wave: { width: '100%', height: VOICE_BOX, paddingHorizontal: 20 },
+  controls: { width: '100%', height: 52 },
 });
