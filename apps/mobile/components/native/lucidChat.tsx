@@ -782,6 +782,18 @@ const LucidBubble = React.memo(function LucidBubble({
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(msg.text, working);
 
+  // Typed while an earlier turn was still running and not yet sent (#317). Without its own line
+  // this renders as a blank turn indistinguishable from one about to stream — the whole point is
+  // that waiting is visible.
+  if (msg.state === 'queued') {
+    return (
+      <HStack spacing={6} modifiers={[fullWidthLeading]}>
+        <Image systemName="clock" size={13} color={MUTED} />
+        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>Queued</UIText>
+        <Spacer />
+      </HStack>
+    );
+  }
   if (msg.state === 'cancelled' && !hasBody) {
     return (
       <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>
@@ -932,6 +944,108 @@ function StopReplyFab({
   );
 }
 
+/** The prompt behind a lucid turn: the user message immediately before it, which is how
+ *  `runTurn` appends the pair. Falls back to a placeholder rather than an empty row. */
+function promptFor(messages: AskMessage[], lucidId: string): string {
+  const at = messages.findIndex((m) => m.id === lucidId);
+  const prev = at > 0 ? messages[at - 1] : undefined;
+  return prev?.role === 'user' && prev.text.trim() ? prev.text.trim() : 'Photo';
+}
+
+/**
+ * What Lucid is working through, when there's more than one thing (#317). Only appears once
+ * something is actually queued — with a single turn the transcript already says everything, and a
+ * permanent status bar would be noise.
+ *
+ * Collapsed it's a glass capsule with the depth; tapped it lists the work in order, the running
+ * turn as 1. Queued rows can be dropped before they run; the running one can't — that's Stop, and
+ * it lives in the fab column.
+ *
+ * Rendered inside the composer's wrapper, which is load-bearing: it rides the keyboard, slides
+ * away on scroll, and is picked up by the bottom-reserve measurement for free, so the newest
+ * message still clears it.
+ */
+function QueueStrip({
+  messages,
+  scheme,
+  onDrop,
+}: {
+  messages: AskMessage[];
+  scheme: 'dark' | 'light';
+  onDrop?: (lucidId: string) => void;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const queued = messages.filter((m) => m.role === 'lucid' && m.state === 'queued');
+  const running = streamingTurnOf(messages);
+  // Collapse as the queue drains, so it can't be left open over a single remaining turn.
+  React.useEffect(() => {
+    if (!queued.length) setOpen(false);
+  }, [queued.length]);
+  if (!queued.length) return null;
+
+  const rows: { key: string; label: string; live: boolean }[] = [
+    ...(running ? [{ key: running.id, label: promptFor(messages, running.id), live: true }] : []),
+    ...queued.map((m) => ({ key: m.id, label: promptFor(messages, m.id), live: false })),
+  ];
+
+  return (
+    <VStack
+      spacing={0}
+      modifiers={[
+        frame({ maxWidth: Infinity }),
+        glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 18 }),
+        background(FAB_SCRIM[scheme], shapes.roundedRectangle({ cornerRadius: 18 })),
+      ]}>
+      {/* The whole capsule is the toggle — contentShape so the padding counts, not just the text. */}
+      <HStack
+        spacing={8}
+        modifiers={[
+          frame({ maxWidth: Infinity }),
+          padding({ horizontal: 14, vertical: 10 }),
+          contentShape(shapes.rectangle()),
+          onTapGesture(() => setOpen((v) => !v)),
+        ]}>
+        <Image systemName="list.bullet" size={13} color={ACCENT} />
+        <UIText modifiers={[font({ size: 13 }), foregroundStyle(ACCENT)]}>
+          {queued.length === 1 ? '1 queued' : `${queued.length} queued`}
+        </UIText>
+        <Spacer />
+        <Image systemName={open ? 'chevron.down' : 'chevron.up'} size={12} color={MUTED} />
+      </HStack>
+      {open ? (
+        <VStack
+          spacing={8}
+          modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 14, bottom: 12 })]}>
+          {rows.map((row, i) => (
+            <HStack key={row.key} spacing={8} modifiers={[frame({ maxWidth: Infinity })]}>
+              <UIText modifiers={[font({ size: 13 }), foregroundStyle(row.live ? ACCENT : MUTED)]}>
+                {`${i + 1}.`}
+              </UIText>
+              <UIText
+                modifiers={[
+                  font({ size: 13 }),
+                  foregroundStyle(row.live ? COLORS[scheme].foreground : MUTED),
+                  lineLimit(1),
+                ]}>
+                {row.label}
+              </UIText>
+              <Spacer />
+              {/* Only what hasn't started can be dropped. Stopping the live one is the red fab. */}
+              {row.live ? (
+                <UIText modifiers={[font({ size: 12 }), foregroundStyle(ACCENT)]}>Working</UIText>
+              ) : (
+                <Button onPress={() => onDrop?.(row.key)} modifiers={[buttonStyle('plain')]}>
+                  <Image systemName="xmark.circle.fill" size={16} color={MUTED} />
+                </Button>
+              )}
+            </HStack>
+          ))}
+        </VStack>
+      ) : null}
+    </VStack>
+  );
+}
+
 /**
  * The transcript + pinned composer, shared by both Lucid surfaces. A ZStack floats
  * the translucent glass composer over the scroll content; SwiftUI keyboard-avoidance
@@ -946,6 +1060,7 @@ export function ChatSurface({
   onStop,
   onChangeText,
   sending,
+  onDropQueued,
   onResend,
   composerRef,
   scheme,
@@ -963,6 +1078,8 @@ export function ChatSurface({
   /** Fires on every composer text change so a surface can persist a per-session draft. */
   onChangeText?: (text: string) => void;
   sending: boolean;
+  /** Drop a turn that hasn't been sent yet, from the queue strip (#317). */
+  onDropQueued?: (lucidId: string) => void;
   /** Voice-mode wiring, supplied only by the Ask Lucid pod (#290). Absent → text-only. */
   voice?: ComposerVoice;
   /** Re-send the prompt behind a settled cut-off/errored reply. Wired per-surface (the screen
@@ -1325,6 +1442,7 @@ export function ChatSurface({
                 send button behave as Stop, and if send were Stop until something is queued then
                 nothing could ever be queued in the first place. Send always sends; stop is the red
                 fab in the interrupt column, well away from where your thumb lands after sending. */}
+            <QueueStrip messages={messages} scheme={scheme} onDrop={onDropQueued} />
             <LucidComposer
               ref={composerRef}
               placeholder={placeholder}

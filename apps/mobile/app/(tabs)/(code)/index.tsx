@@ -231,6 +231,7 @@ export default function CodeScreen() {
     resend,
     reconnect,
     stop,
+    dropQueued,
     closeSession,
     clearSession,
     cloneRepo,
@@ -496,6 +497,7 @@ export default function CodeScreen() {
                 if (activeRepo) stop(activeRepo);
               }}
               onResend={activeRepo ? (id) => resend(activeRepo, id) : undefined}
+              onDropQueued={activeRepo ? (id) => dropQueued(activeRepo, id) : undefined}
               sending={sending}
               composerRef={composerRef}
               scheme={scheme}
