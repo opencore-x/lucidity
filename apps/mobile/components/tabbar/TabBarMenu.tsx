@@ -86,7 +86,12 @@ export function TabBarMenu({
               accessibilityLabel={d.label}
               onPress={() => go(d.href)}
               style={styles.item}>
-              <TabBarIcon name={d.icon} size={18} color={COLORS[scheme].foreground} scheme={scheme} />
+              <TabBarIcon
+                name={d.icon}
+                size={18}
+                color={COLORS[scheme].foreground}
+                scheme={scheme}
+              />
               <Text style={[styles.label, { color: COLORS[scheme].foreground }]}>{d.label}</Text>
             </Pressable>
           ))}

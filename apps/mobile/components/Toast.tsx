@@ -50,8 +50,7 @@ export function Toast() {
         left: 16,
         right: 16,
       }}
-      pointerEvents="box-none"
-    >
+      pointerEvents="box-none">
       <Host matchContents colorScheme={colorScheme === 'dark' ? 'dark' : 'light'}>
         <HStack
           spacing={12}
