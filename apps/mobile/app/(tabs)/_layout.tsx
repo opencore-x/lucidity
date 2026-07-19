@@ -36,7 +36,7 @@ function Tabs() {
     // LucidAccessory). Needs a scroll view the tab controller can observe — verify on device.
     // sidebarAdaptable: on iPadOS 18+ the native tab bar adopts a sidebar (macOS too); no effect on
     // iPhone. This is the iPad "make it a real large-screen app" win — tab navigation becomes a
-    // left sidebar instead of a bottom bar. Verify on the iPad Pro that the role="search" Lucid pod
+    // left sidebar instead of a bottom bar. Verify on the iPad Pro that the role="search" Search pod
     // and the BottomAccessory still read correctly in sidebar mode. (M9 #306/#307)
     <NativeTabs minimizeBehavior="onScrollDown" sidebarAdaptable>
       {showAccessory ? (
@@ -44,39 +44,32 @@ function Tabs() {
           <LucidAccessory />
         </NativeTabs.BottomAccessory>
       ) : null}
-      <NativeTabs.Trigger name="(index)">
+      {/* Dashboard · Projects · Code · Lucid, with Search detached into its own pod (#320).
+          Milestones, Notes and Today gave up their tab slots and are now squircle shortcuts on
+          the Dashboard, pushed inside its stack — see components/native/deck/JumpRow.tsx. */}
+      <NativeTabs.Trigger name="(dashboard)">
+        <NativeTabs.Trigger.Label>Dashboard</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf="square.grid.2x2.fill" />
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="(projects)">
         <NativeTabs.Trigger.Label>Projects</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="folder.fill" />
-      </NativeTabs.Trigger>
-      {/* Today removed for now — too many icons. Restore this trigger to bring it back. */}
-      {/* <NativeTabs.Trigger name="(today)">
-        <NativeTabs.Trigger.Label>Today</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf="sun.max.fill" />
-      </NativeTabs.Trigger> */}
-      <NativeTabs.Trigger name="(milestones)">
-        <NativeTabs.Trigger.Label>Milestones</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf="flag.fill" />
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="(notes)">
-        <NativeTabs.Trigger.Label>Notes</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf="note.text" />
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="(code)">
         <NativeTabs.Trigger.Label>Code</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="terminal.fill" />
       </NativeTabs.Trigger>
-      {/* The Lucid pod: role="search" detaches it into its own trailing glass capsule,
-          separated from the main cluster — the "assistant orb" spot, fully native. */}
-      <NativeTabs.Trigger name="(ask)" role="search">
+      <NativeTabs.Trigger name="(ask)">
         <NativeTabs.Trigger.Label>Lucid</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="sparkles" />
       </NativeTabs.Trigger>
-      {/* Search removed for now — the search role is on Lucid so it detaches into its
-          own trailing glass pod. Restore this trigger (and drop role from (ask)) to bring Search back. */}
-      {/* <NativeTabs.Trigger name="(search)" role="search">
+      {/* role="search" detaches this into its own trailing glass capsule, separated from the
+          main cluster. It sat on Lucid while Search had no tab; now that Search is back it
+          belongs on the thing it describes — only one trigger may carry the role. */}
+      <NativeTabs.Trigger name="(search)" role="search">
         <NativeTabs.Trigger.Label>Search</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="magnifyingglass" />
-      </NativeTabs.Trigger> */}
+      </NativeTabs.Trigger>
     </NativeTabs>
     ),
     [showAccessory],

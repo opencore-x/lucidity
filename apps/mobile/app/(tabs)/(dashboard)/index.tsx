@@ -1,0 +1,114 @@
+import * as React from 'react';
+import { View, ScrollView, Text, StyleSheet, useWindowDimensions } from 'react-native';
+import { Stack } from 'expo-router';
+import { UserMenu } from '@/components/user-menu';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Deck, preferredDeckHeight } from '@/components/native/deck/Deck';
+import { DECK_CARDS } from '@/components/native/deck/registry';
+import { JumpRow, JUMP_ROW_HEIGHT } from '@/components/native/deck/JumpRow';
+import { useColorScheme } from '@/hooks/useColorScheme';
+import { layout } from '@/lib/layout';
+import { COLORS } from '@/lib/theme';
+import { NATIVE_FONTS } from '@/lib/fonts';
+import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
+
+/** Side margin for the Deck and the squircle row. */
+const H_INSET = 16;
+/** Vertical gap between the Deck, the heading and the shortcut row. */
+const CONTENT_GAP = 18;
+/** Compact (title-less) nav bar. */
+const NAV_BAR_HEIGHT = 44;
+/** The floating iOS 26 glass tab bar, which overlays content instead of displacing it. */
+const TAB_BAR_HEIGHT = 68;
+/** "Jump in" line plus its top margin. */
+const HEADING_BLOCK = 34;
+/** Below this the Deck stops shrinking and the page is allowed to scroll instead — a card has to
+ *  stay legible on a small device more than the row has to stay above the fold. */
+const MIN_DECK_HEIGHT = 320;
+
+/**
+ * Dashboard — the app's landing screen (#320).
+ *
+ * The shape is: one big 4:3 Deck you swipe through, then a row of squircle shortcuts. Opening
+ * the app used to drop you on a list of project folders, which told you nothing; the Deck exists
+ * so the thing that actually knows what matters — Lucid — has somewhere to say it on the device
+ * you actually open.
+ *
+ * Plain RN `ScrollView` with per-section `Host`s rather than one big native tree: the Deck is a
+ * paged SwiftUI `TabView` and the shortcut row scrolls horizontally, and nesting both inside a
+ * vertically-scrolling native container is exactly the arrangement that produces gesture fights.
+ * Separate hosts keep each one's gestures its own problem.
+ */
+export default function DashboardScreen() {
+  const { colorScheme } = useColorScheme();
+  const scheme = colorScheme === 'dark' ? 'dark' : 'light';
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const largeScreen = useIsLargeScreen();
+  const insets = useSafeAreaInsets();
+
+  // Center into a readable column on a wide iPad; no-op on a phone (#304).
+  const contentWidth = largeScreen
+    ? Math.min(READABLE_CONTENT_WIDTH, windowWidth)
+    : windowWidth;
+  const gutter = Math.max(0, (windowWidth - contentWidth) / 2);
+  const deckWidth = contentWidth - H_INSET * 2;
+
+  // Everything on this screen has to be reachable without scrolling — a dashboard you have to
+  // scroll isn't doing its job. So the Deck takes its preferred portrait height only if it fits,
+  // and otherwise shrinks to whatever is left once the chrome has taken its share. The floating
+  // tab bar is the piece that's easy to forget: it overlays content rather than displacing it,
+  // so nothing reserves room for it unless we do it here.
+  const reserved =
+    insets.top + NAV_BAR_HEIGHT + insets.bottom + TAB_BAR_HEIGHT + HEADING_BLOCK + JUMP_ROW_HEIGHT + CONTENT_GAP * 2 + 24;
+  const available = windowHeight - reserved;
+  const deckH = Math.max(
+    MIN_DECK_HEIGHT,
+    Math.min(preferredDeckHeight(deckWidth), available)
+  );
+
+  const headerRight = React.useCallback(() => <UserMenu />, []);
+
+  return (
+    <>
+      {/* No title — the Deck is the headline. The bar stays (transparent) so the avatar has
+          somewhere to live and the scroll inset is still applied. */}
+      <Stack.Screen options={{ title: '', headerLargeTitle: false, headerRight }} />
+      <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
+        <ScrollView
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={[
+            styles.content,
+            // Clear the floating tab bar so the shortcut row is fully visible at rest, and stays
+            // reachable on a short device where the Deck bottomed out at MIN_DECK_HEIGHT.
+            { paddingHorizontal: gutter, paddingBottom: TAB_BAR_HEIGHT + insets.bottom + 16 },
+          ]}>
+          <View style={{ paddingHorizontal: H_INSET }}>
+            <Deck cards={DECK_CARDS} width={deckWidth} height={deckH} scheme={scheme} />
+          </View>
+
+          <Text
+            style={[styles.heading, { color: COLORS[scheme].foreground, marginHorizontal: H_INSET }]}>
+            Jump in
+          </Text>
+
+          <JumpRow scheme={scheme} inset={H_INSET} />
+        </ScrollView>
+      </View>
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: {
+    // Without a large title the nav bar is a thin transparent strip, so the Deck needs a little
+    // air of its own or it crowds the avatar.
+    paddingTop: 8,
+    gap: CONTENT_GAP,
+  },
+  heading: {
+    fontFamily: NATIVE_FONTS.bold,
+    fontSize: 24,
+    // The page dots sit just under the Deck, so the heading needs air above it or it collides.
+    marginTop: 4,
+  },
+});
