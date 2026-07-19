@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Modal, View, Pressable, StyleSheet, Alert } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Host, HStack, Image, Button, Spacer, Text } from '@expo/ui/swift-ui';
+import { Host, HStack, VStack, Image, Button, Spacer, Text } from '@expo/ui/swift-ui';
 import {
   frame,
   glassEffect,
@@ -14,6 +14,9 @@ import {
   multilineTextAlignment,
   truncationMode,
   padding,
+  opacity,
+  animation,
+  Animation,
 } from '@/lib/ui/modifiers';
 import { RecordingWaveform, VOICE_BOX } from '../LucidComposer';
 import { BottomGlow, type GlowState } from './BottomGlow';
@@ -34,6 +37,8 @@ const SCRIM_HEIGHT = 560;
 /** Gap under the controls row. The scrim hides the tab bar, so the dock only has to clear the
  *  home indicator rather than the bar. */
 const DOCK_GAP = 12;
+/** How many spoken lines stay on screen before the oldest scrolls off. */
+const CAPTION_LINES = 3;
 
 /**
  * The global voice overlay (#326) — Lucid summoned over whatever screen you're on.
@@ -158,18 +163,26 @@ export function VoiceOverlay() {
    * matches neither your reading nor the speech, and it can't scroll text that is still streaming
    * in. Before speech starts, the same line shows the tail of the arriving reply.
    */
-  const caption = speak.utterance ?? reply;
-  const status = voice.stopping
-    ? 'Transcribing…'
-    : caption && (sending || speak.speaking)
-      ? caption
-      : sending
-        ? `${thinkingWord}…`
-        : '';
-  // Speech is read start-first, so a long sentence clips at the end. A reply still streaming is
-  // the opposite — the newest words are the interesting ones, so clip the head and let it run
-  // like a live caption. `truncationMode` does this natively; no manual slicing.
-  const clipHead = !speak.utterance && !!reply && !voice.stopping;
+  /**
+   * The last few spoken sentences, newest last, so the caption reads as lines being written and
+   * pushed up rather than one line being replaced. Each is appended the moment its audio starts,
+   * which is what keeps it level with the voice.
+   */
+  const [spoken, setSpoken] = React.useState<string[]>([]);
+  React.useEffect(() => {
+    const line = speak.utterance;
+    if (!line) return;
+    setSpoken((prev) => (prev[prev.length - 1] === line ? prev : [...prev, line].slice(-CAPTION_LINES)));
+  }, [speak.utterance]);
+
+  // A fresh session starts from a blank caption rather than the tail of the last conversation.
+  React.useEffect(() => {
+    if (voice.recording) setSpoken([]);
+  }, [voice.recording]);
+
+  const speakingNow = spoken.length > 0 && (speak.speaking || !!speak.utterance);
+  // Before any audio starts there's nothing to caption, so the line reports the stage instead.
+  const pending = voice.stopping ? 'Transcribing…' : sending ? `${thinkingWord}…` : '';
 
   const state: GlowState = voice.recording
     ? 'listening'
@@ -200,22 +213,42 @@ export function VoiceOverlay() {
         {/* Explicit width, not `matchContents`: a content-sized Host collapses the waveform's
             `frame(maxWidth: Infinity)` to its intrinsic width, which left the bars bunched
             mid-screen instead of spanning the row. */}
-        {status ? (
+        {speakingNow || pending ? (
           <Host style={styles.status} colorScheme={scheme}>
-            <Text
-              modifiers={[
-                font({ size: 16 }),
-                // The reply itself reads at full strength; transcribing/thinking are chatter.
-                foregroundStyle(
-                  caption && !voice.stopping ? { type: 'hierarchical', style: 'primary' } : MUTED
-                ),
-                lineLimit(1),
-                truncationMode(clipHead ? 'head' : 'tail'),
-                multilineTextAlignment('center'),
-                padding({ horizontal: 28 }),
-              ]}>
-              {status}
-            </Text>
+            <VStack spacing={2} modifiers={[padding({ horizontal: 28 })]}>
+              {speakingNow ? (
+                spoken.map((line, i) => (
+                  <Text
+                    key={`${i}-${line.slice(0, 24)}`}
+                    modifiers={[
+                      font({ size: 16 }),
+                      // Older lines recede as they're pushed up, so the newest — the one being
+                      // spoken right now — is always the one your eye lands on.
+                      opacity(i === spoken.length - 1 ? 1 : 0.35 + i * 0.15),
+                      foregroundStyle({ type: 'hierarchical', style: 'primary' }),
+                      lineLimit(1),
+                      truncationMode('tail'),
+                      multilineTextAlignment('center'),
+                      // Keyed on the line's position, which shifts as each new line pushes the
+                      // stack up — that's the change worth animating. (`animation` takes a
+                      // number/bool, not the text.)
+                      animation(Animation.easeOut({ duration: 0.28 }), i),
+                    ]}>
+                    {line}
+                  </Text>
+                ))
+              ) : (
+                <Text
+                  modifiers={[
+                    font({ size: 16 }),
+                    foregroundStyle(MUTED),
+                    lineLimit(1),
+                    multilineTextAlignment('center'),
+                  ]}>
+                  {pending}
+                </Text>
+              )}
+            </VStack>
           </Host>
         ) : null}
         <Host style={styles.wave} colorScheme={scheme}>
@@ -274,7 +307,8 @@ const styles = StyleSheet.create({
   // The waveform is the one thing here you tap deliberately, so it gets the full row as a target —
   // a near-miss shouldn't cancel the session mid-thought, the way the composer's card swallows
   // taps during a session.
-  status: { width: '100%', height: 24 },
+  // Three lines plus their spacing, fixed so the dock doesn't jump as lines accumulate.
+  status: { width: '100%', height: 66, justifyContent: 'flex-end' },
   wave: { width: '100%', height: VOICE_BOX, paddingHorizontal: 20 },
   controls: { width: '100%', height: 52 },
 });

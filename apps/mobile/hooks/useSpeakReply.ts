@@ -4,6 +4,7 @@ import { setReplySpeaking } from '@/lib/voice/tts/speaker';
 import { SentenceStreamer } from '@/lib/voice/speakable';
 import { useEnvStore } from '@/stores/envStore';
 import type { AskMessage } from '@/hooks/useLucidAsk';
+import type { TtsClip } from '@/lib/voice/types';
 
 export interface SpeakReply {
   speaking: boolean;
@@ -48,6 +49,8 @@ export function useSpeakReply(opts: {
   const [utterance, setUtterance] = React.useState<string | null>(null);
   const queueRef = React.useRef<string[]>([]);
   const speakingRef = React.useRef(false);
+  /** The pump loop is running. Cleared by `stop` to break it mid-flight. */
+  const runningRef = React.useRef(false);
   const activeIdRef = React.useRef<string | null>(null);
   const streamerRef = React.useRef<SentenceStreamer | null>(null);
   // Whether the reply we're currently tracking should be spoken (decided once, when it appears).
@@ -57,6 +60,9 @@ export function useSpeakReply(opts: {
 
   const stop = React.useCallback(() => {
     queueRef.current = [];
+    // Clearing this is what breaks the pump loop — it re-checks after every await, so a stop
+    // during synthesis or playback drops out instead of speaking one more sentence.
+    runningRef.current = false;
     speakingRef.current = false;
     setSpeaking(false);
     setUtterance(null);
@@ -68,31 +74,68 @@ export function useSpeakReply(opts: {
   const stopRef = React.useRef(stop);
   stopRef.current = stop;
 
+  /**
+   * Drain the sentence queue, speaking each in turn.
+   *
+   * Uses the engine's `synthesize()` → `play()` split when it has one, which matters for two
+   * reasons. Kokoro runs model inference per sentence, so plain `speak()` meant the caption fired
+   * seconds before any audio existed — the text ran ahead of the voice. Awaiting the clip and
+   * setting `utterance` immediately before `play()` puts them together. And synthesising the NEXT
+   * sentence while the current one plays removes the multi-second gap that otherwise falls between
+   * every sentence, which is exactly what `TtsEngine.synthesize` was added for — `speaker.ts` has
+   * always used it; this path never did.
+   */
   const pump = React.useCallback(() => {
-    if (speakingRef.current) return;
-    const next = queueRef.current.shift();
-    if (next == null) {
-      setSpeaking(false);
-      setUtterance(null);
-      setReplySpeaking(false); // queue drained → the Stop fab goes away with the audio
-      return;
-    }
-    speakingRef.current = true;
-    setSpeaking(true);
-    setUtterance(next);
-    // Mirror into the shared flag so the speaker fab lights up for auto-spoken replies too.
-    setReplySpeaking(true, () => stopRef.current());
-    void engine.speak(next, {
-      rate: rateRef.current,
-      onDone: () => {
+    if (runningRef.current) return;
+    runningRef.current = true;
+
+    void (async () => {
+      const opts = { rate: rateRef.current };
+      let prefetch: Promise<TtsClip> | null = null;
+      const synth = (text: string): Promise<TtsClip> =>
+        engine.synthesize
+          ? engine.synthesize(text, opts)
+          : // No split available (the device recogniser synthesises instantly), so wrap `speak`
+            // to look like a clip and keep one code path below.
+            Promise.resolve({
+              play: () =>
+                new Promise<void>((resolve) => {
+                  void engine.speak(text, {
+                    ...opts,
+                    onDone: () => resolve(),
+                    onError: () => resolve(), // a failed sentence must not stall the queue
+                  });
+                }),
+            });
+
+      try {
+        for (;;) {
+          const text = queueRef.current.shift();
+          if (text == null) break;
+
+          const clip = await (prefetch ?? synth(text));
+          prefetch = null;
+          if (!runningRef.current) break; // stopped while we were synthesising
+
+          // Kick off the next synthesis BEFORE playing this one, so it's ready the moment this
+          // finishes. Appends land at the tail, so peeking the head stays correct as more stream in.
+          const upcoming = queueRef.current[0];
+          if (upcoming != null) prefetch = synth(upcoming);
+
+          setSpeaking(true);
+          setUtterance(text);
+          setReplySpeaking(true, () => stopRef.current());
+          await clip.play();
+          if (!runningRef.current) break;
+        }
+      } finally {
+        runningRef.current = false;
         speakingRef.current = false;
-        pump();
-      },
-      onError: () => {
-        speakingRef.current = false;
-        pump();
-      },
-    });
+        setSpeaking(false);
+        setUtterance(null);
+        setReplySpeaking(false); // queue drained → the Stop fab goes away with the audio
+      }
+    })();
   }, [engine]);
 
   const enqueue = React.useCallback(
