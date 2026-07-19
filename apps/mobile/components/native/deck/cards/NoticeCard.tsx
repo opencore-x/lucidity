@@ -18,30 +18,30 @@ import { useNotice } from '@/hooks/useNotice';
  */
 export function NoticeCard() {
   const { notice, writtenAt } = useNotice();
+  if (!notice) return null; // unreachable via the Deck — see useNoticeAvailable
 
   return (
     <CardShell icon="sparkles" eyebrow="Notice" trailing={writtenAt ?? undefined}>
-      {notice ? (
-        <Text
-          modifiers={[
-            font({ size: 25, weight: 'medium' }),
-            foregroundStyle(CARD_FG),
-            lineSpacing(5),
-            frame({ maxWidth: Infinity, alignment: 'leading' }),
-          ]}>
-          {notice}
-        </Text>
-      ) : (
-        <VStack alignment="leading" spacing={6} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-          <Text modifiers={[font({ size: 19, weight: 'medium' }), foregroundStyle(CARD_FG_MUTED)]}>
-            Nothing on the board yet.
-          </Text>
-          <Text modifiers={[font({ size: 14 }), foregroundStyle(CARD_FG_MUTED)]}>
-            Lucid will write here when it has something worth your attention.
-          </Text>
-        </VStack>
-      )}
+      <Text
+        modifiers={[
+          font({ size: 25, weight: 'medium' }),
+          foregroundStyle(CARD_FG),
+          lineSpacing(5),
+          frame({ maxWidth: Infinity, alignment: 'leading' }),
+        ]}>
+        {notice}
+      </Text>
       <Spacer />
     </CardShell>
   );
+}
+
+/**
+ * An empty board isn't worth a page. Rather than showing "nothing here yet" — which spends a
+ * swipe telling you nothing, and makes the app look broken while the daemon side is unbuilt —
+ * the notice card drops out of the Deck entirely until Lucid has actually written something,
+ * and the remaining cards take the space.
+ */
+export function useNoticeAvailable(): boolean {
+  return useNotice().notice !== null;
 }

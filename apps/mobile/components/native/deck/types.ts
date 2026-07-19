@@ -23,4 +23,15 @@ export type DeckCard = {
   /** The card's SwiftUI subtree. Rendered inside the Deck's `Host`, so this must be @expo/ui
    *  swift-ui views — not React Native ones. */
   render: () => React.ReactNode;
+  /**
+   * Whether this card has anything worth a page right now. Omit and the card is always shown.
+   *
+   * A card that would render an empty state should return false here instead: the Deck is
+   * finite attention, and a page saying "nothing to report" spends a swipe to tell you nothing.
+   * Better to drop out and let a card with something to say take the slot.
+   *
+   * It's a hook, so a card can decide from live state (the notice store, a query). That makes
+   * hook order a real constraint — see {@link import('./registry').useVisibleDeckCards}.
+   */
+  useIsAvailable?: () => boolean;
 };
