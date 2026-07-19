@@ -18,7 +18,7 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 const EMPTY_MESSAGES: never[] = [];
 /** How tall the frosted band is. Deep enough to swallow the tab bar and the row of content just
  *  above it, which is what the waveform was previously drawing over. */
-const SCRIM_HEIGHT = 300;
+const SCRIM_HEIGHT = 400;
 /** Gap under the controls row. The scrim hides the tab bar, so the dock only has to clear the
  *  home indicator rather than the bar. */
 const DOCK_GAP = 12;
