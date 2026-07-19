@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useRouter } from 'expo-router';
-import { Host, ScrollView, HStack, VStack, Text, Image, Spacer, GlassEffectContainer } from '@expo/ui/swift-ui';
+import { Host, ScrollView, HStack, VStack, Text, Image, Spacer } from '@expo/ui/swift-ui';
 import {
   font,
   foregroundStyle,
@@ -18,7 +18,7 @@ export const SQUIRCLE_RADIUS = 26;
 /** Same charcoal as the Deck cards — the shortcuts read as siblings of the board above them. */
 const TILE_BG = CARD_BG;
 const TILE_FG = CARD_FG;
-/** Row height = the squircle plus the vertical padding the scroll view needs to not clip glass. */
+/** Row height = the squircle plus the scroll view's vertical padding. */
 export const JUMP_ROW_HEIGHT = SQUIRCLE_SIZE + 8;
 
 type SFSymbol = React.ComponentProps<typeof Image>['systemName'];
@@ -29,9 +29,9 @@ type Destination = { id: string; label: string; icon: SFSymbol; href: string };
  * The three places that used to be tabs (#320).
  *
  * Milestones, Notes and Today lost their tab slots when the bar became
- * Dashboard · Projects · Code · Lucid (+ Search in its own pod), and landed here as glass
- * squircles instead. They're routes inside the Dashboard's own stack, so tapping one pushes with
- * the tab bar intact and a working back button — they're destinations now, not peers.
+ * Dash · Projects · Code · Lucid (+ Search in its own pod), and landed here as squircles
+ * instead. They're routes inside the Dashboard's own stack, so tapping one pushes with the tab
+ * bar intact and a working back button — they're destinations now, not peers.
  */
 const DESTINATIONS: Destination[] = [
   { id: 'today', label: 'Today', icon: 'sun.max.fill', href: '/today' },
@@ -44,8 +44,6 @@ const DESTINATIONS: Destination[] = [
  *
  * Scrollable rather than a fixed three-up grid because the set is meant to grow — the layout
  * shouldn't have to be renegotiated the first time a fourth destination earns a spot.
- * Wrapped in a `GlassEffectContainer` so neighbouring squircles blend at the edges the way
- * iOS 26 glass is supposed to, instead of reading as three unrelated plates.
  */
 export function JumpRow({ scheme, inset }: { scheme: 'light' | 'dark'; inset: number }) {
   const router = useRouter();
@@ -53,18 +51,16 @@ export function JumpRow({ scheme, inset }: { scheme: 'light' | 'dark'; inset: nu
   return (
     <Host style={{ height: JUMP_ROW_HEIGHT }} colorScheme={scheme}>
       <ScrollView axes="horizontal" showsIndicators={false}>
-        <GlassEffectContainer spacing={12}>
-          <HStack spacing={12} modifiers={[padding({ horizontal: inset, vertical: 4 })]}>
-            {DESTINATIONS.map((d) => (
-              <Squircle
-                key={d.id}
-                label={d.label}
-                icon={d.icon}
-                onPress={() => router.push(d.href as Parameters<typeof router.push>[0])}
-              />
-            ))}
-          </HStack>
-        </GlassEffectContainer>
+        <HStack spacing={12} modifiers={[padding({ horizontal: inset, vertical: 4 })]}>
+          {DESTINATIONS.map((d) => (
+            <Squircle
+              key={d.id}
+              label={d.label}
+              icon={d.icon}
+              onPress={() => router.push(d.href as Parameters<typeof router.push>[0])}
+            />
+          ))}
+        </HStack>
       </ScrollView>
     </Host>
   );
