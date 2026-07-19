@@ -47,6 +47,10 @@ interface EnvState {
   /** Voice mode (M8): the opt-in toggle on the Ask Lucid chat. On → mic push-to-talk for
    *  input and spoken replies. Persisted so it survives a relaunch. */
   voiceMode: boolean;
+  /** Whether the "Tap to stop" hint under the voice waveform has been earned out. The waveform has
+   *  no buttons — stopping and cancelling are both gestures — so the first session needs a cue.
+   *  Set the first time a capture is stopped, and the hint never comes back. */
+  voiceHintSeen: boolean;
   /** Kokoro TTS speed hint, 0.1–1.0 (mapped to Kokoro's speed; ~0.5 is natural). */
   speechRate: number;
   /** Whether the on-device Kokoro voice is downloaded/enabled (#293). Kokoro is the only reply
@@ -66,6 +70,7 @@ interface EnvState {
   setGlowIdle: (glowIdle: boolean) => void;
   setDefaultWorkspaceMode: (defaultWorkspaceMode: WorkspaceMode) => void;
   setVoiceMode: (voiceMode: boolean) => void;
+  setVoiceHintSeen: (voiceHintSeen: boolean) => void;
   setSpeechRate: (speechRate: number) => void;
   setKokoroEnabled: (kokoroEnabled: boolean) => void;
   setKokoroVoice: (kokoroVoice: string) => void;
@@ -103,6 +108,7 @@ export const useEnvStore = create<EnvState>()(
       // The mic lives in the composer by default. It's safe to show always because speaking is
       // per-turn: you only get a spoken reply when you TALK; typing stays silent. Off hides the mic.
       voiceMode: true,
+      voiceHintSeen: false,
       speechRate: 0.5,
       kokoroEnabled: false,
       kokoroVoice: 'heart',
@@ -115,6 +121,7 @@ export const useEnvStore = create<EnvState>()(
       setGlowIdle: (glowIdle) => set({ glowIdle }),
       setDefaultWorkspaceMode: (defaultWorkspaceMode) => set({ defaultWorkspaceMode }),
       setVoiceMode: (voiceMode) => set({ voiceMode }),
+      setVoiceHintSeen: (voiceHintSeen) => set({ voiceHintSeen }),
       setSpeechRate: (speechRate) => set({ speechRate }),
       setKokoroEnabled: (kokoroEnabled) => set({ kokoroEnabled }),
       setKokoroVoice: (kokoroVoice) => set({ kokoroVoice }),
@@ -151,6 +158,7 @@ export const useEnvStore = create<EnvState>()(
         glowIdle: state.glowIdle,
         defaultWorkspaceMode: state.defaultWorkspaceMode,
         voiceMode: state.voiceMode,
+        voiceHintSeen: state.voiceHintSeen,
         speechRate: state.speechRate,
         kokoroEnabled: state.kokoroEnabled,
         kokoroVoice: state.kokoroVoice,

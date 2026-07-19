@@ -776,7 +776,7 @@ const LucidBubble = React.memo(function LucidBubble({
   // prose (a pure code turn) so the menu still has something and doesn't bail out, taking Speak
   // with it. A no-change turn has diff === '', which is falsy → copyText stays empty and the menu
   // bails, same as a truly empty reply.
-  const copyText = msg.text.trim() ? msg.text : msg.diff ?? '';
+  const copyText = msg.text.trim() ? msg.text : (msg.diff ?? '');
   const thinkingWord = useThinkingWord(working && !hasBody);
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(msg.text, working);
@@ -1095,6 +1095,13 @@ export function ChatSurface({
               // opens the keyboard (deferred focus via `focusOnReveal`, see above).
               contentShape(shapes.rectangle()),
               onTapGesture(() => {
+                // While a voice session is open this tap is the cancel gesture (#316) — the session
+                // has no buttons, so tapping off the waveform is the only way out. Deliberately not
+                // also revealing the composer/keyboard: you asked to leave voice, not to type.
+                if (voice?.open) {
+                  voice.onClose();
+                  return;
+                }
                 focusOnReveal.current = true;
                 setComposerHidden(false);
               }),
@@ -1170,10 +1177,7 @@ export function ChatSurface({
                 A real HStack, not a bare `Spacer` — SwiftUI's `Spacer` is a layout primitive, and
                 `scrollPosition(id:)` resolves against identified *views* in the target layout. */}
             <HStack
-              modifiers={[
-                frame({ maxWidth: Infinity, height: bottomReserve }),
-                id(BOTTOM_ID),
-              ]}>
+              modifiers={[frame({ maxWidth: Infinity, height: bottomReserve }), id(BOTTOM_ID)]}>
               <Spacer />
             </HStack>
           </VStack>
@@ -1185,10 +1189,7 @@ export function ChatSurface({
         <VStack
           spacing={12}
           alignment="trailing"
-          modifiers={[
-            frame({ maxWidth: Infinity }),
-            padding({ horizontal: gutter }),
-          ]}>
+          modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: gutter })]}>
           {/* A right-aligned column holding the caller's session fabs. While the transcript is being
               scrolled it slides fully off the right edge (`FAB_HIDE_OFFSET`) and returns the moment
               the scroll settles, so it's out of the way of content but never permanently in it.
