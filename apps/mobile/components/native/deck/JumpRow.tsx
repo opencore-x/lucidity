@@ -87,7 +87,7 @@ function Squircle({
         // Explicit rounded background rather than `glassEffect`. On device both glassEffect's own
         // `shape: 'roundedRectangle'` and a following `clipShape` rendered hard square corners —
         // whereas `background(color, shapes.roundedRectangle(...))` is what visibly rounds the
-        // notice card, so it's the recipe that's actually known to work here.
+        // attention card, so it's the recipe that's actually known to work here.
         background(TILE_BG, shapes.roundedRectangle({ cornerRadius: SQUIRCLE_RADIUS, roundedCornerStyle: 'continuous' })),
         contentShape(shapes.roundedRectangle({ cornerRadius: SQUIRCLE_RADIUS, roundedCornerStyle: 'continuous' })),
         onTapGesture(onPress),
