@@ -12,6 +12,7 @@ import {
   foregroundStyle,
   lineLimit,
   multilineTextAlignment,
+  truncationMode,
   padding,
 } from '@/lib/ui/modifiers';
 import { RecordingWaveform, VOICE_BOX } from '../LucidComposer';
@@ -149,17 +150,26 @@ export function VoiceOverlay() {
   const thinkingWord = useThinkingWord(sending && !reply);
 
   /**
-   * The line above the waveform. It exists because dictation used to end into several seconds of
-   * nothing — bars settled, no sound, no text — and then a voice would suddenly start. Every stage
-   * between "you stopped talking" and "Lucid starts speaking" now says something.
+   * One line above the waveform, covering every stage between "you stopped talking" and "Lucid
+   * starts speaking" — which used to be several seconds of nothing at all.
+   *
+   * While Lucid is speaking it shows the sentence being spoken, so the line is paced by the voice
+   * rather than by a timer. That's why it isn't a marquee: a marquee scrolls at a fixed speed that
+   * matches neither your reading nor the speech, and it can't scroll text that is still streaming
+   * in. Before speech starts, the same line shows the tail of the arriving reply.
    */
+  const caption = speak.utterance ?? reply;
   const status = voice.stopping
     ? 'Transcribing…'
-    : reply && (sending || speak.speaking)
-      ? reply
+    : caption && (sending || speak.speaking)
+      ? caption
       : sending
         ? `${thinkingWord}…`
         : '';
+  // Speech is read start-first, so a long sentence clips at the end. A reply still streaming is
+  // the opposite — the newest words are the interesting ones, so clip the head and let it run
+  // like a live caption. `truncationMode` does this natively; no manual slicing.
+  const clipHead = !speak.utterance && !!reply && !voice.stopping;
 
   const state: GlowState = voice.recording
     ? 'listening'
@@ -197,9 +207,10 @@ export function VoiceOverlay() {
                 font({ size: 16 }),
                 // The reply itself reads at full strength; transcribing/thinking are chatter.
                 foregroundStyle(
-                  reply && !voice.stopping ? { type: 'hierarchical', style: 'primary' } : MUTED
+                  caption && !voice.stopping ? { type: 'hierarchical', style: 'primary' } : MUTED
                 ),
-                lineLimit(3),
+                lineLimit(1),
+                truncationMode(clipHead ? 'head' : 'tail'),
                 multilineTextAlignment('center'),
                 padding({ horizontal: 28 }),
               ]}>
@@ -263,7 +274,7 @@ const styles = StyleSheet.create({
   // The waveform is the one thing here you tap deliberately, so it gets the full row as a target —
   // a near-miss shouldn't cancel the session mid-thought, the way the composer's card swallows
   // taps during a session.
-  status: { width: '100%', minHeight: 24 },
+  status: { width: '100%', height: 24 },
   wave: { width: '100%', height: VOICE_BOX, paddingHorizontal: 20 },
   controls: { width: '100%', height: 52 },
 });
