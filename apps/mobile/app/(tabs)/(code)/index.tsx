@@ -182,47 +182,16 @@ function SessionActionsMenu({
           modifiers={fabGlass(FAB_DIAMETER, scrim)}
         />
       }>
-      {/* Where this session works (#121). The nav subtitle spells out the branch, so these two
-          only have to name the choice. Switching lives here rather than on the subtitle because a
-          custom nav title view is never hit-tested. Hidden only when the Mac has actually refused.
-
-          The two rows are a radio pair: filled disc = live, empty ring = the other. A bare
-          `checkmark` on one row and a semantic icon on the other cannot work here — a Button's
-          systemImage renders on the menu's TRAILING edge, the same slot a real selection tick
-          would occupy, so the tick reads as just another icon and neither row looks chosen.
-
-          Titled with the machine name rather than "Workspace": these two are directories on the
-          Mac, and they now share a menu with a GitHub section that is emphatically not local.
-          Naming the host the sections differ on ("Mac Mini" over "GitHub") is more concrete than
-          "Local", and cheaper than making the reader infer it from the row labels. hostLabel's
-          fallback ("Your computer") covers the frames before the daemon introduces itself. */}
-      {inPlace !== 'denied' && inPlace !== 'unknown' ? (
-        <Section title={hostLabelAtStart(machine)}>
-          <Button
-            label="Worktree"
-            systemImage={mode === 'worktree' ? 'largecircle.fill.circle' : 'circle'}
-            onPress={() => onSelectWorkspace('worktree')}
-          />
-          <Button
-            label="Checkout"
-            systemImage={
-              mode === 'in-place'
-                ? 'largecircle.fill.circle'
-                : // A mode the daemon would ignore isn't an option you can pick — say so instead
-                  // of offering an empty ring that never fills.
-                  inPlace === 'unsupported'
-                  ? 'exclamationmark.triangle'
-                  : 'circle'
-            }
-            onPress={() => onSelectWorkspace('in-place')}
-          />
-        </Section>
-      ) : null}
       {/* Jump to the repo on GitHub, because navigating there in the GitHub app is painfully slow.
           Repository and Issues open the web pages, which need the base URL the daemon derives from
           the repo's `origin` remote; until that arrives — an older daemon, or a repo with no
           github.com remote — they're disabled rather than hidden, so the menu keeps a stable shape.
           Pull requests opens the in-app list (fast, and every row deep-links to GitHub).
+
+          First section, so the octocat is the first icon the menu shows — this is the fab's most
+          reached-for content, and it's the only section guaranteed to be present (the workspace one
+          hides whenever the Mac hasn't offered a choice, which would otherwise leave the menu
+          opening on a different row depending on what the daemon said).
 
           Repository carries the octocat as a custom label view rather than a systemImage, which is
           the only way an image that isn't an SF Symbol can appear on a menu row. Whether UIKit
@@ -262,6 +231,42 @@ function SessionActionsMenu({
           onPress={() => githubBase && void Linking.openURL(`${githubBase}/issues`)}
         />
       </Section>
+      {/* Where this session works (#121). The nav subtitle spells out the branch, so these two
+          only have to name the choice. Switching lives here rather than on the subtitle because a
+          custom nav title view is never hit-tested. Hidden only when the Mac has actually refused.
+
+          The two rows are a radio pair: filled disc = live, empty ring = the other. A bare
+          `checkmark` on one row and a semantic icon on the other cannot work here — a Button's
+          systemImage renders on the menu's TRAILING edge, the same slot a real selection tick
+          would occupy, so the tick reads as just another icon and neither row looks chosen.
+
+          Titled with the machine name rather than "Workspace": these two are directories on the
+          Mac, and they now share a menu with a GitHub section that is emphatically not local.
+          Naming the host the sections differ on ("Mac Mini" over "GitHub") is more concrete than
+          "Local", and cheaper than making the reader infer it from the row labels. hostLabel's
+          fallback ("Your computer") covers the frames before the daemon introduces itself. */}
+      {inPlace !== 'denied' && inPlace !== 'unknown' ? (
+        <Section title={hostLabelAtStart(machine)}>
+          <Button
+            label="Worktree"
+            systemImage={mode === 'worktree' ? 'largecircle.fill.circle' : 'circle'}
+            onPress={() => onSelectWorkspace('worktree')}
+          />
+          <Button
+            label="Checkout"
+            systemImage={
+              mode === 'in-place'
+                ? 'largecircle.fill.circle'
+                : // A mode the daemon would ignore isn't an option you can pick — say so instead
+                  // of offering an empty ring that never fills.
+                  inPlace === 'unsupported'
+                  ? 'exclamationmark.triangle'
+                  : 'circle'
+            }
+            onPress={() => onSelectWorkspace('in-place')}
+          />
+        </Section>
+      ) : null}
       {/* SwiftUI ControlGroup caps the compact icon row at 3 — a 4th item would spill to its own
           full-width row. These three are exactly the budget. */}
       <ControlGroup>
