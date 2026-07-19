@@ -3,14 +3,18 @@ import { create } from 'zustand';
 /**
  * Which surface of the global Lucid overlay is showing (#326).
  *
- * Two independent surfaces, deliberately not one enum with a "both" case: the transcript sheet can
- * outlive the voice overlay (you dismiss the waveform but keep reading), and the voice overlay can
- * be summoned while the sheet is open.
+ * **The two are mutually exclusive, and that's enforced here rather than left to callers.** They
+ * are different kinds of window-level presentation — the voice overlay is an RN `Modal` (its own
+ * `UIWindow`), the transcript is a SwiftUI sheet presented from a Host in the main window — and
+ * having both up at once hung the app: closing the sheet left the Modal stranded, its full-screen
+ * backdrop swallowing every touch while the UI still rendered normally. It looked frozen.
+ *
+ * Opening either closes the other, so that state can't be reached at all.
  */
 interface VoiceOverlayState {
   /** The waveform + glow overlay is up. */
   voiceOpen: boolean;
-  /** The read-only transcript sheet is presented. */
+  /** The read-only transcript sheet is presented. Never true at the same time as `voiceOpen`. */
   sheetOpen: boolean;
   openVoice: () => void;
   closeVoice: () => void;
@@ -32,8 +36,8 @@ interface VoiceOverlayState {
 export const useVoiceOverlayStore = create<VoiceOverlayState>()((set) => ({
   voiceOpen: false,
   sheetOpen: false,
-  openVoice: () => set({ voiceOpen: true }),
+  openVoice: () => set({ voiceOpen: true, sheetOpen: false }),
   closeVoice: () => set({ voiceOpen: false }),
-  openSheet: () => set({ sheetOpen: true }),
+  openSheet: () => set({ sheetOpen: true, voiceOpen: false }),
   closeSheet: () => set({ sheetOpen: false }),
 }));
