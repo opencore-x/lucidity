@@ -88,7 +88,11 @@ function TabShell() {
               // Code's composer is a different control for a different session.
               showLucid={voiceMode}
               onLucidPress={openVoice}
+              // Tapping the trigger toggles; dragging up *opens*. They're separate because a
+              // drag-up while the menu is already open would otherwise close it, which reads as
+              // the gesture failing rather than as a toggle.
               onMenuPress={() => setMenuOpen((v) => !v)}
+              onMenuOpen={() => setMenuOpen(true)}
               menuOpen={menuOpen}
               accessory={showAccessory ? <LucidAccessory /> : null}
             />
