@@ -882,6 +882,14 @@ function useLucidAskState() {
     [ask, code]
   );
 
+  /**
+   * Request a briefing on demand.
+   *
+   * NO CALLER as of #326 — its only one was the header button on the Ask screen, which retired
+   * when Lucid became a voice overlay. Kept rather than deleted because the direction is that
+   * Lucid should *present* the briefing rather than wait to be asked (#320), and this is the seam
+   * that work will use. If that doesn't land, delete this.
+   */
   const briefing = React.useCallback(
     (session: string) => {
       const client = clientRef.current;

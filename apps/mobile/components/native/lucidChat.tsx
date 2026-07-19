@@ -1069,12 +1069,22 @@ export function ChatSurface({
   fab,
   topInset = 0,
   voice,
+  readOnly = false,
 }: {
   messages: AskMessage[];
   emptyHint: string;
-  placeholder: string;
-  onSubmit: (text: string, images?: ComposerImage[]) => void;
-  onStop: () => void;
+  /** Required unless `readOnly` — there's no composer to place it in. */
+  placeholder?: string;
+  onSubmit?: (text: string, images?: ComposerImage[]) => void;
+  onStop?: () => void;
+  /**
+   * Render the transcript alone: no composer, no queue strip, no interrupt fabs (#326).
+   *
+   * The read-only transcript sheet uses this — voice is the input surface now, so the sheet
+   * exists purely to be read. Everything above the composer (windowing, bubbles, copy menu,
+   * tool lines) is composer-independent and works unchanged.
+   */
+  readOnly?: boolean;
   /** Fires on every composer text change so a surface can persist a per-session draft. */
   onChangeText?: (text: string) => void;
   sending: boolean;
@@ -1085,7 +1095,7 @@ export function ChatSurface({
   /** Re-send the prompt behind a settled cut-off/errored reply. Wired per-surface (the screen
    *  knows its session); absent → no Resend affordance. */
   onResend?: (lucidId: string) => void;
-  composerRef: React.RefObject<LucidComposerHandle | null>;
+  composerRef?: React.RefObject<LucidComposerHandle | null>;
   scheme: 'dark' | 'light';
   dark: boolean;
   suggestions?: Suggestion[];
@@ -1121,10 +1131,14 @@ export function ChatSurface({
   // reserve lives in the ScrollView's content and these views are its siblings in the ZStack.
   const [fabStackHeight, setFabStackHeight] = React.useState(FAB_DIAMETER);
   const [composerHeight, setComposerHeight] = React.useState(BOTTOM_RESERVE_MIN - FAB_DIAMETER);
-  const bottomReserve = Math.max(
-    BOTTOM_RESERVE_MIN,
-    fabStackHeight + composerHeight + BOTTOM_STACK_SPACING + BOTTOM_RESERVE_GAP
-  );
+  // With no composer or fabs docked there's nothing to reserve space for — keeping the 154pt
+  // floor would leave a dead band under the last message in the read-only sheet.
+  const bottomReserve = readOnly
+    ? BOTTOM_RESERVE_GAP
+    : Math.max(
+        BOTTOM_RESERVE_MIN,
+        fabStackHeight + composerHeight + BOTTOM_STACK_SPACING + BOTTOM_RESERVE_GAP
+      );
   // Focusing the composer straight from the transcript tap handler races its own re-render: the
   // field still carries `disabled(true)` at that instant, and SwiftUI drops a focus on a disabled
   // TextField — which is why the keyboard only came up on some taps. Instead the tap records
@@ -1133,7 +1147,7 @@ export function ChatSurface({
   React.useEffect(() => {
     if (composerHidden || !focusOnReveal.current) return;
     focusOnReveal.current = false;
-    const raf = requestAnimationFrame(() => composerRef.current?.focus());
+    const raf = requestAnimationFrame(() => composerRef?.current?.focus());
     return () => cancelAnimationFrame(raf);
   }, [composerHidden, composerRef]);
 
@@ -1302,7 +1316,7 @@ export function ChatSurface({
                           shape: 'capsule',
                         }),
                         contentShape(shapes.capsule()),
-                        onTapGesture(() => composerRef.current?.setText(s.prompt)),
+                        onTapGesture(() => composerRef?.current?.setText(s.prompt)),
                       ]}>
                       <Image systemName={s.icon} size={14} color={ACCENT} />
                       {/* One line always — keeps every pill a tidy single-row capsule. */}
@@ -1355,6 +1369,7 @@ export function ChatSurface({
             While scrolling history the full composer slides down + fades; it's never fully gone and
             can't get stuck hidden because tapping anywhere in the transcript brings it straight
             back (see the `onTapGesture` above). */}
+        {readOnly ? null : (
         <VStack
           spacing={12}
           alignment="trailing"
@@ -1444,14 +1459,15 @@ export function ChatSurface({
                 fab in the interrupt column, well away from where your thumb lands after sending. */}
             <QueueStrip messages={messages} scheme={scheme} onDrop={onDropQueued} />
             <LucidComposer
-              ref={composerRef}
-              placeholder={placeholder}
-              onSubmit={onSubmit}
+              ref={composerRef!}
+              placeholder={placeholder ?? ''}
+              onSubmit={onSubmit ?? (() => {})}
               onChangeText={onChangeText}
               voice={voice}
             />
           </VStack>
         </VStack>
+        )}
         {/* Jump back to the newest message WITHOUT opening the keyboard — a transcript tap is what
             reveals the composer and keyboard. Fades in whenever the transcript isn't near its
             bottom, which is also when the composer has slid away, so it drops into the strip the

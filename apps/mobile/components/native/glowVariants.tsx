@@ -24,11 +24,11 @@ const BG = { dark: '#0A0A0A', light: '#FFFFFF' } as const;
 // 0→1 hue loop wraps seamlessly.
 const COOL = ['#0A84FF', '#2BC8C8', '#34C77B', '#7A6BF0', '#A759F2', '#0A84FF'];
 const COOL_STOPS = COOL.map((_, i) => i / (COOL.length - 1));
-const BLUE = '#0A84FF';
-const TEAL = '#2BC8C8';
+export const BLUE = '#0A84FF';
+export const TEAL = '#2BC8C8';
 const GREEN = '#34C77B';
 const INDIGO = '#7A6BF0';
-const VIOLET = '#A759F2';
+export const VIOLET = '#A759F2';
 
 function rotate(cycle: string[], phase: number): string[] {
   const stops = cycle.slice(0, -1);
@@ -39,7 +39,7 @@ function rotate(cycle: string[], phase: number): string[] {
 // ── Shared building blocks ─────────────────────────────────────────────────
 
 /** A big soft drift oscillation on two axes with mismatched periods. */
-function useDrift(dx: number, dy: number, tx: number, ty: number, reduced: boolean) {
+export function useDrift(dx: number, dy: number, tx: number, ty: number, reduced: boolean) {
   const x = useSharedValue(0);
   const y = useSharedValue(0);
   React.useEffect(() => {
@@ -57,7 +57,7 @@ function useDrift(dx: number, dy: number, tx: number, ty: number, reduced: boole
 }
 
 /** A 0→1 shared value that loops forever (for hue cycling / breathing). */
-function useLoop(durationMs: number, reduced: boolean, yoyo = false) {
+export function useLoop(durationMs: number, reduced: boolean, yoyo = false) {
   const v = useSharedValue(0);
   React.useEffect(() => {
     if (reduced) return;
@@ -72,7 +72,7 @@ function useLoop(durationMs: number, reduced: boolean, yoyo = false) {
 
 /** Static soft radial disc drawn with SVG (fixed stops — never animated, so it
  *  can't hit the "no host instance" trap of animating <Stop>). */
-function SoftDisc({ size, color, id, coreOpacity = 0.5 }: { size: number; color: string; id: string; coreOpacity?: number }) {
+export function SoftDisc({ size, color, id, coreOpacity = 0.5 }: { size: number; color: string; id: string; coreOpacity?: number }) {
   return (
     <Svg width={size} height={size}>
       <Defs>
