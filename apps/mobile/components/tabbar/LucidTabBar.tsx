@@ -65,6 +65,7 @@ export function LucidTabBar({
   showLucid,
   onLucidPress,
   onMenuPress,
+  onMenuOpen,
   menuOpen,
   accessory,
 }: Pick<BottomTabBarProps, 'state' | 'navigation'> & {
@@ -73,6 +74,7 @@ export function LucidTabBar({
   showLucid: boolean;
   onLucidPress: () => void;
   onMenuPress: () => void;
+  onMenuOpen: () => void;
   menuOpen: boolean;
   accessory?: React.ReactNode;
 }) {
@@ -117,7 +119,7 @@ export function LucidTabBar({
     tabCount: routes.length,
     activeIndex,
     onCommit,
-    onOpenMenu: onMenuPress,
+    onOpenMenu: onMenuOpen,
   });
 
   return (
