@@ -7,7 +7,9 @@ import {
   ACCESSORY_HEIGHT,
   BAR_BOTTOM_MARGIN,
   GAP,
+  ICON_PADDING,
   LUCID_CAPSULE_SIZE,
+  MENU_TRIGGER_WIDTH,
   PILL_HEIGHT,
   PILL_RADIUS,
   barWidth,
@@ -58,12 +60,16 @@ export function LucidTabBar({
   scheme,
   showLucid,
   onLucidPress,
+  onMenuPress,
+  menuOpen,
   accessory,
 }: Pick<BottomTabBarProps, 'state' | 'navigation'> & {
   insets: { bottom: number };
   scheme: 'light' | 'dark';
   showLucid: boolean;
   onLucidPress: () => void;
+  onMenuPress: () => void;
+  menuOpen: boolean;
   accessory?: React.ReactNode;
 }) {
   const { width } = useWindowDimensions();
@@ -131,6 +137,16 @@ export function LucidTabBar({
             </Pressable>
           );
         })}
+        {/* The overflow trigger. Not a route — it owns the pill's trailing strip and opens the
+            menu in place, which is the other thing a native trigger could never do. */}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="More destinations"
+          accessibilityState={{ expanded: menuOpen }}
+          onPress={onMenuPress}
+          style={styles.menuTrigger}>
+          <TabBarIcon name="ellipsis" size={18} color={menuOpen ? ACCENT : MUTED} scheme={scheme} />
+        </Pressable>
       </BlurView>
 
       {showLucid ? (
@@ -181,6 +197,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 1,
+  },
+  menuTrigger: {
+    width: MENU_TRIGGER_WIDTH + ICON_PADDING * 2,
+    height: PILL_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   label: {
     fontFamily: FONTS.medium,
