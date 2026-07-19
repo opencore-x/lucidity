@@ -11,6 +11,14 @@ import { useEnvStore } from '@/stores/envStore';
  * cancellable via a monotonic token so a new Speak (or Stop / mic barge-in) supersedes the old.
  */
 
+// Two independent things can be speaking: this module's `speakAloud` (long-press → Speak) and
+// `useSpeakReply` (auto-speaks a voice-initiated reply). They're tracked separately and OR'd,
+// because the UI question is only ever "is anything speaking". Before this, `useSpeakReply` kept
+// its speaking flag entirely to itself, so `useAloudSpeaking()` — and therefore the StopSpeakingFab
+// — stayed false through exactly the auto-spoken replies the fab exists to interrupt.
+let aloudActive = false;
+let replyActive = false;
+let replyStop: (() => void) | null = null;
 let speaking = false;
 let token = 0;
 const listeners = new Set<() => void>();
@@ -18,11 +26,27 @@ const listeners = new Set<() => void>();
 function emit() {
   listeners.forEach((l) => l());
 }
-function setSpeaking(v: boolean) {
+function sync() {
+  const v = aloudActive || replyActive;
   if (v !== speaking) {
     speaking = v;
     emit();
   }
+}
+function setSpeaking(v: boolean) {
+  aloudActive = v;
+  sync();
+}
+
+/**
+ * Publish `useSpeakReply`'s playback into the shared flag, and hand over a stopper so `stopAloud()`
+ * can cancel it. Without the stopper, Stop would silence the engine but leave that hook's queue
+ * pumping the next sentence straight back out.
+ */
+export function setReplySpeaking(active: boolean, stop?: () => void): void {
+  replyActive = active;
+  replyStop = active ? (stop ?? null) : null;
+  sync();
 }
 
 function chunk(text: string): string[] {
@@ -64,9 +88,13 @@ export async function speakAloud(raw: string): Promise<void> {
   if (myToken === token) setSpeaking(false);
 }
 
-/** Stop the current aloud playback (Stop menu item, or mic barge-in). */
+/** Stop whatever is speaking — a Speak from the menu, or an auto-spoken reply (Stop fab, mic
+ *  barge-in). Both paths, so one Stop always means silence. */
 export async function stopAloud(): Promise<void> {
   token++; // cancel any in-flight speakAloud loop
+  replyStop?.(); // drop useSpeakReply's queue too, or it just pumps the next sentence
+  replyActive = false;
+  replyStop = null;
   setSpeaking(false);
   await resolveTtsEngine().stop();
 }

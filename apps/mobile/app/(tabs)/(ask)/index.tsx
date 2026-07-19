@@ -222,11 +222,14 @@ export default function LucidChatScreen() {
             voiceMode
               ? {
                   active: true,
+                  open: voiceInput.open,
                   recording: voiceInput.recording,
                   stopping: voiceInput.stopping,
                   tierLabel: voiceInput.tier,
+                  onOpen: voiceInput.openSession,
                   onToggle: voiceInput.toggle,
                   onCancel: voiceInput.cancel,
+                  onClose: voiceInput.closeSession,
                 }
               : undefined
           }

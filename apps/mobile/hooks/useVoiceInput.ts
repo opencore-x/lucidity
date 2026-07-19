@@ -16,9 +16,16 @@ export interface VoiceInput {
   /** Live interim transcript to show while speaking. */
   partial: string;
   error: string | null;
-  /** Tap the mic: idle → start capturing; capturing → stop and commit the transcript. */
+  /** The voice session is open: the composer is a waveform instead of a text field, and stays that
+   *  way across turns so you can keep talking without re-opening it each time. */
+  open: boolean;
+  /** Tap the mic: enter the session and start listening. */
+  openSession: () => void;
+  /** Leave the session entirely, discarding anything in flight. */
+  closeSession: () => void;
+  /** Within a session: listening → stop and commit; idle → listen again. */
   toggle: () => void;
-  /** Discard the in-flight capture without committing (e.g. voice mode turned off). */
+  /** Discard the utterance in progress. Stays in the session — the way out is `closeSession`. */
   cancel: () => void;
   /** Human label for the active engine's tier — "Basic" (Apple) or "Advanced" (Whisper). Reflects
    *  the engine actually in use, so it reads "Basic" if a selected Whisper model isn't downloaded. */
@@ -64,6 +71,7 @@ export function useVoiceInput(opts: {
   const [supported, setSupported] = React.useState<boolean | null>(null);
   const [recording, setRecording] = React.useState(false);
   const [stopping, setStopping] = React.useState(false);
+  const [open, setOpen] = React.useState(false);
   const [partial, setPartial] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
 
@@ -259,9 +267,10 @@ export function useVoiceInput(opts: {
     finish();
   }, [engine, finish]);
 
-  // The mic button. Idle → open a capture; listening → end it and commit. `activeRef` (not the
+  // The waveform. Idle → open a capture; listening → end it and commit. `activeRef` (not the
   // `recording` state) is what's tested, so a tap that lands while the mic is still opening stops
-  // that pending capture instead of being swallowed.
+  // that pending capture instead of being swallowed. Committing does NOT close the session: the
+  // transcript is sent, Lucid answers, and the waveform is still there to talk into again.
   const toggle = React.useCallback(() => {
     // Mid-teardown: the capture is already over and the transcript is on its way. Starting a new
     // one here would race engine.start() against the stop that's still unwinding.
@@ -274,9 +283,27 @@ export function useVoiceInput(opts: {
     void startCapture();
   }, [startCapture, endCapture]);
 
-  // Voice mode off (or unmount) while capturing → discard, don't leave the mic hot.
+  // The mic button: enter the session and start listening in one tap.
+  const openSession = React.useCallback(() => {
+    setOpen(true);
+    if (stoppingRef.current || activeRef.current) return;
+    activeRef.current = true;
+    void startCapture();
+  }, [startCapture]);
+
+  // Leave voice mode. Discards rather than commits — closing is "I'm done", not "send this".
+  const closeSession = React.useCallback(() => {
+    setOpen(false);
+    cancel();
+  }, [cancel]);
+
+  // Voice mode switched off in Settings → tear the whole session down, not just the capture. The
+  // session outlives an individual utterance now, so cancelling alone would leave the composer
+  // stuck as a waveform with no way back to the field.
   React.useEffect(() => {
-    if (!enabled && recordingRef.current) cancel();
+    if (enabled) return;
+    setOpen(false);
+    if (recordingRef.current) cancel();
   }, [enabled, cancel]);
   // On unmount / engine switch: stop the mic and release any heavy engine resources (a loaded
   // Whisper model context). No-op for the Apple engine.
@@ -291,5 +318,17 @@ export function useVoiceInput(opts: {
 
   const tier: 'Basic' | 'Advanced' = engine.id === 'apple' ? 'Basic' : 'Advanced';
 
-  return { supported, recording, stopping, partial, error, toggle, cancel, tier };
+  return {
+    supported,
+    recording,
+    stopping,
+    open,
+    partial,
+    error,
+    openSession,
+    closeSession,
+    toggle,
+    cancel,
+    tier,
+  };
 }
