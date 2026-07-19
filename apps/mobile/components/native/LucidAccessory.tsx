@@ -18,7 +18,6 @@ import {
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { ACCENT, MUTED, shortRepo, streamingTurnOf, useThinkingWord } from '@/components/native/lucidChat';
 import { useLucid, type AskMessage } from '@/hooks/useLucidAsk';
-import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
 
 const STOP_RED = '#FF3B30';
 const DONE_GREEN = '#34C759';
@@ -66,17 +65,23 @@ function lineFor(it: Item, word: string): string {
  * One item → a rich capsule; several → an aggregate menu. The system container supplies the
  * Liquid Glass, so content stays minimal (a single line + a trailing control).
  */
+/** The general (no-repo) chat, mirroring CHAT_SESSION in useLucidAsk. */
+const CHAT_SESSION = '';
+
 export function LucidAccessory() {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const router = useRouter();
   const { sessions, stop, openRepo, needsAttention } = useLucid();
-  const openSheet = useVoiceOverlayStore((s) => s.openSheet);
 
-  // Streaming sessions, most-recent turn first.
+  // Streaming sessions, most-recent turn first. The general chat ('') is excluded throughout:
+  // it has no screen to jump to any more (#326), and its replies come back spoken, so a
+  // "go and read this" shortcut is answering a question nobody asked. Code sessions still need
+  // it — those produce diffs you have to look at.
   const working = React.useMemo(
     () =>
       Object.entries(sessions)
+        .filter(([session]) => session !== CHAT_SESSION)
         .map(([session, msgs]) => {
           const turn = streamingTurnOf(msgs);
           return turn ? ({ session, state: 'working', turn } as const) : null;
@@ -91,23 +96,17 @@ export function LucidAccessory() {
   const done = React.useMemo(() => {
     const streaming = new Set(working.map((w) => w.session));
     return Array.from(needsAttention)
-      .filter((s) => !streaming.has(s))
+      .filter((s) => s !== CHAT_SESSION && !streaming.has(s))
       .map((session) => ({ session, state: 'done' }) as const);
   }, [needsAttention, working]);
 
   const jump = React.useCallback(
     (session: string) => {
-      // The general chat has no screen any more (#326) — it opens as the read-only transcript
-      // sheet. Opening it is also what clears this accessory: the sheet sets `viewing` to '',
-      // which is what marks the finished reply as seen.
-      if (session === '') {
-        openSheet();
-      } else {
-        openRepo(session); // ensure the repo is on the strip + focused before switching tabs
-        router.navigate('/(tabs)/(code)');
-      }
+      // Only code sessions reach here — '' is filtered out above.
+      openRepo(session); // ensure the repo is on the strip + focused before switching tabs
+      router.navigate('/(tabs)/(code)');
     },
-    [router, openRepo, openSheet],
+    [router, openRepo],
   );
 
   const items: Item[] = [...working, ...done]; // live sessions first, then finished shortcuts

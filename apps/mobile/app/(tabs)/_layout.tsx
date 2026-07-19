@@ -36,13 +36,23 @@ export default function TabLayout() {
  *  the app: it appears while a session streams AND lingers after one finishes
  *  (`needsAttention`) as a tap-to-jump shortcut, until you open that session.
  *
+ *  CODE sessions only. The general chat ('') is excluded here as well as inside the accessory,
+ *  or a voice turn would mount an accessory with nothing in it to show (#326).
+ *
  *  `useLucid()` re-renders this on every streaming token, but the tree is memoized on the
  *  `showAccessory` boolean, so the native tab bar only reconciles on its flips, not per token.
  *  `<LucidAccessory>` is its own context consumer, so it still re-renders live. */
+/** The general (no-repo) chat — voice-only since #326, so it never appears in the accessory. */
+const CHAT_SESSION = '';
+
 function Tabs() {
   const { sessions, viewing, needsAttention } = useLucid();
-  const working = Object.values(sessions).some((msgs) => msgs.some((m) => m.role === 'lucid' && m.state === 'streaming'));
-  const showAccessory = viewing === null && (working || needsAttention.size > 0);
+  const working = Object.entries(sessions).some(
+    ([session, msgs]) =>
+      session !== CHAT_SESSION && msgs.some((m) => m.role === 'lucid' && m.state === 'streaming')
+  );
+  const attention = Array.from(needsAttention).some((s) => s !== CHAT_SESSION);
+  const showAccessory = viewing === null && (working || attention);
 
   return useMemo(
     () => (
