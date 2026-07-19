@@ -10,11 +10,14 @@ import {
   onTapGesture,
   font,
   foregroundStyle,
+  lineLimit,
+  multilineTextAlignment,
+  padding,
 } from '@/lib/ui/modifiers';
 import { RecordingWaveform, VOICE_BOX } from '../LucidComposer';
 import { BottomGlow, type GlowState } from './BottomGlow';
 import { VoiceScrim } from './VoiceScrim';
-import { ACCENT, MUTED } from '../lucidChat';
+import { ACCENT, MUTED, useThinkingWord } from '../lucidChat';
 import { useLucid } from '@/hooks/useLucidAsk';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useSpeakReply } from '@/hooks/useSpeakReply';
@@ -130,6 +133,34 @@ export function VoiceOverlay() {
     openSheet();
   }, [openSheet]);
 
+  // What Lucid is saying back, as it streams. Shown the moment any of it exists, which is what
+  // closes the silent gap: the answer appears on screen well before Kokoro has synthesised a
+  // single word of it.
+  const reply = React.useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m?.role === 'lucid') return m.text?.trim() ?? '';
+    }
+    return '';
+  }, [messages]);
+
+  // Same rule the transcript uses: cycle a word only until the reply has actual body, then get
+  // out of the way and let the words themselves be the feedback.
+  const thinkingWord = useThinkingWord(sending && !reply);
+
+  /**
+   * The line above the waveform. It exists because dictation used to end into several seconds of
+   * nothing — bars settled, no sound, no text — and then a voice would suddenly start. Every stage
+   * between "you stopped talking" and "Lucid starts speaking" now says something.
+   */
+  const status = voice.stopping
+    ? 'Transcribing…'
+    : reply && (sending || speak.speaking)
+      ? reply
+      : sending
+        ? `${thinkingWord}…`
+        : '';
+
   const state: GlowState = voice.recording
     ? 'listening'
     : sending || voice.stopping
@@ -159,22 +190,35 @@ export function VoiceOverlay() {
         {/* Explicit width, not `matchContents`: a content-sized Host collapses the waveform's
             `frame(maxWidth: Infinity)` to its intrinsic width, which left the bars bunched
             mid-screen instead of spanning the row. */}
+        {status ? (
+          <Host style={styles.status} colorScheme={scheme}>
+            <Text
+              modifiers={[
+                font({ size: 16 }),
+                // The reply itself reads at full strength; transcribing/thinking are chatter.
+                foregroundStyle(
+                  reply && !voice.stopping ? { type: 'hierarchical', style: 'primary' } : MUTED
+                ),
+                lineLimit(3),
+                multilineTextAlignment('center'),
+                padding({ horizontal: 28 }),
+              ]}>
+              {status}
+            </Text>
+          </Host>
+        ) : null}
         <Host style={styles.wave} colorScheme={scheme}>
-          {voice.stopping ? (
-            <Text modifiers={[font({ size: 15 }), foregroundStyle(MUTED)]}>Transcribing…</Text>
-          ) : (
-            // Keyed on `active` so flipping it REMOUNTS the bars. A SwiftUI `repeatForever`
-            // animation doesn't reliably stop when the value driving it goes false — the bars
-            // kept travelling after a tap to stop. The composer never hit this because it
-            // swaps the waveform out for "Transcribing…" entirely (LucidComposer:379); here the
-            // waveform stays on screen between turns, so it has to actually settle.
-            <RecordingWaveform
-              key={voice.recording ? 'live' : 'idle'}
-              color={voice.recording ? ACCENT : MUTED}
-              active={voice.recording}
-              onPress={voice.toggle}
-            />
-          )}
+          {/* Keyed on `active` so flipping it REMOUNTS the bars. A SwiftUI `repeatForever`
+              animation doesn't reliably stop when the value driving it goes false — the bars
+              kept travelling after a tap to stop. The composer sidesteps this by unmounting the
+              waveform outright while transcribing (LucidComposer:379); here it stays on screen
+              between turns, so it has to actually settle. */}
+          <RecordingWaveform
+            key={voice.recording ? 'live' : 'idle'}
+            color={voice.recording ? ACCENT : MUTED}
+            active={voice.recording}
+            onPress={voice.toggle}
+          />
         </Host>
         <Host style={styles.controls} colorScheme={scheme}>
           <HStack spacing={14}>
@@ -219,6 +263,7 @@ const styles = StyleSheet.create({
   // The waveform is the one thing here you tap deliberately, so it gets the full row as a target —
   // a near-miss shouldn't cancel the session mid-thought, the way the composer's card swallows
   // taps during a session.
+  status: { width: '100%', minHeight: 24 },
   wave: { width: '100%', height: VOICE_BOX, paddingHorizontal: 20 },
   controls: { width: '100%', height: 52 },
 });
