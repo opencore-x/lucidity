@@ -14,7 +14,7 @@ import { useEnvStore } from '@/stores/envStore';
 // Two independent things can be speaking: this module's `speakAloud` (long-press → Speak) and
 // `useSpeakReply` (auto-speaks a voice-initiated reply). They're tracked separately and OR'd,
 // because the UI question is only ever "is anything speaking". Before this, `useSpeakReply` kept
-// its speaking flag entirely to itself, so `useAloudSpeaking()` — and therefore the StopSpeakingFab
+// its speaking flag entirely to itself, so `useAloudSpeaking()` — and therefore the speaker fab
 // — stayed false through exactly the auto-spoken replies the fab exists to interrupt.
 let aloudActive = false;
 let replyActive = false;

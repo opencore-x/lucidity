@@ -68,7 +68,7 @@ export function useSpeakReply(opts: {
     }
     speakingRef.current = true;
     setSpeaking(true);
-    // Mirror into the shared flag so StopSpeakingFab appears for auto-spoken replies too.
+    // Mirror into the shared flag so the speaker fab lights up for auto-spoken replies too.
     setReplySpeaking(true, () => stopRef.current());
     void engine.speak(next, {
       rate: rateRef.current,
