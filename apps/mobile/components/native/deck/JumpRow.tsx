@@ -3,21 +3,21 @@ import { useRouter } from 'expo-router';
 import { Host, ScrollView, HStack, VStack, Text, Image, Spacer, GlassEffectContainer } from '@expo/ui/swift-ui';
 import {
   font,
-  foregroundStyle,
   padding,
   frame,
-  background,
+  glassEffect,
+  containerShape,
   contentShape,
   shapes,
   onTapGesture,
 } from '@/lib/ui/modifiers';
-import { CARD_BG, CARD_FG } from './CardShell';
 
 export const SQUIRCLE_SIZE = 112;
 export const SQUIRCLE_RADIUS = 26;
-/** Same charcoal as the Deck cards — the shortcuts read as siblings of the board above them. */
-const TILE_BG = CARD_BG;
-const TILE_FG = CARD_FG;
+const SQUIRCLE_SHAPE = shapes.roundedRectangle({
+  cornerRadius: SQUIRCLE_RADIUS,
+  roundedCornerStyle: 'continuous',
+});
 /** Row height = the squircle plus the vertical padding the scroll view needs to not clip glass. */
 export const JUMP_ROW_HEIGHT = SQUIRCLE_SIZE + 8;
 
@@ -82,25 +82,32 @@ function Squircle({
   onPress: () => void;
 }) {
   return (
+    // The wrapper exists only to carry the container shape. `glassEffect`'s own `shape` prop takes
+    // a bare name with no radius, which is why 'roundedRectangle' rendered hard square corners on
+    // device — and a following `clipShape` didn't rescue it either. `containerShape` *does* take a
+    // real shape with a radius, and 'containerRelativeShape' resolves the glass against the
+    // nearest ancestor that set one. Hence: radius on the parent, glass on the child.
     <VStack
-      alignment="leading"
-      spacing={0}
-      modifiers={[
-        frame({ width: SQUIRCLE_SIZE, height: SQUIRCLE_SIZE, alignment: 'topLeading' }),
-        padding({ all: 14 }),
-        // Explicit rounded background rather than `glassEffect`. On device both glassEffect's own
-        // `shape: 'roundedRectangle'` and a following `clipShape` rendered hard square corners —
-        // whereas `background(color, shapes.roundedRectangle(...))` is what visibly rounds the
-        // notice card, so it's the recipe that's actually known to work here.
-        background(TILE_BG, shapes.roundedRectangle({ cornerRadius: SQUIRCLE_RADIUS, roundedCornerStyle: 'continuous' })),
-        contentShape(shapes.roundedRectangle({ cornerRadius: SQUIRCLE_RADIUS, roundedCornerStyle: 'continuous' })),
-        onTapGesture(onPress),
-      ]}>
-      <Image systemName={icon} size={22} color={TILE_FG} />
-      <Spacer />
-      <Text modifiers={[font({ size: 15, weight: 'semibold' }), foregroundStyle(TILE_FG)]}>
-        {label}
-      </Text>
+      modifiers={[containerShape(SQUIRCLE_SHAPE)]}>
+      <VStack
+        alignment="leading"
+        spacing={0}
+        modifiers={[
+          frame({ width: SQUIRCLE_SIZE, height: SQUIRCLE_SIZE, alignment: 'topLeading' }),
+          padding({ all: 14 }),
+          glassEffect({
+            glass: { variant: 'regular', interactive: true },
+            shape: 'containerRelativeShape',
+          }),
+          contentShape(SQUIRCLE_SHAPE),
+          onTapGesture(onPress),
+        ]}>
+        {/* No explicit foreground: glass is translucent, so the icon and label have to follow the
+            scheme's default label color the way PillButton's do, not a baked-in white. */}
+        <Image systemName={icon} size={22} />
+        <Spacer />
+        <Text modifiers={[font({ size: 15, weight: 'semibold' })]}>{label}</Text>
+      </VStack>
     </VStack>
   );
 }
