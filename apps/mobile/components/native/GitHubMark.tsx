@@ -14,8 +14,11 @@ import { Asset } from 'expo-asset';
 const markLight = Asset.fromModule(require('@/assets/images/github-mark.png'));
 const markDark = Asset.fromModule(require('@/assets/images/github-mark-white.png'));
 
-/** Side of the octocat inside a menu row, matched to the SF Symbols it sits alongside. */
-export const MARK_SIZE = 18;
+/** Side of the octocat inside a menu row. Deliberately under the ~17pt the SF Symbols beside it
+ *  render at: the mark is a filled silhouette with no interior whitespace, so it carries far more
+ *  ink than a stroked glyph and reads oversized at a matched box. The old fab had the opposite
+ *  problem — alone in a 56pt circle it looked small, and wanted 32. */
+export const MARK_SIZE = 14;
 
 /**
  * The bundled Octocat as a local file URI, picked for the current appearance — `null` on the rare
