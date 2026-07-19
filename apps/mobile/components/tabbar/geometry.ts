@@ -29,6 +29,17 @@ export const LUCID_CAPSULE_SIZE = 52;
 export const BAR_BOTTOM_MARGIN = 12;
 
 /**
+ * The Lucid status strip that rides above the pill.
+ *
+ * Short on purpose: the accessory renders a single line, and its own comment notes that the
+ * height — not wrapping — is what constrains it, so a taller slot doesn't buy a second line, it
+ * just lets the first one float. Deliberately NOT part of BAR_RESERVED: the strip comes and goes
+ * with streaming turns, and reserving space for it permanently would leave a gap above the bar
+ * whenever nothing is running.
+ */
+export const ACCESSORY_HEIGHT = 44;
+
+/**
  * Vertical space the bar occupies above the safe-area inset.
  *
  * This is the single source of truth for "how much room does the tab bar need", and
