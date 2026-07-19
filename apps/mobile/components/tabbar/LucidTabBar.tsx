@@ -1,11 +1,15 @@
 import * as React from 'react';
 import { View, Pressable, Text, StyleSheet, useWindowDimensions } from 'react-native';
 import { BlurView } from 'expo-blur';
+import Animated from 'react-native-reanimated';
+import { GestureDetector } from 'react-native-gesture-handler';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { TabBarIcon, type IconName } from './TabBarIcon';
+import { useBarMotion } from './useBarMotion';
 import {
   ACCESSORY_HEIGHT,
   BAR_BOTTOM_MARGIN,
+  CIRCLE_SIZE,
   GAP,
   ICON_PADDING,
   LUCID_CAPSULE_SIZE,
@@ -80,22 +84,49 @@ export function LucidTabBar({
 
   const routes = ORDER.filter((name) => state.routes.some((r) => r.name === name));
   const activeName = state.routes[state.index]?.name;
+  const activeIndex = Math.max(0, routes.indexOf(activeName ?? ''));
 
-  const onTabPress = (name: string) => {
-    const route = state.routes.find((r) => r.name === name);
-    if (!route) return;
-    const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-    // Unlike the native navigator, the JS one honours preventDefault — which is what makes a
-    // non-navigating slot possible at all. Kept here so tab screens can intercept later.
-    if (!event.defaultPrevented) {
-      navigation.navigate(route.name);
-    }
-  };
+  const onTabPress = React.useCallback(
+    (name: string) => {
+      const route = state.routes.find((r) => r.name === name);
+      if (!route) return;
+      const event = navigation.emit({
+        type: 'tabPress',
+        target: route.key,
+        canPreventDefault: true,
+      });
+      // Unlike the native navigator, the JS one honours preventDefault — which is what makes a
+      // non-navigating slot possible at all. Kept here so tab screens can intercept later.
+      if (!event.defaultPrevented) {
+        navigation.navigate(route.name);
+      }
+    },
+    [navigation, state.routes]
+  );
+
+  const onCommit = React.useCallback(
+    (index: number) => {
+      const name = routes[index];
+      if (name) onTabPress(name);
+    },
+    [routes, onTabPress]
+  );
+
+  const { gesture, pillStyle, indicatorStyle, glowStyle } = useBarMotion({
+    width,
+    tabCount: routes.length,
+    activeIndex,
+    onCommit,
+    onOpenMenu: onMenuPress,
+  });
 
   return (
     <View
       pointerEvents="box-none"
-      style={[styles.wrap, { bottom: insets.bottom + BAR_BOTTOM_MARGIN, width: total, left: (width - total) / 2 }]}>
+      style={[
+        styles.wrap,
+        { bottom: insets.bottom + BAR_BOTTOM_MARGIN, width: total, left: (width - total) / 2 },
+      ]}>
       {/* Rides above the pill, where the native BottomAccessory used to sit. That container
           supplied the Liquid Glass itself, which is why LucidAccessory draws no background of its
           own — so the material has to come from here now. It also renders a `Host` with
@@ -110,59 +141,80 @@ export function LucidTabBar({
         </BlurView>
       ) : null}
       <View style={styles.row}>
-      <BlurView
-        intensity={80}
-        tint={scheme === 'dark' ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
-        style={[styles.pill, { width: pill }]}>
-        {routes.map((name) => {
-          const meta = TABS[name];
-          const focused = name === activeName;
-          return (
-            <Pressable
-              key={name}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: focused }}
-              accessibilityLabel={meta.label}
-              onPress={() => onTabPress(name)}
-              style={styles.tab}>
-              <TabBarIcon
-                name={meta.icon}
-                size={20}
-                color={focused ? ACCENT : MUTED}
-                scheme={scheme}
+        <GestureDetector gesture={gesture}>
+          <Animated.View style={[styles.pillWrap, { width: pill }, pillStyle]}>
+            <BlurView
+              intensity={80}
+              tint={scheme === 'dark' ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
+              style={[styles.pill, { width: pill }]}>
+              {/* Behind the icons: the indicator that tracks your finger across zones, and the ripple
+            that expands from the release point once a tab commits. */}
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.indicator, { backgroundColor: ACCENT + '26' }, indicatorStyle]}
               />
-              <Text style={[styles.label, { color: focused ? ACCENT : MUTED }]} numberOfLines={1}>
-                {meta.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-        {/* The overflow trigger. Not a route — it owns the pill's trailing strip and opens the
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.glow, { backgroundColor: ACCENT }, glowStyle]}
+              />
+              {routes.map((name) => {
+                const meta = TABS[name];
+                const focused = name === activeName;
+                return (
+                  <Pressable
+                    key={name}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: focused }}
+                    accessibilityLabel={meta.label}
+                    onPress={() => onTabPress(name)}
+                    style={styles.tab}>
+                    <TabBarIcon
+                      name={meta.icon}
+                      size={20}
+                      color={focused ? ACCENT : MUTED}
+                      scheme={scheme}
+                    />
+                    <Text
+                      style={[styles.label, { color: focused ? ACCENT : MUTED }]}
+                      numberOfLines={1}>
+                      {meta.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+              {/* The overflow trigger. Not a route — it owns the pill's trailing strip and opens the
             menu in place, which is the other thing a native trigger could never do. */}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="More destinations"
-          accessibilityState={{ expanded: menuOpen }}
-          onPress={onMenuPress}
-          style={styles.menuTrigger}>
-          <TabBarIcon name="ellipsis" size={18} color={menuOpen ? ACCENT : MUTED} scheme={scheme} />
-        </Pressable>
-      </BlurView>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="More destinations"
+                accessibilityState={{ expanded: menuOpen }}
+                onPress={onMenuPress}
+                style={styles.menuTrigger}>
+                <TabBarIcon
+                  name="ellipsis"
+                  size={18}
+                  color={menuOpen ? ACCENT : MUTED}
+                  scheme={scheme}
+                />
+              </Pressable>
+            </BlurView>
+          </Animated.View>
+        </GestureDetector>
 
-      {showLucid ? (
-        <BlurView
-          intensity={80}
-          tint={scheme === 'dark' ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
-          style={styles.lucid}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Ask Lucid"
-            onPress={onLucidPress}
-            style={styles.lucidPress}>
-            <TabBarIcon name="waveform" size={24} color={ACCENT} scheme={scheme} />
-          </Pressable>
-        </BlurView>
-      ) : null}
+        {showLucid ? (
+          <BlurView
+            intensity={80}
+            tint={scheme === 'dark' ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
+            style={styles.lucid}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Ask Lucid"
+              onPress={onLucidPress}
+              style={styles.lucidPress}>
+              <TabBarIcon name="waveform" size={24} color={ACCENT} scheme={scheme} />
+            </Pressable>
+          </BlurView>
+        ) : null}
       </View>
     </View>
   );
@@ -184,12 +236,32 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     justifyContent: 'center',
   },
+  // The deformation lives on the wrapper rather than the BlurView: scaling a blur surface
+  // directly resamples the material and makes the backdrop visibly crawl.
+  pillWrap: {
+    height: PILL_HEIGHT,
+    borderRadius: PILL_RADIUS,
+  },
   pill: {
     height: PILL_HEIGHT,
     borderRadius: PILL_RADIUS,
     flexDirection: 'row',
     alignItems: 'center',
     overflow: 'hidden',
+  },
+  indicator: {
+    position: 'absolute',
+    left: 0,
+    width: CIRCLE_SIZE,
+    height: CIRCLE_SIZE,
+    borderRadius: CIRCLE_SIZE / 2,
+  },
+  glow: {
+    position: 'absolute',
+    left: 0,
+    width: CIRCLE_SIZE,
+    height: CIRCLE_SIZE,
+    borderRadius: CIRCLE_SIZE / 2,
   },
   tab: {
     flex: 1,

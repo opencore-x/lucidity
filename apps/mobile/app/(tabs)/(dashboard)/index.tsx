@@ -59,9 +59,7 @@ export default function DashboardScreen() {
   }, [refresh]);
 
   // Center into a readable column on a wide iPad; no-op on a phone (#304).
-  const contentWidth = largeScreen
-    ? Math.min(READABLE_CONTENT_WIDTH, windowWidth)
-    : windowWidth;
+  const contentWidth = largeScreen ? Math.min(READABLE_CONTENT_WIDTH, windowWidth) : windowWidth;
   const gutter = Math.max(0, (windowWidth - contentWidth) / 2);
   const deckWidth = contentWidth - H_INSET * 2;
 
@@ -72,10 +70,7 @@ export default function DashboardScreen() {
   // (see BAR_RESERVED), so adding it again would shrink the Deck by a bar's height for nothing.
   const reserved = insets.top + NAV_BAR_HEIGHT + insets.bottom + CONTENT_GAP * 2 + 24;
   const available = windowHeight - reserved;
-  const deckH = Math.max(
-    MIN_DECK_HEIGHT,
-    Math.min(preferredDeckHeight(deckWidth), available)
-  );
+  const deckH = Math.max(MIN_DECK_HEIGHT, Math.min(preferredDeckHeight(deckWidth), available));
 
   const headerRight = React.useCallback(() => <UserMenu />, []);
 
