@@ -1,9 +1,10 @@
 import { View } from 'react-native';
 import { Tabs } from 'expo-router/js-tabs';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LucidProvider } from '@/hooks/useLucidAsk';
+import { LucidProvider, useLucid } from '@/hooks/useLucidAsk';
 import { LucidTabBar } from '@/components/tabbar/LucidTabBar';
 import { BAR_RESERVED } from '@/components/tabbar/geometry';
+import { LucidAccessory } from '@/components/native/LucidAccessory';
 import { VoiceOverlay } from '@/components/native/voice/VoiceOverlay';
 import { TranscriptSheet } from '@/components/native/voice/TranscriptSheet';
 import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
@@ -22,6 +23,18 @@ import { useColorScheme } from '@/hooks/useColorScheme';
  * `expo-router` itself but is deprecated there.
  */
 export default function TabLayout() {
+  return (
+    <LucidProvider>
+      <TabShell />
+    </LucidProvider>
+  );
+}
+
+/**
+ * Inside the provider so it can read room state for the accessory — `TabLayout` renders
+ * `LucidProvider`, so it sits outside its own context and can't call `useLucid()` itself.
+ */
+function TabShell() {
   // Captured above the inflated provider below, so the bar positions against the *real* home
   // indicator rather than against its own reserved height.
   const realInsets = useSafeAreaInsets();
@@ -29,6 +42,19 @@ export default function TabLayout() {
   const voiceMode = useEnvStore((s) => s.voiceMode);
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
+  const { sessions, viewing, needsAttention } = useLucid();
+
+  // The accessory's visibility was the parent's job under NativeTabs and still is: it shows only
+  // while you're OFF a transcript (`viewing === null`), where it's a status line and a
+  // tap-to-jump shortcut. On a transcript it duplicates the in-line thinking indicator.
+  // `LucidAccessory` self-guards the empty case, but this gate is not its own — without it the
+  // accessory reappears over the chat it's describing.
+  const working = Object.entries(sessions).some(
+    ([session, msgs]) =>
+      session !== '' && msgs.some((m) => m.role === 'lucid' && m.state === 'streaming')
+  );
+  const attention = Array.from(needsAttention).some((s) => s !== '');
+  const showAccessory = viewing === null && (working || attention);
 
   const inflated = {
     ...realInsets,
@@ -36,39 +62,38 @@ export default function TabLayout() {
   };
 
   return (
-    <LucidProvider>
-      <View style={{ flex: 1 }}>
-        {/* Every screen below this point — RN scroll views and the SwiftUI `List`s inside `Host`s
-            alike — sees a bottom inset that already accounts for the floating bar. The native tab
-            controller used to do this for us; an RN view doesn't, and the `List` screens carry no
-            bottom padding of their own, so without this their last row hides under the bar. */}
-        <SafeAreaInsetsContext.Provider value={inflated}>
-          <Tabs
-            screenOptions={{ headerShown: false }}
-            tabBar={(props) => (
-              <LucidTabBar
-                state={props.state}
-                navigation={props.navigation}
-                insets={realInsets}
-                scheme={scheme}
-                // Only the env toggle hides this, and that's deliberate. The old FAB also hid
-                // itself on Code (which has its own composer) and while the overlay was up, but
-                // the capsule is structural now — anything that hides it per-route or per-state
-                // resizes the pill underneath it. The overlay's scrim already covers the bar, and
-                // Code's composer is a different control for a different session.
-                showLucid={voiceMode}
-                onLucidPress={openVoice}
-              />
-            )}>
-            <Tabs.Screen name="(dashboard)" />
-            <Tabs.Screen name="(projects)" />
-            <Tabs.Screen name="(code)" />
-            <Tabs.Screen name="(search)" />
-          </Tabs>
-        </SafeAreaInsetsContext.Provider>
-        <VoiceOverlay />
-        <TranscriptSheet />
-      </View>
-    </LucidProvider>
+    <View style={{ flex: 1 }}>
+      {/* Every screen below this point — RN scroll views and the SwiftUI `List`s inside `Host`s
+          alike — sees a bottom inset that already accounts for the floating bar. The native tab
+          controller used to do this for us; an RN view doesn't, and the `List` screens carry no
+          bottom padding of their own, so without this their last row hides under the bar. */}
+      <SafeAreaInsetsContext.Provider value={inflated}>
+        <Tabs
+          screenOptions={{ headerShown: false }}
+          tabBar={(props) => (
+            <LucidTabBar
+              state={props.state}
+              navigation={props.navigation}
+              insets={realInsets}
+              scheme={scheme}
+              // Only the env toggle hides this, and that's deliberate. The old FAB also hid
+              // itself on Code (which has its own composer) and while the overlay was up, but
+              // the capsule is structural now — anything that hides it per-route or per-state
+              // resizes the pill underneath it. The overlay's scrim already covers the bar, and
+              // Code's composer is a different control for a different session.
+              showLucid={voiceMode}
+              onLucidPress={openVoice}
+              accessory={showAccessory ? <LucidAccessory /> : null}
+            />
+          )}>
+          <Tabs.Screen name="(dashboard)" />
+          <Tabs.Screen name="(projects)" />
+          <Tabs.Screen name="(code)" />
+          <Tabs.Screen name="(search)" />
+        </Tabs>
+      </SafeAreaInsetsContext.Provider>
+      <VoiceOverlay />
+      <TranscriptSheet />
+    </View>
   );
 }

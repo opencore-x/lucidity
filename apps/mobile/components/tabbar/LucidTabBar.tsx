@@ -4,6 +4,7 @@ import { BlurView } from 'expo-blur';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { TabBarIcon, type IconName } from './TabBarIcon';
 import {
+  ACCESSORY_HEIGHT,
   BAR_BOTTOM_MARGIN,
   GAP,
   LUCID_CAPSULE_SIZE,
@@ -57,11 +58,13 @@ export function LucidTabBar({
   scheme,
   showLucid,
   onLucidPress,
+  accessory,
 }: Pick<BottomTabBarProps, 'state' | 'navigation'> & {
   insets: { bottom: number };
   scheme: 'light' | 'dark';
   showLucid: boolean;
   onLucidPress: () => void;
+  accessory?: React.ReactNode;
 }) {
   const { width } = useWindowDimensions();
   const total = barWidth(width);
@@ -87,6 +90,20 @@ export function LucidTabBar({
     <View
       pointerEvents="box-none"
       style={[styles.wrap, { bottom: insets.bottom + BAR_BOTTOM_MARGIN, width: total, left: (width - total) / 2 }]}>
+      {/* Rides above the pill, where the native BottomAccessory used to sit. That container
+          supplied the Liquid Glass itself, which is why LucidAccessory draws no background of its
+          own — so the material has to come from here now. It also renders a `Host` with
+          `flex: 1`, so the slot needs a definite width and a short, fixed height or the single
+          line inside it overflows. */}
+      {accessory ? (
+        <BlurView
+          intensity={80}
+          tint={scheme === 'dark' ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
+          style={[styles.accessory, { width: total }]}>
+          {accessory}
+        </BlurView>
+      ) : null}
+      <View style={styles.row}>
       <BlurView
         intensity={80}
         tint={scheme === 'dark' ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
@@ -130,6 +147,7 @@ export function LucidTabBar({
           </Pressable>
         </BlurView>
       ) : null}
+      </View>
     </View>
   );
 }
@@ -137,9 +155,18 @@ export function LucidTabBar({
 const styles = StyleSheet.create({
   wrap: {
     position: 'absolute',
+    gap: GAP,
+  },
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: GAP,
+  },
+  accessory: {
+    height: ACCESSORY_HEIGHT,
+    borderRadius: ACCESSORY_HEIGHT / 2,
+    overflow: 'hidden',
+    justifyContent: 'center',
   },
   pill: {
     height: PILL_HEIGHT,
