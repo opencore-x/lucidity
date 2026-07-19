@@ -1,9 +1,10 @@
 import * as React from 'react';
-import { Alert, View } from 'react-native';
+import { Alert, Linking, View } from 'react-native';
 import type { WorkspaceMode } from '@lucidity/shared';
 import { Stack, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Image, Menu, Section, Button, ControlGroup } from '@expo/ui/swift-ui';
+import { Image, Menu, Section, Button, ControlGroup, Text as UIText } from '@expo/ui/swift-ui';
+import { resizable, frame, disabled } from '@/lib/ui/modifiers';
 import { ChatGlow } from '@/components/native/ChatGlow';
 import { useEnvStore } from '@/stores/envStore';
 import { RepoWheel } from '@/components/native/RepoWheel';
@@ -32,7 +33,7 @@ import {
 } from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { PrListSheet } from '@/components/native/PrIndicator';
-import { GitHubFab } from '@/components/native/GitHubFab';
+import { useGitHubMarkUri, MARK_SIZE } from '@/components/native/GitHubMark';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
@@ -125,15 +126,27 @@ function SessionMenu({
 }
 
 /**
- * The session's own controls, on their own glass FAB above the session one: where this session
- * works (#121), then a compact icon row of Close · Clear · Share. Everything here acts on the
- * open session, and none of it is something you reach for often — which is why it isn't in the
- * way of switching sessions.
+ * The session's own controls, on their own glass FAB below the session one: where this session
+ * works (#121), where its code lives on GitHub, then a compact icon row of Close · Clear · Share.
+ * Everything here acts on the open session, and none of it is something you reach for often —
+ * which is why it isn't in the way of switching sessions.
+ *
+ * GitHub used to be a third fab of its own, an Octocat that turned yellow when the branch had an
+ * open PR. Three stacked circles over a transcript is an Android idiom; iOS collapses this kind of
+ * thing into one control with sections. The octocat survives as the Repository row's icon and the
+ * yellow moved onto this fab's `ellipsis` — a template SF Symbol, so it tints at render time and
+ * needs no pre-recolored asset. Yellow means the same thing on both fabs (this one and the session
+ * switcher): something here wants you.
  */
 function SessionActionsMenu({
   mode,
   inPlace,
   scrim,
+  machine,
+  githubBase,
+  githubMarkUri,
+  branchPrNumber,
+  onOpenPrs,
   onSelectWorkspace,
   onShare,
   onClear,
@@ -142,18 +155,30 @@ function SessionActionsMenu({
   mode: WorkspaceMode; // where the open session's turns run (#121)
   inPlace: InPlaceSupport; // what the Mac has said about coding in a checkout
   scrim: string; // faint disc behind the glass so text stops bleeding through (see FAB_SCRIM)
+  /** Hostname the daemon advertises on presence — titles the workspace section. */
+  machine?: string | null;
+  /** `https://github.com/owner/repo`, when the repo's `origin` is a github.com remote. */
+  githubBase?: string;
+  /** Local file URI for the Octocat, or null on the frame before it resolves. */
+  githubMarkUri: string | null;
+  /** The open PR whose head is the session's branch, if any — tints this fab yellow and names the
+   *  number on the Pull requests row, the way the old branch-PR chip showed its #number. */
+  branchPrNumber?: number;
+  /** Opens the in-app open-PR list (the Code screen owns the sheet + its data). */
+  onOpenPrs: () => void;
   onSelectWorkspace: (mode: WorkspaceMode) => void;
   onShare: () => void;
   onClear: () => void;
   onClose: () => void;
 }) {
+  const prOpen = branchPrNumber != null;
   return (
     <Menu
       label={
         <Image
           systemName="ellipsis"
           size={FAB_ICON_SIZE}
-          color={ACCENT}
+          color={prOpen ? YELLOW : ACCENT}
           modifiers={fabGlass(FAB_DIAMETER, scrim)}
         />
       }>
@@ -164,9 +189,15 @@ function SessionActionsMenu({
           The two rows are a radio pair: filled disc = live, empty ring = the other. A bare
           `checkmark` on one row and a semantic icon on the other cannot work here — a Button's
           systemImage renders on the menu's TRAILING edge, the same slot a real selection tick
-          would occupy, so the tick reads as just another icon and neither row looks chosen. */}
+          would occupy, so the tick reads as just another icon and neither row looks chosen.
+
+          Titled with the machine name rather than "Workspace": these two are directories on the
+          Mac, and they now share a menu with a GitHub section that is emphatically not local.
+          Naming the host the sections differ on ("Mac Mini" over "GitHub") is more concrete than
+          "Local", and cheaper than making the reader infer it from the row labels. hostLabel's
+          fallback ("Your computer") covers the frames before the daemon introduces itself. */}
       {inPlace !== 'denied' && inPlace !== 'unknown' ? (
-        <Section title="Workspace">
+        <Section title={hostLabelAtStart(machine)}>
           <Button
             label="Worktree"
             systemImage={mode === 'worktree' ? 'largecircle.fill.circle' : 'circle'}
@@ -187,6 +218,50 @@ function SessionActionsMenu({
           />
         </Section>
       ) : null}
+      {/* Jump to the repo on GitHub, because navigating there in the GitHub app is painfully slow.
+          Repository and Issues open the web pages, which need the base URL the daemon derives from
+          the repo's `origin` remote; until that arrives — an older daemon, or a repo with no
+          github.com remote — they're disabled rather than hidden, so the menu keeps a stable shape.
+          Pull requests opens the in-app list (fast, and every row deep-links to GitHub).
+
+          Repository carries the octocat as a custom label view rather than a systemImage, which is
+          the only way an image that isn't an SF Symbol can appear on a menu row. Whether UIKit
+          actually honors it is a device question — it renders menu rows from an image+title pair
+          and can flatten custom label views — so if the icon comes back missing, fall back to
+          systemImage="chevron.left.forwardslash.chevron.right" and drop GitHubMark entirely. */}
+      <Section title="GitHub">
+        {githubMarkUri ? (
+          <Button
+            modifiers={githubBase ? [] : [disabled(true)]}
+            onPress={() => githubBase && void Linking.openURL(githubBase)}>
+            <UIText>Repository</UIText>
+            <Image
+              uiImage={githubMarkUri}
+              modifiers={[resizable(), frame({ width: MARK_SIZE, height: MARK_SIZE })]}
+            />
+          </Button>
+        ) : (
+          // The asset is bundled, so this is the rare pre-resolve frame — keep the row's shape with
+          // a symbol rather than blanking it. Also the fallback if UIKit won't render the octocat.
+          <Button
+            label="Repository"
+            systemImage="chevron.left.forwardslash.chevron.right"
+            modifiers={githubBase ? [] : [disabled(true)]}
+            onPress={() => githubBase && void Linking.openURL(githubBase)}
+          />
+        )}
+        <Button
+          label={prOpen ? `Pull requests · #${branchPrNumber}` : 'Pull requests'}
+          systemImage="arrow.triangle.branch"
+          onPress={onOpenPrs}
+        />
+        <Button
+          label="Issues"
+          systemImage="smallcircle.circle"
+          modifiers={githubBase ? [] : [disabled(true)]}
+          onPress={() => githubBase && void Linking.openURL(`${githubBase}/issues`)}
+        />
+      </Section>
       {/* SwiftUI ControlGroup caps the compact icon row at 3 — a 4th item would spill to its own
           full-width row. These three are exactly the budget. */}
       <ControlGroup>
@@ -313,8 +388,10 @@ export default function CodeScreen() {
   const activeMode: WorkspaceMode = activeRepo ? modeFor(activeRepo) : 'worktree';
   const inPlace = React.useMemo(() => inPlaceSupportOf(activeRow), [activeRow]);
   const activePrs = activeRepo ? prs[activeRepo] : undefined;
-  // The PR whose head is this session's branch — the "this work" PR. When it exists the GitHub fab's
-  // octocat goes yellow, the way the old branch-PR chip showed its #number in yellow.
+  // Octocat for the actions menu's Repository row, resolved once per appearance.
+  const githubMarkUri = useGitHubMarkUri(scheme);
+  // The PR whose head is this session's branch — the "this work" PR. When it exists the session
+  // actions fab goes yellow, the way the old branch-PR chip showed its #number in yellow.
   const activeBranchPr = React.useMemo(
     () =>
       activePrs?.branch ? activePrs.prs.find((p) => p.headRefName === activePrs.branch) : undefined,
@@ -520,17 +597,12 @@ export default function CodeScreen() {
               }
               fab={
                 activeRepo ? (
-                  // Stacked top→bottom by ChatSurface's fab column: the always-on GitHub fab (jump
-                  // to PRs/Issues/Project), then the session switcher, then the session's controls
-                  // nearest the thumb. The whole column stays visible and rides the keyboard (and
-                  // slides away on scroll), so nothing here fights the composer or transcript.
+                  // Stacked top→bottom by ChatSurface's fab column: the session switcher, then the
+                  // session's own controls nearest the thumb. GitHub used to be a third circle on
+                  // top; it's a section inside the actions menu now. The column stays visible and
+                  // rides the keyboard (and slides away on scroll), so nothing here fights the
+                  // composer or transcript.
                   <>
-                    <GitHubFab
-                      base={activeRow?.htmlUrl}
-                      scheme={scheme}
-                      branchPrNumber={activeBranchPr?.number}
-                      onOpenPrs={() => setPrSheetOpen(true)}
-                    />
                     <SessionMenu
                       repos={openRepos}
                       active={activeRepo}
@@ -547,6 +619,11 @@ export default function CodeScreen() {
                       mode={activeMode}
                       inPlace={inPlace}
                       scrim={FAB_SCRIM[scheme]}
+                      machine={machine}
+                      githubBase={activeRow?.htmlUrl}
+                      githubMarkUri={githubMarkUri}
+                      branchPrNumber={activeBranchPr?.number}
+                      onOpenPrs={() => setPrSheetOpen(true)}
                       onSelectWorkspace={switchWorkspace}
                       onShare={() => void shareConversation(messages, shortRepo(activeRepo))}
                       onClear={() => {
