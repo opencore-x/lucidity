@@ -8,7 +8,7 @@ type Tint = React.ComponentProps<typeof BlurView>['tint'];
 
 /** Where the frost reaches full strength, as a fraction of the band from its top edge. Below this
  *  it's solid frost; above it, the ramp to nothing. */
-const SOLID_AT = 0.55;
+const SOLID_AT = 0.4;
 
 /**
  * A progressive frost rising from the bottom edge, behind the voice overlay (#326).
@@ -37,11 +37,11 @@ export function VoiceScrim({ height, scheme }: { height: number; scheme: 'dark' 
         maskElement={
           <LinearGradient
             style={StyleSheet.absoluteFill}
-            colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.85)', 'rgba(0,0,0,1)']}
+            colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.92)', 'rgba(0,0,0,1)']}
             locations={[0, SOLID_AT, 1]}
           />
         }>
-        <BlurView tint={tint} intensity={64} style={StyleSheet.absoluteFill} />
+        <BlurView tint={tint} intensity={88} style={StyleSheet.absoluteFill} />
       </MaskedView>
     </View>
   );
