@@ -637,7 +637,7 @@ function useLucidAskState() {
       const next = queueRef.current[session]?.[0];
       if (!next) return;
       const client = clientRef.current;
-      if (!client) return; // offline — leave it queued; the reconnect effect drains it
+      if (!client) return; // offline — leave it queued; the reconnect effect below drains it
 
       queueRef.current[session] = queueRef.current[session]!.slice(1);
       runningRef.current[session] = next.lucidId;
@@ -773,6 +773,14 @@ function useLucidAskState() {
   React.useEffect(() => {
     if (hydrated && status === 'open' && daemonConnected) syncInflightTurns();
   }, [hydrated, status, daemonConnected, syncInflightTurns]);
+
+  // Drain every session's queue when the socket comes back. `dispatchNext` bails when there's no
+  // client, which is right — a turn typed offline should wait rather than fail — but nothing else
+  // would ever retry it, so without this a message sent while disconnected sits queued forever.
+  React.useEffect(() => {
+    if (status !== 'open' || !daemonConnected) return;
+    for (const session of Object.keys(queueRef.current)) dispatchNextRef.current(session);
+  }, [status, daemonConnected]);
 
   // The Lucid pod: ask the general Chat session, resuming its prior Claude session so
   // the thread has memory (continuity). In voice mode (#292) the SENT message carries a
@@ -949,6 +957,9 @@ function useLucidAskState() {
       const rest = openReposRef.current.filter((k) => k !== key);
       return rest.length ? rest[rest.length - 1]! : null;
     });
+    // Same reason as `clearSession`: queued turns live only on the phone, so closing the session
+    // has to drop them or they'd dispatch into a transcript that no longer exists.
+    delete queueRef.current[key];
     setOpenRepos((prev) => prev.filter((k) => k !== key));
     setSessions((prev) => {
       const next = { ...prev };
