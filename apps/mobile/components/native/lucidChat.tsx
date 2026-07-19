@@ -78,6 +78,7 @@ export const ACCENT = '#0A84FF';
 export const MUTED = '#8E8E93';
 export const YELLOW = '#FFCC00'; // a session with an unseen finished reply → attention dot
 const WARN = '#FF9F0A'; // amber — a cut-off/errored reply (never the loud red we used to flash)
+const STOP_RED = '#FF3B30'; // the interrupt fab — the one destructive control in the column
 // Understated glass bubble for the user's own messages — a translucent charcoal
 // (light-gray in light mode) that lets the ambient field bleed through, instead of
 // a loud saturated-blue fill that reads as a default-iMessage clone.
@@ -897,13 +898,17 @@ function SilenceFab({ scheme, voiceOpen }: { scheme: 'dark' | 'light'; voiceOpen
 }
 
 /**
- * Cut a streaming reply short. Centred between the two columns rather than stacked on either,
- * so the one control that's about the reply *in flight* isn't filed under silence-on-the-left or
- * session-admin-on-the-right — and it only ever appears mid-reply, so nothing shifts to make room.
+ * Cut a streaming reply short — red, because it's the one destructive control in the column.
  *
- * This is now the ONLY stop, in every mode. The composer used to turn its send button into one
- * while a reply streamed, but queuing (#317) means send always has something to do — so the two
- * actions stopped being alternatives and had to stop sharing a control.
+ * Bottom of the interrupt column, below silence: it's the more urgent of the two and belongs
+ * nearest the thumb. It was briefly centred between the columns, which looked wrong for a real
+ * reason — `SilenceFab` renders nothing outside a voice session, so in text mode the left column
+ * has no width and "centred between the columns" sits well left of the screen's centre.
+ *
+ * The composer's send button can't share this job any more: `disabled` is what turned send into
+ * Stop, and it also blocks submit — so send-as-Stop would mean nothing could ever be queued. Hence
+ * a dedicated control, on the far side of the screen from where your thumb lands after sending.
+ * A stray tap on the centred version is what cancelled a turn during #317 testing.
  */
 function StopReplyFab({
   scheme,
@@ -920,7 +925,7 @@ function StopReplyFab({
       <Image
         systemName="stop.fill"
         size={FAB_ICON_SIZE}
-        color={ACCENT}
+        color={STOP_RED}
         modifiers={fabGlass(FAB_DIAMETER, FAB_SCRIM[scheme])}
       />
     </Button>
@@ -1271,18 +1276,7 @@ export function ChatSurface({
                 animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
               ]}>
               <SilenceFab scheme={scheme} voiceOpen={!!voice?.open} />
-            </VStack>
-            <Spacer />
-            {/* Stop-the-reply sits centred between the two columns. Both columns are a single
-                56pt circle wide, so a Spacer either side lands it on the true centre. It slides
-                DOWN behind the composer on scroll rather than sideways — either sideways exit
-                would cross the column it's travelling toward. */}
-            <VStack
-              modifiers={[
-                offset({ y: fabHidden ? FAB_DIAMETER + 64 : 0 }),
-                disabled(fabHidden),
-                animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
-              ]}>
+              {/* Below silence, so the more urgent of the two is nearest the thumb. */}
               <StopReplyFab scheme={scheme} canStop={sending} onStop={onStop} />
             </VStack>
             <Spacer />
@@ -1327,10 +1321,10 @@ export function ChatSurface({
                 setComposerHeight((h) => (Math.abs(h - height) > 1 ? height : h));
               }),
             ]}>
-            {/* Deliberately NOT disabled while a reply streams (#317): a message typed now is
-                queued and runs when the current turn finishes, so locking the field would be
-                refusing input we can perfectly well accept. Stop moved to the fab above, which is
-                why the composer no longer needs `onStop` either. */}
+            {/* Never disabled while a reply streams (#317). It can't be: `disabled` makes the
+                send button behave as Stop, and if send were Stop until something is queued then
+                nothing could ever be queued in the first place. Send always sends; stop is the red
+                fab in the interrupt column, well away from where your thumb lands after sending. */}
             <LucidComposer
               ref={composerRef}
               placeholder={placeholder}
