@@ -82,14 +82,45 @@ export function VoiceOverlay() {
    * Leaving a turn streaming or a reply talking behind a closed overlay would be audio with no
    * visible way to stop it. `stopAloud` (rather than silencing the engine directly) also drains
    * useSpeakReply's queue, or the next sentence pumps straight back out.
+   *
+   * `closeVoice()` goes FIRST and deliberately so: if any part of the teardown throws, the
+   * overlay must still come down. A stranded Modal isn't a cosmetic failure — its full-screen
+   * backdrop swallows every touch and the whole app reads as frozen.
    */
   const dismiss = React.useCallback(() => {
+    closeVoice();
     void stopAloud();
     speak.stop();
     if (sending) stop('');
     voice.closeSession();
-    closeVoice();
   }, [speak, sending, stop, voice, closeVoice]);
+
+  /**
+   * Switch from listening to reading.
+   *
+   * The sheet is presented only once this Modal is *fully* gone, via `onDismiss`. Presenting a
+   * SwiftUI sheet while an RN Modal is still on screen — or mid-dismissal — is what hung the app:
+   * they're separate window-level presentations, and UIKit will not present onto a controller
+   * that is still going away. Setting both flags in one render isn't enough; the dismissal has to
+   * have finished.
+   *
+   * Speech stops (you asked to read, not listen) but the turn is left running — it keeps
+   * streaming into the transcript you're about to look at.
+   */
+  const pendingSheet = React.useRef(false);
+  const showTranscript = React.useCallback(() => {
+    pendingSheet.current = true;
+    closeVoice();
+    void stopAloud();
+    speak.stop();
+    voice.closeSession();
+  }, [speak, voice, closeVoice]);
+
+  const onModalDismiss = React.useCallback(() => {
+    if (!pendingSheet.current) return;
+    pendingSheet.current = false;
+    openSheet();
+  }, [openSheet]);
 
   const state: GlowState = voice.recording
     ? 'listening'
@@ -100,7 +131,12 @@ export function VoiceOverlay() {
         : 'idle';
 
   return (
-    <Modal transparent visible={open} animationType="fade" onRequestClose={dismiss}>
+    <Modal
+      transparent
+      visible={open}
+      animationType="fade"
+      onRequestClose={dismiss}
+      onDismiss={onModalDismiss}>
       {/* The backdrop is a SIBLING of the content, never a wrapper. A Pressable wrapping the
           waveform would claim the touch responder and swallow its tap — the same trap documented
           on RoomDiagnostics' sheet. */}
@@ -125,7 +161,7 @@ export function VoiceOverlay() {
         <Host style={styles.controls} colorScheme={scheme}>
           <HStack spacing={14}>
             <Spacer />
-            <RoundButton systemName="text.alignleft" onPress={openSheet} />
+            <RoundButton systemName="text.alignleft" onPress={showTranscript} />
             <RoundButton systemName="xmark" onPress={dismiss} />
             <Spacer />
           </HStack>
