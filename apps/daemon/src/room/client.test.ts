@@ -46,7 +46,7 @@ function fakeHarness(overrides: Partial<LucidHarness> = {}): LucidHarness {
         { type: 'done', text: 'hello', sessionId: 's2', costUsd: 0.02 },
       ]),
     briefing: async () => ({ text: 'briefing-answer', costUsd: 0.03 }),
-    attentionBoard: async () => ({ text: 'board-answer', costUsd: 0.01 }),
+    attentionBoard: async () => ({ boards: [{ text: 'board-answer' }], costUsd: 0.01 }),
     briefingStream: () =>
       streamOf([{ type: 'done', text: 'brief', costUsd: 0.04 }]),
     journal: async () => ({
@@ -696,50 +696,52 @@ test('attention → composes a board when nothing is cached', async () => {
   deps.harness = fakeHarness({
     attentionBoard: async () => {
       composed++;
-      return { text: 'Two overdue. Start with the deploy.' };
+      return { boards: [{ label: 'SHIPPING', text: 'Two overdue. Start with the deploy.' }] };
     },
   });
 
   await dispatchRequest(JSON.stringify({ id: rid(90), kind: 'attention' }), deps);
 
   assert.equal(composed, 1);
-  const resp = sent.at(-1) as { kind: string; board: { text: string } | null };
+  const resp = sent.at(-1) as { kind: string; board: { boards: { text: string }[] } | null };
   assert.equal(resp.kind, 'attention');
-  assert.equal(resp.board?.text, 'Two overdue. Start with the deploy.');
-  // Publishing caches it, which is what the next fetch reads.
-  assert.equal(attention.latest()?.text, 'Two overdue. Start with the deploy.');
+  assert.deepEqual(resp.board?.boards, [
+    { label: 'SHIPPING', text: 'Two overdue. Start with the deploy.' },
+  ]);
+  // Publishing caches them, which is what the next fetch reads.
+  assert.equal(attention.latest()?.boards[0]?.text, 'Two overdue. Start with the deploy.');
 });
 
 test('attention → serves a fresh cached board without spending a turn', async () => {
   const { deps, sent } = harness();
   let composed = 0;
   const attention = createAttentionPublisher(() => {});
-  attention.publish('Cached board.', new Date());
+  attention.publish([{ text: 'Cached board.' }], new Date());
   deps.attention = attention;
   deps.harness = fakeHarness({
     attentionBoard: async () => {
       composed++;
-      return { text: 'freshly written' };
+      return { boards: [{ text: 'freshly written' }] };
     },
   });
 
   await dispatchRequest(JSON.stringify({ id: rid(91), kind: 'attention' }), deps);
 
   assert.equal(composed, 0, 'a recent board should not be recomposed');
-  const resp = sent.at(-1) as { board: { text: string } | null };
-  assert.equal(resp.board?.text, 'Cached board.');
+  const resp = sent.at(-1) as { board: { boards: { text: string }[] } | null };
+  assert.equal(resp.board?.boards[0]?.text, 'Cached board.');
 });
 
 test('attention with refresh → recomposes even when the cache is fresh', async () => {
   const { deps, sent } = harness();
   let composed = 0;
   const attention = createAttentionPublisher(() => {});
-  attention.publish('Cached board.', new Date());
+  attention.publish([{ text: 'Cached board.' }], new Date());
   deps.attention = attention;
   deps.harness = fakeHarness({
     attentionBoard: async () => {
       composed++;
-      return { text: 'freshly written' };
+      return { boards: [{ text: 'freshly written' }] };
     },
   });
 
@@ -749,14 +751,14 @@ test('attention with refresh → recomposes even when the cache is fresh', async
   );
 
   assert.equal(composed, 1);
-  const resp = sent.at(-1) as { board: { text: string } | null };
-  assert.equal(resp.board?.text, 'freshly written');
+  const resp = sent.at(-1) as { board: { boards: { text: string }[] } | null };
+  assert.equal(resp.board?.boards[0]?.text, 'freshly written');
 });
 
 test('attention → a failed compose keeps the cached board rather than nulling it', async () => {
   const { deps, sent } = harness();
   const attention = createAttentionPublisher(() => {});
-  attention.publish('Cached board.', new Date(Date.now() - 60 * 60 * 1000)); // stale enough to recompose
+  attention.publish([{ text: 'Cached board.' }], new Date(Date.now() - 60 * 60 * 1000)); // stale enough to recompose
   deps.attention = attention;
   deps.harness = fakeHarness({
     attentionBoard: async () => {
@@ -766,6 +768,6 @@ test('attention → a failed compose keeps the cached board rather than nulling 
 
   await dispatchRequest(JSON.stringify({ id: rid(93), kind: 'attention' }), deps);
 
-  const resp = sent.at(-1) as { board: { text: string } | null };
-  assert.equal(resp.board?.text, 'Cached board.');
+  const resp = sent.at(-1) as { board: { boards: { text: string }[] } | null };
+  assert.equal(resp.board?.boards[0]?.text, 'Cached board.');
 });

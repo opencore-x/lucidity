@@ -40,11 +40,53 @@ export const BOARD_DELIMITER = '===ATTENTION BOARD===';
  * different things.
  */
 const BOARD_INSTRUCTION = [
-  'attention board: the same day, but for a card on their phone home screen that',
-  'they read in about two seconds while unlocking. One or two short sentences.',
-  'Lead with the single thing that most deserves their attention right now. No',
-  'greeting, no sign-off, no markdown, no lists — just the sentences.',
+  'attention boards: cards on their phone home screen, each read in about two',
+  'seconds while unlocking. One or two short sentences each. No greeting, no',
+  'sign-off, no markdown, no lists — just the sentences.',
+  '',
+  'Write one to three of them, separated by a line containing only ---, most',
+  'important first. Start each with a one-word bracketed label naming what it is',
+  'about, like [SHIPPING] or [MONEY]. Write a second or third only when the day',
+  'genuinely has separate things pulling at them; one is the normal answer and a',
+  'card nobody needs costs them a swipe.',
 ];
+
+/** Separates one board from the next inside the board half. */
+const BOARD_SEPARATOR = /^\s*---\s*$/m;
+/** Optional `[LABEL]` prefix opening a board. */
+const BOARD_LABEL = /^\s*\[([^\]]{1,24})\]\s*/;
+/** Hard ceiling on cards, whatever the model does — the Deck is finite attention and the
+ *  instruction's "one to three" is guidance the model can ignore. */
+const MAX_BOARDS = 3;
+
+export interface AttentionBoardEntry {
+  label?: string;
+  text: string;
+}
+
+/**
+ * Parse the board half into individual cards.
+ *
+ * Deliberately forgiving: an unlabelled board keeps its text and renders under the default
+ * eyebrow, and a model that ignores the separator entirely just yields one board. Nothing here
+ * should be able to turn a usable board into no board.
+ */
+export function parseBoards(text: string): AttentionBoardEntry[] {
+  return text
+    .split(BOARD_SEPARATOR)
+    .map((chunk) => {
+      const trimmed = chunk.trim();
+      if (!trimmed) return null;
+      const m = trimmed.match(BOARD_LABEL);
+      if (!m) return { text: trimmed };
+      const body = trimmed.slice(m[0].length).trim();
+      // A label with no body is not a card — drop it rather than render an empty one.
+      const label = m[1]?.trim().toUpperCase();
+      return body && label ? { label, text: body } : null;
+    })
+    .filter((b): b is AttentionBoardEntry => b !== null)
+    .slice(0, MAX_BOARDS);
+}
 
 /**
  * Split a `withBoard` briefing run into its two outputs.
@@ -53,11 +95,16 @@ const BOARD_INSTRUCTION = [
  * run" rather than an error: the briefing is the load-bearing output and must survive the board
  * failing to parse. Callers should skip the push instead of pushing a half-parsed board.
  */
-export function splitBriefingOutput(text: string): { briefing: string; board: string | null } {
+export function splitBriefingOutput(text: string): {
+  briefing: string;
+  boards: AttentionBoardEntry[];
+} {
   const at = text.indexOf(BOARD_DELIMITER);
-  if (at === -1) return { briefing: text.trim(), board: null };
-  const board = text.slice(at + BOARD_DELIMITER.length).trim();
-  return { briefing: text.slice(0, at).trim(), board: board.length > 0 ? board : null };
+  if (at === -1) return { briefing: text.trim(), boards: [] };
+  return {
+    briefing: text.slice(0, at).trim(),
+    boards: parseBoards(text.slice(at + BOARD_DELIMITER.length)),
+  };
 }
 
 export interface BriefingPrompt {

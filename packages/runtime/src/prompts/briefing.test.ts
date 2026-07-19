@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildBriefingPrompt, splitBriefingOutput, BOARD_DELIMITER } from './briefing.js';
+import {
+  buildBriefingPrompt,
+  splitBriefingOutput,
+  parseBoards,
+  BOARD_DELIMITER,
+} from './briefing.js';
 import type { Task, User } from '@lucidity/shared';
 
 // Run via the package `test` script with TZ=UTC so Date getters are deterministic.
@@ -144,30 +149,53 @@ test('weaves in the notes seam', () => {
 // The briefing and the phone's board come out of one turn separated by a delimiter. The
 // briefing is load-bearing and must survive the board half being absent or malformed.
 
-test('splitBriefingOutput separates the briefing from the board', () => {
-  const { briefing, board } = splitBriefingOutput(
-    `Morning, Ankit. Two things are overdue.\n\n${BOARD_DELIMITER}\nTwo overdue. Start with the deploy.`,
+test('splitBriefingOutput separates the briefing from the boards', () => {
+  const { briefing, boards } = splitBriefingOutput(
+    `Morning, Ankit. Two things are overdue.\n\n${BOARD_DELIMITER}\n[SHIPPING] Two overdue. Start with the deploy.`,
   );
   assert.equal(briefing, 'Morning, Ankit. Two things are overdue.');
-  assert.equal(board, 'Two overdue. Start with the deploy.');
+  assert.deepEqual(boards, [
+    { label: 'SHIPPING', text: 'Two overdue. Start with the deploy.' },
+  ]);
 });
 
-test('no delimiter means no board, and the briefing is still whole', () => {
-  const { briefing, board } = splitBriefingOutput('Morning, Ankit. Nothing is due.');
+test('no delimiter means no boards, and the briefing is still whole', () => {
+  const { briefing, boards } = splitBriefingOutput('Morning, Ankit. Nothing is due.');
   assert.equal(briefing, 'Morning, Ankit. Nothing is due.');
-  assert.equal(board, null);
+  assert.deepEqual(boards, []);
 });
 
-test('a delimiter with nothing after it yields no board', () => {
-  const { briefing, board } = splitBriefingOutput(`The briefing.\n\n${BOARD_DELIMITER}\n   \n`);
+test('a delimiter with nothing after it yields no boards', () => {
+  const { briefing, boards } = splitBriefingOutput(`The briefing.\n\n${BOARD_DELIMITER}\n   \n`);
   assert.equal(briefing, 'The briefing.');
-  assert.equal(board, null);
+  assert.deepEqual(boards, []);
 });
 
-test('only the first delimiter splits — a board may mention it', () => {
-  const { briefing, board } = splitBriefingOutput(
-    `Brief.\n${BOARD_DELIMITER}\nBoard text ${BOARD_DELIMITER} still board.`,
+test('parseBoards splits on --- and reads labels', () => {
+  const boards = parseBoards(
+    '[SHIPPING] The deploy is red.\n---\n[MONEY] Card bill is due today.',
   );
-  assert.equal(briefing, 'Brief.');
-  assert.equal(board, `Board text ${BOARD_DELIMITER} still board.`);
+  assert.deepEqual(boards, [
+    { label: 'SHIPPING', text: 'The deploy is red.' },
+    { label: 'MONEY', text: 'Card bill is due today.' },
+  ]);
+});
+
+// The instruction asks for a label, but a board without one is still a usable board —
+// nothing in parsing should turn readable text into no card at all.
+test('parseBoards keeps an unlabelled board', () => {
+  assert.deepEqual(parseBoards('Just the sentence.'), [{ text: 'Just the sentence.' }]);
+});
+
+test('parseBoards drops a label with no body', () => {
+  assert.deepEqual(parseBoards('[WORK]\n---\n[MONEY] Pay the card.'), [
+    { label: 'MONEY', text: 'Pay the card.' },
+  ]);
+});
+
+// MAX_BOARDS is a hard ceiling — "one to three" is guidance the model can ignore, and the
+// Deck shouldn't grow without bound because it did.
+test('parseBoards caps at three boards', () => {
+  const many = ['[A] one', '[B] two', '[C] three', '[D] four'].join('\n---\n');
+  assert.equal(parseBoards(many).length, 3);
 });

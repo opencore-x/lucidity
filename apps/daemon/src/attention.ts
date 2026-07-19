@@ -1,4 +1,4 @@
-import type { AttentionBoard } from '@lucidity/shared';
+import type { AttentionBoard, AttentionBoardEntry } from '@lucidity/shared';
 
 /**
  * Publishes the attention board to the phone (#320).
@@ -15,8 +15,8 @@ import type { AttentionBoard } from '@lucidity/shared';
 export interface AttentionPublisher {
   /** Wire the room's raw sender in once the socket exists. */
   attach(send: (frame: unknown) => void): void;
-  /** Compose-time is the caller's: it's when the text was written, not when it was sent. */
-  publish(text: string, writtenAt?: Date): void;
+  /** Compose-time is the caller's: it's when the boards were written, not when they were sent. */
+  publish(boards: AttentionBoardEntry[], writtenAt?: Date): void;
   /** The last board published this process, or null. */
   latest(): AttentionBoard | null;
 }
@@ -31,21 +31,23 @@ export function createAttentionPublisher(
     attach(next) {
       send = next;
     },
-    publish(text, writtenAt = new Date()) {
-      const trimmed = text.trim();
-      if (!trimmed) return;
-      const board: AttentionBoard = {
+    publish(boards, writtenAt = new Date()) {
+      const clean = boards
+        .map((b) => ({ ...b, text: b.text.trim() }))
+        .filter((b) => b.text.length > 0);
+      if (!clean.length) return;
+      const frame: AttentionBoard = {
         type: 'attention_board',
-        text: trimmed,
+        boards: clean,
         writtenAt: writtenAt.toISOString(),
       };
-      last = board;
+      last = frame;
       if (!send) {
-        logger('composed a board before the room was up — not sent');
+        logger('composed boards before the room was up — not sent');
         return;
       }
-      send(board);
-      logger(`pushed a board (${trimmed.length} chars)`);
+      send(frame);
+      logger(`pushed ${clean.length} board(s)`);
     },
     latest() {
       return last;

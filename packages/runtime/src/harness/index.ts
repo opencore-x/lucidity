@@ -1,4 +1,4 @@
-import { buildBriefingPrompt, buildAttentionBoardPrompt } from '../prompts/briefing.js';
+import { buildBriefingPrompt, buildAttentionBoardPrompt, parseBoards } from '../prompts/briefing.js';
 import { buildChatSystemPrompt, buildChatToolsNote } from '../prompts/chat.js';
 import type { AgentExecutor } from '../executor/types.js';
 import type {
@@ -157,11 +157,8 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
         timeoutMs: input.timeoutMs,
         signal: input.signal,
       });
-      return {
-        text: result.text,
-        sessionId: result.sessionId,
-        costUsd: result.costUsd,
-      };
+      // The board-only prompt has no delimiter to split on — its whole output is boards.
+      return { boards: parseBoards(result.text), costUsd: result.costUsd };
     },
 
     async journal(query: JournalQuery = {}) {

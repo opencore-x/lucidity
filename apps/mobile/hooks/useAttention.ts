@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { getSharedRoomClient } from '@/lib/roomClient';
-import { useAttentionStore } from '@/stores/attentionStore';
+import { useAttentionStore, type AttentionBoardEntry } from '@/stores/attentionStore';
 import { formatRelativeTime } from '@/utils/helpers';
 
 /**
@@ -13,7 +13,7 @@ import { formatRelativeTime } from '@/utils/helpers';
 export const BOARD_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /**
- * The attention card's read side (#320) — the cached board plus a human "written 2h ago".
+ * The attention cards' read side (#320) — the cached boards plus a human "written 2h ago".
  *
  * Kept separate from {@link useAttentionStore} so the card never touches storage shape: when
  * boards grow structure (a priority, a deep link, an expiry), this is the one place that has to
@@ -23,21 +23,21 @@ export const BOARD_MAX_AGE_MS = 24 * 60 * 60 * 1000;
  * event, so it's computed on read — and keeping the text means a fresh push doesn't have to
  * arrive before the card can come back.
  */
-export function useAttention(): { board: string | null; writtenAt: string | null } {
-  const text = useAttentionStore((s) => s.text);
+export function useAttention(): { boards: AttentionBoardEntry[]; writtenAt: string | null } {
+  const boards = useAttentionStore((s) => s.boards);
   const writtenAt = useAttentionStore((s) => s.writtenAt);
 
-  if (!text || !writtenAt) return { board: null, writtenAt: null };
+  if (!boards.length || !writtenAt) return { boards: [], writtenAt: null };
 
   const at = new Date(writtenAt);
   const age = Date.now() - at.getTime();
-  // Also drops a board stamped in the future — the phone and the Mac skew, and a bad clock on
+  // Also drops boards stamped in the future — the phone and the Mac skew, and a bad clock on
   // either end shouldn't pin a board on screen forever.
   if (Number.isNaN(age) || age < 0 || age > BOARD_MAX_AGE_MS) {
-    return { board: null, writtenAt: null };
+    return { boards: [], writtenAt: null };
   }
 
-  return { board: text, writtenAt: formatRelativeTime(at) };
+  return { boards, writtenAt: formatRelativeTime(at) };
 }
 
 /**
@@ -59,8 +59,8 @@ export function useAttentionFetch(): { refresh: () => Promise<void> } {
         const client = getSharedRoomClient();
         if (!client) return resolve();
         client.attention(
-          (board) => {
-            if (board) setAttention(board.text, board.writtenAt);
+          (reply) => {
+            if (reply?.boards.length) setAttention(reply.boards, reply.writtenAt);
             resolve();
           },
           { refresh },

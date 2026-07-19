@@ -24,8 +24,8 @@ export interface BriefingResult {
   deliveryError?: string;
   /** Number of new durable facts learned this run. */
   factsLearned: number;
-  /** Whether this run also produced an attention board for the phone (#320). */
-  boardPublished: boolean;
+  /** How many attention boards this run produced for the phone (#320). */
+  boardsPublished: number;
 }
 
 /**
@@ -77,12 +77,14 @@ export async function runBriefing(
   });
   // Everything downstream — delivery, reflection, the session log — uses the briefing half only.
   // A board that failed to parse costs us the board, never the briefing.
-  const split = attention ? splitBriefingOutput(briefing.text) : { briefing: briefing.text, board: null };
+  const split = attention
+    ? splitBriefingOutput(briefing.text)
+    : { briefing: briefing.text, boards: [] };
   const text = split.briefing;
   let costUsd = briefing.costUsd;
 
-  if (attention && split.board) attention.publish(split.board, startedAt);
-  else if (attention) console.error('[briefing] no attention board in the model output');
+  if (attention && split.boards.length) attention.publish(split.boards, startedAt);
+  else if (attention) console.error('[briefing] no attention boards in the model output');
 
   // 2. Deliver
   let deliveryError: string | undefined;
@@ -126,6 +128,6 @@ export async function runBriefing(
     delivered: deliverer.name,
     deliveryError,
     factsLearned: learned.length,
-    boardPublished: attention != null && split.board != null,
+    boardsPublished: attention ? split.boards.length : 0,
   };
 }

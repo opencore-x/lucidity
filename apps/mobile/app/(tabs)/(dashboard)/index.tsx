@@ -11,7 +11,7 @@ import { Stack } from 'expo-router';
 import { UserMenu } from '@/components/user-menu';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Deck, preferredDeckHeight } from '@/components/native/deck/Deck';
-import { useVisibleDeckCards } from '@/components/native/deck/registry';
+import { useVisibleDeckPages } from '@/components/native/deck/registry';
 import { JumpRow, JUMP_ROW_HEIGHT } from '@/components/native/deck/JumpRow';
 import { useAttentionFetch } from '@/hooks/useAttention';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -53,7 +53,7 @@ export default function DashboardScreen() {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const largeScreen = useIsLargeScreen();
   const insets = useSafeAreaInsets();
-  const cards = useVisibleDeckCards();
+  const pages = useVisibleDeckPages();
   const { refresh } = useAttentionFetch();
   const [refreshing, setRefreshing] = React.useState(false);
 
@@ -105,10 +105,10 @@ export default function DashboardScreen() {
             // reachable on a short device where the Deck bottomed out at MIN_DECK_HEIGHT.
             { paddingHorizontal: gutter, paddingBottom: TAB_BAR_HEIGHT + insets.bottom + 16 },
           ]}>
-          {/* No card has anything to say — show the shortcuts alone rather than an empty board. */}
-          {cards.length > 0 ? (
+          {/* Nothing has anything to say — show the shortcuts alone rather than an empty board. */}
+          {pages.length > 0 ? (
             <View style={{ paddingHorizontal: H_INSET }}>
-              <Deck cards={cards} width={deckWidth} height={deckH} scheme={scheme} />
+              <Deck pages={pages} width={deckWidth} height={deckH} scheme={scheme} />
             </View>
           ) : null}
 

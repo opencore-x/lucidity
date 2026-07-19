@@ -61,3 +61,28 @@ test('tools note is injected into the system prompt', () => {
   const sys = buildChatSystemPrompt({ persona: 'P', user: USER, tools: 'TOOLS-LINE-HERE' });
   assert.ok(sys.includes('TOOLS-LINE-HERE'));
 });
+
+// ---- Stated importance (#320) ----------------------------------------------
+// "That's really important" is the best signal in the system — a direct human judgment
+// rather than something inferred from a due date. These lock in that the prompt tells
+// Lucid to RECORD it, and that each half is gated on its own capability.
+
+test('with tasks on, the note tells Lucid to raise priority or create a task', () => {
+  const note = buildChatToolsNote('Ankit', true, { tasks: true, memory: false });
+  assert.match(note, /says something is important/);
+  assert.match(note, /raise its priority/);
+  assert.match(note, /create one/);
+});
+
+test('with memory on, the note tells Lucid to remember the pattern', () => {
+  const note = buildChatToolsNote('Ankit', true, { tasks: false, memory: true });
+  assert.match(note, /says something is important/);
+  assert.match(note, /remember/i);
+  // Nothing about task priority — that capability is off.
+  assert.doesNotMatch(note, /raise its priority/);
+});
+
+test('with no tools at all, there is no importance instruction to follow', () => {
+  const note = buildChatToolsNote('Ankit', false);
+  assert.doesNotMatch(note, /says something is important/);
+});

@@ -28,6 +28,7 @@ import {
 } from '../streamDeadline.js';
 import { TurnLogStore } from '../turnLog.js';
 import type { AttentionPublisher } from '../attention.js';
+import type { AttentionBoardEntry } from '@lucidity/shared';
 import { LaneQueue } from '../queue.js';
 import { RoomTelemetry } from './telemetry.js';
 import { buildIncidentBundle, writeIncidentBundle } from './incidents.js';
@@ -364,34 +365,28 @@ export async function dispatchRequest(
       const cached = attention?.latest();
       const fresh =
         cached && Date.now() - new Date(cached.writtenAt).getTime() < BOARD_CACHE_MS;
+      const cachedReply = cached
+        ? { boards: cached.boards, writtenAt: cached.writtenAt }
+        : null;
       if (cached && fresh && !req.refresh) {
-        send({
-          requestId: req.id,
-          kind: 'attention',
-          board: { text: cached.text, writtenAt: cached.writtenAt },
-        });
+        send({ requestId: req.id, kind: 'attention', board: cachedReply });
       } else {
         const writtenAt = new Date();
-        let board: { text: string; writtenAt: string } | null = null;
+        let composed: { boards: AttentionBoardEntry[]; writtenAt: string } | null = null;
         try {
           const reply = await harness.attentionBoard({ ...(await briefingContext()), signal });
-          const text = reply.text.trim();
           // publish() rather than replying alone: it caches for the next pull and pushes to any
-          // other device, so a board composed for one phone isn't invisible to the rest.
-          if (text) {
-            attention?.publish(text, writtenAt);
-            board = { text, writtenAt: writtenAt.toISOString() };
+          // other device, so boards composed for one phone aren't invisible to the rest.
+          if (reply.boards.length) {
+            attention?.publish(reply.boards, writtenAt);
+            composed = { boards: reply.boards, writtenAt: writtenAt.toISOString() };
           }
         } catch (err) {
           log(`attention board failed: ${err instanceof Error ? err.message : String(err)}`);
         }
-        // A null board leaves the phone's cached one alone — a failed refresh shouldn't blank
-        // the card. Falls back to whatever was cached here if the compose produced nothing.
-        send({
-          requestId: req.id,
-          kind: 'attention',
-          board: board ?? (cached ? { text: cached.text, writtenAt: cached.writtenAt } : null),
-        });
+        // Null leaves the phone's cached boards alone — a failed refresh shouldn't blank the
+        // Deck. Falls back to whatever was cached here if the compose produced nothing.
+        send({ requestId: req.id, kind: 'attention', board: composed ?? cachedReply });
       }
     } else if (req.kind === 'journal') {
       const result = await harness.journal({

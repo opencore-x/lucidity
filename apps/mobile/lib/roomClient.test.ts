@@ -61,7 +61,7 @@ async function makeClient(
     firstTokenTimeoutMs?: number;
     autoIncident?: boolean;
     lostGraceMs?: number;
-    onAttentionBoard?: (text: string, writtenAt: string) => void;
+    onAttentionBoard?: (boards: { label?: string; text: string }[], writtenAt: string) => void;
   } = {}
 ) {
   const sockets: FakeSocket[] = [];
@@ -387,41 +387,78 @@ test('collapseHeartbeats summarizes healthy runs but keeps anomalies + imbalance
 // `requestId`, so these prove it's handled above that and never reaches the pending lookup.
 
 test('an unsolicited attention board reaches the callback', async () => {
-  const got: Array<[string, string]> = [];
-  const { client, socket } = await makeClient({ onAttentionBoard: (t, w) => got.push([t, w]) });
+  const got: Array<[{ label?: string; text: string }[], string]> = [];
+  const { client, socket } = await makeClient({ onAttentionBoard: (b, w) => got.push([b, w]) });
   socket().open();
 
   socket().message({
     type: 'attention_board',
-    text: 'Two things are overdue and the deploy is still red.',
+    boards: [
+      { label: 'SHIPPING', text: 'The deploy is still red.' },
+      { text: 'Two things are overdue.' },
+    ],
     writtenAt: '2026-07-19T07:30:00.000Z',
   });
 
   assert.deepEqual(got, [
-    ['Two things are overdue and the deploy is still red.', '2026-07-19T07:30:00.000Z'],
+    [
+      [
+        { label: 'SHIPPING', text: 'The deploy is still red.' },
+        { text: 'Two things are overdue.' },
+      ],
+      '2026-07-19T07:30:00.000Z',
+    ],
   ]);
+  client.close();
+});
+
+// A board with no usable text is dropped rather than rendering an empty card, but its
+// siblings still land — one bad entry shouldn't cost the whole set.
+test('entries without text are dropped, the rest survive', async () => {
+  const got: { label?: string; text: string }[][] = [];
+  const { client, socket } = await makeClient({ onAttentionBoard: (b) => got.push(b) });
+  socket().open();
+
+  socket().message({
+    type: 'attention_board',
+    boards: [{ label: 'EMPTY' }, { text: 'real board' }, { text: '' }],
+    writtenAt: '2026-07-19T07:30:00.000Z',
+  });
+
+  assert.deepEqual(got, [[{ text: 'real board' }]]);
   client.close();
 });
 
 test('back-to-back boards both land — no seq dedup on an unsolicited frame', async () => {
   const got: string[] = [];
-  const { client, socket } = await makeClient({ onAttentionBoard: (t) => got.push(t) });
+  const { client, socket } = await makeClient({
+    onAttentionBoard: (b) => got.push(b[0]!.text),
+  });
   socket().open();
 
-  socket().message({ type: 'attention_board', text: 'first', writtenAt: '2026-07-19T07:30:00.000Z' });
-  socket().message({ type: 'attention_board', text: 'second', writtenAt: '2026-07-19T09:00:00.000Z' });
+  socket().message({
+    type: 'attention_board',
+    boards: [{ text: 'first' }],
+    writtenAt: '2026-07-19T07:30:00.000Z',
+  });
+  socket().message({
+    type: 'attention_board',
+    boards: [{ text: 'second' }],
+    writtenAt: '2026-07-19T09:00:00.000Z',
+  });
 
   assert.deepEqual(got, ['first', 'second']);
   client.close();
 });
 
 test('a malformed board is dropped rather than delivered half-empty', async () => {
-  const got: string[] = [];
-  const { client, socket } = await makeClient({ onAttentionBoard: (t) => got.push(t) });
+  const got: unknown[] = [];
+  const { client, socket } = await makeClient({ onAttentionBoard: (b) => got.push(b) });
   socket().open();
 
-  socket().message({ type: 'attention_board', text: 'no timestamp' });
+  socket().message({ type: 'attention_board', boards: [{ text: 'no timestamp' }] });
   socket().message({ type: 'attention_board', writtenAt: '2026-07-19T07:30:00.000Z' });
+  socket().message({ type: 'attention_board', boards: [], writtenAt: '2026-07-19T07:30:00.000Z' });
 
   assert.deepEqual(got, []);
   client.close();

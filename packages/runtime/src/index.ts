@@ -3,9 +3,10 @@ export {
   buildBriefingPrompt,
   buildAttentionBoardPrompt,
   splitBriefingOutput,
+  parseBoards,
   BOARD_DELIMITER,
 } from './prompts/briefing.js';
-export type { BuildBriefingPromptInput, BriefingPrompt } from './prompts/briefing.js';
+export type { BuildBriefingPromptInput, BriefingPrompt, AttentionBoardEntry } from './prompts/briefing.js';
 export { buildMemoryReflectionPrompt } from './prompts/reflection.js';
 export type { BuildMemoryReflectionPromptInput, ReflectionPrompt } from './prompts/reflection.js';
 export { buildChatSystemPrompt, buildChatToolsNote } from './prompts/chat.js';

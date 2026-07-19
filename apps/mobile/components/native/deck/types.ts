@@ -14,15 +14,34 @@ import type * as React from 'react';
  * close to square), so a card's content should tolerate being re-boxed — don't pin anything to
  * an exact pixel height.
  */
+/** One rendered page of the Deck. What {@link import('./Deck').Deck} actually pages through,
+ *  after the catalogue below has been expanded. */
+export type DeckPage = {
+  id: string;
+  title: string;
+  render: () => React.ReactNode;
+};
+
 export type DeckCard = {
   /** Stable identity — the TabView page value. Don't renumber these; selection is keyed on it. */
   id: string;
   /** Human name for the page. Not currently painted (the page style hides tab labels), but it's
    *  the accessibility label and the string the future card picker will list. */
   title: string;
-  /** The card's SwiftUI subtree. Rendered inside the Deck's `Host`, so this must be @expo/ui
-   *  swift-ui views — not React Native ones. */
-  render: () => React.ReactNode;
+  /** The card's SwiftUI subtree, for an entry that is exactly one page. Rendered inside the
+   *  Deck's `Host`, so this must be @expo/ui swift-ui views — not React Native ones.
+   *  Mutually exclusive with {@link usePages}. */
+  render?: () => React.ReactNode;
+  /**
+   * For an entry that becomes *several* pages — the attention boards, where Lucid decides how
+   * many the day warrants (#320). Returns one page per card, each with its own stable id.
+   *
+   * A hook for the same reason `useIsAvailable` is: the count comes from live state. Same
+   * constraint too — it's called unconditionally in registry order, so the catalogue must stay
+   * a module constant. Returning an empty array is how a multi-page entry says "nothing", which
+   * is why such an entry doesn't also need `useIsAvailable`.
+   */
+  usePages?: () => DeckPage[];
   /**
    * Whether this card has anything worth a page right now. Omit and the card is always shown.
    *

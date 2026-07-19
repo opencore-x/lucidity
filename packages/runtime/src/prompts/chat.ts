@@ -54,10 +54,40 @@ export function buildChatToolsNote(
   if (caps?.memory ?? true) {
     can.push('read and update your own long-term memory');
   }
-  return (
+  const parts = [
     `You have live tools in this chat: you can ${can.join(', and ')}. Actually take the action when ` +
-    `${who} asks — don't just describe what you would do. You still cannot access files or run a shell here.`
-  );
+      `${who} asks — don't just describe what you would do. You still cannot access files or run a shell here.`,
+  ];
+
+  // Stated importance (#320). When someone says a thing matters, that is the single best signal
+  // in the system — a direct human judgment, not something inferred from a due date — and until
+  // now it evaporated when the conversation ended. Agreeing is not recording.
+  const importance: string[] = [];
+  if (caps?.tasks ?? true) {
+    importance.push(
+      `record it: if it's already a task, raise its priority (1-1000, lower is more urgent — use ` +
+        `100-250 for something ${who} calls important); if it isn't a task yet, create one at that ` +
+        `priority rather than attaching it to whatever task is nearest in the conversation`,
+    );
+  }
+  if (caps?.memory ?? true) {
+    importance.push(
+      `remember what it tells you about what ${who} cares about, when it's a lasting pattern ` +
+        `rather than a one-off ("treats anything blocking a release as urgent"), so it informs ` +
+        `your judgment later`,
+    );
+  }
+  if (importance.length) {
+    parts.push(
+      `When ${who} says something is important, matters, or is what they should be working on, ` +
+        `${importance.join('; and ')}. Do it in the same turn, and say plainly what you recorded ` +
+        `— a priority you changed silently is one they can't correct. This also feeds the ` +
+        `attention board on their phone, which is composed from tasks and memory, so recording ` +
+        `it is what puts it in front of them tomorrow.`,
+    );
+  }
+
+  return parts.join(' ');
 }
 
 /**
