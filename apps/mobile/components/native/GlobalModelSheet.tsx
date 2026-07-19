@@ -21,6 +21,7 @@ import {
 } from '@/lib/ui/modifiers';
 import {
   CLAUDE_MODEL_OPTIONS,
+  claudeModelLabel,
   EFFORT_OPTIONS,
   effortLabel,
   type DaemonConfigView,
@@ -38,7 +39,9 @@ type Effort = NonNullable<DaemonConfigView['effort']>;
 function modelOptions(
   current: string | undefined
 ): { alias: string; label: string; blurb: string }[] {
-  const known = CLAUDE_MODEL_OPTIONS.map((m) => ({ ...m }));
+  // Versioned labels here too, so the sheet and the composer's pill never disagree about
+  // which model you're on.
+  const known = CLAUDE_MODEL_OPTIONS.map((m) => ({ ...m, label: claudeModelLabel(m.alias) }));
   if (current && !known.some((m) => m.alias === current)) {
     return [{ alias: current, label: current, blurb: 'Current' }, ...known];
   }

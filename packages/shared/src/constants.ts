@@ -75,12 +75,19 @@ export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
 // Model aliases the daemon passes straight to `claude -p --model <alias>`. Only these are
 // known-good on the subscription path, so the phone offers exactly this set (splicing in
-// the live value if a machine is configured to something else). Labels/blurbs are cosmetic
-// — deliberately no version numbers, which go stale and don't map to a stable CLI alias.
+// the live value if a machine is configured to something else). Labels/blurbs are cosmetic.
+//
+// `version` is a HAND-MAINTAINED display string, and the one thing here that can go stale:
+// the alias is what's stable, and it silently follows whatever the CLI currently resolves
+// `opus`/`sonnet`/`haiku` to. Nothing in this repo knows the real answer — the daemon only
+// ever sends the alias — so when Anthropic ships a new Opus/Sonnet/Haiku, this drifts until
+// someone edits it here. Update this list at the same time, or drop `version` and go back to
+// the bare name. (The durable fix is to read the resolved id out of the CLI's stream-json
+// init event and report it with the daemon config; that's a feature, not a constant.)
 export const CLAUDE_MODEL_OPTIONS = [
-  { alias: 'opus', label: 'Opus', blurb: 'For complex tasks' },
-  { alias: 'sonnet', label: 'Sonnet', blurb: 'Balanced for everyday work' },
-  { alias: 'haiku', label: 'Haiku', blurb: 'Fastest for quick answers' },
+  { alias: 'opus', label: 'Opus', version: '4.8', blurb: 'For complex tasks' },
+  { alias: 'sonnet', label: 'Sonnet', version: '5', blurb: 'Balanced for everyday work' },
+  { alias: 'haiku', label: 'Haiku', version: '4.5', blurb: 'Fastest for quick answers' },
 ] as const;
 
 // Reasoning-effort levels with display labels/blurbs for the phone's picker (values are
@@ -93,9 +100,12 @@ export const EFFORT_OPTIONS = [
   { value: 'max', label: 'Max', blurb: 'Most thorough, slowest' },
 ] as const;
 
-/** Friendly label for a model alias; falls back to the raw alias for an unknown one. */
+/** Friendly label for a model alias, versioned — "Opus 4.8" rather than a bare "Opus", so the
+ *  composer says which model is actually answering. Falls back to the raw alias for a machine
+ *  configured to something outside the known set. */
 export function claudeModelLabel(alias: string): string {
-  return CLAUDE_MODEL_OPTIONS.find((m) => m.alias === alias)?.label ?? alias;
+  const m = CLAUDE_MODEL_OPTIONS.find((o) => o.alias === alias);
+  return m ? `${m.label} ${m.version}` : alias;
 }
 
 /** Friendly label for an effort level; unset (null) reads as the CLI default, "High". */
