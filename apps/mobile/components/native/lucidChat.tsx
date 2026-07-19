@@ -901,21 +901,20 @@ function SilenceFab({ scheme, voiceOpen }: { scheme: 'dark' | 'light'; voiceOpen
  * so the one control that's about the reply *in flight* isn't filed under silence-on-the-left or
  * session-admin-on-the-right — and it only ever appears mid-reply, so nothing shifts to make room.
  *
- * Voice-session only: outside one the composer still has its own stop button, and two stop
- * buttons for one action is worse than either alone.
+ * This is now the ONLY stop, in every mode. The composer used to turn its send button into one
+ * while a reply streamed, but queuing (#317) means send always has something to do — so the two
+ * actions stopped being alternatives and had to stop sharing a control.
  */
 function StopReplyFab({
   scheme,
-  voiceOpen,
   canStop,
   onStop,
 }: {
   scheme: 'dark' | 'light';
-  voiceOpen: boolean;
   canStop: boolean;
   onStop?: () => void;
 }) {
-  if (!voiceOpen || !canStop || !onStop) return null;
+  if (!canStop || !onStop) return null;
   return (
     <Button onPress={() => onStop()} modifiers={[buttonStyle('plain')]}>
       <Image
@@ -1284,12 +1283,7 @@ export function ChatSurface({
                 disabled(fabHidden),
                 animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
               ]}>
-              <StopReplyFab
-                scheme={scheme}
-                voiceOpen={!!voice?.open}
-                canStop={sending}
-                onStop={onStop}
-              />
+              <StopReplyFab scheme={scheme} canStop={sending} onStop={onStop} />
             </VStack>
             <Spacer />
             <VStack
@@ -1333,13 +1327,15 @@ export function ChatSurface({
                 setComposerHeight((h) => (Math.abs(h - height) > 1 ? height : h));
               }),
             ]}>
+            {/* Deliberately NOT disabled while a reply streams (#317): a message typed now is
+                queued and runs when the current turn finishes, so locking the field would be
+                refusing input we can perfectly well accept. Stop moved to the fab above, which is
+                why the composer no longer needs `onStop` either. */}
             <LucidComposer
               ref={composerRef}
               placeholder={placeholder}
               onSubmit={onSubmit}
-              onStop={onStop}
               onChangeText={onChangeText}
-              disabled={sending}
               voice={voice}
             />
           </VStack>

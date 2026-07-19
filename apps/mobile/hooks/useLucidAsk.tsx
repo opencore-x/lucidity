@@ -31,7 +31,18 @@ export interface AskMessage {
   //   is reconnecting; the daemon may replay it) → the UI keeps the partial reply and shows
   //   a reconnecting spinner, never a red failure.
   // 'incomplete' = the recovery window elapsed with no reply → a settled, cut-off answer.
-  state?: 'streaming' | 'done' | 'error' | 'cancelled' | 'interrupted' | 'incomplete';
+  // 'queued' = typed while an earlier turn was still running, and NOT yet on the wire (#317).
+  //   Deliberately not a kind of in-flight: it has no `requestId`, nothing is streaming it, and
+  //   the recovery paths (`healOrphanedTurns`, `syncInflightTurns`) must skip it or they'll try
+  //   to pull a turn the daemon has never heard of.
+  state?:
+    | 'queued'
+    | 'streaming'
+    | 'done'
+    | 'error'
+    | 'cancelled'
+    | 'interrupted'
+    | 'incomplete';
   /** A reason/hint attached to a non-normal end state: the daemon's error text, or the
    *  disconnect/timeout hint. Kept separate from `text` (the real partial reply) so an
    *  error message never clobbers the content Lucid did stream. */
@@ -97,6 +108,27 @@ function splitImages(images?: ComposerImage[]) {
   };
 }
 const EMPTY: AskMessage[] = []; // stable ref for sessions with no transcript yet
+
+// Message ids embed their start time (`u-<ts>` / `l-<ts>`) and several places parse it back out
+// with Number() — so the shape has to stay a bare timestamp, no suffixes. Queuing makes same-
+// millisecond ids genuinely reachable, because the next turn dispatches the instant the previous
+// one settles rather than waiting on a human. A duplicate id would be worse than cosmetic:
+// `makeCallbacks` patches by `m.id === lucidId`, so two turns sharing an id would receive each
+// other's deltas. Clamping forward keeps ids unique AND parseable.
+let lastStamp = 0;
+function nextStamp(): number {
+  lastStamp = Math.max(Date.now(), lastStamp + 1);
+  return lastStamp;
+}
+
+/** Sends a turn and returns its room request id. Takes `resume` as an argument rather than
+ *  closing over it, so the handle is whatever the previous turn produced — not whatever was
+ *  current when the user hit send. See `dispatchNext`. */
+type TurnInvoke = (cb: AskCallbacks, ctx: { resume?: string }) => string;
+
+/** A turn typed but not yet on the wire. `prompt` is kept for the queue UI (#317) — the
+ *  transcript bubble has it too, but the strip shouldn't have to go looking. */
+type QueuedTurn = { lucidId: string; prompt: string; invoke: TurnInvoke };
 /** How long streamed tokens accumulate before one commit (~25 repaints/sec). */
 const DELTA_FLUSH_MS = 40;
 
@@ -123,6 +155,13 @@ function healOrphanedTurns(
     out[key] = msgs.flatMap((m) => {
       if (m.role !== 'lucid') return [m];
       const hasBody = !!m.text || !!(m.tools && m.tools.length);
+      // A queued turn never reached the wire, and the closure that would have sent it died with
+      // the process — so there's nothing to recover and nothing to pull. Settle it as a failure
+      // that says so, rather than leaving a bubble that waits forever for a turn no one will run.
+      // The prompt stays in the transcript above it, so Resend is the way to actually send it.
+      if (m.state === 'queued') {
+        return [{ ...m, state: 'incomplete' as const, note: 'Not sent — Lucidity restarted.' }];
+      }
       if (m.state === 'streaming' || m.state === 'interrupted') {
         // Recoverable → hold it as 'interrupted' (keeping requestId + lastSeq + any partial
         // reply) so the post-hydrate effect can PULL its tail from the daemon's turn log and
@@ -186,6 +225,16 @@ function useLucidAskState() {
   // resume handle for continuity. Persisted and sent back on the next turn (Chat via
   // ask+resume, a repo session via code+resume) so the thread has memory.
   const [sessionIds, setSessionIds] = React.useState<Record<string, string>>({});
+  // session → turns typed but not yet sent, in order. Held in a ref rather than state because
+  // dispatch has to read and mutate it synchronously from inside stream callbacks.
+  const queueRef = React.useRef<Record<string, QueuedTurn[]>>({});
+  // session → the `lucidId` of the turn currently on the wire there. The lane lock.
+  const runningRef = React.useRef<Record<string, string>>({});
+  // `makeCallbacks` is defined above the queue machinery it has to notify, so the terminal
+  // callbacks reach it through a ref rather than a direct call. Assigned once `settleTurn` exists.
+  const settleTurnRef = React.useRef<(session: string, lucidId: string) => void>(() => {});
+  // Also read at DISPATCH time, not send time — see `dispatchNext`. `onDone` writes this ref
+  // directly (not just the state) so the next queued turn sees the handle the turn just produced.
   const sessionIdsRef = React.useRef(sessionIds);
   sessionIdsRef.current = sessionIds;
   // Sessions whose latest reply finished while you were looking elsewhere — drives the
@@ -524,8 +573,14 @@ function useLucidAskState() {
               freshStart: meta.freshStart || undefined,
             };
           });
-          if (meta.sessionId)
+          // Write the ref as well as the state, and do it BEFORE settling. The next queued turn
+          // dispatches synchronously from `settleTurn` below, so it reads this ref before React
+          // has re-rendered — state alone would hand it the previous turn's handle, which is the
+          // exact failure the phone-side queue exists to avoid.
+          if (meta.sessionId) {
+            sessionIdsRef.current = { ...sessionIdsRef.current, [session]: meta.sessionId };
             setSessionIds((prev) => ({ ...prev, [session]: meta.sessionId as string }));
+          }
           // Reply landed in a session you're not viewing → flag it for attention.
           if (session !== viewingRef.current) {
             setNeedsAttention((prev) => {
@@ -535,10 +590,12 @@ function useLucidAskState() {
               return next;
             });
           }
+          settleTurnRef.current(session, lucidId);
         },
         onCancelled: () => {
           flush();
           patch((m) => ({ ...prep(m), state: 'cancelled' }));
+          settleTurnRef.current(session, lucidId);
         },
         // A drop/timeout mid-turn — keep the partial reply and mark it recoverable so the
         // UI shows a reconnecting spinner (not a red error); the daemon may still replay it.
@@ -551,29 +608,85 @@ function useLucidAskState() {
         onGaveUp: () => {
           flush();
           patch((m) => (m.state === 'interrupted' ? { ...m, state: 'incomplete' } : m));
+          settleTurnRef.current(session, lucidId);
         },
         // A genuine daemon error — keep any partial text, surface the message as a note.
         onError: (msg) => {
           flush();
           patch((m) => ({ ...m, state: 'error', note: msg }));
+          settleTurnRef.current(session, lucidId);
         },
       };
     },
     []
   );
 
-  // Append a user turn + a streaming Lucid turn to `session`'s transcript, then pipe the invoked
-  // stream into THAT message (captured session + lucidId) so a turn finishes in the session it
-  // began in even if you've switched away.
+  // Dispatch the turn at the front of `session`'s queue, if anything is waiting and nothing is
+  // already running there. Turns run strictly one at a time per session; separate sessions are
+  // independent, so two repos still work in parallel.
+  //
+  // The `resume` handle is resolved HERE rather than when you hit send, and that ordering is the
+  // whole reason the queue lives on the phone. It's only written when a turn finishes (`onDone`
+  // below), so a turn queued behind a running one would otherwise carry the handle from before
+  // that turn — answering memoryless on chat, and on the Code tab arriving with no handle at all,
+  // which makes the daemon treat the workspace as `fresh` and delete the worktree and branch the
+  // previous turn just committed to.
+  const dispatchNext = React.useCallback(
+    (session: string) => {
+      if (runningRef.current[session]) return; // one at a time
+      const next = queueRef.current[session]?.[0];
+      if (!next) return;
+      const client = clientRef.current;
+      if (!client) return; // offline — leave it queued; the reconnect effect drains it
+
+      queueRef.current[session] = queueRef.current[session]!.slice(1);
+      runningRef.current[session] = next.lucidId;
+      setSessions((prev) => ({
+        ...prev,
+        [session]: (prev[session] ?? []).map((m) =>
+          m.id === next.lucidId ? { ...m, state: 'streaming' } : m
+        ),
+      }));
+
+      // `requestId` is stamped only now, never at enqueue: `syncInflightTurns` pulls any lucid
+      // turn that has one but no content, and the daemon would answer "no longer available to
+      // resume" for a request it has never seen — settling the turn before it ever ran.
+      const requestId = next.invoke(makeCallbacks(session, next.lucidId), {
+        resume: sessionIdsRef.current[session],
+      });
+      setSessions((prev) => ({
+        ...prev,
+        [session]: (prev[session] ?? []).map((m) =>
+          m.id === next.lucidId ? { ...m, requestId } : m
+        ),
+      }));
+    },
+    [makeCallbacks]
+  );
+  const dispatchNextRef = React.useRef(dispatchNext);
+  dispatchNextRef.current = dispatchNext;
+
+  // A turn reached a terminal state — free the lane and start whatever is behind it. Guarded on
+  // the id so a late frame from an already-settled turn can't pull the next one forward twice.
+  const settleTurn = React.useCallback((session: string, lucidId: string) => {
+    if (runningRef.current[session] !== lucidId) return;
+    delete runningRef.current[session];
+    dispatchNextRef.current(session);
+  }, []);
+  settleTurnRef.current = settleTurn;
+
+  // Append a user turn + a Lucid turn to `session`'s transcript, then either send it now or park
+  // it behind whatever is already running there. Either way the pair lands in the transcript
+  // immediately, so a queued message is visible the moment you send it.
   const runTurn = React.useCallback(
     (
       session: string,
       userLabel: string,
-      invoke: (cb: AskCallbacks) => string,
+      invoke: TurnInvoke,
       userImages?: { uri: string }[]
     ) => {
-      const userId = `u-${Date.now()}`;
-      const lucidId = `l-${Date.now()}`;
+      const userId = `u-${nextStamp()}`;
+      const lucidId = `l-${nextStamp()}`;
       setSessions((prev) => ({
         ...prev,
         [session]: [
@@ -584,18 +697,18 @@ function useLucidAskState() {
             text: userLabel,
             ...(userImages?.length ? { images: userImages } : {}),
           },
-          { id: lucidId, role: 'lucid', text: '', state: 'streaming' },
+          { id: lucidId, role: 'lucid', text: '', state: 'queued' },
         ],
       }));
       setCloseCode(null);
 
-      const requestId = invoke(makeCallbacks(session, lucidId));
-      setSessions((prev) => ({
-        ...prev,
-        [session]: (prev[session] ?? []).map((m) => (m.id === lucidId ? { ...m, requestId } : m)),
-      }));
+      queueRef.current[session] = [
+        ...(queueRef.current[session] ?? []),
+        { lucidId, prompt: userLabel, invoke },
+      ];
+      dispatchNextRef.current(session);
     },
-    [makeCallbacks]
+    []
   );
 
   // ── Automatic turn recovery (durable pull) ────────────────────────────────────────────────
@@ -675,9 +788,16 @@ function useLucidAskState() {
       // wire's non-empty-prompt rule holds and Lucid has something to answer.
       const toSend = p || IMAGE_ONLY_ASK_PROMPT;
       const sent = options?.spoken ? withSpokenReplyNudge(toSend) : toSend;
-      runTurn(CHAT_SESSION, p, (cb) => client.ask(sent, cb, sessionIds[CHAT_SESSION], wire), echo);
+      // `resume` arrives from the dispatcher, and the client is re-read there too — a turn can
+      // sit queued across a reconnect, and the client it was typed against may be long gone.
+      runTurn(
+        CHAT_SESSION,
+        p,
+        (cb, { resume }) => clientRef.current!.ask(sent, cb, resume, wire),
+        echo
+      );
     },
-    [runTurn, sessionIds]
+    [runTurn]
   );
 
   // Re-read the daemon's repo list (ids, live branches, in-place stance). Called on connect,
@@ -709,8 +829,8 @@ function useLucidAskState() {
       runTurn(
         repoId,
         p,
-        (cb) =>
-          client.code(
+        (cb, { resume }) =>
+          clientRef.current!.code(
             repoId,
             toSend,
             {
@@ -720,7 +840,9 @@ function useLucidAskState() {
                 cb.onError(m);
               },
             },
-            sessionIds[repoId],
+            // Resolved at dispatch. A queued coding turn that sent `undefined` here would make
+            // the daemon rebuild the workspace `fresh` and wipe the previous turn's branch.
+            resume,
             modeFor(repoId),
             expectedBranch,
             wire
@@ -728,7 +850,7 @@ function useLucidAskState() {
         echo
       );
     },
-    [runTurn, sessionIds, modeFor, refreshRepos]
+    [runTurn, modeFor, refreshRepos]
   );
 
   // Re-send the prompt behind a settled turn (the Resend affordance on a cut-off reply, shown
@@ -777,15 +899,44 @@ function useLucidAskState() {
   // `cancelled` (e.g. a hung Bash) can't leave the turn pinned 'streaming', with a dead stop
   // button and a composer stuck disabled. `onCancelled` flips state → 'cancelled', which drops
   // `sending` and re-enables the composer so the user can ask again.
+  // Stop the turn that's actually on the wire. Targets `runningRef` rather than the first
+  // streaming message: with a queue there can be several unsettled turns in a transcript, and the
+  // oldest one is not necessarily the live one. Queued turns behind it are untouched — stopping
+  // the current answer isn't the same as abandoning everything you lined up.
   const stop = React.useCallback(
     (session: string) => {
       const client = clientRef.current;
-      const streaming = (sessions[session] ?? []).find(
-        (m) => m.role === 'lucid' && m.state === 'streaming'
-      );
-      if (client && streaming?.requestId) client.stop(streaming.requestId);
+      const runningId = runningRef.current[session];
+      if (!client || !runningId) return;
+      const running = (sessions[session] ?? []).find((m) => m.id === runningId);
+      if (running?.requestId) client.stop(running.requestId);
     },
     [sessions]
+  );
+
+  /** Drop a turn that hasn't been sent yet. Nothing to cancel on the wire — it only ever existed
+   *  on the phone — so this removes the queue entry and its transcript bubbles outright. */
+  const dropQueued = React.useCallback((session: string, lucidId: string) => {
+    const queue = queueRef.current[session];
+    if (!queue?.some((q) => q.lucidId === lucidId)) return; // already running, or gone
+    queueRef.current[session] = queue.filter((q) => q.lucidId !== lucidId);
+    setSessions((prev) => {
+      const msgs = prev[session];
+      if (!msgs) return prev;
+      const at = msgs.findIndex((m) => m.id === lucidId);
+      if (at < 0) return prev;
+      // The user bubble immediately precedes its lucid bubble (both appended by `runTurn`), so
+      // the pair goes together — leaving the prompt behind would read as a message Lucid ignored.
+      const from = at > 0 && msgs[at - 1]!.role === 'user' ? at - 1 : at;
+      return { ...prev, [session]: [...msgs.slice(0, from), ...msgs.slice(at + 1)] };
+    });
+  }, []);
+
+  /** Everything waiting on a session, oldest first — what the queue strip renders. */
+  const queuedTurns = React.useCallback(
+    (session: string): { lucidId: string; prompt: string }[] =>
+      (queueRef.current[session] ?? []).map((q) => ({ lucidId: q.lucidId, prompt: q.prompt })),
+    []
   );
 
   // Close a coding session: drop its transcript + resume handle. If it was the repo
@@ -821,6 +972,10 @@ function useLucidAskState() {
   // the Claude resume handle so the next turn starts a genuinely fresh thread (otherwise
   // Lucid would silently "remember" what you just cleared). The tab (openRepos) stays.
   const clearSession = React.useCallback((key: string) => {
+    // Drop anything still queued here first. These turns exist only on the phone, so without
+    // this they'd dispatch into a transcript the user has just discarded — and, worse, resume a
+    // session id that's about to be deleted.
+    delete queueRef.current[key];
     setSessions((prev) => {
       if (!(key in prev)) return prev;
       const next = { ...prev };
@@ -948,6 +1103,8 @@ function useLucidAskState() {
       briefing,
       reconnect,
       stop,
+      dropQueued,
+      queuedTurns,
       closeSession,
       clearSession,
       cloneRepo,
@@ -982,6 +1139,8 @@ function useLucidAskState() {
       briefing,
       reconnect,
       stop,
+      dropQueued,
+      queuedTurns,
       closeSession,
       clearSession,
       cloneRepo,
