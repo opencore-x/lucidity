@@ -303,8 +303,8 @@ function useLucidAskState() {
       // Straight into the persisted store rather than React state (#320): the Dashboard is
       // usually not mounted when a board arrives, and the store is what makes a cold open paint
       // the last-known board instead of nothing.
-      onAttentionBoard: (text, writtenAt) =>
-        useAttentionStore.getState().setAttention(text, writtenAt),
+      onAttentionBoard: (boards, writtenAt) =>
+        useAttentionStore.getState().setAttention(boards, writtenAt),
     });
     clientRef.current = client;
     // Publish for out-of-provider screens (Settings → Daemon Settings). Cleared on

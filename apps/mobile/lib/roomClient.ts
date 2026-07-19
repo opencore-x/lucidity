@@ -172,9 +172,11 @@ export interface AskCallbacks {
   /** The daemon ack'd an `incident` report (#314): whether it wrote the bundle, where, and
    *  the failure class it found in the join. */
   onIncident?: (ack: { written: boolean; path?: string; summary?: string }) => void;
-  /** Reply to an `attention` pull (#320). `board` is null when the daemon has nothing and
-   *  couldn't compose one — keep whatever is cached rather than clearing the card. */
-  onAttention?: (board: { text: string; writtenAt: string } | null) => void;
+  /** Reply to an `attention` pull (#320). Null when the daemon has nothing and couldn't
+   *  compose — keep whatever is cached rather than clearing the Deck. */
+  onAttention?: (
+    reply: { boards: { label?: string; text: string }[]; writtenAt: string } | null
+  ) => void;
 }
 
 export interface RoomClientOptions {
@@ -190,9 +192,12 @@ export interface RoomClientOptions {
   firstTokenTimeoutMs?: number;
   /** Diagnostics tap (dev transparency panel) — fires on every connection lifecycle event. */
   onDiag?: (e: RoomDiagEvent) => void;
-  /** The daemon pushed a new attention board for the Dashboard (#320). Unsolicited — it arrives
-   *  whenever Lucid composes one, not in reply to a request, so it can't go through `pending`. */
-  onAttentionBoard?: (text: string, writtenAt: string) => void;
+  /** The daemon pushed new attention boards for the Dashboard (#320). Unsolicited — they arrive
+   *  whenever Lucid composes them, not in reply to a request, so this can't go through `pending`. */
+  onAttentionBoard?: (
+    boards: { label?: string; text: string }[],
+    writtenAt: string
+  ) => void;
   /** Persistence for the flight-recorder ledger (#314). The provider injects the file-backed
    *  store; omitted (e.g. a headless test) → the ledger stays in memory. Keeping it injected
    *  is also why this module has no expo-file-system import — it stays platform-agnostic. */
@@ -1036,11 +1041,22 @@ export class LucidRoomClient {
     // has to be handled here — above the seq dedup and the pending-request lookup below, both of
     // which key on `requestId` and would drop it on the floor.
     if (msg.type === 'attention_board') {
-      const text = typeof msg.text === 'string' ? msg.text : null;
+      const boards = Array.isArray(msg.boards)
+        ? (msg.boards as unknown[]).flatMap((b) => {
+            const entry = b as { label?: unknown; text?: unknown };
+            if (typeof entry.text !== 'string' || !entry.text) return [];
+            return [
+              {
+                text: entry.text,
+                ...(typeof entry.label === 'string' ? { label: entry.label } : {}),
+              },
+            ];
+          })
+        : [];
       const writtenAt = typeof msg.writtenAt === 'string' ? msg.writtenAt : null;
-      if (text && writtenAt) {
-        this.diag('attention', `board (${text.length} chars)`);
-        this.opts.onAttentionBoard?.(text, writtenAt);
+      if (boards.length && writtenAt) {
+        this.diag('attention', `${boards.length} board(s)`);
+        this.opts.onAttentionBoard?.(boards, writtenAt);
       }
       return;
     }

@@ -4,6 +4,7 @@ import type {
   ExecutorImage,
   ExecutorStreamEvent,
 } from '../executor/types.js';
+import type { AttentionBoardEntry } from '../prompts/briefing.js';
 
 /**
  * The callable harness seam (M6). It wraps the existing prompt builders so the
@@ -83,7 +84,7 @@ export interface LucidHarness {
    * as the two sentences that go on the Dashboard card. Used when the phone pulls a fresh board;
    * the scheduled briefing gets its board out of its own turn instead, via `withBoard`.
    */
-  attentionBoard(input: BriefingInput): Promise<HarnessReply>;
+  attentionBoard(input: BriefingInput): Promise<{ boards: AttentionBoardEntry[]; costUsd?: number }>;
   /** Read the agent journal. Throws if no {@link JournalSource} was configured. */
   journal(query?: JournalQuery): Promise<JournalResult>;
 }

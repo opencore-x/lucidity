@@ -354,11 +354,20 @@ export const RoomPresenceSchema = z.object({
 // The cost of having no `requestId` is that the relay won't hold it for a phone that's offline,
 // so a push can be missed. The phone caches the last board and the daemon recomposes on its next
 // trigger, so a miss heals rather than persisting.
+export const AttentionBoardEntrySchema = z.object({
+  /** Short all-caps eyebrow for the card ("WORK", "SHIPPING"). Absent → the card says ATTENTION. */
+  label: z.string().optional(),
+  text: z.string(),
+});
+
 export const AttentionBoardSchema = z.object({
   type: z.literal('attention_board'),
-  text: z.string(),
-  /** When the daemon composed it (ISO). The phone renders its age, and drops the card once it's
-   *  stale, so this is the composition time — never the send or receive time. */
+  /** One entry per card. Composed together and replaced together — boards are a derived view of
+   *  tasks + memory, never the durable record of anything, so there's no per-board lifetime to
+   *  preserve across a recompose. Capped by the composer, not here. */
+  boards: z.array(AttentionBoardEntrySchema),
+  /** When the daemon composed them (ISO). The phone renders age and drops stale ones, so this is
+   *  composition time — never send or receive time. */
   writtenAt: z.string(),
 });
 
@@ -468,7 +477,11 @@ export const IncidentAckResponseSchema = HarnessResponseBase.extend({
 // had cached rather than clearing the card on a failed refresh.
 export const AttentionResponseSchema = HarnessResponseBase.extend({
   kind: z.literal('attention'),
-  board: z.object({ text: z.string(), writtenAt: z.string() }).nullable(),
+  /** Null when the daemon has nothing and couldn't compose — the phone keeps what it cached
+   *  rather than clearing the Deck on a failed refresh. */
+  board: z
+    .object({ boards: z.array(AttentionBoardEntrySchema), writtenAt: z.string() })
+    .nullable(),
 });
 
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [

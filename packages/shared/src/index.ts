@@ -108,6 +108,7 @@ export {
   HarnessStreamEventSchema,
   HarnessMessageSchema,
   AttentionBoardSchema,
+  AttentionBoardEntrySchema,
   AttentionRequestSchema,
   AttentionResponseSchema,
 } from './schemas/harness.js';
@@ -177,6 +178,7 @@ export type {
   HarnessStreamEvent,
   HarnessMessage,
   AttentionBoard,
+  AttentionBoardEntry,
   AttentionRequest,
   AttentionResponse,
 } from './types.js';

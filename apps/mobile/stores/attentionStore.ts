@@ -9,17 +9,23 @@ const secureStorage = {
   removeItem: (name: string) => SecureStore.deleteItemAsync(name),
 };
 
+export interface AttentionBoardEntry {
+  /** Short all-caps eyebrow ("WORK"). Absent → the card falls back to ATTENTION. */
+  label?: string;
+  text: string;
+}
+
 interface AttentionState {
-  /** The last board Lucid wrote, or null if it has never written one on this device. */
-  text: string | null;
+  /** The boards Lucid last wrote. Empty until it has written any on this device. */
+  boards: AttentionBoardEntry[];
   /** When the daemon composed it (ISO). Not when we received it — the phone and the Mac skew. */
   writtenAt: string | null;
-  setAttention: (text: string, writtenAt: string) => void;
+  setAttention: (boards: AttentionBoardEntry[], writtenAt: string) => void;
   clearAttention: () => void;
 }
 
 /**
- * Last-known attention board for the Deck's card (#320).
+ * Last-known attention boards for the Deck (#320).
  *
  * Persisted precisely so a cold open is never blank: the daemon pushes a board when it composes
  * one, and this is what paints instantly on next launch while the socket is still connecting.
@@ -30,16 +36,18 @@ interface AttentionState {
 export const useAttentionStore = create<AttentionState>()(
   persist(
     (set) => ({
-      text: null,
+      boards: [],
       writtenAt: null,
-      setAttention: (text, writtenAt) => set({ text, writtenAt }),
-      clearAttention: () => set({ text: null, writtenAt: null }),
+      setAttention: (boards, writtenAt) => set({ boards, writtenAt }),
+      clearAttention: () => set({ boards: [], writtenAt: null }),
     }),
     {
-      name: 'lucidity-attention',
+      // -v2: the payload went from one board to an array. A fresh key rather than a migration —
+      // the old value is a single day's boards, not something worth carrying forward.
+      name: 'lucidity-attention-v2',
       storage: createJSONStorage(() => secureStorage),
       // Only the payload persists; the setters are rebuilt on each launch.
-      partialize: (s) => ({ text: s.text, writtenAt: s.writtenAt }),
+      partialize: (s) => ({ boards: s.boards, writtenAt: s.writtenAt }),
     }
   )
 );
