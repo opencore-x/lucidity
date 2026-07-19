@@ -27,6 +27,7 @@ import {
   RESUME_FIRST_OUTPUT_MS,
 } from '../streamDeadline.js';
 import { TurnLogStore } from '../turnLog.js';
+import { LaneQueue } from '../queue.js';
 import { RoomTelemetry } from './telemetry.js';
 import { buildIncidentBundle, writeIncidentBundle } from './incidents.js';
 
@@ -126,6 +127,12 @@ export interface DispatchDeps {
   requestRestart?: () => void;
   /** First-output deadline (ms) for a resumed run before it's treated as a dead handle. Test seam. */
   resumeDeadlineMs?: number;
+  /** Serialises model runs per lane, so two `claude` subprocesses never share a session. The
+   *  phone already queues turns itself (#317) and is the mechanism — it has to be, since only it
+   *  knows the resume handle the previous turn produced. This is the backstop for what the phone
+   *  can't see: a second device, or a double-send that slips past it. Absent → runs unserialised,
+   *  as before. */
+  queue?: LaneQueue;
   /** Structured connection telemetry (#314) — the daemon's side of the join. Records the
    *  request timeline and supplies it as the incident bundle's connection context. */
   telemetry?: RoomTelemetry;
@@ -266,8 +273,15 @@ export async function dispatchRequest(
   const signal = combineSignals(outerSignal, ownController.signal);
   inFlight?.set(req.id, ownController);
 
+  // Wait for the lane INSIDE the try, and after `inFlight.set` above — a turn waiting its turn
+  // must still be cancellable, and the `signal?.aborted` checks below mean a cancel that lands
+  // while queued drops the run instead of starting it late.
+  const onLane = <T>(lane: string, fn: () => Promise<T>): Promise<T> =>
+    deps.queue ? deps.queue.run(lane, fn) : fn();
+
   try {
     if (req.kind === 'ask') {
+      await onLane('room:ask', async () => {
       const base = {
         ...(await askContext()),
         prompt: req.prompt,
@@ -315,6 +329,7 @@ export async function dispatchRequest(
           costUsd: reply.costUsd,
         });
       }
+      });
     } else if (req.kind === 'briefing') {
       const input = { ...(await briefingContext()), signal };
       if (req.stream) {
@@ -396,17 +411,21 @@ export async function dispatchRequest(
         if (r.restarting) deps.requestRestart?.();
       }
     } else if (deps.codeHandler) {
-      await deps.codeHandler(
-        {
-          id: req.id,
-          repoId: req.repoId,
-          prompt: req.prompt,
-          images: req.images,
-          resume: req.resume,
-          mode: req.mode,
-          expectedBranch: req.expectedBranch,
-        },
-        { send, signal },
+      // Per-repo lane: two turns on one repo would share a worktree and a cwd, but different
+      // repos are genuinely independent and should still run in parallel.
+      await onLane(`room:code:${req.repoId}`, () =>
+        deps.codeHandler!(
+          {
+            id: req.id,
+            repoId: req.repoId,
+            prompt: req.prompt,
+            images: req.images,
+            resume: req.resume,
+            mode: req.mode,
+            expectedBranch: req.expectedBranch,
+          },
+          { send, signal },
+        ),
       );
     } else {
       send({
@@ -436,6 +455,9 @@ export interface RoomClientOptions {
   logger?: (msg: string) => void;
   /** Handle `code` turns (M7). Absent → coding disabled. */
   codeHandler?: CodeHandler;
+  /** Serialises room turns per lane — see `DispatchDeps.queue`. Share the daemon's one instance
+   *  so room turns also serialise against scheduled briefings and the local chat server. */
+  queue?: LaneQueue;
   /** Handle `clone` turns (#78). Absent → phone cloning disabled. */
   cloneHandler?: CloneHandler;
   /** Read the daemon's redacted config for the phone's Daemon Settings screen. */
@@ -534,6 +556,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     signal,
     codeHandler,
     cloneHandler,
+    queue,
     getConfig,
     setConfig,
     requestRestart,
@@ -633,6 +656,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         signal,
         codeHandler,
         cloneHandler,
+        queue,
         inFlight,
         // Live allowlist (#78): explicit entries + repos discovered under the trusted
         // roots, recomputed per request so a freshly-cloned repo appears with no

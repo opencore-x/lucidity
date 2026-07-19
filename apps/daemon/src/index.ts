@@ -195,6 +195,9 @@ async function main(): Promise<void> {
     vault,
     signal: roomController.signal,
     turnLogs,
+    // The same lane queue the scheduler and local chat use, so a phone turn can't run a second
+    // `claude` on a session that a briefing (or another device) already has open.
+    queue,
     // Coding (M7/#78) is enabled when the config declares explicit repos OR
     // trusted roots. Each turn resolves against the LIVE allowlist so a repo
     // cloned into a root is codeable without a restart.
