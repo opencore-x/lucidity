@@ -146,6 +146,7 @@ export function LucidTabBar({
             <BlurView
               intensity={80}
               tint={scheme === 'dark' ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
+              accessibilityRole="tablist"
               style={[styles.pill, { width: pill }]}>
               {/* Behind the icons: the indicator that tracks your finger across zones, and the ripple
             that expands from the release point once a tab commits. */}
@@ -189,6 +190,9 @@ export function LucidTabBar({
                 accessibilityLabel="More destinations"
                 accessibilityState={{ expanded: menuOpen }}
                 onPress={onMenuPress}
+                // The visible strip is narrower than Apple's 44pt minimum and can't grow without
+                // stealing width from the tabs, so the touch target is padded beyond the paint.
+                hitSlop={{ top: 0, bottom: 0, left: 8, right: 8 }}
                 style={styles.menuTrigger}>
                 <TabBarIcon
                   name="ellipsis"

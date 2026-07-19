@@ -4,6 +4,7 @@ import {
   useSharedValue,
   useAnimatedStyle,
   useDerivedValue,
+  useReducedMotion,
   withSpring,
   withTiming,
   interpolate,
@@ -60,6 +61,11 @@ export function useBarMotion({
 }) {
   const centers = React.useMemo(() => tabCenterXs(width, tabCount), [width, tabCount]);
   const pill = pillWidth(width);
+
+  // Reduce Motion turns off the squashing and the ripple but keeps the indicator tracking your
+  // finger — that one is feedback about what you're selecting, not decoration, and removing it
+  // would leave a drag with nothing to show for it.
+  const reducedMotion = useReducedMotion();
 
   const pressed = useSharedValue(0);
   const overflowX = useSharedValue(0);
@@ -151,6 +157,7 @@ export function useBarMotion({
   ]);
 
   const pillStyle = useAnimatedStyle(() => {
+    if (reducedMotion) return {};
     const dx = Math.abs(overflowX.get());
     const dy = Math.abs(overflowY.get());
     const stretchX = interpolate(dx, [0, MAX_PULL], [0, MAX_STRETCH], Extrapolation.CLAMP);
@@ -174,7 +181,7 @@ export function useBarMotion({
   }));
 
   const glowStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(glow.get(), [0, 1], [0.2, 0], Extrapolation.CLAMP),
+    opacity: reducedMotion ? 0 : interpolate(glow.get(), [0, 1], [0.2, 0], Extrapolation.CLAMP),
     transform: [
       { translateX: glowX.get() - CIRCLE_SIZE / 2 },
       { scale: interpolate(glow.get(), [0, 1], [1, 4], Extrapolation.CLAMP) },
