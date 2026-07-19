@@ -463,3 +463,25 @@ test('a malformed board is dropped rather than delivered half-empty', async () =
   assert.deepEqual(got, []);
   client.close();
 });
+
+// The `attention` response kind shipped missing from asResponse's hand-written whitelist, so
+// every pull hung until its 90s timeout while the push path made the card update anyway —
+// looking like a slow spinner rather than a dropped frame. This pins the reply path.
+test('an attention response resolves its pending request', async () => {
+  const got: unknown[] = [];
+  const { client, socket } = await makeClient();
+  socket().open();
+
+  client.attention((reply) => got.push(reply), { refresh: true });
+  const id = JSON.parse(socket().sent.at(-1)!).id as string;
+  socket().message({
+    requestId: id,
+    kind: 'attention',
+    board: { boards: [{ label: 'WORK', text: 'Ship it.' }], writtenAt: '2026-07-20T09:00:00.000Z' },
+  });
+
+  assert.deepEqual(got, [
+    { boards: [{ label: 'WORK', text: 'Ship it.' }], writtenAt: '2026-07-20T09:00:00.000Z' },
+  ]);
+  client.close();
+});

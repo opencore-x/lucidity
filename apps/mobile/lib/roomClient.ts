@@ -237,6 +237,9 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
   return null;
 }
 
+// NOTE: this list is hand-maintained and NOT derived from HarnessResponseSchema. A kind added to
+// the shared union but not here is dropped silently — the pending callback never fires and the
+// caller hangs until its timeout, which is exactly how `attention` shipped broken (#320).
 function asResponse(m: Record<string, unknown>): HarnessResponse | null {
   const k = m.kind;
   if (
@@ -247,7 +250,8 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
       k === 'repos' ||
       k === 'prs' ||
       k === 'config' ||
-      k === 'incident')
+      k === 'incident' ||
+      k === 'attention')
   ) {
     return m as unknown as HarnessResponse;
   }
