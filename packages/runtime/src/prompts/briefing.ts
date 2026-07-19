@@ -34,6 +34,19 @@ export interface BuildBriefingPromptInput {
 export const BOARD_DELIMITER = '===ATTENTION BOARD===';
 
 /**
+ * What the attention board should be, shared by both paths that produce one: appended after the
+ * delimiter on a `withBoard` briefing, and standing alone in {@link buildAttentionBoardPrompt}
+ * when the phone pulls a fresh board. One definition so the two can't drift into writing
+ * different things.
+ */
+const BOARD_INSTRUCTION = [
+  'attention board: the same day, but for a card on their phone home screen that',
+  'they read in about two seconds while unlocking. One or two short sentences.',
+  'Lead with the single thing that most deserves their attention right now. No',
+  'greeting, no sign-off, no markdown, no lists — just the sentences.',
+];
+
+/**
  * Split a `withBoard` briefing run into its two outputs.
  *
  * The board is `null` when the model didn't emit the delimiter, which is treated as "no board this
@@ -156,11 +169,26 @@ export function buildBriefingPrompt(input: BuildBriefingPromptInput): BriefingPr
   if (withBoard) {
     lines.push('');
     lines.push(`Then output the line ${BOARD_DELIMITER} on its own, and after it write the`);
-    lines.push('attention board: the same day, but for a card on their phone home screen that');
-    lines.push('they read in about two seconds while unlocking. One or two short sentences.');
-    lines.push('Lead with the single thing that most deserves their attention right now. No');
-    lines.push('greeting, no sign-off, no markdown, no lists — just the sentences.');
+    lines.push(...BOARD_INSTRUCTION);
   }
 
   return { systemPrompt, userPrompt: lines.join('\n') };
+}
+
+/**
+ * Assembles a board-only prompt for a phone-initiated refresh (#320).
+ *
+ * Same context as a briefing, same instruction, but without the briefing itself — a pull wants
+ * two sentences for a card, and making the model write a full briefing to throw the long half
+ * away would be paying for output nobody reads.
+ */
+export function buildAttentionBoardPrompt(input: BuildBriefingPromptInput): BriefingPrompt {
+  const base = buildBriefingPrompt({ ...input, withBoard: false });
+  const lines = base.userPrompt.split('\n');
+
+  // buildBriefingPrompt closes with its "write the briefing" instruction; swap that final
+  // directive for the board one, keeping every line of assembled context above it.
+  lines[lines.length - 1] = `Write only the ${BOARD_INSTRUCTION.join('\n')}`;
+
+  return { systemPrompt: base.systemPrompt, userPrompt: lines.join('\n') };
 }

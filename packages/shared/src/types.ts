@@ -85,6 +85,8 @@ import {
   HarnessStreamEventSchema,
   HarnessMessageSchema,
   AttentionBoardSchema,
+  AttentionRequestSchema,
+  AttentionResponseSchema,
 } from './schemas/harness.js';
 
 export type Task = z.infer<typeof TaskSchema>;
@@ -169,3 +171,5 @@ export type HarnessMessage = z.infer<typeof HarnessMessageSchema>;
 
 // Daemon → phone attention board (#320) — unsolicited, no requestId, not part of a turn.
 export type AttentionBoard = z.infer<typeof AttentionBoardSchema>;
+export type AttentionRequest = z.infer<typeof AttentionRequestSchema>;
+export type AttentionResponse = z.infer<typeof AttentionResponseSchema>;

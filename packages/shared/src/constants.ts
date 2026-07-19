@@ -66,6 +66,9 @@ export const HARNESS_REQUEST_KINDS = [
   'getConfig',
   'setConfig',
   'incident',
+  // Phone asks for the Dashboard's attention board (#320) — returns the cached one when it's
+  // still fresh, otherwise composes a new one.
+  'attention',
 ] as const;
 
 // Reasoning-effort levels the Claude Code CLI accepts (ascending). Mirrored on the
