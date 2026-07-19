@@ -29,7 +29,7 @@ export function AttentionCard({
       trailing={writtenAt ?? undefined}>
       <Text
         modifiers={[
-          font({ size: 25, weight: 'medium' }),
+          font({ size: 22, weight: 'medium' }),
           foregroundStyle(CARD_FG),
           lineSpacing(5),
           frame({ maxWidth: Infinity, alignment: 'leading' }),
