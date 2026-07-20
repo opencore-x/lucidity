@@ -26,8 +26,9 @@ const H_INSET = 16;
 const CONTENT_GAP = 18;
 /** Compact (title-less) nav bar. */
 const NAV_BAR_HEIGHT = 44;
-/** "Jump in" line plus its top margin. */
-const HEADING_BLOCK = 34;
+/** "Jump in" line plus its top margin. Tracks the `heading` style below — if the font size moves,
+ *  this has to move with it or the Deck gets sized against a heading that isn't there. */
+const HEADING_BLOCK = 26;
 /** Below this the Deck stops shrinking and the page is allowed to scroll instead — a card has to
  *  stay legible on a small device more than the row has to stay above the fold. */
 const MIN_DECK_HEIGHT = 320;
@@ -67,9 +68,7 @@ export default function DashboardScreen() {
   }, [refresh]);
 
   // Center into a readable column on a wide iPad; no-op on a phone (#304).
-  const contentWidth = largeScreen
-    ? Math.min(READABLE_CONTENT_WIDTH, windowWidth)
-    : windowWidth;
+  const contentWidth = largeScreen ? Math.min(READABLE_CONTENT_WIDTH, windowWidth) : windowWidth;
   const gutter = Math.max(0, (windowWidth - contentWidth) / 2);
   const deckWidth = contentWidth - H_INSET * 2;
 
@@ -79,12 +78,15 @@ export default function DashboardScreen() {
   // tab bar used to need its own allowance here; since GH #96 `insets.bottom` already includes it
   // (see BAR_RESERVED), so adding it again would shrink the Deck by a bar's height for nothing.
   const reserved =
-    insets.top + NAV_BAR_HEIGHT + insets.bottom + HEADING_BLOCK + JUMP_ROW_HEIGHT + CONTENT_GAP * 2 + 24;
+    insets.top +
+    NAV_BAR_HEIGHT +
+    insets.bottom +
+    HEADING_BLOCK +
+    JUMP_ROW_HEIGHT +
+    CONTENT_GAP * 2 +
+    24;
   const available = windowHeight - reserved;
-  const deckH = Math.max(
-    MIN_DECK_HEIGHT,
-    Math.min(preferredDeckHeight(deckWidth), available)
-  );
+  const deckH = Math.max(MIN_DECK_HEIGHT, Math.min(preferredDeckHeight(deckWidth), available));
 
   const headerRight = React.useCallback(() => <UserMenu />, []);
 
@@ -113,7 +115,10 @@ export default function DashboardScreen() {
           ) : null}
 
           <Text
-            style={[styles.heading, { color: COLORS[scheme].foreground, marginHorizontal: H_INSET }]}>
+            style={[
+              styles.heading,
+              { color: COLORS[scheme].foreground, marginHorizontal: H_INSET },
+            ]}>
             Jump in
           </Text>
 
@@ -133,7 +138,9 @@ const styles = StyleSheet.create({
   },
   heading: {
     fontFamily: NATIVE_FONTS.bold,
-    fontSize: 24,
+    // Deliberately smaller than a section title. It labels the squircle row rather than
+    // announcing it — the Deck above is the headline, and a 24pt line here competed with it.
+    fontSize: 17,
     // The page dots sit just under the Deck, so the heading needs air above it or it collides.
     marginTop: 4,
   },
