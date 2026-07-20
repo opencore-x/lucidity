@@ -78,6 +78,9 @@ const MENU_HEADER_BLOCK = 46;
 const MENU_DIVIDER_BLOCK = 9;
 /** Panel's own top padding, plus the same again at the bottom so the last row isn't flush. */
 const MENU_V_PADDING = 32;
+/** Deliberate empty space below the last row. Not needed for layout — the panel reads better
+ *  with room under the list than as a box shrink-wrapped to its contents. */
+const MENU_BOTTOM_GAP = 100;
 
 /**
  * Sized to its contents rather than the reference's flat 420.
@@ -86,7 +89,11 @@ const MENU_V_PADDING = 32;
  * empty air above the last item — which reads as a rendering bug rather than as space.
  */
 export const MENU_HEIGHT =
-  MENU_HEADER_BLOCK + MENU_DIVIDER_BLOCK + MENU_ITEM_HEIGHT * MENU_ITEM_COUNT + MENU_V_PADDING;
+  MENU_HEADER_BLOCK +
+  MENU_DIVIDER_BLOCK +
+  MENU_ITEM_HEIGHT * MENU_ITEM_COUNT +
+  MENU_V_PADDING +
+  MENU_BOTTOM_GAP;
 
 // --- Tab zones ---
 

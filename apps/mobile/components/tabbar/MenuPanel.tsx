@@ -60,13 +60,21 @@ const MenuItem = React.memo(function MenuItem({
     return { opacity: p, transform: [{ translateY: interpolate(p, [0, 1], [-10, 0]) }] };
   });
 
-  // A gesture-handler Tap rather than a Pressable. The pill above composes a 0ms LongPress with
-  // its pan so the pressed state registers before the pan clears its minimum distance, and that
-  // LongPress spans the whole pill — including this panel once it has expanded. It wins the
-  // touch, so a Pressable here never fires and the rows look dead. Tap composes with it instead.
+  // A gesture-handler Tap rather than a Pressable, and it commits from `onFinalize` rather than
+  // `onEnd` — both for the same reason.
+  //
+  // The pill above composes a 0ms LongPress with its pan so the pressed state registers before
+  // the pan clears its minimum distance, and that LongPress spans the whole pill, including this
+  // panel once it has expanded. It wins the touch. A Pressable never fires at all, and a Tap
+  // gets cancelled rather than ending — so `onEnd` doesn't run either, and the row looks dead
+  // while the pill's own glow still animates under your finger.
+  //
+  // `onFinalize` runs whether the gesture succeeded or was cancelled out from under it, which is
+  // the same reason TabIcon commits there. The cost is that a drag starting on a row and ending
+  // elsewhere still navigates; that's the trade the reference makes for the tab slots too.
   const tap = React.useMemo(
     () =>
-      Gesture.Tap().onEnd(() => {
+      Gesture.Tap().onFinalize(() => {
         scheduleOnRN(onPress, item.href);
       }),
     [onPress, item.href]
