@@ -201,10 +201,10 @@ export default function MenuPanel({
   return (
     <Animated.View style={[styles.container, containerStyle]} pointerEvents={'box-none'}>
       <Animated.View style={[styles.header, headerStyle]}>
-        {/* Not "Jump in" — the Dashboard's squircle row already owns that phrase, and two
-            surfaces reaching the same routes under the same heading reads as a duplicate rather
-            than as two ways in. */}
-        <Text style={styles.headerName}>Go to</Text>
+        {/* Not "Jump in" — the Dashboard's squircle row owns that phrase, and the same heading on
+            both surfaces reads as one duplicated thing rather than two ways in. "Everywhere else"
+            says what this list actually is: the destinations that didn't get a slot in the bar. */}
+        <Text style={styles.headerName}>Everywhere else</Text>
         <GestureDetector gesture={settingsTap}>
           <View style={styles.headerAction} accessibilityRole="link" accessibilityLabel="Settings">
             <Settings size={20} color={COLORS.textPrimary} strokeWidth={2.5} />
