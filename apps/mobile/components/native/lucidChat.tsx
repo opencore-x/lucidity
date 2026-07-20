@@ -774,14 +774,21 @@ function ToolLine({ tools, working }: { tools: ToolMark[]; working: boolean }) {
   );
 }
 
-/** Hidden-by-default disclosure for a coding turn's streamed working log (the long live narration
- *  the short summary replaces at settle — see AskMessage.log). A single native toggle keeps the
- *  transcript clean while leaving the full log one tap away. */
-function WorkingLog({ log, dark }: { log: string; dark: boolean }) {
-  const [open, setOpen] = React.useState(false);
+/** Disclosure for a coding turn's streamed working log (the long live narration the short summary
+ *  replaces at settle — see AskMessage.log).
+ *
+ *  Open while the turn is still streaming and folded once it settles: mid-turn the narration is
+ *  the only thing there is to read, so hiding it leaves you watching a spinner, but a finished
+ *  turn is better represented by its summary than by the log the summary replaced.
+ *
+ *  A tap pins the state from then on — `override` outranks the streaming default — so collapsing
+ *  a noisy log mid-turn sticks, and a log you opened after settle doesn't slam shut. */
+function WorkingLog({ log, dark, working }: { log: string; dark: boolean; working: boolean }) {
+  const [override, setOverride] = React.useState<boolean | null>(null);
+  const open = override ?? working;
   return (
     <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading]}>
-      <Button onPress={() => setOpen((v) => !v)} modifiers={[buttonStyle('plain')]}>
+      <Button onPress={() => setOverride(!open)} modifiers={[buttonStyle('plain')]}>
         <HStack spacing={4}>
           <Image systemName={open ? 'chevron.down' : 'chevron.right'} size={11} color={MUTED} />
           <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 })]}>
@@ -931,7 +938,7 @@ const LucidBubble = React.memo(function LucidBubble({
             {msg.diff.trim() ? <DiffBlock diff={msg.diff} dark={dark} /> : null}
           </>
         ) : null}
-        {msg.log ? <WorkingLog log={msg.log} dark={dark} /> : null}
+        {msg.log ? <WorkingLog log={msg.log} dark={dark} working={working} /> : null}
         {abnormal ? <TurnStatus state={msg.state} note={msg.note} hasBody /> : null}
         {resendButton}
         {msg.state === 'cancelled' ? (
