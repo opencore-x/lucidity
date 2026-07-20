@@ -570,8 +570,8 @@ export default function CodeScreen() {
               placeholder={
                 activeRepo
                   ? activeMode === 'in-place'
-                    ? 'Ask Lucid to code · your checkout'
-                    : 'Ask Lucid to code · worktree'
+                    ? 'In-place · Working on real files'
+                    : 'In worktree · Working on a copy of your files'
                   : 'Pick a repo…'
               }
               onSubmit={submit}
