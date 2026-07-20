@@ -13,7 +13,7 @@ import { interpolate } from 'react-native-reanimated';
  *
  *   reference                          ours
  *   ---------                          ----
- *   3 switchable tabs                  4 destinations (Dash, Projects, Search, Code)
+ *   3 switchable tabs                  4 destinations (Dash, Code, Projects, Search)
  *   in-pill circle (index 3, chevron)  the overflow trigger, chevron kept, moved to the middle
  *   detached search button             Lucid's detached capsule
  *
@@ -101,20 +101,20 @@ export const MENU_HEIGHT =
  * The pill's slots, left to right. `null` is the chevron circle — it toggles the menu rather than
  * navigating, so it has no route.
  *
- * The circle was pinned to the trailing edge, where the reference puts it. It's central now, which
- * moves Code to the trailing slot: Code and Lucid are the two conversation surfaces and they read
- * better adjacent, and a menu that opens from the middle of the bar isn't lopsided the way one
- * hinged off the right end was.
+ * The circle was pinned to the trailing edge, where the reference puts it. It's central now — a
+ * menu that opens from the middle of the bar isn't lopsided the way one hinged off the right end
+ * was — and Code sits second, next to the Dashboard, since between them they're most of what the
+ * bar is used for.
  *
  * `TABS` in LucidTabBar.tsx carries the icon and label for each slot at the SAME index. Reorder
  * one without the other and every icon points at the wrong destination.
  */
 export const SLOT_ROUTES: readonly (string | null)[] = [
   '(dashboard)',
-  '(projects)',
-  null,
-  '(search)',
   '(code)',
+  null,
+  '(projects)',
+  '(search)',
 ];
 
 export const SLOT_COUNT = SLOT_ROUTES.length;
