@@ -12,7 +12,7 @@ import { UserMenu } from '@/components/user-menu';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Deck, preferredDeckHeight } from '@/components/native/deck/Deck';
 import { useVisibleDeckPages } from '@/components/native/deck/registry';
-import { JumpRow, JUMP_ROW_HEIGHT } from '@/components/native/deck/JumpRow';
+import { JumpRow } from '@/components/native/deck/JumpRow';
 import { useAttentionFetch } from '@/hooks/useAttention';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
@@ -24,19 +24,11 @@ import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 const H_INSET = 16;
 /** Vertical gap between the Deck, the heading and the shortcut row. */
 const CONTENT_GAP = 18;
-/** Compact (title-less) nav bar. */
-const NAV_BAR_HEIGHT = 44;
-/** "Jump in" line plus its top margin. Tracks the `heading` style below — if the font size moves,
- *  this has to move with it or the Deck gets sized against a heading that isn't there. */
-const HEADING_BLOCK = 26;
-/** Below this the Deck stops shrinking and the page is allowed to scroll instead — a card has to
- *  stay legible on a small device more than the row has to stay above the fold. */
-const MIN_DECK_HEIGHT = 320;
 
 /**
  * Dashboard — the app's landing screen (#320).
  *
- * The shape is: one big 4:3 Deck you swipe through, then a row of squircle shortcuts. Opening
+ * The shape is: one big 3:4 Deck you swipe through, then a row of squircle shortcuts. Opening
  * the app used to drop you on a list of project folders, which told you nothing; the Deck exists
  * so the thing that actually knows what matters — Lucid — has somewhere to say it on the device
  * you actually open.
@@ -49,7 +41,7 @@ const MIN_DECK_HEIGHT = 320;
 export default function DashboardScreen() {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth } = useWindowDimensions();
   const largeScreen = useIsLargeScreen();
   const insets = useSafeAreaInsets();
   const pages = useVisibleDeckPages();
@@ -72,21 +64,15 @@ export default function DashboardScreen() {
   const gutter = Math.max(0, (windowWidth - contentWidth) / 2);
   const deckWidth = contentWidth - H_INSET * 2;
 
-  // Everything on this screen has to be reachable without scrolling — a dashboard you have to
-  // scroll isn't doing its job. So the Deck takes its preferred portrait height only if it fits,
-  // and otherwise shrinks to whatever is left once the chrome has taken its share. The floating
-  // tab bar used to need its own allowance here; since GH #96 `insets.bottom` already includes it
-  // (see BAR_RESERVED), so adding it again would shrink the Deck by a bar's height for nothing.
-  const reserved =
-    insets.top +
-    NAV_BAR_HEIGHT +
-    insets.bottom +
-    HEADING_BLOCK +
-    JUMP_ROW_HEIGHT +
-    CONTENT_GAP * 2 +
-    24;
-  const available = windowHeight - reserved;
-  const deckH = Math.max(MIN_DECK_HEIGHT, Math.min(preferredDeckHeight(deckWidth), available));
+  // Strictly the 3:4 portrait height, and nothing else gets a vote.
+  //
+  // This used to be clamped to whatever vertical space was left over, on the principle that a
+  // dashboard you have to scroll isn't doing its job. But the clamp distorted the card from both
+  // ends — Math.min squashed it when space was tight, and the MIN_DECK_HEIGHT floor stretched it
+  // back past the ratio on a short screen — so the card visibly changed shape depending on the
+  // device and on how much chrome happened to be around it. A card that keeps its proportions
+  // and scrolls is better than one that's always in frame and always slightly wrong.
+  const deckH = preferredDeckHeight(deckWidth);
 
   const headerRight = React.useCallback(() => <UserMenu />, []);
 
