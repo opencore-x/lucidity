@@ -39,7 +39,7 @@ export function TodayCard() {
   return (
     <CardShell icon="sun.max.fill" eyebrow="Today">
       {clear ? (
-        <Text modifiers={[font({ size: 25, weight: 'medium' }), foregroundStyle(CARD_FG_MUTED)]}>
+        <Text modifiers={[font({ size: 17, weight: 'medium' }), foregroundStyle(CARD_FG_MUTED)]}>
           Nothing due today.
         </Text>
       ) : (
@@ -56,10 +56,10 @@ export function TodayCard() {
 function Stat({ value, label, color }: { value: number; label: string; color: string }) {
   return (
     <VStack alignment="leading" spacing={0}>
-      <Text modifiers={[font({ size: 52, weight: 'bold' }), foregroundStyle(color)]}>
+      <Text modifiers={[font({ size: 34, weight: 'bold' }), foregroundStyle(color)]}>
         {String(value)}
       </Text>
-      <Text modifiers={[font({ size: 14 }), foregroundStyle(CARD_FG_MUTED)]}>{label}</Text>
+      <Text modifiers={[font({ size: 13 }), foregroundStyle(CARD_FG_MUTED)]}>{label}</Text>
     </VStack>
   );
 }

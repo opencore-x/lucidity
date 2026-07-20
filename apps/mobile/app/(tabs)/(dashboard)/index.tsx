@@ -104,9 +104,15 @@ export default function DashboardScreen() {
           <Text
             style={[
               styles.heading,
-              { color: COLORS[scheme].foreground, marginHorizontal: H_INSET },
+              {
+                color: COLORS[scheme].foreground,
+                marginHorizontal: H_INSET,
+                // Nudged past the row's own inset so the heading's left edge lines up with the
+                // squircle text rather than the tile edge.
+                marginLeft: H_INSET + 5,
+              },
             ]}>
-            Jump in
+            Tasks grouped by
           </Text>
 
           <JumpRow scheme={scheme} inset={H_INSET} />
@@ -127,7 +133,7 @@ const styles = StyleSheet.create({
     fontFamily: NATIVE_FONTS.bold,
     // Deliberately smaller than a section title. It labels the squircle row rather than
     // announcing it — the Deck above is the headline, and a 24pt line here competed with it.
-    fontSize: 17,
+    fontSize: 13,
     // The page dots sit just under the Deck, so the heading needs air above it or it collides.
     marginTop: 4,
   },
