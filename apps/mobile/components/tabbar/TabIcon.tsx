@@ -28,7 +28,7 @@ import {
  *
  * `isCircle` marks the overflow slot — a chevron in the reference and here too, ours toggling the
  * menu rather than the reference's own panel. It's a fixed-width circle rather than a flexing
- * zone, it toggles rather than navigates, and it sits mid-pill rather than at the trailing edge.
+ * zone, and it toggles rather than navigates. `CIRCLE_INDEX` says where it sits, not this file.
  *
  * The commit fires from `onFinalize` rather than `onEnd` deliberately: the pill's own pan gesture
  * runs simultaneously and can win, in which case `onEnd` never arrives and the tap is silently
