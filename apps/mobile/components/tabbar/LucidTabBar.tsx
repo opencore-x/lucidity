@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
@@ -121,6 +121,18 @@ export function LucidTabBar({
     menuProgress.set(withSpring(0, SPRING_MENU_CLOSE));
     setIsMenuOpen(false);
   }, [menuProgress]);
+
+  // Android's back gesture should dismiss the menu before it unwinds navigation — an open
+  // overlay that a back press ignores reads as the app being stuck. Returning true swallows the
+  // event so it doesn't also pop a screen. No-op on iOS, where BackHandler never fires.
+  useEffect(() => {
+    if (!isMenuOpen) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      closeMenu();
+      return true;
+    });
+    return () => sub.remove();
+  }, [isMenuOpen, closeMenu]);
 
   // Width/height/radius morph from pill to panel. Separate from the deformation, which rides on
   // an outer view inside TabBarPill.
