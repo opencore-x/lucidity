@@ -10,7 +10,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { AudioLines, Ellipsis, Folder, LayoutGrid, Search, Terminal } from 'lucide-react-native';
+import { AudioLines, ChevronUp, Folder, LayoutGrid, Search, Terminal } from 'lucide-react-native';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import GlassMaterial from './GlassMaterial';
 import { GlowOverlay } from './GlowOverlay';
@@ -51,7 +51,7 @@ import {
  * rewritten, because the source of truth is expo-router's navigation state. Everything else —
  * material, gestures, deformation, menu morph — is kept as close to the original as it goes.
  *
- * Slot mapping: four destinations, then a trailing `⋯` circle that toggles the menu instead of
+ * Slot mapping: four destinations, then a trailing chevron circle that toggles the menu instead of
  * navigating, then Lucid detached in the reference's search-button position. Lucid is detached
  * precisely because it is *not* a route — it fires the voice overlay on whatever screen you're
  * already reading, which is exactly what a native tab could never do (the native navigator emits
@@ -68,8 +68,10 @@ const TABS: PillTab[] = [
   { icon: Folder, label: 'Projects' },
   { icon: Terminal, label: 'Code' },
   { icon: Search, label: 'Search' },
-  // The trailing circle. Not a route — toggles the menu.
-  { icon: Ellipsis, label: 'More' },
+  // The trailing circle. Not a route — toggles the menu. A chevron rather than `⋯` because the
+  // panel comes up out of the pill and can also be dragged up into: `⋯` said "more of something"
+  // without saying where from, which left the drag with no affordance at all.
+  { icon: ChevronUp, label: 'More' },
 ];
 
 const LUCID_HALF = LUCID_BUTTON_SIZE / 2;

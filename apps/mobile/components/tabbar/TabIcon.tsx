@@ -26,7 +26,8 @@ import {
 /**
  * One slot in the pill (GH #96). Ported from the reference.
  *
- * `isCircle` marks the trailing slot — the reference's chevron, ours the `⋯` overflow trigger.
+ * `isCircle` marks the trailing slot — a chevron in the reference and here too, ours toggling the
+ * overflow menu rather than the reference's own panel.
  * It's a fixed-width circle rather than a flexing zone, and it toggles rather than navigates.
  *
  * The commit fires from `onFinalize` rather than `onEnd` deliberately: the pill's own pan gesture
@@ -126,6 +127,16 @@ export default function TabIcon({
     return { opacity: 1, transform: [{ translateX: 0 }, { scale: 1 }] };
   });
 
+  // The circle's chevron turns over as the menu opens, so the same slot reads as "up to open,
+  // down to close" rather than as one arrow that lies half the time.
+  //
+  // Spread across the first HALF of the open, not the whole of it: every icon has faded out by
+  // `mp 0.5` (see above), so a flip interpolated over [0, 1] would finish somewhere invisible and
+  // read as no flip at all. Landing it at 0.5 means it turns while it's still on screen.
+  const chevronStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${interpolate(menuProgress.get(), [0, 0.5], [0, 180], 'clamp')}deg` }],
+  }));
+
   // The selected pill hides while a drag is hovering something else, so there's only ever one
   // highlighted slot.
   const activeBgStyle = useAnimatedStyle(() => ({
@@ -152,9 +163,9 @@ export default function TabIcon({
         <Animated.View
           style={[styles.activeBackground, isCircle && styles.circleBackground, hoverBgStyle]}
         />
-        <View style={styles.iconWrapper}>
+        <Animated.View style={[styles.iconWrapper, isCircle && chevronStyle]}>
           <Icon size={ICON_SIZE} color={COLORS.iconDefault} strokeWidth={ICON_STROKE_WIDTH} />
-        </View>
+        </Animated.View>
       </Animated.View>
     </GestureDetector>
   );
