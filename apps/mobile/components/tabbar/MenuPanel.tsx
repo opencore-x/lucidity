@@ -1,4 +1,11 @@
-import { Sun, Flag, FolderKanban, NotebookText, type LucideIcon } from 'lucide-react-native';
+import {
+  Sun,
+  Flag,
+  FolderKanban,
+  NotebookText,
+  Settings,
+  type LucideIcon,
+} from 'lucide-react-native';
 import * as React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -165,6 +172,16 @@ export default function MenuPanel({
     }
   );
 
+  // onFinalize for the same reason the rows use it — the pill's LongPress cancels this Tap rather
+  // than letting it end.
+  const settingsTap = React.useMemo(
+    () =>
+      Gesture.Tap().onFinalize(() => {
+        scheduleOnRN(go, '/settings');
+      }),
+    [go]
+  );
+
   const containerStyle = useAnimatedStyle(() => {
     const p = menuProgress.get();
     return {
@@ -184,7 +201,15 @@ export default function MenuPanel({
   return (
     <Animated.View style={[styles.container, containerStyle]} pointerEvents={'box-none'}>
       <Animated.View style={[styles.header, headerStyle]}>
-        <Text style={styles.headerName}>Jump in</Text>
+        {/* Not "Jump in" — the Dashboard's squircle row already owns that phrase, and two
+            surfaces reaching the same routes under the same heading reads as a duplicate rather
+            than as two ways in. */}
+        <Text style={styles.headerName}>Go to</Text>
+        <GestureDetector gesture={settingsTap}>
+          <View style={styles.headerAction} accessibilityRole="link" accessibilityLabel="Settings">
+            <Settings size={20} color={COLORS.textPrimary} strokeWidth={2.5} />
+          </View>
+        </GestureDetector>
       </Animated.View>
       <Animated.View style={[styles.dividerContainer, headerStyle]}>
         <View style={styles.divider} />
@@ -216,6 +241,11 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '600',
     color: COLORS.textPrimary,
+  },
+  // Padded out beyond the glyph so the touch target clears 44pt without the icon looking large.
+  headerAction: {
+    padding: 12,
+    margin: -12,
   },
   dividerContainer: {
     paddingBottom: 8,
