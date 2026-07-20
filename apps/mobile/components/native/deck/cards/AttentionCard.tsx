@@ -8,9 +8,9 @@ import type { AttentionBoardEntry } from '@/stores/attentionStore';
 /**
  * One attention board — the reason the Deck exists (#320).
  *
- * Lucid writes these: short prose about what matters right now, set large enough to read at a
- * glance on unlock. Sentences, not a dashboard of counters — the whole point is that it reads
- * like something a person wrote, so the styling stays deliberately plain.
+ * Lucid writes these: short prose about what matters right now, set to read at a glance on
+ * unlock. Sentences, not a dashboard of counters — the whole point is that it reads like
+ * something a person wrote, so the styling stays deliberately plain.
  *
  * Content arrives from the daemon over the room socket and is cached on device, so a cold open
  * paints the last-known boards immediately instead of a spinner.
@@ -29,7 +29,7 @@ export function AttentionCard({
       trailing={writtenAt ?? undefined}>
       <Text
         modifiers={[
-          font({ size: 22, weight: 'medium' }),
+          font({ size: 16, weight: 'medium' }),
           foregroundStyle(CARD_FG),
           lineSpacing(5),
           frame({ maxWidth: Infinity, alignment: 'leading' }),

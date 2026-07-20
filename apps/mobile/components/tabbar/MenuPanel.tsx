@@ -25,10 +25,11 @@ import { MENU_ITEM_HEIGHT, COLORS } from './constants';
 /**
  * The panel the pill morphs into (GH #96). Ported from the reference, with our destinations.
  *
- * These are routes inside the `(dashboard)` stack rather than tabs, so they're reached with a
- * push and keep a working back button — the same way the Dashboard squircles reach them. They're
+ * Mostly routes inside the `(dashboard)` stack rather than tabs, so they're reached with a push
+ * and keep a working back button — the same way the Dashboard squircles reach them. They're
  * deliberately duplicated: the squircles are the way in from the screen you land on, this is the
- * way in from anywhere else. Keep this list and `JumpRow`'s DESTINATIONS in step.
+ * way in from anywhere else. This list is the superset — the squircle row is "tasks grouped by"
+ * and so drops Notes, which lives here only.
  *
  * The reference staggers a fixed seven items with seven separately-declared shared values,
  * because hooks can't be called in a loop. Ours does the same for three — if this list grows,
@@ -201,8 +202,8 @@ export default function MenuPanel({
   return (
     <Animated.View style={[styles.container, containerStyle]} pointerEvents={'box-none'}>
       <Animated.View style={[styles.header, headerStyle]}>
-        {/* Not "Jump in" — the Dashboard's squircle row owns that phrase, and the same heading on
-            both surfaces reads as one duplicated thing rather than two ways in. */}
+        {/* Deliberately not the Dashboard squircle row's heading — the same word on both surfaces
+            reads as one duplicated thing rather than two ways in. */}
         <Text style={styles.headerName}>Menu</Text>
         <GestureDetector gesture={settingsTap}>
           <View style={styles.headerAction} accessibilityRole="link" accessibilityLabel="Settings">

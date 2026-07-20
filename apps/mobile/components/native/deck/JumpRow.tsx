@@ -13,8 +13,8 @@ import {
 } from '@/lib/ui/modifiers';
 import { CARD_BG, CARD_FG } from './CardShell';
 
-export const SQUIRCLE_SIZE = 112;
-export const SQUIRCLE_RADIUS = 26;
+export const SQUIRCLE_SIZE = 88;
+export const SQUIRCLE_RADIUS = 20;
 /** Same charcoal as the Deck cards — the shortcuts read as siblings of the board above them. */
 const TILE_BG = CARD_BG;
 const TILE_FG = CARD_FG;
@@ -26,22 +26,26 @@ type SFSymbol = React.ComponentProps<typeof Image>['systemName'];
 type Destination = { id: string; label: string; icon: SFSymbol; href: string };
 
 /**
- * The three places that used to be tabs (#320).
+ * The three ways to group your tasks (#320).
  *
- * Milestones, Notes and Today lost their tab slots when the bar became
- * Dash · Projects · Code · Lucid (+ Search in its own pod), and landed here as squircles
- * instead. They're routes inside the Dashboard's own stack, so tapping one pushes with the tab
- * bar intact and a working back button — they're destinations now, not peers.
+ * Today, Projects and Milestones — the heading above the row ("Tasks grouped by") is what gives
+ * them their common shape, so anything added here should be another *grouping* of tasks rather
+ * than just another destination. Notes used to sit here and was dropped for exactly that reason:
+ * a note isn't a task. It's still reachable from the tab bar's overflow menu.
  *
- * Since GH #96 the tab bar's overflow menu reaches the same three routes. That's deliberate, not
- * a leftover: the menu is the way in from anywhere in the app, and these stay because the
- * Dashboard is where you land and shouldn't make you open a menu to get moving. Both entry
- * points push the same routes, so keep this list and `TabBarMenu`'s DESTINATIONS in step.
+ * Today and Milestones are routes inside the Dashboard's own stack, so they push with the tab bar
+ * intact and a working back button. Projects is the exception — it owns a tab, so tapping it
+ * switches tabs rather than pushing. `MenuPanel` already links it the same way.
+ *
+ * Since GH #96 that overflow menu reaches these routes too. That's deliberate, not a leftover:
+ * the menu is the way in from anywhere in the app, and these stay because the Dashboard is where
+ * you land and shouldn't make you open a menu to get moving. `MenuPanel`'s list is the superset —
+ * it keeps Notes — so the two aren't identical by design.
  */
 const DESTINATIONS: Destination[] = [
   { id: 'today', label: 'Today', icon: 'sun.max.fill', href: '/today' },
+  { id: 'projects', label: 'Projects', icon: 'folder.fill', href: '/projects' },
   { id: 'milestones', label: 'Milestones', icon: 'flag.fill', href: '/milestones' },
-  { id: 'notes', label: 'Notes', icon: 'note.text', href: '/notes' },
 ];
 
 /**
@@ -88,7 +92,7 @@ function Squircle({
       spacing={0}
       modifiers={[
         frame({ width: SQUIRCLE_SIZE, height: SQUIRCLE_SIZE, alignment: 'topLeading' }),
-        padding({ all: 14 }),
+        padding({ all: 12 }),
         // Explicit rounded background rather than `glassEffect`. On device both glassEffect's own
         // `shape: 'roundedRectangle'` and a following `clipShape` rendered hard square corners —
         // whereas `background(color, shapes.roundedRectangle(...))` is what visibly rounds the
@@ -97,9 +101,9 @@ function Squircle({
         contentShape(shapes.roundedRectangle({ cornerRadius: SQUIRCLE_RADIUS, roundedCornerStyle: 'continuous' })),
         onTapGesture(onPress),
       ]}>
-      <Image systemName={icon} size={22} color={TILE_FG} />
+      <Image systemName={icon} size={19} color={TILE_FG} />
       <Spacer />
-      <Text modifiers={[font({ size: 15, weight: 'semibold' }), foregroundStyle(TILE_FG)]}>
+      <Text modifiers={[font({ size: 13, weight: 'semibold' }), foregroundStyle(TILE_FG)]}>
         {label}
       </Text>
     </VStack>
