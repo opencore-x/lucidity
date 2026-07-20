@@ -202,9 +202,8 @@ export default function MenuPanel({
     <Animated.View style={[styles.container, containerStyle]} pointerEvents={'box-none'}>
       <Animated.View style={[styles.header, headerStyle]}>
         {/* Not "Jump in" — the Dashboard's squircle row owns that phrase, and the same heading on
-            both surfaces reads as one duplicated thing rather than two ways in. "Everywhere else"
-            says what this list actually is: the destinations that didn't get a slot in the bar. */}
-        <Text style={styles.headerName}>Everywhere else</Text>
+            both surfaces reads as one duplicated thing rather than two ways in. */}
+        <Text style={styles.headerName}>Advance Menu</Text>
         <GestureDetector gesture={settingsTap}>
           <View style={styles.headerAction} accessibilityRole="link" accessibilityLabel="Settings">
             <Settings size={20} color={COLORS.textPrimary} strokeWidth={2.5} />
