@@ -90,7 +90,8 @@ export default function DashboardScreen() {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
           contentContainerStyle={[
             styles.content,
-            // `insets.bottom` already clears the floating bar, so this only adds breathing room.
+            // The scene is already shortened by the floating bar (see `(tabs)/_layout.tsx`), and
+            // `insets.bottom` reads 0 in here because of it — this is breathing room, nothing more.
             { paddingHorizontal: gutter, paddingBottom: insets.bottom + 16 },
           ]}>
           {/* Nothing has anything to say — show the shortcuts alone rather than an empty board. */}

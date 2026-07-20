@@ -118,13 +118,15 @@ export const TAB_CENTER_XS = [
  * Vertical space the bar occupies above the safe-area inset.
  *
  * Single source of truth for "how much room does the tab bar need" — `(tabs)/_layout.tsx` adds it
- * to the bottom safe-area inset for everything below it, and the Toast adds it too since it
- * mounts outside that provider.
+ * to the bottom safe-area inset and shortens every scene by the sum, and the Toast adds it too
+ * since it mounts outside the tab shell entirely.
  *
- * It matters more than it looks. The old native `UITabBarController` propagated its own height
- * into the safe-area insets, and five screens render a SwiftUI `List` inside a `Host` with no
- * bottom padding of their own — they rely entirely on reading that inset. A JS bar contributes
- * nothing, so without this every one of those lists scrolls its last row under the bar, silently.
+ * It matters more than it looks. The old native `UITabBarController` shortened its scenes for us,
+ * and five screens render a SwiftUI `List` inside a `Host` with no bottom padding of their own —
+ * they rely entirely on where their frame lands. A JS bar shortens nothing on its own, so without
+ * this every one of those lists scrolls its last row under the bar, silently, and the chat docks
+ * its composer and fabs behind it. Note that it has to be paid in layout: a SwiftUI `Host` reads
+ * UIKit's safe area, so telling RN's safe-area context about the bar doesn't reach it.
  */
 export const BAR_RESERVED = PILL_HEIGHT + TAB_BAR_BOTTOM_PADDING - BAR_SAFE_AREA_OVERLAP;
 

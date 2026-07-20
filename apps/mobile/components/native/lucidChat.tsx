@@ -1477,7 +1477,8 @@ export function ChatSurface({
             A sibling of the composer's stack rather than a child, and declared AFTER it, so it both
             sits lower than the fab column can reach and hit-tests in front of the composer instead
             of behind it. The 18pt bottom padding is the whole budget: the Host's floor is the top of
-            the native tab bar, and flush against it the circle reads as touching the bar.
+            the tab bar — the scene is shortened to it, see `(tabs)/_layout.tsx` — and flush against
+            it the circle reads as touching the bar.
 
             Hidden for now: the tap fires but the transcript doesn't move (GH #116), and a dead
             control is worse than none. Everything below is intact behind SHOW_SCROLL_TO_BOTTOM. */}
