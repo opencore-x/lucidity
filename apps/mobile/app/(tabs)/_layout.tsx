@@ -55,20 +55,29 @@ function TabShell() {
   const attention = Array.from(needsAttention).some((s) => s !== '');
   const showAccessory = viewing === null && (working || attention);
 
-  const inflated = {
-    ...realInsets,
-    bottom: realInsets.bottom + BAR_RESERVED,
-  };
+  // How much of the screen the floating bar owns, measured from the very bottom.
+  const barClearance = realInsets.bottom + BAR_RESERVED;
+
+  // Inside a scene that's already been shortened by `barClearance` the home indicator is cleared
+  // too, so anything asking for the bottom inset from in there must get 0 — otherwise it adds the
+  // same 34pt a second time. Total clearance for an RN child is unchanged from the old inflated
+  // context (`realInsets.bottom + BAR_RESERVED`); it's just paid by the frame now, not the number.
+  const sceneInsets = { ...realInsets, bottom: 0 };
 
   return (
     <View style={{ flex: 1 }}>
-      {/* Every screen below this point — RN scroll views and the SwiftUI `List`s inside `Host`s
-          alike — sees a bottom inset that already accounts for the floating bar. The native tab
-          controller used to do this for us; an RN view doesn't, and the `List` screens carry no
-          bottom padding of their own, so without this their last row hides under the bar. */}
-      <SafeAreaInsetsContext.Provider value={inflated}>
+      <SafeAreaInsetsContext.Provider value={sceneInsets}>
         <Tabs
-          screenOptions={{ headerShown: false }}
+          // Every scene is shortened by exactly the space the bar occupies, rather than being told
+          // about it. Inflating the RN safe-area context — the first attempt — only reaches RN
+          // components that call `useSafeAreaInsets()`; it can't reach a SwiftUI `List` inside a
+          // `Host`, which reads UIKit's own safe area and so still ran its last row under the bar.
+          // Five screens are that shape (Today, Notes, Milestones, Projects, Search), and so is the
+          // chat: its `Host` floor is what the composer and fab column dock against, so both sat
+          // behind the bar. Shortening the scene's frame fixes every one of them at once, because
+          // UIKit derives each `Host`'s safe area from where its frame actually lands — which is
+          // exactly what `UITabBarController` was doing for us before the bar was hand-rolled.
+          screenOptions={{ headerShown: false, sceneStyle: { paddingBottom: barClearance } }}
           tabBar={(props) => (
             <LucidTabBar
               state={props.state}
