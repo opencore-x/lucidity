@@ -70,13 +70,21 @@ export function menuHeight(itemCount: number) {
   return MENU_ITEM_HEIGHT * itemCount + 24;
 }
 
-/** Total width the bar occupies, clamped so it centres rather than stretches on a large screen. */
+/**
+ * Total width the bar occupies, clamped so it centres rather than stretches on a large screen.
+ *
+ * Marked as a worklet because `zoneAtX` runs on the UI thread during a drag and reaches this
+ * through `tabZoneWidth` → `pillWidth`. Worklets can only call other worklets synchronously, so
+ * the whole chain has to be marked, not just the entry point.
+ */
 export function barWidth(windowWidth: number) {
+  'worklet';
   return Math.min(windowWidth - H_PADDING * 2, MAX_BAR_WIDTH);
 }
 
 /** The main pill's width — everything except Lucid's detached capsule and the gap before it. */
 export function pillWidth(windowWidth: number) {
+  'worklet';
   return barWidth(windowWidth) - LUCID_CAPSULE_SIZE - GAP;
 }
 
