@@ -23,7 +23,19 @@ import { interpolate } from 'react-native-reanimated';
  * `useWindowDimensions` and make the derived values functions of it.
  */
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+
+/**
+ * How tall the bar's container grows while the menu is open, so a dismiss backdrop has something
+ * to fill.
+ *
+ * The backdrop can't be a sibling of `<Tabs>` in the shell — anything rendered after it sits above
+ * the bar and swallows every tap meant for the pill. And it can't be sized with `top: 0` either:
+ * react-navigation's tab-bar slot collapses to zero height once our root is absolutely
+ * positioned, so `top: 0; bottom: 0` against it resolves to nothing. An explicit height is the
+ * one thing that reliably spans the screen from inside that slot.
+ */
+export const BACKDROP_HEIGHT = SCREEN_HEIGHT;
 
 export const TAB_BAR_HORIZONTAL_PADDING = 16;
 export const TAB_BAR_GAP = 12;

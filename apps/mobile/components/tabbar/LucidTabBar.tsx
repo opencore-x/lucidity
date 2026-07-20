@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
@@ -39,6 +39,7 @@ import {
   TABS_START,
   TAB_ZONE_WIDTH,
   ACCESSORY_HEIGHT,
+  BACKDROP_HEIGHT,
   liquidGlassTransform,
 } from './constants';
 
@@ -87,7 +88,8 @@ export function LucidTabBar({
   accessory?: ReactNode;
 }) {
   const menuProgress = useSharedValue(0);
-  const [, setIsMenuOpen] = useState(false);
+  // Drives the dismiss backdrop, so it has to be React state rather than only a shared value.
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
 
   const activeName = state.routes[state.index]?.name;
   const activeTab = Math.max(0, ROUTE_ORDER.indexOf(activeName ?? ''));
@@ -157,7 +159,23 @@ export function LucidTabBar({
   return (
     <View
       pointerEvents="box-none"
-      style={[styles.wrap, { paddingBottom: insets.bottom + TAB_BAR_BOTTOM_PADDING }]}>
+      style={[
+        styles.wrap,
+        { paddingBottom: insets.bottom + TAB_BAR_BOTTOM_PADDING },
+        // Only while the menu is open, so the bar doesn't sit under a full-screen box the rest of
+        // the time and steal touches from whatever's behind it.
+        isMenuOpen && { height: BACKDROP_HEIGHT, justifyContent: 'flex-end' },
+      ]}>
+      {isMenuOpen ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Dismiss menu"
+          // Absolute insets resolve against the padding box, so without cancelling the wrap's
+          // horizontal padding the backdrop leaves a live 16pt strip down each edge.
+          style={[StyleSheet.absoluteFill, { marginHorizontal: -TAB_BAR_HORIZONTAL_PADDING }]}
+          onPress={closeMenu}
+        />
+      ) : null}
       {/* Rides above the pill, where the native BottomAccessory used to sit. That container
           supplied the glass itself, which is why LucidAccessory draws no background of its own —
           so GlassMaterial has to supply it here. Its `Host` needs a definite width and a short,
