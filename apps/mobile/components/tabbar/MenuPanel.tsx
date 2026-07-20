@@ -203,7 +203,7 @@ export default function MenuPanel({
       <Animated.View style={[styles.header, headerStyle]}>
         {/* Not "Jump in" — the Dashboard's squircle row owns that phrase, and the same heading on
             both surfaces reads as one duplicated thing rather than two ways in. */}
-        <Text style={styles.headerName}>Advance Menu</Text>
+        <Text style={styles.headerName}>Menu</Text>
         <GestureDetector gesture={settingsTap}>
           <View style={styles.headerAction} accessibilityRole="link" accessibilityLabel="Settings">
             <Settings size={20} color={COLORS.textPrimary} strokeWidth={2.5} />

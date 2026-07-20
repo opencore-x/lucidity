@@ -10,7 +10,14 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { AudioLines, ChevronUp, Folder, LayoutGrid, Search, Terminal } from 'lucide-react-native';
+import {
+  AudioLines,
+  ChevronsUpDown,
+  Folder,
+  LayoutGrid,
+  Search,
+  Terminal,
+} from 'lucide-react-native';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import GlassMaterial from './GlassMaterial';
 import { GlowOverlay } from './GlowOverlay';
@@ -67,10 +74,11 @@ const TABS: PillTab[] = [
   { icon: Folder, label: 'Projects' },
   { icon: Terminal, label: 'Code' },
   { icon: Search, label: 'Search' },
-  // The circle. Not a route — toggles the menu. A chevron rather than `⋯` because the panel comes
-  // up out of the pill and can also be dragged up into: `⋯` said "more of something" without
-  // saying where from, which left the drag with no affordance at all.
-  { icon: ChevronUp, label: 'More' },
+  // The circle. Not a route — toggles the menu. A double chevron rather than `⋯` (which said
+  // "more of something" without saying where from, leaving the drag-up gesture with no affordance)
+  // and rather than a single one, which had to be animated to stop lying about the direction. The
+  // pair states both at rest: up expands, down collapses. Same glyph Linear uses for this.
+  { icon: ChevronsUpDown, label: 'More' },
 ];
 
 const LUCID_HALF = LUCID_BUTTON_SIZE / 2;
