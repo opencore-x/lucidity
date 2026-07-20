@@ -4,8 +4,7 @@ import { Tabs } from 'expo-router/js-tabs';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LucidProvider, useLucid } from '@/hooks/useLucidAsk';
 import { LucidTabBar } from '@/components/tabbar/LucidTabBar';
-import { TabBarMenu } from '@/components/tabbar/TabBarMenu';
-import { BAR_RESERVED } from '@/components/tabbar/geometry';
+import { BAR_RESERVED } from '@/components/tabbar/constants';
 import { LucidAccessory } from '@/components/native/LucidAccessory';
 import { VoiceOverlay } from '@/components/native/voice/VoiceOverlay';
 import { TranscriptSheet } from '@/components/native/voice/TranscriptSheet';
@@ -42,12 +41,7 @@ function TabShell() {
   const realInsets = useSafeAreaInsets();
   const openVoice = useVoiceOverlayStore((s) => s.openVoice);
   const voiceMode = useEnvStore((s) => s.voiceMode);
-  const { colorScheme } = useColorScheme();
-  const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const { sessions, viewing, needsAttention } = useLucid();
-  // Lives here rather than in the bar so the menu's dismiss backdrop can cover the whole screen;
-  // inside the bar it would be clipped to the bar's own absolute box.
-  const [menuOpen, setMenuOpen] = React.useState(false);
 
   // The accessory's visibility was the parent's job under NativeTabs and still is: it shows only
   // while you're OFF a transcript (`viewing === null`), where it's a status line and a
@@ -80,20 +74,13 @@ function TabShell() {
               state={props.state}
               navigation={props.navigation}
               insets={realInsets}
-              scheme={scheme}
               // Only the env toggle hides this, and that's deliberate. The old FAB also hid
               // itself on Code (which has its own composer) and while the overlay was up, but
               // the capsule is structural now — anything that hides it per-route or per-state
-              // resizes the pill underneath it. The overlay's scrim already covers the bar, and
+              // resizes the row next to it. The overlay's scrim already covers the bar, and
               // Code's composer is a different control for a different session.
               showLucid={voiceMode}
               onLucidPress={openVoice}
-              // Tapping the trigger toggles; dragging up *opens*. They're separate because a
-              // drag-up while the menu is already open would otherwise close it, which reads as
-              // the gesture failing rather than as a toggle.
-              onMenuPress={() => setMenuOpen((v) => !v)}
-              onMenuOpen={() => setMenuOpen(true)}
-              menuOpen={menuOpen}
               accessory={showAccessory ? <LucidAccessory /> : null}
             />
           )}>
@@ -103,12 +90,6 @@ function TabShell() {
           <Tabs.Screen name="(search)" />
         </Tabs>
       </SafeAreaInsetsContext.Provider>
-      <TabBarMenu
-        open={menuOpen}
-        onClose={() => setMenuOpen(false)}
-        insets={realInsets}
-        scheme={scheme}
-      />
       <VoiceOverlay />
       <TranscriptSheet />
     </View>
