@@ -1,6 +1,6 @@
 import { type LucideIcon } from 'lucide-react-native';
 import { useCallback, useMemo } from 'react';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
@@ -127,16 +127,6 @@ export default function TabIcon({
     return { opacity: 1, transform: [{ translateX: 0 }, { scale: 1 }] };
   });
 
-  // The circle's chevron turns over as the menu opens, so the same slot reads as "up to open,
-  // down to close" rather than as one arrow that lies half the time.
-  //
-  // Spread across the first HALF of the open, not the whole of it: every icon has faded out by
-  // `mp 0.5` (see above), so a flip interpolated over [0, 1] would finish somewhere invisible and
-  // read as no flip at all. Landing it at 0.5 means it turns while it's still on screen.
-  const chevronStyle = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${interpolate(menuProgress.get(), [0, 0.5], [0, 180], 'clamp')}deg` }],
-  }));
-
   // The selected pill hides while a drag is hovering something else, so there's only ever one
   // highlighted slot.
   const activeBgStyle = useAnimatedStyle(() => ({
@@ -163,9 +153,9 @@ export default function TabIcon({
         <Animated.View
           style={[styles.activeBackground, isCircle && styles.circleBackground, hoverBgStyle]}
         />
-        <Animated.View style={[styles.iconWrapper, isCircle && chevronStyle]}>
+        <View style={styles.iconWrapper}>
           <Icon size={ICON_SIZE} color={COLORS.iconDefault} strokeWidth={ICON_STROKE_WIDTH} />
-        </Animated.View>
+        </View>
       </Animated.View>
     </GestureDetector>
   );
