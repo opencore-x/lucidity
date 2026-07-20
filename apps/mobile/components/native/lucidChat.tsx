@@ -77,6 +77,8 @@ import type { ComposerImage } from '@/lib/imageAttachments';
 export const ACCENT = '#0A84FF';
 export const MUTED = '#8E8E93';
 export const YELLOW = '#FFCC00'; // a session with an unseen finished reply → attention dot
+const ADDED_GREEN = '#30D158'; // diffstat +N — reads on both schemes, unlike the darker #34C759
+const REMOVED_RED = '#FF453A'; // diffstat -N — deliberately NOT STOP_RED; nothing here is a control
 const WARN = '#FF9F0A'; // amber — a cut-off/errored reply (never the loud red we used to flash)
 const STOP_RED = '#FF3B30'; // the interrupt fab — the one destructive control in the column
 // Understated glass bubble for the user's own messages — a translucent charcoal
@@ -205,6 +207,22 @@ export function sessionBranchName(repoId: string): string {
 export function workspaceLabel(repoId: string, mode: WorkspaceMode, branch?: string): string {
   if (mode === 'in-place') return branch ? `${branch} · in place` : 'your checkout · in place';
   return sessionBranchName(repoId);
+}
+
+/** Added/removed line counts for a unified diff, the way `git diff --stat` counts them: the `+++`
+ *  and `---` file headers are markers, not content, so they don't count. Everything else — context
+ *  lines, `diff --git`, `@@` hunks — is neither. Counted on the FULL diff, before the display cap.
+ *
+ *  Parsed here rather than sent by the daemon: `code_result` only carries the diff string, and
+ *  turns already in a transcript would show nothing if this depended on a new wire field. */
+export function diffStat(diff: string): { added: number; removed: number } {
+  let added = 0;
+  let removed = 0;
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('+') && !line.startsWith('+++')) added++;
+    else if (line.startsWith('-') && !line.startsWith('---')) removed++;
+  }
+  return { added, removed };
 }
 
 /** What a coding turn actually did with its diff. Worktree mode commits onto Lucid's own branch;
@@ -744,6 +762,36 @@ function WorkingLog({ log, dark }: { log: string; dark: boolean }) {
   );
 }
 
+/** A coding turn's diff, as a tappable `+133 -12`. A full unified diff is unreadable on a phone —
+ *  it wraps every long line and pushes the rest of the transcript off screen — so the stat is the
+ *  resting state and the diff itself is one tap behind it, like {@link WorkingLog}. */
+function DiffBlock({ diff, dark }: { diff: string; dark: boolean }) {
+  const [open, setOpen] = React.useState(false);
+  const { added, removed } = React.useMemo(() => diffStat(diff), [diff]);
+  // The cap applies to what we RENDER; the stat above it counted the whole diff.
+  const shown = diff.length > 6000 ? diff.slice(0, 6000) + '\n…(truncated)' : diff;
+  return (
+    <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading]}>
+      <Button onPress={() => setOpen((v) => !v)} modifiers={[buttonStyle('plain')]}>
+        <HStack spacing={6}>
+          <Image systemName={open ? 'chevron.down' : 'chevron.right'} size={11} color={MUTED} />
+          <UIText
+            modifiers={[
+              foregroundStyle(ADDED_GREEN),
+              font({ size: 13, design: 'monospaced' }),
+            ]}>{`+${added}`}</UIText>
+          <UIText
+            modifiers={[
+              foregroundStyle(REMOVED_RED),
+              font({ size: 13, design: 'monospaced' }),
+            ]}>{`-${removed}`}</UIText>
+        </HStack>
+      </Button>
+      {open ? <MarkdownView content={'```diff\n' + shown + '\n```'} dark={dark} /> : null}
+    </VStack>
+  );
+}
+
 const LucidBubble = React.memo(function LucidBubble({
   msg,
   dark,
@@ -822,9 +870,6 @@ const LucidBubble = React.memo(function LucidBubble({
     );
   }
 
-  const diffForDisplay =
-    msg.diff && msg.diff.length > 6000 ? msg.diff.slice(0, 6000) + '\n…(truncated)' : msg.diff;
-
   return (
     <CopyContextMenu text={copyText} speakText={msg.text || undefined} dark={dark}>
       <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading]}>
@@ -851,9 +896,7 @@ const LucidBubble = React.memo(function LucidBubble({
             <UIText modifiers={[foregroundStyle(ACCENT), font({ size: 12 }), fullWidthLeading]}>
               {msg.diff.trim() ? turnOutcome(msg.mode, msg.branch) : 'No changes were needed.'}
             </UIText>
-            {msg.diff.trim() ? (
-              <MarkdownView content={'```diff\n' + diffForDisplay + '\n```'} dark={dark} />
-            ) : null}
+            {msg.diff.trim() ? <DiffBlock diff={msg.diff} dark={dark} /> : null}
           </>
         ) : null}
         {msg.log ? <WorkingLog log={msg.log} dark={dark} /> : null}
