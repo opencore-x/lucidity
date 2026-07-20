@@ -58,7 +58,7 @@ import {
  * rewritten, because the source of truth is expo-router's navigation state. Everything else —
  * material, gestures, deformation, menu morph — is kept as close to the original as it goes.
  *
- * Slot mapping: Dash, Projects, Code, Search, then a trailing chevron circle that toggles the menu
+ * Slot mapping: Dash, Code, Projects, Search, then a trailing chevron circle that toggles the menu
  * instead of navigating, then Lucid detached in the reference's search-button position. Lucid is
  * detached precisely because it is *not* a route — it fires the voice overlay on whatever screen
  * you're already reading, which is exactly what a native tab could never do (the navigator emits
@@ -71,8 +71,8 @@ import {
 /** Index-for-index with `SLOT_ROUTES` in constants.ts, which owns the order and the geometry. */
 const TABS: PillTab[] = [
   { icon: LayoutGrid, label: 'Dash' },
-  { icon: Folder, label: 'Projects' },
   { icon: Terminal, label: 'Code' },
+  { icon: Folder, label: 'Projects' },
   { icon: Search, label: 'Search' },
   // The circle. Not a route — toggles the menu. A double chevron rather than `⋯` (which said
   // "more of something" without saying where from, leaving the drag-up gesture with no affordance)

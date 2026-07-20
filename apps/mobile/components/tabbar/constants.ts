@@ -13,7 +13,7 @@ import { interpolate } from 'react-native-reanimated';
  *
  *   reference                          ours
  *   ---------                          ----
- *   3 switchable tabs                  4 destinations (Dash, Projects, Code, Search)
+ *   3 switchable tabs                  4 destinations (Dash, Code, Projects, Search)
  *   in-pill circle (index 3, chevron)  the overflow trigger, chevron kept
  *   detached search button             Lucid's detached capsule
  *
@@ -103,15 +103,16 @@ export const MENU_HEIGHT =
  *
  * The circle sits at the trailing edge, where the reference puts it. Centring it (and pushing Code
  * out to the tail) was tried and reverted: the four destinations read better in their own
- * uninterrupted run, with the one control that isn't a destination kept out at the end.
+ * uninterrupted run, with the one control that isn't a destination kept out at the end. Code takes
+ * the second slot within that run — it and the Dashboard are most of what the bar gets used for.
  *
  * `TABS` in LucidTabBar.tsx carries the icon and label for each slot at the SAME index. Reorder
  * one without the other and every icon points at the wrong destination.
  */
 export const SLOT_ROUTES: readonly (string | null)[] = [
   '(dashboard)',
-  '(projects)',
   '(code)',
+  '(projects)',
   '(search)',
   null,
 ];
