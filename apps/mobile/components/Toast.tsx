@@ -7,7 +7,7 @@ import { Button, Host, HStack, Spacer, Text } from '@expo/ui/swift-ui';
 import { buttonStyle, frame, glassEffect, padding } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useToastStore } from '@/stores/toastStore';
-import { BAR_RESERVED } from '@/components/tabbar/geometry';
+import { BAR_RESERVED } from '@/components/tabbar/constants';
 
 // Routes pushed at the root stack (no native tab bar). On these the toast sits snug
 // above the home indicator; everywhere else it clears the floating glass tab bar.

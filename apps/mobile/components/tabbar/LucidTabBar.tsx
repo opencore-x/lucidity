@@ -1,95 +1,100 @@
-import * as React from 'react';
-import { View, Pressable, Text, StyleSheet, useWindowDimensions } from 'react-native';
-import { BlurView } from 'expo-blur';
-import Animated from 'react-native-reanimated';
-import { GestureDetector } from 'react-native-gesture-handler';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  cancelAnimation,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
+import { AudioLines, Ellipsis, Folder, LayoutGrid, Search, Terminal } from 'lucide-react-native';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
-import { TabBarIcon, type IconName } from './TabBarIcon';
-import { useBarMotion } from './useBarMotion';
+import GlassMaterial from './GlassMaterial';
+import { GlowOverlay } from './GlowOverlay';
+import TabBarPill, { type PillTab } from './TabBarPill';
+import { selectionTick } from './haptics';
 import {
-  ACCESSORY_HEIGHT,
-  BAR_BOTTOM_MARGIN,
-  CIRCLE_SIZE,
-  GAP,
-  ICON_PADDING,
-  LUCID_CAPSULE_SIZE,
-  MENU_TRIGGER_WIDTH,
+  COLORS,
+  ICON_SIZE,
+  ICON_STROKE_WIDTH,
+  LUCID_BUTTON_SIZE,
+  MAX_SWITCHABLE_TAB,
+  MENU_BORDER_RADIUS,
+  MENU_DRAG_THRESHOLD,
+  MENU_HEIGHT,
+  PILL_BORDER_RADIUS,
   PILL_HEIGHT,
-  PILL_RADIUS,
-  barWidth,
-  pillWidth,
-} from './geometry';
-import { ACCENT, MUTED } from '../native/lucidChat';
-import { FONTS } from '@/lib/fonts';
+  PILL_WIDTH,
+  SPRING_BOUNCY,
+  SPRING_MENU_CLOSE,
+  SPRING_MENU_OPEN,
+  TAB_BAR_BOTTOM_PADDING,
+  TAB_BAR_GAP,
+  TAB_BAR_HORIZONTAL_PADDING,
+  TAB_COUNT,
+  TABS_END,
+  TABS_START,
+  TAB_ZONE_WIDTH,
+  ACCESSORY_HEIGHT,
+  liquidGlassTransform,
+} from './constants';
 
 /**
- * The custom tab bar (GH #96).
+ * The custom tab bar (GH #96), ported from SchroederNathan/linear-tab-bar.
  *
- * Deliberately plain RN rather than `@expo/ui` — the whole point of leaving `NativeTabs` is one
- * bar that renders the same on iOS, Android and web, and a SwiftUI tree can't do that. `expo-blur`
- * is the material instead of SwiftUI's `glassEffect` for the same reason.
+ * The reference drives everything from its own `useState(0)`; ours is the one part that had to be
+ * rewritten, because the source of truth is expo-router's navigation state. Everything else —
+ * material, gestures, deformation, menu morph — is kept as close to the original as it goes.
  *
- * Shape is a main pill holding the navigable tabs plus an overflow trigger, and Lucid detached in
- * its own capsule beside it. Lucid is detached precisely because it is *not* a route: it fires the
- * voice overlay on whatever screen you're already reading. That's the thing `NativeTabs` could
- * never express — expo-router's native tabs navigator emits `tabPress` without
- * `canPreventDefault` and dispatches `JUMP_TO` regardless, so a native trigger cannot be tapped
- * without navigating.
+ * Slot mapping: four destinations, then a trailing `⋯` circle that toggles the menu instead of
+ * navigating, then Lucid detached in the reference's search-button position. Lucid is detached
+ * precisely because it is *not* a route — it fires the voice overlay on whatever screen you're
+ * already reading, which is exactly what a native tab could never do (the native navigator emits
+ * `tabPress` without `canPreventDefault` and dispatches `JUMP_TO` regardless).
  *
- * Absolutely positioned so it floats over content the way the iOS 26 glass bar did. Nothing
- * reserves space for it automatically — `(tabs)/_layout.tsx` inflates the safe-area bottom inset
- * by `BAR_RESERVED` so both RN scroll views and the SwiftUI `List`s inside `Host`s clear it.
- *
- * `insets` comes in as a prop rather than from `useSafeAreaInsets()` because the bar renders
- * *inside* that inflated provider — reading context here would double-count the bar's own height.
+ * NOT ported: the reference's SearchBar — its morphing text input needs
+ * `react-native-keyboard-controller`, and our Search is a destination rather than an input.
  */
 
-type TabMeta = { label: string; icon: IconName };
+const ROUTE_ORDER = ['(dashboard)', '(projects)', '(code)', '(search)'];
 
-/** Keyed by route name. Anything not listed here is skipped, which is how routes that live in the
- *  overflow menu (Today, Milestones, Notes) stay out of the pill. */
-const TABS: Record<string, TabMeta> = {
-  '(dashboard)': { label: 'Dash', icon: 'square.grid.2x2.fill' },
-  '(projects)': { label: 'Projects', icon: 'folder.fill' },
-  '(code)': { label: 'Code', icon: 'terminal.fill' },
-  '(search)': { label: 'Search', icon: 'magnifyingglass' },
-};
+const TABS: PillTab[] = [
+  { icon: LayoutGrid, label: 'Dash' },
+  { icon: Folder, label: 'Projects' },
+  { icon: Terminal, label: 'Code' },
+  { icon: Search, label: 'Search' },
+  // The trailing circle. Not a route — toggles the menu.
+  { icon: Ellipsis, label: 'More' },
+];
 
-const ORDER = ['(dashboard)', '(projects)', '(code)', '(search)'];
+const LUCID_HALF = LUCID_BUTTON_SIZE / 2;
+const GLOW_SIZE = 120;
 
 export function LucidTabBar({
   state,
   navigation,
   insets,
-  scheme,
   showLucid,
   onLucidPress,
-  onMenuPress,
-  onMenuOpen,
-  menuOpen,
   accessory,
 }: Pick<BottomTabBarProps, 'state' | 'navigation'> & {
   insets: { bottom: number };
-  scheme: 'light' | 'dark';
   showLucid: boolean;
   onLucidPress: () => void;
-  onMenuPress: () => void;
-  onMenuOpen: () => void;
-  menuOpen: boolean;
-  accessory?: React.ReactNode;
+  accessory?: ReactNode;
 }) {
-  const { width } = useWindowDimensions();
-  const total = barWidth(width);
-  // Lucid's capsule only earns its width when voice is switched on; otherwise the pill takes the
-  // whole bar rather than leaving a gap where a control used to be.
-  const pill = showLucid ? pillWidth(width) : total;
+  const menuProgress = useSharedValue(0);
+  const [, setIsMenuOpen] = useState(false);
 
-  const routes = ORDER.filter((name) => state.routes.some((r) => r.name === name));
   const activeName = state.routes[state.index]?.name;
-  const activeIndex = Math.max(0, routes.indexOf(activeName ?? ''));
+  const activeTab = Math.max(0, ROUTE_ORDER.indexOf(activeName ?? ''));
 
-  const onTabPress = React.useCallback(
-    (name: string) => {
+  const setActiveTab = useCallback(
+    (index: number) => {
+      const name = ROUTE_ORDER[index];
       const route = state.routes.find((r) => r.name === name);
       if (!route) return;
       const event = navigation.emit({
@@ -97,202 +102,361 @@ export function LucidTabBar({
         target: route.key,
         canPreventDefault: true,
       });
-      // Unlike the native navigator, the JS one honours preventDefault — which is what makes a
-      // non-navigating slot possible at all. Kept here so tab screens can intercept later.
-      if (!event.defaultPrevented) {
-        navigation.navigate(route.name);
-      }
+      if (!event.defaultPrevented) navigation.navigate(route.name);
     },
     [navigation, state.routes]
   );
 
-  const onCommit = React.useCallback(
-    (index: number) => {
-      const name = routes[index];
-      if (name) onTabPress(name);
-    },
-    [routes, onTabPress]
-  );
+  const toggleMenu = useCallback(() => {
+    const opening = menuProgress.get() < 0.5;
+    cancelAnimation(menuProgress);
+    menuProgress.set(withSpring(opening ? 1 : 0, opening ? SPRING_MENU_OPEN : SPRING_MENU_CLOSE));
+    setIsMenuOpen(opening);
+  }, [menuProgress]);
 
-  const { gesture, pillStyle, indicatorStyle, glowStyle } = useBarMotion({
-    width,
-    tabCount: routes.length,
-    activeIndex,
-    onCommit,
-    onOpenMenu: onMenuOpen,
+  const closeMenu = useCallback(() => {
+    cancelAnimation(menuProgress);
+    menuProgress.set(withSpring(0, SPRING_MENU_CLOSE));
+    setIsMenuOpen(false);
+  }, [menuProgress]);
+
+  // Width/height/radius morph from pill to panel. Separate from the deformation, which rides on
+  // an outer view inside TabBarPill.
+  const pillAnimatedStyle = useAnimatedStyle(() => {
+    const mp = menuProgress.get();
+    if (mp > 0.01) {
+      return {
+        width: PILL_WIDTH,
+        height: interpolate(mp, [0, 0.1, 1], [PILL_HEIGHT, PILL_HEIGHT, MENU_HEIGHT]),
+        marginRight: TAB_BAR_GAP,
+        borderRadius: interpolate(mp, [0, 0.8], [PILL_BORDER_RADIUS, MENU_BORDER_RADIUS], 'clamp'),
+        // Do not retune piecemeal — the four points are what make it read as a squeeze.
+        transform: [{ scaleX: interpolate(mp, [0, 0.15, 0.5, 0.85], [1, 0.7, 0.85, 1], 'clamp') }],
+      };
+    }
+    return {
+      width: PILL_WIDTH,
+      height: PILL_HEIGHT,
+      marginRight: TAB_BAR_GAP,
+      borderRadius: PILL_BORDER_RADIUS,
+      transform: [{ scaleX: 1 }],
+    };
+  });
+
+  const gestures = usePillGestures(setActiveTab, menuProgress, toggleMenu);
+  const lucid = useLucidButtonGestures(onLucidPress);
+
+  const accessoryStyle = useAnimatedStyle(() => {
+    const mp = menuProgress.get();
+    return {
+      opacity: interpolate(mp, [0, 0.3], [1, 0], 'clamp'),
+      height: interpolate(mp, [0, 0.3], [ACCESSORY_HEIGHT + TAB_BAR_GAP, 0], 'clamp'),
+    };
   });
 
   return (
     <View
       pointerEvents="box-none"
-      style={[
-        styles.wrap,
-        { bottom: insets.bottom + BAR_BOTTOM_MARGIN, width: total, left: (width - total) / 2 },
-      ]}>
+      style={[styles.wrap, { paddingBottom: insets.bottom + TAB_BAR_BOTTOM_PADDING }]}>
       {/* Rides above the pill, where the native BottomAccessory used to sit. That container
-          supplied the Liquid Glass itself, which is why LucidAccessory draws no background of its
-          own — so the material has to come from here now. It also renders a `Host` with
-          `flex: 1`, so the slot needs a definite width and a short, fixed height or the single
-          line inside it overflows. */}
+          supplied the glass itself, which is why LucidAccessory draws no background of its own —
+          so GlassMaterial has to supply it here. Its `Host` needs a definite width and a short,
+          fixed height or the single line inside it overflows. Hidden while the menu is open, so
+          the 420pt panel doesn't grow up through it. */}
       {accessory ? (
-        <BlurView
-          intensity={80}
-          tint={scheme === 'dark' ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
-          style={[styles.accessory, { width: total }]}>
-          {accessory}
-        </BlurView>
+        <Animated.View style={accessoryStyle}>
+          <GlassMaterial borderRadius={ACCESSORY_HEIGHT / 2} style={styles.accessory}>
+            {accessory}
+          </GlassMaterial>
+        </Animated.View>
       ) : null}
-      <View style={styles.row}>
-        <GestureDetector gesture={gesture}>
-          <Animated.View style={[styles.pillWrap, { width: pill }, pillStyle]}>
-            <BlurView
-              intensity={80}
-              tint={scheme === 'dark' ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
-              accessibilityRole="tablist"
-              style={[styles.pill, { width: pill }]}>
-              {/* Behind the icons: the indicator that tracks your finger across zones, and the ripple
-            that expands from the release point once a tab commits. */}
-              <Animated.View
-                pointerEvents="none"
-                style={[styles.indicator, { backgroundColor: ACCENT + '26' }, indicatorStyle]}
-              />
-              <Animated.View
-                pointerEvents="none"
-                style={[styles.glow, { backgroundColor: ACCENT }, glowStyle]}
-              />
-              {routes.map((name) => {
-                const meta = TABS[name];
-                const focused = name === activeName;
-                return (
-                  <Pressable
-                    key={name}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: focused }}
-                    accessibilityLabel={meta.label}
-                    onPress={() => onTabPress(name)}
-                    style={styles.tab}>
-                    <TabBarIcon
-                      name={meta.icon}
-                      size={20}
-                      color={focused ? ACCENT : MUTED}
-                      scheme={scheme}
-                    />
-                    <Text
-                      style={[styles.label, { color: focused ? ACCENT : MUTED }]}
-                      numberOfLines={1}>
-                      {meta.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-              {/* The overflow trigger. Not a route — it owns the pill's trailing strip and opens the
-            menu in place, which is the other thing a native trigger could never do. */}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="More destinations"
-                accessibilityState={{ expanded: menuOpen }}
-                onPress={onMenuPress}
-                // The visible strip is narrower than Apple's 44pt minimum and can't grow without
-                // stealing width from the tabs, so the touch target is padded beyond the paint.
-                hitSlop={{ top: 0, bottom: 0, left: 8, right: 8 }}
-                style={styles.menuTrigger}>
-                <TabBarIcon
-                  name="ellipsis"
-                  size={18}
-                  color={menuOpen ? ACCENT : MUTED}
-                  scheme={scheme}
-                />
-              </Pressable>
-            </BlurView>
-          </Animated.View>
-        </GestureDetector>
+      <View style={styles.row} pointerEvents="box-none">
+        <TabBarPill
+          tabs={TABS}
+          activeTab={activeTab}
+          onTabPress={(index) => (index === TAB_COUNT ? toggleMenu() : setActiveTab(index))}
+          onMenuNavigate={closeMenu}
+          menuProgress={menuProgress}
+          pillAnimatedStyle={pillAnimatedStyle}
+          pillPressed={gestures.pillPressed}
+          overflowX={gestures.overflowX}
+          overflowY={gestures.overflowY}
+          touchX={gestures.touchX}
+          touchY={gestures.touchY}
+          glowProgress={gestures.glowProgress}
+          hoveredTab={gestures.hoveredTab}
+          panGesture={gestures.panGesture}
+        />
 
         {showLucid ? (
-          <BlurView
-            intensity={80}
-            tint={scheme === 'dark' ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'}
-            style={styles.lucid}>
-            <Pressable
+          <GestureDetector gesture={lucid.gesture}>
+            <Animated.View
               accessibilityRole="button"
               accessibilityLabel="Ask Lucid"
-              onPress={onLucidPress}
-              style={styles.lucidPress}>
-              <TabBarIcon name="waveform" size={24} color={ACCENT} scheme={scheme} />
-            </Pressable>
-          </BlurView>
+              style={lucid.style}>
+              <GlassMaterial borderRadius={LUCID_HALF} style={styles.lucid}>
+                <View style={styles.lucidInner}>
+                  <AudioLines
+                    size={ICON_SIZE}
+                    color={COLORS.iconDefault}
+                    strokeWidth={ICON_STROKE_WIDTH}
+                  />
+                </View>
+              </GlassMaterial>
+              <GlowOverlay
+                size={GLOW_SIZE}
+                id="lucidGlow"
+                touchX={lucid.touchX}
+                touchY={lucid.touchY}
+                glowProgress={lucid.glowProgress}
+              />
+            </Animated.View>
+          </GestureDetector>
         ) : null}
       </View>
     </View>
   );
 }
 
+/** Drag-across-the-pill, deformation and the menu pull. Ported from the reference. */
+function usePillGestures(
+  setActiveTab: (index: number) => void,
+  menuProgress: ReturnType<typeof useSharedValue<number>>,
+  toggleMenu: () => void
+) {
+  const pillPressed = useSharedValue(0);
+  const overflowX = useSharedValue(0);
+  const overflowY = useSharedValue(0);
+  const touchX = useSharedValue(PILL_WIDTH / 2);
+  const touchY = useSharedValue(PILL_HEIGHT / 2);
+  const glowProgress = useSharedValue(0);
+  const hoveredTab = useSharedValue(-1);
+  const menuTriggeredByDrag = useSharedValue(false);
+  const pendingTab = useSharedValue(-1);
+
+  const applyPendingTab = useCallback(() => {
+    const tab = pendingTab.get();
+    if (tab >= 0) {
+      setActiveTab(tab);
+      pendingTab.set(-1);
+    }
+  }, [setActiveTab, pendingTab]);
+
+  const detectAnyTab = useCallback((x: number) => {
+    'worklet';
+    if (x >= TABS_START && x < TABS_END) {
+      return Math.min(MAX_SWITCHABLE_TAB, Math.floor((x - TABS_START) / TAB_ZONE_WIDTH));
+    }
+    if (x >= TABS_END && x <= PILL_WIDTH) return TAB_COUNT;
+    return -1;
+  }, []);
+
+  const panGesture = useMemo(() => {
+    // 0ms long press catches the pressed state before the pan clears its minimum distance. Safe
+    // to compose here because the tab slots use gesture-handler Taps rather than Pressables —
+    // a LongPress over the pill would swallow Pressable touches.
+    const longPress = Gesture.LongPress()
+      .minDuration(0)
+      .onStart((e) => {
+        cancelAnimation(overflowX);
+        cancelAnimation(overflowY);
+        cancelAnimation(glowProgress);
+        touchX.set(e.x);
+        touchY.set(e.y);
+        pillPressed.set(withTiming(1, { duration: 80 }));
+        glowProgress.set(1);
+        hoveredTab.set(detectAnyTab(e.x));
+      });
+
+    const pan = Gesture.Pan()
+      .minDistance(10)
+      .onStart((e) => {
+        cancelAnimation(overflowX);
+        cancelAnimation(overflowY);
+        cancelAnimation(glowProgress);
+        touchX.set(e.x);
+        touchY.set(e.y);
+        pillPressed.set(withTiming(1, { duration: 80 }));
+        glowProgress.set(1);
+      })
+      .onUpdate((e) => {
+        touchX.set(e.x);
+        touchY.set(e.y);
+
+        let ovX = 0;
+        if (e.x < 0) ovX = e.x;
+        else if (e.x > PILL_WIDTH) ovX = e.x - PILL_WIDTH;
+
+        let ovY = 0;
+        if (e.y < 0) ovY = e.y;
+        else if (e.y > PILL_HEIGHT) ovY = e.y - PILL_HEIGHT;
+
+        overflowX.set(ovX);
+        overflowY.set(ovY);
+
+        // Latched: once the drag has become a menu pull, dragging back down doesn't silently
+        // turn it into a tab switch.
+        if (ovY < MENU_DRAG_THRESHOLD && !menuTriggeredByDrag.get() && menuProgress.get() < 0.5) {
+          menuTriggeredByDrag.set(true);
+          hoveredTab.set(-1);
+          scheduleOnRN(toggleMenu);
+          scheduleOnRN(selectionTick);
+          overflowX.set(withSpring(0, SPRING_BOUNCY));
+          overflowY.set(withSpring(0, SPRING_BOUNCY));
+          pillPressed.set(withTiming(0, { duration: 150 }));
+          return;
+        }
+
+        if (menuTriggeredByDrag.get()) return;
+
+        if (ovX === 0 && ovY === 0) {
+          const newTab = detectAnyTab(e.x);
+          if (newTab !== hoveredTab.get()) {
+            hoveredTab.set(newTab);
+            scheduleOnRN(selectionTick);
+          }
+        } else if (hoveredTab.get() !== -1) {
+          hoveredTab.set(-1);
+        }
+      })
+      .onEnd(() => {
+        const wasDragMenu = menuTriggeredByDrag.get();
+        menuTriggeredByDrag.set(false);
+
+        const commitTab = hoveredTab.get();
+        pillPressed.set(withTiming(0, { duration: 150 }));
+        glowProgress.set(withTiming(2, { duration: 300 }));
+        overflowX.set(withSpring(0, SPRING_BOUNCY));
+        overflowY.set(withSpring(0, SPRING_BOUNCY));
+
+        if (wasDragMenu) {
+          hoveredTab.set(-1);
+          return;
+        }
+
+        if (commitTab >= 0 && commitTab <= MAX_SWITCHABLE_TAB) {
+          pendingTab.set(commitTab);
+          scheduleOnRN(applyPendingTab);
+          scheduleOnRN(selectionTick);
+        } else {
+          hoveredTab.set(-1);
+          if (commitTab === TAB_COUNT) {
+            scheduleOnRN(toggleMenu);
+            scheduleOnRN(selectionTick);
+          }
+        }
+      });
+
+    return Gesture.Simultaneous(longPress, pan);
+  }, [
+    overflowX,
+    overflowY,
+    touchX,
+    touchY,
+    pillPressed,
+    glowProgress,
+    hoveredTab,
+    menuTriggeredByDrag,
+    detectAnyTab,
+    menuProgress,
+    toggleMenu,
+    pendingTab,
+    applyPendingTab,
+  ]);
+
+  return {
+    pillPressed,
+    overflowX,
+    overflowY,
+    touchX,
+    touchY,
+    glowProgress,
+    hoveredTab,
+    panGesture,
+  };
+}
+
+/** Lucid's detached capsule — same press/deform treatment as the reference's search button. */
+function useLucidButtonGestures(onPress: () => void) {
+  const pressed = useSharedValue(0);
+  const overflowX = useSharedValue(0);
+  const overflowY = useSharedValue(0);
+  const touchX = useSharedValue(LUCID_HALF);
+  const touchY = useSharedValue(PILL_HEIGHT / 2);
+  const glowProgress = useSharedValue(0);
+
+  const gesture = useMemo(() => {
+    const tap = Gesture.Tap()
+      .onBegin(() => {
+        touchX.set(LUCID_HALF);
+        touchY.set(PILL_HEIGHT / 2);
+        pressed.set(withTiming(1, { duration: 80 }));
+        cancelAnimation(glowProgress);
+        glowProgress.set(1);
+      })
+      .onFinalize(() => {
+        pressed.set(withTiming(0, { duration: 150 }));
+        glowProgress.set(withTiming(2, { duration: 300 }));
+        scheduleOnRN(selectionTick);
+        scheduleOnRN(onPress);
+      });
+
+    const pan = Gesture.Pan()
+      .minDistance(10)
+      .onUpdate((e) => {
+        touchX.set(e.x);
+        touchY.set(e.y);
+        let ovX = 0;
+        if (e.x < 0) ovX = e.x;
+        else if (e.x > LUCID_BUTTON_SIZE) ovX = e.x - LUCID_BUTTON_SIZE;
+        let ovY = 0;
+        if (e.y < 0) ovY = e.y;
+        else if (e.y > PILL_HEIGHT) ovY = e.y - PILL_HEIGHT;
+        overflowX.set(ovX);
+        overflowY.set(ovY);
+      })
+      .onEnd(() => {
+        overflowX.set(withSpring(0, SPRING_BOUNCY));
+        overflowY.set(withSpring(0, SPRING_BOUNCY));
+      });
+
+    return Gesture.Simultaneous(tap, pan);
+  }, [pressed, overflowX, overflowY, touchX, touchY, glowProgress, onPress]);
+
+  const style = useAnimatedStyle(() =>
+    liquidGlassTransform(
+      pressed.get(),
+      overflowX.get(),
+      overflowY.get(),
+      LUCID_HALF,
+      PILL_HEIGHT / 2
+    )
+  );
+
+  return { gesture, style, touchX, touchY, glowProgress };
+}
+
 const styles = StyleSheet.create({
   wrap: {
     position: 'absolute',
-    gap: GAP,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: TAB_BAR_HORIZONTAL_PADDING,
   },
   row: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: GAP,
+    alignItems: 'flex-end',
   },
   accessory: {
     height: ACCESSORY_HEIGHT,
-    borderRadius: ACCESSORY_HEIGHT / 2,
-    overflow: 'hidden',
-    justifyContent: 'center',
-  },
-  // The deformation lives on the wrapper rather than the BlurView: scaling a blur surface
-  // directly resamples the material and makes the backdrop visibly crawl.
-  pillWrap: {
-    height: PILL_HEIGHT,
-    borderRadius: PILL_RADIUS,
-  },
-  pill: {
-    height: PILL_HEIGHT,
-    borderRadius: PILL_RADIUS,
-    flexDirection: 'row',
-    alignItems: 'center',
-    overflow: 'hidden',
-  },
-  indicator: {
-    position: 'absolute',
-    left: 0,
-    width: CIRCLE_SIZE,
-    height: CIRCLE_SIZE,
-    borderRadius: CIRCLE_SIZE / 2,
-  },
-  glow: {
-    position: 'absolute',
-    left: 0,
-    width: CIRCLE_SIZE,
-    height: CIRCLE_SIZE,
-    borderRadius: CIRCLE_SIZE / 2,
-  },
-  tab: {
-    flex: 1,
-    height: PILL_HEIGHT,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 1,
-  },
-  menuTrigger: {
-    width: MENU_TRIGGER_WIDTH + ICON_PADDING * 2,
-    height: PILL_HEIGHT,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  label: {
-    fontFamily: FONTS.medium,
-    fontSize: 10,
+    marginBottom: TAB_BAR_GAP,
   },
   lucid: {
-    width: LUCID_CAPSULE_SIZE,
-    height: LUCID_CAPSULE_SIZE,
-    borderRadius: LUCID_CAPSULE_SIZE / 2,
-    overflow: 'hidden',
+    width: LUCID_BUTTON_SIZE,
+    height: LUCID_BUTTON_SIZE,
   },
-  lucidPress: {
+  lucidInner: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
