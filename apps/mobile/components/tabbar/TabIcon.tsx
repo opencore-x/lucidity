@@ -1,6 +1,6 @@
 import { type LucideIcon } from 'lucide-react-native';
 import { useCallback, useMemo } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
@@ -20,15 +20,15 @@ import {
   PILL_BORDER_RADIUS,
   PILL_HEIGHT,
   PILL_WIDTH,
-  TAB_CENTER_XS,
+  SLOT_CENTER_XS,
 } from './constants';
 
 /**
  * One slot in the pill (GH #96). Ported from the reference.
  *
- * `isCircle` marks the trailing slot — a chevron in the reference and here too, ours toggling the
- * overflow menu rather than the reference's own panel.
- * It's a fixed-width circle rather than a flexing zone, and it toggles rather than navigates.
+ * `isCircle` marks the overflow slot — a chevron in the reference and here too, ours toggling the
+ * menu rather than the reference's own panel. It's a fixed-width circle rather than a flexing
+ * zone, it toggles rather than navigates, and it sits mid-pill rather than at the trailing edge.
  *
  * The commit fires from `onFinalize` rather than `onEnd` deliberately: the pill's own pan gesture
  * runs simultaneously and can win, in which case `onEnd` never arrives and the tap is silently
@@ -77,7 +77,7 @@ export default function TabIcon({
     () =>
       Gesture.Tap()
         .onBegin(() => {
-          touchX.set(TAB_CENTER_XS[index]);
+          touchX.set(SLOT_CENTER_XS[index]);
           touchY.set(PILL_HEIGHT / 2);
           pillPressed.set(withTiming(1, { duration: 80 }));
           cancelAnimation(glowProgress);
@@ -115,7 +115,7 @@ export default function TabIcon({
   const iconAnimatedStyle = useAnimatedStyle(() => {
     const mp = menuProgress.get();
     if (mp > 0.01) {
-      const toCenter = PILL_WIDTH / 2 - TAB_CENTER_XS[index];
+      const toCenter = PILL_WIDTH / 2 - SLOT_CENTER_XS[index];
       return {
         opacity: interpolate(mp, [0.15, 0.5], [1, 0], 'clamp'),
         transform: [

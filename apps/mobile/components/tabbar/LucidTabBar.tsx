@@ -20,8 +20,8 @@ import {
   COLORS,
   ICON_SIZE,
   ICON_STROKE_WIDTH,
+  CIRCLE_INDEX,
   LUCID_BUTTON_SIZE,
-  MAX_SWITCHABLE_TAB,
   MENU_BORDER_RADIUS,
   MENU_DRAG_THRESHOLD,
   MENU_HEIGHT,
@@ -34,10 +34,10 @@ import {
   TAB_BAR_BOTTOM_PADDING,
   TAB_BAR_GAP,
   TAB_BAR_HORIZONTAL_PADDING,
-  TAB_COUNT,
-  TABS_END,
+  SLOT_COUNT,
+  SLOT_ROUTES,
+  SLOT_STARTS,
   TABS_START,
-  TAB_ZONE_WIDTH,
   ACCESSORY_HEIGHT,
   BACKDROP_HEIGHT,
   BAR_SAFE_AREA_OVERLAP,
@@ -51,8 +51,8 @@ import {
  * rewritten, because the source of truth is expo-router's navigation state. Everything else —
  * material, gestures, deformation, menu morph — is kept as close to the original as it goes.
  *
- * Slot mapping: four destinations, then a trailing chevron circle that toggles the menu instead of
- * navigating, then Lucid detached in the reference's search-button position. Lucid is detached
+ * Slot mapping: Dash, Projects, the chevron circle that toggles the menu instead of navigating,
+ * Search, Code — then Lucid detached in the reference's search-button position. Lucid is detached
  * precisely because it is *not* a route — it fires the voice overlay on whatever screen you're
  * already reading, which is exactly what a native tab could never do (the native navigator emits
  * `tabPress` without `canPreventDefault` and dispatches `JUMP_TO` regardless).
@@ -61,17 +61,16 @@ import {
  * `react-native-keyboard-controller`, and our Search is a destination rather than an input.
  */
 
-const ROUTE_ORDER = ['(dashboard)', '(projects)', '(code)', '(search)'];
-
+/** Index-for-index with `SLOT_ROUTES` in constants.ts, which owns the order and the geometry. */
 const TABS: PillTab[] = [
   { icon: LayoutGrid, label: 'Dash' },
   { icon: Folder, label: 'Projects' },
-  { icon: Terminal, label: 'Code' },
-  { icon: Search, label: 'Search' },
-  // The trailing circle. Not a route — toggles the menu. A chevron rather than `⋯` because the
-  // panel comes up out of the pill and can also be dragged up into: `⋯` said "more of something"
-  // without saying where from, which left the drag with no affordance at all.
+  // The circle. Not a route — toggles the menu. A chevron rather than `⋯` because the panel comes
+  // up out of the pill and can also be dragged up into: `⋯` said "more of something" without
+  // saying where from, which left the drag with no affordance at all.
   { icon: ChevronUp, label: 'More' },
+  { icon: Search, label: 'Search' },
+  { icon: Terminal, label: 'Code' },
 ];
 
 const LUCID_HALF = LUCID_BUTTON_SIZE / 2;
@@ -95,12 +94,12 @@ export function LucidTabBar({
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
   const activeName = state.routes[state.index]?.name;
-  const activeTab = Math.max(0, ROUTE_ORDER.indexOf(activeName ?? ''));
+  const activeTab = Math.max(0, SLOT_ROUTES.indexOf(activeName ?? ''));
 
   const setActiveTab = useCallback(
     (index: number) => {
-      const name = ROUTE_ORDER[index];
-      const route = state.routes.find((r) => r.name === name);
+      const name = SLOT_ROUTES[index];
+      const route = name ? state.routes.find((r) => r.name === name) : undefined;
       if (!route) return;
       const event = navigation.emit({
         type: 'tabPress',
@@ -215,7 +214,7 @@ export function LucidTabBar({
         <TabBarPill
           tabs={TABS}
           activeTab={activeTab}
-          onTabPress={(index) => (index === TAB_COUNT ? toggleMenu() : setActiveTab(index))}
+          onTabPress={(index) => (index === CIRCLE_INDEX ? toggleMenu() : setActiveTab(index))}
           onMenuNavigate={closeMenu}
           menuProgress={menuProgress}
           pillAnimatedStyle={pillAnimatedStyle}
@@ -283,12 +282,15 @@ function usePillGestures(
     }
   }, [setActiveTab, pendingTab]);
 
+  // Walked backwards rather than divided, because the slots are no longer a uniform grid: the
+  // circle is narrower than a tab zone and sits in the middle of them, so there's no single
+  // zone width to floor-divide by any more.
   const detectAnyTab = useCallback((x: number) => {
     'worklet';
-    if (x >= TABS_START && x < TABS_END) {
-      return Math.min(MAX_SWITCHABLE_TAB, Math.floor((x - TABS_START) / TAB_ZONE_WIDTH));
+    if (x < TABS_START || x > PILL_WIDTH) return -1;
+    for (let i = SLOT_COUNT - 1; i >= 0; i--) {
+      if (x >= SLOT_STARTS[i]) return i;
     }
-    if (x >= TABS_END && x <= PILL_WIDTH) return TAB_COUNT;
     return -1;
   }, []);
 
@@ -375,13 +377,13 @@ function usePillGestures(
           return;
         }
 
-        if (commitTab >= 0 && commitTab <= MAX_SWITCHABLE_TAB) {
+        if (commitTab >= 0 && commitTab !== CIRCLE_INDEX) {
           pendingTab.set(commitTab);
           scheduleOnRN(applyPendingTab);
           scheduleOnRN(selectionTick);
         } else {
           hoveredTab.set(-1);
-          if (commitTab === TAB_COUNT) {
+          if (commitTab === CIRCLE_INDEX) {
             scheduleOnRN(toggleMenu);
             scheduleOnRN(selectionTick);
           }
