@@ -498,13 +498,13 @@ const UserBubble = React.memo(function UserBubble({
 }) {
   return (
     <VStack
-      alignment="trailing"
+      alignment="leading"
       spacing={6}
-      modifiers={[frame({ maxWidth: Infinity, alignment: 'trailing' })]}>
+      modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
       {images && images.length > 0 ? (
-        // Echo the photos the user attached, above their text — a trailing-aligned strip so the
-        // thumbnails hug the right edge like the bubble. Local file uris (already downscaled).
-        <HStack spacing={6} modifiers={[frame({ maxWidth: Infinity, alignment: 'trailing' })]}>
+        // Echo the photos the user attached, above their text — a leading-aligned strip so the
+        // thumbnails hug the left edge like the bubble. Local file uris (already downscaled).
+        <HStack spacing={6} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
           {images.map((img) => (
             <Image
               key={img.uri}
@@ -1395,8 +1395,8 @@ export function ChatSurface({
               )
             )}
             {/* Reserves the room the composer + fabs float over — their measured height, so the
-                newest message clears the fab column instead of hiding behind it (user bubbles are
-                right-aligned, which is exactly where the fabs sit). Doubles as the scroll target:
+                newest message clears the fab column instead of hiding behind it. Doubles as the
+                scroll target:
                 anchoring THIS to the container's bottom lands on the true end of the scroll. An id
                 on the last bubble instead would park it under the composer.
 
