@@ -13,8 +13,8 @@ import { interpolate } from 'react-native-reanimated';
  *
  *   reference                          ours
  *   ---------                          ----
- *   3 switchable tabs                  4 destinations (Dash, Projects, Code, Search)
- *   in-pill circle (index 3, chevron)  the overflow trigger, chevron kept
+ *   3 switchable tabs                  4 destinations (Dash, Projects, Search, Code)
+ *   in-pill circle (index 3, chevron)  the overflow trigger, chevron kept, moved to the middle
  *   detached search button             Lucid's detached capsule
  *
  * KNOWN DEVIATION TO FIX LATER: `Dimensions.get('window')` is read once at module scope, exactly
@@ -97,22 +97,57 @@ export const MENU_HEIGHT =
 
 // --- Tab zones ---
 
-/** Dash, Projects, Code, Search. The chevron circle is index TAB_COUNT and isn't switchable. */
-export const TAB_COUNT = 4;
-export const MAX_SWITCHABLE_TAB = TAB_COUNT - 1;
+/**
+ * The pill's slots, left to right. `null` is the chevron circle — it toggles the menu rather than
+ * navigating, so it has no route.
+ *
+ * The circle was pinned to the trailing edge, where the reference puts it. It's central now, which
+ * moves Code to the trailing slot: Code and Lucid are the two conversation surfaces and they read
+ * better adjacent, and a menu that opens from the middle of the bar isn't lopsided the way one
+ * hinged off the right end was.
+ *
+ * `TABS` in LucidTabBar.tsx carries the icon and label for each slot at the SAME index. Reorder
+ * one without the other and every icon points at the wrong destination.
+ */
+export const SLOT_ROUTES: readonly (string | null)[] = [
+  '(dashboard)',
+  '(projects)',
+  null,
+  '(search)',
+  '(code)',
+];
+
+export const SLOT_COUNT = SLOT_ROUTES.length;
+export const CIRCLE_INDEX = SLOT_ROUTES.indexOf(null);
+/** Every slot that is a destination — i.e. all of them but the circle. */
+export const TAB_COUNT = SLOT_COUNT - 1;
 export const CIRCLE_SIZE = PILL_HEIGHT - 8;
 
 export const TABS_START = ICON_PADDING;
-export const TABS_END = PILL_WIDTH - ICON_PADDING - CIRCLE_SIZE;
-export const TAB_ZONE_WIDTH = (TABS_END - TABS_START) / TAB_COUNT;
+/** Destination slots flex and share what the fixed-width circle leaves; the same split the
+ *  flexbox row in TabBarPill arrives at, which is what keeps these zones over their icons. */
+export const TAB_ZONE_WIDTH = (PILL_WIDTH - 2 * ICON_PADDING - CIRCLE_SIZE) / TAB_COUNT;
 
 export const MENU_DRAG_THRESHOLD = -50;
 
-/** Centre x of each tab zone, with the trailing circle's centre as the final entry. */
-export const TAB_CENTER_XS = [
-  ...Array.from({ length: TAB_COUNT }, (_, i) => TABS_START + TAB_ZONE_WIDTH * (i + 0.5)),
-  PILL_WIDTH - ICON_PADDING - CIRCLE_SIZE / 2,
-] as const;
+const SLOT_WIDTHS = SLOT_ROUTES.map((route) => (route === null ? CIRCLE_SIZE : TAB_ZONE_WIDTH));
+
+const SLOT_GEOMETRY = SLOT_WIDTHS.reduce(
+  (acc, width) => {
+    acc.starts.push(acc.x);
+    acc.centers.push(acc.x + width / 2);
+    acc.x += width;
+    return acc;
+  },
+  { x: TABS_START, starts: [] as number[], centers: [] as number[] }
+);
+
+/** Left edge of each slot. Hit-testing walks these backwards, so the last slot absorbs the
+ *  trailing padding — nothing inside the pill is dead to a drag. */
+export const SLOT_STARTS: readonly number[] = SLOT_GEOMETRY.starts;
+/** Centre x of each slot: where a tap's glow is seeded, and what the icons collapse away from
+ *  when the pill morphs into the panel. */
+export const SLOT_CENTER_XS: readonly number[] = SLOT_GEOMETRY.centers;
 
 /**
  * Vertical space the bar occupies above the safe-area inset.

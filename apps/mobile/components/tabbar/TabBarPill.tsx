@@ -13,6 +13,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { type LucideIcon } from 'lucide-react-native';
 import {
+  CIRCLE_INDEX,
   ICON_PADDING,
   MENU_BORDER_RADIUS,
   PILL_BORDER_RADIUS,
@@ -105,10 +106,10 @@ export default function TabBarPill({
                   index={index}
                   icon={tab.icon}
                   label={tab.label}
-                  isActive={index < tabs.length - 1 && activeTab === index}
+                  isActive={index !== CIRCLE_INDEX && activeTab === index}
                   onPress={onTabPress}
                   menuProgress={menuProgress}
-                  isCircle={index === tabs.length - 1}
+                  isCircle={index === CIRCLE_INDEX}
                   pillPressed={pillPressed}
                   touchX={touchX}
                   touchY={touchY}
