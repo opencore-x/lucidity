@@ -1,6 +1,8 @@
-import { Sun, Flag, NotebookText, type LucideIcon } from 'lucide-react-native';
+import { Sun, Flag, FolderKanban, NotebookText, type LucideIcon } from 'lucide-react-native';
 import * as React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { scheduleOnRN } from 'react-native-worklets';
 import Animated, {
   interpolate,
   useAnimatedReaction,
@@ -30,6 +32,9 @@ type MenuItemData = { icon: LucideIcon; label: string; href: string };
 
 const MENU_ITEMS: MenuItemData[] = [
   { icon: Sun, label: 'Today', href: '/today' },
+  // Projects also has its own tab, and keeps it. The tab is how you get there while browsing;
+  // this is how you get there from inside a pushed screen without walking back out first.
+  { icon: FolderKanban, label: 'Projects', href: '/projects' },
   { icon: Flag, label: 'Milestones', href: '/milestones' },
   { icon: NotebookText, label: 'Notes', href: '/notes' },
 ];
@@ -55,17 +60,28 @@ const MenuItem = React.memo(function MenuItem({
     return { opacity: p, transform: [{ translateY: interpolate(p, [0, 1], [-10, 0]) }] };
   });
 
+  // A gesture-handler Tap rather than a Pressable. The pill above composes a 0ms LongPress with
+  // its pan so the pressed state registers before the pan clears its minimum distance, and that
+  // LongPress spans the whole pill — including this panel once it has expanded. It wins the
+  // touch, so a Pressable here never fires and the rows look dead. Tap composes with it instead.
+  const tap = React.useMemo(
+    () =>
+      Gesture.Tap().onEnd(() => {
+        scheduleOnRN(onPress, item.href);
+      }),
+    [onPress, item.href]
+  );
+
   return (
-    <Animated.View style={style}>
-      <Pressable
+    <GestureDetector gesture={tap}>
+      <Animated.View
         accessibilityRole="link"
         accessibilityLabel={item.label}
-        onPress={() => onPress(item.href)}
-        style={styles.menuItem}>
+        style={[styles.menuItem, style]}>
         <Icon size={20} color={COLORS.iconDefault} strokeWidth={2.5} />
         <Text style={styles.menuItemLabel}>{item.label}</Text>
-      </Pressable>
-    </Animated.View>
+      </Animated.View>
+    </GestureDetector>
   );
 });
 
@@ -81,7 +97,11 @@ export default function MenuPanel({
   const item0 = useSharedValue(0);
   const item1 = useSharedValue(0);
   const item2 = useSharedValue(0);
-  const itemProgresses = React.useMemo(() => [item0, item1, item2], [item0, item1, item2]);
+  const item3 = useSharedValue(0);
+  const itemProgresses = React.useMemo(
+    () => [item0, item1, item2, item3],
+    [item0, item1, item2, item3]
+  );
   const wasOpen = useSharedValue(false);
 
   const go = React.useCallback(
@@ -112,20 +132,26 @@ export default function MenuPanel({
         itemProgresses[2].set(
           withDelay(3 * STAGGER_IN_MS, withTiming(1, { duration: ITEM_IN_DURATION }))
         );
+        itemProgresses[3].set(
+          withDelay(4 * STAGGER_IN_MS, withTiming(1, { duration: ITEM_IN_DURATION }))
+        );
       } else if (!goingUp && current < 0.95 && wasOpen.get()) {
         wasOpen.set(false);
         // Reverse order on the way out — bottom item leaves first.
-        itemProgresses[2].set(
+        itemProgresses[3].set(
           withDelay(0 * STAGGER_OUT_MS, withTiming(0, { duration: ITEM_OUT_DURATION }))
         );
-        itemProgresses[1].set(
+        itemProgresses[2].set(
           withDelay(1 * STAGGER_OUT_MS, withTiming(0, { duration: ITEM_OUT_DURATION }))
         );
-        itemProgresses[0].set(
+        itemProgresses[1].set(
           withDelay(2 * STAGGER_OUT_MS, withTiming(0, { duration: ITEM_OUT_DURATION }))
         );
-        headerProgress.set(
+        itemProgresses[0].set(
           withDelay(3 * STAGGER_OUT_MS, withTiming(0, { duration: ITEM_OUT_DURATION }))
+        );
+        headerProgress.set(
+          withDelay(4 * STAGGER_OUT_MS, withTiming(0, { duration: ITEM_OUT_DURATION }))
         );
       }
     }

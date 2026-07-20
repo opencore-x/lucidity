@@ -40,6 +40,7 @@ import {
   TAB_ZONE_WIDTH,
   ACCESSORY_HEIGHT,
   BACKDROP_HEIGHT,
+  BAR_SAFE_AREA_OVERLAP,
   liquidGlassTransform,
 } from './constants';
 
@@ -173,7 +174,15 @@ export function LucidTabBar({
       pointerEvents="box-none"
       style={[
         styles.wrap,
-        { paddingBottom: insets.bottom + TAB_BAR_BOTTOM_PADDING },
+        // Clamped: on a device with no home-indicator inset the overlap would otherwise push the
+        // bar off the bottom edge. BAR_RESERVED subtracts the same overlap, so content clearance
+        // tracks the bar's real position rather than drifting from it.
+        {
+          paddingBottom: Math.max(
+            0,
+            insets.bottom + TAB_BAR_BOTTOM_PADDING - BAR_SAFE_AREA_OVERLAP
+          ),
+        },
         // Only while the menu is open, so the bar doesn't sit under a full-screen box the rest of
         // the time and steal touches from whatever's behind it.
         isMenuOpen && { height: BACKDROP_HEIGHT, justifyContent: 'flex-end' },

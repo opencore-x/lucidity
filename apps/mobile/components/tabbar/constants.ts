@@ -55,10 +55,38 @@ export const PILL_WIDTH = TOTAL_WIDTH - TAB_BAR_GAP - LUCID_BUTTON_SIZE;
 
 export const TAB_BAR_BOTTOM_PADDING = 8;
 
+/**
+ * How far the bar dips into the bottom safe area.
+ *
+ * The home-indicator inset is sized for content that must not be obscured, which is generous for
+ * a floating bar you're meant to touch — sitting fully clear of it leaves the bar looking like it
+ * has drifted up the screen. Clamped at the use site so a device with no inset can't push the bar
+ * off the bottom edge.
+ */
+export const BAR_SAFE_AREA_OVERLAP = 20;
+
 export const MENU_WIDTH = TOTAL_WIDTH;
-export const MENU_HEIGHT = 420;
 export const MENU_BORDER_RADIUS = 38;
 export const MENU_ITEM_HEIGHT = 48;
+
+/** Must match MENU_ITEMS.length in MenuPanel.tsx — the stagger declares one shared value per row
+ *  (hooks can't be called in a loop), so adding a destination means editing both. */
+export const MENU_ITEM_COUNT = 4;
+/** Header row plus its bottom padding. */
+const MENU_HEADER_BLOCK = 46;
+/** Divider plus its bottom padding. */
+const MENU_DIVIDER_BLOCK = 9;
+/** Panel's own top padding, plus the same again at the bottom so the last row isn't flush. */
+const MENU_V_PADDING = 32;
+
+/**
+ * Sized to its contents rather than the reference's flat 420.
+ *
+ * The reference carries seven rows; ours carries four, and a fixed 420 leaves the panel mostly
+ * empty air above the last item — which reads as a rendering bug rather than as space.
+ */
+export const MENU_HEIGHT =
+  MENU_HEADER_BLOCK + MENU_DIVIDER_BLOCK + MENU_ITEM_HEIGHT * MENU_ITEM_COUNT + MENU_V_PADDING;
 
 // --- Tab zones ---
 
@@ -91,7 +119,7 @@ export const TAB_CENTER_XS = [
  * bottom padding of their own — they rely entirely on reading that inset. A JS bar contributes
  * nothing, so without this every one of those lists scrolls its last row under the bar, silently.
  */
-export const BAR_RESERVED = PILL_HEIGHT + TAB_BAR_BOTTOM_PADDING;
+export const BAR_RESERVED = PILL_HEIGHT + TAB_BAR_BOTTOM_PADDING - BAR_SAFE_AREA_OVERLAP;
 
 // --- Theme ---
 
