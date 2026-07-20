@@ -422,11 +422,27 @@ function SelectTextSheet({
   );
 }
 
+/** Rough length past which a bubble is taller than the screen, so iOS's default lift — a snapshot
+ *  of the WHOLE trigger, scaled to fit — squashes it into an unreadable strip. Character count is
+ *  a proxy for height (markdown and code blocks make the real thing unknowable from JS), and it
+ *  only has to be roughly right: too low costs a bounded preview on a bubble that would have lifted
+ *  fine, too high costs the strip we're fixing. */
+const LIFT_SQUASH_CHARS = 700;
+
+/** How much of a long reply the lift shows before trailing off. Tuned to stay shorter than the
+ *  menu itself so the platter never grows taller than the screen and re-triggers the squash. */
+const LIFT_PREVIEW_LINES = 12;
+
 /** Wrap a message in the native long-press context menu — SwiftUI gives the lift,
  *  blur backdrop, and haptic for free. Always offers Copy and Select Text (opens
  *  {@link SelectTextSheet} so part of a reply can be grabbed); `speakText` adds a
  *  Speak/Stop item (Lucid replies) that reads it aloud via the active TTS voice.
- *  Empty → no menu. */
+ *  Empty → no menu.
+ *
+ *  A long reply also gets an explicit {@link ContextMenu.Preview}: without one, UIKit lifts a
+ *  snapshot of the entire bubble and scales it down to fit, which turns a long reply into a thin
+ *  illegible band. Short bubbles deliberately get NO preview — their default lift is the real
+ *  bubble rising out of the transcript, which is better than any card we'd substitute. */
 function CopyContextMenu({
   text,
   speakText,
@@ -469,6 +485,22 @@ function CopyContextMenu({
             )
           ) : null}
         </ContextMenu.Items>
+        {text.length > LIFT_SQUASH_CHARS ? (
+          <ContextMenu.Preview>
+            <VStack
+              alignment="leading"
+              modifiers={[padding({ horizontal: 16, vertical: 14 }), frame({ maxWidth: 340 })]}>
+              <UIText
+                modifiers={[
+                  font({ size: 15 }),
+                  foregroundStyle(dark ? '#FFFFFF' : '#000000'),
+                  lineLimit(LIFT_PREVIEW_LINES),
+                ]}>
+                {text}
+              </UIText>
+            </VStack>
+          </ContextMenu.Preview>
+        ) : null}
         <ContextMenu.Trigger>{children}</ContextMenu.Trigger>
       </ContextMenu>
       <SelectTextSheet
