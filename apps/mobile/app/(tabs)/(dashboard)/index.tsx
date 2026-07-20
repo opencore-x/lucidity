@@ -1,22 +1,33 @@
 import * as React from 'react';
-import { View, ScrollView, StyleSheet, RefreshControl, useWindowDimensions } from 'react-native';
+import {
+  View,
+  ScrollView,
+  Text,
+  StyleSheet,
+  RefreshControl,
+  useWindowDimensions,
+} from 'react-native';
 import { Stack } from 'expo-router';
 import { UserMenu } from '@/components/user-menu';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Deck, preferredDeckHeight } from '@/components/native/deck/Deck';
 import { useVisibleDeckPages } from '@/components/native/deck/registry';
+import { JumpRow, JUMP_ROW_HEIGHT } from '@/components/native/deck/JumpRow';
 import { useAttentionFetch } from '@/hooks/useAttention';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
+import { NATIVE_FONTS } from '@/lib/fonts';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 
-/** Side margin for the Deck. */
+/** Side margin for the Deck and the squircle row. */
 const H_INSET = 16;
-/** Vertical gap between the Deck and the page edges. */
+/** Vertical gap between the Deck, the heading and the shortcut row. */
 const CONTENT_GAP = 18;
 /** Compact (title-less) nav bar. */
 const NAV_BAR_HEIGHT = 44;
+/** "Jump in" line plus its top margin. */
+const HEADING_BLOCK = 34;
 /** Below this the Deck stops shrinking and the page is allowed to scroll instead — a card has to
  *  stay legible on a small device more than the row has to stay above the fold. */
 const MIN_DECK_HEIGHT = 320;
@@ -24,18 +35,15 @@ const MIN_DECK_HEIGHT = 320;
 /**
  * Dashboard — the app's landing screen (#320).
  *
- * The shape is one big 4:3 Deck you swipe through. Opening the app used to drop you on a list of
- * project folders, which told you nothing; the Deck exists so the thing that actually knows what
- * matters — Lucid — has somewhere to say it on the device you actually open.
+ * The shape is: one big 4:3 Deck you swipe through, then a row of squircle shortcuts. Opening
+ * the app used to drop you on a list of project folders, which told you nothing; the Deck exists
+ * so the thing that actually knows what matters — Lucid — has somewhere to say it on the device
+ * you actually open.
  *
- * The squircle shortcuts that used to sit under the Deck moved into the tab bar's overflow menu
- * in GH #96. They were only ever here because the native five-slot bar had nowhere to put them;
- * a hand-rolled bar has an expand affordance, so they belong with the other destinations rather
- * than parked on one screen.
- *
- * Plain RN `ScrollView` with a `Host` for the Deck rather than one big native tree: the Deck is a
- * paged SwiftUI `TabView`, and nesting that inside a vertically-scrolling native container is
- * exactly the arrangement that produces gesture fights.
+ * Plain RN `ScrollView` with per-section `Host`s rather than one big native tree: the Deck is a
+ * paged SwiftUI `TabView` and the shortcut row scrolls horizontally, and nesting both inside a
+ * vertically-scrolling native container is exactly the arrangement that produces gesture fights.
+ * Separate hosts keep each one's gestures its own problem.
  */
 export default function DashboardScreen() {
   const { colorScheme } = useColorScheme();
@@ -59,7 +67,9 @@ export default function DashboardScreen() {
   }, [refresh]);
 
   // Center into a readable column on a wide iPad; no-op on a phone (#304).
-  const contentWidth = largeScreen ? Math.min(READABLE_CONTENT_WIDTH, windowWidth) : windowWidth;
+  const contentWidth = largeScreen
+    ? Math.min(READABLE_CONTENT_WIDTH, windowWidth)
+    : windowWidth;
   const gutter = Math.max(0, (windowWidth - contentWidth) / 2);
   const deckWidth = contentWidth - H_INSET * 2;
 
@@ -68,9 +78,13 @@ export default function DashboardScreen() {
   // and otherwise shrinks to whatever is left once the chrome has taken its share. The floating
   // tab bar used to need its own allowance here; since GH #96 `insets.bottom` already includes it
   // (see BAR_RESERVED), so adding it again would shrink the Deck by a bar's height for nothing.
-  const reserved = insets.top + NAV_BAR_HEIGHT + insets.bottom + CONTENT_GAP * 2 + 24;
+  const reserved =
+    insets.top + NAV_BAR_HEIGHT + insets.bottom + HEADING_BLOCK + JUMP_ROW_HEIGHT + CONTENT_GAP * 2 + 24;
   const available = windowHeight - reserved;
-  const deckH = Math.max(MIN_DECK_HEIGHT, Math.min(preferredDeckHeight(deckWidth), available));
+  const deckH = Math.max(
+    MIN_DECK_HEIGHT,
+    Math.min(preferredDeckHeight(deckWidth), available)
+  );
 
   const headerRight = React.useCallback(() => <UserMenu />, []);
 
@@ -91,11 +105,19 @@ export default function DashboardScreen() {
             // `insets.bottom` already clears the floating bar, so this only adds breathing room.
             { paddingHorizontal: gutter, paddingBottom: insets.bottom + 16 },
           ]}>
+          {/* Nothing has anything to say — show the shortcuts alone rather than an empty board. */}
           {pages.length > 0 ? (
             <View style={{ paddingHorizontal: H_INSET }}>
               <Deck pages={pages} width={deckWidth} height={deckH} scheme={scheme} />
             </View>
           ) : null}
+
+          <Text
+            style={[styles.heading, { color: COLORS[scheme].foreground, marginHorizontal: H_INSET }]}>
+            Jump in
+          </Text>
+
+          <JumpRow scheme={scheme} inset={H_INSET} />
         </ScrollView>
       </View>
     </>
@@ -108,5 +130,11 @@ const styles = StyleSheet.create({
     // air of its own or it crowds the avatar.
     paddingTop: 8,
     gap: CONTENT_GAP,
+  },
+  heading: {
+    fontFamily: NATIVE_FONTS.bold,
+    fontSize: 24,
+    // The page dots sit just under the Deck, so the heading needs air above it or it collides.
+    marginTop: 4,
   },
 });
