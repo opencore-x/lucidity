@@ -506,7 +506,7 @@ export const LucidComposer = React.forwardRef<
             // happens on the waveform, so this button has no other states.
             <Button onPress={voice.onOpen} modifiers={[buttonStyle('plain')]}>
               <Image
-                systemName="mic.circle.fill"
+                systemName="waveform"
                 size={28}
                 color={ICON_BLUE}
                 modifiers={micHitSlop()}
