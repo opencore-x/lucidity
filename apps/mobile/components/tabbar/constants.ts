@@ -14,7 +14,7 @@ import { interpolate } from 'react-native-reanimated';
  *   reference                          ours
  *   ---------                          ----
  *   3 switchable tabs                  4 destinations (Dash, Projects, Code, Search)
- *   in-pill circle (index 3, chevron)  the `⋯` overflow trigger
+ *   in-pill circle (index 3, chevron)  the overflow trigger, chevron kept
  *   detached search button             Lucid's detached capsule
  *
  * KNOWN DEVIATION TO FIX LATER: `Dimensions.get('window')` is read once at module scope, exactly
@@ -97,7 +97,7 @@ export const MENU_HEIGHT =
 
 // --- Tab zones ---
 
-/** Dash, Projects, Code, Search. The `⋯` circle is index TAB_COUNT and isn't switchable. */
+/** Dash, Projects, Code, Search. The chevron circle is index TAB_COUNT and isn't switchable. */
 export const TAB_COUNT = 4;
 export const MAX_SWITCHABLE_TAB = TAB_COUNT - 1;
 export const CIRCLE_SIZE = PILL_HEIGHT - 8;
