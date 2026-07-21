@@ -8,6 +8,7 @@ import type {
   DaemonConfigView,
   DaemonConfigPatch,
   ConfigResponse,
+  VoiceDiagReportRequest,
 } from '@lucidity/shared';
 import { FlightRecorder, type TurnRecord, type FlightRecorderStore } from './flightRecorder';
 
@@ -172,6 +173,8 @@ export interface AskCallbacks {
   /** The daemon ack'd an `incident` report (#314): whether it wrote the bundle, where, and
    *  the failure class it found in the join. */
   onIncident?: (ack: { written: boolean; path?: string; summary?: string }) => void;
+  /** The daemon ack'd a `voice-diag` capture: whether it wrote the bundle and where. */
+  onVoiceDiag?: (ack: { written: boolean; path?: string }) => void;
   /** Reply to an `attention` pull (#320). Null when the daemon has nothing and couldn't
    *  compose — keep whatever is cached rather than clearing the Deck. */
   onAttention?: (
@@ -194,10 +197,7 @@ export interface RoomClientOptions {
   onDiag?: (e: RoomDiagEvent) => void;
   /** The daemon pushed new attention boards for the Dashboard (#320). Unsolicited — they arrive
    *  whenever Lucid composes them, not in reply to a request, so this can't go through `pending`. */
-  onAttentionBoard?: (
-    boards: { label?: string; text: string }[],
-    writtenAt: string
-  ) => void;
+  onAttentionBoard?: (boards: { label?: string; text: string }[], writtenAt: string) => void;
   /** Persistence for the flight-recorder ledger (#314). The provider injects the file-backed
    *  store; omitted (e.g. a headless test) → the ledger stays in memory. Keeping it injected
    *  is also why this module has no expo-file-system import — it stays platform-agnostic. */
@@ -589,6 +589,31 @@ export class LucidRoomClient {
   }
 
   /**
+   * Ship a voice-diagnostics capture ("Speak & Diagnose"). Like `sendIncident`, a one-shot request
+   * the daemon answers with a single ack (not a stream) after writing the bundle + WAV under
+   * `~/.lucidity/voice-diag`. `enqueue` stamps the `id`; the payload is everything else on the wire.
+   */
+  sendVoiceDiag(
+    payload: Omit<VoiceDiagReportRequest, 'id' | 'senderKind' | 'stream' | 'kind'>,
+    handlers: {
+      onAck?: (ack: { written: boolean; path?: string }) => void;
+      onError?: (message: string) => void;
+    } = {}
+  ): void {
+    this.enqueue(
+      { kind: 'voice-diag', ...payload },
+      {
+        onDelta: () => {},
+        onDone: () => {},
+        onError: handlers.onError ?? (() => {}),
+        onInterrupted: handlers.onError,
+        onVoiceDiag: handlers.onAck,
+      },
+      INCIDENT_ACK_TIMEOUT
+    );
+  }
+
+  /**
    * Full-auto incident (#314 step 5): a turn just settled badly (abandoned as a cut-off, or
    * answered from a fresh memoryless session), so file an incident with no tap. The daemon does
    * the classifying + detector run; the phone only decides "this is worth a look" and ships the
@@ -631,7 +656,7 @@ export class LucidRoomClient {
       const to = rec.endedAt ?? rec.updatedAt;
       const inTail = new Set(tail);
       const focusSlice = this.diagLog.filter(
-        (e) => !inTail.has(e) && (e.requestId === focusRequestId || (e.at >= from && e.at <= to)),
+        (e) => !inTail.has(e) && (e.requestId === focusRequestId || (e.at >= from && e.at <= to))
       );
       if (focusSlice.length > 0) events = [...focusSlice, ...tail].sort((a, b) => a.at - b.at);
     }
@@ -1221,6 +1246,9 @@ export class LucidRoomClient {
     } else if (resp.kind === 'incident') {
       const r = resp as unknown as { written?: boolean; path?: string; summary?: string };
       cb.onIncident?.({ written: r.written === true, path: r.path, summary: r.summary });
+    } else if (resp.kind === 'voice-diag') {
+      const r = resp as unknown as { written?: boolean; path?: string };
+      cb.onVoiceDiag?.({ written: r.written === true, path: r.path });
     }
   }
 

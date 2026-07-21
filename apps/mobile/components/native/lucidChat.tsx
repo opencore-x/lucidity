@@ -11,7 +11,7 @@ import {
   Keyboard,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import { speakAloud, stopAloud, useAloudSpeaking } from '@/lib/voice/tts/speaker';
+import { speakAloud, speakAndDiagnose, stopAloud, useAloudSpeaking } from '@/lib/voice/tts/speaker';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
 import {
@@ -478,11 +478,20 @@ function CopyContextMenu({
             speaking ? (
               <Button systemImage="stop.fill" label="Stop" onPress={() => void stopAloud()} />
             ) : (
-              <Button
-                systemImage="speaker.wave.2.fill"
-                label="Speak"
-                onPress={() => void speakAloud(speakText)}
-              />
+              <>
+                <Button
+                  systemImage="speaker.wave.2.fill"
+                  label="Speak"
+                  onPress={() => void speakAloud(speakText)}
+                />
+                {/* Speaks the reply and ships a capture of the whole TTS pipeline to the Mac, so a
+                    Claude session can pin down where Kokoro drops words / collapses pauses. */}
+                <Button
+                  systemImage="stethoscope"
+                  label="Speak & Diagnose"
+                  onPress={() => void speakAndDiagnose(speakText)}
+                />
+              </>
             )
           ) : null}
         </ContextMenu.Items>
@@ -1489,18 +1498,18 @@ export function ChatSurface({
             can't get stuck hidden because tapping anywhere in the transcript brings it straight
             back (see the `onTapGesture` above). */}
         {readOnly ? null : (
-        <VStack
-          spacing={12}
-          alignment="trailing"
-          modifiers={[
-            frame({ maxWidth: Infinity }),
-            // Lift the whole column clear of the floating bar; eases to 0 as the keyboard rises so
-            // it never floats a gap above the keys. `bottom` composes with SwiftUI's own keyboard
-            // avoidance — down: bar-height above the edge; up: flush above the keyboard.
-            padding({ horizontal: gutter, bottom: liftInset }),
-            animation(Animation.easeInOut({ duration: 0.25 }), liftInset),
-          ]}>
-          {/* A right-aligned column holding the caller's session fabs. While the transcript is being
+          <VStack
+            spacing={12}
+            alignment="trailing"
+            modifiers={[
+              frame({ maxWidth: Infinity }),
+              // Lift the whole column clear of the floating bar; eases to 0 as the keyboard rises so
+              // it never floats a gap above the keys. `bottom` composes with SwiftUI's own keyboard
+              // avoidance — down: bar-height above the edge; up: flush above the keyboard.
+              padding({ horizontal: gutter, bottom: liftInset }),
+              animation(Animation.easeInOut({ duration: 0.25 }), liftInset),
+            ]}>
+            {/* A right-aligned column holding the caller's session fabs. While the transcript is being
               scrolled it slides fully off the right edge (`FAB_HIDE_OFFSET`) and returns the moment
               the scroll settles, so it's out of the way of content but never permanently in it.
               Two hard-won rules from the reverted first attempt (see `fabHidden`):
@@ -1508,55 +1517,55 @@ export function ChatSurface({
                   misaligns its tap region and drops taps through to the composer behind.
                 • `.offset` keeps the hit-frame at the original slot, so a slid-away fab would still
                   catch taps over the transcript — `disabled(fabHidden)` is what removes it. */}
-          {/* One row, three slots — silence left, stop-the-reply centre, session fabs right — so
+            {/* One row, three slots — silence left, stop-the-reply centre, session fabs right — so
               they hide together and are measured together. Bottom-aligned: the stacks are
               different heights, and what has to line up is their lowest circle, not their tops. */}
-          <HStack
-            alignment="bottom"
-            modifiers={[
-              frame({ maxWidth: Infinity }),
-              // Half of the transcript's end reserve. Guarded against no-op writes: geometry fires
-              // on every layout pass, and an unconditional setState would re-render the transcript
-              // each time. Unaffected by the x-hide, which offsets without changing layout.
-              onGeometryChange(({ height }) => {
-                setFabStackHeight((h) => (Math.abs(h - height) > 1 ? height : h));
-              }),
-            ]}>
-            {/* Silence on the left, sliding off the LEFT edge when the transcript scrolls —
+            <HStack
+              alignment="bottom"
+              modifiers={[
+                frame({ maxWidth: Infinity }),
+                // Half of the transcript's end reserve. Guarded against no-op writes: geometry fires
+                // on every layout pass, and an unconditional setState would re-render the transcript
+                // each time. Unaffected by the x-hide, which offsets without changing layout.
+                onGeometryChange(({ height }) => {
+                  setFabStackHeight((h) => (Math.abs(h - height) > 1 ? height : h));
+                }),
+              ]}>
+              {/* Silence on the left, sliding off the LEFT edge when the transcript scrolls —
                 mirror of the session column's exit, so neither crosses the other on its way out. */}
-            <VStack
-              spacing={12}
-              alignment="leading"
-              modifiers={[
-                padding({ leading: 16 }),
-                offset({ x: fabHidden ? -FAB_HIDE_OFFSET : 0 }),
-                disabled(fabHidden),
-                animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
-              ]}>
-              <SilenceFab scheme={scheme} voiceOpen={!!voice?.open} />
-              {/* Below silence, so the more urgent of the two is nearest the thumb. */}
-              <StopReplyFab scheme={scheme} canStop={sending} onStop={onStop} />
-            </VStack>
-            <Spacer />
-            <VStack
-              spacing={12}
-              alignment="trailing"
-              modifiers={[
-                padding({ trailing: 16 }),
-                offset({ x: fabHidden ? FAB_HIDE_OFFSET : 0 }),
-                disabled(fabHidden),
-                animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
-              ]}>
-              {/* The caller's fabs, full-opacity and directly tappable. The scrim disc behind each
+              <VStack
+                spacing={12}
+                alignment="leading"
+                modifiers={[
+                  padding({ leading: 16 }),
+                  offset({ x: fabHidden ? -FAB_HIDE_OFFSET : 0 }),
+                  disabled(fabHidden),
+                  animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
+                ]}>
+                <SilenceFab scheme={scheme} voiceOpen={!!voice?.open} />
+                {/* Below silence, so the more urgent of the two is nearest the thumb. */}
+                <StopReplyFab scheme={scheme} canStop={sending} onStop={onStop} />
+              </VStack>
+              <Spacer />
+              <VStack
+                spacing={12}
+                alignment="trailing"
+                modifiers={[
+                  padding({ trailing: 16 }),
+                  offset({ x: fabHidden ? FAB_HIDE_OFFSET : 0 }),
+                  disabled(fabHidden),
+                  animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
+                ]}>
+                {/* The caller's fabs, full-opacity and directly tappable. The scrim disc behind each
                   glass circle (see FAB_SCRIM) is what stops the transcript bleeding through — an
                   earlier `scaleEffect`/`opacity` fade keyed on `atBottom` also dimmed them while
                   scrolled up, but that signal only ever fed the hidden arrow and stuck `false` (so
                   they read as permanently faded), and `scaleEffect` on a Menu label misaligned its
                   tap region, dropping taps through to the composer behind. */}
-              {fab}
-            </VStack>
-          </HStack>
-          {/* The real composer stays mounted (drafts survive) but slides down + fades while
+                {fab}
+              </VStack>
+            </HStack>
+            {/* The real composer stays mounted (drafts survive) but slides down + fades while
               scrolling history. `.offset` keeps the original hit-frame, so `disabled` is what
               stops a hidden composer invisibly focusing.
 
@@ -1564,35 +1573,35 @@ export function ChatSurface({
               the layout slot, so a faded-out composer still held the fab column ~100pt up the
               screen with nothing under it. Zeroing the frame drops the fabs to the bottom edge with
               it, and they animate down together. */}
-          <VStack
-            modifiers={[
-              frame({ maxWidth: Infinity, height: composerHidden ? 0 : undefined }),
-              offset({ y: composerHidden ? 180 : 0 }),
-              opacity(composerHidden ? 0 : 1),
-              disabled(composerHidden),
-              animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
-              // The other half of the reserve. Only latched while visible — a hidden composer
-              // measures 0, and letting that through would shrink the transcript's content height
-              // partway through the very scroll that hid it.
-              onGeometryChange(({ height }) => {
-                if (composerHidden || height < 1) return;
-                setComposerHeight((h) => (Math.abs(h - height) > 1 ? height : h));
-              }),
-            ]}>
-            {/* Never disabled while a reply streams (#317). It can't be: `disabled` makes the
+            <VStack
+              modifiers={[
+                frame({ maxWidth: Infinity, height: composerHidden ? 0 : undefined }),
+                offset({ y: composerHidden ? 180 : 0 }),
+                opacity(composerHidden ? 0 : 1),
+                disabled(composerHidden),
+                animation(Animation.easeInOut({ duration: 0.25 }), composerHidden),
+                // The other half of the reserve. Only latched while visible — a hidden composer
+                // measures 0, and letting that through would shrink the transcript's content height
+                // partway through the very scroll that hid it.
+                onGeometryChange(({ height }) => {
+                  if (composerHidden || height < 1) return;
+                  setComposerHeight((h) => (Math.abs(h - height) > 1 ? height : h));
+                }),
+              ]}>
+              {/* Never disabled while a reply streams (#317). It can't be: `disabled` makes the
                 send button behave as Stop, and if send were Stop until something is queued then
                 nothing could ever be queued in the first place. Send always sends; stop is the red
                 fab in the interrupt column, well away from where your thumb lands after sending. */}
-            <QueueStrip messages={messages} scheme={scheme} onDrop={onDropQueued} />
-            <LucidComposer
-              ref={composerRef!}
-              placeholder={placeholder ?? ''}
-              onSubmit={onSubmit ?? (() => {})}
-              onChangeText={onChangeText}
-              voice={voice}
-            />
+              <QueueStrip messages={messages} scheme={scheme} onDrop={onDropQueued} />
+              <LucidComposer
+                ref={composerRef!}
+                placeholder={placeholder ?? ''}
+                onSubmit={onSubmit ?? (() => {})}
+                onChangeText={onChangeText}
+                voice={voice}
+              />
+            </VStack>
           </VStack>
-        </VStack>
         )}
         {/* Jump back to the newest message WITHOUT opening the keyboard — a transcript tap is what
             reveals the composer and keyboard. Fades in whenever the transcript isn't near its

@@ -1,6 +1,8 @@
 import * as React from 'react';
+import type { VoiceDiagChunk } from '@lucidity/shared';
 import { resolveTtsEngine } from './index';
 import { toSpeakable } from '../speakable';
+import { shipVoiceDiag, KOKORO_SAMPLE_RATE } from '../voiceDiag';
 import { useEnvStore } from '@/stores/envStore';
 
 /**
@@ -86,6 +88,75 @@ export async function speakAloud(raw: string): Promise<void> {
     }
   }
   if (myToken === token) setSpeaking(false);
+}
+
+/**
+ * Speak `raw` AND capture the pipeline for diagnostics (the "Speak & Diagnose" menu item). Runs a
+ * deliberately SERIAL synth → record → play loop rather than `speakAloud`'s pipelined one, so each
+ * chunk's synth timing and waveform are captured cleanly — the synthesized audio is identical
+ * either way, and a diagnostic tap can afford the small inter-sentence gap. Requires an engine with
+ * `synthesize` (Kokoro); on any other voice it just speaks, since there's no waveform to capture.
+ * Ships the bundle over the room at the end (see voiceDiag) — best-effort, never throws into speech.
+ */
+export async function speakAndDiagnose(raw: string): Promise<void> {
+  const engine = resolveTtsEngine();
+  const synth = engine.synthesize?.bind(engine);
+  if (!synth) {
+    await speakAloud(raw); // device voice: nothing to capture, just speak
+    return;
+  }
+  const { speechRate, kokoroVoice } = useEnvStore.getState();
+  const myToken = ++token;
+  await engine.stop(); // barge-in over any current speech
+  const speakable = toSpeakable(raw);
+  const chunks = chunk(speakable);
+  if (!chunks.length) return;
+  setSpeaking(true);
+  const opts = { rate: speechRate };
+
+  const perChunk: VoiceDiagChunk[] = [];
+  const waves: Float32Array[] = [];
+  for (let i = 0; i < chunks.length; i++) {
+    if (myToken !== token) break; // superseded or stopped — stop capturing and playing
+    // A holder rather than a bare `let`: the callback assigns from a closure, and a property read
+    // narrows correctly afterwards where a closure-assigned local would be widened to `never`.
+    const cap: { wave: Float32Array | null; failed: boolean } = { wave: null, failed: false };
+    const t0 = Date.now();
+    const clip = await synth(chunks[i], {
+      ...opts,
+      onWave: (w) => {
+        cap.wave = w;
+      },
+      onError: () => {
+        cap.failed = true;
+      },
+    });
+    const synthMs = Date.now() - t0;
+    if (cap.wave) waves.push(cap.wave);
+    perChunk.push({
+      index: i,
+      text: chunks[i],
+      synthOk: !cap.failed && cap.wave != null,
+      synthMs,
+      ...(cap.wave
+        ? { durationMs: Math.round((cap.wave.length / KOKORO_SAMPLE_RATE) * 1000) }
+        : {}),
+    });
+    if (myToken !== token) break;
+    await clip.play();
+  }
+  if (myToken === token) setSpeaking(false);
+
+  // Ship even if a later Speak superseded playback — the pipeline record is what we came for.
+  shipVoiceDiag({
+    path: 'long-press',
+    voice: kokoroVoice,
+    rate: speechRate,
+    raw,
+    speakable,
+    chunks: perChunk,
+    waves,
+  });
 }
 
 /** Stop whatever is speaking — a Speak from the menu, or an auto-spoken reply (Stop fab, mic

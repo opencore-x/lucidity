@@ -85,6 +85,8 @@ export class KokoroTts implements TtsEngine {
         };
       }
     }
+    // Hand the freshly synthesized waveform to the diagnostics capture (no-op in normal playback).
+    opts?.onWave?.(wave);
     return {
       play: async () => {
         if (this.cancelled) {
