@@ -51,6 +51,10 @@ interface EnvState {
    *  no buttons — stopping and cancelling are both gestures — so the first session needs a cue.
    *  Set the first time a capture is stopped, and the hint never comes back. */
   voiceHintSeen: boolean;
+  /** Whether the "even fast models take a moment" line has been shown once. Only surfaces when a
+   *  voice turn drags while Lucid is already on a fast (Haiku-class) model — nothing to switch to,
+   *  so it just sets expectations, and only the first time. */
+  slowVoiceNudgeSeen: boolean;
   /** Kokoro TTS speed hint, 0.1–1.0 (mapped to Kokoro's speed; ~0.5 is natural). */
   speechRate: number;
   /** Whether the on-device Kokoro voice is downloaded/enabled (#293). Kokoro is the only reply
@@ -71,6 +75,7 @@ interface EnvState {
   setDefaultWorkspaceMode: (defaultWorkspaceMode: WorkspaceMode) => void;
   setVoiceMode: (voiceMode: boolean) => void;
   setVoiceHintSeen: (voiceHintSeen: boolean) => void;
+  setSlowVoiceNudgeSeen: (slowVoiceNudgeSeen: boolean) => void;
   setSpeechRate: (speechRate: number) => void;
   setKokoroEnabled: (kokoroEnabled: boolean) => void;
   setKokoroVoice: (kokoroVoice: string) => void;
@@ -109,6 +114,7 @@ export const useEnvStore = create<EnvState>()(
       // per-turn: you only get a spoken reply when you TALK; typing stays silent. Off hides the mic.
       voiceMode: true,
       voiceHintSeen: false,
+      slowVoiceNudgeSeen: false,
       speechRate: 0.5,
       kokoroEnabled: false,
       kokoroVoice: 'heart',
@@ -122,6 +128,7 @@ export const useEnvStore = create<EnvState>()(
       setDefaultWorkspaceMode: (defaultWorkspaceMode) => set({ defaultWorkspaceMode }),
       setVoiceMode: (voiceMode) => set({ voiceMode }),
       setVoiceHintSeen: (voiceHintSeen) => set({ voiceHintSeen }),
+      setSlowVoiceNudgeSeen: (slowVoiceNudgeSeen) => set({ slowVoiceNudgeSeen }),
       setSpeechRate: (speechRate) => set({ speechRate }),
       setKokoroEnabled: (kokoroEnabled) => set({ kokoroEnabled }),
       setKokoroVoice: (kokoroVoice) => set({ kokoroVoice }),
@@ -159,6 +166,7 @@ export const useEnvStore = create<EnvState>()(
         defaultWorkspaceMode: state.defaultWorkspaceMode,
         voiceMode: state.voiceMode,
         voiceHintSeen: state.voiceHintSeen,
+        slowVoiceNudgeSeen: state.slowVoiceNudgeSeen,
         speechRate: state.speechRate,
         kokoroEnabled: state.kokoroEnabled,
         kokoroVoice: state.kokoroVoice,

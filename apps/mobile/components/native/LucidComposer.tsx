@@ -36,7 +36,12 @@ import {
 } from '@/lib/ui/modifiers';
 import { claudeModelLabel, effortLabel } from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
-import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
+import {
+  useDaemonConfigStore,
+  roleModel,
+  roleEffort,
+  type ModelRole,
+} from '@/stores/daemonConfigStore';
 import { useEnvStore } from '@/stores/envStore';
 import { useModelSheetStore } from '@/stores/modelSheetStore';
 import {
@@ -212,9 +217,12 @@ export const LucidComposer = React.forwardRef<
     /** Fires on every text change — typed, prefilled via `setText`, or cleared on send — so a
      *  caller can keep a per-session draft. */
     onChangeText?: (text: string) => void;
+    /** Which model/effort pair the pill edits: `code` on the Code tab, `chat` everywhere else
+     *  (Ask Lucid). Defaults to `chat`. */
+    role?: ModelRole;
   }
 >(function LucidComposer(
-  { placeholder, onSubmit, onStop, disabled = false, voice, onChangeText },
+  { placeholder, onSubmit, onStop, disabled = false, voice, onChangeText, role = 'chat' },
   ref
 ) {
   const { colorScheme } = useColorScheme();
@@ -470,7 +478,7 @@ export const LucidComposer = React.forwardRef<
             or when the daemon is offline. Absent entirely in a voice session, with the whole row. */}
           <Button
             onPress={() => {
-              if (daemonConfig) openModelSheet();
+              if (daemonConfig) openModelSheet(role);
             }}
             modifiers={[buttonStyle('plain')]}>
             <HStack
@@ -485,11 +493,11 @@ export const LucidComposer = React.forwardRef<
                     ? [font({ size: 14 })]
                     : [font({ size: 14 }), foregroundStyle(MUTED_GRAY)]
                 }>
-                {daemonConfig ? claudeModelLabel(daemonConfig.model) : 'Model'}
+                {daemonConfig ? claudeModelLabel(roleModel(daemonConfig, role)) : 'Model'}
               </Text>
               {daemonConfig ? (
                 <Text modifiers={[font({ size: 14 }), foregroundStyle(MUTED_GRAY)]}>
-                  {effortLabel(daemonConfig.effort)}
+                  {effortLabel(roleEffort(daemonConfig, role))}
                 </Text>
               ) : null}
             </HStack>
@@ -505,12 +513,7 @@ export const LucidComposer = React.forwardRef<
             // Opens the voice session and starts listening in one tap. Everything after that
             // happens on the waveform, so this button has no other states.
             <Button onPress={voice.onOpen} modifiers={[buttonStyle('plain')]}>
-              <Image
-                systemName="waveform"
-                size={28}
-                color={ICON_BLUE}
-                modifiers={micHitSlop()}
-              />
+              <Image systemName="waveform" size={28} color={ICON_BLUE} modifiers={micHitSlop()} />
             </Button>
           ) : (
             <Button onPress={trailing.onPress} modifiers={[buttonStyle('plain')]}>

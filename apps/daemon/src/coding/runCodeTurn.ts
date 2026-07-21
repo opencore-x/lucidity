@@ -49,6 +49,8 @@ export interface RunCodeTurnDeps {
   send: (obj: unknown) => void;
   signal?: AbortSignal;
   model?: string;
+  /** Reasoning-effort (`--effort`) for the coding turn. Falls back to the executor default. */
+  effort?: string;
   /** Whether this daemon permits `in-place` turns at all. Default false — the caller
    *  passes the config's `allowInPlace`, so a machine can refuse outright. */
   allowInPlace?: boolean;
@@ -136,7 +138,7 @@ export async function runCodeTurn(
   req: CodeTurnRequest,
   deps: RunCodeTurnDeps,
 ): Promise<void> {
-  const { repos, executor, send, signal, model, baseDir } = deps;
+  const { repos, executor, send, signal, model, effort, baseDir } = deps;
   const idleMs = deps.idleMs ?? STREAM_IDLE_MS;
   const mode: WorkspaceMode = req.mode ?? 'worktree';
 
@@ -296,6 +298,7 @@ export async function runCodeTurn(
       cwd: ws.path,
       permissionMode: 'auto',
       model,
+      effort,
       resume,
       signal: sig,
       timeoutMs: CODE_TURN_MAX_MS,

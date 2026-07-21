@@ -72,11 +72,18 @@ export interface DaemonConfig {
   machineName: string;
   /** Daily briefing time, 24h `HH:MM`. Default: `08:00`. */
   briefingTime: string;
-  /** Optional model alias/id for the executor. Defaults to `opus`; set `haiku` to stay frugal. */
-  model?: string;
-  /** Optional reasoning-effort level for every Lucid run (`--effort`): one of
-   *  `low | medium | high | xhigh | max`. Unset leaves the CLI default (`high`). */
-  effort?: EffortLevel;
+  /** Model alias for Lucid's real-time conversation — Ask Lucid and voice (and the local
+   *  `lucidity chat` CLI). Tuned for latency, since a human is waiting on it. Default `haiku`. */
+  chatModel: string;
+  /** Reasoning-effort for the chat/voice model (`--effort`). Default `low` — voice wants
+   *  the first word out fast; higher effort delays it. */
+  chatEffort: EffortLevel;
+  /** Model alias for Lucid's heavy work — repo `code` turns, plus the batch jobs
+   *  (briefing, weekly review, attention board) that a human is not actively waiting on.
+   *  Tuned for depth. Default `opus`. */
+  codeModel: string;
+  /** Reasoning-effort for the coding/batch model (`--effort`). Default `high`. */
+  codeEffort: EffortLevel;
   /** Optional IANA timezone for scheduling (e.g. `Asia/Kolkata`). Default: system tz. */
   timezone?: string;
   /** Optional long-lived token from `claude setup-token` for headless hosts. */
@@ -118,8 +125,10 @@ const EXAMPLE = `{
   "apiKey": "luc_xxx",            // from Lucidity → Settings → API Key
   "apiUrl": "http://localhost:3001",
   "briefingTime": "08:00",
-  "model": "opus",                // optional; defaults to opus, "haiku" to stay frugal
-  "effort": "high",               // optional; low | medium | high | xhigh | max (CLI default: high)
+  "chatModel": "haiku",           // optional; model for Ask Lucid + voice (default haiku, tuned for speed)
+  "chatEffort": "low",            // optional; low | medium | high | xhigh | max (default low)
+  "codeModel": "opus",            // optional; model for repo coding + briefings (default opus)
+  "codeEffort": "high",           // optional; low | medium | high | xhigh | max (default high)
   "timezone": "Asia/Kolkata",     // optional; IANA name
   "delivery": "macos",            // optional; "macos" | "stdout"
   "vaultPath": "~/.lucidity/vault", // optional; Lucid's memory files
@@ -214,22 +223,31 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
     );
   }
 
-  const model =
-    typeof obj['model'] === 'string' && obj['model'] ? obj['model'] : 'opus';
+  // Two role-scoped model/effort pairs. Legacy single-model configs (`model`/`effort`
+  // at top level) migrate into the CODE pair — that's where the old default lived and
+  // what a user had deliberately picked for real work — while the CHAT pair takes the
+  // fresh fast defaults, so an upgrade makes voice snappy without asking. A `str` helper
+  // reads a non-empty string field, falling back through a legacy key then a default.
+  const str = (
+    key: string,
+    legacy: string | undefined,
+    fallback: string,
+  ): string =>
+    typeof obj[key] === 'string' && (obj[key] as string)
+      ? (obj[key] as string)
+      : (legacy ?? fallback);
+  const legacyModel =
+    typeof obj['model'] === 'string' && obj['model']
+      ? (obj['model'] as string)
+      : undefined;
 
-  const effortRaw = obj['effort'];
-  let effort: EffortLevel | undefined;
-  if (effortRaw !== undefined) {
-    if (
-      typeof effortRaw !== 'string' ||
-      !EFFORT_LEVELS.includes(effortRaw as EffortLevel)
-    ) {
-      fail(
-        `${CONFIG_PATH}: "effort" must be one of: ${EFFORT_LEVELS.join(', ')}.`,
-      );
-    }
-    effort = effortRaw as EffortLevel;
-  }
+  const chatModel = str('chatModel', undefined, 'haiku');
+  const codeModel = str('codeModel', legacyModel, 'opus');
+
+  const legacyEffort = parseEffort(obj['effort'], 'effort');
+  const chatEffort = parseEffort(obj['chatEffort'], 'chatEffort') ?? 'low';
+  const codeEffort =
+    parseEffort(obj['codeEffort'], 'codeEffort') ?? legacyEffort ?? 'high';
 
   const timezone =
     typeof obj['timezone'] === 'string' && obj['timezone']
@@ -305,8 +323,10 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
     apiUrl,
     machineName,
     briefingTime,
-    model,
-    effort,
+    chatModel,
+    chatEffort,
+    codeModel,
+    codeEffort,
     timezone,
     oauthToken,
     delivery,
@@ -329,8 +349,10 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
  *  patch (secrets, paths, repo allowlist) is ignored — the wire schema already excludes
  *  them, this is the authoritative second gate. `capabilities` is merged separately. */
 const EDITABLE_KEYS = [
-  'model',
-  'effort',
+  'chatModel',
+  'chatEffort',
+  'codeModel',
+  'codeEffort',
   'reflect',
   'allowInPlace',
   'briefingTime',
@@ -349,8 +371,10 @@ const EDITABLE_KEYS = [
  */
 export function configView(config: DaemonConfig): DaemonConfigView {
   return {
-    model: config.model ?? 'opus',
-    effort: config.effort ?? null,
+    chatModel: config.chatModel,
+    chatEffort: config.chatEffort,
+    codeModel: config.codeModel,
+    codeEffort: config.codeEffort,
     reflect: config.reflect,
     allowInPlace: config.allowInPlace,
     briefingTime: config.briefingTime,
@@ -482,8 +506,10 @@ export function applyPatchInMemory(
   config: DaemonConfig,
   patch: DaemonConfigPatch,
 ): void {
-  if (patch.model !== undefined) config.model = patch.model;
-  if (patch.effort !== undefined) config.effort = patch.effort;
+  if (patch.chatModel !== undefined) config.chatModel = patch.chatModel;
+  if (patch.chatEffort !== undefined) config.chatEffort = patch.chatEffort;
+  if (patch.codeModel !== undefined) config.codeModel = patch.codeModel;
+  if (patch.codeEffort !== undefined) config.codeEffort = patch.codeEffort;
   if (patch.reflect !== undefined) config.reflect = patch.reflect;
   if (patch.allowInPlace !== undefined)
     config.allowInPlace = patch.allowInPlace;
@@ -504,6 +530,26 @@ export function applyPatchInMemory(
     if (patch.capabilities.memory !== undefined)
       config.capabilities.memory = patch.capabilities.memory;
   }
+}
+
+/** Parse an optional effort field to a validated {@link EffortLevel}, or `undefined` when
+ *  absent. A present-but-invalid value fails loudly with the field name, so a typo in
+ *  `chatEffort`/`codeEffort` is caught at load rather than silently falling back. */
+export function parseEffort(
+  value: unknown,
+  field: string,
+  configPath: string = CONFIG_PATH,
+): EffortLevel | undefined {
+  if (value === undefined) return undefined;
+  if (
+    typeof value !== 'string' ||
+    !EFFORT_LEVELS.includes(value as EffortLevel)
+  ) {
+    fail(
+      `${configPath}: "${field}" must be one of: ${EFFORT_LEVELS.join(', ')}.`,
+    );
+  }
+  return value as EffortLevel;
 }
 
 /** Parse the optional `capabilities` dial (GitHub #98). Every group defaults OFF —

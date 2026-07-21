@@ -1,4 +1,9 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import {
+  createServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from 'node:http';
 import { randomUUID } from 'node:crypto';
 import {
   buildChatSystemPrompt,
@@ -54,7 +59,10 @@ export function createChatServer(deps: ChatServerDeps): Server {
     });
   });
 
-  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handle(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
     if (req.method === 'GET' && req.url === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true }));
@@ -99,7 +107,8 @@ export function createChatServer(deps: ChatServerDeps): Server {
       'Cache-Control': 'no-cache',
       Connection: 'keep-alive',
     });
-    const send = (obj: unknown) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+    const send = (obj: unknown) =>
+      res.write(`data: ${JSON.stringify(obj)}\n\n`);
     send({ type: 'session', sessionId });
 
     const ac = new AbortController();
@@ -108,13 +117,25 @@ export function createChatServer(deps: ChatServerDeps): Server {
     await queue.run(sessionId, async () => {
       try {
         const input = await buildChatInput();
-        for await (const ev of executor.runStream!({ ...input, signal: ac.signal })) {
+        for await (const ev of executor.runStream!({
+          ...input,
+          signal: ac.signal,
+        })) {
           if (ev.type === 'delta') send({ type: 'delta', text: ev.text });
-          else if (ev.type === 'tool_call') send({ type: 'tool_call', name: ev.name, phase: ev.phase });
-          else send({ type: 'done', sessionId: ev.sessionId ?? sessionId, costUsd: ev.costUsd });
+          else if (ev.type === 'tool_call')
+            send({ type: 'tool_call', name: ev.name, phase: ev.phase });
+          else
+            send({
+              type: 'done',
+              sessionId: ev.sessionId ?? sessionId,
+              costUsd: ev.costUsd,
+            });
         }
       } catch (err) {
-        send({ type: 'error', message: err instanceof Error ? err.message : String(err) });
+        send({
+          type: 'error',
+          message: err instanceof Error ? err.message : String(err),
+        });
       } finally {
         res.end();
       }
@@ -123,21 +144,37 @@ export function createChatServer(deps: ChatServerDeps): Server {
     async function buildChatInput(): Promise<ExecutorRunInput> {
       // MCP tools are re-supplied on every turn (each `claude -p` is a fresh process),
       // so resumed turns carry `mcp` too — only the system prompt is turn-1 only.
-      if (resume) return { userPrompt: message, resume, model: config.model, mcp };
+      if (resume)
+        return {
+          userPrompt: message,
+          resume,
+          model: config.chatModel,
+          effort: config.chatEffort,
+          mcp,
+        };
       const persona = vault.readPersona();
       const facts = vault.readMemoryFacts();
-      const memory = facts.length ? facts.map((f) => `- ${f}`).join('\n') : undefined;
+      const memory = facts.length
+        ? facts.map((f) => `- ${f}`).join('\n')
+        : undefined;
       const notes = loadNotesContext(config);
       let name = '';
       let context: string | undefined;
       try {
-        const api = createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey });
+        const api = createApiClient({
+          apiUrl: config.apiUrl,
+          apiKey: config.apiKey,
+        });
         const [tasks, user] = await Promise.all([
           api.request<Task[]>('/api/tasks/today').catch(() => [] as Task[]),
           api.request<User>('/api/users/me'),
         ]);
         name = user.name ?? '';
-        if (tasks.length) context = `Today/overdue tasks: ${tasks.map((t) => t.title).filter(Boolean).join('; ')}`;
+        if (tasks.length)
+          context = `Today/overdue tasks: ${tasks
+            .map((t) => t.title)
+            .filter(Boolean)
+            .join('; ')}`;
       } catch {
         // Offline / API down → chat still works, just without live task context.
       }
@@ -145,8 +182,22 @@ export function createChatServer(deps: ChatServerDeps): Server {
         tasks: config.capabilities.tasks,
         memory: config.capabilities.memory,
       });
-      const systemPrompt = buildChatSystemPrompt({ user: { name }, memory, notes, persona, context, tools });
-      return { userPrompt: message, systemPrompt, sessionId, model: config.model, mcp };
+      const systemPrompt = buildChatSystemPrompt({
+        user: { name },
+        memory,
+        notes,
+        persona,
+        context,
+        tools,
+      });
+      return {
+        userPrompt: message,
+        systemPrompt,
+        sessionId,
+        model: config.chatModel,
+        effort: config.chatEffort,
+        mcp,
+      };
     }
   }
 }
