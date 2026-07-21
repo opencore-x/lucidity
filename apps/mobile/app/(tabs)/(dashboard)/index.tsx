@@ -62,7 +62,10 @@ export default function DashboardScreen() {
   // Center into a readable column on a wide iPad; no-op on a phone (#304).
   const contentWidth = largeScreen ? Math.min(READABLE_CONTENT_WIDTH, windowWidth) : windowWidth;
   const gutter = Math.max(0, (windowWidth - contentWidth) / 2);
-  const deckWidth = contentWidth - H_INSET * 2;
+  // The visible card is inset `H_INSET` from each side of the paging surface. The Deck itself
+  // spans the full `contentWidth` (so a swipe reaches the edge); `cardWidth` is just the exposed
+  // card, and it's what the 3:4 height is measured against so the proportions don't shift (#329).
+  const cardWidth = contentWidth - H_INSET * 2;
 
   // Strictly the 3:4 portrait height, and nothing else gets a vote.
   //
@@ -72,7 +75,7 @@ export default function DashboardScreen() {
   // back past the ratio on a short screen — so the card visibly changed shape depending on the
   // device and on how much chrome happened to be around it. A card that keeps its proportions
   // and scrolls is better than one that's always in frame and always slightly wrong.
-  const deckH = preferredDeckHeight(deckWidth);
+  const deckH = preferredDeckHeight(cardWidth);
 
   const headerRight = React.useCallback(() => <UserMenu />, []);
 
@@ -98,9 +101,10 @@ export default function DashboardScreen() {
           ]}>
           {/* Nothing has anything to say — show the shortcuts alone rather than an empty board. */}
           {pages.length > 0 ? (
-            <View style={{ paddingHorizontal: H_INSET }}>
-              <Deck pages={pages} width={deckWidth} height={deckH} scheme={scheme} />
-            </View>
+            // Full-width paging surface; the side margin lives inside each page (`inset`) so a
+            // swipe carries the card to the screen edge with the next card peeking, rather than
+            // clipping inside an inset wrapper (#329).
+            <Deck pages={pages} width={contentWidth} height={deckH} inset={H_INSET} scheme={scheme} />
           ) : null}
 
           <Text
