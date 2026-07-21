@@ -19,6 +19,7 @@ import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { SwipeableTaskRow } from '@/components/native/SwipeableTaskRow';
 import { TaskComposer } from '@/components/native/TaskComposer';
 import { PillButton } from '@/components/native/PillButton';
+import { ListBottomInset } from '@/components/native/ListBottomInset';
 import { useTasks, useCreateTask } from '@/hooks/useTasks';
 import { useProjects } from '@/hooks/useProjects';
 import type { Task } from '@lucidity/shared';
@@ -181,6 +182,7 @@ export default function TodayScreen() {
                   ) : null}
                 </>
               )}
+              <ListBottomInset />
             </List>
             {composing ? (
               <TaskComposer

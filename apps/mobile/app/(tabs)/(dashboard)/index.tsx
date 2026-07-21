@@ -90,8 +90,10 @@ export default function DashboardScreen() {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
           contentContainerStyle={[
             styles.content,
-            // The scene is already shortened by the floating bar (see `(tabs)/_layout.tsx`), and
-            // `insets.bottom` reads 0 in here because of it — this is breathing room, nothing more.
+            // The dashboard scene is full-height (unlike the other tabs), so the squircle row
+            // bleeds behind the translucent bar and reads through the glass — see
+            // `(tabs)/_layout.tsx`. `insets.bottom` reads 0 in here (the shell zeroes it), so this
+            // is just a little air under the last row before it slips behind the bar.
             { paddingHorizontal: gutter, paddingBottom: insets.bottom + 16 },
           ]}>
           {/* Nothing has anything to say — show the shortcuts alone rather than an empty board. */}

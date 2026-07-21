@@ -35,6 +35,7 @@ import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { SwipeableTaskRow } from '@/components/native/SwipeableTaskRow';
 import { TaskComposer } from '@/components/native/TaskComposer';
+import { ListBottomInset } from '@/components/native/ListBottomInset';
 import { useTasks, useCreateTask } from '@/hooks/useTasks';
 import { useProjects } from '@/hooks/useProjects';
 import type { Task, Project } from '@lucidity/shared';
@@ -276,6 +277,7 @@ export default function SearchScreen() {
                   )}
                 </Section>
               )}
+              <ListBottomInset />
             </List>
 
             {composing ? (

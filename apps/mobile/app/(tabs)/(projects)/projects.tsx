@@ -1,6 +1,7 @@
 import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { TaskComposer } from '@/components/native/TaskComposer';
+import { ListBottomInset } from '@/components/native/ListBottomInset';
 import * as React from 'react';
 import { View, ActivityIndicator, Alert, useWindowDimensions } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
@@ -225,6 +226,7 @@ export default function ProjectsScreen() {
                   </SwipeActions>
                 );
               })}
+              <ListBottomInset />
             </List>
             {composing ? (
               <TaskComposer

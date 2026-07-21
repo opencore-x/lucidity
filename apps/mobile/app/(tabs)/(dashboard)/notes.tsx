@@ -10,6 +10,7 @@ import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { NoteRow } from '@/components/native/NoteRow';
+import { ListBottomInset } from '@/components/native/ListBottomInset';
 import { useNotes, useWriteNote } from '@/hooks/useNotes';
 
 const MUTED_GRAY = '#8E8E93';
@@ -101,6 +102,7 @@ export default function NotesScreen() {
                 <NoteRow key={note.path} note={note} onOpen={() => openNote(note.path)} />
               ))
             )}
+            <ListBottomInset />
           </List>
         </Host>
       </View>
