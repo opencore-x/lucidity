@@ -211,6 +211,41 @@ export const IncidentReportRequestSchema = HarnessRequestBase.extend({
   diag: z.array(IncidentDiagEventSchema).max(400).optional(),
 });
 
+// ---- Voice diagnostics (Kokoro TTS drop/pause capture) --------------------
+
+// One sentence's trip through the pipeline: the text that was synthesized and how the synth went.
+// `synthOk` false = `forward()` failed (a silently-skipped sentence); a missing `durationMs` means
+// no audio was produced for it.
+export const VoiceDiagChunkSchema = z.object({
+  index: z.number().int(),
+  text: z.string(),
+  synthOk: z.boolean(),
+  synthMs: z.number().optional(),
+  durationMs: z.number().optional(),
+  retried: z.boolean().optional(),
+});
+
+// Phone → daemon: a per-utterance capture of the TTS pipeline so a Claude session can localize
+// where Kokoro loses words / collapses pauses (voice diagnostics). Carries every stage transform —
+// the raw markdown, the `toSpeakable()` output it actually spoke, the sentence split, per-chunk
+// synth outcome — plus the concatenated audio (written as a base64 WAV beside the JSON). Deliberate
+// and low-volume (a Speak & Diagnose tap), never automatic. One-shot; the daemon writes it under
+// `~/.lucidity/voice-diag` and acks with the path.
+export const VoiceDiagReportRequestSchema = HarnessRequestBase.extend({
+  kind: z.literal('voice-diag'),
+  /** Which path spoke it — the long-press "Speak" menu or an auto-spoken voice turn. */
+  path: z.enum(['long-press', 'auto-reply']),
+  voice: z.string(),
+  rate: z.number().optional(),
+  device: z.string().optional(),
+  raw: z.string().max(100_000),
+  speakable: z.string().max(100_000),
+  chunks: z.array(VoiceDiagChunkSchema).max(200),
+  /** 24kHz mono WAV of the concatenated synthesized audio, base64 (no `data:` prefix). Capped for
+   *  the room's replay buffer; a long reply is a few hundred KB. Absent if nothing synthesized. */
+  wavBase64: z.string().max(8_000_000).optional(),
+});
+
 // ---- Daemon config (Daemon Settings) --------------------------------------
 
 // 24h HH:MM. The daemon re-validates on write; this is the wire-level shape guard.
@@ -312,6 +347,7 @@ export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   SetConfigRequestSchema,
   IncidentReportRequestSchema,
   AttentionRequestSchema,
+  VoiceDiagReportRequestSchema,
 ]);
 
 // ---- Approval control channel (M7 permission bridge) ----------------------
@@ -480,8 +516,19 @@ export const AttentionResponseSchema = HarnessResponseBase.extend({
   /** Null when the daemon has nothing and couldn't compose — the phone keeps what it cached
    *  rather than clearing the Deck on a failed refresh. */
   board: z
-    .object({ boards: z.array(AttentionBoardEntrySchema), writtenAt: z.string() })
+    .object({
+      boards: z.array(AttentionBoardEntrySchema),
+      writtenAt: z.string(),
+    })
     .nullable(),
+});
+
+// Daemon → phone: the voice-diag bundle was written (or couldn't be). `path` lets the phone
+// confirm and (later) surface where it landed.
+export const VoiceDiagAckResponseSchema = HarnessResponseBase.extend({
+  kind: z.literal('voice-diag'),
+  written: z.boolean(),
+  path: z.string().optional(),
 });
 
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
@@ -493,6 +540,7 @@ export const HarnessResponseSchema = z.discriminatedUnion('kind', [
   ConfigResponseSchema,
   IncidentAckResponseSchema,
   AttentionResponseSchema,
+  VoiceDiagAckResponseSchema,
 ]);
 
 // ---- Streaming events (over SSE) ------------------------------------------
