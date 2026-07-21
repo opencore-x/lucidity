@@ -340,6 +340,9 @@ export async function dispatchRequest(
                 {
                   signal,
                   deadlineMs: deps.resumeDeadlineMs ?? RESUME_FIRST_OUTPUT_MS,
+                  // A resume that errors before output (session pruned, or created under a
+                  // different cwd) is a dead handle, not a real failure — fall through to fresh.
+                  recoverErrors: true,
                 },
               )
             : false;

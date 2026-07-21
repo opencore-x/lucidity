@@ -64,10 +64,16 @@ export function combineSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal | 
  * Consume a *resumed* Claude Code run with a first-output deadline.
  *
  * A dead `--resume` handle (its session was pruned, or predates a cwd change) fails
- * silently: the process emits nothing and never completes, so a plain `for await`
- * hangs forever instead of ending empty. Both self-heal paths (`ask`, `code`) key
- * their "retry fresh" on an *empty* stream, so a hang defeats them and the turn
- * sticks — the phone spins with a working stop button but never an answer.
+ * one of two ways: it either emits nothing and never completes (a silent hang, so a
+ * plain `for await` waits forever instead of ending empty), or `claude --resume`
+ * errors out fast ("No conversation found with session ID: …") and the stream THROWS
+ * before a single event. Both self-heal paths (`ask`, `code`) key their "retry fresh"
+ * on an *empty* stream, so either failure defeats them: a hang sticks the turn, and a
+ * pre-output throw surfaces a dead-handle error the user can't act on. This normalises
+ * both into "produced no output" so the caller retries fresh — but only when the caller
+ * marks the attempt recoverable (`recoverErrors`, set on the resumed attempt). The final
+ * fresh attempt leaves it unset, so its pre-output error is a genuine failure and surfaces
+ * rather than vanishing into a silent no-op.
  *
  * This gives the resumed attempt `deadlineMs` to produce its first event. Once one
  * arrives the first-output deadline is cleared; the run then either proceeds
@@ -85,7 +91,18 @@ export function combineSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal | 
 export async function consumeResumed<T>(
   makeStream: (signal: AbortSignal | undefined) => AsyncIterable<T>,
   onEvent: (ev: T) => void | Promise<void>,
-  opts: { signal: AbortSignal | undefined; deadlineMs: number; idleMs?: number },
+  opts: {
+    signal: AbortSignal | undefined;
+    deadlineMs: number;
+    idleMs?: number;
+    /**
+     * Set on a RESUMED attempt: a throw *before any output* is treated as a dead handle
+     * (return false → caller retries fresh) instead of propagating. Left unset for the
+     * final FRESH attempt, whose pre-output error is genuine and must surface, so it isn't
+     * swallowed into a silent no-op. A throw AFTER output began always propagates either way.
+     */
+    recoverErrors?: boolean;
+  },
 ): Promise<boolean> {
   const attempt = new AbortController();
   const link = () => attempt.abort();
@@ -104,13 +121,19 @@ export async function consumeResumed<T>(
       await onEvent(ev);
     }
   } catch (err) {
-    // Aborting the attempt — our first-output deadline firing, or the user's `signal`
-    // linked in — makes the underlying stream THROW an AbortError rather than simply end.
-    // Swallow that so we return `sawOutput` (false) and the caller self-heals: a dead
-    // resume handle retries fresh; a user cancel is caught by the caller's own
-    // `signal.aborted` guard (no retry, no error). Anything NOT from our abort is a
-    // genuine failure and must propagate.
-    if (!attempt.signal.aborted) throw err;
+    // Three kinds of throw reach here. (1) Our abort — the first-output deadline firing or
+    // the user's linked `signal` — makes the underlying stream throw an AbortError; swallow it
+    // and return `sawOutput` so the caller self-heals (a dead handle retries fresh; a user
+    // cancel is caught by the caller's own `signal.aborted` guard). (2) On a resumed attempt
+    // (`recoverErrors`), a throw BEFORE any output — `claude --resume` erroring because the
+    // session was pruned or was created under a different cwd ("No conversation found"), which
+    // throws instead of hanging so our deadline never fires — is treated as a dead handle too:
+    // swallow it and return false so the caller retries fresh, rather than surfacing an
+    // unactionable dead-handle error. (3) Anything else — a genuine error, or any error after
+    // output began — propagates (retrying a turn that already streamed would double it, and a
+    // fresh attempt's pre-output error is the real failure to report).
+    const deadResumeHandle = !!opts.recoverErrors && !sawOutput;
+    if (!attempt.signal.aborted && !deadResumeHandle) throw err;
   } finally {
     if (timer) clearTimeout(timer);
     opts.signal?.removeEventListener('abort', link);

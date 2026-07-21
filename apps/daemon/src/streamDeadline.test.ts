@@ -67,6 +67,41 @@ test('a genuine (non-abort) error propagates', async () => {
   );
 });
 
+test('recoverErrors: a resume that ERRORS before any output is reported empty (retry fresh), not thrown', async () => {
+  // The dead-handle case that used to surface as error_during_execution: `claude --resume`
+  // errors out ("No conversation found") because the session was pruned or created under a
+  // different cwd — a throw before a single event. On a resumed attempt that's a dead handle,
+  // not a real failure, so consumeResumed swallows it and returns false → the caller retries fresh.
+  async function* deadHandle(): AsyncIterable<string> {
+    throw new Error('No conversation found with session ID: x');
+    yield 'unreachable';
+  }
+  const sawOutput = await consumeResumed(() => deadHandle(), () => {}, {
+    signal: undefined,
+    deadlineMs: 10_000,
+    recoverErrors: true,
+  });
+  assert.equal(sawOutput, false);
+});
+
+test('recoverErrors: an error AFTER output began still propagates (never silently restart a streamed turn)', async () => {
+  const seen: string[] = [];
+  async function* streamThenBoom(): AsyncIterable<string> {
+    yield 'a';
+    throw new Error('mid-stream boom');
+  }
+  await assert.rejects(
+    () =>
+      consumeResumed(() => streamThenBoom(), (e) => void seen.push(e), {
+        signal: undefined,
+        deadlineMs: 10_000,
+        recoverErrors: true,
+      }),
+    /mid-stream boom/,
+  );
+  assert.deepEqual(seen, ['a'], 'the streamed event was delivered before the throw propagated');
+});
+
 test('idle deadline: a run that keeps streaming past the window is NOT aborted', async () => {
   // The core code-turn regression: events spaced under `idleMs` keep resetting the
   // deadline, so the TOTAL runtime (here ~180ms) far exceeds a single window (40ms)

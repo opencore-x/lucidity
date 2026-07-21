@@ -5,6 +5,7 @@ import {
   loadConfig,
   configView,
   writeConfigPatch,
+  persistNormalizedConfig,
   patchNeedsRestart,
   applyPatchInMemory,
   chatAgentFromConfig,
@@ -145,6 +146,15 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     return;
+  }
+
+  // Self-heal an upgraded install's config file: if it's still on the old single-model
+  // schema (or predates the split), rewrite it to the two-model schema we just migrated in
+  // memory, so the file matches what the daemon runs and the user never hand-edits it. Runs
+  // only in the long-lived service (not the cron one-shot) to avoid two processes writing at
+  // once; idempotent, so it writes at most once per upgrade.
+  if (persistNormalizedConfig(config)) {
+    console.error('[config] migrated to the two-model schema (chatModel/codeModel).');
   }
 
   // Default mode: run the scheduler in the foreground.
