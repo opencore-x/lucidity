@@ -22,7 +22,7 @@ import {
   PILL_WIDTH,
   SLOT_CENTER_XS,
   TRIGGER_CHEVRON_SIZE,
-  TRIGGER_EXPANDED_WIDTH,
+  TRIGGER_RESERVED_WIDTH,
 } from './constants';
 
 /**
@@ -153,32 +153,42 @@ export default function TabIcon({
         accessibilityRole={isCircle ? 'button' : 'tab'}
         accessibilityLabel={label}
         accessibilityState={isCircle ? undefined : { selected: isActive }}
-        style={[
-          expanded ? styles.triggerExpanded : isCircle ? styles.circleContainer : styles.container,
-          iconAnimatedStyle,
-        ]}>
-        {isActive && (
-          <Animated.View
-            style={[styles.activeBackground, isCircle && styles.circleBackground, activeBgStyle]}
-          />
-        )}
-        <Animated.View
-          style={[styles.activeBackground, isCircle && styles.circleBackground, hoverBgStyle]}
-        />
-        {expanded && OverflowIcon ? (
-          // Destination icon leads, chevron trails as a dimmer, lighter hint that this expands.
-          <>
-            <OverflowIcon
-              size={ICON_SIZE}
-              color={COLORS.iconDefault}
-              strokeWidth={ICON_STROKE_WIDTH}
+        style={[isCircle ? styles.triggerSlot : styles.container, iconAnimatedStyle]}>
+        {isCircle ? (
+          // The slot reserves a fixed width (triggerSlot) whatever it shows, so the destination tabs
+          // never reflow. The visible shape sits inside it — a circle for the lone chevron, a capsule
+          // for the icon + chevron — and carries the highlight and glyphs, not the slot.
+          <View style={expanded ? styles.capsule : styles.circle}>
+            {isActive && (
+              <Animated.View
+                style={[styles.activeBackground, styles.circleBackground, activeBgStyle]}
+              />
+            )}
+            <Animated.View
+              style={[styles.activeBackground, styles.circleBackground, hoverBgStyle]}
             />
-            <Icon size={TRIGGER_CHEVRON_SIZE} color={COLORS.textSecondary} strokeWidth={2} />
-          </>
-        ) : (
-          <View style={styles.iconWrapper}>
-            <Icon size={ICON_SIZE} color={COLORS.iconDefault} strokeWidth={ICON_STROKE_WIDTH} />
+            {expanded && OverflowIcon ? (
+              // Destination icon leads, chevron trails as a dimmer, lighter "this expands" hint.
+              <>
+                <OverflowIcon
+                  size={ICON_SIZE}
+                  color={COLORS.iconDefault}
+                  strokeWidth={ICON_STROKE_WIDTH}
+                />
+                <Icon size={TRIGGER_CHEVRON_SIZE} color={COLORS.textSecondary} strokeWidth={2} />
+              </>
+            ) : (
+              <Icon size={ICON_SIZE} color={COLORS.iconDefault} strokeWidth={ICON_STROKE_WIDTH} />
+            )}
           </View>
+        ) : (
+          <>
+            {isActive && <Animated.View style={[styles.activeBackground, activeBgStyle]} />}
+            <Animated.View style={[styles.activeBackground, hoverBgStyle]} />
+            <View style={styles.iconWrapper}>
+              <Icon size={ICON_SIZE} color={COLORS.iconDefault} strokeWidth={ICON_STROKE_WIDTH} />
+            </View>
+          </>
         )}
       </Animated.View>
     </GestureDetector>
@@ -193,23 +203,32 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: PILL_BORDER_RADIUS,
   },
-  circleContainer: {
+  // Fixed footprint the trigger always occupies, so the tabs beside it never reflow as it changes
+  // between the lone chevron and the icon-plus-chevron. The visible shape is centred inside it.
+  triggerSlot: {
+    width: TRIGGER_RESERVED_WIDTH,
+    height: CIRCLE_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  // Lone chevron: a circle, smaller than the reserved slot, sitting centred in it.
+  circle: {
     width: CIRCLE_SIZE,
     height: CIRCLE_SIZE,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: CIRCLE_SIZE / 2,
   },
-  // The circle grown into a capsule to hold a destination icon plus its chevron. Same height as the
-  // circle (so the same CIRCLE_SIZE/2 radius reads as a stadium), wider to fit both glyphs.
-  triggerExpanded: {
-    width: TRIGGER_EXPANDED_WIDTH,
+  // Icon + chevron on a menu-only route: fills the reserved slot as a capsule. Right padding is
+  // tighter than the left so the small chevron doesn't leave a gap against the rounded end.
+  capsule: {
+    width: '100%',
     height: CIRCLE_SIZE,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    paddingLeft: 14,
+    paddingRight: 8,
     gap: 4,
-    borderRadius: CIRCLE_SIZE / 2,
   },
   activeBackground: {
     position: 'absolute',

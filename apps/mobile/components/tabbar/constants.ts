@@ -129,22 +129,24 @@ export const CIRCLE_SIZE = PILL_HEIGHT - 8;
  *  hint (Linear does the same on its dropdown tab). */
 export const TRIGGER_CHEVRON_SIZE = 16;
 /**
- * Width the trigger grows to for that icon-plus-chevron capsule, vs the tight CIRCLE_SIZE it holds
- * for the lone chevron. The flexbox row reflows the destination tabs to fit, so the visual layout
- * stays correct; only the drag-hit geometry below is left sized to the circle, which costs a few px
- * of precision on a drag *across* the trigger while you're parked on a menu-only route. Taps are
- * exact regardless — each slot owns its own hit area.
+ * Fixed width the trigger slot always reserves — whether it shows the lone chevron (a CIRCLE_SIZE
+ * circle centred inside it) or the icon-plus-chevron capsule (which fills it). Reserving it in both
+ * states is the whole point: the slot's footprint never changes, so the destination tabs don't
+ * reflow — and their icons don't shift — as you move on and off a menu-only route. The slot geometry
+ * below is built from this same width, so drag hit-testing and glow seeding stay exact.
  */
-export const TRIGGER_EXPANDED_WIDTH = 70;
+export const TRIGGER_RESERVED_WIDTH = 64;
 
 export const TABS_START = ICON_PADDING;
-/** Destination slots flex and share what the fixed-width circle leaves; the same split the
+/** Destination slots flex and share what the fixed-width trigger leaves; the same split the
  *  flexbox row in TabBarPill arrives at, which is what keeps these zones over their icons. */
-export const TAB_ZONE_WIDTH = (PILL_WIDTH - 2 * ICON_PADDING - CIRCLE_SIZE) / TAB_COUNT;
+export const TAB_ZONE_WIDTH = (PILL_WIDTH - 2 * ICON_PADDING - TRIGGER_RESERVED_WIDTH) / TAB_COUNT;
 
 export const MENU_DRAG_THRESHOLD = -50;
 
-const SLOT_WIDTHS = SLOT_ROUTES.map((route) => (route === null ? CIRCLE_SIZE : TAB_ZONE_WIDTH));
+const SLOT_WIDTHS = SLOT_ROUTES.map((route) =>
+  route === null ? TRIGGER_RESERVED_WIDTH : TAB_ZONE_WIDTH
+);
 
 const SLOT_GEOMETRY = SLOT_WIDTHS.reduce(
   (acc, width) => {
