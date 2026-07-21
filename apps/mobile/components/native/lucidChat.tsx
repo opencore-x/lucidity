@@ -8,6 +8,7 @@ import {
   TextInput,
   ScrollView as RNScrollView,
   useWindowDimensions,
+  Keyboard,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { speakAloud, stopAloud, useAloudSpeaking } from '@/lib/voice/tts/speaker';
@@ -1150,6 +1151,7 @@ export function ChatSurface({
   suggestions,
   fab,
   topInset = 0,
+  bottomInset = 0,
   voice,
   readOnly = false,
 }: {
@@ -1189,6 +1191,15 @@ export function ChatSurface({
    *  on the scroll CONTENT (not an outer view) so the first row clears the header while older
    *  rows scroll up beneath it and get blurred by `headerBlurEffect` — the native fade. */
   topInset?: number;
+  /**
+   * Footprint of the floating tab bar at the bottom. The surface's `Host` runs full-height so the
+   * transcript scrolls *behind* the translucent bar; this lifts the composer + fab column to sit
+   * clear *above* it and reserves the matching room under the newest message. Backs off to 0 while
+   * the keyboard is up (the keyboard covers the bar, and the composer must ride flush above the
+   * keys — not float a bar's-height gap over them). Default 0 keeps the read-only sheet and the
+   * Lucid pod, which aren't under the bar, exactly as they were.
+   */
+  bottomInset?: number;
 }) {
   // While scrolling up through history the full-width composer slides away so the transcript
   // gets the full page. It can never get stuck hidden: tapping anywhere in the transcript brings
@@ -1213,14 +1224,36 @@ export function ChatSurface({
   // reserve lives in the ScrollView's content and these views are its siblings in the ZStack.
   const [fabStackHeight, setFabStackHeight] = React.useState(FAB_DIAMETER);
   const [composerHeight, setComposerHeight] = React.useState(BOTTOM_RESERVE_MIN - FAB_DIAMETER);
+
+  // The composer + fabs float a bar's-height above the bottom while the keyboard is down, and ride
+  // flush above the keys while it's up (the keyboard covers the bar — see `bottomInset`). We watch
+  // the keyboard ourselves because SwiftUI owns the avoidance and won't surface it to RN; the
+  // `will` events lead the animation, so the lift eases out in step with the keys rising.
+  const [keyboardUp, setKeyboardUp] = React.useState(false);
+  React.useEffect(() => {
+    if (!bottomInset) return; // only the bar-docked surfaces (the chat) care
+    const show = Keyboard.addListener('keyboardWillShow', () => setKeyboardUp(true));
+    const hide = Keyboard.addListener('keyboardWillHide', () => setKeyboardUp(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, [bottomInset]);
+  const liftInset = keyboardUp ? 0 : bottomInset;
+
   // With no composer or fabs docked there's nothing to reserve space for — keeping the 154pt
   // floor would leave a dead band under the last message in the read-only sheet.
+  //
+  // `bottomInset` is added flat (not the keyboard-aware `liftInset`) so the reserve stays constant
+  // across a keyboard toggle — resizing the scroll content mid-animation is exactly what the
+  // measured split above works to avoid. Keyboard-down it lands the newest message right on the
+  // lifted composer; keyboard-up it's a touch generous, which is the harmless direction.
   const bottomReserve = readOnly
     ? BOTTOM_RESERVE_GAP
     : Math.max(
         BOTTOM_RESERVE_MIN,
         fabStackHeight + composerHeight + BOTTOM_STACK_SPACING + BOTTOM_RESERVE_GAP
-      );
+      ) + bottomInset;
   // Focusing the composer straight from the transcript tap handler races its own re-render: the
   // field still carries `disabled(true)` at that instant, and SwiftUI drops a focus on a disabled
   // TextField — which is why the keyboard only came up on some taps. Instead the tap records
@@ -1455,7 +1488,14 @@ export function ChatSurface({
         <VStack
           spacing={12}
           alignment="trailing"
-          modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: gutter })]}>
+          modifiers={[
+            frame({ maxWidth: Infinity }),
+            // Lift the whole column clear of the floating bar; eases to 0 as the keyboard rises so
+            // it never floats a gap above the keys. `bottom` composes with SwiftUI's own keyboard
+            // avoidance — down: bar-height above the edge; up: flush above the keyboard.
+            padding({ horizontal: gutter, bottom: liftInset }),
+            animation(Animation.easeInOut({ duration: 0.25 }), liftInset),
+          ]}>
           {/* A right-aligned column holding the caller's session fabs. While the transcript is being
               scrolled it slides fully off the right edge (`FAB_HIDE_OFFSET`) and returns the moment
               the scroll settles, so it's out of the way of content but never permanently in it.
@@ -1558,9 +1598,8 @@ export function ChatSurface({
 
             A sibling of the composer's stack rather than a child, and declared AFTER it, so it both
             sits lower than the fab column can reach and hit-tests in front of the composer instead
-            of behind it. The 18pt bottom padding is the whole budget: the Host's floor is the top of
-            the tab bar — the scene is shortened to it, see `(tabs)/_layout.tsx` — and flush against
-            it the circle reads as touching the bar.
+            of behind it. It takes the same keyboard-aware bar lift as the composer (`liftInset`)
+            plus 18pt, so it rests just above the floating bar rather than behind the glass.
 
             Hidden for now: the tap fires but the transcript doesn't move (GH #116), and a dead
             control is worse than none. Everything below is intact behind SHOW_SCROLL_TO_BOTTOM. */}
@@ -1569,7 +1608,7 @@ export function ChatSurface({
             onPress={scrollToBottom}
             modifiers={[
               buttonStyle('plain'),
-              padding({ bottom: 18 }),
+              padding({ bottom: 18 + liftInset }),
               opacity(atBottom ? 0 : 1),
               disabled(atBottom),
               animation(Animation.easeInOut({ duration: 0.25 }), atBottom),

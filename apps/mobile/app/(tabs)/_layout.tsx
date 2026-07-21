@@ -4,7 +4,6 @@ import { Tabs } from 'expo-router/js-tabs';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LucidProvider, useLucid } from '@/hooks/useLucidAsk';
 import { LucidTabBar } from '@/components/tabbar/LucidTabBar';
-import { BAR_RESERVED } from '@/components/tabbar/constants';
 import { LucidAccessory } from '@/components/native/LucidAccessory';
 import { VoiceOverlay } from '@/components/native/voice/VoiceOverlay';
 import { TranscriptSheet } from '@/components/native/voice/TranscriptSheet';
@@ -55,38 +54,24 @@ function TabShell() {
   const attention = Array.from(needsAttention).some((s) => s !== '');
   const showAccessory = viewing === null && (working || attention);
 
-  // How much of the screen the floating bar owns, measured from the very bottom.
-  const barClearance = realInsets.bottom + BAR_RESERVED;
-
-  // Inside a scene that's already been shortened by `barClearance` the home indicator is cleared
-  // too, so anything asking for the bottom inset from in there must get 0 — otherwise it adds the
-  // same 34pt a second time. Total clearance for an RN child is unchanged from the old inflated
-  // context (`realInsets.bottom + BAR_RESERVED`); it's just paid by the frame now, not the number.
+  // Every tab scene runs full-height so content scrolls *behind* the translucent bar; each screen
+  // reserves the bar's footprint itself (dashboard pads its ScrollView, the lists add a
+  // `ListBottomInset` row, the chat takes a keyboard-aware bottom inset). The bottom safe-area
+  // inset stays zeroed for RN children so they lay content all the way to the true bottom — behind
+  // the bar — rather than stopping at the home indicator the full-height frame already spans. That
+  // bleed is the point; the old per-scene frame-shortening made the bar read as a solid band.
   const sceneInsets = { ...realInsets, bottom: 0 };
 
   return (
     <View style={{ flex: 1 }}>
       <SafeAreaInsetsContext.Provider value={sceneInsets}>
         <Tabs
-          // Every scene is shortened by exactly the space the bar occupies, rather than being told
-          // about it. Inflating the RN safe-area context — the first attempt — only reaches RN
-          // components that call `useSafeAreaInsets()`; it can't reach a SwiftUI `List` inside a
-          // `Host`, which reads UIKit's own safe area and so still ran its last row under the bar.
-          // Five screens are that shape (Today, Notes, Milestones, Projects, Search), and so is the
-          // chat: its `Host` floor is what the composer and fab column dock against, so both sat
-          // behind the bar. Shortening the scene's frame fixes every one of them at once, because
-          // UIKit derives each `Host`'s safe area from where its frame actually lands — which is
-          // exactly what `UITabBarController` was doing for us before the bar was hand-rolled.
-          screenOptions={({ route }) => ({
-            headerShown: false,
-            // Only Code keeps the frame-shortening: its composer and fab column dock to the Host
-            // floor, so they must sit *above* the bar, not bleed behind it. Every other tab runs
-            // full-height so its content scrolls *behind* the translucent glass; those screens
-            // reserve the bar's height themselves — the Dashboard's RN ScrollView with bottom
-            // padding, the SwiftUI list screens with a `ListBottomInset` row (see
-            // `components/native/ListBottomInset`).
-            sceneStyle: { paddingBottom: route.name === '(code)' ? barClearance : 0 },
-          })}
+          // No per-scene frame-shortening: every scene runs full-height so its content scrolls
+          // behind the translucent bar, and each screen reserves the bar's footprint itself (see
+          // the note on `sceneInsets`). Shortening the frame used to be how the SwiftUI `Host`
+          // screens kept their last row above the bar, but it also meant nothing ever rendered
+          // behind the glass — the bar read as a solid band.
+          screenOptions={{ headerShown: false }}
           tabBar={(props) => (
             <LucidTabBar
               state={props.state}
