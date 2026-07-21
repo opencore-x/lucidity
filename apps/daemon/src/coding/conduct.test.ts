@@ -191,6 +191,72 @@ test('run phase: an integration conflict is surfaced, not swallowed', async () =
   }
 });
 
+test('run phase: a failed worker is not integrated and never reported merged', async () => {
+  const repo = initRepo();
+  const baseDir = tmpBase();
+  try {
+    const events: any[] = [];
+    // IDS[1] errors mid-run; IDS[0] succeeds.
+    const runWorker = async (req: any, deps: RunConductTurnDeps) => {
+      if (req.workerId === IDS[1]) {
+        deps.send({ type: 'error', requestId: req.id, message: 'boom' });
+        return;
+      }
+      const entry = deps.repos.find((r) => r.id === req.repoId)!;
+      const ws = await ensureWorkspace(entry.path, req.repoId, {
+        fresh: true,
+        baseDir: deps.baseDir,
+        workerId: req.workerId,
+      });
+      writeFileSync(join(ws.path, `${req.workerId}.txt`), 'ok\n');
+      git(ws.path, ['add', '-A']);
+      git(ws.path, ['commit', '-qm', 'work']);
+      deps.send({ type: 'code_result', requestId: req.id, branch: ws.branch, diff: 'diff --git a/x b/x\n+x' });
+      deps.send({ type: 'done', requestId: req.id });
+    };
+    await runConductTurn(
+      { id: '019f861a-abfe-71ed-bd9c-aec5eb795934', repoId: 'osm', phase: 'run', prompt: 'ship it', plan: plan() },
+      { repos: [{ id: 'osm', path: repo }], executor: fakeExecutor(''), send: (o) => events.push(o), baseDir, maxParallel: 2, runWorker },
+    );
+    // The failed worker is 'failed', never 'merged'.
+    const failedStatuses = events.filter((e) => e.type === 'worker_status' && e.workerId === IDS[1]).map((e) => e.status);
+    assert.ok(failedStatuses.includes('failed'));
+    assert.ok(!failedStatuses.includes('merged'), 'a failed worker is never reported merged');
+    // Only the healthy worker merged.
+    const done = events.find((e) => e.type === 'fleet_done');
+    assert.deepEqual({ merged: done.merged, total: done.total }, { merged: 1, total: 2 });
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('run phase: a cancelled run skips integration entirely', async () => {
+  const repo = initRepo();
+  const baseDir = tmpBase();
+  try {
+    const ac = new AbortController();
+    ac.abort(); // cancelled before it starts
+    const events: any[] = [];
+    await runConductTurn(
+      { id: '019f861a-abfe-71ed-bd9c-aec5eb795934', repoId: 'osm', phase: 'run', prompt: 'ship it', plan: plan() },
+      {
+        repos: [{ id: 'osm', path: repo }],
+        executor: fakeExecutor(''),
+        send: (o) => events.push(o),
+        baseDir,
+        signal: ac.signal,
+        runWorker: fakeWorker((id) => ({ file: `${id}.txt`, content: `x\n` })),
+      },
+    );
+    assert.ok(!events.some((e) => e.type === 'fleet_done'), 'no integration on a cancelled run');
+    assert.ok(!events.some((e) => e.type === 'worker_status' && e.status === 'merged'), 'nothing merged');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
 test('run phase without a plan errors cleanly', async () => {
   const repo = initRepo();
   try {

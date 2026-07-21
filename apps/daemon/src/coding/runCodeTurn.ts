@@ -344,7 +344,14 @@ export async function runCodeTurn(
     // A deadline/cancel abort surfaces as an AbortError whose message is the literal
     // "The operation was aborted". Never forward that to the phone — the turn already
     // streamed what it produced; end it quietly rather than as a scary error.
-    if (isAbortError(err)) return;
+    if (isAbortError(err)) {
+      // A conductor worker streams under `requestId === workerId`, and the phone registers that
+      // lane with NO first-token timeout — it relies on a terminal frame to settle. A silent
+      // return would leave the lane spinning forever, so emit a `cancelled` for a worker turn.
+      // A normal (bare) code turn stays silent: its grace window / pull recovery owns an abort.
+      if (req.workerId) send({ type: 'cancelled', requestId: req.id });
+      return;
+    }
     send({ type: 'error', requestId: req.id, message: msg(err) });
   }
   // A worktree is intentionally left in place — it's the session's home for the next
