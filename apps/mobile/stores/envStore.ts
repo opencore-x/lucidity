@@ -28,12 +28,6 @@ interface EnvState {
    * rare case of developing the relay code itself against a local API.
    */
   roomFollowsEnv: boolean;
-  /** Which ambient-glow animation shows behind the Ask Lucid chat. A key from
-   *  GLOW_VARIANTS (`glowVariants.tsx`), or `'none'` to disable. */
-  glowStyle: string;
-  /** Keep a subtle glow between messages (only affects rest-capable styles like
-   *  Soft Radial / Breathing Pulse). Off → the glow only shows while Lucid thinks. */
-  glowIdle: boolean;
   /**
    * Where a coding session runs when its repo hasn't been given one explicitly (#121).
    *
@@ -70,8 +64,6 @@ interface EnvState {
   setDevUrl: (devUrl: string) => void;
   setDeveloperMode: (developerMode: boolean) => void;
   setRoomFollowsEnv: (roomFollowsEnv: boolean) => void;
-  setGlowStyle: (glowStyle: string) => void;
-  setGlowIdle: (glowIdle: boolean) => void;
   setDefaultWorkspaceMode: (defaultWorkspaceMode: WorkspaceMode) => void;
   setVoiceMode: (voiceMode: boolean) => void;
   setVoiceHintSeen: (voiceHintSeen: boolean) => void;
@@ -100,10 +92,6 @@ export const useEnvStore = create<EnvState>()(
       // the user opts in. Persisted, so the choice sticks after first launch.
       developerMode: !isProdBuild,
       roomFollowsEnv: false,
-      // A soft, rest-capable default so the chat has a gentle ambient glow out of
-      // the box; users can switch styles or turn it off in Settings → Chat Glow.
-      glowStyle: 'soft',
-      glowIdle: true,
       // The checkout, out of the box: the repos a new user has are the ones they're already
       // working in, so a turn should pick up the branch and the uncommitted work they left
       // there. Safe as a default because an in-place turn doesn't commit — it parks an undo
@@ -123,8 +111,6 @@ export const useEnvStore = create<EnvState>()(
       setDevUrl: (devUrl) => set({ devUrl }),
       setDeveloperMode: (developerMode) => set({ developerMode }),
       setRoomFollowsEnv: (roomFollowsEnv) => set({ roomFollowsEnv }),
-      setGlowStyle: (glowStyle) => set({ glowStyle }),
-      setGlowIdle: (glowIdle) => set({ glowIdle }),
       setDefaultWorkspaceMode: (defaultWorkspaceMode) => set({ defaultWorkspaceMode }),
       setVoiceMode: (voiceMode) => set({ voiceMode }),
       setVoiceHintSeen: (voiceHintSeen) => set({ voiceHintSeen }),
@@ -161,8 +147,6 @@ export const useEnvStore = create<EnvState>()(
         devUrl: state.devUrl,
         developerMode: state.developerMode,
         roomFollowsEnv: state.roomFollowsEnv,
-        glowStyle: state.glowStyle,
-        glowIdle: state.glowIdle,
         defaultWorkspaceMode: state.defaultWorkspaceMode,
         voiceMode: state.voiceMode,
         voiceHintSeen: state.voiceHintSeen,

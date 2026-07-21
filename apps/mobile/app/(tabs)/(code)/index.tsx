@@ -289,8 +289,6 @@ export default function CodeScreen() {
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
   const headerHeight = insets.top + 44; // standard (non-large) iOS nav bar
-  const glowStyle = useEnvStore((s) => s.glowStyle);
-  const glowIdle = useEnvStore((s) => s.glowIdle);
   const voiceMode = useEnvStore((s) => s.voiceMode);
 
   const {
@@ -555,8 +553,8 @@ export default function CodeScreen() {
           ),
         }}
       />
-      {/* Ambient glow behind the coding transcript — same field as the Lucid pod. */}
-      <ChatGlow style={glowStyle} thinking={sending} idleEnabled={glowIdle} scheme={scheme} />
+      {/* Ambient Aurora glow behind the coding transcript, while Lucid is thinking. */}
+      <ChatGlow thinking={sending} scheme={scheme} />
       {!wheelVisible ? (
         // No outer paddingTop: the surface fills to the top so its scroll extends UNDER the
         // transparent header; `topInset` clears the first row (see ChatSurface). <HeaderBlurFade>
