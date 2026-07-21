@@ -31,7 +31,9 @@ const MUTED = '#8E8E93';
 const RED = '#FF3B30';
 
 const TALK_FOOTER =
-  'Dictate instead of typing: tap the mic, speak, then tap again when you’re done and it sends. Recognition runs entirely on-device. Apple is instant but fumbles technical terms — download a Whisper model for far better accuracy.';
+  'Dictate instead of typing: tap the mic, speak, then tap again when you’re done and it sends.';
+const RECOGNITION_FOOTER =
+  'Runs entirely on-device. Apple is instant but fumbles technical terms — download a Whisper model for far better accuracy.';
 const LUCID_VOICE_FOOTER =
   'Lucid speaks replies with Kokoro, a natural on-device voice — download the ~300 MB model once and it’s free and offline forever. Also used by “Speak” when you long-press a reply. Until it’s downloaded, replies are shown as text.';
 
@@ -58,11 +60,6 @@ function rateTag(r: number): string {
 }
 function rateValue(t: string): number {
   return t === 'slow' ? 0.4 : t === 'fast' ? 0.6 : 0.5;
-}
-
-/** A small muted label that reads as a sub-group header inside a Section. */
-function GroupLabel({ children }: { children: string }) {
-  return <Text modifiers={[foregroundStyle(MUTED), font({ size: 12 })]}>{children}</Text>;
 }
 
 /** A selectable engine row: radio dot + label + detail. */
@@ -231,78 +228,81 @@ export function VoiceSettingsSection({ accent }: { accent: string }) {
           <Spacer />
           <Toggle isOn={voiceMode} onIsOnChange={setVoiceMode} modifiers={[labelsHidden()]} />
         </HStack>
-        {voiceMode && (
-          <>
-            <GroupLabel>Recognition</GroupLabel>
-            <EngineRow
-              label="Apple (on-device)"
-              detail="Free · built in · instant"
-              selected={selected === null}
-              onSelect={() => select(null)}
-              accent={accent}
-            />
-            {catalog.map((m) => (
-              <WhisperModelRow
-                key={m.id}
-                model={m}
-                installed={installed.has(m.id)}
-                progress={progress[m.id]}
-                selected={selected === m.id}
-                onSelect={() => select(m.id)}
-                onDownload={() => download(m)}
-                onCancel={() => cancel(m.id)}
-                onRemove={() => remove(m.id)}
-                accent={accent}
-              />
-            ))}
-          </>
-        )}
       </Section>
 
-      <Section title="Lucid's voice" footer={<Text>{LUCID_VOICE_FOOTER}</Text>}>
-        <EngineRow
-          label="Kokoro voice (on-device)"
-          detail={kokoroDetail(kokoroEnabled, kokoro)}
-          selected={false}
-          accent={accent}
-          leading={
-            <Image
-              systemName="speaker.wave.2.fill"
-              size={18}
-              color={kokoro.isReady ? accent : MUTED}
+      {/* Recognition is its own section (a real header) rather than a muted label wedged
+          between the toggle and the first engine — that read as an orphaned list row. */}
+      {voiceMode && (
+        <Section title="Recognition" footer={<Text>{RECOGNITION_FOOTER}</Text>}>
+          <EngineRow
+            label="Apple (on-device)"
+            detail="Free · built in · instant"
+            selected={selected === null}
+            onSelect={() => select(null)}
+            accent={accent}
+          />
+          {catalog.map((m) => (
+            <WhisperModelRow
+              key={m.id}
+              model={m}
+              installed={installed.has(m.id)}
+              progress={progress[m.id]}
+              selected={selected === m.id}
+              onSelect={() => select(m.id)}
+              onDownload={() => download(m)}
+              onCancel={() => cancel(m.id)}
+              onRemove={() => remove(m.id)}
+              accent={accent}
             />
-          }
-          trailing={kokoroTrailing}
-        />
+          ))}
+        </Section>
+      )}
+
+      <Section title="Lucid's Voice" footer={<Text>{LUCID_VOICE_FOOTER}</Text>}>
+        {/* No leading icon, so the title lines up flush-left with the Voice / Speed rows
+            below it instead of sitting indented behind a speaker glyph. */}
+        <HStack>
+          <VStack alignment="leading" spacing={1}>
+            <Text>Kokoro voice (on-device)</Text>
+            <Text modifiers={[foregroundStyle(MUTED), font({ size: 12 })]}>
+              {kokoroDetail(kokoroEnabled, kokoro)}
+            </Text>
+          </VStack>
+          <Spacer />
+          {kokoroTrailing}
+        </HStack>
         {kokoroEnabled && (
           <>
             <HStack>
               <Text>Voice</Text>
               <Spacer />
-              {/* Preview the selected voice — only once the model is loaded and can actually speak. */}
-              {kokoro.isReady && (
-                <Button onPress={() => void speakAloud(PREVIEW_LINE)}>
-                  <Image systemName="play.circle.fill" size={22} color={accent} />
-                </Button>
-              )}
-              <Picker
-                selection={kokoroVoice}
-                onSelectionChange={(v) => setKokoroVoice(v)}
-                modifiers={[pickerStyle('menu'), frame({ width: 150 })]}>
-                {KOKORO_VOICES.map((v) => (
-                  <Text key={v.id} modifiers={[tag(v.id)]}>
-                    {v.label}
-                  </Text>
-                ))}
-              </Picker>
+              {/* Preview + picker as one tight trailing cluster so the play button hugs the
+                  picker instead of floating in the middle of the row. */}
+              <HStack spacing={12}>
+                {kokoro.isReady && (
+                  <Button onPress={() => void speakAloud(PREVIEW_LINE)}>
+                    <Image systemName="play.circle.fill" size={22} color={accent} />
+                  </Button>
+                )}
+                <Picker
+                  selection={kokoroVoice}
+                  onSelectionChange={(v) => setKokoroVoice(v)}
+                  modifiers={[pickerStyle('menu')]}>
+                  {KOKORO_VOICES.map((v) => (
+                    <Text key={v.id} modifiers={[tag(v.id)]}>
+                      {v.label}
+                    </Text>
+                  ))}
+                </Picker>
+              </HStack>
             </HStack>
             <HStack>
-              <Text>Speaking speed</Text>
+              <Text>Speed</Text>
               <Spacer />
               <Picker
                 selection={rateTag(speechRate)}
                 onSelectionChange={(v) => setSpeechRate(rateValue(v))}
-                modifiers={[pickerStyle('segmented'), frame({ width: 190 })]}>
+                modifiers={[pickerStyle('segmented'), frame({ width: 200 })]}>
                 <Text modifiers={[tag('slow')]}>Slow</Text>
                 <Text modifiers={[tag('normal')]}>Normal</Text>
                 <Text modifiers={[tag('fast')]}>Fast</Text>
