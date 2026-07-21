@@ -5,6 +5,8 @@ import type {
   WorkspaceMode,
   PrInfo,
   HarnessImage,
+  FleetPlan,
+  WorkerStatus,
   DaemonConfigView,
   DaemonConfigPatch,
   ConfigResponse,
@@ -180,6 +182,19 @@ export interface AskCallbacks {
   onAttention?: (
     reply: { boards: { label?: string; text: string }[]; writtenAt: string } | null
   ) => void;
+  /** The conductor produced (or, on a `run`, re-emitted with a parentTaskId) a fan-out plan.
+   *  Subscribe each worker's stream here via {@link RoomClient.subscribeWorker}. */
+  onFleetPlan?: (plan: FleetPlan) => void;
+  /** A fleet worker crossed into a new lifecycle state — update its Fleet-board card. */
+  onWorkerStatus?: (
+    workerId: string,
+    status: WorkerStatus,
+    meta: { detail?: string; diffStat?: { added: number; removed: number; files: number } }
+  ) => void;
+  /** Integration couldn't merge a worker cleanly — surface it in the conductor feed. */
+  onFleetConflict?: (workerId: string, paths: string[], message: string) => void;
+  /** The fan-out finished integrating onto `branch`; `merged`/`total` summarise the outcome. */
+  onFleetDone?: (meta: { branch: string; merged: number; total: number }) => void;
 }
 
 export interface RoomClientOptions {
@@ -230,7 +245,11 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
       t === 'tool_call' ||
       t === 'code_result' ||
       t === 'clone_result' ||
-      t === 'cancelled')
+      t === 'cancelled' ||
+      t === 'fleet_plan' ||
+      t === 'worker_status' ||
+      t === 'fleet_conflict' ||
+      t === 'fleet_done')
   ) {
     return m as unknown as HarnessStreamEvent;
   }
@@ -856,6 +875,37 @@ export class LucidRoomClient {
     return this.enqueue({ kind: 'clone', url }, cb, CODE_FIRST_TOKEN_TIMEOUT);
   }
 
+  /** Run the fleet conductor. `phase: 'plan'` streams back a fan-out plan (`onFleetPlan`) and
+   *  runs nothing; `phase: 'run'` executes an approved `plan`, streaming `onWorkerStatus` /
+   *  `onFleetConflict` / `onFleetDone`. Each worker's OWN code frames arrive under a separate
+   *  request id equal to its workerId — call {@link subscribeWorker} (from `onFleetPlan`) to
+   *  route them to that worker's lane. Returns the conduct turn's request id. */
+  conduct(
+    repoId: string,
+    phase: 'plan' | 'run',
+    prompt: string,
+    cb: AskCallbacks,
+    plan?: FleetPlan,
+    resume?: string
+  ): string {
+    return this.enqueue(
+      { kind: 'conduct', repoId, phase, prompt, plan, resume },
+      cb,
+      CODE_FIRST_TOKEN_TIMEOUT
+    );
+  }
+
+  /** Register callbacks for one fleet worker's stream. A worker's delta/tool_call/code_result/
+   *  done frames arrive under `requestId === workerId`; call this the moment a plan arrives so
+   *  those frames route to the worker's lane. No first-token timeout — a worker's life is driven
+   *  by the conductor turn, not a deadline — and it sends nothing, so it isn't retried or pulled.
+   *  Idempotent; the worker's terminal `done`/`error` frame cleans it up. */
+  subscribeWorker(workerId: string, cb: AskCallbacks): void {
+    if (this.pending.has(workerId)) return;
+    this.pending.set(workerId, cb);
+    this.buffers.set(workerId, '');
+  }
+
   /** Fetch the daemon's allowlisted repos, for the repo picker. */
   listRepos(cb: (repos: RepoRow[]) => void): void {
     this.enqueue(
@@ -1145,6 +1195,19 @@ export class LucidRoomClient {
     } else if (ev.type === 'clone_result') {
       this.clearTimeout(ev.requestId);
       cb.onCloneResult?.(ev.repoId);
+    } else if (ev.type === 'fleet_plan') {
+      this.clearTimeout(ev.requestId);
+      cb.onFleetPlan?.(ev.plan);
+    } else if (ev.type === 'worker_status') {
+      this.clearTimeout(ev.requestId);
+      cb.onWorkerStatus?.(ev.workerId, ev.status, {
+        detail: ev.detail,
+        diffStat: ev.diffStat,
+      });
+    } else if (ev.type === 'fleet_conflict') {
+      cb.onFleetConflict?.(ev.workerId, ev.paths, ev.message);
+    } else if (ev.type === 'fleet_done') {
+      cb.onFleetDone?.({ branch: ev.branch, merged: ev.merged, total: ev.total });
     } else if (ev.type === 'done') {
       const full = ev.text || this.buffers.get(ev.requestId) || '';
       const freshStart = ev.freshStart === true;
