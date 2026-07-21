@@ -63,17 +63,27 @@ export class KokoroTts implements TtsEngine {
       return { play: async () => opts?.onDone?.() };
     }
     this.cancelled = false;
+    const speed = rateToSpeed(opts?.rate);
     let wave: Float32Array;
     try {
-      wave = await handle.forward(text, rateToSpeed(opts?.rate));
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : 'kokoro synth failed';
-      return {
-        play: async () => {
-          opts?.onError?.(msg);
-          opts?.onDone?.();
-        },
-      };
+      wave = await handle.forward(text, speed);
+    } catch (first) {
+      // A transient executorch failure would otherwise drop this whole sentence silently — the
+      // queue just advances past it. Retry once before giving up, and if it still won't synth,
+      // don't fail quietly: a dropped sentence should at least be visible in the logs.
+      if (this.cancelled) return { play: async () => opts?.onDone?.() };
+      try {
+        wave = await handle.forward(text, speed);
+      } catch (second) {
+        const msg = second instanceof Error ? second.message : 'kokoro synth failed';
+        console.warn(`[kokoro] synth failed twice, skipping sentence: ${msg}`);
+        return {
+          play: async () => {
+            opts?.onError?.(msg);
+            opts?.onDone?.();
+          },
+        };
+      }
     }
     return {
       play: async () => {
