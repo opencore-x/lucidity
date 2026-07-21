@@ -19,7 +19,7 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
-import { useRouter } from 'expo-router';
+import { usePathname, useRouter } from 'expo-router';
 import { MENU_ITEM_HEIGHT, COLORS } from './constants';
 
 /**
@@ -55,10 +55,12 @@ const ITEM_OUT_DURATION = 80;
 const MenuItem = React.memo(function MenuItem({
   item,
   itemProgress,
+  isActive,
   onPress,
 }: {
   item: MenuItemData;
   itemProgress: SharedValue<number>;
+  isActive: boolean;
   onPress: (href: string) => void;
 }) {
   const Icon = item.icon;
@@ -93,7 +95,8 @@ const MenuItem = React.memo(function MenuItem({
       <Animated.View
         accessibilityRole="link"
         accessibilityLabel={item.label}
-        style={[styles.menuItem, style]}>
+        accessibilityState={{ selected: isActive }}
+        style={[styles.menuItem, isActive && styles.menuItemActive, style]}>
         <Icon size={20} color={COLORS.iconDefault} strokeWidth={2.5} />
         <Text style={styles.menuItemLabel}>{item.label}</Text>
       </Animated.View>
@@ -109,6 +112,10 @@ export default function MenuPanel({
   onNavigate: () => void;
 }) {
   const router = useRouter();
+  // The row for the page you're on gets the same selected background the tabs give the active
+  // slot. Projects matches on its own tab's path too, so opening the menu there marks it just like
+  // the menu-only destinations.
+  const pathname = usePathname();
   const headerProgress = useSharedValue(0);
   const item0 = useSharedValue(0);
   const item1 = useSharedValue(0);
@@ -215,7 +222,13 @@ export default function MenuPanel({
         <View style={styles.divider} />
       </Animated.View>
       {MENU_ITEMS.map((item, index) => (
-        <MenuItem key={item.label} item={item} itemProgress={itemProgresses[index]} onPress={go} />
+        <MenuItem
+          key={item.label}
+          item={item}
+          itemProgress={itemProgresses[index]}
+          isActive={pathname === item.href}
+          onPress={go}
+        />
       ))}
     </Animated.View>
   );
@@ -261,6 +274,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     borderRadius: 12,
     gap: 14,
+  },
+  // Same fill the pill puts behind the active tab (COLORS.surfaceHover), so "you are here" reads
+  // the same on both surfaces.
+  menuItemActive: {
+    backgroundColor: COLORS.surfaceHover,
   },
   menuItemLabel: {
     fontSize: 16,
