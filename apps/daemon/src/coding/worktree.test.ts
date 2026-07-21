@@ -13,6 +13,8 @@ import {
   turnSnapshotRef,
   removeWorktree,
   currentBranch,
+  sessionBranch,
+  sessionWorktreePath,
   githubWebUrlFromRemote,
   repoWebUrl,
   type Workspace,
@@ -320,6 +322,74 @@ test('recordTurnSnapshot: the first turn has no parent', async () => {
     assert.equal(git(repo, ['rev-list', '--count', sha]).trim(), '1');
   } finally {
     rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+// ---- composite worker key (conductor fleet) --------------------------------
+
+test('the degenerate (no workerId) key is byte-for-byte the classic single session', () => {
+  // The no-regression gate: a bare repo session must produce EXACTLY today's branch/path.
+  assert.equal(sessionBranch('osm'), 'lucid/osm');
+  assert.equal(sessionBranch('osm', undefined), 'lucid/osm');
+  assert.equal(sessionWorktreePath('osm', '/base'), '/base/osm');
+  assert.equal(sessionWorktreePath('osm', '/base', undefined), '/base/osm');
+});
+
+test('a workerId puts the branch and path under a sibling fleet/ namespace', () => {
+  assert.equal(sessionBranch('osm', 'w1'), 'fleet/osm/w1');
+  assert.equal(sessionWorktreePath('osm', '/base', 'w1'), '/base/fleet/osm/w1');
+  // A uuidv7 worker id (the real shape) is already git-safe and passes through.
+  assert.equal(
+    sessionBranch('osm', '019f861a-91af-7fa8-97bd-a23dafd6513f'),
+    'fleet/osm/019f861a-91af-7fa8-97bd-a23dafd6513f',
+  );
+});
+
+test('the bare session branch and a worker branch can coexist (no D/F ref conflict)', async () => {
+  // Regression guard for the git constraint that a ref can't be both a leaf and a
+  // directory: creating a bare lucid/osm AND a worker must both succeed on one repo.
+  const repo = initRepo();
+  const baseDir = tmpBase();
+  try {
+    const bare = await ensureWorkspace(repo, 'osm', { fresh: true, baseDir });
+    const worker = await ensureWorkspace(repo, 'osm', { fresh: true, baseDir, workerId: 'a' });
+    assert.equal(bare.branch, 'lucid/osm');
+    assert.equal(worker.branch, 'fleet/osm/a');
+    assert.ok(existsSync(bare.path) && existsSync(worker.path), 'both worktrees created');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('two workers on one repo get isolated worktrees, distinct from each other and the bare session', async () => {
+  const repo = initRepo();
+  const baseDir = tmpBase();
+  try {
+    const a = await ensureWorkspace(repo, 'osm', { fresh: true, baseDir, workerId: 'a' });
+    const b = await ensureWorkspace(repo, 'osm', { fresh: true, baseDir, workerId: 'b' });
+    const bare = await ensureWorkspace(repo, 'osm', { fresh: true, baseDir });
+
+    assert.equal(a.branch, 'fleet/osm/a');
+    assert.equal(b.branch, 'fleet/osm/b');
+    assert.equal(bare.branch, 'lucid/osm');
+    assert.notEqual(a.path, b.path);
+    assert.notEqual(a.path, bare.path);
+    assert.ok(existsSync(a.path) && existsSync(b.path), 'both worker worktrees exist');
+
+    // Each worker's edits stay in its own worktree — no bleed between lanes.
+    await turn(a, 'a', () => writeFileSync(join(a.path, 'a.txt'), 'from a\n'));
+    await turn(b, 'b', () => writeFileSync(join(b.path, 'b.txt'), 'from b\n'));
+    assert.ok(existsSync(join(a.path, 'a.txt')) && !existsSync(join(a.path, 'b.txt')), "worker a isolated");
+    assert.ok(existsSync(join(b.path, 'b.txt')) && !existsSync(join(b.path, 'a.txt')), "worker b isolated");
+
+    // A resumed worker turn returns the SAME per-worker path (stable cwd → --resume works).
+    const aAgain = await ensureWorkspace(repo, 'osm', { baseDir, workerId: 'a' });
+    assert.equal(aAgain.path, a.path, 'worker a resumes at its stable path');
+    assert.equal(readFileSync(join(aAgain.path, 'a.txt'), 'utf8'), 'from a\n');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
   }
 });
 
