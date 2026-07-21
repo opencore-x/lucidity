@@ -218,16 +218,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  // Icon + chevron on a menu-only route: fills the reserved slot as a capsule. Right padding is
-  // tighter than the left so the small chevron doesn't leave a gap against the rounded end.
+  // Icon + chevron on a menu-only route: fills the reserved slot as a capsule, the pair centred so
+  // the padding is balanced (the slot is now only a tab-zone wide, so it's already snug).
   capsule: {
     width: '100%',
     height: CIRCLE_SIZE,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingLeft: 14,
-    paddingRight: 8,
     gap: 4,
   },
   activeBackground: {
