@@ -124,6 +124,19 @@ export const CIRCLE_INDEX = SLOT_ROUTES.indexOf(null);
 export const TAB_COUNT = SLOT_COUNT - 1;
 export const CIRCLE_SIZE = PILL_HEIGHT - 8;
 
+/** The small chevron the trigger wears beside a destination icon when it stands in for a menu-only
+ *  route — smaller than a tab glyph so the icon leads and the chevron reads as a "this expands"
+ *  hint (Linear does the same on its dropdown tab). */
+export const TRIGGER_CHEVRON_SIZE = 16;
+/**
+ * Width the trigger grows to for that icon-plus-chevron capsule, vs the tight CIRCLE_SIZE it holds
+ * for the lone chevron. The flexbox row reflows the destination tabs to fit, so the visual layout
+ * stays correct; only the drag-hit geometry below is left sized to the circle, which costs a few px
+ * of precision on a drag *across* the trigger while you're parked on a menu-only route. Taps are
+ * exact regardless — each slot owns its own hit area.
+ */
+export const TRIGGER_EXPANDED_WIDTH = 70;
+
 export const TABS_START = ICON_PADDING;
 /** Destination slots flex and share what the fixed-width circle leaves; the same split the
  *  flexbox row in TabBarPill arrives at, which is what keeps these zones over their icons. */

@@ -21,6 +21,8 @@ import {
   PILL_HEIGHT,
   PILL_WIDTH,
   SLOT_CENTER_XS,
+  TRIGGER_CHEVRON_SIZE,
+  TRIGGER_EXPANDED_WIDTH,
 } from './constants';
 
 /**
@@ -41,6 +43,9 @@ import {
 interface TabIconProps {
   index: number;
   icon: LucideIcon;
+  /** Only the circle slot passes this, and only on a menu-only route: the destination's icon, which
+   *  the trigger wears beside its chevron in a widened capsule. See TabBarPill / OVERFLOW_ICONS. */
+  overflowIcon?: LucideIcon;
   label: string;
   isActive: boolean;
   onPress: (index: number) => void;
@@ -56,6 +61,7 @@ interface TabIconProps {
 export default function TabIcon({
   index,
   icon: Icon,
+  overflowIcon: OverflowIcon,
   label,
   isActive,
   onPress,
@@ -68,6 +74,9 @@ export default function TabIcon({
   hoveredTab,
 }: TabIconProps) {
   const circlePressed = useSharedValue(0);
+  // The trigger stands in for a menu-only destination: it shows that icon plus a small chevron and
+  // widens into a capsule. Every other state (a real tab, or the circle on a real tab) is unchanged.
+  const expanded = isCircle && OverflowIcon != null;
 
   const handlePress = useCallback(() => {
     onPress(index);
@@ -144,7 +153,10 @@ export default function TabIcon({
         accessibilityRole={isCircle ? 'button' : 'tab'}
         accessibilityLabel={label}
         accessibilityState={isCircle ? undefined : { selected: isActive }}
-        style={[isCircle ? styles.circleContainer : styles.container, iconAnimatedStyle]}>
+        style={[
+          expanded ? styles.triggerExpanded : isCircle ? styles.circleContainer : styles.container,
+          iconAnimatedStyle,
+        ]}>
         {isActive && (
           <Animated.View
             style={[styles.activeBackground, isCircle && styles.circleBackground, activeBgStyle]}
@@ -153,9 +165,21 @@ export default function TabIcon({
         <Animated.View
           style={[styles.activeBackground, isCircle && styles.circleBackground, hoverBgStyle]}
         />
-        <View style={styles.iconWrapper}>
-          <Icon size={ICON_SIZE} color={COLORS.iconDefault} strokeWidth={ICON_STROKE_WIDTH} />
-        </View>
+        {expanded && OverflowIcon ? (
+          // Destination icon leads, chevron trails as a dimmer, lighter hint that this expands.
+          <>
+            <OverflowIcon
+              size={ICON_SIZE}
+              color={COLORS.iconDefault}
+              strokeWidth={ICON_STROKE_WIDTH}
+            />
+            <Icon size={TRIGGER_CHEVRON_SIZE} color={COLORS.textSecondary} strokeWidth={2} />
+          </>
+        ) : (
+          <View style={styles.iconWrapper}>
+            <Icon size={ICON_SIZE} color={COLORS.iconDefault} strokeWidth={ICON_STROKE_WIDTH} />
+          </View>
+        )}
       </Animated.View>
     </GestureDetector>
   );
@@ -174,6 +198,17 @@ const styles = StyleSheet.create({
     height: CIRCLE_SIZE,
     alignItems: 'center',
     justifyContent: 'center',
+    borderRadius: CIRCLE_SIZE / 2,
+  },
+  // The circle grown into a capsule to hold a destination icon plus its chevron. Same height as the
+  // circle (so the same CIRCLE_SIZE/2 radius reads as a stadium), wider to fit both glyphs.
+  triggerExpanded: {
+    width: TRIGGER_EXPANDED_WIDTH,
+    height: CIRCLE_SIZE,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
     borderRadius: CIRCLE_SIZE / 2,
   },
   activeBackground: {

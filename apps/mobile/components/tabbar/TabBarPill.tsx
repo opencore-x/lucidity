@@ -108,9 +108,11 @@ export default function TabBarPill({
                 <TabIcon
                   key={tab.label}
                   index={index}
-                  // The circle shows the overflow destination's icon when you're on one, otherwise
-                  // its own chevron. Every other slot always shows its own.
-                  icon={index === CIRCLE_INDEX && overflowIcon ? overflowIcon : tab.icon}
+                  icon={tab.icon}
+                  // On a menu-only route the circle wears this destination icon beside its chevron
+                  // and widens into a capsule. Undefined for every other slot, and for the circle
+                  // whenever you're on a real tab (then it's just the chevron).
+                  overflowIcon={index === CIRCLE_INDEX ? overflowIcon : undefined}
                   label={tab.label}
                   // The circle can now be the active slot (activeTab === CIRCLE_INDEX) — it takes
                   // the highlight while you're parked on a menu-only destination.
