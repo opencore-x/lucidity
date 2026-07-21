@@ -129,13 +129,15 @@ export const CIRCLE_SIZE = PILL_HEIGHT - 8;
  *  hint (Linear does the same on its dropdown tab). */
 export const TRIGGER_CHEVRON_SIZE = 16;
 /**
- * Fixed width the trigger slot always reserves — whether it shows the lone chevron (a CIRCLE_SIZE
- * circle centred inside it) or the icon-plus-chevron capsule (which fills it). Reserving it in both
- * states is the whole point: the slot's footprint never changes, so the destination tabs don't
- * reflow — and their icons don't shift — as you move on and off a menu-only route. The slot geometry
- * below is built from this same width, so drag hit-testing and glow seeding stay exact.
+ * The trigger slot's fixed width — deliberately equal to a destination tab's zone, so all five
+ * slots space evenly and the lone chevron doesn't sit in a wider gap than the tab icons do. Making
+ * "trigger width == tab-zone width" hold is just an even split of the row into SLOT_COUNT slots.
+ *
+ * Reserved in both trigger states (chevron circle / icon-plus-chevron capsule), so the footprint
+ * never changes and the tabs don't reflow as you move on and off a menu-only route. The slot
+ * geometry below builds on this width, so drag hit-testing and glow seeding stay exact.
  */
-export const TRIGGER_RESERVED_WIDTH = 64;
+export const TRIGGER_RESERVED_WIDTH = (PILL_WIDTH - 2 * ICON_PADDING) / SLOT_COUNT;
 
 export const TABS_START = ICON_PADDING;
 /** Destination slots flex and share what the fixed-width trigger leaves; the same split the
