@@ -1,0 +1,215 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AgentExecutor } from '@lucidity/runtime';
+import { ensureWorkspace } from './worktree.js';
+import { runConductTurn, diffStat, type RunConductTurnDeps } from './conduct.js';
+import type { FleetPlan } from '@lucidity/shared';
+
+function git(dir: string, args: string[]): string {
+  return execFileSync('git', args, { cwd: dir, encoding: 'utf8' });
+}
+function initRepo(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-repo-'));
+  git(dir, ['init', '-q']);
+  git(dir, ['config', 'user.email', 'a@b.c']);
+  git(dir, ['config', 'user.name', 'test']);
+  writeFileSync(join(dir, 'README.md'), '# hi\n');
+  git(dir, ['add', '-A']);
+  git(dir, ['commit', '-qm', 'init']);
+  return dir;
+}
+function tmpBase(): string {
+  return mkdtempSync(join(tmpdir(), 'lucid-wtbase-'));
+}
+
+const IDS = [
+  '019f861a-7dd6-74b0-9a46-15271385fc0f',
+  '019f861a-91af-7fa8-97bd-a23dafd6513f',
+];
+
+/** An executor whose planning turn emits a fenced-JSON plan then completes. */
+function fakeExecutor(planText: string): AgentExecutor {
+  return {
+    runStream: async function* () {
+      yield { type: 'delta', text: planText } as never;
+      yield { type: 'done', text: planText, sessionId: 'sess-1' } as never;
+    },
+  } as unknown as AgentExecutor;
+}
+
+/** A worker that does what runCodeTurn does to git — creates its worktree, writes+commits —
+ *  then emits a code_result + done. `fileFor` decides what it writes (drives the conflict test). */
+function fakeWorker(fileFor: (workerId: string) => { file: string; content: string }) {
+  return async (req: { id: string; repoId: string; workerId?: string }, deps: RunConductTurnDeps) => {
+    const entry = deps.repos.find((r) => r.id === req.repoId)!;
+    const ws = await ensureWorkspace(entry.path, req.repoId, {
+      fresh: true,
+      baseDir: deps.baseDir,
+      workerId: req.workerId,
+    });
+    const { file, content } = fileFor(req.workerId!);
+    writeFileSync(join(ws.path, file), content);
+    git(ws.path, ['add', '-A']);
+    git(ws.path, ['commit', '-qm', 'work']);
+    deps.send({
+      type: 'code_result',
+      requestId: req.id,
+      branch: ws.branch,
+      diff: `diff --git a/${file} b/${file}\n+++ b/${file}\n+${content.trim()}`,
+    });
+    deps.send({ type: 'done', requestId: req.id });
+  };
+}
+
+function plan(): FleetPlan {
+  return {
+    goal: 'ship it',
+    workers: [
+      { workerId: IDS[0]!, title: 'w1', brief: 'do one', ownedPaths: ['a'], mergeOrder: 1 },
+      { workerId: IDS[1]!, title: 'w2', brief: 'do two', ownedPaths: ['b'], mergeOrder: 2 },
+    ],
+  };
+}
+
+test('diffStat counts additions, removals, files', () => {
+  const d = 'diff --git a/x b/x\n+++ b/x\n--- a/x\n+added one\n+added two\n-removed';
+  assert.deepEqual(diffStat(d), { added: 2, removed: 1, files: 1 });
+});
+
+test('plan phase: emits a fleet_plan parsed from the lead, and creates nothing', async () => {
+  const repo = initRepo();
+  const baseDir = tmpBase();
+  try {
+    const planText =
+      'Splitting into two.\n```json\n' +
+      JSON.stringify({
+        workers: [
+          { title: 'api', brief: 'the api', ownedPaths: ['apps/api'], mergeOrder: 1 },
+          { title: 'mobile', brief: 'the app', ownedPaths: ['apps/mobile'], mergeOrder: 2 },
+        ],
+      }) +
+      '\n```';
+    const events: any[] = [];
+    await runConductTurn(
+      { id: IDS[0]!, repoId: 'osm', phase: 'plan', prompt: 'ship the thing' },
+      { repos: [{ id: 'osm', path: repo }], executor: fakeExecutor(planText), send: (o) => events.push(o), baseDir },
+    );
+    const fleetPlan = events.find((e) => e.type === 'fleet_plan');
+    assert.ok(fleetPlan, 'a fleet_plan was emitted');
+    assert.equal(fleetPlan.plan.goal, 'ship the thing');
+    assert.equal(fleetPlan.plan.workers.length, 2);
+    assert.ok(events.some((e) => e.type === 'done'));
+    assert.ok(!events.some((e) => e.type === 'worker_status'), 'plan runs no workers');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('run phase: dispatches workers, integrates cleanly, reports a full fleet_done', async () => {
+  const repo = initRepo();
+  const baseDir = tmpBase();
+  try {
+    const tasks: any[] = [];
+    const api = {
+      async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+        const body = options.body ? JSON.parse(String(options.body)) : undefined;
+        if (endpoint === '/api/tasks' && options.method === 'POST') {
+          tasks.push(body);
+          return { id: body?.id ?? 'parent-1' } as T;
+        }
+        return {} as T;
+      },
+    };
+    const events: any[] = [];
+    await runConductTurn(
+      { id: '019f861a-abfe-71ed-bd9c-aec5eb795934', repoId: 'osm', phase: 'run', prompt: 'ship it', plan: plan() },
+      {
+        repos: [{ id: 'osm', path: repo }],
+        executor: fakeExecutor(''),
+        send: (o) => events.push(o),
+        api,
+        baseDir,
+        maxParallel: 2,
+        runWorker: fakeWorker((id) => ({ file: `${id}.txt`, content: `work ${id}\n` })),
+      },
+    );
+
+    // Dogfood: a parent goal + two subtasks (worker = subtask, id = workerId).
+    assert.equal(tasks.length, 3);
+    assert.equal(tasks[0].title, 'ship it');
+    assert.ok(tasks.slice(1).every((t) => IDS.includes(t.id)));
+
+    // Each worker went working → review, then merged at integration.
+    for (const id of IDS) {
+      const statuses = events.filter((e) => e.type === 'worker_status' && e.workerId === id).map((e) => e.status);
+      assert.ok(statuses.includes('working'), `${id} working`);
+      assert.ok(statuses.includes('review'), `${id} review`);
+      assert.ok(statuses.includes('merged'), `${id} merged`);
+    }
+    const done = events.find((e) => e.type === 'fleet_done');
+    assert.deepEqual({ merged: done.merged, total: done.total }, { merged: 2, total: 2 });
+    assert.equal(done.branch, 'lucid/osm');
+    assert.ok(!events.some((e) => e.type === 'fleet_conflict'));
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('run phase: an integration conflict is surfaced, not swallowed', async () => {
+  const repo = initRepo();
+  const baseDir = tmpBase();
+  try {
+    const events: any[] = [];
+    await runConductTurn(
+      { id: '019f861a-abfe-71ed-bd9c-aec5eb795934', repoId: 'osm', phase: 'run', prompt: 'ship it', plan: plan() },
+      {
+        repos: [{ id: 'osm', path: repo }],
+        executor: fakeExecutor(''),
+        send: (o) => events.push(o),
+        baseDir,
+        maxParallel: 2,
+        // Both rewrite the SAME file to DIFFERENT content → the second conflicts at merge.
+        runWorker: fakeWorker((id) => ({ file: 'README.md', content: `# hi\nfrom ${id}\n` })),
+      },
+    );
+    // The first (mergeOrder 1) lands; the second conflicts on README.md.
+    const conflict = events.find((e) => e.type === 'fleet_conflict');
+    assert.ok(conflict, 'a conflict was surfaced');
+    assert.equal(conflict.workerId, IDS[1], 'the later worker conflicted');
+    assert.ok(events.some((e) => e.type === 'worker_status' && e.workerId === IDS[1] && e.status === 'blocked'));
+    const done = events.find((e) => e.type === 'fleet_done');
+    assert.deepEqual({ merged: done.merged, total: done.total }, { merged: 1, total: 2 });
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('run phase without a plan errors cleanly', async () => {
+  const repo = initRepo();
+  try {
+    const events: any[] = [];
+    await runConductTurn(
+      { id: IDS[0]!, repoId: 'osm', phase: 'run', prompt: 'ship it' },
+      { repos: [{ id: 'osm', path: repo }], executor: fakeExecutor(''), send: (o) => events.push(o) },
+    );
+    assert.ok(events.some((e) => e.type === 'error' && /needs an approved plan/.test(e.message)));
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('an unknown repo errors', async () => {
+  const events: any[] = [];
+  await runConductTurn(
+    { id: IDS[0]!, repoId: 'nope', phase: 'plan', prompt: 'x' },
+    { repos: [], executor: fakeExecutor(''), send: (o) => events.push(o) },
+  );
+  assert.ok(events.some((e) => e.type === 'error' && /allowlist/.test(e.message)));
+});

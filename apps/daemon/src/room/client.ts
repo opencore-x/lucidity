@@ -4,6 +4,7 @@ import type {
   WorkspaceMode,
   PrInfo,
   HarnessImage,
+  FleetPlan,
   DaemonConfigView,
   DaemonConfigPatch,
 } from '@lucidity/shared';
@@ -83,6 +84,19 @@ export type CloneHandler = (
   ctx: { send: (obj: unknown) => void; signal?: AbortSignal },
 ) => Promise<void>;
 
+export type ConductHandler = (
+  req: {
+    id: string;
+    repoId: string;
+    phase: 'plan' | 'run';
+    prompt: string;
+    images?: HarnessImage[];
+    plan?: FleetPlan;
+    resume?: string;
+  },
+  ctx: { send: (obj: unknown) => void; signal?: AbortSignal },
+) => Promise<void>;
+
 /** One row of the phone's repo picker: which repo, what branch it sits on right now,
  *  and whether this daemon will let a turn run in that checkout (#121). */
 export interface RepoInfo {
@@ -111,6 +125,8 @@ export interface DispatchDeps {
   signal?: AbortSignal;
   /** Handle a `code` turn (M7). Absent → coding stays disabled. */
   codeHandler?: CodeHandler;
+  /** Handle a `conduct` turn (the fleet conductor). Absent → the conductor stays disabled. */
+  conductHandler?: ConductHandler;
   /** Handle a `clone` turn (#78). Absent → phone cloning stays disabled. */
   cloneHandler?: CloneHandler;
   /** The phone's repo picker (`repos` request). A callback, not a value: resolving each
@@ -492,6 +508,32 @@ export async function dispatchRequest(
         });
         if (r.restarting) deps.requestRestart?.();
       }
+    } else if (req.kind === 'conduct') {
+      if (deps.conductHandler) {
+        // The whole fleet holds the repo's lane: its workers write isolated worktrees, but
+        // integration resets and merges onto lucid/<repo>, so no other turn on this repo (a
+        // bare code turn, or a second fleet) may run meanwhile.
+        await onLane(`room:code:${req.repoId}`, () =>
+          deps.conductHandler!(
+            {
+              id: req.id,
+              repoId: req.repoId,
+              phase: req.phase,
+              prompt: req.prompt,
+              images: req.images,
+              plan: req.plan,
+              resume: req.resume,
+            },
+            { send, signal },
+          ),
+        );
+      } else {
+        send({
+          type: 'error',
+          requestId: req.id,
+          message: 'The conductor is not enabled on this daemon.',
+        });
+      }
     } else if (deps.codeHandler) {
       // Per-worktree lane: two turns sharing a worktree/cwd must serialize, but genuinely
       // independent work runs in parallel. The bare repo session and each conductor worker
@@ -543,6 +585,8 @@ export interface RoomClientOptions {
   logger?: (msg: string) => void;
   /** Handle `code` turns (M7). Absent → coding disabled. */
   codeHandler?: CodeHandler;
+  /** Handle `conduct` turns (the fleet conductor). Absent → the conductor disabled. */
+  conductHandler?: ConductHandler;
   /** Serialises room turns per lane — see `DispatchDeps.queue`. Share the daemon's one instance
    *  so room turns also serialise against scheduled briefings and the local chat server. */
   queue?: LaneQueue;
@@ -658,6 +702,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     vault,
     signal,
     codeHandler,
+    conductHandler,
     cloneHandler,
     queue,
     getConfig,
@@ -758,6 +803,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         turnLogs,
         signal,
         codeHandler,
+        conductHandler,
         cloneHandler,
         queue,
         inFlight,
