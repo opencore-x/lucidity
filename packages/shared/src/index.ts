@@ -21,8 +21,9 @@ export {
   DELIVERY_CHANNELS,
   DAEMON_RESTART_FIELDS,
   AGENT_MODES,
+  WORKER_STATUSES,
 } from './constants.js';
-export type { AgentMode } from './constants.js';
+export type { AgentMode, WorkerStatus } from './constants.js';
 
 // Notes
 export { parseFrontmatter, noteTitle } from './notes.js';
@@ -82,6 +83,9 @@ export {
   BriefingRequestSchema,
   JournalRequestSchema,
   CodeRequestSchema,
+  ConductRequestSchema,
+  FleetPlanSchema,
+  FleetWorkerSchema,
   RepoListRequestSchema,
   ListPrsRequestSchema,
   GetConfigRequestSchema,
@@ -154,6 +158,9 @@ export type {
   BriefingRequest,
   JournalRequest,
   CodeRequest,
+  ConductRequest,
+  FleetPlan,
+  FleetWorker,
   RepoListRequest,
   ListPrsRequest,
   PrInfo,
