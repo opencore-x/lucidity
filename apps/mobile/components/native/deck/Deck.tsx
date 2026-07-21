@@ -1,6 +1,6 @@
 import * as React from 'react';
-import { Host, TabView } from '@expo/ui/swift-ui';
-import { frame, tabViewStyle } from '@/lib/ui/modifiers';
+import { Host, TabView, VStack } from '@expo/ui/swift-ui';
+import { frame, padding, tabViewStyle } from '@/lib/ui/modifiers';
 import type { DeckPage } from './types';
 
 /** Width : height. Portrait — a card should own the screen above the fold, and at 4:3 it left a
@@ -30,13 +30,20 @@ export function Deck({
   pages,
   width,
   height,
+  inset,
   scheme,
 }: {
   pages: DeckPage[];
+  /** Full width of the paging surface — the swipe runs edge-to-edge across this, not the card. */
   width: number;
   /** Explicit, because the caller is the only thing that knows how much vertical room is left
    *  once the shortcut row and the floating tab bar have taken their share. */
   height: number;
+  /** Transparent side margin applied *inside* each page. The card reads centered at rest, but
+   *  because the margin lives on the page rather than on an outer container, a swipe carries the
+   *  card all the way to the screen edge and the neighbour peeks past a gap — instead of the swipe
+   *  clipping inside an inset container (#329). */
+  inset: number;
   scheme: 'light' | 'dark';
 }) {
   return (
@@ -52,7 +59,15 @@ export function Deck({
         ]}>
         {pages.map((page) => (
           <TabView.Tab key={page.id} value={page.id} label={page.title}>
-            {page.render()}
+            {/* Inset first (hugs the card), then fill the page — so the card sits `inset` from each
+                page edge and is centered, while the page itself still spans the full width. */}
+            <VStack
+              modifiers={[
+                padding({ horizontal: inset }),
+                frame({ maxWidth: Infinity, maxHeight: Infinity }),
+              ]}>
+              {page.render()}
+            </VStack>
           </TabView.Tab>
         ))}
       </TabView>
