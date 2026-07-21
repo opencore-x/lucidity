@@ -44,21 +44,24 @@ test('loadConfig: notesPath expands ~ and stays distinct from the memory vaultPa
   });
 });
 
-test('loadConfig: effort is optional, undefined by default, honored and validated when present', () => {
+test('loadConfig: effort pairs default (chat=low, code=high), are honored and validated', () => {
   withConfig({ apiKey: 'luc_test' }, (path) => {
-    assert.equal(
-      loadConfig(path).effort,
-      undefined,
-      'absent → leaves the CLI default',
-    );
+    const cfg = loadConfig(path);
+    assert.equal(cfg.chatEffort, 'low', 'chat defaults to the fast level');
+    assert.equal(cfg.codeEffort, 'high', 'code defaults to the balanced level');
   });
-  withConfig({ apiKey: 'luc_test', effort: 'xhigh' }, (path) => {
-    assert.equal(loadConfig(path).effort, 'xhigh');
-  });
-  withConfig({ apiKey: 'luc_test', effort: 'ultra' }, (path) => {
+  withConfig(
+    { apiKey: 'luc_test', chatEffort: 'medium', codeEffort: 'xhigh' },
+    (path) => {
+      const cfg = loadConfig(path);
+      assert.equal(cfg.chatEffort, 'medium');
+      assert.equal(cfg.codeEffort, 'xhigh');
+    },
+  );
+  withConfig({ apiKey: 'luc_test', chatEffort: 'ultra' }, (path) => {
     assert.throws(
       () => loadConfig(path),
-      /effort/,
+      /chatEffort/,
       'an unknown level is rejected',
     );
   });
@@ -120,22 +123,38 @@ test('loadConfig: allowInPlace defaults on, and only an explicit false turns it 
 
 test('configView: redacts secrets — apiKey/oauthToken never leave, only hasOauthToken', () => {
   withConfig(
-    { apiKey: 'luc_secret', oauthToken: 'oat_secret', effort: 'xhigh' },
+    { apiKey: 'luc_secret', oauthToken: 'oat_secret', codeEffort: 'xhigh' },
     (path) => {
       const view = configView(loadConfig(path)) as Record<string, unknown>;
       assert.equal('apiKey' in view, false, 'apiKey is not exposed');
       assert.equal('oauthToken' in view, false, 'oauthToken is not exposed');
       assert.equal(view.hasOauthToken, true);
-      assert.equal(view.effort, 'xhigh');
-      assert.equal(view.model, 'opus', 'default model surfaced');
+      assert.equal(view.codeEffort, 'xhigh');
+      assert.equal(view.codeModel, 'opus', 'default coding model surfaced');
+      assert.equal(view.chatModel, 'haiku', 'default chat model surfaced');
     },
   );
 });
 
-test('configView: absent effort/timezone/notesPath surface as null (JSON-safe)', () => {
+test('loadConfig: legacy top-level model/effort migrate into the coding pair; chat takes fast defaults', () => {
+  withConfig({ apiKey: 'luc_test', model: 'sonnet', effort: 'max' }, (path) => {
+    const view = configView(loadConfig(path));
+    assert.equal(view.codeModel, 'sonnet', 'legacy model → codeModel');
+    assert.equal(view.codeEffort, 'max', 'legacy effort → codeEffort');
+    assert.equal(
+      view.chatModel,
+      'haiku',
+      'chat keeps the fast default, not the legacy model',
+    );
+    assert.equal(view.chatEffort, 'low', 'chat keeps the fast default effort');
+  });
+});
+
+test('configView: defaults + absent timezone/notesPath surface as expected (JSON-safe)', () => {
   withConfig({ apiKey: 'luc_test' }, (path) => {
     const view = configView(loadConfig(path));
-    assert.equal(view.effort, null);
+    assert.equal(view.chatEffort, 'low');
+    assert.equal(view.codeEffort, 'high');
     assert.equal(view.timezone, null);
     assert.equal(view.notesPath, null);
     assert.equal(view.hasOauthToken, false);
@@ -147,19 +166,21 @@ test('writeConfigPatch: merges editable keys, preserves untouched keys incl. sec
     {
       apiKey: 'luc_keepme',
       oauthToken: 'oat_keepme',
-      model: 'opus',
+      codeModel: 'opus',
       repos: [{ id: 'lucidity', path: '~/Projects/opencore/lucidity' }],
       capabilities: { tasks: true, memory: false },
     },
     (path) => {
       writeConfigPatch(path, {
-        effort: 'max',
-        model: 'haiku',
+        codeEffort: 'max',
+        codeModel: 'haiku',
+        chatModel: 'sonnet',
         capabilities: { memory: true },
       });
       const raw = JSON.parse(readFileSync(path, 'utf8'));
-      assert.equal(raw.effort, 'max', 'new key written');
-      assert.equal(raw.model, 'haiku', 'existing key updated');
+      assert.equal(raw.codeEffort, 'max', 'new key written');
+      assert.equal(raw.codeModel, 'haiku', 'existing key updated');
+      assert.equal(raw.chatModel, 'sonnet', 'chat pair written independently');
       assert.equal(raw.apiKey, 'luc_keepme', 'secret preserved');
       assert.equal(raw.oauthToken, 'oat_keepme', 'secret preserved');
       assert.deepEqual(
@@ -177,7 +198,8 @@ test('writeConfigPatch: merges editable keys, preserves untouched keys incl. sec
       }
       // The written file still loads cleanly with the new values.
       const reloaded = loadConfig(path);
-      assert.equal(reloaded.effort, 'max');
+      assert.equal(reloaded.codeEffort, 'max');
+      assert.equal(reloaded.chatModel, 'sonnet');
       assert.equal(reloaded.capabilities.memory, true);
     },
   );
@@ -189,8 +211,10 @@ test('patchNeedsRestart: live fields never force a restart; boot-wired fields do
     // Live-only patch → no restart.
     assert.equal(
       patchNeedsRestart(cfg, {
-        model: 'haiku',
-        effort: 'max',
+        chatModel: 'haiku',
+        chatEffort: 'low',
+        codeModel: 'opus',
+        codeEffort: 'max',
         reflect: false,
         allowInPlace: false,
       }),
@@ -214,12 +238,14 @@ test('applyPatchInMemory: mutates live + boot-wired fields; capabilities shallow
     (path) => {
       const cfg = loadConfig(path);
       applyPatchInMemory(cfg, {
-        effort: 'low',
+        chatEffort: 'low',
+        codeModel: 'sonnet',
         reflect: false,
         briefingTime: '07:30',
         capabilities: { tasks: true },
       });
-      assert.equal(cfg.effort, 'low');
+      assert.equal(cfg.chatEffort, 'low');
+      assert.equal(cfg.codeModel, 'sonnet');
       assert.equal(cfg.reflect, false);
       assert.equal(cfg.briefingTime, '07:30');
       assert.deepEqual(

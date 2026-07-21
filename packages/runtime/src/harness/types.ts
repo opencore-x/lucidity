@@ -26,6 +26,8 @@ export interface AskInput {
   /** Extra session context, e.g. a snapshot of today's tasks. */
   context?: string;
   model?: string;
+  /** Reasoning-effort (`--effort`) for this turn. Falls back to the executor default. */
+  effort?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
   /** Claude Code session id to --resume, for conversation continuity across turns. */
@@ -86,7 +88,9 @@ export interface LucidHarness {
    * as the two sentences that go on the Dashboard card. Used when the phone pulls a fresh board;
    * the scheduled briefing gets its board out of its own turn instead, via `withBoard`.
    */
-  attentionBoard(input: BriefingInput): Promise<{ boards: AttentionBoardEntry[]; costUsd?: number }>;
+  attentionBoard(
+    input: BriefingInput,
+  ): Promise<{ boards: AttentionBoardEntry[]; costUsd?: number }>;
   /** Read the agent journal. Throws if no {@link JournalSource} was configured. */
   journal(query?: JournalQuery): Promise<JournalResult>;
 }

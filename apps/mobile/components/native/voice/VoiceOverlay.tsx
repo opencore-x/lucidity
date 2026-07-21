@@ -18,6 +18,7 @@ import {
   animation,
   Animation,
 } from '@/lib/ui/modifiers';
+import { claudeModelLabel } from '@lucidity/shared';
 import { RecordingWaveform, VOICE_BOX } from '../LucidComposer';
 import { BottomGlow, type GlowState } from './BottomGlow';
 import { VoiceScrim } from './VoiceScrim';
@@ -27,6 +28,7 @@ import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useSpeakReply } from '@/hooks/useSpeakReply';
 import { stopAloud } from '@/lib/voice/tts/speaker';
 import { useEnvStore } from '@/stores/envStore';
+import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
 import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
 import { useColorScheme } from '@/hooks/useColorScheme';
 
@@ -39,6 +41,12 @@ const SCRIM_HEIGHT = 560;
 const DOCK_GAP = 12;
 /** How many spoken lines stay on screen before the oldest scrolls off. */
 const CAPTION_LINES = 3;
+/** How long a turn may sit "thinking" before we nudge about the model. A voice conversation on a
+ *  fast model rarely reaches this; when it does, the user is almost certainly on a heavy coding
+ *  model that doesn't belong in a spoken back-and-forth. */
+const SLOW_THINKING_MS = 60_000;
+/** The one model alias that's already fast enough for voice — no switch to offer. */
+const FAST_VOICE_MODEL = 'haiku';
 
 /**
  * The global voice overlay (#326) — Lucid summoned over whatever screen you're on.
@@ -172,7 +180,9 @@ export function VoiceOverlay() {
   React.useEffect(() => {
     const line = speak.utterance;
     if (!line) return;
-    setSpoken((prev) => (prev[prev.length - 1] === line ? prev : [...prev, line].slice(-CAPTION_LINES)));
+    setSpoken((prev) =>
+      prev[prev.length - 1] === line ? prev : [...prev, line].slice(-CAPTION_LINES)
+    );
   }, [speak.utterance]);
 
   // A fresh session starts from a blank caption rather than the tail of the last conversation.
@@ -186,8 +196,11 @@ export function VoiceOverlay() {
   // synthesising, which used to show nothing at all — several silent seconds reading as a stall.
   // The reply text is deliberately NOT shown here; racing ahead of the voice is what it looked
   // like before, and the point of the caption is that it keeps step with what you're hearing.
-  const pending =
-    voice.stopping ? 'Transcribing…' : sending || speak.preparing ? `${thinkingWord}…` : '';
+  const pending = voice.stopping
+    ? 'Transcribing…'
+    : sending || speak.preparing
+      ? `${thinkingWord}…`
+      : '';
 
   // `preparing` belongs with thinking, not idle. Without it the glow faded out in the window
   // between the reply landing and the audio starting — the one moment the user most needs to see
@@ -199,6 +212,52 @@ export function VoiceOverlay() {
       : speak.speaking
         ? 'speaking'
         : 'idle';
+
+  // The single instruction line under the waveform, telling you what a tap does right now. The
+  // waveform is a bare tap target with no chrome, so this is the only thing naming the gesture.
+  const caption =
+    state === 'idle'
+      ? 'Tap to speak'
+      : state === 'listening'
+        ? 'Listening… tap to send'
+        : state === 'speaking'
+          ? 'Tap to interrupt'
+          : pending || 'Thinking…'; // thinking (incl. "Transcribing…")
+
+  // Slow-turn model nudge. Opus-on-xhigh is right for coding and wrong for a spoken back-and-forth,
+  // but the user can't see which model voice is on — so if a turn drags, say so. When they're
+  // already on a fast model there's nothing to switch to; we just set expectations, once.
+  const chatModel = useDaemonConfigStore((s) => s.config?.chatModel);
+  const setModel = useDaemonConfigStore((s) => s.setModel);
+  const setEffort = useDaemonConfigStore((s) => s.setEffort);
+  const slowNudgeSeen = useEnvStore((s) => s.slowVoiceNudgeSeen);
+  const setSlowNudgeSeen = useEnvStore((s) => s.setSlowVoiceNudgeSeen);
+  const onFastModel = !chatModel || chatModel === FAST_VOICE_MODEL;
+
+  // Arm a one-shot timer while thinking; if the turn is still thinking when it fires, the nudge
+  // shows. Resets the moment we leave the thinking state, so a normal quick turn never trips it.
+  const [thinkingSlow, setThinkingSlow] = React.useState(false);
+  React.useEffect(() => {
+    if (state !== 'thinking') {
+      setThinkingSlow(false);
+      return;
+    }
+    const t = setTimeout(() => setThinkingSlow(true), SLOW_THINKING_MS);
+    return () => clearTimeout(t);
+  }, [state]);
+
+  const showSwitchNudge = state === 'thinking' && thinkingSlow && !onFastModel;
+  const showFastHint = state === 'thinking' && thinkingSlow && onFastModel && !slowNudgeSeen;
+
+  // Mark the educational hint seen the first time it appears, so it only ever shows once.
+  React.useEffect(() => {
+    if (showFastHint) setSlowNudgeSeen(true);
+  }, [showFastHint, setSlowNudgeSeen]);
+
+  const switchToFastVoice = React.useCallback(() => {
+    setModel('chat', FAST_VOICE_MODEL);
+    setEffort('chat', 'low');
+  }, [setModel, setEffort]);
 
   return (
     <Modal
@@ -221,47 +280,68 @@ export function VoiceOverlay() {
         {/* Explicit width, not `matchContents`: a content-sized Host collapses the waveform's
             `frame(maxWidth: Infinity)` to its intrinsic width, which left the bars bunched
             mid-screen instead of spanning the row. */}
-        {speakingNow || pending ? (
+        {/* The band above the waveform: the spoken lines while Lucid talks (paced by the voice),
+            or the slow-turn model nudge, or nothing. Its height is reserved even when empty so the
+            waveform holds still between states rather than hopping up and down. */}
+        {speakingNow ? (
           <Host style={styles.status} colorScheme={scheme}>
             <VStack spacing={2} modifiers={[padding({ horizontal: 28 })]}>
-              {speakingNow ? (
-                spoken.map((line, i) => (
+              {spoken.map((line, i) => (
+                <Text
+                  key={`${i}-${line.slice(0, 24)}`}
+                  modifiers={[
+                    font({ size: 16 }),
+                    // Older lines recede as they're pushed up, so the newest — the one being
+                    // spoken right now — is always the one your eye lands on.
+                    opacity(i === spoken.length - 1 ? 1 : 0.35 + i * 0.15),
+                    foregroundStyle({ type: 'hierarchical', style: 'primary' }),
+                    // The newest line is the one being spoken and the one you're reading, so
+                    // let it wrap rather than swallowing the end in an ellipsis. Older lines
+                    // stay single so the stack keeps a predictable height.
+                    lineLimit(i === spoken.length - 1 ? 2 : 1),
+                    truncationMode('tail'),
+                    multilineTextAlignment('center'),
+                    // Keyed on the line's position, which shifts as each new line pushes the
+                    // stack up — that's the change worth animating. (`animation` takes a
+                    // number/bool, not the text.)
+                    animation(Animation.easeOut({ duration: 0.28 }), i),
+                  ]}>
+                  {line}
+                </Text>
+              ))}
+            </VStack>
+          </Host>
+        ) : showSwitchNudge || showFastHint ? (
+          <Host style={styles.status} colorScheme={scheme}>
+            <VStack spacing={2} modifiers={[padding({ horizontal: 28 })]}>
+              {showSwitchNudge ? (
+                <Button onPress={switchToFastVoice}>
                   <Text
-                    key={`${i}-${line.slice(0, 24)}`}
                     modifiers={[
-                      font({ size: 16 }),
-                      // Older lines recede as they're pushed up, so the newest — the one being
-                      // spoken right now — is always the one your eye lands on.
-                      opacity(i === spoken.length - 1 ? 1 : 0.35 + i * 0.15),
-                      foregroundStyle({ type: 'hierarchical', style: 'primary' }),
-                      // The newest line is the one being spoken and the one you're reading, so
-                      // let it wrap rather than swallowing the end in an ellipsis. Older lines
-                      // stay single so the stack keeps a predictable height.
-                      lineLimit(i === spoken.length - 1 ? 2 : 1),
-                      truncationMode('tail'),
+                      font({ size: 14 }),
+                      foregroundStyle(ACCENT),
+                      lineLimit(2),
                       multilineTextAlignment('center'),
-                      // Keyed on the line's position, which shifts as each new line pushes the
-                      // stack up — that's the change worth animating. (`animation` takes a
-                      // number/bool, not the text.)
-                      animation(Animation.easeOut({ duration: 0.28 }), i),
                     ]}>
-                    {line}
+                    {`Lucid’s on ${claudeModelLabel(chatModel!)} — tap for a faster voice`}
                   </Text>
-                ))
+                </Button>
               ) : (
                 <Text
                   modifiers={[
-                    font({ size: 16 }),
+                    font({ size: 14 }),
                     foregroundStyle(MUTED),
-                    lineLimit(1),
+                    lineLimit(2),
                     multilineTextAlignment('center'),
                   ]}>
-                  {pending}
+                  Even fast models take a moment to think before they answer.
                 </Text>
               )}
             </VStack>
           </Host>
-        ) : null}
+        ) : (
+          <View style={styles.status} pointerEvents="none" />
+        )}
         <Host style={styles.wave} colorScheme={scheme}>
           {/* Keyed on `active` so flipping it REMOUNTS the bars. A SwiftUI `repeatForever`
               animation doesn't reliably stop when the value driving it goes false — the bars
@@ -275,12 +355,25 @@ export function VoiceOverlay() {
             onPress={voice.toggle}
           />
         </Host>
+        {/* Bottom row: the two controls pushed to the screen's corners, with the state caption
+            centered between them — where the buttons used to sit. The caption is the only thing
+            naming what a waveform tap does in each state. */}
         <Host style={styles.controls} colorScheme={scheme}>
-          <HStack spacing={14}>
-            <Spacer />
-            <RoundButton systemName="text.alignleft" onPress={showTranscript} />
+          <HStack spacing={12}>
             <RoundButton systemName="xmark" onPress={dismiss} />
             <Spacer />
+            <Text
+              modifiers={[
+                font({ size: 15 }),
+                foregroundStyle(MUTED),
+                lineLimit(1),
+                truncationMode('tail'),
+                multilineTextAlignment('center'),
+              ]}>
+              {caption}
+            </Text>
+            <Spacer />
+            <RoundButton systemName="text.alignleft" onPress={showTranscript} />
           </HStack>
         </Host>
       </View>

@@ -1,6 +1,6 @@
 import { createApiClient } from '@lucidity/runtime';
 import type { Task, User } from '@lucidity/shared';
-import type { DaemonConfig } from '../config.js';
+import type { DaemonConfig, EffortLevel } from '../config.js';
 import type { Vault } from '../vault.js';
 import { loadNotesContext } from '../notesContext.js';
 import { loadFlaggedTasks } from '../importantTasks.js';
@@ -18,6 +18,10 @@ export interface AskContext {
   memory?: string;
   notes?: string;
   context?: string;
+  /** The Chat pair — Ask Lucid + voice run on the latency-tuned model, not the daemon's
+   *  batch default. Spread straight onto the harness AskInput by the room ask handler. */
+  model: string;
+  effort: EffortLevel;
 }
 
 export interface BriefingContext {
@@ -34,13 +38,19 @@ function memoryFrom(vault: Vault): string | undefined {
   return facts.length ? facts.map((f) => `- ${f}`).join('\n') : undefined;
 }
 
-export async function loadAskContext(config: DaemonConfig, vault: Vault): Promise<AskContext> {
+export async function loadAskContext(
+  config: DaemonConfig,
+  vault: Vault,
+): Promise<AskContext> {
   const memory = memoryFrom(vault);
   const notes = loadNotesContext(config);
   let name = '';
   let context: string | undefined;
   try {
-    const api = createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey });
+    const api = createApiClient({
+      apiUrl: config.apiUrl,
+      apiKey: config.apiKey,
+    });
     const [tasks, user] = await Promise.all([
       api.request<Task[]>('/api/tasks/today').catch(() => [] as Task[]),
       api.request<User>('/api/users/me'),
@@ -51,17 +61,30 @@ export async function loadAskContext(config: DaemonConfig, vault: Vault): Promis
   } catch {
     // Offline / API down → answer without live task context.
   }
-  return { user: { name }, memory, notes, context };
+  return {
+    user: { name },
+    memory,
+    notes,
+    context,
+    model: config.chatModel,
+    effort: config.chatEffort,
+  };
 }
 
-export async function loadBriefingContext(config: DaemonConfig, vault: Vault): Promise<BriefingContext> {
+export async function loadBriefingContext(
+  config: DaemonConfig,
+  vault: Vault,
+): Promise<BriefingContext> {
   const memory = memoryFrom(vault);
   const notes = loadNotesContext(config);
   let user: Pick<User, 'name' | 'email'> = { name: '', email: '' };
   let tasks: Task[] = [];
   let flagged: Task[] = [];
   try {
-    const api = createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey });
+    const api = createApiClient({
+      apiUrl: config.apiUrl,
+      apiKey: config.apiKey,
+    });
     const [todayTasks, me, flaggedTasks] = await Promise.all([
       api.request<Task[]>('/api/tasks/today'),
       api.request<User>('/api/users/me'),

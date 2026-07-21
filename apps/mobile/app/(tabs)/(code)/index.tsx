@@ -564,6 +564,7 @@ export default function CodeScreen() {
         <>
           <View style={{ flex: 1 }}>
             <ChatSurface
+              composerRole="code"
               messages={messages}
               emptyHint={
                 activeRepo ? `Ask Lucid to work on ${activeRepo} — tap one, or just ask:` : ''

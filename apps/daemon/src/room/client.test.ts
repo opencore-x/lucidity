@@ -46,7 +46,10 @@ function fakeHarness(overrides: Partial<LucidHarness> = {}): LucidHarness {
         { type: 'done', text: 'hello', sessionId: 's2', costUsd: 0.02 },
       ]),
     briefing: async () => ({ text: 'briefing-answer', costUsd: 0.03 }),
-    attentionBoard: async () => ({ boards: [{ text: 'board-answer' }], costUsd: 0.01 }),
+    attentionBoard: async () => ({
+      boards: [{ text: 'board-answer' }],
+      costUsd: 0.01,
+    }),
     briefingStream: () =>
       streamOf([{ type: 'done', text: 'brief', costUsd: 0.04 }]),
     journal: async () => ({
@@ -75,7 +78,11 @@ function harness(
   const sent: unknown[] = [];
   const deps: DispatchDeps = {
     harness: fakeHarness(overrides),
-    askContext: async () => ({ user: { name: 'Ankit' } }),
+    askContext: async () => ({
+      user: { name: 'Ankit' },
+      model: 'haiku',
+      effort: 'low',
+    }),
     briefingContext: async () => ({
       user: { name: 'Ankit', email: 'a@b.c' },
       tasks: [],
@@ -508,8 +515,10 @@ test('code → attached photos reach the handler as vision inputs', async () => 
 // A redacted config view the daemon's getConfig/setConfig deps would return.
 function sampleView(over: Record<string, unknown> = {}) {
   return {
-    model: 'opus',
-    effort: 'high',
+    chatModel: 'haiku',
+    chatEffort: 'low',
+    codeModel: 'opus',
+    codeEffort: 'high',
     reflect: true,
     allowInPlace: true,
     briefingTime: '08:00',
@@ -560,7 +569,7 @@ test('setConfig (live-only patch) → acks with new config, no restart, does not
   deps.setConfig = (patch, restart) => {
     seen.push({ patch, restart });
     return {
-      config: sampleView({ effort: 'max' }) as never,
+      config: sampleView({ chatEffort: 'max' }) as never,
       needsRestart: false,
       restarting: false,
     };
@@ -570,17 +579,17 @@ test('setConfig (live-only patch) → acks with new config, no restart, does not
     JSON.stringify({
       id: rid(22),
       kind: 'setConfig',
-      patch: { effort: 'max' },
+      patch: { chatEffort: 'max' },
       restart: false,
     }),
     deps,
   );
-  assert.deepEqual(seen, [{ patch: { effort: 'max' }, restart: false }]);
+  assert.deepEqual(seen, [{ patch: { chatEffort: 'max' }, restart: false }]);
   assert.deepEqual(sent, [
     {
       requestId: rid(22),
       kind: 'config',
-      config: sampleView({ effort: 'max' }),
+      config: sampleView({ chatEffort: 'max' }),
       needsRestart: false,
       restarting: false,
     },
@@ -624,7 +633,7 @@ test('setConfig → error when the daemon exposes no setConfig handler', async (
     JSON.stringify({
       id: rid(24),
       kind: 'setConfig',
-      patch: { effort: 'low' },
+      patch: { chatEffort: 'low' },
     }),
     deps,
   );
@@ -697,20 +706,33 @@ test('attention → composes a board when nothing is cached', async () => {
   deps.harness = fakeHarness({
     attentionBoard: async () => {
       composed++;
-      return { boards: [{ label: 'SHIPPING', text: 'Two overdue. Start with the deploy.' }] };
+      return {
+        boards: [
+          { label: 'SHIPPING', text: 'Two overdue. Start with the deploy.' },
+        ],
+      };
     },
   });
 
-  await dispatchRequest(JSON.stringify({ id: rid(90), kind: 'attention' }), deps);
+  await dispatchRequest(
+    JSON.stringify({ id: rid(90), kind: 'attention' }),
+    deps,
+  );
 
   assert.equal(composed, 1);
-  const resp = sent.at(-1) as { kind: string; board: { boards: { text: string }[] } | null };
+  const resp = sent.at(-1) as {
+    kind: string;
+    board: { boards: { text: string }[] } | null;
+  };
   assert.equal(resp.kind, 'attention');
   assert.deepEqual(resp.board?.boards, [
     { label: 'SHIPPING', text: 'Two overdue. Start with the deploy.' },
   ]);
   // Publishing caches them, which is what the next fetch reads.
-  assert.equal(attention.latest()?.boards[0]?.text, 'Two overdue. Start with the deploy.');
+  assert.equal(
+    attention.latest()?.boards[0]?.text,
+    'Two overdue. Start with the deploy.',
+  );
 });
 
 test('attention → serves a fresh cached board without spending a turn', async () => {
@@ -726,7 +748,10 @@ test('attention → serves a fresh cached board without spending a turn', async 
     },
   });
 
-  await dispatchRequest(JSON.stringify({ id: rid(91), kind: 'attention' }), deps);
+  await dispatchRequest(
+    JSON.stringify({ id: rid(91), kind: 'attention' }),
+    deps,
+  );
 
   assert.equal(composed, 0, 'a recent board should not be recomposed');
   const resp = sent.at(-1) as { board: { boards: { text: string }[] } | null };
@@ -759,7 +784,10 @@ test('attention with refresh → recomposes even when the cache is fresh', async
 test('attention → a failed compose keeps the cached board rather than nulling it', async () => {
   const { deps, sent } = harness();
   const attention = createAttentionPublisher(() => {});
-  attention.publish([{ text: 'Cached board.' }], new Date(Date.now() - 60 * 60 * 1000)); // stale enough to recompose
+  attention.publish(
+    [{ text: 'Cached board.' }],
+    new Date(Date.now() - 60 * 60 * 1000),
+  ); // stale enough to recompose
   deps.attention = attention;
   deps.harness = fakeHarness({
     attentionBoard: async () => {
@@ -767,7 +795,10 @@ test('attention → a failed compose keeps the cached board rather than nulling 
     },
   });
 
-  await dispatchRequest(JSON.stringify({ id: rid(93), kind: 'attention' }), deps);
+  await dispatchRequest(
+    JSON.stringify({ id: rid(93), kind: 'attention' }),
+    deps,
+  );
 
   const resp = sent.at(-1) as { board: { boards: { text: string }[] } | null };
   assert.equal(resp.board?.boards[0]?.text, 'Cached board.');

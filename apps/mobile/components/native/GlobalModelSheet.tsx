@@ -28,11 +28,17 @@ import {
 } from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useModelSheetStore } from '@/stores/modelSheetStore';
-import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
+import { useDaemonConfigStore, roleModel, roleEffort } from '@/stores/daemonConfigStore';
 
 const MUTED_GRAY = '#8E8E93';
 
-type Effort = NonNullable<DaemonConfigView['effort']>;
+type Effort = DaemonConfigView['chatEffort'];
+
+/** The sheet's title tells you which pair you're editing, so a single sheet serves both pills. */
+const ROLE_TITLE = {
+  chat: 'Chat & Voice model',
+  code: 'Coding model',
+} as const;
 
 /** The model list, with the live value spliced in when a daemon is set to something outside
  *  the known aliases — so the sheet always shows the current model as selectable/checked. */
@@ -98,13 +104,14 @@ export function GlobalModelSheet() {
   const onDismissed = useModelSheetStore((s) => s.onDismissed);
   const drillToEffort = useModelSheetStore((s) => s.drillToEffort);
   const back = useModelSheetStore((s) => s.back);
+  const role = useModelSheetStore((s) => s.role);
 
   const config = useDaemonConfigStore((s) => s.config);
   const setModel = useDaemonConfigStore((s) => s.setModel);
   const setEffort = useDaemonConfigStore((s) => s.setEffort);
 
-  const currentModel = config?.model;
-  const currentEffort: Effort | null = config?.effort ?? null;
+  const currentModel = config ? roleModel(config, role) : undefined;
+  const currentEffort: Effort | null = config ? roleEffort(config, role) : null;
 
   const groupModifiers = [
     frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: 'topLeading' }),
@@ -124,7 +131,7 @@ export function GlobalModelSheet() {
         <Group modifiers={groupModifiers}>
           <VStack spacing={8} alignment="leading" modifiers={[padding({ horizontal: 8 })]}>
             <Text modifiers={[font({ size: 22, weight: 'bold' }), padding({ bottom: 8 })]}>
-              Select model
+              {ROLE_TITLE[role]}
             </Text>
             {modelOptions(currentModel).map((m) => (
               <OptionRow
@@ -134,7 +141,7 @@ export function GlobalModelSheet() {
                 selected={m.alias === currentModel}
                 accent={accent}
                 onPress={() => {
-                  setModel(m.alias);
+                  setModel(role, m.alias);
                   close();
                 }}
               />
@@ -172,7 +179,7 @@ export function GlobalModelSheet() {
                         selected={e.value === (currentEffort ?? 'high')}
                         accent={accent}
                         onPress={() => {
-                          setEffort(e.value);
+                          setEffort(role, e.value);
                           back();
                         }}
                       />

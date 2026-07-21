@@ -1,20 +1,36 @@
 import { create } from 'zustand';
 import { Alert } from 'react-native';
-import type { DaemonConfigView } from '@lucidity/shared';
+import type { DaemonConfigView, DaemonConfigPatch } from '@lucidity/shared';
 import { getSharedRoomClient } from '@/lib/roomClient';
 
-type Effort = NonNullable<DaemonConfigView['effort']>;
+type Effort = DaemonConfigView['chatEffort'];
+
+/** Which model/effort pair a control edits: `chat` = Ask Lucid + voice (latency-tuned),
+ *  `code` = repo coding turns (depth-tuned). Both live on the same daemon config. */
+export type ModelRole = 'chat' | 'code';
+
+const MODEL_KEY = { chat: 'chatModel', code: 'codeModel' } as const;
+const EFFORT_KEY = { chat: 'chatEffort', code: 'codeEffort' } as const;
+
+/** Read the model alias for a role off a config view. */
+export function roleModel(config: DaemonConfigView, role: ModelRole): string {
+  return config[MODEL_KEY[role]];
+}
+/** Read the effort level for a role off a config view. */
+export function roleEffort(config: DaemonConfigView, role: ModelRole): Effort {
+  return config[EFFORT_KEY[role]];
+}
 
 /**
- * The single in-memory cache of the Lucid daemon's config (its `model`/`effort` and the
- * rest), shared by the composer's model pill (inside LucidProvider) and the Daemon Settings
- * screen (outside it) so both stay in lock-step. Not persisted — it's server truth living on
- * the Mac; the store just mirrors the last-known value and writes changes back over the room
- * socket via the provider-published shared client (`getSharedRoomClient`).
+ * The single in-memory cache of the Lucid daemon's config, shared by the composer's model
+ * pill (inside LucidProvider) and the Daemon Settings screen (outside it) so both stay in
+ * lock-step. Not persisted — it's server truth living on the Mac; the store just mirrors the
+ * last-known value and writes changes back over the room socket via the provider-published
+ * shared client (`getSharedRoomClient`).
  *
- * Only model/effort are edited here — both are LIVE daemon fields (no restart). Settings owns
- * the restart-wired fields; it calls `applyServerConfig` on its own replies so this cache (and
- * the pill) reflect those edits too.
+ * Model/effort are edited per role (`chat` vs `code`), and both are LIVE daemon fields (no
+ * restart). Settings owns the restart-wired fields; it calls `applyServerConfig` on its own
+ * replies so this cache (and the pill) reflect those edits too.
  */
 interface DaemonConfigState {
   config: DaemonConfigView | null;
@@ -24,10 +40,10 @@ interface DaemonConfigState {
   hydrate: () => void;
   /** Adopt a config the caller just received (getConfig/setConfig reply) as the new truth. */
   applyServerConfig: (config: DaemonConfigView) => void;
-  /** Change the model live (no restart). Optimistic; reverts + alerts on failure. */
-  setModel: (model: string) => void;
-  /** Change the effort live (no restart). Optimistic; reverts + alerts on failure. */
-  setEffort: (effort: Effort) => void;
+  /** Change a role's model live (no restart). Optimistic; reverts + alerts on failure. */
+  setModel: (role: ModelRole, model: string) => void;
+  /** Change a role's effort live (no restart). Optimistic; reverts + alerts on failure. */
+  setEffort: (role: ModelRole, effort: Effort) => void;
 }
 
 export const useDaemonConfigStore = create<DaemonConfigState>((set, get) => ({
@@ -42,14 +58,16 @@ export const useDaemonConfigStore = create<DaemonConfigState>((set, get) => ({
 
   applyServerConfig: (config) => set({ config, hydrated: true }),
 
-  setModel: (model) => {
+  setModel: (role, model) => {
     const prev = get().config;
-    if (!prev || prev.model === model) return;
+    const key = MODEL_KEY[role];
+    if (!prev || prev[key] === model) return;
     const client = getSharedRoomClient();
     if (!client) return;
-    set({ config: { ...prev, model } }); // optimistic
+    const patch: DaemonConfigPatch = { [key]: model };
+    set({ config: { ...prev, [key]: model } }); // optimistic
     client.setConfig(
-      { model },
+      patch,
       false,
       (config) => set({ config, hydrated: true }),
       (msg) => {
@@ -59,14 +77,16 @@ export const useDaemonConfigStore = create<DaemonConfigState>((set, get) => ({
     );
   },
 
-  setEffort: (effort) => {
+  setEffort: (role, effort) => {
     const prev = get().config;
-    if (!prev || prev.effort === effort) return;
+    const key = EFFORT_KEY[role];
+    if (!prev || prev[key] === effort) return;
     const client = getSharedRoomClient();
     if (!client) return;
-    set({ config: { ...prev, effort } }); // optimistic
+    const patch: DaemonConfigPatch = { [key]: effort };
+    set({ config: { ...prev, [key]: effort } }); // optimistic
     client.setConfig(
-      { effort },
+      patch,
       false,
       (config) => set({ config, hydrated: true }),
       (msg) => {

@@ -1,4 +1,8 @@
-import { buildBriefingPrompt, buildAttentionBoardPrompt, parseBoards } from '../prompts/briefing.js';
+import {
+  buildBriefingPrompt,
+  buildAttentionBoardPrompt,
+  parseBoards,
+} from '../prompts/briefing.js';
 import { buildChatSystemPrompt, buildChatToolsNote } from '../prompts/chat.js';
 import type { AgentExecutor } from '../executor/types.js';
 import type {
@@ -87,6 +91,7 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
         userPrompt,
         images,
         model: input.model,
+        effort: input.effort,
         timeoutMs: input.timeoutMs,
         signal: input.signal,
         resume: input.resume,
@@ -107,6 +112,7 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
         userPrompt,
         images,
         model: input.model,
+        effort: input.effort,
         timeoutMs: input.timeoutMs,
         signal: input.signal,
         resume: input.resume,

@@ -32,11 +32,25 @@ export async function runWeeklyReview(
   const vault = createVault(config.vaultPath);
   const persona = vault.readPersona();
   const facts = vault.readMemoryFacts();
-  const memory = facts.length ? facts.map((f) => `- ${f}`).join('\n') : undefined;
+  const memory = facts.length
+    ? facts.map((f) => `- ${f}`).join('\n')
+    : undefined;
   const notes = loadNotesContext(config);
 
-  const { systemPrompt, userPrompt } = buildWeeklyReviewPrompt({ user, tasks, stats, persona, memory, notes });
-  const result = await executor.run({ systemPrompt, userPrompt, model: config.model });
+  const { systemPrompt, userPrompt } = buildWeeklyReviewPrompt({
+    user,
+    tasks,
+    stats,
+    persona,
+    memory,
+    notes,
+  });
+  const result = await executor.run({
+    systemPrompt,
+    userPrompt,
+    model: config.codeModel,
+    effort: config.codeEffort,
+  });
   const text = result.text;
 
   let deliveryError: string | undefined;
@@ -44,7 +58,9 @@ export async function runWeeklyReview(
     await deliverer.deliver({ title: 'Lucidity', body: text });
   } catch (err) {
     deliveryError = err instanceof Error ? err.message : String(err);
-    console.error(`[weekly-review] delivery via ${deliverer.name} failed: ${deliveryError}`);
+    console.error(
+      `[weekly-review] delivery via ${deliverer.name} failed: ${deliveryError}`,
+    );
   }
 
   vault.writeSessionLog({
@@ -55,5 +71,11 @@ export async function runWeeklyReview(
     factsLearned: [],
   });
 
-  return { text, costUsd: result.costUsd, sessionId: result.sessionId, delivered: deliverer.name, deliveryError };
+  return {
+    text,
+    costUsd: result.costUsd,
+    sessionId: result.sessionId,
+    delivered: deliverer.name,
+    deliveryError,
+  };
 }

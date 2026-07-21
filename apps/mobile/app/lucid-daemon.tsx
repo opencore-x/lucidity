@@ -23,7 +23,9 @@ import {
   labelsHidden,
 } from '@/lib/ui/modifiers';
 import {
-  EFFORT_LEVELS,
+  CLAUDE_MODEL_OPTIONS,
+  EFFORT_OPTIONS,
+  claudeModelLabel,
   DELIVERY_CHANNELS,
   type DaemonConfigView,
   type DaemonConfigPatch,
@@ -36,10 +38,28 @@ import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 
 const MUTED_GRAY = '#8E8E93';
 
-// The three model aliases we surface in the picker. The daemon accepts any string, so if
-// the machine is set to something else we splice it in so the picker still reflects truth.
-const MODEL_OPTIONS = ['opus', 'sonnet', 'haiku'];
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** The model aliases surfaced in the picker; the daemon accepts any string, so a machine set to
+ *  something off-list gets it spliced in so the picker still reflects truth. */
+function modelChoices(current: string): string[] {
+  return Array.from(new Set([...CLAUDE_MODEL_OPTIONS.map((m) => m.alias), current]));
+}
+
+/** A plain-language read on the model+effort duo's character — the "hint line" under each card,
+ *  so the pairing (fast/shallow vs slow/deep) is legible without knowing the internals. It
+ *  recomputes as either dial moves. */
+function pairHint(model: string, effort: string): string {
+  const fastModel = model === 'haiku';
+  const slowModel = model === 'opus';
+  const heavy = effort === 'xhigh' || effort === 'max';
+  const light = effort === 'low' || effort === 'medium';
+  if (fastModel && light) return 'Answers fast — best for a real-time voice back-and-forth.';
+  if (slowModel && heavy) return 'The most thorough, but the slowest to start replying.';
+  if (heavy) return 'Deeper reasoning, slower to start replying.';
+  if (fastModel) return 'Quick to answer.';
+  return 'A balance of speed and depth.';
+}
 const DELIVERY_LABELS: Record<string, string> = {
   macos: 'macOS notification',
   stdout: 'stdout (log)',
@@ -49,7 +69,10 @@ const RESTART_POLL_TRIES = 12; // ~36s of retries before we ask the user to refr
 
 /** The live (no-restart) fields, committed inline. Scalars only — never `capabilities` —
  *  so an optimistic merge onto the full config view stays type-safe. */
-type LivePatch = Pick<DaemonConfigPatch, 'model' | 'effort' | 'reflect' | 'allowInPlace'>;
+type LivePatch = Pick<
+  DaemonConfigPatch,
+  'chatModel' | 'chatEffort' | 'codeModel' | 'codeEffort' | 'reflect' | 'allowInPlace'
+>;
 
 /** The subset of restart-wired fields the screen edits as a deferred draft (committed on
  *  "Save & restart Lucid"). Live fields (model/effort/reflect/allowInPlace) commit inline. */
@@ -288,45 +311,24 @@ export default function LucidDaemonScreen() {
             ) : null}
 
             {/* ---- Live: applies instantly, no restart ---- */}
-            <Section
-              title="Model"
-              footer={
-                <Text>
-                  Applies to Lucid’s next reply — no restart. Effort trades speed for depth of
-                  reasoning.
-                </Text>
-              }>
-              <HStack>
-                <Text>Model</Text>
-                <Spacer />
-                <Picker
-                  selection={config.model}
-                  onSelectionChange={(v) => commitLive({ model: String(v) })}
-                  modifiers={[pickerStyle('menu')]}>
-                  {Array.from(new Set([...MODEL_OPTIONS, config.model])).map((m) => (
-                    <Text key={m} modifiers={[tag(m)]}>
-                      {m}
-                    </Text>
-                  ))}
-                </Picker>
-              </HStack>
-              <HStack>
-                <Text>Effort</Text>
-                <Spacer />
-                <Picker
-                  selection={config.effort ?? 'high'}
-                  onSelectionChange={(v) =>
-                    commitLive({ effort: String(v) as (typeof EFFORT_LEVELS)[number] })
-                  }
-                  modifiers={[pickerStyle('menu')]}>
-                  {EFFORT_LEVELS.map((e) => (
-                    <Text key={e} modifiers={[tag(e)]}>
-                      {e}
-                    </Text>
-                  ))}
-                </Picker>
-              </HStack>
-            </Section>
+            {/* Two model/effort pairs. Chat & Voice is the real-time turn a human waits on (tuned
+                for latency); Coding is the heavy, non-interactive work (tuned for depth). */}
+            <ModelCard
+              title="Chat & Voice"
+              blurb="Powers Ask Lucid and voice — the replies you wait on."
+              model={config.chatModel}
+              effort={config.chatEffort}
+              onModel={(a) => commitLive({ chatModel: a })}
+              onEffort={(v) => commitLive({ chatEffort: v as DaemonConfigView['chatEffort'] })}
+            />
+            <ModelCard
+              title="Coding"
+              blurb="Powers repo coding turns, plus the daily briefing and weekly review."
+              model={config.codeModel}
+              effort={config.codeEffort}
+              onModel={(a) => commitLive({ codeModel: a })}
+              onEffort={(v) => commitLive({ codeEffort: v as DaemonConfigView['chatEffort'] })}
+            />
 
             <Section
               footer={
@@ -529,6 +531,64 @@ export default function LucidDaemonScreen() {
         ) : null}
       </List>
     </Host>
+  );
+}
+
+/** One model/effort card (a native grouped Section): a Model menu, an Effort menu, and a footer
+ *  that combines the role blurb with a live {@link pairHint}. Both dials apply live (no restart);
+ *  the menus show friendly, versioned labels ("Opus 4.8", "Extra") while writing the raw alias. */
+function ModelCard({
+  title,
+  blurb,
+  model,
+  effort,
+  onModel,
+  onEffort,
+}: {
+  title: string;
+  blurb: string;
+  model: string;
+  effort: string;
+  onModel: (alias: string) => void;
+  onEffort: (value: string) => void;
+}) {
+  return (
+    <Section
+      title={title}
+      footer={
+        <Text>
+          {blurb} {pairHint(model, effort)}
+        </Text>
+      }>
+      <HStack>
+        <Text>Model</Text>
+        <Spacer />
+        <Picker
+          selection={model}
+          onSelectionChange={(v) => onModel(String(v))}
+          modifiers={[pickerStyle('menu')]}>
+          {modelChoices(model).map((a) => (
+            <Text key={a} modifiers={[tag(a)]}>
+              {claudeModelLabel(a)}
+            </Text>
+          ))}
+        </Picker>
+      </HStack>
+      <HStack>
+        <Text>Effort</Text>
+        <Spacer />
+        <Picker
+          selection={effort}
+          onSelectionChange={(v) => onEffort(String(v))}
+          modifiers={[pickerStyle('menu')]}>
+          {EFFORT_OPTIONS.map((e) => (
+            <Text key={e.value} modifiers={[tag(e.value)]}>
+              {e.label}
+            </Text>
+          ))}
+        </Picker>
+      </HStack>
+    </Section>
   );
 }
 

@@ -263,9 +263,14 @@ export const DaemonCapabilitiesPatchSchema = z
 // (`apiKey`, `oauthToken`) redacted to a presence boolean. Read-only fields (paths,
 // repo allowlist, apiUrl) are included so the screen can surface the whole config.
 export const DaemonConfigViewSchema = z.object({
-  // Editable, applied live
-  model: z.string(),
-  effort: z.enum(EFFORT_LEVELS).nullable(),
+  // Editable, applied live. Two role-scoped model/effort pairs: `chat*` drives the
+  // real-time turns a human waits on (Ask Lucid + voice), tuned for latency; `code*`
+  // drives repo coding turns and the batch jobs (briefing/weekly/attention), tuned
+  // for depth. See the daemon's config for how each pair is routed.
+  chatModel: z.string(),
+  chatEffort: z.enum(EFFORT_LEVELS),
+  codeModel: z.string(),
+  codeEffort: z.enum(EFFORT_LEVELS),
   reflect: z.boolean(),
   allowInPlace: z.boolean(),
   // Editable, applied on daemon restart
@@ -296,8 +301,10 @@ export const DaemonConfigViewSchema = z.object({
 // and read-only fields are intentionally excluded, so the daemon rejects anything else.
 export const DaemonConfigPatchSchema = z
   .object({
-    model: z.string().min(1),
-    effort: z.enum(EFFORT_LEVELS),
+    chatModel: z.string().min(1),
+    chatEffort: z.enum(EFFORT_LEVELS),
+    codeModel: z.string().min(1),
+    codeEffort: z.enum(EFFORT_LEVELS),
     reflect: z.boolean(),
     allowInPlace: z.boolean(),
     briefingTime: timeString,

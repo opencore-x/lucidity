@@ -65,6 +65,7 @@ import {
   type LucidComposerHandle,
   type ComposerVoice,
 } from '@/components/native/LucidComposer';
+import type { ModelRole } from '@/stores/daemonConfigStore';
 import { COLORS } from '@/lib/theme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import type { AskMessage } from '@/hooks/useLucidAsk';
@@ -1163,6 +1164,7 @@ export function ChatSurface({
   bottomInset = 0,
   voice,
   readOnly = false,
+  composerRole = 'chat',
 }: {
   messages: AskMessage[];
   emptyHint: string;
@@ -1189,6 +1191,9 @@ export function ChatSurface({
    *  knows its session); absent → no Resend affordance. */
   onResend?: (lucidId: string) => void;
   composerRef?: React.RefObject<LucidComposerHandle | null>;
+  /** Which model/effort pair the composer's pill edits — `code` on the Code tab, `chat`
+   *  (default) for Ask Lucid. */
+  composerRole?: ModelRole;
   scheme: 'dark' | 'light';
   dark: boolean;
   suggestions?: Suggestion[];
@@ -1599,6 +1604,7 @@ export function ChatSurface({
                 onSubmit={onSubmit ?? (() => {})}
                 onChangeText={onChangeText}
                 voice={voice}
+                role={composerRole}
               />
             </VStack>
           </VStack>

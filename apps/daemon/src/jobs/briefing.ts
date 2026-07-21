@@ -59,7 +59,9 @@ export async function runBriefing(
   const vault = createVault(config.vaultPath);
   const persona = vault.readPersona();
   const facts = vault.readMemoryFacts();
-  const memory = facts.length ? facts.map((f) => `- ${f}`).join('\n') : undefined;
+  const memory = facts.length
+    ? facts.map((f) => `- ${f}`).join('\n')
+    : undefined;
   const notes = loadNotesContext(config);
 
   // 1. Briefing — and, in the same turn, the phone's attention board (#320). One model call
@@ -76,7 +78,8 @@ export async function runBriefing(
   const briefing = await executor.run({
     systemPrompt: prompt.systemPrompt,
     userPrompt: prompt.userPrompt,
-    model: config.model,
+    model: config.codeModel,
+    effort: config.codeEffort,
   });
   // Everything downstream — delivery, reflection, the session log — uses the briefing half only.
   // A board that failed to parse costs us the board, never the briefing.
@@ -86,8 +89,10 @@ export async function runBriefing(
   const text = split.briefing;
   let costUsd = briefing.costUsd;
 
-  if (attention && split.boards.length) attention.publish(split.boards, startedAt);
-  else if (attention) console.error('[briefing] no attention boards in the model output');
+  if (attention && split.boards.length)
+    attention.publish(split.boards, startedAt);
+  else if (attention)
+    console.error('[briefing] no attention boards in the model output');
 
   // 2. Deliver
   let deliveryError: string | undefined;
@@ -95,24 +100,36 @@ export async function runBriefing(
     await deliverer.deliver({ title: 'Lucidity', body: text });
   } catch (err) {
     deliveryError = err instanceof Error ? err.message : String(err);
-    console.error(`[briefing] delivery via ${deliverer.name} failed: ${deliveryError}`);
+    console.error(
+      `[briefing] delivery via ${deliverer.name} failed: ${deliveryError}`,
+    );
   }
 
   // 3. Reflect → update MEMORY.md (best-effort; never fails the run)
   let learned: string[] = [];
   if (config.reflect) {
     try {
-      const rp = buildMemoryReflectionPrompt({ persona, user, tasks, briefing: text, memory });
+      const rp = buildMemoryReflectionPrompt({
+        persona,
+        user,
+        tasks,
+        briefing: text,
+        memory,
+      });
       const reflection = await executor.run({
         systemPrompt: rp.systemPrompt,
         userPrompt: rp.userPrompt,
-        model: config.model,
+        model: config.codeModel,
+        effort: config.codeEffort,
       });
-      if (reflection.costUsd != null) costUsd = (costUsd ?? 0) + reflection.costUsd;
+      if (reflection.costUsd != null)
+        costUsd = (costUsd ?? 0) + reflection.costUsd;
       learned = parseFacts(reflection.text);
       if (learned.length) vault.writeMemoryFacts(mergeFacts(facts, learned));
     } catch (err) {
-      console.error(`[briefing] reflection failed: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(
+        `[briefing] reflection failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 

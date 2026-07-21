@@ -92,9 +92,13 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  // The executor default is the Coding pair — the capable model. Every real-time turn
+  // (ask/voice) passes the Chat pair explicitly, and coding turns pass the Coding pair
+  // explicitly; this default catches only the batch jobs (briefing/weekly/attention),
+  // which want depth, not speed. So nothing ever silently falls back to the fast model.
   const executor = new ClaudeCodeExecutor({
-    defaultModel: config.model,
-    defaultEffort: config.effort,
+    defaultModel: config.codeModel,
+    defaultEffort: config.codeEffort,
     oauthToken: config.oauthToken,
   });
   const queue = new LaneQueue();
@@ -215,7 +219,8 @@ async function main(): Promise<void> {
               executor,
               send: ctx.send,
               signal: ctx.signal,
-              model: config.model,
+              model: config.codeModel,
+              effort: config.codeEffort,
               allowInPlace: config.allowInPlace,
             })
         : undefined,
@@ -237,7 +242,10 @@ async function main(): Promise<void> {
       const needsRestart = patchNeedsRestart(config, patch);
       writeConfigPatch(CONFIG_PATH, patch);
       applyPatchInMemory(config, patch);
-      executor.setDefaults({ model: config.model, effort: config.effort });
+      executor.setDefaults({
+        model: config.codeModel,
+        effort: config.codeEffort,
+      });
       return {
         config: configView(config),
         needsRestart,
