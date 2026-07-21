@@ -102,7 +102,6 @@ export function useSpeakReply(opts: {
     setPreparing(true); // synthesis starts now; nothing is audible yet
     void (async () => {
       const opts = { rate: rateRef.current };
-      let prefetch: Promise<TtsClip> | null = null;
       const synth = (text: string): Promise<TtsClip> =>
         engine.synthesize
           ? engine.synthesize(text, opts)
@@ -123,15 +122,16 @@ export function useSpeakReply(opts: {
         for (;;) {
           const text = queueRef.current.shift();
           if (text == null) break;
+          if (!runningRef.current) break;
 
-          const clip = await (prefetch ?? synth(text));
-          prefetch = null;
+          // Serial, NOT prefetched: on this executorch + audio-api stack, synthesizing the next
+          // sentence while the current one plays makes Kokoro's forward() fail instantly and drop
+          // that sentence (proven via the voice diagnostics — see speaker.ts speakChunks). So synth
+          // and playback must not overlap: synthesize this sentence, then play it. The cost is a
+          // synth-length gap between sentences; the `preparing` flag covers it in the overlay.
+          setPreparing(true);
+          const clip = await synth(text);
           if (!runningRef.current) break; // stopped while we were synthesising
-
-          // Kick off the next synthesis BEFORE playing this one, so it's ready the moment this
-          // finishes. Appends land at the tail, so peeking the head stays correct as more stream in.
-          const upcoming = queueRef.current[0];
-          if (upcoming != null) prefetch = synth(upcoming);
 
           setSpeaking(true);
           setPreparing(false);
