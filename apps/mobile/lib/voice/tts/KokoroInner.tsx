@@ -24,6 +24,11 @@ initExecutorch({ resourceFetcher: ExpoResourceFetcher });
 
 const SAMPLE_RATE = 24000; // Kokoro output rate
 
+// A short tail of silence appended to every clip. The queue plays sentences back-to-back with no
+// inserted gap and Kokoro leaves little end-silence of its own, so without this they run together.
+const INTER_SENTENCE_SILENCE_MS = 300;
+const INTER_SENTENCE_SILENCE_FRAMES = Math.round((SAMPLE_RATE * INTER_SENTENCE_SILENCE_MS) / 1000);
+
 type Voice = 'heart' | 'river' | 'sarah' | 'adam' | 'michael' | 'santa';
 const VOICES = models.text_to_speech.kokoro.en_us;
 
@@ -82,7 +87,11 @@ export default function KokoroInner() {
         new Promise<void>((resolve) => {
           try {
             const ctx = getCtx();
-            const buffer = ctx.createBuffer(1, wave.length, SAMPLE_RATE);
+            // Pad the clip with trailing silence so sentences keep a natural gap. The extra frames
+            // stay zero (silence), and they double as slack against `onEnded` firing a hair early —
+            // the clip then resolves inside the silence rather than clipping a real word.
+            const frames = wave.length + INTER_SENTENCE_SILENCE_FRAMES;
+            const buffer = ctx.createBuffer(1, frames, SAMPLE_RATE);
             buffer.getChannelData(0).set(wave);
             const source = ctx.createBufferSource();
             source.buffer = buffer;
@@ -96,8 +105,8 @@ export default function KokoroInner() {
             source.onEnded = finish;
             sourceRef.current = source;
             source.start();
-            // Backstop in case `onEnded` doesn't fire: resolve just past the clip length.
-            const ms = (wave.length / SAMPLE_RATE) * 1000 + 250;
+            // Backstop in case `onEnded` doesn't fire: resolve just past the padded clip length.
+            const ms = (frames / SAMPLE_RATE) * 1000 + 250;
             setTimeout(finish, ms);
           } catch {
             resolve();
