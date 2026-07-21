@@ -53,6 +53,10 @@ export async function createFleetTasks(
   plan: FleetPlan,
   opts: { projectId?: string | null } = {},
 ): Promise<{ parentTaskId: string }> {
+  // Already materialized (a re-sent / resumed plan carries its parentTaskId) — don't create a
+  // second childless goal task or re-POST the subtasks (whose ids would collide).
+  if (plan.parentTaskId) return { parentTaskId: plan.parentTaskId };
+
   const parent = await api.request<Task>('/api/tasks', {
     method: 'POST',
     body: JSON.stringify({

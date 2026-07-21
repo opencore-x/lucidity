@@ -3,6 +3,11 @@ import type { FleetPlan, HarnessImage, WorkerStatus } from '@lucidity/shared';
 import type { RepoEntry } from '../config.js';
 import { resolveRepo } from './repos.js';
 import { isAbortError } from '../streamDeadline.js';
+import {
+  removeWorktree,
+  sessionBranch,
+  sessionWorktreePath,
+} from './worktree.js';
 import { buildConductPlanPrompt, parseFleetPlan } from './fleetPlan.js';
 import { createFleetTasks, syncWorkerStatus } from './fleetTasks.js';
 import { integrateWorkers } from './fleetIntegrate.js';
@@ -134,7 +139,10 @@ async function planPhase(
       cwd: repoRoot,
       // Auto mode lets the lead READ the repo (ls/grep/cat) to inform the split; a mutating
       // tool has no approver here, so the prompt tells it to plan only, never edit.
-      permissionMode: 'auto',
+      // Read-only: the lead may ls/grep/cat the repo to inform the split but must never edit
+      // the user's live checkout. `plan` mode blocks every mutating tool, so even an off-script
+      // or prompt-injected planning turn can't touch the working tree.
+      permissionMode: 'plan',
       model: deps.model,
       effort: deps.effort,
       resume: req.resume,
@@ -225,8 +233,12 @@ async function runPhase(
   const runWorker = deps.runWorker ?? runCodeTurn;
   const cap = plan.maxParallel ?? deps.maxParallel ?? DEFAULT_MAX_PARALLEL;
   const diffStats = new Map<string, { added: number; removed: number; files: number }>();
+  const failed = new Set<string>();
 
   await runWithCap(plan.workers, cap, async (w) => {
+    // A cancel mid-fleet drops the workers still queued behind the cap — we don't spin up new
+    // worktrees for a run the user has already stopped.
+    if (deps.signal?.aborted) return;
     emitStatus(w.workerId, 'working');
     await sync(w.workerId, 'working');
 
@@ -266,6 +278,7 @@ async function runPhase(
     }
 
     if (sawError) {
+      failed.add(w.workerId);
       emitStatus(w.workerId, 'failed');
       await sync(w.workerId, 'failed');
     } else {
@@ -274,12 +287,20 @@ async function runPhase(
     }
   });
 
-  // Integrate the finished workers onto lucid/<repo>, in merge order.
+  // A cancel during the worker phase must stop here — never mutate git or the backlog for a
+  // run the user halted. (Without this, integration would still reset lucid/<repo> and mark
+  // every subtask completed.)
+  if (deps.signal?.aborted) return;
+
+  // Integrate onto lucid/<repo> in merge order — but only workers that reached review. A
+  // failed/aborted worker's branch was cut from HEAD and holds no commit, so merging it is a
+  // silent "Already up to date" that would misreport the failed lane as merged.
   const integrate = deps.integrate ?? integrateWorkers;
+  const toIntegrate = plan.workers.filter((w) => !failed.has(w.workerId));
   const result = await integrate(
     repoRoot,
     req.repoId,
-    plan.workers.map((w) => ({ workerId: w.workerId, mergeOrder: w.mergeOrder })),
+    toIntegrate.map((w) => ({ workerId: w.workerId, mergeOrder: w.mergeOrder })),
     {
       baseDir: deps.baseDir,
       onMerged: (workerId) => {
@@ -301,6 +322,24 @@ async function runPhase(
         void sync(c.workerId, 'blocked');
       },
     },
+  );
+
+  // Reclaim the merged workers' worktrees + branches — their work now lives on lucid/<repo>, so
+  // the isolated copies are dead weight. Conflicted/failed lanes are LEFT in place so the user
+  // can drill into them or hand them back as a fresh turn. Best-effort; a stuck removal never
+  // fails the fleet.
+  await Promise.all(
+    result.merged.map((workerId) =>
+      removeWorktree(
+        repoRoot,
+        {
+          path: sessionWorktreePath(req.repoId, deps.baseDir, workerId),
+          branch: sessionBranch(req.repoId, workerId),
+          mode: 'worktree',
+        },
+        { keepBranch: false },
+      ).catch(() => {}),
+    ),
   );
 
   deps.send({

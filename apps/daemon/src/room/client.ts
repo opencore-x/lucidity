@@ -51,6 +51,12 @@ const STREAM_EVENT_TYPES = new Set([
   'clone_result',
   'error',
   'cancelled',
+  // Conductor fleet events — logged + seq-stamped like any turn frame so a mid-fleet `pull`
+  // replays the plan and the workers' progress instead of settling the turn as cut off.
+  'fleet_plan',
+  'worker_status',
+  'fleet_conflict',
+  'fleet_done',
 ]);
 
 /**

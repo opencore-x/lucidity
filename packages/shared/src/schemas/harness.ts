@@ -129,7 +129,7 @@ export const FleetWorkerSchema = z.object({
   workerId: z.uuidv7(),
   title: z.string().min(1).max(200),
   brief: z.string().min(1).max(8000),
-  ownedPaths: z.array(z.string()).max(200),
+  ownedPaths: z.array(z.string().max(400)).max(200),
   mergeOrder: z.number().int(),
 });
 
@@ -147,9 +147,10 @@ export const FleetPlanSchema = z.object({
       z.object({
         a: z.uuidv7(),
         b: z.uuidv7(),
-        paths: z.array(z.string()).max(200),
+        paths: z.array(z.string().max(400)).max(200),
       }),
     )
+    .max(120) // at most C(16,2) pairs for the 16-worker ceiling
     .optional(),
   /** How many workers may run at once (quota guard). Absent → the daemon's default cap. */
   maxParallel: z.number().int().positive().max(16).optional(),
