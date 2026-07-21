@@ -110,3 +110,16 @@ To diagnose a failure, read the newest file in that directory and reason about t
 - **session-reset** — delivered, but the daemon answered from a fresh memoryless session (`freshStart`). The turn succeeded yet lost its thread memory.
 
 Correlate by `requestId`/`seq`, never wall-clock (phone and Mac clocks skew). A top-level `summary` field on each bundle states the class and the offending `requestId`. New incidents are surfaced automatically at session start by `.claude/hooks/incident-digest.sh`. The producer side is tracked as a Lucidity task (connection flight recorder); until it ships the directory stays empty and the hook is a no-op.
+
+## Voice Diagnostics
+
+Lucid's spoken replies (on-device Kokoro TTS) sometimes drop words or run sentences together. When the user taps **"Speak & Diagnose"** on a reply (the long-press menu, beside "Speak"), the phone captures that utterance's whole pipeline and ships it to the Mac, where the daemon writes a bundle to `~/.lucidity/voice-diag/<ISO-ts>.json` plus a sibling `<ISO-ts>.wav` of the exact audio it synthesized. Deliberate and low-volume — never automatic.
+
+Each bundle records every stage transform, so a lost word can be pinned to the stage that dropped it:
+
+- `raw` → `speakable` — the source markdown and the `toSpeakable()` output actually spoken. A word present in `raw` but gone from `speakable` is a markdown-stripping bug.
+- `speakable` → `chunks` — the sentence split (each `perChunk` entry is one sentence). A merged/missing chunk is a splitter issue.
+- `chunks` → audio — `perChunk[i].synthOk === false` is a sentence Kokoro failed to synthesize (a silent skip). `synthMs`/`durationMs` show synth cost and audio length.
+- audio (`<ts>.wav`) — transcribe it (Whisper) and diff the transcript against `speakable`: words in the text but absent from the audio are Kokoro garbling/clipping mid-sentence.
+
+New captures are surfaced at session start by `.claude/hooks/voice-diag-digest.sh`. Full design + phasing (auto-capture is a later step) in `.claude/HANDOFF-voice-diagnostics.md`.

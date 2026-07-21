@@ -32,6 +32,7 @@ import type { AttentionBoardEntry } from '@lucidity/shared';
 import { LaneQueue } from '../queue.js';
 import { RoomTelemetry } from './telemetry.js';
 import { buildIncidentBundle, writeIncidentBundle } from './incidents.js';
+import { writeVoiceDiagBundle } from './voiceDiag.js';
 
 /** Frame `type`s that carry recoverable turn output — the ones written to the durable
  *  turn log and stamped with a `seq`. Buffered responses (`kind` replies) and any other
@@ -235,6 +236,19 @@ export async function dispatchRequest(
     return;
   }
 
+  // The phone shipped a voice diagnostic capture ("Speak & Diagnose"). Write it beside the
+  // incident bundles for a Claude session to pick apart. Runs no model, like the incident path.
+  if (req.kind === 'voice-diag') {
+    const path = writeVoiceDiagBundle(req);
+    send({
+      requestId: req.id,
+      kind: 'voice-diag',
+      written: path != null,
+      ...(path ? { path } : {}),
+    });
+    return;
+  }
+
   if (req.kind === 'cancel') {
     const controller = inFlight?.get(req.targetId);
     if (controller) {
@@ -296,53 +310,57 @@ export async function dispatchRequest(
   try {
     if (req.kind === 'ask') {
       await onLane('room:ask', async () => {
-      const base = {
-        ...(await askContext()),
-        prompt: req.prompt,
-        images: req.images,
-        signal,
-      };
-      if (req.stream) {
-        // Set once we abandon the resume and answer fresh, so the `done` we emit then is
-        // flagged as memoryless for the phone. Read by `onEvent` at emit time.
-        let freshStart = false;
-        const onEvent = (ev: ExecutorStreamEvent) =>
-          sendStreamEvent(send, req.id, ev, freshStart);
-        // Self-heal a dead resume handle: Claude Code's --resume fails silently
-        // (no result event) when the session id is stale/pruned or predates a cwd
-        // change — and it *hangs* rather than ending, so we bound the resumed
-        // attempt with a first-output deadline. Yields nothing in time → retry once
-        // fresh so the turn still lands and a new session id is captured. A user
-        // cancel (`signal.aborted`) must not retry. Mirrors runCodeTurn.
-        const resumed = req.resume
-          ? await consumeResumed(
-              (sig) =>
-                harness.askStream({ ...base, resume: req.resume, signal: sig }),
-              onEvent,
-              {
-                signal,
-                deadlineMs: deps.resumeDeadlineMs ?? RESUME_FIRST_OUTPUT_MS,
-              },
-            )
-          : false;
-        if (!resumed && !signal?.aborted) {
-          freshStart = Boolean(req.resume); // only a "reset" if the user expected continuity
-          for await (const ev of harness.askStream({
-            ...base,
-            resume: undefined,
-          }))
-            onEvent(ev);
+        const base = {
+          ...(await askContext()),
+          prompt: req.prompt,
+          images: req.images,
+          signal,
+        };
+        if (req.stream) {
+          // Set once we abandon the resume and answer fresh, so the `done` we emit then is
+          // flagged as memoryless for the phone. Read by `onEvent` at emit time.
+          let freshStart = false;
+          const onEvent = (ev: ExecutorStreamEvent) =>
+            sendStreamEvent(send, req.id, ev, freshStart);
+          // Self-heal a dead resume handle: Claude Code's --resume fails silently
+          // (no result event) when the session id is stale/pruned or predates a cwd
+          // change — and it *hangs* rather than ending, so we bound the resumed
+          // attempt with a first-output deadline. Yields nothing in time → retry once
+          // fresh so the turn still lands and a new session id is captured. A user
+          // cancel (`signal.aborted`) must not retry. Mirrors runCodeTurn.
+          const resumed = req.resume
+            ? await consumeResumed(
+                (sig) =>
+                  harness.askStream({
+                    ...base,
+                    resume: req.resume,
+                    signal: sig,
+                  }),
+                onEvent,
+                {
+                  signal,
+                  deadlineMs: deps.resumeDeadlineMs ?? RESUME_FIRST_OUTPUT_MS,
+                },
+              )
+            : false;
+          if (!resumed && !signal?.aborted) {
+            freshStart = Boolean(req.resume); // only a "reset" if the user expected continuity
+            for await (const ev of harness.askStream({
+              ...base,
+              resume: undefined,
+            }))
+              onEvent(ev);
+          }
+        } else {
+          const reply = await harness.ask({ ...base, resume: req.resume });
+          send({
+            requestId: req.id,
+            kind: 'ask',
+            text: reply.text,
+            sessionId: reply.sessionId,
+            costUsd: reply.costUsd,
+          });
         }
-      } else {
-        const reply = await harness.ask({ ...base, resume: req.resume });
-        send({
-          requestId: req.id,
-          kind: 'ask',
-          text: reply.text,
-          sessionId: reply.sessionId,
-          costUsd: reply.costUsd,
-        });
-      }
       });
     } else if (req.kind === 'briefing') {
       const input = { ...(await briefingContext()), signal };
@@ -364,7 +382,8 @@ export async function dispatchRequest(
       // four minutes ago is pure cost. Pull-to-refresh sets `refresh` to bypass that.
       const cached = attention?.latest();
       const fresh =
-        cached && Date.now() - new Date(cached.writtenAt).getTime() < BOARD_CACHE_MS;
+        cached &&
+        Date.now() - new Date(cached.writtenAt).getTime() < BOARD_CACHE_MS;
       const cachedReply = cached
         ? { boards: cached.boards, writtenAt: cached.writtenAt }
         : null;
@@ -372,21 +391,36 @@ export async function dispatchRequest(
         send({ requestId: req.id, kind: 'attention', board: cachedReply });
       } else {
         const writtenAt = new Date();
-        let composed: { boards: AttentionBoardEntry[]; writtenAt: string } | null = null;
+        let composed: {
+          boards: AttentionBoardEntry[];
+          writtenAt: string;
+        } | null = null;
         try {
-          const reply = await harness.attentionBoard({ ...(await briefingContext()), signal });
+          const reply = await harness.attentionBoard({
+            ...(await briefingContext()),
+            signal,
+          });
           // publish() rather than replying alone: it caches for the next pull and pushes to any
           // other device, so boards composed for one phone aren't invisible to the rest.
           if (reply.boards.length) {
             attention?.publish(reply.boards, writtenAt);
-            composed = { boards: reply.boards, writtenAt: writtenAt.toISOString() };
+            composed = {
+              boards: reply.boards,
+              writtenAt: writtenAt.toISOString(),
+            };
           }
         } catch (err) {
-          log(`attention board failed: ${err instanceof Error ? err.message : String(err)}`);
+          log(
+            `attention board failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
         }
         // Null leaves the phone's cached boards alone — a failed refresh shouldn't blank the
         // Deck. Falls back to whatever was cached here if the compose produced nothing.
-        send({ requestId: req.id, kind: 'attention', board: composed ?? cachedReply });
+        send({
+          requestId: req.id,
+          kind: 'attention',
+          board: composed ?? cachedReply,
+        });
       }
     } else if (req.kind === 'journal') {
       const result = await harness.journal({

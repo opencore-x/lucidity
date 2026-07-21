@@ -111,6 +111,9 @@ export {
   AttentionBoardEntrySchema,
   AttentionRequestSchema,
   AttentionResponseSchema,
+  VoiceDiagChunkSchema,
+  VoiceDiagReportRequestSchema,
+  VoiceDiagAckResponseSchema,
 } from './schemas/harness.js';
 
 // Types
@@ -181,4 +184,7 @@ export type {
   AttentionBoardEntry,
   AttentionRequest,
   AttentionResponse,
+  VoiceDiagChunk,
+  VoiceDiagReportRequest,
+  VoiceDiagAckResponse,
 } from './types.js';

@@ -88,6 +88,9 @@ import {
   AttentionBoardEntrySchema,
   AttentionRequestSchema,
   AttentionResponseSchema,
+  VoiceDiagChunkSchema,
+  VoiceDiagReportRequestSchema,
+  VoiceDiagAckResponseSchema,
 } from './schemas/harness.js';
 
 export type Task = z.infer<typeof TaskSchema>;
@@ -154,6 +157,11 @@ export type IncidentSnapshot = z.infer<typeof IncidentSnapshotSchema>;
 export type IncidentDiagEvent = z.infer<typeof IncidentDiagEventSchema>;
 export type IncidentReportRequest = z.input<typeof IncidentReportRequestSchema>;
 export type IncidentAckResponse = z.infer<typeof IncidentAckResponseSchema>;
+export type VoiceDiagChunk = z.infer<typeof VoiceDiagChunkSchema>;
+export type VoiceDiagReportRequest = z.input<
+  typeof VoiceDiagReportRequestSchema
+>;
+export type VoiceDiagAckResponse = z.infer<typeof VoiceDiagAckResponseSchema>;
 export type HarnessRequest = z.infer<typeof HarnessRequestSchema>;
 export type HarnessRequestInput = z.input<typeof HarnessRequestSchema>;
 

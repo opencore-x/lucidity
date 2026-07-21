@@ -69,6 +69,9 @@ export const HARNESS_REQUEST_KINDS = [
   // Phone asks for the Dashboard's attention board (#320) — returns the cached one when it's
   // still fresh, otherwise composes a new one.
   'attention',
+  // Phone ships a per-utterance capture of the Kokoro TTS pipeline so a Claude session can
+  // localize where it drops words / collapses pauses (voice diagnostics).
+  'voice-diag',
 ] as const;
 
 // Reasoning-effort levels the Claude Code CLI accepts (ascending). Mirrored on the
@@ -89,8 +92,18 @@ export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 // init event and report it with the daemon config; that's a feature, not a constant.)
 export const CLAUDE_MODEL_OPTIONS = [
   { alias: 'opus', label: 'Opus', version: '4.8', blurb: 'For complex tasks' },
-  { alias: 'sonnet', label: 'Sonnet', version: '5', blurb: 'Balanced for everyday work' },
-  { alias: 'haiku', label: 'Haiku', version: '4.5', blurb: 'Fastest for quick answers' },
+  {
+    alias: 'sonnet',
+    label: 'Sonnet',
+    version: '5',
+    blurb: 'Balanced for everyday work',
+  },
+  {
+    alias: 'haiku',
+    label: 'Haiku',
+    version: '4.5',
+    blurb: 'Fastest for quick answers',
+  },
 ] as const;
 
 // Reasoning-effort levels with display labels/blurbs for the phone's picker (values are

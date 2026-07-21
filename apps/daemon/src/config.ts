@@ -31,6 +31,11 @@ export const TURNS_DIR = join(CONFIG_DIR, 'turns');
  *  log, one `<ISO-ts>.json` per incident. Read by Claude Code (see CLAUDE.md "Connection
  *  Diagnostics & Incidents") and surfaced at session start by `.claude/hooks/incident-digest.sh`. */
 export const INCIDENTS_DIR = join(CONFIG_DIR, 'incidents');
+/** Voice diagnostic bundles: a per-utterance capture of the Kokoro TTS pipeline (raw → speakable →
+ *  chunks → per-chunk synth) plus the synthesized audio, one `<ISO-ts>.json` + `.wav` per capture.
+ *  Read by Claude Code (see CLAUDE.md "Voice Diagnostics") and surfaced at session start by
+ *  `.claude/hooks/voice-diag-digest.sh`. Written only on a deliberate "Speak & Diagnose" tap. */
+export const VOICE_DIAG_DIR = join(CONFIG_DIR, 'voice-diag');
 
 /** An allowlisted repo Lucid may code in (M7). The phone sends the `id`, never a path. */
 export interface RepoEntry {
