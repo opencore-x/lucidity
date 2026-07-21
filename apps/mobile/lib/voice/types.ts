@@ -75,6 +75,10 @@ export interface TtsSpeakOptions {
   voice?: string;
   onDone?: () => void;
   onError?: (message: string) => void;
+  /** The raw synthesized audio for this utterance, handed over the moment it's produced (before
+   *  playback). Only the voice-diagnostics capture uses it — normal playback ignores it. Engines
+   *  that synthesize a waveform (Kokoro) call it; others don't. */
+  onWave?: (wave: Float32Array) => void;
 }
 
 /**
