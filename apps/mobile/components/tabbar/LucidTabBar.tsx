@@ -13,11 +13,16 @@ import { scheduleOnRN } from 'react-native-worklets';
 import {
   AudioLines,
   ChevronsUpDown,
+  Flag,
   Folder,
   LayoutGrid,
+  NotebookText,
   Search,
+  Sun,
   Terminal,
+  type LucideIcon,
 } from 'lucide-react-native';
+import { usePathname } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import GlassMaterial from './GlassMaterial';
 import { GlowOverlay } from './GlowOverlay';
@@ -81,6 +86,24 @@ const TABS: PillTab[] = [
   { icon: ChevronsUpDown, label: 'More' },
 ];
 
+/**
+ * Menu destinations that have no tab of their own, keyed by their pathname.
+ *
+ * Today, Milestones and Notes live inside the dashboard stack, so expo-router still counts the
+ * Dashboard tab as active while you're parked on one — which would light Dash and leave no hint
+ * you'd drilled past it. When the focused path is one of these, the chevron circle wears the
+ * destination's icon instead and takes the highlight, so the bar always says where you are.
+ *
+ * Projects is deliberately absent: it keeps its own tab, which already carries the cue — the same
+ * reason it's the one menu row that maps to a slot. Icons mirror MenuPanel's MENU_ITEMS; keep the
+ * two in step (the symptom of drift is only a missing morph, never a crash).
+ */
+const OVERFLOW_ICONS: Partial<Record<string, LucideIcon>> = {
+  '/today': Sun,
+  '/milestones': Flag,
+  '/notes': NotebookText,
+};
+
 const LUCID_HALF = LUCID_BUTTON_SIZE / 2;
 const GLOW_SIZE = 120;
 
@@ -101,8 +124,20 @@ export function LucidTabBar({
   // Drives the dismiss backdrop, so it has to be React state rather than only a shared value.
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
+  // Full focused path (`/notes`), not just the top-level tab name — the menu-only destinations are
+  // pushed inside the dashboard stack, so the tab name alone can't tell them apart from Dash.
+  const pathname = usePathname();
+  // undefined on any path that isn't a menu-only destination — OVERFLOW_ICONS is Partial, so the
+  // lookup's type admits the miss and the truthiness check below is honest.
+  const overflowIcon = OVERFLOW_ICONS[pathname];
+
   const activeName = state.routes[state.index]?.name;
-  const activeTab = Math.max(0, SLOT_ROUTES.indexOf(activeName ?? ''));
+  // On a menu-only destination the circle is the active slot (it wears that route's icon); Dash
+  // de-lights because you're past it, not on it. Otherwise the active slot is whichever owns the
+  // focused top-level route.
+  const activeTab = overflowIcon
+    ? CIRCLE_INDEX
+    : Math.max(0, SLOT_ROUTES.indexOf(activeName ?? ''));
 
   const setActiveTab = useCallback(
     (index: number) => {
@@ -222,6 +257,7 @@ export function LucidTabBar({
         <TabBarPill
           tabs={TABS}
           activeTab={activeTab}
+          overflowIcon={overflowIcon}
           onTabPress={(index) => (index === CIRCLE_INDEX ? toggleMenu() : setActiveTab(index))}
           onMenuNavigate={closeMenu}
           menuProgress={menuProgress}
