@@ -475,6 +475,7 @@ test("code → the phone's workspace mode and expected branch reach the handler 
       prompt: 'p',
       images: undefined,
       resume: undefined,
+      workerId: undefined,
       mode: 'in-place',
       expectedBranch: 'feature/wip',
     },
@@ -510,6 +511,39 @@ test('code → attached photos reach the handler as vision inputs', async () => 
     deps,
   );
   assert.deepEqual(seen[0]?.images, images);
+});
+
+test('conduct → routes to the conductHandler with phase, prompt, and plan', async () => {
+  const { deps, sent } = harness();
+  const seen: unknown[] = [];
+  deps.conductHandler = async (req) => void seen.push(req);
+  await dispatchRequest(
+    JSON.stringify({ id: rid(21), kind: 'conduct', repoId: 'r', phase: 'plan', prompt: 'ship it' }),
+    deps,
+  );
+  assert.deepEqual(seen, [
+    {
+      id: rid(21),
+      repoId: 'r',
+      phase: 'plan',
+      prompt: 'ship it',
+      images: undefined,
+      plan: undefined,
+      resume: undefined,
+    },
+  ]);
+  assert.equal(sent.length, 0, 'the handler replies, not the dispatcher');
+});
+
+test('conduct → errors cleanly when the conductor is not enabled', async () => {
+  const { deps, sent } = harness();
+  deps.conductHandler = undefined;
+  await dispatchRequest(
+    JSON.stringify({ id: rid(22), kind: 'conduct', repoId: 'r', phase: 'plan', prompt: 'x' }),
+    deps,
+  );
+  assert.equal(sent.length, 1);
+  assert.match((sent[0] as { message: string }).message, /not enabled/);
 });
 
 // A redacted config view the daemon's getConfig/setConfig deps would return.
