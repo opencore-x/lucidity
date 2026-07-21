@@ -152,16 +152,16 @@ export const SLOT_CENTER_XS: readonly number[] = SLOT_GEOMETRY.centers;
 /**
  * Vertical space the bar occupies above the safe-area inset.
  *
- * Single source of truth for "how much room does the tab bar need" — `(tabs)/_layout.tsx` adds it
- * to the bottom safe-area inset and shortens every scene by the sum, and the Toast adds it too
- * since it mounts outside the tab shell entirely.
+ * Single source of truth for "how much room does the tab bar need." Every tab scene runs
+ * full-height so content scrolls *behind* the translucent bar, and each screen reserves this
+ * footprint itself: the dashboard pads its `ScrollView`, the SwiftUI list screens add a
+ * `ListBottomInset` row so their last row clears the bar, and the chat lifts its composer + fabs by
+ * it (keyboard-aware). The Toast adds it too, since it mounts outside the tab shell entirely.
  *
- * It matters more than it looks. The old native `UITabBarController` shortened its scenes for us,
- * and five screens render a SwiftUI `List` inside a `Host` with no bottom padding of their own —
- * they rely entirely on where their frame lands. A JS bar shortens nothing on its own, so without
- * this every one of those lists scrolls its last row under the bar, silently, and the chat docks
- * its composer and fabs behind it. Note that it has to be paid in layout: a SwiftUI `Host` reads
- * UIKit's safe area, so telling RN's safe-area context about the bar doesn't reach it.
+ * It has to be paid in layout, not as a safe-area inset. The old native `UITabBarController`
+ * shortened its scenes for us; a JS bar shortens nothing on its own, and a SwiftUI `List`/`Host`
+ * reads UIKit's own safe area, so telling RN's safe-area context about the bar never reaches it.
+ * That's why each surface reserves real space rather than relying on an inflated inset.
  */
 export const BAR_RESERVED = PILL_HEIGHT + TAB_BAR_BOTTOM_PADDING - BAR_SAFE_AREA_OVERLAP;
 
