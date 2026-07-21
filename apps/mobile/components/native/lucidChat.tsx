@@ -1192,12 +1192,16 @@ export function ChatSurface({
    *  rows scroll up beneath it and get blurred by `headerBlurEffect` — the native fade. */
   topInset?: number;
   /**
-   * Footprint of the floating tab bar at the bottom. The surface's `Host` runs full-height so the
-   * transcript scrolls *behind* the translucent bar; this lifts the composer + fab column to sit
-   * clear *above* it and reserves the matching room under the newest message. Backs off to 0 while
-   * the keyboard is up (the keyboard covers the bar, and the composer must ride flush above the
-   * keys — not float a bar's-height gap over them). Default 0 keeps the read-only sheet and the
-   * Lucid pod, which aren't under the bar, exactly as they were.
+   * Height the floating tab bar occupies *above the bottom safe area* — i.e. `BAR_RESERVED`, NOT
+   * the full clearance. The surface's `Host` runs full-height and SwiftUI already insets its
+   * content by the home indicator, so passing the full clearance double-counts that inset and
+   * floats the composer a home-indicator's-height above the bar.
+   *
+   * With that in hand: the transcript scrolls *behind* the translucent bar, and this lifts the
+   * composer + fab column to sit flush *above* it and reserves the matching room under the newest
+   * message. Backs off to 0 while the keyboard is up (the keyboard covers the bar, and the composer
+   * must ride flush above the keys). Default 0 keeps the read-only sheet and the Lucid pod, which
+   * aren't under the bar, exactly as they were.
    */
   bottomInset?: number;
 }) {
