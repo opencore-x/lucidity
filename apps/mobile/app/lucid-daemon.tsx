@@ -29,9 +29,11 @@ import {
   DELIVERY_CHANNELS,
   type DaemonConfigView,
   type DaemonConfigPatch,
+  type WorkspaceMode,
 } from '@lucidity/shared';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
+import { useEnvStore } from '@/stores/envStore';
 import { EditableField } from '@/components/native/EditableField';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
@@ -40,6 +42,9 @@ const MUTED_GRAY = '#8E8E93';
 const DANGER_RED = '#FF3B30';
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+const WORKSPACE_FOOTER =
+  'Where Lucid codes in a repo you haven’t chosen for yet. In place continues the work you left uncommitted on your computer, on the branch you have checked out, and leaves its changes uncommitted for you to review. Worktree keeps it on its own branch, away from your files. Change any single repo from the menu under its name on the Code tab; sessions already open keep the workspace they started in.';
 
 /** The model aliases surfaced in the picker; the daemon accepts any string, so a machine set to
  *  something off-list gets it spliced in so the picker still reflects truth. */
@@ -140,6 +145,11 @@ export default function LucidDaemonScreen() {
   const { width: windowWidth } = useWindowDimensions();
   const largeScreen = useIsLargeScreen();
   const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
+
+  // The default workspace for a not-yet-chosen repo is a phone-local pref (#121), but it
+  // belongs with the rest of the coding config, so it's surfaced here beside Coding model/effort.
+  const defaultWorkspaceMode = useEnvStore((s) => s.defaultWorkspaceMode);
+  const setDefaultWorkspaceMode = useEnvStore((s) => s.setDefaultWorkspaceMode);
 
   const [config, setConfig] = React.useState<DaemonConfigView | null>(null);
   const [draft, setDraft] = React.useState<RestartDraft | null>(null);
@@ -354,6 +364,16 @@ export default function LucidDaemonScreen() {
               onModel={(a) => commitLive({ codeModel: a })}
               onEffort={(v) => commitLive({ codeEffort: v as DaemonConfigView['chatEffort'] })}
             />
+
+            <Section title="New repo workspace" footer={<Text>{WORKSPACE_FOOTER}</Text>}>
+              <Picker
+                selection={defaultWorkspaceMode}
+                onSelectionChange={(v) => setDefaultWorkspaceMode(v as WorkspaceMode)}
+                modifiers={[pickerStyle('segmented')]}>
+                <Text modifiers={[tag('worktree')]}>Worktree</Text>
+                <Text modifiers={[tag('in-place')]}>In place</Text>
+              </Picker>
+            </Section>
 
             <Section
               footer={

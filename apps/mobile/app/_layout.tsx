@@ -116,6 +116,11 @@ function Routes() {
             name="lucid-daemon"
             options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'Lucid Daemon' }}
           />
+          <Stack.Screen name="voice" options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'Voice' }} />
+          <Stack.Screen
+            name="api-key"
+            options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'API Key' }}
+          />
         </Stack.Protected>
 
         {/* Screens outside the guards are accessible to everyone (e.g. not found) */}
