@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert, Linking, View } from 'react-native';
+import { Alert, Linking, Pressable, Text, View } from 'react-native';
 import type { WorkspaceMode } from '@lucidity/shared';
 import { Stack, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -33,6 +33,7 @@ import {
 } from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { PrListSheet } from '@/components/native/PrIndicator';
+import { ConductorPanel } from '@/components/native/ConductorPanel';
 import { useGitHubMarkUri, MARK_SIZE } from '@/components/native/GitHubMark';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -326,6 +327,7 @@ export default function CodeScreen() {
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
   const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode));
   const [diagOpen, setDiagOpen] = React.useState(false);
+  const [conductorOpen, setConductorOpen] = React.useState(false);
   const composerRef = React.useRef<LucidComposerHandle>(null);
   // Per-session composer drafts. The composer is a single shared instance across coding
   // sessions, so without this the text you type in one repo bleeds into the next. `onChangeText`
@@ -700,6 +702,34 @@ export default function CodeScreen() {
         onClose={() => setPrSheetOpen(false)}
         result={activePrs}
         dark={dark}
+      />
+      {/* Conductor (multi-worktree fan-out). Temporary trigger — moves into the FAB/actions menu
+          once the flow is proven on device. */}
+      {activeRepo ? (
+        <Pressable
+          onPress={() => setConductorOpen(true)}
+          style={{
+            position: 'absolute',
+            left: 16,
+            bottom: insets.bottom + BAR_RESERVED + 8,
+            backgroundColor: dark ? '#1f2430' : '#111114',
+            paddingVertical: 10,
+            paddingHorizontal: 14,
+            borderRadius: 20,
+            shadowColor: '#000',
+            shadowOpacity: 0.25,
+            shadowRadius: 6,
+            shadowOffset: { width: 0, height: 2 },
+          }}
+        >
+          <Text style={{ color: '#fff', fontWeight: '600', fontSize: 13 }}>⚡ Fan out</Text>
+        </Pressable>
+      ) : null}
+      <ConductorPanel
+        visible={conductorOpen}
+        repoId={activeRepo}
+        dark={dark}
+        onClose={() => setConductorOpen(false)}
       />
     </View>
   );
