@@ -14,6 +14,7 @@ import {
   loadConfig,
   configView,
   writeConfigPatch,
+  persistNormalizedConfig,
   patchNeedsRestart,
   applyPatchInMemory,
   chatAgentFromConfig,
@@ -236,6 +237,34 @@ test('loadConfig: legacy top-level model/effort migrate into the coding pair; ch
     );
     assert.equal(view.chatEffort, 'low', 'chat keeps the fast default effort');
   });
+});
+
+test('persistNormalizedConfig: rewrites a legacy config to the two-model schema on disk, drops model/effort, idempotent', () => {
+  withConfig(
+    { apiKey: 'luc_test', model: 'sonnet', effort: 'max', agentMode: 'auto' },
+    (path) => {
+      const changed = persistNormalizedConfig(loadConfig(path), path);
+      assert.equal(changed, true, 'a legacy file is rewritten');
+      const raw = JSON.parse(readFileSync(path, 'utf8'));
+      assert.equal('model' in raw, false, 'legacy model dropped');
+      assert.equal('effort' in raw, false, 'legacy effort dropped');
+      assert.equal(raw.codeModel, 'sonnet', 'legacy model → codeModel');
+      assert.equal(raw.codeEffort, 'max', 'legacy effort → codeEffort');
+      assert.equal(raw.chatModel, 'haiku');
+      assert.equal(raw.chatEffort, 'low');
+      assert.equal(raw.agentMode, 'auto', 'unrelated keys preserved');
+      assert.equal(raw.apiKey, 'luc_test', 'secret preserved');
+      if (process.platform !== 'win32') {
+        assert.equal(statSync(path).mode & 0o777, 0o600, 'file stays 0600');
+      }
+      // Second pass is a no-op — writes at most once per upgrade.
+      assert.equal(
+        persistNormalizedConfig(loadConfig(path), path),
+        false,
+        'an already-normalized file is left untouched',
+      );
+    },
+  );
 });
 
 test('configView: defaults + absent timezone/notesPath surface as expected (JSON-safe)', () => {

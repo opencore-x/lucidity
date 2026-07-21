@@ -318,6 +318,9 @@ export async function runCodeTurn(
           signal,
           deadlineMs: firstOutputMs,
           idleMs,
+          // A resume that errors before output (session pruned, or created under a now-gone
+          // cwd) is a dead handle — fall through to a fresh turn in the same worktree.
+          recoverErrors: true,
         })
       : false;
     if (!resumed && !signal?.aborted) {

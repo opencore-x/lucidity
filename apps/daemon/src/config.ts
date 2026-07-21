@@ -475,6 +475,58 @@ export function writeConfigPatch(
 }
 
 /**
+ * Rewrite `config.json` in the new two-model schema when it's still on the old one, so an
+ * upgraded install self-heals without the user hand-editing anything. `loadConfig` already
+ * migrates the legacy single `model`/`effort` into the pairs *in memory* on every boot; this
+ * persists that same result to disk once (dropping the legacy keys), so the file the user
+ * looks at matches what the daemon actually runs and the migration doesn't silently re-run
+ * forever. Reuses the already-resolved `config`, so there's no second copy of the defaults.
+ *
+ * A no-op when the file already carries the four keys with the running values and no legacy
+ * keys — so it writes at most once per upgrade. Best-effort: any read/parse failure leaves the
+ * file untouched (the daemon still runs on the in-memory migration).
+ */
+export function persistNormalizedConfig(
+  config: DaemonConfig,
+  configPath: string = CONFIG_PATH,
+): boolean {
+  let raw: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(readFileSync(configPath, 'utf8'));
+    if (typeof parsed !== 'object' || parsed === null) return false;
+    raw = parsed as Record<string, unknown>;
+  } catch {
+    return false;
+  }
+
+  const stale =
+    'model' in raw ||
+    'effort' in raw ||
+    raw['chatModel'] !== config.chatModel ||
+    raw['chatEffort'] !== config.chatEffort ||
+    raw['codeModel'] !== config.codeModel ||
+    raw['codeEffort'] !== config.codeEffort;
+  if (!stale) return false;
+
+  raw['chatModel'] = config.chatModel;
+  raw['chatEffort'] = config.chatEffort;
+  raw['codeModel'] = config.codeModel;
+  raw['codeEffort'] = config.codeEffort;
+  delete raw['model'];
+  delete raw['effort'];
+
+  writeFileSync(configPath, `${JSON.stringify(raw, null, 2)}\n`, {
+    mode: 0o600,
+  });
+  try {
+    if (process.platform !== 'win32') chmodSync(configPath, 0o600);
+  } catch {
+    // non-fatal; the loose-permission warning on next load will catch it.
+  }
+  return true;
+}
+
+/**
  * Whether a patch changes any field the daemon only reads at startup (scheduler,
  * notifier, MCP capability dial) — meaning it needs a restart to take effect. Compares
  * against the CURRENT config, so re-saving the same value is not treated as a change.
