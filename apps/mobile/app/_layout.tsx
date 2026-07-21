@@ -116,7 +116,6 @@ function Routes() {
             name="lucid-daemon"
             options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'Lucid Daemon' }}
           />
-          <Stack.Screen name="glow-gallery" options={{ title: 'Glow Gallery' }} />
         </Stack.Protected>
 
         {/* Screens outside the guards are accessible to everyone (e.g. not found) */}

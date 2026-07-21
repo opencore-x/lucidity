@@ -34,7 +34,6 @@ import type { WorkspaceMode } from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { useRouter } from 'expo-router';
-import { findGlowVariant } from '@/components/native/glowVariants';
 import { VoiceSettingsSection } from '@/components/native/VoiceSettingsSection';
 import * as Clipboard from 'expo-clipboard';
 import { useApiKey, useCreateApiKey, useRevokeApiKey } from '@/hooks/useApiKey';
@@ -122,18 +121,13 @@ export default function SettingsScreen() {
   const devUrl = useEnvStore((s) => s.devUrl);
   const developerMode = useEnvStore((s) => s.developerMode);
   const roomFollowsEnv = useEnvStore((s) => s.roomFollowsEnv);
-  const glowStyle = useEnvStore((s) => s.glowStyle);
-  const glowIdle = useEnvStore((s) => s.glowIdle);
   const setEnv = useEnvStore((s) => s.setEnv);
   const setDevUrl = useEnvStore((s) => s.setDevUrl);
   const setDeveloperMode = useEnvStore((s) => s.setDeveloperMode);
   const setRoomFollowsEnv = useEnvStore((s) => s.setRoomFollowsEnv);
-  const setGlowIdle = useEnvStore((s) => s.setGlowIdle);
   const defaultWorkspaceMode = useEnvStore((s) => s.defaultWorkspaceMode);
   const setDefaultWorkspaceMode = useEnvStore((s) => s.setDefaultWorkspaceMode);
   const queryClient = useQueryClient();
-
-  const glowName = glowStyle === 'none' ? 'Off' : (findGlowVariant(glowStyle)?.name ?? 'Off');
 
   // Check whether the existing API key is in the Keychain (for Shortcuts support).
   React.useEffect(() => {
@@ -316,28 +310,6 @@ export default function SettingsScreen() {
             <Text modifiers={[tag('worktree')]}>Worktree</Text>
             <Text modifiers={[tag('in-place')]}>In place</Text>
           </Picker>
-        </Section>
-
-        <Section
-          title="Chat Glow"
-          footer={
-            <Text>
-              The ambient glow behind the Ask Lucid chat. Subtle styles keep a faint glow between
-              messages; others appear only while Lucid is thinking. Tap the style to preview and
-              choose.
-            </Text>
-          }>
-          <ActionRow
-            systemImage="sparkles"
-            label={`Style: ${glowName}`}
-            color={accent}
-            onPress={() => router.push('/glow-gallery')}
-          />
-          <HStack>
-            <Text>Show while idle</Text>
-            <Spacer />
-            <Toggle isOn={glowIdle} onIsOnChange={setGlowIdle} modifiers={[labelsHidden()]} />
-          </HStack>
         </Section>
 
         <VoiceSettingsSection accent={accent} />
