@@ -77,7 +77,16 @@ function TabShell() {
           // behind the bar. Shortening the scene's frame fixes every one of them at once, because
           // UIKit derives each `Host`'s safe area from where its frame actually lands — which is
           // exactly what `UITabBarController` was doing for us before the bar was hand-rolled.
-          screenOptions={{ headerShown: false, sceneStyle: { paddingBottom: barClearance } }}
+          screenOptions={({ route }) => ({
+            headerShown: false,
+            // Only Code keeps the frame-shortening: its composer and fab column dock to the Host
+            // floor, so they must sit *above* the bar, not bleed behind it. Every other tab runs
+            // full-height so its content scrolls *behind* the translucent glass; those screens
+            // reserve the bar's height themselves — the Dashboard's RN ScrollView with bottom
+            // padding, the SwiftUI list screens with a `ListBottomInset` row (see
+            // `components/native/ListBottomInset`).
+            sceneStyle: { paddingBottom: route.name === '(code)' ? barClearance : 0 },
+          })}
           tabBar={(props) => (
             <LucidTabBar
               state={props.state}

@@ -35,6 +35,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { MilestoneRow } from '@/components/native/MilestoneRow';
+import { ListBottomInset } from '@/components/native/ListBottomInset';
 import { TaskComposer } from '@/components/native/TaskComposer';
 import { useProjects } from '@/hooks/useProjects';
 import { useAllMilestones, useCreateMilestone } from '@/hooks/useMilestones';
@@ -237,6 +238,7 @@ export default function MilestonesScreen() {
                   </SwipeActions>
                 ))
               )}
+              <ListBottomInset />
             </List>
 
             {pendingProjectId ? (
