@@ -18,6 +18,7 @@ import {
   foregroundStyle,
   font,
   frame,
+  buttonStyle,
 } from '@/lib/ui/modifiers';
 import { useEnvStore } from '@/stores/envStore';
 import { useVoiceModels } from '@/hooks/useVoiceModels';
@@ -99,7 +100,15 @@ function EngineRow({
       {trailing}
     </HStack>
   );
-  return onSelect ? <Button onPress={onSelect}>{body}</Button> : body;
+  // `plain` so the row title stays primary-colored; a default Button would tint the
+  // whole label with the accent (why unselected engines read as blue links).
+  return onSelect ? (
+    <Button onPress={onSelect} modifiers={[buttonStyle('plain')]}>
+      {body}
+    </Button>
+  ) : (
+    body
+  );
 }
 
 function WhisperModelRow({
