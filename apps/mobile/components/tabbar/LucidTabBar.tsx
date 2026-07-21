@@ -205,6 +205,15 @@ export function LucidTabBar({
   const gestures = usePillGestures(setActiveTab, menuProgress, toggleMenu);
   const lucid = useLucidButtonGestures(onLucidPress);
 
+  // The pill's 0ms long-press latches a hovered slot the instant you touch down — including a
+  // touch that lands on a menu row (the row's own tap is cancelled by that long-press, so it never
+  // clears anything; see MenuPanel). Left stale, `activeBgStyle` reads it and suppresses the
+  // active-slot highlight. Clear it whenever the menu settles closed, so the destination you just
+  // picked — the circle for a menu-only route, or any tab — actually lights up.
+  useEffect(() => {
+    if (!isMenuOpen) gestures.hoveredTab.set(-1);
+  }, [isMenuOpen, gestures.hoveredTab]);
+
   const accessoryStyle = useAnimatedStyle(() => {
     const mp = menuProgress.get();
     return {
