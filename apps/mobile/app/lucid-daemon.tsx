@@ -37,6 +37,7 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 
 const MUTED_GRAY = '#8E8E93';
+const DANGER_RED = '#FF3B30';
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -86,6 +87,7 @@ interface RestartDraft {
   timezone: string;
   tasks: boolean;
   memory: boolean;
+  agentMode: DaemonConfigView['agentMode'];
 }
 
 function draftFrom(c: DaemonConfigView): RestartDraft {
@@ -99,6 +101,7 @@ function draftFrom(c: DaemonConfigView): RestartDraft {
     timezone: c.timezone ?? '',
     tasks: c.capabilities.tasks,
     memory: c.capabilities.memory,
+    agentMode: c.agentMode,
   };
 }
 
@@ -119,6 +122,7 @@ function restartPatch(c: DaemonConfigView, d: RestartDraft): DaemonConfigPatch {
   if (d.tasks !== c.capabilities.tasks) caps.tasks = d.tasks;
   if (d.memory !== c.capabilities.memory) caps.memory = d.memory;
   if (Object.keys(caps).length) p.capabilities = caps;
+  if (d.agentMode !== c.agentMode) p.agentMode = d.agentMode;
   return p;
 }
 
@@ -264,6 +268,27 @@ export default function LucidDaemonScreen() {
   }, [config, draft, applyConfig, pollAfterRestart]);
 
   const patchDraft = (p: Partial<RestartDraft>) => setDraft((d) => (d ? { ...d, ...p } : d));
+
+  // Puny God (task #330) is real, un-sandboxed machine access, so enabling it takes an
+  // explicit risk-ack. Turning it off needs none. The draft still rides the normal
+  // "Save & restart Lucid" flow — this only guards the moment of consent.
+  const confirmPunyGod = () => {
+    Alert.alert(
+      'Enable Puny God?',
+      `Lucid will be able to run shell commands and read, write, and edit files on your Mac ` +
+        `(in ${config?.shellCwd ?? '~/Projects'}) whenever you chat with it. Auto mode still blocks the most ` +
+        `destructive commands, but this is real, un-sandboxed access to your machine. Only turn it on if ` +
+        `you accept that risk.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Enable',
+          style: 'destructive',
+          onPress: () => patchDraft({ agentMode: 'auto' }),
+        },
+      ]
+    );
+  };
 
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
@@ -484,6 +509,30 @@ export default function LucidDaemonScreen() {
                 <Toggle
                   isOn={draft.memory}
                   onIsOnChange={(v) => patchDraft({ memory: v })}
+                  modifiers={[labelsHidden()]}
+                />
+              </HStack>
+            </Section>
+
+            <Section
+              title="Puny God"
+              footer={
+                <Text modifiers={[foregroundStyle(DANGER_RED)]}>
+                  Lets Lucid run shell commands and edit files on your Mac (in {config.shellCwd})
+                  while you chat, so it can do real agentic work — not just talk. Auto mode still
+                  blocks the most destructive commands, but this is real machine access. Only turn
+                  it on if you accept the risk. Changing it restarts Lucid.
+                </Text>
+              }>
+              <HStack>
+                <Text>Puny God</Text>
+                <Spacer />
+                <Toggle
+                  isOn={draft.agentMode !== 'off'}
+                  onIsOnChange={(v) => {
+                    if (v) confirmPunyGod();
+                    else patchDraft({ agentMode: 'off' });
+                  }}
                   modifiers={[labelsHidden()]}
                 />
               </HStack>

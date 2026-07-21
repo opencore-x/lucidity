@@ -28,16 +28,21 @@ export interface BuildChatSystemPromptInput {
 
 /**
  * Honest, per-session statement of what Lucid can actually do — so the agent stops
- * claiming tools it doesn't have (GitHub #98). `hasTools=false` → the read-only
- * companion tier; `true` → the scoped Lucidity MCP tier (never raw file/shell).
+ * claiming tools it doesn't have (GitHub #98). Three layers, independent: `hasTools`
+ * = the scoped Lucidity MCP tier (tasks/memory); `shell` (task #330 "Puny God") = raw
+ * Bash + file read/write/edit on the user's Mac under `shell.cwd`. Both, either, or
+ * neither. When shell is on, a light guardrail is appended — auto mode's blocklist is
+ * the only hard guard until the phone-approval bridge (#278) lands.
  */
 export function buildChatToolsNote(
   name: string,
   hasTools: boolean,
   caps?: { tasks: boolean; memory: boolean },
+  shell?: { cwd: string },
 ): string {
   const who = name?.trim() || 'the user';
-  if (!hasTools) {
+  const hasShell = !!shell;
+  if (!hasTools && !hasShell) {
     return (
       `You have no tools in this chat — you answer only from the context above. You cannot change ` +
       `${who}'s tasks, send messages, write files, or run code here. Don't imply otherwise: if ` +
@@ -45,32 +50,46 @@ export function buildChatToolsNote(
     );
   }
   const can: string[] = [];
-  if (caps?.tasks ?? true) {
+  if (hasTools && (caps?.tasks ?? true)) {
     can.push(
       `read and modify ${who}'s Lucidity tasks, projects, milestones, comments, and notes ` +
         `(creating, updating, completing, and deleting them)`,
     );
   }
-  if (caps?.memory ?? true) {
+  if (hasTools && (caps?.memory ?? true)) {
     can.push('read and update your own long-term memory');
+  }
+  if (hasShell) {
+    can.push(
+      `run shell commands and read, write, and edit files on ${who}'s Mac, working in ${shell.cwd}`,
+    );
   }
   const parts = [
     `You have live tools in this chat: you can ${can.join(', and ')}. Actually take the action when ` +
-      `${who} asks — don't just describe what you would do. You still cannot access files or run a shell here.`,
+      `${who} asks — don't just describe what you would do.` +
+      (hasShell ? '' : ` You still cannot access files or run a shell here.`),
   ];
+  if (hasShell) {
+    parts.push(
+      `That shell and those file tools run for real on ${who}'s Mac, in ${shell.cwd} — this isn't a sandbox. ` +
+        `Prefer read-only checks before you change anything, say plainly what a destructive or irreversible ` +
+        `command will do before you run it, and stop to confirm rather than push ahead when something looks ` +
+        `risky or you're unsure. You're trusted here; earn it.`,
+    );
+  }
 
   // Stated importance (#320). When someone says a thing matters, that is the single best signal
   // in the system — a direct human judgment, not something inferred from a due date — and until
   // now it evaporated when the conversation ended. Agreeing is not recording.
   const importance: string[] = [];
-  if (caps?.tasks ?? true) {
+  if (hasTools && (caps?.tasks ?? true)) {
     importance.push(
       `record it: if it's already a task, raise its priority (1-1000, lower is more urgent — use ` +
         `100-250 for something ${who} calls important); if it isn't a task yet, create one at that ` +
         `priority rather than attaching it to whatever task is nearest in the conversation`,
     );
   }
-  if (caps?.memory ?? true) {
+  if (hasTools && (caps?.memory ?? true)) {
     importance.push(
       `remember what it tells you about what ${who} cares about, when it's a lasting pattern ` +
         `rather than a one-off ("treats anything blocking a release as urgent"), so it informs ` +
@@ -96,7 +115,9 @@ export function buildChatToolsNote(
  * user messages need no assembly. Pure. Distinct from the briefing framing —
  * this is conversational, not a one-shot summary.
  */
-export function buildChatSystemPrompt(input: BuildChatSystemPromptInput): string {
+export function buildChatSystemPrompt(
+  input: BuildChatSystemPromptInput,
+): string {
   const { persona, user, memory, notes, context, tools, spoken } = input;
   const name = user.name?.trim() || 'the user';
 

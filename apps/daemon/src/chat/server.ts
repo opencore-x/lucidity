@@ -13,7 +13,7 @@ import {
   type ExecutorRunInput,
 } from '@lucidity/runtime';
 import type { Task, User } from '@lucidity/shared';
-import type { DaemonConfig } from '../config.js';
+import type { DaemonConfig, ChatAgentWiring } from '../config.js';
 import { LaneQueue } from '../queue.js';
 import { createVault } from '../vault.js';
 import { loadNotesContext } from '../notesContext.js';
@@ -27,6 +27,8 @@ export interface ChatServerDeps {
   queue?: LaneQueue;
   /** Scoped MCP tool wiring (GitHub #98). Undefined = read-only chat. */
   mcp?: McpWiring;
+  /** Puny God shell/edit wiring (task #330). Undefined = the caged, tool-less chat. */
+  chatAgent?: ChatAgentWiring;
 }
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -48,7 +50,7 @@ function readBody(req: IncomingMessage): Promise<string> {
  * context + system prompt). Bearer-token auth; bind to 127.0.0.1 only.
  */
 export function createChatServer(deps: ChatServerDeps): Server {
-  const { config, executor, token, mcp } = deps;
+  const { config, executor, token, mcp, chatAgent } = deps;
   const queue = deps.queue ?? new LaneQueue();
   const vault = createVault(config.vaultPath);
 
@@ -142,8 +144,10 @@ export function createChatServer(deps: ChatServerDeps): Server {
     });
 
     async function buildChatInput(): Promise<ExecutorRunInput> {
-      // MCP tools are re-supplied on every turn (each `claude -p` is a fresh process),
-      // so resumed turns carry `mcp` too — only the system prompt is turn-1 only.
+      // MCP tools + the shell permission/cwd are re-supplied on every turn (each `claude -p`
+      // is a fresh process), so resumed turns carry them too — only the system prompt is
+      // turn-1 only. The cwd must match turn 1's or `--resume` silently fails (it's
+      // cwd-scoped); flipping Puny God restarts the daemon, which resets sessions.
       if (resume)
         return {
           userPrompt: message,
@@ -151,6 +155,8 @@ export function createChatServer(deps: ChatServerDeps): Server {
           model: config.chatModel,
           effort: config.chatEffort,
           mcp,
+          permissionMode: chatAgent?.permissionMode,
+          cwd: chatAgent?.cwd,
         };
       const persona = vault.readPersona();
       const facts = vault.readMemoryFacts();
@@ -178,10 +184,15 @@ export function createChatServer(deps: ChatServerDeps): Server {
       } catch {
         // Offline / API down → chat still works, just without live task context.
       }
-      const tools = buildChatToolsNote(name, !!mcp, {
-        tasks: config.capabilities.tasks,
-        memory: config.capabilities.memory,
-      });
+      const tools = buildChatToolsNote(
+        name,
+        !!mcp,
+        {
+          tasks: config.capabilities.tasks,
+          memory: config.capabilities.memory,
+        },
+        chatAgent ? { cwd: chatAgent.cwd } : undefined,
+      );
       const systemPrompt = buildChatSystemPrompt({
         user: { name },
         memory,
@@ -197,6 +208,8 @@ export function createChatServer(deps: ChatServerDeps): Server {
         model: config.chatModel,
         effort: config.chatEffort,
         mcp,
+        permissionMode: chatAgent?.permissionMode,
+        cwd: chatAgent?.cwd,
       };
     }
   }

@@ -7,7 +7,12 @@ import {
   chmodSync,
   statSync,
 } from 'node:fs';
-import type { DaemonConfigView, DaemonConfigPatch } from '@lucidity/shared';
+import {
+  AGENT_MODES,
+  type AgentMode,
+  type DaemonConfigView,
+  type DaemonConfigPatch,
+} from '@lucidity/shared';
 import {
   DELIVERY_CHANNELS,
   isDeliveryChannel,
@@ -119,6 +124,15 @@ export interface DaemonConfig {
   allowInPlace: boolean;
   /** Chat/ask tool dial (GitHub #98). All groups off by default; user opts in. */
   capabilities: Capabilities;
+  /** How much of the machine Lucid's interactive chat may touch (task #330 "Puny God").
+   *  `off` (default) = the caged talking head. `auto` = real Bash + file edits under
+   *  Claude Code's auto permission mode (destructive commands still blocked), scoped to
+   *  `shellCwd`. `danger` = bypass-permissions ("God mode") — config-only, opt-in.
+   *  Only the interactive chat honours this; the cron jobs stay tool-less. Restart-wired. */
+  agentMode: AgentMode;
+  /** Working directory Puny God's shell/edits run in. `~` expands. Default `~/Projects`.
+   *  Config-only for now (not phone-editable) so it can be re-pointed without a UI change. */
+  shellCwd: string;
 }
 
 const EXAMPLE = `{
@@ -141,7 +155,9 @@ const EXAMPLE = `{
   "capabilities": {               // optional; Lucid's chat tools — all OFF by default
     "tasks": false,               //   read/edit/delete your Lucidity tasks, projects & notes
     "memory": false               //   let Lucid update its own long-term memory
-  }
+  },
+  "agentMode": "off",             // optional; "auto" = Puny God (real shell + file edits in chat), "danger" = God mode
+  "shellCwd": "~/Projects"        // optional; where Puny God's shell/edits run
 }`;
 
 function fail(message: string): never {
@@ -317,6 +333,14 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
     obj['allowInPlace'] === undefined ? true : obj['allowInPlace'] === true;
 
   const capabilities = parseCapabilities(obj['capabilities'], configPath);
+  const agentMode = parseAgentMode(obj['agentMode'], configPath);
+  const shellRaw =
+    typeof obj['shellCwd'] === 'string' && obj['shellCwd'].trim()
+      ? obj['shellCwd'].trim()
+      : undefined;
+  const shellCwd = shellRaw
+    ? expandHome(shellRaw)
+    : join(homedir(), 'Projects');
 
   return {
     apiKey,
@@ -342,6 +366,8 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
     workspaceRoot,
     allowInPlace,
     capabilities,
+    agentMode,
+    shellCwd,
   };
 }
 
@@ -362,6 +388,7 @@ const EDITABLE_KEYS = [
   'delivery',
   'machineName',
   'timezone',
+  'agentMode',
 ] as const;
 
 /**
@@ -385,8 +412,10 @@ export function configView(config: DaemonConfig): DaemonConfigView {
     machineName: config.machineName,
     timezone: config.timezone ?? null,
     capabilities: config.capabilities,
+    agentMode: config.agentMode,
     apiUrl: config.apiUrl,
     chatPort: config.chatPort,
+    shellCwd: config.shellCwd,
     vaultPath: config.vaultPath,
     notesPath: config.notesPath ?? null,
     workspaceRoot: config.workspaceRoot ?? null,
@@ -493,6 +522,8 @@ export function patchNeedsRestart(
     if (memory !== undefined && memory !== config.capabilities.memory)
       return true;
   }
+  if (patch.agentMode !== undefined && patch.agentMode !== config.agentMode)
+    return true;
   return false;
 }
 
@@ -530,6 +561,7 @@ export function applyPatchInMemory(
     if (patch.capabilities.memory !== undefined)
       config.capabilities.memory = patch.capabilities.memory;
   }
+  if (patch.agentMode !== undefined) config.agentMode = patch.agentMode;
 }
 
 /** Parse an optional effort field to a validated {@link EffortLevel}, or `undefined` when
@@ -569,6 +601,48 @@ export function parseCapabilities(
     tasks: obj['tasks'] === true,
     memory: obj['memory'] === true,
     connected: obj['connected'] === true,
+  };
+}
+
+/** Parse the optional `agentMode` (task #330 "Puny God"). Defaults `off`. A present value
+ *  must be one of AGENT_MODES; anything else is a config error. */
+export function parseAgentMode(
+  value: unknown,
+  configPath: string = CONFIG_PATH,
+): AgentMode {
+  if (value === undefined) return 'off';
+  if (typeof value !== 'string' || !AGENT_MODES.includes(value as AgentMode)) {
+    fail(
+      `${configPath}: "agentMode" must be one of: ${AGENT_MODES.join(', ')}.`,
+    );
+  }
+  return value as AgentMode;
+}
+
+/** The executor-level shell wiring Puny God grants the interactive chat, or `undefined`
+ *  when it's off (the caged default). `auto` → Claude Code auto permission mode;
+ *  `danger` → bypass-permissions ("God mode"). A missing `shellCwd` disables it with a
+ *  loud warning rather than failing every chat turn. The unattended cron jobs never call
+ *  this, so they stay tool-less by construction. */
+export interface ChatAgentWiring {
+  permissionMode: 'auto' | 'bypassPermissions';
+  cwd: string;
+}
+export function chatAgentFromConfig(
+  config: DaemonConfig,
+): ChatAgentWiring | undefined {
+  if (config.agentMode === 'off') return undefined;
+  if (!existsSync(config.shellCwd)) {
+    console.error(
+      `[config] agentMode="${config.agentMode}" but shellCwd "${config.shellCwd}" ` +
+        `doesn't exist — leaving chat tool-less. Create it or set "shellCwd" in ${CONFIG_PATH}.`,
+    );
+    return undefined;
+  }
+  return {
+    permissionMode:
+      config.agentMode === 'danger' ? 'bypassPermissions' : 'auto',
+    cwd: config.shellCwd,
   };
 }
 

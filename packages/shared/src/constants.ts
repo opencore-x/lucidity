@@ -133,6 +133,16 @@ export function effortLabel(value: string | null | undefined): string {
 // the daemon's own `DELIVERY_CHANNELS`; the daemon re-validates on write.
 export const DELIVERY_CHANNELS = ['macos', 'stdout'] as const;
 
+// How much of the machine Lucid's interactive chat may touch. `off` = the caged
+// talking head (no shell, no file writes — the default). `auto` = "Puny God": real
+// Bash + file edits under Claude Code's auto permission mode (destructive commands
+// still classifier-blocked), scoped to `shellCwd`. `danger` = "God mode":
+// bypass-permissions, nothing blocked — reserved, opt-in via config.json only, and
+// meant to pair with the phone-approval bridge before it's surfaced in the app. Only
+// the interactive chat honours this; the unattended cron jobs stay tool-less.
+export const AGENT_MODES = ['off', 'auto', 'danger'] as const;
+export type AgentMode = (typeof AGENT_MODES)[number];
+
 // Config fields the daemon wires once at startup (scheduler, notifier, MCP), so editing
 // them only takes effect after a daemon restart. The phone reads this to decide when a
 // change needs the "Save & restart Lucid" flow; everything else applies live.
@@ -145,6 +155,7 @@ export const DAEMON_RESTART_FIELDS = [
   'machineName',
   'timezone',
   'capabilities',
+  'agentMode',
 ] as const;
 
 // The phone's answer to an approval request during a `code` turn (M7 permission
