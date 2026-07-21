@@ -6,6 +6,7 @@ import {
   WORKSPACE_MODES,
   EFFORT_LEVELS,
   DELIVERY_CHANNELS,
+  AGENT_MODES,
 } from '../constants.js';
 
 /**
@@ -286,9 +287,14 @@ export const DaemonConfigViewSchema = z.object({
     memory: z.boolean(),
     connected: z.boolean(),
   }),
+  // How much of the machine chat may touch (Puny God). Editable; restart-wired.
+  agentMode: z.enum(AGENT_MODES),
   // Read-only display
   apiUrl: z.string(),
   chatPort: z.number().int(),
+  // Where Puny God's shell/edits run. Config-only for now (not phone-editable) so the
+  // location can be re-pointed later without a UI; surfaced read-only.
+  shellCwd: z.string(),
   vaultPath: z.string(),
   notesPath: z.string().nullable(),
   workspaceRoot: z.string().nullable(),
@@ -315,6 +321,7 @@ export const DaemonConfigPatchSchema = z
     machineName: z.string().min(1),
     timezone: z.string().min(1),
     capabilities: DaemonCapabilitiesPatchSchema,
+    agentMode: z.enum(AGENT_MODES),
   })
   .partial();
 

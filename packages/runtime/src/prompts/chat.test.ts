@@ -19,11 +19,17 @@ test('weaves in memory and context when provided', () => {
     context: "Today's tasks: File taxes",
   });
   assert.ok(sys.includes('What you remember about Ada:\n- Prefers mornings'));
-  assert.ok(sys.includes("Context for this session:\nToday's tasks: File taxes"));
+  assert.ok(
+    sys.includes("Context for this session:\nToday's tasks: File taxes"),
+  );
 });
 
 test('weaves in the notes seam', () => {
-  const sys = buildChatSystemPrompt({ persona: 'P', user: USER, notes: '- Idea (idea.md)' });
+  const sys = buildChatSystemPrompt({
+    persona: 'P',
+    user: USER,
+    notes: '- Idea (idea.md)',
+  });
   assert.ok(sys.includes("Recent notes from Ada's vault:\n- Idea (idea.md)"));
 });
 
@@ -34,7 +40,11 @@ test('omits memory/context sections when absent', () => {
 });
 
 test('falls back to a generic name', () => {
-  assert.ok(buildChatSystemPrompt({ persona: 'P', user: { name: '' } }).includes('conversation with the user'));
+  assert.ok(
+    buildChatSystemPrompt({ persona: 'P', user: { name: '' } }).includes(
+      'conversation with the user',
+    ),
+  );
 });
 
 test('buildChatToolsNote: no tools → honest read-only statement', () => {
@@ -57,8 +67,53 @@ test('buildChatToolsNote: honors per-capability flags (memory-only)', () => {
   assert.doesNotMatch(note, /Lucidity tasks/i);
 });
 
+// ---- Puny God shell tier (task #330) ---------------------------------------
+
+test('buildChatToolsNote: shell on → says it can run a shell + edit files, in the cwd', () => {
+  const note = buildChatToolsNote('Ada', false, undefined, {
+    cwd: '/Users/ada/Projects',
+  });
+  assert.match(note, /run shell commands/i);
+  assert.match(note, /read, write, and edit files/i);
+  assert.match(note, /\/Users\/ada\/Projects/);
+  // The old hard "cannot run a shell" caveat must be gone.
+  assert.doesNotMatch(note, /cannot access files or run a shell/i);
+});
+
+test('buildChatToolsNote: shell on → appends the light guardrail', () => {
+  const note = buildChatToolsNote('Ada', false, undefined, {
+    cwd: '/Users/ada/Projects',
+  });
+  assert.match(note, /isn't a sandbox/i);
+  assert.match(note, /read-only checks/i);
+  assert.match(note, /destructive or irreversible/i);
+});
+
+test('buildChatToolsNote: shell + MCP stack — both are named, no shell caveat', () => {
+  const note = buildChatToolsNote(
+    'Ada',
+    true,
+    { tasks: true, memory: true },
+    { cwd: '/wd' },
+  );
+  assert.match(note, /Lucidity tasks/i);
+  assert.match(note, /long-term memory/i);
+  assert.match(note, /run shell commands/i);
+  assert.doesNotMatch(note, /cannot access files or run a shell/i);
+});
+
+test('buildChatToolsNote: shell off → keeps the no-shell caveat', () => {
+  const note = buildChatToolsNote('Ada', true, { tasks: true, memory: true });
+  assert.match(note, /cannot access files or run a shell/i);
+  assert.doesNotMatch(note, /run shell commands/i);
+});
+
 test('tools note is injected into the system prompt', () => {
-  const sys = buildChatSystemPrompt({ persona: 'P', user: USER, tools: 'TOOLS-LINE-HERE' });
+  const sys = buildChatSystemPrompt({
+    persona: 'P',
+    user: USER,
+    tools: 'TOOLS-LINE-HERE',
+  });
   assert.ok(sys.includes('TOOLS-LINE-HERE'));
 });
 
@@ -68,14 +123,20 @@ test('tools note is injected into the system prompt', () => {
 // Lucid to RECORD it, and that each half is gated on its own capability.
 
 test('with tasks on, the note tells Lucid to raise priority or create a task', () => {
-  const note = buildChatToolsNote('Ankit', true, { tasks: true, memory: false });
+  const note = buildChatToolsNote('Ankit', true, {
+    tasks: true,
+    memory: false,
+  });
   assert.match(note, /says something is important/);
   assert.match(note, /raise its priority/);
   assert.match(note, /create one/);
 });
 
 test('with memory on, the note tells Lucid to remember the pattern', () => {
-  const note = buildChatToolsNote('Ankit', true, { tasks: false, memory: true });
+  const note = buildChatToolsNote('Ankit', true, {
+    tasks: false,
+    memory: true,
+  });
   assert.match(note, /says something is important/);
   assert.match(note, /remember/i);
   // Nothing about task priority — that capability is off.

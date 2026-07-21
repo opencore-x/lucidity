@@ -16,6 +16,7 @@ import {
   writeConfigPatch,
   patchNeedsRestart,
   applyPatchInMemory,
+  chatAgentFromConfig,
 } from './config.js';
 
 function withConfig(json: unknown, fn: (path: string) => void): void {
@@ -116,6 +117,93 @@ test('loadConfig: allowInPlace defaults on, and only an explicit false turns it 
       false,
       'a non-boolean is not a yes',
     );
+  });
+});
+
+// ---- Puny God: agentMode + shellCwd + chatAgentFromConfig (task #330) ------
+
+test('loadConfig: agentMode defaults off; shellCwd defaults to ~/Projects', () => {
+  withConfig({ apiKey: 'luc_test' }, (path) => {
+    const c = loadConfig(path);
+    assert.equal(c.agentMode, 'off');
+    assert.equal(c.shellCwd, join(homedir(), 'Projects'));
+  });
+});
+
+test('loadConfig: agentMode honored when set; an unknown value is rejected', () => {
+  withConfig({ apiKey: 'luc_test', agentMode: 'auto' }, (path) => {
+    assert.equal(loadConfig(path).agentMode, 'auto');
+  });
+  withConfig({ apiKey: 'luc_test', agentMode: 'yolo' }, (path) => {
+    assert.throws(() => loadConfig(path), /agentMode/);
+  });
+});
+
+test('loadConfig: shellCwd expands ~ and honors a custom path', () => {
+  withConfig({ apiKey: 'luc_test', shellCwd: '~/code' }, (path) => {
+    assert.equal(loadConfig(path).shellCwd, join(homedir(), 'code'));
+  });
+});
+
+test('chatAgentFromConfig: off → undefined (the caged default)', () => {
+  withConfig({ apiKey: 'luc_test' }, (path) => {
+    assert.equal(chatAgentFromConfig(loadConfig(path)), undefined);
+  });
+});
+
+test('chatAgentFromConfig: auto + existing cwd → auto permission mode in that cwd', () => {
+  withConfig(
+    { apiKey: 'luc_test', agentMode: 'auto', shellCwd: tmpdir() },
+    (path) => {
+      assert.deepEqual(chatAgentFromConfig(loadConfig(path)), {
+        permissionMode: 'auto',
+        cwd: tmpdir(),
+      });
+    },
+  );
+});
+
+test('chatAgentFromConfig: danger maps to bypass-permissions', () => {
+  withConfig(
+    { apiKey: 'luc_test', agentMode: 'danger', shellCwd: tmpdir() },
+    (path) => {
+      assert.equal(
+        chatAgentFromConfig(loadConfig(path))?.permissionMode,
+        'bypassPermissions',
+      );
+    },
+  );
+});
+
+test('chatAgentFromConfig: a missing shellCwd fails safe to undefined (chat stays tool-less)', () => {
+  withConfig(
+    {
+      apiKey: 'luc_test',
+      agentMode: 'auto',
+      shellCwd: '/no/such/dir/lucid-puny-god',
+    },
+    (path) => {
+      assert.equal(chatAgentFromConfig(loadConfig(path)), undefined);
+    },
+  );
+});
+
+test('agentMode: restart-wired (changed → restart), and applyPatchInMemory mutates it', () => {
+  withConfig({ apiKey: 'luc_test', agentMode: 'off' }, (path) => {
+    const cfg = loadConfig(path);
+    assert.equal(patchNeedsRestart(cfg, { agentMode: 'off' }), false);
+    assert.equal(patchNeedsRestart(cfg, { agentMode: 'auto' }), true);
+    applyPatchInMemory(cfg, { agentMode: 'auto' });
+    assert.equal(cfg.agentMode, 'auto');
+    assert.equal(configView(cfg).agentMode, 'auto');
+  });
+});
+
+test('writeConfigPatch: agentMode is an editable key that persists', () => {
+  withConfig({ apiKey: 'luc_test', agentMode: 'off' }, (path) => {
+    writeConfigPatch(path, { agentMode: 'auto' });
+    assert.equal(JSON.parse(readFileSync(path, 'utf8')).agentMode, 'auto');
+    assert.equal(loadConfig(path).agentMode, 'auto');
   });
 });
 

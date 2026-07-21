@@ -39,6 +39,14 @@ export interface LucidHarnessDeps {
   mcp?: { configPath: string; allowedTools?: string[] };
   /** Which capability groups `mcp` exposes, for an accurate tools statement. */
   capabilities?: { tasks: boolean; memory: boolean };
+  /**
+   * Raw shell + file access for the interactive chat (task #330 "Puny God"). When set,
+   * `ask`/`askStream` run in `cwd` under this `permissionMode` — dropping the executor's
+   * conversational deny-list so Lucid gets Bash/Write/Edit — and the tools note says so.
+   * Absent = the caged default. Only the chat methods honour it; `briefing`/`attentionBoard`
+   * never pass it, so the unattended cron jobs stay tool-less.
+   */
+  agent?: { permissionMode: 'auto' | 'bypassPermissions'; cwd: string };
 }
 
 /**
@@ -48,7 +56,7 @@ export interface LucidHarnessDeps {
  * this. `ask`/`briefing` are model-backed; `journal` is a pass-through read.
  */
 export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
-  const { executor, persona, journalSource, mcp, capabilities } = deps;
+  const { executor, persona, journalSource, mcp, capabilities, agent } = deps;
 
   function askPrompts(input: AskInput) {
     const systemPrompt = buildChatSystemPrompt({
@@ -57,7 +65,12 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
       memory: input.memory,
       notes: input.notes,
       context: input.context,
-      tools: buildChatToolsNote(input.user.name, !!mcp, capabilities),
+      tools: buildChatToolsNote(
+        input.user.name,
+        !!mcp,
+        capabilities,
+        agent ? { cwd: agent.cwd } : undefined,
+      ),
     });
     return { systemPrompt, userPrompt: input.prompt, images: input.images };
   }
@@ -96,6 +109,8 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
         signal: input.signal,
         resume: input.resume,
         mcp,
+        permissionMode: agent?.permissionMode,
+        cwd: agent?.cwd,
       });
       return {
         text: result.text,
@@ -117,6 +132,8 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
         signal: input.signal,
         resume: input.resume,
         mcp,
+        permissionMode: agent?.permissionMode,
+        cwd: agent?.cwd,
       });
     },
 

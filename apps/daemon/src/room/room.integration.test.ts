@@ -48,6 +48,8 @@ const baseConfig = (port: number): DaemonConfig => ({
   repoRoots: [],
   allowInPlace: true,
   capabilities: { tasks: false, memory: false, connected: false },
+  agentMode: 'off',
+  shellCwd: '/tmp/lucid-nonexistent-projects',
 });
 
 const fakeVault: Vault = {

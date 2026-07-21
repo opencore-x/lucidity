@@ -20,7 +20,9 @@ export {
   effortLabel,
   DELIVERY_CHANNELS,
   DAEMON_RESTART_FIELDS,
+  AGENT_MODES,
 } from './constants.js';
+export type { AgentMode } from './constants.js';
 
 // Notes
 export { parseFrontmatter, noteTitle } from './notes.js';

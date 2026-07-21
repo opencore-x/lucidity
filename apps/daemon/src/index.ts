@@ -7,6 +7,7 @@ import {
   writeConfigPatch,
   patchNeedsRestart,
   applyPatchInMemory,
+  chatAgentFromConfig,
   CONFIG_PATH,
 } from './config.js';
 import { LaneQueue } from './queue.js';
@@ -107,6 +108,11 @@ async function main(): Promise<void> {
   // scoped Lucidity MCP server into both chat surfaces. Undefined = read-only.
   const mcp = buildLucidityMcpConfig(config);
 
+  // Puny God (task #330): when agentMode is on, the interactive chat gets real Bash +
+  // file edits under `shellCwd`. Undefined = the caged, tool-less default. Baked once
+  // here like `mcp` (restart-wired); the cron jobs never see it, so they stay tool-less.
+  const chatAgent = chatAgentFromConfig(config);
+
   // Delivery channel: --deliver overrides config.delivery.
   const channel = args.deliver ?? config.delivery;
   if (!isDeliveryChannel(channel)) {
@@ -170,6 +176,7 @@ async function main(): Promise<void> {
     token: ensureChatToken(),
     queue,
     mcp,
+    chatAgent,
   });
   chatServer.listen(config.chatPort, '127.0.0.1');
 
@@ -197,6 +204,7 @@ async function main(): Promise<void> {
       tasks: config.capabilities.tasks,
       memory: config.capabilities.memory,
     },
+    agent: chatAgent,
   });
   const roomClient = startRoomClient({
     config,
@@ -276,10 +284,13 @@ async function main(): Promise<void> {
   const tools = enabledCaps.length
     ? `chat tools: ${enabledCaps.join(', ')}`
     : 'chat tools: off (read-only)';
+  const shell = chatAgent
+    ? ` Shell: ${config.agentMode === 'danger' ? 'GOD MODE (bypass)' : 'Puny God (auto)'} in ${chatAgent.cwd}.`
+    : '';
   console.error(
     `[daemon] Lucid daemon started. Briefing ${config.briefingTime}${tz} → ${deliverer.name}${weekly}. ` +
       `Next briefing: ${next ? next.toISOString() : 'unknown'}. Chat on 127.0.0.1:${config.chatPort}. ` +
-      `Room dialing ${config.apiUrl}. ${tools}.`,
+      `Room dialing ${config.apiUrl}. ${tools}.${shell}`,
   );
 
   const shutdown = () => {
