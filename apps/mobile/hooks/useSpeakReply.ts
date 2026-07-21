@@ -176,8 +176,7 @@ export function useSpeakReply(opts: {
     const streamer = streamerRef.current!;
     enqueue(streamer.push(last.text));
     if (last.state && last.state !== 'streaming') {
-      const rest = streamer.flush(last.text);
-      if (rest) enqueue([rest]);
+      enqueue(streamer.flush(last.text));
     }
   }, [messages, enqueue, shouldSpeakRef]);
 
