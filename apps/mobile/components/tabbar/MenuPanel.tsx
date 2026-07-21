@@ -271,8 +271,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     height: MENU_ITEM_HEIGHT,
-    paddingHorizontal: 8,
-    borderRadius: 12,
+    paddingHorizontal: 16,
+    // Half the row height, so the selected fill is a capsule with fully-curved ends rather than a
+    // box with small corners. The extra horizontal padding keeps the icon off the rounded edge.
+    borderRadius: MENU_ITEM_HEIGHT / 2,
     gap: 14,
   },
   // Same fill the pill puts behind the active tab (COLORS.surfaceHover), so "you are here" reads
