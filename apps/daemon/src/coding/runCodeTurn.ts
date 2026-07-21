@@ -35,6 +35,11 @@ export interface CodeTurnRequest {
   images?: HarnessImage[];
   /** Claude Code session id to continue this repo session (conversation + files). */
   resume?: string;
+  /** Conductor worker id (the fleet subtask's id). Present → this turn runs in the
+   *  worker's isolated `fleet/<repo>/<workerId>` worktree instead of the bare repo
+   *  session, so N workers code the same repo in parallel. Absent → the classic
+   *  single-session turn, unchanged. */
+  workerId?: string;
   /** Where to work (#121). Absent → `worktree`. */
   mode?: WorkspaceMode;
   /** The branch the phone showed the user when they sent this. Checked against reality
@@ -178,6 +183,7 @@ export async function runCodeTurn(
       mode,
       fresh: !req.resume,
       baseDir,
+      workerId: req.workerId,
     });
   } catch (err) {
     send({

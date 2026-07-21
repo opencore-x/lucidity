@@ -71,6 +71,7 @@ export type CodeHandler = (
     prompt: string;
     images?: HarnessImage[];
     resume?: string;
+    workerId?: string;
     mode?: WorkspaceMode;
     expectedBranch?: string;
   },
@@ -492,9 +493,14 @@ export async function dispatchRequest(
         if (r.restarting) deps.requestRestart?.();
       }
     } else if (deps.codeHandler) {
-      // Per-repo lane: two turns on one repo would share a worktree and a cwd, but different
-      // repos are genuinely independent and should still run in parallel.
-      await onLane(`room:code:${req.repoId}`, () =>
+      // Per-worktree lane: two turns sharing a worktree/cwd must serialize, but genuinely
+      // independent work runs in parallel. The bare repo session and each conductor worker
+      // (`workerId`) own separate worktrees, so each gets its own lane — a phone turn drilled
+      // into worker A can't collide with worker B, and a bare turn keeps today's exact key.
+      const lane = req.workerId
+        ? `room:code:${req.repoId}:${req.workerId}`
+        : `room:code:${req.repoId}`;
+      await onLane(lane, () =>
         deps.codeHandler!(
           {
             id: req.id,
@@ -504,6 +510,7 @@ export async function dispatchRequest(
             resume: req.resume,
             mode: req.mode,
             expectedBranch: req.expectedBranch,
+            workerId: req.workerId,
           },
           { send, signal },
         ),

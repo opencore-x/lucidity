@@ -79,6 +79,11 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
   /** Claude Code session id to continue — threads both the conversation (--resume)
    *  and the files (re-attach the session's lucid/<repoId> branch) across turns. */
   resume: z.string().optional(),
+  /** Conductor worker id (a fleet subtask's id). Present when the phone drills into one
+   *  worker of a fan-out and sends it a follow-up turn: the daemon runs it in that worker's
+   *  isolated `fleet/<repoId>/<workerId>` worktree, on its own lane. Absent → the bare repo
+   *  session, exactly as before. */
+  workerId: z.uuidv7().optional(),
   /** Where to do the work (#121). Absent → 'worktree', so a daemon on this schema
    *  still understands a phone that predates the mode picker. The daemon rejects
    *  'in-place' when its config sets `allowInPlace: false`. */
