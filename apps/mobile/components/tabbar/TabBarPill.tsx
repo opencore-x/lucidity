@@ -42,6 +42,9 @@ export type PillTab = { icon: LucideIcon; label: string };
 interface TabBarPillProps {
   tabs: PillTab[];
   activeTab: number;
+  // When set, the chevron circle wears this instead — the icon of the menu-only destination you're
+  // parked on. See OVERFLOW_ICONS in LucidTabBar.
+  overflowIcon?: LucideIcon;
   onTabPress: (index: number) => void;
   onMenuNavigate: () => void;
   menuProgress: SharedValue<number>;
@@ -62,6 +65,7 @@ interface TabBarPillProps {
 export default function TabBarPill({
   tabs,
   activeTab,
+  overflowIcon,
   onTabPress,
   onMenuNavigate,
   menuProgress,
@@ -104,9 +108,13 @@ export default function TabBarPill({
                 <TabIcon
                   key={tab.label}
                   index={index}
-                  icon={tab.icon}
+                  // The circle shows the overflow destination's icon when you're on one, otherwise
+                  // its own chevron. Every other slot always shows its own.
+                  icon={index === CIRCLE_INDEX && overflowIcon ? overflowIcon : tab.icon}
                   label={tab.label}
-                  isActive={index !== CIRCLE_INDEX && activeTab === index}
+                  // The circle can now be the active slot (activeTab === CIRCLE_INDEX) — it takes
+                  // the highlight while you're parked on a menu-only destination.
+                  isActive={activeTab === index}
                   onPress={onTabPress}
                   menuProgress={menuProgress}
                   isCircle={index === CIRCLE_INDEX}
