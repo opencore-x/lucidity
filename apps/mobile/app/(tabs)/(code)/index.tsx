@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Alert, Linking, View } from 'react-native';
 import type { WorkspaceMode } from '@lucidity/shared';
 import { Stack, useFocusEffect } from 'expo-router';
-import { useSafeAreaInsets, initialWindowMetrics } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image, Menu, Section, Button, ControlGroup, Text as UIText } from '@expo/ui/swift-ui';
 import { resizable, frame, disabled } from '@/lib/ui/modifiers';
 import { ChatGlow } from '@/components/native/ChatGlow';
@@ -289,10 +289,6 @@ export default function CodeScreen() {
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
   const headerHeight = insets.top + 44; // standard (non-large) iOS nav bar
-  // The floating tab bar's footprint. `insets.bottom` is zeroed inside the tab shell, so the device
-  // value comes from initialWindowMetrics. ChatSurface uses it to lift the composer + fabs above
-  // the bar while the transcript scrolls behind it (keyboard-aware — see ChatSurface `bottomInset`).
-  const barClearance = (initialWindowMetrics?.insets.bottom ?? 0) + BAR_RESERVED;
   const glowStyle = useEnvStore((s) => s.glowStyle);
   const glowIdle = useEnvStore((s) => s.glowIdle);
   const voiceMode = useEnvStore((s) => s.voiceMode);
@@ -594,7 +590,10 @@ export default function CodeScreen() {
               dark={dark}
               suggestions={codeSuggestions}
               topInset={headerHeight}
-              bottomInset={barClearance}
+              // Just the bar's height above the home indicator — ChatSurface's full-height Host
+              // already insets its content by the home-indicator safe area, so the full clearance
+              // would double-count it and float the composer a gap above the bar.
+              bottomInset={BAR_RESERVED}
               voice={
                 voiceMode && activeRepo
                   ? {
