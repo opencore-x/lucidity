@@ -68,17 +68,21 @@ interface CaptureSink {
 }
 
 /**
- * The one pipelined speak loop, shared by `speakAloud` and `speakAndDiagnose`. Synthesizes the NEXT
- * sentence while the current one plays, so a synthesis-heavy voice (Kokoro) leaves no gap between
- * sentences — only the first pays the synth latency. `synthesize` never rejects, so a prefetched
- * clip abandoned on supersede/stop can't become an unhandled rejection.
+ * The one speak loop, shared by `speakAloud` and `speakAndDiagnose`. SERIAL by necessity: each
+ * sentence is fully synthesized, THEN played, never overlapping the two.
  *
- * When `capture` is set it reports each chunk's waveform + synth time; the loop is otherwise
- * BYTE-IDENTICAL, and the no-capture branch calls `synthesize(chunk, opts)` exactly as before. That
- * identity is the point: a Speak & Diagnose runs the very code a plain Speak runs, so a bug that
- * only shows up under pipelining (synth overlapping playback) is reproduced, not hidden.
+ * We used to pipeline — synthesize the next sentence while the current one played — to hide Kokoro's
+ * multi-second per-sentence synth latency. The voice diagnostics proved that's unworkable on this
+ * executorch + react-native-audio-api stack: calling `forward()` while a clip is playing makes the
+ * synth fail instantly (returns in <100ms with no audio) and the sentence is silently dropped. A
+ * capture showed it plainly — a sentence failed exactly when the previous one had real audio
+ * playing (ok, fail, ok, fail, ok). So synth and playback must not overlap. The cost is a
+ * synth-length gap between sentences; shorter chunks keep it small (see `chunk`).
+ *
+ * When `capture` is set it reports each chunk's waveform + synth time (the diagnostics path); the
+ * loop is otherwise identical, so a Speak & Diagnose runs the same code a plain Speak runs.
  */
-async function speakPipelined(
+async function speakChunks(
   chunks: string[],
   opts: TtsSpeakOptions,
   myToken: number,
@@ -96,33 +100,28 @@ async function speakPipelined(
     return;
   }
   const synth = engine.synthesize.bind(engine);
-  const mk = (i: number) => {
-    const cap = { wave: null as Float32Array | null, failed: false, synthMs: 0 };
-    if (!capture) return { clipP: synth(chunks[i], opts), cap };
-    const t0 = Date.now();
-    const clipP = synth(chunks[i], {
-      ...opts,
-      onWave: (w) => {
-        cap.wave = w;
-      },
-      onError: () => {
-        cap.failed = true;
-      },
-    }).then((clip) => {
-      cap.synthMs = Date.now() - t0;
-      return clip;
-    });
-    return { clipP, cap };
-  };
-  let cur = mk(0);
   for (let i = 0; i < chunks.length; i++) {
-    const clip = await cur.clipP;
     if (myToken !== token) return; // superseded or stopped
-    const done = cur.cap;
-    if (i + 1 < chunks.length) cur = mk(i + 1); // prefetch NEXT while this one plays
-    capture?.onChunk(i, chunks[i], done.wave, !done.failed && done.wave != null, done.synthMs);
-    await clip.play();
+    const cap = { wave: null as Float32Array | null, failed: false };
+    const t0 = Date.now();
+    const clip = await synth(
+      chunks[i],
+      capture
+        ? {
+            ...opts,
+            onWave: (w) => {
+              cap.wave = w;
+            },
+            onError: () => {
+              cap.failed = true;
+            },
+          }
+        : opts
+    );
+    const synthMs = Date.now() - t0;
     if (myToken !== token) return;
+    capture?.onChunk(i, chunks[i], cap.wave, !cap.failed && cap.wave != null, synthMs);
+    await clip.play();
   }
 }
 
@@ -134,16 +133,16 @@ export async function speakAloud(raw: string): Promise<void> {
   const chunks = chunk(toSpeakable(raw));
   if (!chunks.length) return;
   setSpeaking(true);
-  await speakPipelined(chunks, { rate: speechRate }, myToken);
+  await speakChunks(chunks, { rate: speechRate }, myToken);
   if (myToken === token) setSpeaking(false);
 }
 
 /**
  * Speak `raw` AND capture the pipeline for diagnostics (the "Speak & Diagnose" menu item). Runs the
- * SAME pipelined loop as `speakAloud` — deliberately, so a pipeline-only drop reproduces here — and
- * records each chunk's synthesized waveform and timing. Requires an engine with `synthesize`
- * (Kokoro); on any other voice it just speaks, since there's no waveform to capture. Ships the
- * bundle over the room at the end (see voiceDiag) — best-effort, never throws into speech.
+ * SAME loop as `speakAloud` — deliberately, so it stays a faithful mirror — and records each chunk's
+ * synthesized waveform and timing. Requires an engine with `synthesize` (Kokoro); on any other voice
+ * it just speaks, since there's no waveform to capture. Ships the bundle over the room at the end
+ * (see voiceDiag) — best-effort, never throws into speech.
  */
 export async function speakAndDiagnose(raw: string): Promise<void> {
   const engine = resolveTtsEngine();
@@ -161,7 +160,7 @@ export async function speakAndDiagnose(raw: string): Promise<void> {
 
   const perChunk: VoiceDiagChunk[] = [];
   const waves: Float32Array[] = [];
-  await speakPipelined(chunks, { rate: speechRate }, myToken, {
+  await speakChunks(chunks, { rate: speechRate }, myToken, {
     onChunk: (index, text, wave, synthOk, synthMs) => {
       if (wave) waves.push(wave);
       perChunk.push({
