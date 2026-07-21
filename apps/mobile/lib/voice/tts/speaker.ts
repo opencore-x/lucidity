@@ -2,7 +2,7 @@ import * as React from 'react';
 import type { VoiceDiagChunk } from '@lucidity/shared';
 import type { TtsSpeakOptions } from '../types';
 import { resolveTtsEngine } from './index';
-import { toSpeakable } from '../speakable';
+import { toSpeakable, splitIntoChunks } from '../speakable';
 import { shipVoiceDiag, KOKORO_SAMPLE_RATE } from '../voiceDiag';
 import { useEnvStore } from '@/stores/envStore';
 
@@ -50,10 +50,6 @@ export function setReplySpeaking(active: boolean, stop?: () => void): void {
   replyActive = active;
   replyStop = active ? (stop ?? null) : null;
   sync();
-}
-
-function chunk(text: string): string[] {
-  return (text.match(/[^.!?]+[.!?]*/g) ?? [text]).map((s) => s.trim()).filter(Boolean);
 }
 
 /** Per-chunk capture sink for the diagnostics path. Called once per chunk, in play order. */
@@ -130,7 +126,7 @@ export async function speakAloud(raw: string): Promise<void> {
   const { speechRate } = useEnvStore.getState();
   const myToken = ++token;
   await resolveTtsEngine().stop(); // barge-in over any current speech (auto-reply or a previous Speak)
-  const chunks = chunk(toSpeakable(raw));
+  const chunks = splitIntoChunks(toSpeakable(raw));
   if (!chunks.length) return;
   setSpeaking(true);
   await speakChunks(chunks, { rate: speechRate }, myToken);
@@ -154,7 +150,7 @@ export async function speakAndDiagnose(raw: string): Promise<void> {
   const myToken = ++token;
   await engine.stop(); // barge-in over any current speech
   const speakable = toSpeakable(raw);
-  const chunks = chunk(speakable);
+  const chunks = splitIntoChunks(speakable);
   if (!chunks.length) return;
   setSpeaking(true);
 
