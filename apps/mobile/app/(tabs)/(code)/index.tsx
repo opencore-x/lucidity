@@ -328,6 +328,7 @@ export default function CodeScreen() {
   const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode));
   const [diagOpen, setDiagOpen] = React.useState(false);
   const [conductorOpen, setConductorOpen] = React.useState(false);
+  const [fleetSeed, setFleetSeed] = React.useState('');
   const composerRef = React.useRef<LucidComposerHandle>(null);
   // Per-session composer drafts. The composer is a single shared instance across coding
   // sessions, so without this the text you type in one repo bleeds into the next. `onChangeText`
@@ -703,11 +704,14 @@ export default function CodeScreen() {
         result={activePrs}
         dark={dark}
       />
-      {/* Conductor (multi-worktree fan-out). Temporary trigger — moves into the FAB/actions menu
-          once the flow is proven on device. */}
+      {/* Fleet FAB — delegate a brief across several workers. Grabs whatever you've typed in the
+          composer and seeds it as the goal, so "type a task → tap Fleet → fan it out." */}
       {activeRepo ? (
         <Pressable
-          onPress={() => setConductorOpen(true)}
+          onPress={() => {
+            setFleetSeed(draftsRef.current[activeRepo] ?? '');
+            setConductorOpen(true);
+          }}
           style={{
             position: 'absolute',
             left: 16,
@@ -716,19 +720,22 @@ export default function CodeScreen() {
             paddingVertical: 10,
             paddingHorizontal: 14,
             borderRadius: 20,
+            flexDirection: 'row',
+            alignItems: 'center',
             shadowColor: '#000',
             shadowOpacity: 0.25,
             shadowRadius: 6,
             shadowOffset: { width: 0, height: 2 },
           }}
         >
-          <Text style={{ color: '#fff', fontWeight: '600', fontSize: 13 }}>⚡ Fan out</Text>
+          <Text style={{ color: '#fff', fontWeight: '600', fontSize: 13 }}>👥 Fleet</Text>
         </Pressable>
       ) : null}
       <ConductorPanel
         visible={conductorOpen}
         repoId={activeRepo}
         dark={dark}
+        initialGoal={fleetSeed}
         onClose={() => setConductorOpen(false)}
       />
     </View>
