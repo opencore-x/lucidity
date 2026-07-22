@@ -462,7 +462,7 @@ export function ConductorPanel({
                   </View>
                 ) : (
                   <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
-                    <PrimaryButton label="Build manually" onPress={buildManually} c={c} tone="plain" disabled={!goal.trim()} />
+                    <PrimaryButton label="Add tasks" onPress={buildManually} c={c} tone="plain" />
                     <PrimaryButton label="Plan fan-out" onPress={() => repoId && plan(repoId, goal.trim())} c={c} disabled={!repoId || !goal.trim()} />
                   </View>
                 )}
