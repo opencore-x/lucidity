@@ -860,10 +860,13 @@ export class LucidRoomClient {
     resume?: string,
     mode?: WorkspaceMode,
     expectedBranch?: string,
-    images?: HarnessImage[]
+    images?: HarnessImage[],
+    /** Conductor worker id — routes this turn into that worker's isolated fleet worktree, so the
+     *  phone can chat with one fleet worker (design-first flow). Absent → the bare repo session. */
+    workerId?: string
   ): string {
     return this.enqueue(
-      { kind: 'code', repoId, prompt, resume, mode, expectedBranch, images },
+      { kind: 'code', repoId, prompt, resume, mode, expectedBranch, images, workerId },
       cb,
       CODE_FIRST_TOKEN_TIMEOUT
     );
@@ -882,7 +885,7 @@ export class LucidRoomClient {
    *  route them to that worker's lane. Returns the conduct turn's request id. */
   conduct(
     repoId: string,
-    phase: 'plan' | 'run',
+    phase: 'plan' | 'run' | 'setup' | 'integrate',
     prompt: string,
     cb: AskCallbacks,
     plan?: FleetPlan,

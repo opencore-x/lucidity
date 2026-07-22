@@ -257,6 +257,63 @@ test('run phase: a cancelled run skips integration entirely', async () => {
   }
 });
 
+test('setup phase: creates the task graph + announces queued workers, runs no code', async () => {
+  const repo = initRepo();
+  const baseDir = tmpBase();
+  try {
+    const tasks: any[] = [];
+    const api = {
+      async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+        const body = options.body ? JSON.parse(String(options.body)) : undefined;
+        if (endpoint === '/api/tasks' && options.method === 'POST') {
+          tasks.push(body);
+          return { id: body?.id ?? 'parent-1' } as T;
+        }
+        return {} as T;
+      },
+    };
+    const events: any[] = [];
+    await runConductTurn(
+      { id: '019f861a-abfe-71ed-bd9c-aec5eb795934', repoId: 'osm', phase: 'setup', prompt: 'x', plan: plan() },
+      { repos: [{ id: 'osm', path: repo }], executor: fakeExecutor(''), send: (o) => events.push(o), api, baseDir },
+    );
+    assert.equal(tasks.length, 3, 'parent + two subtasks created');
+    for (const id of IDS) {
+      assert.ok(events.some((e) => e.type === 'worker_status' && e.workerId === id && e.status === 'queued'));
+    }
+    assert.ok(!events.some((e) => e.type === 'code_result'), 'setup writes no code');
+    assert.ok(!events.some((e) => e.type === 'fleet_done'), 'setup does not integrate');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('integrate phase: merges the committed worker branches on demand', async () => {
+  const repo = initRepo();
+  const baseDir = tmpBase();
+  try {
+    // Simulate what the design-first chat leaves behind: each worker's branch with a commit.
+    for (const [i, id] of IDS.entries()) {
+      const ws = await ensureWorkspace(repo, 'osm', { fresh: true, baseDir, workerId: id });
+      writeFileSync(join(ws.path, `${i}.txt`), 'x\n');
+      git(ws.path, ['add', '-A']);
+      git(ws.path, ['commit', '-qm', 'chat work']);
+    }
+    const events: any[] = [];
+    await runConductTurn(
+      { id: '019f861a-abfe-71ed-bd9c-aec5eb795934', repoId: 'osm', phase: 'integrate', prompt: 'x', plan: plan() },
+      { repos: [{ id: 'osm', path: repo }], executor: fakeExecutor(''), send: (o) => events.push(o), baseDir },
+    );
+    const done = events.find((e) => e.type === 'fleet_done');
+    assert.deepEqual({ merged: done.merged, total: done.total }, { merged: 2, total: 2 });
+    assert.ok(IDS.every((id) => events.some((e) => e.type === 'worker_status' && e.workerId === id && e.status === 'merged')));
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
 test('run phase without a plan errors cleanly', async () => {
   const repo = initRepo();
   try {
