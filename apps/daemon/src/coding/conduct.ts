@@ -11,8 +11,7 @@ import {
 } from './worktree.js';
 import { buildConductPlanPrompt, parseFleetPlan } from './fleetPlan.js';
 import { createFleetTasks, syncWorkerStatus } from './fleetTasks.js';
-import { integrateWorkers } from './fleetIntegrate.js';
-import { openFleetPr, fleetPrSummary } from './openFleetPr.js';
+import { openFleetPr, workerPrSummary, type FleetPrResult } from './openFleetPr.js';
 import { runCodeTurn, type CodeTurnRequest, type RunCodeTurnDeps } from './runCodeTurn.js';
 
 /**
@@ -59,9 +58,7 @@ export interface RunConductTurnDeps {
   baseDir?: string;
   /** Seam: run one worker's coding turn. Defaults to {@link runCodeTurn}. */
   runWorker?: (req: CodeTurnRequest, deps: RunCodeTurnDeps) => Promise<void>;
-  /** Seam: integrate finished worker branches. Defaults to {@link integrateWorkers}. */
-  integrate?: typeof integrateWorkers;
-  /** Seam: open the fleet's single PR after integration. Defaults to {@link openFleetPr}. */
+  /** Seam: open one worker's PR (push its branch + open/reuse a PR). Defaults to {@link openFleetPr}. */
   openPr?: typeof openFleetPr;
 }
 
@@ -171,8 +168,8 @@ async function setupPhase(
   });
 }
 
-/** Design-first flow: merge the plan's worker branches onto lucid/<repo> in order, on the user's
- *  "Merge fleet" tap. Same integration + cleanup as the tail of `run`, run on demand instead. */
+/** Design-first flow: deliver the plan's workers as their own PRs on the user's "Deliver" tap.
+ *  Same per-feature delivery + cleanup as the tail of `run`, run on demand instead. */
 async function integratePhase(
   req: ConductTurnRequest,
   deps: RunConductTurnDeps,
@@ -180,12 +177,12 @@ async function integratePhase(
 ): Promise<void> {
   const plan = req.plan;
   if (!plan) {
-    deps.send({ type: 'error', requestId: req.id, message: 'Integrate needs the fleet plan.' });
+    deps.send({ type: 'error', requestId: req.id, message: 'Deliver needs the fleet plan.' });
     return;
   }
   const sync = (workerId: string, status: WorkerStatus): Promise<void> =>
     deps.api ? syncWorkerStatus(deps.api, workerId, status) : Promise.resolve();
-  await integrateAndReport(req, deps, repoRoot, plan, sync);
+  await deliverAndReport(req, deps, repoRoot, plan, sync);
 }
 
 /** Read-only lead turn → a FleetPlan, streamed back as a fleet_plan event. Creates nothing. */
@@ -355,17 +352,21 @@ async function runPhase(
   // every subtask completed.)
   if (deps.signal?.aborted) return;
 
-  await integrateAndReport(req, deps, repoRoot, plan, sync, failed);
+  await deliverAndReport(req, deps, repoRoot, plan, sync, failed);
 }
 
 /**
- * Merge the plan's worker branches onto lucid/<repo> in order, reclaim the merged worktrees, and
- * report (`worker_status` merged/blocked, `fleet_conflict`, `fleet_done`, `done`). Shared by the
- * auto `run` (called with the run's `failed` set) and the on-demand `integrate` phase (no failures
- * to exclude — the user chose to merge). A failed/aborted worker's branch holds no commit, so
- * merging it is a silent "Already up to date" that would misreport it as merged — hence the filter.
+ * Per-feature delivery: push each successful worker's OWN branch and open its OWN PR against the
+ * base branch, then reclaim its worktree (keeping the branch — the PR points at it). Independent
+ * features become independent, separately-reviewable PRs instead of one combined branch, which is
+ * how you actually want a set of unrelated changes to land. No cross-worker merge, so nothing
+ * conflicts locally (any overlap surfaces when the PRs are merged on GitHub, per-PR, the user's
+ * call). Reports a `worker_pr` per delivered worker + `worker_status: merged`, then `fleet_done`
+ * (delivered/total) + `done`. Shared by the auto `run` (with the run's `failed` set) and the
+ * on-demand `integrate` phase. A failed/no-commit worker can't open a PR — it's skipped and its
+ * `worker_pr` carries the reason.
  */
-async function integrateAndReport(
+async function deliverAndReport(
   req: ConductTurnRequest,
   deps: RunConductTurnDeps,
   repoRoot: string,
@@ -373,90 +374,53 @@ async function integrateAndReport(
   sync: (workerId: string, status: WorkerStatus) => Promise<void>,
   failed?: Set<string>,
 ): Promise<void> {
-  const emitStatus = (workerId: string, status: WorkerStatus) =>
-    deps.send({ type: 'worker_status', requestId: req.id, workerId, status });
-  const integrate = deps.integrate ?? integrateWorkers;
-  const toIntegrate = plan.workers.filter((w) => !failed?.has(w.workerId));
-  const result = await integrate(
-    repoRoot,
-    req.repoId,
-    toIntegrate.map((w) => ({ workerId: w.workerId, mergeOrder: w.mergeOrder })),
-    {
-      baseDir: deps.baseDir,
-      onMerged: (workerId) => {
-        emitStatus(workerId, 'merged');
-        void sync(workerId, 'merged');
-      },
-      onConflict: (c) => {
-        deps.send({
-          type: 'fleet_conflict',
-          requestId: req.id,
-          workerId: c.workerId,
-          paths: c.paths,
-          message:
-            c.paths.length > 0
-              ? `Couldn't merge cleanly — ${c.paths.join(', ')} overlaps work already landed. Hand it back to the worker to resolve.`
-              : `Couldn't merge cleanly. Hand it back to the worker to resolve.`,
-        });
-        emitStatus(c.workerId, 'blocked');
-        void sync(c.workerId, 'blocked');
-      },
-    },
+  const openPr = deps.openPr ?? openFleetPr;
+  // Base = the branch each worker forked from (repo HEAD), so a worker's PR is only its own work,
+  // not everything the checkout is ahead of the remote default by.
+  const base = await currentBranch(repoRoot).then(
+    (b) => (b && b !== 'HEAD' ? b : undefined),
+    () => undefined,
   );
+  const toDeliver = plan.workers.filter((w) => !failed?.has(w.workerId));
+  let delivered = 0;
 
-  // Reclaim the merged workers' worktrees + branches — their work now lives on lucid/<repo>, so
-  // the isolated copies are dead weight. Conflicted/failed lanes are LEFT in place so the user
-  // can drill into them or hand them back. Best-effort; a stuck removal never fails the fleet.
-  await Promise.all(
-    result.merged.map((workerId) =>
-      removeWorktree(
-        repoRoot,
-        {
-          path: sessionWorktreePath(req.repoId, deps.baseDir, workerId),
-          branch: sessionBranch(req.repoId, workerId),
-          mode: 'worktree',
-        },
-        { keepBranch: false },
-      ).catch(() => {}),
-    ),
-  );
-
-  // Open ONE PR for the whole fan-out — the payoff of choreographing + integrating is a single
-  // reviewable branch. Only when something actually landed (nothing merged = nothing to review),
-  // and best-effort: a repo with no remote / no gh still reports a successful local integration.
-  let pr: { url?: string; error?: string } = {};
-  if (result.merged.length > 0) {
-    const mergedTitles = result.merged
-      .map((id) => plan.workers.find((w) => w.workerId === id)?.title)
-      .filter((t): t is string => !!t);
-    // Base = the branch lucid/<repo> forked from (repo HEAD), so the PR is just the fleet's work.
-    const base = await currentBranch(repoRoot).then(
-      (b) => (b && b !== 'HEAD' ? b : undefined),
-      () => undefined,
-    );
-    const openPr = deps.openPr ?? openFleetPr;
-    pr = await openPr(
-      sessionWorktreePath(req.repoId, deps.baseDir),
-      result.branch,
-      fleetPrSummary(plan.goal, mergedTitles),
+  for (const w of toDeliver) {
+    if (deps.signal?.aborted) return;
+    const worktree = sessionWorktreePath(req.repoId, deps.baseDir, w.workerId);
+    const branch = sessionBranch(req.repoId, w.workerId);
+    const pr: FleetPrResult = await openPr(
+      worktree,
+      branch,
+      workerPrSummary(w.title, w.brief),
       base,
     ).catch((e) => ({ error: msg(e) }));
+    if (pr.url) delivered++;
+    deps.send({
+      type: 'worker_pr',
+      requestId: req.id,
+      workerId: w.workerId,
+      ...(pr.url ? { url: pr.url } : {}),
+      ...(pr.error ? { error: pr.error } : {}),
+    });
+    deps.send({ type: 'worker_status', requestId: req.id, workerId: w.workerId, status: 'merged' });
+    void sync(w.workerId, 'merged');
+    // Reclaim the worktree, KEEP the branch — the open PR points at it.
+    await removeWorktree(
+      repoRoot,
+      { path: worktree, branch, mode: 'worktree' },
+      { keepBranch: true },
+    ).catch(() => {});
   }
 
   deps.send({
     type: 'fleet_done',
     requestId: req.id,
-    branch: result.branch,
-    merged: result.merged.length,
+    delivered,
     total: plan.workers.length,
-    ...(pr.url ? { prUrl: pr.url } : {}),
-    ...(pr.error ? { prError: pr.error } : {}),
   });
   deps.send({
     type: 'done',
     requestId: req.id,
-    text: `Fleet finished: ${result.merged.length} of ${plan.workers.length} merged onto ${result.branch}.${
-      pr.url ? ` PR: ${pr.url}` : ''
-    }`,
+    text: `Fleet finished: ${delivered} of ${plan.workers.length} delivered as pull requests.`,
   });
 }
