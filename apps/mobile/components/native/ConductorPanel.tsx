@@ -364,8 +364,12 @@ export function ConductorPanel({
       .map((w, i) => ({ ...w, title: w.title.trim() || `Task ${i + 1}`, brief: w.brief.trim() || w.title.trim(), mergeOrder: i + 1 })),
   });
 
-  const showComposer = state.phase === 'idle' || state.phase === 'planning' || (state.phase === 'error' && !draft);
-  const showPlan = (state.phase === 'planned' || (state.phase === 'error' && !!draft)) && !!draft;
+  // Compose until there's a draft (from Plan or Build manually); then edit it; then the board.
+  // Keyed off `draft`, not just phase, so "Build manually" (which sets a draft while phase stays
+  // 'idle') actually shows the editable plan.
+  const composePhase = state.phase === 'idle' || state.phase === 'planning' || state.phase === 'error';
+  const showComposer = !draft && composePhase;
+  const showPlan = !!draft && composePhase;
   const showBoard = state.phase === 'ready' || state.phase === 'running' || state.phase === 'done';
   const selectedLane = selected ? state.workers[selected] : undefined;
   const canFanOut = !!draft && draft.workers.some((w) => w.title.trim() || w.brief.trim());
