@@ -72,6 +72,19 @@ const CONVERSATIONAL_DISALLOWED_TOOLS = [
 ];
 
 /**
+ * Tools that require an interactive user and so can NEVER work in a one-shot headless `claude -p`:
+ * `AskUserQuestion` (no user to answer) and plan-mode's enter/exit. A model that reaches for one —
+ * e.g. it gets confused by a stray attachment placeholder and tries to ask a clarifying question —
+ * aborts the whole turn with `error_during_execution`. Denied on EVERY run, whatever the permission
+ * mode, so the model answers as best it can instead of dead-ending.
+ */
+const INTERACTIVE_DISALLOWED_TOOLS = [
+  'AskUserQuestion',
+  'EnterPlanMode',
+  'ExitPlanMode',
+];
+
+/**
  * Build the stdin payload for a run. Text-only runs send the raw prompt (the
  * cheap default, on `--input-format text`). Image runs send one `--input-format
  * stream-json` user message whose content is each image as a base64 block
@@ -448,8 +461,11 @@ export class ClaudeCodeExecutor implements AgentExecutor {
     }
     // Deny raw file/shell on every non-coding run — even MCP-agentic chat: the scoped
     // MCP tools are the only new surface, machine access stays off. Kept last (variadic).
-    if (!input.permissionMode)
-      args.push('--disallowedTools', ...CONVERSATIONAL_DISALLOWED_TOOLS);
+    args.push(
+      '--disallowedTools',
+      ...INTERACTIVE_DISALLOWED_TOOLS,
+      ...(input.permissionMode ? [] : CONVERSATIONAL_DISALLOWED_TOOLS),
+    );
     // Prompt goes on stdin, never as a positional arg: --disallowedTools is variadic
     // in Claude Code 2.x and would otherwise swallow the trailing prompt as deny rules.
     return args;
@@ -487,8 +503,11 @@ export class ClaudeCodeExecutor implements AgentExecutor {
     // --disallowedTools is variadic — keep it last so it can't swallow a later flag,
     // and pass the prompt on stdin (below) rather than as a trailing positional.
     // Applied whenever there's no permission mode, so scoped-MCP runs keep file/shell off.
-    if (!input.permissionMode)
-      args.push('--disallowedTools', ...CONVERSATIONAL_DISALLOWED_TOOLS);
+    args.push(
+      '--disallowedTools',
+      ...INTERACTIVE_DISALLOWED_TOOLS,
+      ...(input.permissionMode ? [] : CONVERSATIONAL_DISALLOWED_TOOLS),
+    );
     return args;
   }
 

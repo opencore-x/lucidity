@@ -102,21 +102,25 @@ test('buildStreamArgs: MCP config also applies to resumed turns (outside the res
   );
 });
 
-test('buildStreamArgs: plain conversational run wires no MCP but denies file/shell', () => {
+test('buildStreamArgs: plain conversational run denies file/shell AND interactive tools', () => {
   const args = builder().buildStreamArgs({
     userPrompt: 'hi',
     systemPrompt: 'S',
   });
   assert.ok(!args.includes('--mcp-config'));
   assert.ok(args.includes('--disallowedTools'));
+  assert.ok(args.includes('Bash'), 'file/shell denied on conversational runs');
+  assert.ok(args.includes('AskUserQuestion'), 'interactive tools denied too');
 });
 
-test('buildStreamArgs: coding run (permissionMode) skips the deny-list', () => {
+test('buildStreamArgs: coding run denies interactive tools but keeps file/shell', () => {
   const args = builder().buildStreamArgs({
     userPrompt: 'hi',
     permissionMode: 'auto',
   });
-  assert.ok(!args.includes('--disallowedTools'));
+  assert.ok(args.includes('--disallowedTools'));
+  assert.ok(args.includes('AskUserQuestion'), 'interactive tools can never work headless');
+  assert.ok(!args.includes('Bash'), 'coding keeps Bash — file/shell stay available');
   assert.ok(args.includes('--permission-mode'));
 });
 
