@@ -8,7 +8,10 @@ import {
   Pressable,
   ScrollView,
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Host, Button as UIButton } from '@expo/ui/swift-ui';
 import { buttonStyle, frame, disabled as disabledMod } from '@/lib/ui/modifiers';
 import { uuidv7 } from 'uuidv7';
@@ -316,6 +319,7 @@ export function ConductorPanel({
   onClose: () => void;
 }) {
   const c = palette(dark);
+  const insets = useSafeAreaInsets();
   const { state, plan, run, setup, sendToWorker, briefWorker, briefAll, stopWorker, stopFleet, integrate, reset } =
     useFleet();
   const [goal, setGoal] = React.useState('');
@@ -405,18 +409,17 @@ export function ConductorPanel({
   const canFanOut = !!draft && draft.workers.some((w) => w.title.trim() || w.brief.trim());
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={{ flex: 1, backgroundColor: c.backdrop, justifyContent: 'flex-end' }}>
-        <Pressable style={{ flex: 1 }} onPress={onClose} />
+    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={{ flex: 1, backgroundColor: c.sheet }}
+      >
         <View
           style={{
-            backgroundColor: c.sheet,
-            borderTopLeftRadius: 20,
-            borderTopRightRadius: 20,
+            flex: 1,
             paddingHorizontal: 18,
-            paddingTop: 14,
-            paddingBottom: 40,
-            maxHeight: '92%',
+            paddingTop: insets.top + 6,
+            paddingBottom: insets.bottom + 8,
           }}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
@@ -432,7 +435,7 @@ export function ConductorPanel({
             </Pressable>
           </View>
 
-          <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }}>
+          <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 16 }}>
             {state.error ? (
               <View style={{ backgroundColor: c.warn, borderRadius: 10, padding: 10, marginBottom: 10 }}>
                 <Text style={{ color: c.warnText, fontSize: 13 }}>{state.error}</Text>
@@ -555,7 +558,7 @@ export function ConductorPanel({
             ) : null}
           </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
