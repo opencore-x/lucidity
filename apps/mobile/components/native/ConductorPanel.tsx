@@ -162,8 +162,8 @@ function WorkerLaneRow({ lane, c, onPress }: { lane: WorkerLane; c: Pal; onPress
         <Text style={{ color: c.dim, fontSize: 16, marginLeft: 6 }}>›</Text>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
-        <Text style={{ color: c.dim, fontSize: 12, flex: 1 }} numberOfLines={1}>
-          {lane.detail ?? ' '}
+        <Text style={{ color: c.dim, fontSize: 12, flex: 1 }} numberOfLines={2}>
+          {lane.detail ?? (lane.status === 'queued' ? 'Waiting — tap to brief' : ' ')}
         </Text>
         {stat ? (
           <Text style={{ fontSize: 12, fontFamily: 'Menlo' }}>
@@ -215,12 +215,16 @@ function WorkerDetail({
   canChat,
   onBack,
   onSend,
+  onStart,
+  onStop,
 }: {
   lane: WorkerLane;
   c: Pal;
   canChat: boolean;
   onBack: () => void;
   onSend: (prompt: string) => void;
+  onStart: () => void;
+  onStop: () => void;
 }) {
   const [input, setInput] = React.useState('');
   const send = () => {
@@ -237,14 +241,27 @@ function WorkerDetail({
         <Text style={{ color: c.text, fontSize: 16, fontWeight: '700', flex: 1 }} numberOfLines={1}>
           {lane.title}
         </Text>
+        {lane.sending ? (
+          <Pressable onPress={onStop} hitSlop={8} style={{ marginRight: 10 }}>
+            <Text style={{ color: '#ef4444', fontSize: 13, fontWeight: '600' }}>Stop</Text>
+          </Pressable>
+        ) : null}
         <Text style={{ color: STATUS_COLOR[lane.status], fontSize: 12, fontWeight: '600' }}>{STATUS_LABEL[lane.status]}</Text>
       </View>
       <ScrollView style={{ maxHeight: 320 }} keyboardShouldPersistTaps="handled">
         <Text style={{ color: c.dim, fontSize: 13, fontStyle: 'italic', marginBottom: 6 }}>{lane.brief}</Text>
         {lane.transcript ? (
           <Text style={{ color: c.text, fontSize: 13, lineHeight: 19 }}>{lane.transcript.trim()}</Text>
+        ) : canChat ? (
+          <Pressable
+            onPress={onStart}
+            disabled={lane.sending}
+            style={{ backgroundColor: c.accent, opacity: lane.sending ? 0.5 : 1, borderRadius: 12, paddingVertical: 12, alignItems: 'center', marginVertical: 8 }}
+          >
+            <Text style={{ color: '#fff', fontWeight: '600' }}>▶ Start this worker on its brief</Text>
+          </Pressable>
         ) : (
-          <Text style={{ color: c.dim, fontSize: 13 }}>No conversation yet — brief this worker below.</Text>
+          <Text style={{ color: c.dim, fontSize: 13 }}>No conversation yet.</Text>
         )}
         {lane.detail ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}>
@@ -290,7 +307,8 @@ export function ConductorPanel({
   onClose: () => void;
 }) {
   const c = palette(dark);
-  const { state, plan, run, setup, sendToWorker, integrate, reset } = useFleet();
+  const { state, plan, run, setup, sendToWorker, briefWorker, briefAll, stopWorker, stopFleet, integrate, reset } =
+    useFleet();
   const [goal, setGoal] = React.useState('');
   const [draft, setDraft] = React.useState<FleetPlan | null>(null);
   const [selected, setSelected] = React.useState<string | null>(null);
@@ -440,9 +458,16 @@ export function ConductorPanel({
                 canChat={state.flow === 'chat' && state.phase !== 'done'}
                 onBack={() => setSelected(null)}
                 onSend={(prompt) => repoId && sendToWorker(repoId, selectedLane.workerId, prompt)}
+                onStart={() => repoId && briefWorker(repoId, selectedLane.workerId)}
+                onStop={() => stopWorker(selectedLane.workerId)}
               />
             ) : showBoard ? (
               <>
+                {state.flow === 'chat' && Object.values(state.workers).some((w) => w.status === 'queued') ? (
+                  <Text style={{ color: c.dim, fontSize: 13, marginBottom: 6 }}>
+                    Each worker waits for you. Tap one to brief it in its own branch — or start them all below — then Merge fleet when they're done.
+                  </Text>
+                ) : null}
                 {Object.values(state.workers).map((lane) => (
                   <WorkerLaneRow key={lane.workerId} lane={lane} c={c} onPress={() => setSelected(lane.workerId)} />
                 ))}
@@ -461,14 +486,26 @@ export function ConductorPanel({
                     </View>
                   </View>
                 ) : state.flow === 'chat' ? (
-                  <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
-                    <PrimaryButton label="Start over" onPress={startOver} c={c} tone="plain" />
-                    <PrimaryButton label="Merge fleet" onPress={() => repoId && state.plan && integrate(repoId, state.goal, state.plan)} c={c} />
-                  </View>
+                  <>
+                    {Object.values(state.workers).some((w) => w.status === 'queued') ? (
+                      <View style={{ flexDirection: 'row', marginTop: 16 }}>
+                        <PrimaryButton label="▶ Start all workers" onPress={() => repoId && briefAll(repoId)} c={c} />
+                      </View>
+                    ) : null}
+                    <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+                      <PrimaryButton label="Start over" onPress={startOver} c={c} tone="plain" />
+                      <PrimaryButton label="Merge fleet" onPress={() => repoId && state.plan && integrate(repoId, state.goal, state.plan)} c={c} />
+                    </View>
+                  </>
                 ) : (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 12 }}>
-                    <ActivityIndicator color={c.accent} />
-                    <Text style={{ color: c.dim, fontSize: 13, marginLeft: 8 }}>Running the fleet…</Text>
+                  <View style={{ marginTop: 12 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <ActivityIndicator color={c.accent} />
+                      <Text style={{ color: c.dim, fontSize: 13, marginLeft: 8 }}>Running the fleet…</Text>
+                    </View>
+                    <View style={{ flexDirection: 'row', marginTop: 12 }}>
+                      <PrimaryButton label="Stop fleet" onPress={stopFleet} c={c} tone="plain" />
+                    </View>
                   </View>
                 )}
               </>
