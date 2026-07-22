@@ -37,12 +37,16 @@ export interface WorkerLane {
   resume?: string;
   /** A chat turn to this worker is in flight. */
   sending?: boolean;
+  /** The in-flight chat turn's request id, so it can be stopped. */
+  turnId?: string;
 }
 
 export interface FleetState {
   phase: FleetPhase;
   /** Which flow is live once fanned out. */
   flow: 'auto' | 'chat' | null;
+  /** The conduct turn's request id (auto run / integrate), so the whole fleet can be stopped. */
+  conductTurnId?: string;
   goal: string;
   repoId?: string;
   plan?: FleetPlan;
@@ -195,7 +199,8 @@ export function useFleet() {
           setState((s) => ({ ...s, conflicts: [...s.conflicts, { workerId, paths, message }] })),
         onFleetDone: (meta) => setState((s) => ({ ...s, result: meta, phase: 'done' })),
       };
-      client.conduct(repoId, phase, goal, cb, approved);
+      const id = client.conduct(repoId, phase, goal, cb, approved);
+      setState((s) => ({ ...s, conductTurnId: id }));
     },
     [autoWorkerCb, patchWorker],
   );
@@ -243,16 +248,36 @@ export function useFleet() {
           patchWorker(workerId, {
             status: 'review',
             sending: false,
+            turnId: undefined,
             detail: undefined,
             ...(meta.sessionId ? { resume: meta.sessionId } : {}),
           }),
-        onCancelled: () => patchWorker(workerId, { sending: false }),
-        onError: (m) => patchWorker(workerId, { status: 'failed', sending: false, detail: m }),
+        onCancelled: () => patchWorker(workerId, { sending: false, status: 'review', turnId: undefined }),
+        onError: (m) => patchWorker(workerId, { status: 'failed', sending: false, turnId: undefined, detail: m }),
       };
-      client.code(repoId, prompt, cb, resume, undefined, undefined, undefined, workerId);
+      const turnId = client.code(repoId, prompt, cb, resume, undefined, undefined, undefined, workerId);
+      patchWorker(workerId, { turnId });
     },
     [appendDelta, patchWorker],
   );
+
+  /** Stop a worker's in-flight chat turn (design-first). Its onCancelled settles the lane. */
+  const stopWorker = React.useCallback((workerId: string) => {
+    const client = getSharedRoomClient();
+    const lane = stateRef.current.workers[workerId];
+    if (!client || !lane?.turnId) return;
+    client.stop(lane.turnId);
+  }, []);
+
+  /** Stop the whole fleet (auto run / integrate) — cancels the conduct turn, which makes the
+   *  daemon bail before integration. */
+  const stopFleet = React.useCallback(() => {
+    const client = getSharedRoomClient();
+    const id = stateRef.current.conductTurnId;
+    if (!client || !id) return;
+    client.stop(id);
+    setState((s) => ({ ...s, phase: s.phase === 'running' ? 'done' : s.phase }));
+  }, []);
 
   const integrate = React.useCallback((repoId: string, goal: string, approved: FleetPlan) => {
     const client = getSharedRoomClient();
@@ -267,10 +292,48 @@ export function useFleet() {
         setState((s) => ({ ...s, conflicts: [...s.conflicts, { workerId, paths, message }] })),
       onFleetDone: (meta) => setState((s) => ({ ...s, result: meta, phase: 'done' })),
     };
-    client.conduct(repoId, 'integrate', goal, cb, approved);
+    const id = client.conduct(repoId, 'integrate', goal, cb, approved);
+    setState((s) => ({ ...s, conductTurnId: id }));
   }, [patchWorker]);
+
+  // Kick a design-first worker off on its brief — it scopes the approach FIRST (doesn't code
+  // yet), so the conversation starts and you can steer before it writes anything.
+  const briefWorker = React.useCallback(
+    (repoId: string, workerId: string) => {
+      const lane = stateRef.current.workers[workerId];
+      if (!lane || lane.sending) return;
+      sendToWorker(
+        repoId,
+        workerId,
+        `${lane.brief}\n\n(First, read the relevant code and outline how you'll approach this — don't make changes yet. Then wait for my go-ahead.)`,
+      );
+    },
+    [sendToWorker],
+  );
+
+  // Start every worker still waiting (the board's "Start all").
+  const briefAll = React.useCallback(
+    (repoId: string) => {
+      for (const w of Object.values(stateRef.current.workers)) {
+        if (w.status === 'queued' && !w.sending) briefWorker(repoId, w.workerId);
+      }
+    },
+    [briefWorker],
+  );
 
   const reset = React.useCallback(() => setState(INITIAL), []);
 
-  return { state, plan, run, setup, sendToWorker, integrate, reset };
+  return {
+    state,
+    plan,
+    run,
+    setup,
+    sendToWorker,
+    briefWorker,
+    briefAll,
+    stopWorker,
+    stopFleet,
+    integrate,
+    reset,
+  };
 }
