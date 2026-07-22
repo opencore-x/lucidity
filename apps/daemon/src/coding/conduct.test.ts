@@ -126,6 +126,7 @@ test('run phase: dispatches workers, integrates cleanly, reports a full fleet_do
       },
     };
     const events: any[] = [];
+    const prCalls: any[] = [];
     await runConductTurn(
       { id: '019f861a-abfe-71ed-bd9c-aec5eb795934', repoId: 'osm', phase: 'run', prompt: 'ship it', plan: plan() },
       {
@@ -136,6 +137,10 @@ test('run phase: dispatches workers, integrates cleanly, reports a full fleet_do
         baseDir,
         maxParallel: 2,
         runWorker: fakeWorker((id) => ({ file: `${id}.txt`, content: `work ${id}\n` })),
+        openPr: async (wt, branch, summary, base) => {
+          prCalls.push({ wt, branch, summary, base });
+          return { url: 'https://github.com/x/y/pull/1' };
+        },
       },
     );
 
@@ -155,6 +160,17 @@ test('run phase: dispatches workers, integrates cleanly, reports a full fleet_do
     assert.deepEqual({ merged: done.merged, total: done.total }, { merged: 2, total: 2 });
     assert.equal(done.branch, 'lucid/osm');
     assert.ok(!events.some((e) => e.type === 'fleet_conflict'));
+
+    // One PR for the whole fan-out: opened from the lucid/osm worktree, its URL flows into fleet_done.
+    assert.equal(prCalls.length, 1, 'exactly one PR opened for the fleet');
+    assert.equal(prCalls[0].branch, 'lucid/osm');
+    assert.match(prCalls[0].summary.title, /^Fleet: /);
+    // Base is the fork-point branch (repo HEAD), so the PR is just the fleet's work.
+    assert.ok(
+      typeof prCalls[0].base === 'string' && prCalls[0].base.length > 0,
+      'PR targets the fork-point branch, not gh default',
+    );
+    assert.equal(done.prUrl, 'https://github.com/x/y/pull/1');
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(baseDir, { recursive: true, force: true });
@@ -176,6 +192,7 @@ test('run phase: an integration conflict is surfaced, not swallowed', async () =
         maxParallel: 2,
         // Both rewrite the SAME file to DIFFERENT content → the second conflicts at merge.
         runWorker: fakeWorker((id) => ({ file: 'README.md', content: `# hi\nfrom ${id}\n` })),
+        openPr: async () => ({}),
       },
     );
     // The first (mergeOrder 1) lands; the second conflicts on README.md.
@@ -216,7 +233,7 @@ test('run phase: a failed worker is not integrated and never reported merged', a
     };
     await runConductTurn(
       { id: '019f861a-abfe-71ed-bd9c-aec5eb795934', repoId: 'osm', phase: 'run', prompt: 'ship it', plan: plan() },
-      { repos: [{ id: 'osm', path: repo }], executor: fakeExecutor(''), send: (o) => events.push(o), baseDir, maxParallel: 2, runWorker },
+      { repos: [{ id: 'osm', path: repo }], executor: fakeExecutor(''), send: (o) => events.push(o), baseDir, maxParallel: 2, runWorker, openPr: async () => ({}) },
     );
     // The failed worker is 'failed', never 'merged'.
     const failedStatuses = events.filter((e) => e.type === 'worker_status' && e.workerId === IDS[1]).map((e) => e.status);
@@ -225,6 +242,41 @@ test('run phase: a failed worker is not integrated and never reported merged', a
     // Only the healthy worker merged.
     const done = events.find((e) => e.type === 'fleet_done');
     assert.deepEqual({ merged: done.merged, total: done.total }, { merged: 1, total: 2 });
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('run phase: nothing merged opens no PR', async () => {
+  const repo = initRepo();
+  const baseDir = tmpBase();
+  try {
+    const events: any[] = [];
+    let prCalled = false;
+    // Every worker errors mid-run → merged: 0 → there's nothing to review, so no PR.
+    const runWorker = async (req: any, deps: RunConductTurnDeps) => {
+      deps.send({ type: 'error', requestId: req.id, message: 'boom' });
+    };
+    await runConductTurn(
+      { id: '019f861a-abfe-71ed-bd9c-aec5eb795934', repoId: 'osm', phase: 'run', prompt: 'ship it', plan: plan() },
+      {
+        repos: [{ id: 'osm', path: repo }],
+        executor: fakeExecutor(''),
+        send: (o) => events.push(o),
+        baseDir,
+        maxParallel: 2,
+        runWorker,
+        openPr: async () => {
+          prCalled = true;
+          return {};
+        },
+      },
+    );
+    const done = events.find((e) => e.type === 'fleet_done');
+    assert.equal(done.merged, 0);
+    assert.equal(prCalled, false, 'no PR opened when nothing landed');
+    assert.equal(done.prUrl, undefined);
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(baseDir, { recursive: true, force: true });

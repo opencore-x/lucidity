@@ -4,6 +4,7 @@ import type { RepoEntry } from '../config.js';
 import { resolveRepo } from './repos.js';
 import { isAbortError } from '../streamDeadline.js';
 import {
+  currentBranch,
   removeWorktree,
   sessionBranch,
   sessionWorktreePath,
@@ -11,6 +12,7 @@ import {
 import { buildConductPlanPrompt, parseFleetPlan } from './fleetPlan.js';
 import { createFleetTasks, syncWorkerStatus } from './fleetTasks.js';
 import { integrateWorkers } from './fleetIntegrate.js';
+import { openFleetPr, fleetPrSummary } from './openFleetPr.js';
 import { runCodeTurn, type CodeTurnRequest, type RunCodeTurnDeps } from './runCodeTurn.js';
 
 /**
@@ -59,6 +61,8 @@ export interface RunConductTurnDeps {
   runWorker?: (req: CodeTurnRequest, deps: RunCodeTurnDeps) => Promise<void>;
   /** Seam: integrate finished worker branches. Defaults to {@link integrateWorkers}. */
   integrate?: typeof integrateWorkers;
+  /** Seam: open the fleet's single PR after integration. Defaults to {@link openFleetPr}. */
+  openPr?: typeof openFleetPr;
 }
 
 const DEFAULT_MAX_PARALLEL = 2;
@@ -417,16 +421,42 @@ async function integrateAndReport(
     ),
   );
 
+  // Open ONE PR for the whole fan-out — the payoff of choreographing + integrating is a single
+  // reviewable branch. Only when something actually landed (nothing merged = nothing to review),
+  // and best-effort: a repo with no remote / no gh still reports a successful local integration.
+  let pr: { url?: string; error?: string } = {};
+  if (result.merged.length > 0) {
+    const mergedTitles = result.merged
+      .map((id) => plan.workers.find((w) => w.workerId === id)?.title)
+      .filter((t): t is string => !!t);
+    // Base = the branch lucid/<repo> forked from (repo HEAD), so the PR is just the fleet's work.
+    const base = await currentBranch(repoRoot).then(
+      (b) => (b && b !== 'HEAD' ? b : undefined),
+      () => undefined,
+    );
+    const openPr = deps.openPr ?? openFleetPr;
+    pr = await openPr(
+      sessionWorktreePath(req.repoId, deps.baseDir),
+      result.branch,
+      fleetPrSummary(plan.goal, mergedTitles),
+      base,
+    ).catch((e) => ({ error: msg(e) }));
+  }
+
   deps.send({
     type: 'fleet_done',
     requestId: req.id,
     branch: result.branch,
     merged: result.merged.length,
     total: plan.workers.length,
+    ...(pr.url ? { prUrl: pr.url } : {}),
+    ...(pr.error ? { prError: pr.error } : {}),
   });
   deps.send({
     type: 'done',
     requestId: req.id,
-    text: `Fleet finished: ${result.merged.length} of ${plan.workers.length} merged onto ${result.branch}.`,
+    text: `Fleet finished: ${result.merged.length} of ${plan.workers.length} merged onto ${result.branch}.${
+      pr.url ? ` PR: ${pr.url}` : ''
+    }`,
   });
 }
