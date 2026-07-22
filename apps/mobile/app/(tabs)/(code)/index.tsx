@@ -581,6 +581,14 @@ export default function CodeScreen() {
               onChangeText={(t) => {
                 if (activeRepo != null) draftsRef.current[activeRepo] = t;
               }}
+              onFanOut={
+                activeRepo
+                  ? () => {
+                      setFleetSeed(draftsRef.current[activeRepo] ?? '');
+                      setConductorOpen(true);
+                    }
+                  : undefined
+              }
               onStop={() => {
                 if (activeRepo) stop(activeRepo);
               }}
@@ -704,25 +712,8 @@ export default function CodeScreen() {
         result={activePrs}
         dark={dark}
       />
-      {/* Fleet launcher — a native glass pill matching the app's fabs. Grabs whatever you've typed
-          in the composer and seeds it as the goal, so "type a task → tap Fleet → fan it out." */}
-      {activeRepo ? (
-        <Host
-          matchContents
-          colorScheme={scheme}
-          style={{ position: 'absolute', left: 16, top: headerHeight + 8 }}
-        >
-          <Button
-            label="Fleet"
-            systemImage="person.2.fill"
-            onPress={() => {
-              setFleetSeed(draftsRef.current[activeRepo] ?? '');
-              setConductorOpen(true);
-            }}
-            modifiers={[buttonStyle('glass')]}
-          />
-        </Host>
-      ) : null}
+      {/* Fleet: fan-out is triggered from the composer (the person.2 button beside Send) — no
+          separate launcher. The full-screen sheet opens seeded with the composer's draft. */}
       <ConductorPanel
         visible={conductorOpen}
         repoId={activeRepo}

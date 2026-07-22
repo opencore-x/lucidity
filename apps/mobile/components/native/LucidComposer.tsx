@@ -220,9 +220,12 @@ export const LucidComposer = React.forwardRef<
     /** Which model/effort pair the pill edits: `code` on the Code tab, `chat` everywhere else
      *  (Ask Lucid). Defaults to `chat`. */
     role?: ModelRole;
+    /** Code tab only: a "fan out" button in the row that hands the current brief to the Fleet
+     *  (delegate it across several workers) instead of running it as one turn. */
+    onFanOut?: () => void;
   }
 >(function LucidComposer(
-  { placeholder, onSubmit, onStop, disabled = false, voice, onChangeText, role = 'chat' },
+  { placeholder, onSubmit, onStop, disabled = false, voice, onChangeText, role = 'chat', onFanOut },
   ref
 ) {
   const { colorScheme } = useColorScheme();
@@ -502,6 +505,12 @@ export const LucidComposer = React.forwardRef<
               ) : null}
             </HStack>
           </Button>
+          {/* Fan out to the Fleet — delegate this brief across several workers (Code tab only). */}
+          {onFanOut ? (
+            <Button onPress={onFanOut} modifiers={[buttonStyle('plain')]}>
+              <Image systemName="person.2.fill" size={24} color={ICON_BLUE} />
+            </Button>
+          ) : null}
           <Spacer />
           {/* Which voice engine is live, captioned by the mic (not while typing or streaming). */}
           {showMic && voice?.tierLabel ? (
