@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {
+  Alert,
   Modal,
   View,
   Text,
@@ -163,7 +164,12 @@ function WorkerLaneRow({ lane, c, onPress }: { lane: WorkerLane; c: Pal; onPress
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
         <Text style={{ color: c.dim, fontSize: 12, flex: 1 }} numberOfLines={2}>
-          {lane.detail ?? (lane.status === 'queued' ? 'Waiting — tap to brief' : ' ')}
+          {lane.detail ??
+            (lane.status === 'queued'
+              ? 'Waiting — tap to brief'
+              : lane.status === 'review' && !lane.diff && !lane.diffStat
+                ? 'Scoped only — open it and send “go ahead” to make the changes'
+                : ' ')}
         </Text>
         {stat ? (
           <Text style={{ fontSize: 12, fontFamily: 'Menlo' }}>
@@ -332,6 +338,26 @@ export function ConductorPanel({
     setGoal('');
     setDraft(null);
     setSelected(null);
+  };
+
+  // Merge, but warn about workers that only scoped (design-first, no go-ahead) — they have no
+  // diff, so merging them lands nothing, which silently looks like they contributed.
+  const confirmMerge = () => {
+    if (!repoId || !state.plan) return;
+    const plan = state.plan;
+    const doMerge = () => integrate(repoId, state.goal, plan);
+    const scoped = Object.values(state.workers).filter((w) => !w.diff && !w.diffStat);
+    if (scoped.length === 0) return doMerge();
+    Alert.alert(
+      'Merge fleet?',
+      `${scoped.length} of ${Object.keys(state.workers).length} worker${scoped.length === 1 ? '' : 's'} ${
+        scoped.length === 1 ? 'has' : 'have'
+      } no changes yet — only scoped. Open ${scoped.length === 1 ? 'it' : 'them'} and send “go ahead” to code, or merge anyway (nothing lands for those).`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Merge anyway', style: 'destructive', onPress: doMerge },
+      ],
+    );
   };
 
   const editWorker = (workerId: string, patch: Partial<FleetWorker>) =>
@@ -511,7 +537,7 @@ export function ConductorPanel({
                     ) : null}
                     <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
                       <PrimaryButton label="Start over" onPress={startOver} c={c} tone="plain" />
-                      <PrimaryButton label="Merge fleet" onPress={() => repoId && state.plan && integrate(repoId, state.goal, state.plan)} c={c} />
+                      <PrimaryButton label="Merge fleet" onPress={confirmMerge} c={c} />
                     </View>
                   </>
                 ) : (
