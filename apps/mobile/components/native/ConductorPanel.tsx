@@ -364,12 +364,16 @@ export function ConductorPanel({
       .map((w, i) => ({ ...w, title: w.title.trim() || `Task ${i + 1}`, brief: w.brief.trim() || w.title.trim(), mergeOrder: i + 1 })),
   });
 
-  // Compose until there's a draft (from Plan or Build manually); then edit it; then the board.
-  // Keyed off `draft`, not just phase, so "Build manually" (which sets a draft while phase stays
-  // 'idle') actually shows the editable plan.
-  const composePhase = state.phase === 'idle' || state.phase === 'planning' || state.phase === 'error';
-  const showComposer = !draft && composePhase;
-  const showPlan = !!draft && composePhase;
+  // Everything before the fleet runs: compose until there's a draft (from Plan OR Build manually,
+  // which leaves phase 'idle'), then edit that draft. Keyed off `draft`, not just phase, so both
+  // the Plan flow (reaches phase 'planned') and Build-manually (stays 'idle') show the plan.
+  const preRun =
+    state.phase === 'idle' ||
+    state.phase === 'planning' ||
+    state.phase === 'planned' ||
+    state.phase === 'error';
+  const showComposer = !draft && preRun;
+  const showPlan = !!draft && preRun;
   const showBoard = state.phase === 'ready' || state.phase === 'running' || state.phase === 'done';
   const selectedLane = selected ? state.workers[selected] : undefined;
   const canFanOut = !!draft && draft.workers.some((w) => w.title.trim() || w.brief.trim());
