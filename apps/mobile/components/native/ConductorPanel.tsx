@@ -389,8 +389,8 @@ export function ConductorPanel({
             borderTopRightRadius: 20,
             paddingHorizontal: 18,
             paddingTop: 14,
-            paddingBottom: 28,
-            maxHeight: '90%',
+            paddingBottom: 40,
+            maxHeight: '92%',
           }}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
