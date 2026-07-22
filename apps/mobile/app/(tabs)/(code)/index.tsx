@@ -34,6 +34,7 @@ import {
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { PrListSheet } from '@/components/native/PrIndicator';
 import { ConductorPanel } from '@/components/native/ConductorPanel';
+import { useFleetAttentionStore, fleetNewsSummary } from '@/stores/fleetAttentionStore';
 import { useGitHubMarkUri, MARK_SIZE } from '@/components/native/GitHubMark';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -330,6 +331,20 @@ export default function CodeScreen() {
   const [conductorOpen, setConductorOpen] = React.useState(false);
   const [fleetSeed, setFleetSeed] = React.useState('');
   const composerRef = React.useRef<LucidComposerHandle>(null);
+
+  // Fleet pull-back (#344): the fleet runs in the background; when a worker finishes/blocks while
+  // its sheet is closed, surface a tap-to-reopen banner. The tab-bar accessory can also ask us to
+  // reopen from another tab (openRequested).
+  const fleetReview = useFleetAttentionStore((s) => s.review);
+  const fleetBlocked = useFleetAttentionStore((s) => s.blocked);
+  const fleetDone = useFleetAttentionStore((s) => s.done);
+  const fleetOpenRequested = useFleetAttentionStore((s) => s.openRequested);
+  const fleetNews = fleetReview > 0 || fleetBlocked > 0 || fleetDone;
+  React.useEffect(() => {
+    if (fleetOpenRequested && useFleetAttentionStore.getState().consumeOpen()) {
+      setConductorOpen(true);
+    }
+  }, [fleetOpenRequested]);
   // Per-session composer drafts. The composer is a single shared instance across coding
   // sessions, so without this the text you type in one repo bleeds into the next. `onChangeText`
   // keeps each repo's live draft in this ref (no re-render); the seeding effect below restores
@@ -712,6 +727,23 @@ export default function CodeScreen() {
         result={activePrs}
         dark={dark}
       />
+      {/* Fleet pull-back: when the fleet has news while its sheet is closed, a tap-to-reopen glass
+          pill drops below the header. From another tab, the tab-bar accessory reopens it instead. */}
+      {activeRepo && fleetNews && !conductorOpen ? (
+        <View
+          pointerEvents="box-none"
+          style={{ position: 'absolute', left: 0, right: 0, top: headerHeight + 6, alignItems: 'center' }}
+        >
+          <Host matchContents colorScheme={scheme}>
+            <Button
+              label={`Fleet · ${fleetNewsSummary({ review: fleetReview, blocked: fleetBlocked, done: fleetDone })}`}
+              systemImage={fleetBlocked > 0 ? 'exclamationmark.triangle.fill' : 'person.2.fill'}
+              onPress={() => setConductorOpen(true)}
+              modifiers={[buttonStyle('glassProminent')]}
+            />
+          </Host>
+        </View>
+      ) : null}
       {/* Fleet: fan-out is triggered from the composer (the person.2 button beside Send) — no
           separate launcher. The full-screen sheet opens seeded with the composer's draft. */}
       <ConductorPanel
