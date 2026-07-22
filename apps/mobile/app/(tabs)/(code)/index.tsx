@@ -3,8 +3,8 @@ import { Alert, Linking, Pressable, Text, View } from 'react-native';
 import type { WorkspaceMode } from '@lucidity/shared';
 import { Stack, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Image, Menu, Section, Button, ControlGroup, Text as UIText } from '@expo/ui/swift-ui';
-import { resizable, frame, disabled } from '@/lib/ui/modifiers';
+import { Host, Image, Menu, Section, Button, ControlGroup, Text as UIText } from '@expo/ui/swift-ui';
+import { resizable, frame, disabled, buttonStyle } from '@/lib/ui/modifiers';
 import { ChatGlow } from '@/components/native/ChatGlow';
 import { useEnvStore } from '@/stores/envStore';
 import { RepoWheel } from '@/components/native/RepoWheel';
@@ -704,32 +704,24 @@ export default function CodeScreen() {
         result={activePrs}
         dark={dark}
       />
-      {/* Fleet FAB — delegate a brief across several workers. Grabs whatever you've typed in the
-          composer and seeds it as the goal, so "type a task → tap Fleet → fan it out." */}
+      {/* Fleet launcher — a native glass pill matching the app's fabs. Grabs whatever you've typed
+          in the composer and seeds it as the goal, so "type a task → tap Fleet → fan it out." */}
       {activeRepo ? (
-        <Pressable
-          onPress={() => {
-            setFleetSeed(draftsRef.current[activeRepo] ?? '');
-            setConductorOpen(true);
-          }}
-          style={{
-            position: 'absolute',
-            left: 16,
-            top: headerHeight + 8,
-            backgroundColor: dark ? '#1f2430' : '#111114',
-            paddingVertical: 10,
-            paddingHorizontal: 14,
-            borderRadius: 20,
-            flexDirection: 'row',
-            alignItems: 'center',
-            shadowColor: '#000',
-            shadowOpacity: 0.25,
-            shadowRadius: 6,
-            shadowOffset: { width: 0, height: 2 },
-          }}
+        <Host
+          matchContents
+          colorScheme={scheme}
+          style={{ position: 'absolute', left: 16, top: headerHeight + 8 }}
         >
-          <Text style={{ color: '#fff', fontWeight: '600', fontSize: 13 }}>👥 Fleet</Text>
-        </Pressable>
+          <Button
+            label="Fleet"
+            systemImage="person.2.fill"
+            onPress={() => {
+              setFleetSeed(draftsRef.current[activeRepo] ?? '');
+              setConductorOpen(true);
+            }}
+            modifiers={[buttonStyle('glass')]}
+          />
+        </Host>
       ) : null}
       <ConductorPanel
         visible={conductorOpen}
