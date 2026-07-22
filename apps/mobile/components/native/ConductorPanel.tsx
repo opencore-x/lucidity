@@ -8,6 +8,8 @@ import {
   ScrollView,
   ActivityIndicator,
 } from 'react-native';
+import { Host, Button as UIButton } from '@expo/ui/swift-ui';
+import { buttonStyle, frame, disabled as disabledMod } from '@/lib/ui/modifiers';
 import { uuidv7 } from 'uuidv7';
 import type { WorkerStatus, FleetPlan, FleetWorker } from '@lucidity/shared';
 import { useFleet, type WorkerLane } from '@/hooks/useFleet';
@@ -50,6 +52,7 @@ function palette(dark: boolean) {
     warn: dark ? '#3a1f10' : '#fff7ed',
     warnText: dark ? '#fdba74' : '#9a3412',
     primaryText: '#ffffff',
+    scheme: (dark ? 'dark' : 'light') as 'light' | 'dark',
   };
 }
 type Pal = ReturnType<typeof palette>;
@@ -69,23 +72,20 @@ function PrimaryButton({
   tone?: 'accent' | 'plain';
   flex?: number;
 }) {
-  const bg = tone === 'accent' ? c.accent : c.chip;
-  const fg = tone === 'accent' ? c.primaryText : c.text;
+  // Native liquid-glass button (matches the app): prominent glass for the primary CTA, regular
+  // glass for secondary. Each in its own content-hugging Host, stretched to fill its row slot.
   return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled}
-      style={{
-        flex,
-        backgroundColor: bg,
-        opacity: disabled ? 0.5 : 1,
-        paddingVertical: 13,
-        borderRadius: 12,
-        alignItems: 'center',
-      }}
-    >
-      <Text style={{ color: fg, fontWeight: '600', fontSize: 15 }}>{label}</Text>
-    </Pressable>
+    <Host matchContents colorScheme={c.scheme} style={{ flex }}>
+      <UIButton
+        label={label}
+        onPress={onPress}
+        modifiers={[
+          buttonStyle(tone === 'accent' ? 'glassProminent' : 'glass'),
+          frame({ maxWidth: Infinity }),
+          ...(disabled ? [disabledMod(true)] : []),
+        ]}
+      />
+    </Host>
   );
 }
 
