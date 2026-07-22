@@ -327,6 +327,33 @@ export function useFleet() {
     [briefWorker],
   );
 
+  // Hand a merge conflict back to the worker that caused it: give it a coding turn in its own
+  // worktree to merge the fleet branch in and resolve, instead of the human untangling it. Its
+  // branch already holds the other workers' commits once it merges lucid/<repo>, so re-running
+  // "Merge fleet" afterwards integrates it cleanly.
+  const resolveConflict = React.useCallback(
+    (repoId: string, workerId: string) => {
+      const lane = stateRef.current.workers[workerId];
+      const branch = stateRef.current.result?.branch;
+      if (!lane || lane.sending || !branch) return;
+      const conflict = stateRef.current.conflicts.find((c) => c.workerId === workerId);
+      const files = conflict?.paths.length
+        ? ` The conflict is in: ${conflict.paths.join(', ')}.`
+        : '';
+      sendToWorker(
+        repoId,
+        workerId,
+        `Your branch conflicts with the fleet's integration branch \`${branch}\`, so it couldn't merge.${files} Run \`git merge ${branch}\` here, resolve every conflict — keep your work and fold in the other changes, discarding neither side's intent — then commit the merge. Tell me once it's committed cleanly.`,
+      );
+      // The worker now shows as working in its lane; drop the conflict card for it.
+      setState((s) => ({
+        ...s,
+        conflicts: s.conflicts.filter((c) => c.workerId !== workerId),
+      }));
+    },
+    [sendToWorker],
+  );
+
   const reset = React.useCallback(() => setState(INITIAL), []);
 
   return {
@@ -340,6 +367,7 @@ export function useFleet() {
     stopWorker,
     stopFleet,
     integrate,
+    resolveConflict,
     reset,
   };
 }

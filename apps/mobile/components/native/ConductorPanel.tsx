@@ -321,7 +321,7 @@ export function ConductorPanel({
 }) {
   const c = palette(dark);
   const insets = useSafeAreaInsets();
-  const { state, plan, run, setup, sendToWorker, briefWorker, briefAll, stopWorker, stopFleet, integrate, reset } =
+  const { state, plan, run, setup, sendToWorker, briefWorker, briefAll, stopWorker, stopFleet, integrate, resolveConflict, reset } =
     useFleet();
   const [goal, setGoal] = React.useState('');
   const [draft, setDraft] = React.useState<FleetPlan | null>(null);
@@ -518,11 +518,22 @@ export function ConductorPanel({
                 {Object.values(state.workers).map((lane) => (
                   <WorkerLaneRow key={lane.workerId} lane={lane} c={c} onPress={() => setSelected(lane.workerId)} />
                 ))}
-                {state.conflicts.map((cf) => (
-                  <View key={cf.workerId} style={{ backgroundColor: c.warn, borderRadius: 10, padding: 10, marginTop: 10 }}>
-                    <Text style={{ color: c.warnText, fontSize: 12 }}>{cf.message}</Text>
-                  </View>
-                ))}
+                {state.conflicts.map((cf) => {
+                  const w = state.plan?.workers.find((x) => x.workerId === cf.workerId);
+                  return (
+                    <View key={cf.workerId} style={{ backgroundColor: c.warn, borderRadius: 10, padding: 10, marginTop: 10 }}>
+                      <Text style={{ color: c.warnText, fontSize: 12 }}>{cf.message}</Text>
+                      <View style={{ flexDirection: 'row', marginTop: 10 }}>
+                        <PrimaryButton
+                          label={`Ask ${w?.title ?? 'the worker'} to resolve`}
+                          onPress={() => repoId && resolveConflict(repoId, cf.workerId)}
+                          c={c}
+                          tone="plain"
+                        />
+                      </View>
+                    </View>
+                  );
+                })}
                 {state.result ? (
                   <View style={{ marginTop: 14 }}>
                     <Text style={{ color: c.text, fontSize: 14, fontWeight: '600' }}>
@@ -541,6 +552,9 @@ export function ConductorPanel({
                           onPress={() => Linking.openURL(state.result!.prUrl!)}
                           c={c}
                         />
+                      ) : null}
+                      {state.result.merged < state.result.total ? (
+                        <PrimaryButton label="Merge again" onPress={confirmMerge} c={c} />
                       ) : null}
                       <PrimaryButton label="Done" onPress={startOver} c={c} tone="plain" />
                     </View>
