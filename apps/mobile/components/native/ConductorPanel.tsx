@@ -299,11 +299,14 @@ export function ConductorPanel({
   visible,
   repoId,
   dark,
+  initialGoal,
   onClose,
 }: {
   visible: boolean;
   repoId: string | null;
   dark: boolean;
+  /** Seed the goal from the composer text when the sheet opens fresh. */
+  initialGoal?: string;
   onClose: () => void;
 }) {
   const c = palette(dark);
@@ -312,6 +315,12 @@ export function ConductorPanel({
   const [goal, setGoal] = React.useState('');
   const [draft, setDraft] = React.useState<FleetPlan | null>(null);
   const [selected, setSelected] = React.useState<string | null>(null);
+
+  // On open, seed the goal from what you already typed in the composer (fresh sheet only).
+  React.useEffect(() => {
+    if (visible && initialGoal && state.phase === 'idle') setGoal(initialGoal);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible]);
 
   // Seed the editable draft when a plan first lands.
   React.useEffect(() => {
@@ -378,7 +387,7 @@ export function ConductorPanel({
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
             <View style={{ flex: 1 }}>
-              <Text style={{ color: c.text, fontSize: 18, fontWeight: '700' }}>Conductor</Text>
+              <Text style={{ color: c.text, fontSize: 18, fontWeight: '700' }}>Fleet</Text>
               <Text style={{ color: c.dim, fontSize: 13 }}>
                 {repoId ?? 'no repo'}
                 {state.phase !== 'idle' ? ` · ${state.phase}` : ''}
