@@ -18,6 +18,7 @@ import { buttonStyle, frame, disabled as disabledMod } from '@/lib/ui/modifiers'
 import { uuidv7 } from 'uuidv7';
 import type { WorkerStatus, FleetPlan, FleetWorker } from '@lucidity/shared';
 import { useFleet, type WorkerLane } from '@/hooks/useFleet';
+import { useFleetAttentionStore } from '@/stores/fleetAttentionStore';
 
 /**
  * The conductor's phone surface. Self-contained RN overlay (not the @expo/ui SwiftUI layer),
@@ -323,6 +324,25 @@ export function ConductorPanel({
   const insets = useSafeAreaInsets();
   const { state, plan, run, setup, sendToWorker, briefWorker, briefAll, stopWorker, stopFleet, integrate, resolveConflict, reset } =
     useFleet();
+
+  // Cross-tab pull-back (#344): mirror what the fleet needs while you're NOT looking at it into a
+  // global store, so the tab-bar accessory + the Code tab can pull you back. Cleared the instant
+  // the sheet is visible (you're caught up). The Code tab keeps this component mounted across tab
+  // switches, so this keeps tracking even when you've wandered off.
+  React.useEffect(() => {
+    const store = useFleetAttentionStore.getState();
+    if (visible) {
+      store.clear();
+      return;
+    }
+    const lanes = Object.values(state.workers);
+    store.set({
+      review: lanes.filter((w) => w.status === 'review').length,
+      blocked: lanes.filter((w) => w.status === 'blocked' || w.status === 'failed').length,
+      done: state.phase === 'done',
+    });
+  }, [visible, state.workers, state.phase]);
+
   const [goal, setGoal] = React.useState('');
   const [draft, setDraft] = React.useState<FleetPlan | null>(null);
   const [selected, setSelected] = React.useState<string | null>(null);
@@ -462,10 +482,15 @@ export function ConductorPanel({
                     </Text>
                   </View>
                 ) : (
-                  <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
-                    <PrimaryButton label="Add tasks" onPress={buildManually} c={c} tone="plain" />
-                    <PrimaryButton label="Plan fan-out" onPress={() => repoId && plan(repoId, goal.trim())} c={c} disabled={!repoId || !goal.trim()} />
-                  </View>
+                  <>
+                    <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+                      <PrimaryButton label="Assign work" onPress={buildManually} c={c} tone="plain" />
+                      <PrimaryButton label="Plan fan-out" onPress={() => repoId && plan(repoId, goal.trim())} c={c} disabled={!repoId || !goal.trim()} />
+                    </View>
+                    <Text style={{ color: c.dim, fontSize: 12, marginTop: 8 }}>
+                      Assign work to set up workers yourself, or let Lucid plan the fan-out from your goal.
+                    </Text>
+                  </>
                 )}
               </>
             ) : null}

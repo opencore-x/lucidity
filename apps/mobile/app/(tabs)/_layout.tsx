@@ -3,6 +3,7 @@ import { View } from 'react-native';
 import { Tabs } from 'expo-router/js-tabs';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LucidProvider, useLucid } from '@/hooks/useLucidAsk';
+import { useFleetAttentionStore, fleetHasNews } from '@/stores/fleetAttentionStore';
 import { LucidTabBar } from '@/components/tabbar/LucidTabBar';
 import { LucidAccessory } from '@/components/native/LucidAccessory';
 import { VoiceOverlay } from '@/components/native/voice/VoiceOverlay';
@@ -52,7 +53,9 @@ function TabShell() {
       session !== '' && msgs.some((m) => m.role === 'lucid' && m.state === 'streaming')
   );
   const attention = Array.from(needsAttention).some((s) => s !== '');
-  const showAccessory = viewing === null && (working || attention);
+  // The fleet runs in the background; when it needs you, the accessory surfaces it from any tab.
+  const fleetNews = useFleetAttentionStore(fleetHasNews);
+  const showAccessory = viewing === null && (working || attention || fleetNews);
 
   // Every tab scene runs full-height so content scrolls *behind* the translucent bar; each screen
   // reserves the bar's footprint itself (dashboard pads its ScrollView, the lists add a
