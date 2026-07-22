@@ -193,8 +193,15 @@ export interface AskCallbacks {
   ) => void;
   /** Integration couldn't merge a worker cleanly — surface it in the conductor feed. */
   onFleetConflict?: (workerId: string, paths: string[], message: string) => void;
-  /** The fan-out finished integrating onto `branch`; `merged`/`total` summarise the outcome. */
-  onFleetDone?: (meta: { branch: string; merged: number; total: number }) => void;
+  /** The fan-out finished integrating onto `branch`; `merged`/`total` summarise the outcome.
+   *  `prUrl` is the single PR opened for the whole fan-out; `prError` a short reason it couldn't. */
+  onFleetDone?: (meta: {
+    branch: string;
+    merged: number;
+    total: number;
+    prUrl?: string;
+    prError?: string;
+  }) => void;
 }
 
 export interface RoomClientOptions {
@@ -1210,7 +1217,13 @@ export class LucidRoomClient {
     } else if (ev.type === 'fleet_conflict') {
       cb.onFleetConflict?.(ev.workerId, ev.paths, ev.message);
     } else if (ev.type === 'fleet_done') {
-      cb.onFleetDone?.({ branch: ev.branch, merged: ev.merged, total: ev.total });
+      cb.onFleetDone?.({
+        branch: ev.branch,
+        merged: ev.merged,
+        total: ev.total,
+        prUrl: ev.prUrl,
+        prError: ev.prError,
+      });
     } else if (ev.type === 'done') {
       const full = ev.text || this.buffers.get(ev.requestId) || '';
       const freshStart = ev.freshStart === true;

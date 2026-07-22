@@ -10,6 +10,7 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  Linking,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Host, Button as UIButton } from '@expo/ui/swift-ui';
@@ -527,7 +528,20 @@ export function ConductorPanel({
                     <Text style={{ color: c.text, fontSize: 14, fontWeight: '600' }}>
                       {state.result.merged} of {state.result.total} merged onto {state.result.branch}
                     </Text>
-                    <View style={{ flexDirection: 'row', marginTop: 12 }}>
+                    {state.result.prError ? (
+                      <Text style={{ color: c.dim, fontSize: 12, marginTop: 6 }}>
+                        Couldn't open a PR ({state.result.prError}). The work is merged onto{' '}
+                        {state.result.branch} on your Mac.
+                      </Text>
+                    ) : null}
+                    <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+                      {state.result.prUrl ? (
+                        <PrimaryButton
+                          label="Open PR"
+                          onPress={() => Linking.openURL(state.result!.prUrl!)}
+                          c={c}
+                        />
+                      ) : null}
                       <PrimaryButton label="Done" onPress={startOver} c={c} tone="plain" />
                     </View>
                   </View>

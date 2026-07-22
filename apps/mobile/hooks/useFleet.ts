@@ -54,7 +54,13 @@ export interface FleetState {
   narration: string;
   workers: Record<string, WorkerLane>;
   conflicts: { workerId: string; paths: string[]; message: string }[];
-  result?: { branch: string; merged: number; total: number };
+  result?: {
+    branch: string;
+    merged: number;
+    total: number;
+    prUrl?: string;
+    prError?: string;
+  };
   error?: string;
 }
 

@@ -722,12 +722,16 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     // The fan-out finished. `branch` is the integration branch (lucid/<repo>) the workers were
-    // merged onto; `merged`/`total` summarise how many lanes landed cleanly.
+    // merged onto; `merged`/`total` summarise how many lanes landed cleanly. `prUrl` is the single
+    // PR opened for the whole fan-out (absent when nothing merged); `prError` is a short reason the
+    // PR couldn't be opened (no remote / no gh / no auth) — the local merge still succeeded.
     type: z.literal('fleet_done'),
     requestId: z.uuidv7(),
     branch: z.string(),
     merged: z.number().int(),
     total: z.number().int(),
+    prUrl: z.string().optional(),
+    prError: z.string().optional(),
   }),
   z.object({
     type: z.literal('error'),
