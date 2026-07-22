@@ -156,17 +156,22 @@ export const FleetPlanSchema = z.object({
   maxParallel: z.number().int().positive().max(16).optional(),
 });
 
-// Phone → daemon. Two phases over one request kind. `plan`: decompose `prompt` (the goal)
-// and stream back a single `fleet_plan` event — nothing runs, nothing is created, so the
-// user can edit or discard it freely. `run`: execute the approved (possibly edited) `plan`
-// — the daemon creates the task graph, dispatches one isolated worker per subtask in merge
-// order, and streams `worker_status` + `fleet_conflict` + `fleet_done`. Splitting plan from
-// run is what makes fan-out a one-tap opt-in: no worker spawns (and no quota burns) until
-// the phone sends `run` with a plan the user accepted.
+// Phone → daemon. Four phases over one request kind:
+//  - `plan`: decompose `prompt` (the goal) → one `fleet_plan` event. Nothing runs or is created,
+//    so the user edits or discards freely.
+//  - `setup`: materialize an approved plan for the DESIGN-FIRST flow — create the task graph and
+//    announce the workers (`worker_status: queued`), but write NO code. The user then chats each
+//    worker via a `code` turn carrying its `workerId`, and merges with `integrate` when ready.
+//  - `run`: the AUTO flow — create the graph, dispatch every worker to code in merge order, then
+//    integrate. One-tap "fan out & run".
+//  - `integrate`: merge the plan's worker branches onto lucid/<repo> in order → `worker_status`
+//    (merged) / `fleet_conflict` / `fleet_done`. Used by the design-first flow's "Merge fleet".
+// Splitting plan from the rest keeps fan-out a one-tap opt-in: no worker spawns until the phone
+// sends `setup`/`run` with a plan the user accepted.
 export const ConductRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('conduct'),
   repoId: z.string().min(1),
-  phase: z.enum(['plan', 'run']),
+  phase: z.enum(['plan', 'run', 'setup', 'integrate']),
   prompt: z.string().min(1).max(8000),
   images: harnessImagesField,
   /** The approved plan to execute — required on `run`, ignored on `plan`. */

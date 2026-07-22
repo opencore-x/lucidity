@@ -8,14 +8,16 @@ import {
   ScrollView,
   ActivityIndicator,
 } from 'react-native';
-import type { WorkerStatus, FleetWorker } from '@lucidity/shared';
-import { useFleet, type FleetState, type WorkerLane } from '@/hooks/useFleet';
+import { uuidv7 } from 'uuidv7';
+import type { WorkerStatus, FleetPlan, FleetWorker } from '@lucidity/shared';
+import { useFleet, type WorkerLane } from '@/hooks/useFleet';
 
 /**
- * The conductor's phone surface (multi-worktree fan-out). Self-contained and RN-native (not the
- * @expo/ui SwiftUI layer), mounted as a sibling overlay of the Code screen. Drives {@link useFleet}:
- * type a goal → Plan → review the Fan-out card → Fan out → watch the Fleet board. Deliberately a
- * first surface — reorder/edit and the ChatSurface drill-down come next.
+ * The conductor's phone surface. Self-contained RN overlay (not the @expo/ui SwiftUI layer),
+ * mounted as a sibling of the Code screen. Flow: type a goal (or several tasks) → Plan → EDIT the
+ * workers → choose "Fan out & chat" (design each worker in its own conversation, then Merge) or
+ * "Fan out & run" (auto-code + integrate). Drilling into a worker opens its transcript + diff, and
+ * in the chat flow a composer to steer it.
  */
 
 const STATUS_COLOR: Record<WorkerStatus, string> = {
@@ -27,7 +29,7 @@ const STATUS_COLOR: Record<WorkerStatus, string> = {
   failed: '#ef4444',
 };
 const STATUS_LABEL: Record<WorkerStatus, string> = {
-  queued: 'Queued',
+  queued: 'Ready',
   working: 'Working',
   review: 'Review',
   merged: 'Merged',
@@ -45,51 +47,95 @@ function palette(dark: boolean) {
     dim: dark ? '#9ca3af' : '#6b7280',
     chip: dark ? '#1f2430' : '#eef0f3',
     accent: '#0a84ff',
-    warn: dark ? '#7c2d12' : '#fff7ed',
+    warn: dark ? '#3a1f10' : '#fff7ed',
     warnText: dark ? '#fdba74' : '#9a3412',
     primaryText: '#ffffff',
   };
 }
+type Pal = ReturnType<typeof palette>;
 
-function Chip({ label, c }: { label: string; c: ReturnType<typeof palette> }) {
+function PrimaryButton({
+  label,
+  onPress,
+  c,
+  disabled,
+  tone = 'accent',
+  flex = 1,
+}: {
+  label: string;
+  onPress: () => void;
+  c: Pal;
+  disabled?: boolean;
+  tone?: 'accent' | 'plain';
+  flex?: number;
+}) {
+  const bg = tone === 'accent' ? c.accent : c.chip;
+  const fg = tone === 'accent' ? c.primaryText : c.text;
   return (
-    <View
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
       style={{
-        backgroundColor: c.chip,
-        borderRadius: 6,
-        paddingHorizontal: 7,
-        paddingVertical: 3,
-        marginRight: 6,
-        marginTop: 4,
+        flex,
+        backgroundColor: bg,
+        opacity: disabled ? 0.5 : 1,
+        paddingVertical: 13,
+        borderRadius: 12,
+        alignItems: 'center',
       }}
     >
+      <Text style={{ color: fg, fontWeight: '600', fontSize: 15 }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function Chip({ label, c }: { label: string; c: Pal }) {
+  return (
+    <View style={{ backgroundColor: c.chip, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 3, marginRight: 6, marginTop: 4 }}>
       <Text style={{ color: c.dim, fontSize: 11, fontFamily: 'Menlo' }}>{label}</Text>
     </View>
   );
 }
 
-function WorkerPlanRow({ w, c }: { w: FleetWorker; c: ReturnType<typeof palette> }) {
+/** One editable worker row in the plan (title + brief). */
+function EditableWorkerRow({
+  w,
+  index,
+  c,
+  onChange,
+  onRemove,
+}: {
+  w: FleetWorker;
+  index: number;
+  c: Pal;
+  onChange: (patch: Partial<FleetWorker>) => void;
+  onRemove: () => void;
+}) {
   return (
     <View style={{ paddingVertical: 10, borderTopWidth: 1, borderTopColor: c.border }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <View
-          style={{
-            width: 20,
-            height: 20,
-            borderRadius: 10,
-            backgroundColor: c.chip,
-            alignItems: 'center',
-            justifyContent: 'center',
-            marginRight: 8,
-          }}
-        >
-          <Text style={{ color: c.dim, fontSize: 11, fontWeight: '700' }}>{w.mergeOrder}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+        <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: c.chip, alignItems: 'center', justifyContent: 'center', marginRight: 8 }}>
+          <Text style={{ color: c.dim, fontSize: 11, fontWeight: '700' }}>{index + 1}</Text>
         </View>
-        <Text style={{ color: c.text, fontSize: 15, fontWeight: '600', flex: 1 }}>{w.title}</Text>
+        <TextInput
+          value={w.title}
+          onChangeText={(title) => onChange({ title })}
+          placeholder="Task title"
+          placeholderTextColor={c.dim}
+          style={{ flex: 1, color: c.text, fontSize: 15, fontWeight: '600', paddingVertical: 2 }}
+        />
+        <Pressable onPress={onRemove} hitSlop={8}>
+          <Text style={{ color: c.dim, fontSize: 18 }}>×</Text>
+        </Pressable>
       </View>
-      <Text style={{ color: c.dim, fontSize: 13, marginTop: 4 }} numberOfLines={3}>
-        {w.brief}
-      </Text>
+      <TextInput
+        value={w.brief}
+        onChangeText={(brief) => onChange({ brief })}
+        placeholder="What should this worker do?"
+        placeholderTextColor={c.dim}
+        multiline
+        style={{ color: c.dim, fontSize: 13, backgroundColor: c.card, borderRadius: 8, padding: 8, minHeight: 54, textAlignVertical: 'top' }}
+      />
       {w.ownedPaths.length > 0 ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
           {w.ownedPaths.map((p) => (
@@ -101,26 +147,19 @@ function WorkerPlanRow({ w, c }: { w: FleetWorker; c: ReturnType<typeof palette>
   );
 }
 
-function WorkerLaneRow({ lane, c }: { lane: WorkerLane; c: ReturnType<typeof palette> }) {
+/** One worker lane on the fleet board (tappable → drill-down). */
+function WorkerLaneRow({ lane, c, onPress }: { lane: WorkerLane; c: Pal; onPress: () => void }) {
   const stat = lane.diffStat;
   return (
-    <View style={{ paddingVertical: 10, borderTopWidth: 1, borderTopColor: c.border }}>
+    <Pressable onPress={onPress} style={{ paddingVertical: 11, borderTopWidth: 1, borderTopColor: c.border }}>
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <View
-          style={{
-            width: 8,
-            height: 8,
-            borderRadius: 4,
-            backgroundColor: STATUS_COLOR[lane.status],
-            marginRight: 8,
-          }}
-        />
+        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: STATUS_COLOR[lane.status], marginRight: 8 }} />
         <Text style={{ color: c.text, fontSize: 15, fontWeight: '600', flex: 1 }} numberOfLines={1}>
           {lane.title}
         </Text>
-        <Text style={{ color: STATUS_COLOR[lane.status], fontSize: 12, fontWeight: '600' }}>
-          {STATUS_LABEL[lane.status]}
-        </Text>
+        {lane.sending ? <ActivityIndicator size="small" color={c.accent} style={{ marginRight: 6 }} /> : null}
+        <Text style={{ color: STATUS_COLOR[lane.status], fontSize: 12, fontWeight: '600' }}>{STATUS_LABEL[lane.status]}</Text>
+        <Text style={{ color: c.dim, fontSize: 16, marginLeft: 6 }}>›</Text>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
         <Text style={{ color: c.dim, fontSize: 12, flex: 1 }} numberOfLines={1}>
@@ -134,40 +173,108 @@ function WorkerLaneRow({ lane, c }: { lane: WorkerLane; c: ReturnType<typeof pal
           </Text>
         ) : null}
       </View>
-    </View>
+    </Pressable>
   );
 }
 
-function PrimaryButton({
-  label,
-  onPress,
-  c,
-  disabled,
-  tone = 'accent',
-}: {
-  label: string;
-  onPress: () => void;
-  c: ReturnType<typeof palette>;
-  disabled?: boolean;
-  tone?: 'accent' | 'plain';
-}) {
-  const bg = tone === 'accent' ? c.accent : c.chip;
-  const fg = tone === 'accent' ? c.primaryText : c.text;
+/** Colored unified-diff view, capped for perf. */
+function DiffView({ diff, c }: { diff: string; c: Pal }) {
+  const all = diff.split('\n');
+  const cap = 500;
+  const lines = all.slice(0, cap);
   return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled}
-      style={{
-        flex: 1,
-        backgroundColor: bg,
-        opacity: disabled ? 0.5 : 1,
-        paddingVertical: 13,
-        borderRadius: 12,
-        alignItems: 'center',
-      }}
-    >
-      <Text style={{ color: fg, fontWeight: '600', fontSize: 15 }}>{label}</Text>
-    </Pressable>
+    <ScrollView horizontal style={{ backgroundColor: c.card, borderRadius: 8, marginTop: 8 }}>
+      <View style={{ padding: 8 }}>
+        <Text style={{ fontFamily: 'Menlo', fontSize: 11, lineHeight: 15 }}>
+          {lines.map((line, i) => {
+            const color =
+              line.startsWith('+') && !line.startsWith('+++')
+                ? '#22c55e'
+                : line.startsWith('-') && !line.startsWith('---')
+                  ? '#ef4444'
+                  : line.startsWith('@@')
+                    ? c.accent
+                    : c.dim;
+            return (
+              <Text key={i} style={{ color }}>
+                {(line || ' ') + '\n'}
+              </Text>
+            );
+          })}
+          {all.length > cap ? <Text style={{ color: c.dim }}>{`… ${all.length - cap} more lines`}</Text> : null}
+        </Text>
+      </View>
+    </ScrollView>
+  );
+}
+
+/** The drill-down: one worker's transcript + diff, and (chat flow) a composer to steer it. */
+function WorkerDetail({
+  lane,
+  c,
+  canChat,
+  onBack,
+  onSend,
+}: {
+  lane: WorkerLane;
+  c: Pal;
+  canChat: boolean;
+  onBack: () => void;
+  onSend: (prompt: string) => void;
+}) {
+  const [input, setInput] = React.useState('');
+  const send = () => {
+    if (!input.trim() || lane.sending) return;
+    onSend(input.trim());
+    setInput('');
+  };
+  return (
+    <View style={{ maxHeight: '100%' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
+        <Pressable onPress={onBack} hitSlop={8} style={{ marginRight: 10 }}>
+          <Text style={{ color: c.accent, fontSize: 16 }}>‹ Fleet</Text>
+        </Pressable>
+        <Text style={{ color: c.text, fontSize: 16, fontWeight: '700', flex: 1 }} numberOfLines={1}>
+          {lane.title}
+        </Text>
+        <Text style={{ color: STATUS_COLOR[lane.status], fontSize: 12, fontWeight: '600' }}>{STATUS_LABEL[lane.status]}</Text>
+      </View>
+      <ScrollView style={{ maxHeight: 320 }} keyboardShouldPersistTaps="handled">
+        <Text style={{ color: c.dim, fontSize: 13, fontStyle: 'italic', marginBottom: 6 }}>{lane.brief}</Text>
+        {lane.transcript ? (
+          <Text style={{ color: c.text, fontSize: 13, lineHeight: 19 }}>{lane.transcript.trim()}</Text>
+        ) : (
+          <Text style={{ color: c.dim, fontSize: 13 }}>No conversation yet — brief this worker below.</Text>
+        )}
+        {lane.detail ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}>
+            <ActivityIndicator size="small" color={c.accent} />
+            <Text style={{ color: c.dim, fontSize: 12, marginLeft: 6 }}>{lane.detail}</Text>
+          </View>
+        ) : null}
+        {lane.diff ? <DiffView diff={lane.diff} c={c} /> : null}
+      </ScrollView>
+      {canChat ? (
+        <View style={{ flexDirection: 'row', alignItems: 'flex-end', marginTop: 10, gap: 8 }}>
+          <TextInput
+            value={input}
+            onChangeText={setInput}
+            editable={!lane.sending}
+            placeholder="Tell this worker what to do…"
+            placeholderTextColor={c.dim}
+            multiline
+            style={{ flex: 1, backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.border, color: c.text, fontSize: 14, padding: 10, maxHeight: 100 }}
+          />
+          <Pressable
+            onPress={send}
+            disabled={!input.trim() || lane.sending}
+            style={{ backgroundColor: c.accent, opacity: !input.trim() || lane.sending ? 0.5 : 1, borderRadius: 12, paddingVertical: 11, paddingHorizontal: 16 }}
+          >
+            <Text style={{ color: '#fff', fontWeight: '600' }}>Send</Text>
+          </Pressable>
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -183,25 +290,58 @@ export function ConductorPanel({
   onClose: () => void;
 }) {
   const c = palette(dark);
-  const { state, plan, run, reset } = useFleet();
+  const { state, plan, run, setup, sendToWorker, integrate, reset } = useFleet();
   const [goal, setGoal] = React.useState('');
+  const [draft, setDraft] = React.useState<FleetPlan | null>(null);
+  const [selected, setSelected] = React.useState<string | null>(null);
 
-  const doPlan = () => {
-    if (!repoId || !goal.trim()) return;
-    plan(repoId, goal.trim());
-  };
-  const doRun = () => {
-    if (!repoId || !state.plan) return;
-    run(repoId, state.goal, state.plan);
-  };
+  // Seed the editable draft when a plan first lands.
+  React.useEffect(() => {
+    if (state.phase === 'planned' && state.plan) setDraft(state.plan);
+  }, [state.phase, state.plan]);
+
   const startOver = () => {
     reset();
     setGoal('');
+    setDraft(null);
+    setSelected(null);
   };
 
-  const showComposer = state.phase === 'idle' || state.phase === 'planning' || (state.phase === 'error' && !state.plan);
-  const showPlan = state.phase === 'planned';
-  const showBoard = state.phase === 'running' || state.phase === 'done';
+  const editWorker = (workerId: string, patch: Partial<FleetWorker>) =>
+    setDraft((d) =>
+      d ? { ...d, workers: d.workers.map((w) => (w.workerId === workerId ? { ...w, ...patch } : w)) } : d,
+    );
+  const removeWorker = (workerId: string) =>
+    setDraft((d) => (d ? { ...d, workers: d.workers.filter((w) => w.workerId !== workerId) } : d));
+  const addWorker = () =>
+    setDraft((d) => {
+      const base: FleetPlan = d ?? { goal: goal.trim() || 'Fleet', workers: [] };
+      const mergeOrder = base.workers.length + 1;
+      return {
+        ...base,
+        workers: [
+          ...base.workers,
+          { workerId: uuidv7(), title: '', brief: '', ownedPaths: [], mergeOrder },
+        ],
+      };
+    });
+  const buildManually = () => {
+    setDraft({ goal: goal.trim() || 'Fleet', workers: [] });
+    addWorker();
+  };
+  const normalized = (d: FleetPlan): FleetPlan => ({
+    ...d,
+    goal: goal.trim() || d.goal,
+    workers: d.workers
+      .filter((w) => w.title.trim() || w.brief.trim())
+      .map((w, i) => ({ ...w, title: w.title.trim() || `Task ${i + 1}`, brief: w.brief.trim() || w.title.trim(), mergeOrder: i + 1 })),
+  });
+
+  const showComposer = state.phase === 'idle' || state.phase === 'planning' || (state.phase === 'error' && !draft);
+  const showPlan = (state.phase === 'planned' || (state.phase === 'error' && !!draft)) && !!draft;
+  const showBoard = state.phase === 'ready' || state.phase === 'running' || state.phase === 'done';
+  const selectedLane = selected ? state.workers[selected] : undefined;
+  const canFanOut = !!draft && draft.workers.some((w) => w.title.trim() || w.brief.trim());
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -215,10 +355,9 @@ export function ConductorPanel({
             paddingHorizontal: 18,
             paddingTop: 14,
             paddingBottom: 28,
-            maxHeight: '86%',
+            maxHeight: '90%',
           }}
         >
-          {/* Header */}
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
             <View style={{ flex: 1 }}>
               <Text style={{ color: c.text, fontSize: 18, fontWeight: '700' }}>Conductor</Text>
@@ -228,7 +367,7 @@ export function ConductorPanel({
               </Text>
             </View>
             <Pressable onPress={onClose} hitSlop={10}>
-              <Text style={{ color: c.dim, fontSize: 22, fontWeight: '400' }}>✕</Text>
+              <Text style={{ color: c.dim, fontSize: 22 }}>✕</Text>
             </Pressable>
           </View>
 
@@ -245,20 +384,10 @@ export function ConductorPanel({
                   value={goal}
                   onChangeText={setGoal}
                   editable={state.phase !== 'planning'}
-                  placeholder="Describe a goal to fan out across workers…"
+                  placeholder="Describe a goal to fan out — or a list of tasks…"
                   placeholderTextColor={c.dim}
                   multiline
-                  style={{
-                    backgroundColor: c.card,
-                    borderRadius: 12,
-                    borderWidth: 1,
-                    borderColor: c.border,
-                    color: c.text,
-                    fontSize: 15,
-                    padding: 12,
-                    minHeight: 90,
-                    textAlignVertical: 'top',
-                  }}
+                  style={{ backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.border, color: c.text, fontSize: 15, padding: 12, minHeight: 90, textAlignVertical: 'top' }}
                 />
                 {state.phase === 'planning' ? (
                   <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 12 }}>
@@ -268,46 +397,57 @@ export function ConductorPanel({
                     </Text>
                   </View>
                 ) : (
-                  <View style={{ flexDirection: 'row', marginTop: 12 }}>
-                    <PrimaryButton label="Plan fan-out" onPress={doPlan} c={c} disabled={!repoId || !goal.trim()} />
+                  <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+                    <PrimaryButton label="Build manually" onPress={buildManually} c={c} tone="plain" disabled={!goal.trim()} />
+                    <PrimaryButton label="Plan fan-out" onPress={() => repoId && plan(repoId, goal.trim())} c={c} disabled={!repoId || !goal.trim()} />
                   </View>
                 )}
               </>
             ) : null}
 
-            {showPlan && state.plan ? (
+            {showPlan && draft ? (
               <>
-                <Text style={{ color: c.text, fontSize: 15, fontWeight: '600', marginBottom: 2 }}>
-                  {state.plan.workers.length} workers
+                <Text style={{ color: c.dim, fontSize: 13, marginBottom: 2 }}>
+                  Edit the tasks, add or remove workers, then fan out.
                 </Text>
-                {state.plan.overlaps && state.plan.overlaps.length > 0 ? (
-                  <View style={{ backgroundColor: c.warn, borderRadius: 10, padding: 10, marginTop: 8 }}>
-                    <Text style={{ color: c.warnText, fontSize: 12 }}>
-                      ⚠ {state.plan.overlaps.length} overlapping{' '}
-                      {state.plan.overlaps.length === 1 ? 'pair' : 'pairs'} — merged in order, not in parallel.
-                    </Text>
-                  </View>
-                ) : null}
-                {state.plan.workers.map((w) => (
-                  <WorkerPlanRow key={w.workerId} w={w} c={c} />
+                {draft.workers.map((w, i) => (
+                  <EditableWorkerRow
+                    key={w.workerId}
+                    w={w}
+                    index={i}
+                    c={c}
+                    onChange={(patch) => editWorker(w.workerId, patch)}
+                    onRemove={() => removeWorker(w.workerId)}
+                  />
                 ))}
-                <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
+                <Pressable onPress={addWorker} style={{ paddingVertical: 12, marginTop: 4 }}>
+                  <Text style={{ color: c.accent, fontSize: 14, fontWeight: '600' }}>+ Add worker</Text>
+                </Pressable>
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
                   <PrimaryButton label="Start over" onPress={startOver} c={c} tone="plain" />
-                  <PrimaryButton label={`Fan out ${state.plan.workers.length}`} onPress={doRun} c={c} />
+                  <PrimaryButton label="Fan out & chat" onPress={() => repoId && draft && setup(repoId, goal.trim() || draft.goal, normalized(draft))} c={c} disabled={!canFanOut} />
+                </View>
+                <View style={{ flexDirection: 'row', marginTop: 10 }}>
+                  <PrimaryButton label="Fan out & run (auto)" onPress={() => repoId && draft && run(repoId, goal.trim() || draft.goal, normalized(draft))} c={c} tone="plain" disabled={!canFanOut} />
                 </View>
               </>
             ) : null}
 
-            {showBoard ? (
+            {showBoard && selectedLane ? (
+              <WorkerDetail
+                lane={selectedLane}
+                c={c}
+                canChat={state.flow === 'chat' && state.phase !== 'done'}
+                onBack={() => setSelected(null)}
+                onSend={(prompt) => repoId && sendToWorker(repoId, selectedLane.workerId, prompt)}
+              />
+            ) : showBoard ? (
               <>
                 {Object.values(state.workers).map((lane) => (
-                  <WorkerLaneRow key={lane.workerId} lane={lane} c={c} />
+                  <WorkerLaneRow key={lane.workerId} lane={lane} c={c} onPress={() => setSelected(lane.workerId)} />
                 ))}
                 {state.conflicts.map((cf) => (
-                  <View
-                    key={cf.workerId}
-                    style={{ backgroundColor: c.warn, borderRadius: 10, padding: 10, marginTop: 10 }}
-                  >
+                  <View key={cf.workerId} style={{ backgroundColor: c.warn, borderRadius: 10, padding: 10, marginTop: 10 }}>
                     <Text style={{ color: c.warnText, fontSize: 12 }}>{cf.message}</Text>
                   </View>
                 ))}
@@ -319,6 +459,11 @@ export function ConductorPanel({
                     <View style={{ flexDirection: 'row', marginTop: 12 }}>
                       <PrimaryButton label="Done" onPress={startOver} c={c} tone="plain" />
                     </View>
+                  </View>
+                ) : state.flow === 'chat' ? (
+                  <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
+                    <PrimaryButton label="Start over" onPress={startOver} c={c} tone="plain" />
+                    <PrimaryButton label="Merge fleet" onPress={() => repoId && state.plan && integrate(repoId, state.goal, state.plan)} c={c} />
                   </View>
                 ) : (
                   <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 12 }}>

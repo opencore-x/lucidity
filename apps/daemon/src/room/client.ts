@@ -94,7 +94,7 @@ export type ConductHandler = (
   req: {
     id: string;
     repoId: string;
-    phase: 'plan' | 'run';
+    phase: 'plan' | 'run' | 'setup' | 'integrate';
     prompt: string;
     images?: HarnessImage[];
     plan?: FleetPlan;

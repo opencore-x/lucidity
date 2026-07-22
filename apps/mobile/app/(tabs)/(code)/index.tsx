@@ -711,7 +711,7 @@ export default function CodeScreen() {
           style={{
             position: 'absolute',
             left: 16,
-            bottom: insets.bottom + BAR_RESERVED + 8,
+            top: headerHeight + 8,
             backgroundColor: dark ? '#1f2430' : '#111114',
             paddingVertical: 10,
             paddingHorizontal: 14,
