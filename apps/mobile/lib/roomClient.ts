@@ -191,17 +191,15 @@ export interface AskCallbacks {
     status: WorkerStatus,
     meta: { detail?: string; diffStat?: { added: number; removed: number; files: number } }
   ) => void;
-  /** Integration couldn't merge a worker cleanly — surface it in the conductor feed. */
+  /** Integration couldn't merge a worker cleanly — surface it in the conductor feed. (Legacy
+   *  combined-integrate path; per-feature delivery doesn't merge workers, so this won't fire.) */
   onFleetConflict?: (workerId: string, paths: string[], message: string) => void;
-  /** The fan-out finished integrating onto `branch`; `merged`/`total` summarise the outcome.
-   *  `prUrl` is the single PR opened for the whole fan-out; `prError` a short reason it couldn't. */
-  onFleetDone?: (meta: {
-    branch: string;
-    merged: number;
-    total: number;
-    prUrl?: string;
-    prError?: string;
-  }) => void;
+  /** One worker was delivered as its OWN PR (per-feature delivery). `url` is that worker's PR;
+   *  `error` a short reason it couldn't open. One per delivered worker. */
+  onWorkerPr?: (workerId: string, meta: { url?: string; error?: string }) => void;
+  /** The fan-out finished. `delivered`/`total` count how many workers got their own PR (each
+   *  worker's URL arrives via {@link onWorkerPr}). */
+  onFleetDone?: (meta: { delivered: number; total: number }) => void;
 }
 
 export interface RoomClientOptions {
@@ -256,6 +254,7 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
       t === 'fleet_plan' ||
       t === 'worker_status' ||
       t === 'fleet_conflict' ||
+      t === 'worker_pr' ||
       t === 'fleet_done')
   ) {
     return m as unknown as HarnessStreamEvent;
@@ -1216,14 +1215,10 @@ export class LucidRoomClient {
       });
     } else if (ev.type === 'fleet_conflict') {
       cb.onFleetConflict?.(ev.workerId, ev.paths, ev.message);
+    } else if (ev.type === 'worker_pr') {
+      cb.onWorkerPr?.(ev.workerId, { url: ev.url, error: ev.error });
     } else if (ev.type === 'fleet_done') {
-      cb.onFleetDone?.({
-        branch: ev.branch,
-        merged: ev.merged,
-        total: ev.total,
-        prUrl: ev.prUrl,
-        prError: ev.prError,
-      });
+      cb.onFleetDone?.({ delivered: ev.delivered, total: ev.total });
     } else if (ev.type === 'done') {
       const full = ev.text || this.buffers.get(ev.requestId) || '';
       const freshStart = ev.freshStart === true;

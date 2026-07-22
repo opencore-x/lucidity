@@ -26,6 +26,16 @@ export function fleetPrSummary(goal: string, mergedTitles: string[]): FleetPrSum
   return { title, body };
 }
 
+/**
+ * Per-feature delivery: build ONE worker's PR title + body from its own title and brief. The
+ * worker title already reads as a feature ("Add CSV export"), so it's the PR title; the brief is
+ * the body. Pure, unit-tested.
+ */
+export function workerPrSummary(title: string, brief: string): FleetPrSummary {
+  const t = (title.trim() || 'Fleet worker').slice(0, 120);
+  return { title: t, body: brief.trim() || t };
+}
+
 export interface FleetPrResult {
   url?: string;
   error?: string;

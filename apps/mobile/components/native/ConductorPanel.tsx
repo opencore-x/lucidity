@@ -183,6 +183,13 @@ function WorkerLaneRow({ lane, c, onPress }: { lane: WorkerLane; c: Pal; onPress
             <Text style={{ color: '#ef4444' }}>−{stat.removed}</Text>
           </Text>
         ) : null}
+        {lane.prUrl ? (
+          <Pressable onPress={() => Linking.openURL(lane.prUrl!)} hitSlop={8} style={{ marginLeft: 10 }}>
+            <Text style={{ color: c.accent, fontSize: 12, fontWeight: '600' }}>Open PR ↗</Text>
+          </Pressable>
+        ) : lane.prError ? (
+          <Text style={{ color: c.dim, fontSize: 11, marginLeft: 10 }}>PR failed</Text>
+        ) : null}
       </View>
     </Pressable>
   );
@@ -322,7 +329,7 @@ export function ConductorPanel({
 }) {
   const c = palette(dark);
   const insets = useSafeAreaInsets();
-  const { state, plan, run, setup, sendToWorker, briefWorker, briefAll, stopWorker, stopFleet, integrate, resolveConflict, reset } =
+  const { state, plan, run, setup, sendToWorker, briefWorker, briefAll, stopWorker, stopFleet, integrate, reset } =
     useFleet();
 
   // Cross-tab pull-back (#344): mirror what the fleet needs while you're NOT looking at it into a
@@ -365,22 +372,22 @@ export function ConductorPanel({
     setSelected(null);
   };
 
-  // Merge, but warn about workers that only scoped (design-first, no go-ahead) — they have no
-  // diff, so merging them lands nothing, which silently looks like they contributed.
+  // Deliver each worker as its own PR, but warn about workers that only scoped (design-first, no
+  // go-ahead) — they have no commit, so they can't open a PR.
   const confirmMerge = () => {
     if (!repoId || !state.plan) return;
     const plan = state.plan;
-    const doMerge = () => integrate(repoId, state.goal, plan);
+    const doDeliver = () => integrate(repoId, state.goal, plan);
     const scoped = Object.values(state.workers).filter((w) => !w.diff && !w.diffStat);
-    if (scoped.length === 0) return doMerge();
+    if (scoped.length === 0) return doDeliver();
     Alert.alert(
-      'Merge fleet?',
+      'Deliver as pull requests?',
       `${scoped.length} of ${Object.keys(state.workers).length} worker${scoped.length === 1 ? '' : 's'} ${
         scoped.length === 1 ? 'has' : 'have'
-      } no changes yet — only scoped. Open ${scoped.length === 1 ? 'it' : 'them'} and send “go ahead” to code, or merge anyway (nothing lands for those).`,
+      } no changes yet — only scoped. Open ${scoped.length === 1 ? 'it' : 'them'} and send “go ahead” to code, or deliver anyway (no PR opens for those).`,
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Merge anyway', style: 'destructive', onPress: doMerge },
+        { text: 'Deliver anyway', style: 'destructive', onPress: doDeliver },
       ],
     );
   };
@@ -537,50 +544,21 @@ export function ConductorPanel({
               <>
                 {state.flow === 'chat' && Object.values(state.workers).some((w) => w.status === 'queued') ? (
                   <Text style={{ color: c.dim, fontSize: 13, marginBottom: 6 }}>
-                    Each worker waits for you. Tap one to brief it in its own branch — or start them all below — then Merge fleet when they're done.
+                    Each worker waits for you. Tap one to brief it in its own branch — or start them all below — then Deliver them as PRs when they're done.
                   </Text>
                 ) : null}
                 {Object.values(state.workers).map((lane) => (
                   <WorkerLaneRow key={lane.workerId} lane={lane} c={c} onPress={() => setSelected(lane.workerId)} />
                 ))}
-                {state.conflicts.map((cf) => {
-                  const w = state.plan?.workers.find((x) => x.workerId === cf.workerId);
-                  return (
-                    <View key={cf.workerId} style={{ backgroundColor: c.warn, borderRadius: 10, padding: 10, marginTop: 10 }}>
-                      <Text style={{ color: c.warnText, fontSize: 12 }}>{cf.message}</Text>
-                      <View style={{ flexDirection: 'row', marginTop: 10 }}>
-                        <PrimaryButton
-                          label={`Ask ${w?.title ?? 'the worker'} to resolve`}
-                          onPress={() => repoId && resolveConflict(repoId, cf.workerId)}
-                          c={c}
-                          tone="plain"
-                        />
-                      </View>
-                    </View>
-                  );
-                })}
                 {state.result ? (
                   <View style={{ marginTop: 14 }}>
                     <Text style={{ color: c.text, fontSize: 14, fontWeight: '600' }}>
-                      {state.result.merged} of {state.result.total} merged onto {state.result.branch}
+                      {state.result.delivered} of {state.result.total} delivered as pull requests
                     </Text>
-                    {state.result.prError ? (
-                      <Text style={{ color: c.dim, fontSize: 12, marginTop: 6 }}>
-                        Couldn't open a PR ({state.result.prError}). The work is merged onto{' '}
-                        {state.result.branch} on your Mac.
-                      </Text>
-                    ) : null}
+                    <Text style={{ color: c.dim, fontSize: 12, marginTop: 6 }}>
+                      Each worker opened its own PR — open them from the workers above.
+                    </Text>
                     <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
-                      {state.result.prUrl ? (
-                        <PrimaryButton
-                          label="Open PR"
-                          onPress={() => Linking.openURL(state.result!.prUrl!)}
-                          c={c}
-                        />
-                      ) : null}
-                      {state.result.merged < state.result.total ? (
-                        <PrimaryButton label="Merge again" onPress={confirmMerge} c={c} />
-                      ) : null}
                       <PrimaryButton label="Done" onPress={startOver} c={c} tone="plain" />
                     </View>
                   </View>
@@ -593,7 +571,7 @@ export function ConductorPanel({
                     ) : null}
                     <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
                       <PrimaryButton label="Start over" onPress={startOver} c={c} tone="plain" />
-                      <PrimaryButton label="Merge fleet" onPress={confirmMerge} c={c} />
+                      <PrimaryButton label="Deliver as PRs" onPress={confirmMerge} c={c} />
                     </View>
                   </>
                 ) : (

@@ -56,6 +56,7 @@ const STREAM_EVENT_TYPES = new Set([
   'fleet_plan',
   'worker_status',
   'fleet_conflict',
+  'worker_pr',
   'fleet_done',
 ]);
 

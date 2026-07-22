@@ -714,6 +714,8 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
   z.object({
     // Integration hit a conflict merging a worker onto the fleet branch. Surfaced in the
     // conductor feed (never silently) so the user can hand it back to a worker as a fresh turn.
+    // (Legacy combined-integrate path; per-feature delivery opens independent PRs and never
+    // merges workers together, so this doesn't fire there.)
     type: z.literal('fleet_conflict'),
     requestId: z.uuidv7(),
     workerId: z.uuidv7(),
@@ -721,17 +723,23 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     message: z.string(),
   }),
   z.object({
-    // The fan-out finished. `branch` is the integration branch (lucid/<repo>) the workers were
-    // merged onto; `merged`/`total` summarise how many lanes landed cleanly. `prUrl` is the single
-    // PR opened for the whole fan-out (absent when nothing merged); `prError` is a short reason the
-    // PR couldn't be opened (no remote / no gh / no auth) — the local merge still succeeded.
+    // One worker was delivered as its OWN pull request (per-feature delivery): its branch was
+    // pushed and a PR opened against the base. `url` is that worker's PR; `error` a short reason
+    // it couldn't open (no remote / no gh / no auth) — the worker's commits still exist on its
+    // branch. One of these fires per delivered worker.
+    type: z.literal('worker_pr'),
+    requestId: z.uuidv7(),
+    workerId: z.uuidv7(),
+    url: z.string().optional(),
+    error: z.string().optional(),
+  }),
+  z.object({
+    // The fan-out finished. Per-feature delivery: `delivered`/`total` count how many workers got
+    // their own PR (each worker's URL arrives in its `worker_pr`). No single integration branch.
     type: z.literal('fleet_done'),
     requestId: z.uuidv7(),
-    branch: z.string(),
-    merged: z.number().int(),
+    delivered: z.number().int(),
     total: z.number().int(),
-    prUrl: z.string().optional(),
-    prError: z.string().optional(),
   }),
   z.object({
     type: z.literal('error'),
