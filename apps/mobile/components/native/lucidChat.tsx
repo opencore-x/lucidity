@@ -208,7 +208,9 @@ export function sessionBranchName(repoId: string): string {
  *  arrives), so in-place falls back to naming the checkout rather than guessing a branch. */
 export function workspaceLabel(repoId: string, mode: WorkspaceMode, branch?: string): string {
   if (mode === 'in-place') return branch ? `${branch} · in place` : 'your checkout · in place';
-  return sessionBranchName(repoId);
+  // Worktree reads as an OUTCOME, not a location: every task here fans out into its own PR. The
+  // per-worker branches are fleet/<repo>/<id>, so naming one branch would only mislead.
+  return 'worktree · a PR per task';
 }
 
 /** Added/removed line counts for a unified diff, the way `git diff --stat` counts them: the `+++`
@@ -1399,7 +1401,9 @@ export function ChatSurface({
         <ScrollView
           modifiers={[
             frame({ maxWidth: Infinity, maxHeight: Infinity }),
-            defaultScrollAnchor('bottom'),
+            // Chat reads bottom-up (newest by the composer); the Fleet board reads top-down (status
+            // groups from the top), so a short/empty board sits up top instead of floating low.
+            defaultScrollAnchor(transcriptOverride ? 'top' : 'bottom'),
             scrollDismissesKeyboard('interactively'),
             scrollPosition(scrollTarget, { anchor: 'bottom' }),
             onScrollPhaseChange(onScroll),

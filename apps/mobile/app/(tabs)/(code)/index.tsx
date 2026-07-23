@@ -19,7 +19,6 @@ import {
   CloneRepoSheet,
   HeaderNewTabButton,
   HeaderTitle,
-  sessionBranchName,
   workspaceLabel,
   shareConversation,
   shortRepo,
@@ -499,13 +498,13 @@ export default function CodeScreen() {
               `Lucid will edit ${branch ?? 'the branch you have checked out'}${machine ? ` on ${machine}` : ''} directly, alongside your uncommitted changes, and leave what it touches uncommitted for you to review.\n\nThis conversation starts over.`,
             ]
           : [
-              'Switch to a worktree?',
-              `Lucid will work on ${sessionBranchName(activeRepo)} instead, leaving your checkout alone.\n\nCommits it made on that branch in earlier worktree sessions are discarded, and this conversation starts over.`,
+              'Switch to worktree mode',
+              `Each task you send becomes its own worker — its own branch, its own pull request, tracked on the board. Run several at once, and your checkout stays untouched.\n\nThis conversation starts over, and any commits from earlier worktree sessions are discarded.`,
             ];
       Alert.alert(title, message, [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: next === 'in-place' ? 'Use my checkout' : 'Use a worktree',
+          text: next === 'in-place' ? 'Use my checkout' : 'Switch to worktree',
           style: next === 'in-place' ? 'default' : 'destructive',
           onPress: () => setRepoMode(activeRepo, next),
         },
