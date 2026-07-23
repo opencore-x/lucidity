@@ -15,17 +15,16 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Host, Button as UIButton } from '@expo/ui/swift-ui';
 import { buttonStyle, frame, disabled as disabledMod } from '@/lib/ui/modifiers';
-import { uuidv7 } from 'uuidv7';
-import type { WorkerStatus, FleetPlan, FleetWorker } from '@lucidity/shared';
+import type { WorkerStatus } from '@lucidity/shared';
 import { useFleet, type WorkerLane } from '@/hooks/useFleet';
 import { useFleetAttentionStore } from '@/stores/fleetAttentionStore';
 
 /**
- * The conductor's phone surface. Self-contained RN overlay (not the @expo/ui SwiftUI layer),
- * mounted as a sibling of the Code screen. Flow: type a goal (or several tasks) → Plan → EDIT the
- * workers → choose "Fan out & chat" (design each worker in its own conversation, then Merge) or
- * "Fan out & run" (auto-code + integrate). Drilling into a worker opens its transcript + diff, and
- * in the chat flow a composer to steer it.
+ * The fleet's phone surface. Self-contained RN overlay (not the @expo/ui SwiftUI layer), mounted as
+ * a sibling of the Code screen. There's no "start a fleet" entry here anymore — the Code chat
+ * composer is the only way in: a message spawns a worker. This surface is purely the running board
+ * (workers grouped by status, each a glass card + a composer to spawn more) and the worker pages you
+ * drill into (transcript + diff + a composer to steer it + its own PR link).
  */
 
 const STATUS_COLOR: Record<WorkerStatus, string> = {
@@ -101,64 +100,6 @@ function PrimaryButton({
         ]}
       />
     </Host>
-  );
-}
-
-function Chip({ label, c }: { label: string; c: Pal }) {
-  return (
-    <View style={{ backgroundColor: c.chip, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 3, marginRight: 6, marginTop: 4 }}>
-      <Text style={{ color: c.dim, fontSize: 11, fontFamily: 'Menlo' }}>{label}</Text>
-    </View>
-  );
-}
-
-/** One editable worker row in the plan (title + brief). */
-function EditableWorkerRow({
-  w,
-  index,
-  c,
-  onChange,
-  onRemove,
-}: {
-  w: FleetWorker;
-  index: number;
-  c: Pal;
-  onChange: (patch: Partial<FleetWorker>) => void;
-  onRemove: () => void;
-}) {
-  return (
-    <View style={{ backgroundColor: c.card, borderRadius: 12, padding: 12, marginTop: 8 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
-        <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: c.chip, alignItems: 'center', justifyContent: 'center', marginRight: 8 }}>
-          <Text style={{ color: c.dim, fontSize: 11, fontWeight: '700' }}>{index + 1}</Text>
-        </View>
-        <TextInput
-          value={w.title}
-          onChangeText={(title) => onChange({ title })}
-          placeholder="Task title"
-          placeholderTextColor={c.dim}
-          style={{ flex: 1, color: c.text, fontSize: 15, fontWeight: '600', paddingVertical: 2 }}
-        />
-        <Pressable onPress={onRemove} hitSlop={8}>
-          <Text style={{ color: c.dim, fontSize: 18 }}>×</Text>
-        </Pressable>
-      </View>
-      <TextInput
-        value={w.brief}
-        onChangeText={(brief) => onChange({ brief })}
-        placeholder="What should this worker do?"
-        placeholderTextColor={c.dim}
-        multiline
-        style={{ color: c.text, fontSize: 13, backgroundColor: c.sheet, borderRadius: 8, padding: 8, minHeight: 54, textAlignVertical: 'top' }}
-      />
-      {w.ownedPaths.length > 0 ? (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-          {w.ownedPaths.map((p) => (
-            <Chip key={p} label={p} c={c} />
-          ))}
-        </View>
-      ) : null}
-    </View>
   );
 }
 
@@ -352,7 +293,6 @@ export function ConductorPanel({
   visible,
   repoId,
   dark,
-  initialGoal,
   onClose,
   fleet,
   openToWorker,
@@ -360,8 +300,6 @@ export function ConductorPanel({
   visible: boolean;
   repoId: string | null;
   dark: boolean;
-  /** Seed the goal from the composer text when the sheet opens fresh. */
-  initialGoal?: string;
   onClose: () => void;
   /** The fleet state, lifted to the Code tab so its composer can spawn workers and its strip can
    *  read the same lanes this sheet drills into. */
@@ -413,8 +351,6 @@ export function ConductorPanel({
       );
   }, [state.workers]);
 
-  const [goal, setGoal] = React.useState('');
-  const [draft, setDraft] = React.useState<FleetPlan | null>(null);
   const [selected, setSelected] = React.useState<string | null>(null);
   // A composer spawn asks us to drill straight into the new worker's page (Q3). Fires on each new
   // spawn (openToWorker is a fresh workerId each time), never fighting a manual back-out.
@@ -422,21 +358,8 @@ export function ConductorPanel({
     if (openToWorker) setSelected(openToWorker);
   }, [openToWorker]);
 
-  // On open, seed the goal from what you already typed in the composer (fresh sheet only).
-  React.useEffect(() => {
-    if (visible && initialGoal && state.phase === 'idle') setGoal(initialGoal);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible]);
-
-  // Seed the editable draft when a plan first lands.
-  React.useEffect(() => {
-    if (state.phase === 'planned' && state.plan) setDraft(state.plan);
-  }, [state.phase, state.plan]);
-
   const startOver = () => {
     reset();
-    setGoal('');
-    setDraft(null);
     setSelected(null);
   };
 
@@ -460,49 +383,10 @@ export function ConductorPanel({
     );
   };
 
-  const editWorker = (workerId: string, patch: Partial<FleetWorker>) =>
-    setDraft((d) =>
-      d ? { ...d, workers: d.workers.map((w) => (w.workerId === workerId ? { ...w, ...patch } : w)) } : d,
-    );
-  const removeWorker = (workerId: string) =>
-    setDraft((d) => (d ? { ...d, workers: d.workers.filter((w) => w.workerId !== workerId) } : d));
-  const addWorker = () =>
-    setDraft((d) => {
-      const base: FleetPlan = d ?? { goal: goal.trim() || 'Fleet', workers: [] };
-      const mergeOrder = base.workers.length + 1;
-      return {
-        ...base,
-        workers: [
-          ...base.workers,
-          { workerId: uuidv7(), title: '', brief: '', ownedPaths: [], mergeOrder },
-        ],
-      };
-    });
-  const buildManually = () => {
-    setDraft({ goal: goal.trim() || 'Fleet', workers: [] });
-    addWorker();
-  };
-  const normalized = (d: FleetPlan): FleetPlan => ({
-    ...d,
-    goal: goal.trim() || d.goal,
-    workers: d.workers
-      .filter((w) => w.title.trim() || w.brief.trim())
-      .map((w, i) => ({ ...w, title: w.title.trim() || `Task ${i + 1}`, brief: w.brief.trim() || w.title.trim(), mergeOrder: i + 1 })),
-  });
-
-  // Everything before the fleet runs: compose until there's a draft (from Plan OR Build manually,
-  // which leaves phase 'idle'), then edit that draft. Keyed off `draft`, not just phase, so both
-  // the Plan flow (reaches phase 'planned') and Build-manually (stays 'idle') show the plan.
-  const preRun =
-    state.phase === 'idle' ||
-    state.phase === 'planning' ||
-    state.phase === 'planned' ||
-    state.phase === 'error';
-  const showComposer = !draft && preRun;
-  const showPlan = !!draft && preRun;
-  const showBoard = state.phase === 'ready' || state.phase === 'running' || state.phase === 'done';
+  // The compose/plan ENTRY screens are retired — the chat composer is the only way to start work
+  // (a message spawns a worker). So the Fleet is only ever the running board + the worker pages you
+  // drill into.
   const selectedLane = selected ? state.workers[selected] : undefined;
-  const canFanOut = !!draft && draft.workers.some((w) => w.title.trim() || w.brief.trim());
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
@@ -538,84 +422,7 @@ export function ConductorPanel({
               </View>
             ) : null}
 
-            {showComposer ? (
-              <>
-                <Text style={{ color: c.text, fontSize: 20, fontWeight: '700', marginTop: 6 }}>
-                  Fan out a goal
-                </Text>
-                <Text style={{ color: c.dim, fontSize: 13, marginTop: 4, marginBottom: 14, lineHeight: 18 }}>
-                  Describe something bigger and Lucid splits it into parallel workers — each on its
-                  own branch, each opening its own PR. Or just type a single task in the chat to spin
-                  up one worker.
-                </Text>
-                <TextInput
-                  value={goal}
-                  onChangeText={setGoal}
-                  editable={state.phase !== 'planning'}
-                  placeholder="e.g. Add dark mode, a settings screen, and tests for the API…"
-                  placeholderTextColor={c.dim}
-                  multiline
-                  style={{ backgroundColor: c.card, borderRadius: 14, color: c.text, fontSize: 16, padding: 14, minHeight: 120, textAlignVertical: 'top' }}
-                />
-                {state.phase === 'planning' ? (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 14, backgroundColor: c.card, borderRadius: 12, padding: 12 }}>
-                    <ActivityIndicator color={c.accent} />
-                    <Text style={{ color: c.dim, fontSize: 13, marginLeft: 10, flex: 1 }} numberOfLines={3}>
-                      {state.narration ? state.narration.slice(-160) : 'Lucid is reading the repo and planning the fan-out…'}
-                    </Text>
-                  </View>
-                ) : (
-                  <View style={{ marginTop: 16, gap: 6 }}>
-                    <PrimaryButton label="Plan fan-out" onPress={() => repoId && plan(repoId, goal.trim())} c={c} disabled={!repoId || !goal.trim()} />
-                    <Text style={{ color: c.dim, fontSize: 12, paddingHorizontal: 2 }}>
-                      Lucid reads the repo and splits your goal into workers you can edit before they run.
-                    </Text>
-                    <View style={{ height: 6 }} />
-                    <PrimaryButton label="Set up workers myself" onPress={buildManually} c={c} tone="plain" />
-                    <Text style={{ color: c.dim, fontSize: 12, paddingHorizontal: 2 }}>
-                      Write each worker's task by hand instead.
-                    </Text>
-                  </View>
-                )}
-              </>
-            ) : null}
-
-            {showPlan && draft ? (
-              <>
-                <Text style={{ color: c.text, fontSize: 20, fontWeight: '700', marginTop: 6, marginBottom: 2 }}>
-                  Your workers
-                </Text>
-                <Text style={{ color: c.dim, fontSize: 13, marginBottom: 12, lineHeight: 18 }}>
-                  Edit each one, add or remove workers, then fan out — each runs on its own branch
-                  and opens its own PR.
-                </Text>
-                {draft.workers.map((w, i) => (
-                  <EditableWorkerRow
-                    key={w.workerId}
-                    w={w}
-                    index={i}
-                    c={c}
-                    onChange={(patch) => editWorker(w.workerId, patch)}
-                    onRemove={() => removeWorker(w.workerId)}
-                  />
-                ))}
-                <Pressable
-                  onPress={addWorker}
-                  style={{ borderWidth: 1, borderColor: c.border, borderStyle: 'dashed', borderRadius: 12, paddingVertical: 13, alignItems: 'center', marginTop: 10 }}
-                >
-                  <Text style={{ color: c.accent, fontSize: 14, fontWeight: '600' }}>+ Add a worker</Text>
-                </Pressable>
-                <View style={{ gap: 8, marginTop: 18 }}>
-                  <PrimaryButton label="Fan out & run" onPress={() => repoId && draft && run(repoId, goal.trim() || draft.goal, normalized(draft))} c={c} disabled={!canFanOut} />
-                  <PrimaryButton label="Fan out & chat first" onPress={() => repoId && draft && setup(repoId, goal.trim() || draft.goal, normalized(draft))} c={c} tone="plain" disabled={!canFanOut} />
-                  <Pressable onPress={startOver} style={{ alignItems: 'center', paddingVertical: 6 }}>
-                    <Text style={{ color: c.dim, fontSize: 13, fontWeight: '600' }}>Start over</Text>
-                  </Pressable>
-                </View>
-              </>
-            ) : null}
-
-            {showBoard && selectedLane ? (
+            {selectedLane ? (
               <WorkerDetail
                 lane={selectedLane}
                 c={c}
@@ -625,7 +432,7 @@ export function ConductorPanel({
                 onStart={() => repoId && briefWorker(repoId, selectedLane.workerId)}
                 onStop={() => stopWorker(selectedLane.workerId)}
               />
-            ) : showBoard ? (
+            ) : (
               <>
                 {state.flow === 'chat' && Object.values(state.workers).some((w) => w.status === 'queued') ? (
                   <Text style={{ color: c.dim, fontSize: 13, marginBottom: 6 }}>
@@ -652,11 +459,11 @@ export function ConductorPanel({
                   </Text>
                 ) : null}
               </>
-            ) : null}
+            )}
           </ScrollView>
           {/* Board bottom bar — pinned like a chat: contextual status, then the composer that
               keeps the fleet growing. Cards scroll above; this stays put. */}
-          {showBoard && !selectedLane ? (
+          {!selectedLane ? (
             <View style={{ borderTopWidth: 1, borderTopColor: c.border, paddingTop: 10 }}>
               {state.result ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>

@@ -343,7 +343,6 @@ export default function CodeScreen() {
   const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode));
   const [diagOpen, setDiagOpen] = React.useState(false);
   const [conductorOpen, setConductorOpen] = React.useState(false);
-  const [fleetSeed, setFleetSeed] = React.useState('');
   /** When a composer send spawns a worker, drill the fleet straight into its page (Q3). */
   const [fleetFocusWorker, setFleetFocusWorker] = React.useState<string | null>(null);
   const composerRef = React.useRef<LucidComposerHandle>(null);
@@ -624,14 +623,6 @@ export default function CodeScreen() {
               onChangeText={(t) => {
                 if (activeRepo != null) draftsRef.current[activeRepo] = t;
               }}
-              onFanOut={
-                activeRepo && activeMode !== 'in-place'
-                  ? () => {
-                      setFleetSeed(draftsRef.current[activeRepo] ?? '');
-                      setConductorOpen(true);
-                    }
-                  : undefined
-              }
               onStop={() => {
                 if (activeRepo) stop(activeRepo);
               }}
@@ -793,7 +784,6 @@ export default function CodeScreen() {
         visible={conductorOpen}
         repoId={activeRepo}
         dark={dark}
-        initialGoal={fleetSeed}
         onClose={() => setConductorOpen(false)}
         fleet={fleet}
         openToWorker={fleetFocusWorker}
