@@ -35,7 +35,7 @@ import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { PrListSheet } from '@/components/native/PrIndicator';
 import { FleetBoard } from '@/components/native/FleetBoard';
 import { useFleetAttentionStore } from '@/stores/fleetAttentionStore';
-import { useFleet, laneToMessages } from '@/hooks/useFleet';
+import { useFleet } from '@/hooks/useFleet';
 import { useGitHubMarkUri, MARK_SIZE } from '@/components/native/GitHubMark';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -437,10 +437,7 @@ export default function CodeScreen() {
   // Worktree with no worker drilled in = the radar board (its composer spawns workers). Drilled in =
   // that worker's own chat, its stream adapted into messages so it renders through this same surface.
   const showBoard = activeMode !== 'in-place' && !selectedWorker;
-  const workerMessages = React.useMemo(
-    () => (workerLane ? laneToMessages(workerLane) : EMPTY_MESSAGES),
-    [workerLane]
-  );
+  const workerMessages = workerLane?.messages ?? EMPTY_MESSAGES;
   const stopWorker = fleet.stopWorker;
   const inPlace = React.useMemo(() => inPlaceSupportOf(activeRow), [activeRow]);
   const activePrs = activeRepo ? prs[activeRepo] : undefined;
