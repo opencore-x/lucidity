@@ -324,6 +324,7 @@ export function ConductorPanel({
   dark,
   initialGoal,
   onClose,
+  fleet,
 }: {
   visible: boolean;
   repoId: string | null;
@@ -331,11 +332,14 @@ export function ConductorPanel({
   /** Seed the goal from the composer text when the sheet opens fresh. */
   initialGoal?: string;
   onClose: () => void;
+  /** The fleet state, lifted to the Code tab so its composer can spawn workers and its strip can
+   *  read the same lanes this sheet drills into. */
+  fleet: ReturnType<typeof useFleet>;
 }) {
   const c = palette(dark);
   const insets = useSafeAreaInsets();
   const { state, plan, run, setup, spawn, sendToWorker, briefWorker, briefAll, stopWorker, stopFleet, integrate, reset } =
-    useFleet();
+    fleet;
   const [spawnText, setSpawnText] = React.useState('');
   const addTask = () => {
     if (repoId && spawnText.trim()) {
