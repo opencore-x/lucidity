@@ -37,6 +37,8 @@ export interface ConductTurnRequest {
   images?: HarnessImage[];
   plan?: FleetPlan;
   resume?: string;
+  /** Skip the dogfood task graph (quick incremental spawn — the fleet UI tracks it anyway). */
+  ephemeral?: boolean;
 }
 
 type Api = { request<T>(endpoint: string, options?: RequestInit): Promise<T> };
@@ -269,12 +271,12 @@ async function runPhase(
       ...(extra?.diffStat ? { diffStat: extra.diffStat } : {}),
     });
   const sync = (workerId: string, status: WorkerStatus): Promise<void> =>
-    deps.api ? syncWorkerStatus(deps.api, workerId, status) : Promise.resolve();
+    deps.api && !req.ephemeral ? syncWorkerStatus(deps.api, workerId, status) : Promise.resolve();
 
-  // Dogfood: the goal + one subtask per worker (worker = subtask). Best-effort; a fleet still
-  // runs if the backlog can't be written.
+  // Dogfood: the goal + one subtask per worker (worker = subtask). Skipped for ephemeral spawns so
+  // quick incremental tasks don't spam the board. Best-effort; a fleet still runs if it can't write.
   let parentTaskId: string | undefined;
-  if (deps.api) {
+  if (deps.api && !req.ephemeral) {
     try {
       ({ parentTaskId } = await createFleetTasks(deps.api, plan, {
         projectId: deps.projectId,
