@@ -45,6 +45,15 @@ const STATUS_LABEL: Record<WorkerStatus, string> = {
   failed: 'Failed',
 };
 
+/** The board groups worker lanes under these status headers, active first, done last. */
+const STATUS_GROUPS: { key: string; label: string; statuses: WorkerStatus[] }[] = [
+  { key: 'working', label: 'WORKING', statuses: ['working'] },
+  { key: 'review', label: 'REVIEW', statuses: ['review'] },
+  { key: 'ready', label: 'READY', statuses: ['queued'] },
+  { key: 'blocked', label: 'NEEDS YOU', statuses: ['blocked', 'failed'] },
+  { key: 'done', label: 'DELIVERED', statuses: ['merged'] },
+];
+
 function palette(dark: boolean) {
   return {
     backdrop: 'rgba(0,0,0,0.45)',
@@ -153,18 +162,34 @@ function EditableWorkerRow({
   );
 }
 
-/** One worker lane on the fleet board (tappable → drill-down). */
-function WorkerLaneRow({ lane, c, onPress }: { lane: WorkerLane; c: Pal; onPress: () => void }) {
+/** One worker lane on the fleet board — a rounded glass card (tappable → drill-down). Under a
+ *  status group its per-row status label is dropped (the group header already says it). */
+function WorkerLaneRow({
+  lane,
+  c,
+  onPress,
+  grouped,
+}: {
+  lane: WorkerLane;
+  c: Pal;
+  onPress: () => void;
+  grouped?: boolean;
+}) {
   const stat = lane.diffStat;
   return (
-    <Pressable onPress={onPress} style={{ paddingVertical: 11, borderTopWidth: 1, borderTopColor: c.border }}>
+    <Pressable
+      onPress={onPress}
+      style={{ backgroundColor: c.card, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, marginTop: 6 }}
+    >
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
         <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: STATUS_COLOR[lane.status], marginRight: 8 }} />
         <Text style={{ color: c.text, fontSize: 15, fontWeight: '600', flex: 1 }} numberOfLines={1}>
           {lane.title}
         </Text>
         {lane.sending ? <ActivityIndicator size="small" color={c.accent} style={{ marginRight: 6 }} /> : null}
-        <Text style={{ color: STATUS_COLOR[lane.status], fontSize: 12, fontWeight: '600' }}>{STATUS_LABEL[lane.status]}</Text>
+        {grouped ? null : (
+          <Text style={{ color: STATUS_COLOR[lane.status], fontSize: 12, fontWeight: '600' }}>{STATUS_LABEL[lane.status]}</Text>
+        )}
         <Text style={{ color: c.dim, fontSize: 16, marginLeft: 6 }}>›</Text>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
@@ -585,9 +610,20 @@ export function ConductorPanel({
                     Each worker waits for you. Tap one to brief it in its own branch — or start them all below — then Deliver them as PRs when they're done.
                   </Text>
                 ) : null}
-                {Object.values(state.workers).map((lane) => (
-                  <WorkerLaneRow key={lane.workerId} lane={lane} c={c} onPress={() => setSelected(lane.workerId)} />
-                ))}
+                {STATUS_GROUPS.map((g) => {
+                  const lanes = Object.values(state.workers).filter((w) => g.statuses.includes(w.status));
+                  if (lanes.length === 0) return null;
+                  return (
+                    <View key={g.key} style={{ marginTop: 12 }}>
+                      <Text style={{ color: c.dim, fontSize: 11, fontWeight: '700', letterSpacing: 0.6 }}>
+                        {g.label} · {lanes.length}
+                      </Text>
+                      {lanes.map((lane) => (
+                        <WorkerLaneRow key={lane.workerId} lane={lane} c={c} grouped onPress={() => setSelected(lane.workerId)} />
+                      ))}
+                    </View>
+                  );
+                })}
                 {/* Keep adding work: each send spins up ANOTHER worker in parallel (its own PR). */}
                 <View
                   style={{
