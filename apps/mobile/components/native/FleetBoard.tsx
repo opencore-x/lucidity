@@ -44,21 +44,35 @@ const REMOVED = '#FF453A';
  * Workers are grouped by status; tapping a card drills into that worker's own chat. When empty it
  * teaches the Fleet model: each task you send becomes its own worker on its own branch + PR.
  */
+/** What the Lead did with your last message, and the one tap that overrules it. */
+export interface LeadNote {
+  /** 'thinking' while the Lead is still deciding — the message is already yours, not lost. */
+  state: 'thinking' | 'done';
+  /** The line the board shows: "New worker · Add CSV export", "Sent to Reports", or the answer. */
+  text: string;
+  /** Lucid's reply, when the message was a question about the fleet rather than work. */
+  answer?: string;
+  /** The correction, e.g. "Put on Reports" / "Make it a new worker". Absent → nothing to undo. */
+  correction?: { label: string; onPress: () => void };
+}
+
 export function FleetBoard({
   workers,
   onSelect,
   scheme,
   repoLabel,
+  lead,
 }: {
   workers: Record<string, WorkerLane>;
   onSelect: (workerId: string) => void;
   scheme: 'light' | 'dark';
   repoLabel: string;
+  lead?: LeadNote | null;
 }) {
   const fg = COLORS[scheme].foreground;
   const lanes = Object.values(workers);
 
-  if (lanes.length === 0) {
+  if (lanes.length === 0 && !lead) {
     return (
       <VStack
         spacing={10}
@@ -80,6 +94,7 @@ export function FleetBoard({
       spacing={8}
       alignment="leading"
       modifiers={[frame({ maxWidth: Infinity }), padding({ top: 12, bottom: 8 })]}>
+      {lead ? <LeadRow lead={lead} fg={fg} /> : null}
       {STATUS_GROUPS.map((g) => {
         const groupLanes = lanes.filter((w) => g.statuses.includes(w.status));
         if (groupLanes.length === 0) return null;
@@ -103,6 +118,49 @@ export function FleetBoard({
           </VStack>
         );
       })}
+    </VStack>
+  );
+}
+
+/**
+ * Where your last message went, and how to overrule it. The routing is eager — the work has
+ * already started by the time you read this — so the correction has to be one tap and has to
+ * really undo (the wrongly-spawned worker is stopped and removed, not left running).
+ */
+function LeadRow({ lead, fg }: { lead: LeadNote; fg: string }) {
+  return (
+    <VStack
+      spacing={6}
+      alignment="leading"
+      modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 6, bottom: 2 })]}>
+      <HStack spacing={8} modifiers={[frame({ maxWidth: Infinity })]}>
+        <Image
+          systemName={lead.state === 'thinking' ? 'ellipsis' : 'arrow.turn.down.right'}
+          size={11}
+          color={MUTED}
+        />
+        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 }), lineLimit(1)]}>
+          {lead.text}
+        </UIText>
+        <Spacer />
+        {lead.correction ? (
+          <UIText
+            modifiers={[
+              foregroundStyle(ACCENT),
+              font({ size: 12, weight: 'semibold' }),
+              lineLimit(1),
+              contentShape(shapes.rectangle()),
+              onTapGesture(lead.correction.onPress),
+            ]}>
+            {lead.correction.label}
+          </UIText>
+        ) : null}
+      </HStack>
+      {lead.answer ? (
+        <UIText modifiers={[foregroundStyle(fg), font({ size: 14 }), padding({ leading: 19 })]}>
+          {lead.answer}
+        </UIText>
+      ) : null}
     </VStack>
   );
 }

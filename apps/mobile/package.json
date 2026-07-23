@@ -11,7 +11,7 @@
     "ios:prod": "APP_ENV=production expo run:ios --device --configuration Release",
     "clean": "rm -rf .expo node_modules",
     "lint": "expo lint",
-    "test": "tsx --test lib/flightRecorder.test.ts lib/roomClient.test.ts"
+    "test": "tsx --test lib/flightRecorder.test.ts lib/roomClient.test.ts hooks/fleetLead.test.ts"
   },
   "dependencies": {
     "@clerk/clerk-expo": "^2.19.20",
