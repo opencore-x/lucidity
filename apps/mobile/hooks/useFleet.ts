@@ -385,6 +385,24 @@ export function useFleet() {
     [patchWorker],
   );
 
+  /**
+   * Take a worker off the board — the undo behind a misrouted message. Stops whatever it has in
+   * flight first, so a worker spawned a second ago on the wrong intent doesn't keep coding after
+   * you've said "no, put that on Reports". Its branch/worktree are left for the daemon to reclaim;
+   * a worker corrected this fast has nothing on them yet.
+   */
+  const removeWorker = React.useCallback((workerId: string) => {
+    const client = getSharedRoomClient();
+    const lane = stateRef.current.workers[workerId];
+    if (lane?.turnId) client?.stop(lane.turnId);
+    setState((s) => {
+      if (!s.workers[workerId]) return s;
+      const workers = { ...s.workers };
+      delete workers[workerId];
+      return { ...s, workers };
+    });
+  }, []);
+
   /** Stop a worker's in-flight chat turn (design-first). Its onCancelled settles the lane. */
   const stopWorker = React.useCallback((workerId: string) => {
     const client = getSharedRoomClient();
@@ -410,6 +428,7 @@ export function useFleet() {
     spawn,
     sendToWorker,
     deliver,
+    removeWorker,
     stopWorker,
     stopFleet,
     reset,

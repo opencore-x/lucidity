@@ -32,7 +32,8 @@ import {
 } from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { PrListSheet } from '@/components/native/PrIndicator';
-import { FleetBoard } from '@/components/native/FleetBoard';
+import { FleetBoard, type LeadNote } from '@/components/native/FleetBoard';
+import { decideRoute } from '@/hooks/fleetLead';
 import { useFleetAttentionStore } from '@/stores/fleetAttentionStore';
 import { useFleet } from '@/hooks/useFleet';
 import { useGitHubMarkUri, MARK_SIZE } from '@/components/native/GitHubMark';
@@ -334,6 +335,8 @@ export default function CodeScreen() {
   /** The worker whose own chat is open (worktree mode); null → the radar board. Replaces the old
    *  full-screen Fleet modal — the board and worker chats now live inside the Code screen itself. */
   const [selectedWorker, setSelectedWorker] = React.useState<string | null>(null);
+  // What the Lead did with the last board message (see `routeFromBoard`).
+  const [lead, setLead] = React.useState<LeadNote | null>(null);
   const composerRef = React.useRef<LucidComposerHandle>(null);
 
   // Fleet pull-back (#344): the fleet runs in the background; when a worker finishes/blocks while
@@ -356,6 +359,11 @@ export default function CodeScreen() {
   React.useEffect(() => {
     if (selectedWorker && !fleet.state.workers[selectedWorker]) setSelectedWorker(null);
   }, [selectedWorker, fleet.state.workers]);
+  // The Lead reads the roster when the message is sent, not when this screen last rendered.
+  const fleetRef = React.useRef(fleet.state);
+  fleetRef.current = fleet.state;
+  // A routing note belongs to the repo it was made in — switching repos shows another board.
+  React.useEffect(() => setLead(null), [activeRepo]);
   // A worker that has work on its branch but no PR can be delivered by hand — the case a spawn's
   // own delivery never covers because the run died and you steered it home instead. `prUrl` alone
   // gates "already delivered", so a run that ended `merged` with a FAILED PR still offers Deliver
@@ -532,6 +540,90 @@ export default function CodeScreen() {
    */
   const spawn = fleet.spawn;
   const sendToWorker = fleet.sendToWorker;
+  const removeWorker = fleet.removeWorker;
+
+  /**
+   * The Lead. A message typed at the board used to have exactly one fate — become a worker — so
+   * asking "what did worker 1 say?" spawned a worker that had never met worker 1. Now Lucid reads
+   * it against the roster first and either spawns, steers the worker already on that thread, or
+   * just answers. It routes EAGERLY (the work starts without asking permission) and shows what it
+   * did as a line with a one-tap correction, rather than making every send a decision.
+   */
+  const routeFromBoard = React.useCallback(
+    (repoId: string, prompt: string) => {
+      const lanes = Object.values(fleetRef.current.workers);
+      const titleOf = (id: string) => fleetRef.current.workers[id]?.title ?? 'that worker';
+      // Nothing running → nothing to route between. Skip the round-trip entirely.
+      if (lanes.length === 0) {
+        setLead(null);
+        spawn(repoId, prompt);
+        return;
+      }
+      setLead({ state: 'thinking', text: 'Working out where this goes…' });
+      void decideRoute(
+        prompt,
+        lanes.map((w) => ({
+          workerId: w.workerId,
+          title: w.title,
+          status: w.status,
+          lastReply: [...w.messages].reverse().find((m) => m.role === 'lucid' && m.text)?.text,
+        })),
+      ).then((decision) => {
+        if (decision.action === 'answer') {
+          setLead({
+            state: 'done',
+            text: 'Answered — no worker started',
+            answer: decision.answer,
+            // It read the message as a question. If it misread, the work is one tap away.
+            correction: {
+              label: 'Make it a task',
+              onPress: () => {
+                setLead({ state: 'done', text: 'New worker' });
+                spawn(repoId, prompt);
+              },
+            },
+          });
+          return;
+        }
+        if (decision.action === 'steer') {
+          const { workerId } = decision;
+          sendToWorker(repoId, workerId, prompt);
+          setLead({
+            state: 'done',
+            text: `Sent to ${titleOf(workerId)}`,
+            correction: {
+              label: 'Make it a new worker',
+              onPress: () => {
+                stopWorker(workerId); // it's already acting on the wrong instruction
+                setLead({ state: 'done', text: 'New worker' });
+                spawn(repoId, prompt);
+              },
+            },
+          });
+          return;
+        }
+        const spawnedId = spawn(repoId, prompt, decision.title);
+        const alt = decision.alternativeWorkerId;
+        setLead({
+          state: 'done',
+          text: `New worker · ${decision.title ?? prompt.split('\n')[0] ?? 'task'}`,
+          ...(alt && spawnedId
+            ? {
+                correction: {
+                  label: `Put on ${titleOf(alt)}`,
+                  onPress: () => {
+                    removeWorker(spawnedId); // stops it too — no agent left running on a misroute
+                    sendToWorker(repoId, alt, prompt);
+                    setLead({ state: 'done', text: `Sent to ${titleOf(alt)}` });
+                  },
+                },
+              }
+            : {}),
+        });
+      });
+    },
+    [spawn, sendToWorker, stopWorker, removeWorker]
+  );
   const submit = React.useCallback(
     (prompt: string, images?: ComposerImage[]) => {
       if (!activeRepo) return;
@@ -542,14 +634,16 @@ export default function CodeScreen() {
       }
       if (selectedWorker) {
         // Drilled into a worker → steer it; its follow-up runs in that worker's own worktree.
+        // Unambiguous: you're in its room, so nothing needs routing.
         sendToWorker(activeRepo, selectedWorker, prompt);
         return;
       }
-      // On the board → each task spins up its own worker (own worktree, own PR). Stay on the board
-      // so you can keep fanning out; the new card just appears. (Images aren't carried yet.)
-      spawn(activeRepo, prompt);
+      // On the board → the Lead decides. New work spawns a worker, a refinement steers the worker
+      // already doing it, and a question about the fleet is just answered. Whatever it picks shows
+      // as a line you can overrule in one tap. (Images aren't carried into a spawn yet.)
+      routeFromBoard(activeRepo, prompt);
     },
-    [activeRepo, activeMode, activeRow, code, spawn, sendToWorker, selectedWorker]
+    [activeRepo, activeMode, activeRow, code, routeFromBoard, sendToWorker, selectedWorker]
   );
 
   // Voice (#290/#291): mirror the Lucid tab — one mic in the composer, no mode toggle. Talk → the
@@ -677,6 +771,7 @@ export default function CodeScreen() {
                     onSelect={setSelectedWorker}
                     scheme={scheme}
                     repoLabel={activeRepo ? shortRepo(activeRepo) : 'this repo'}
+                    lead={lead}
                   />
                 ) : undefined
               }
