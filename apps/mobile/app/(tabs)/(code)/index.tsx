@@ -33,7 +33,7 @@ import {
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { PrListSheet } from '@/components/native/PrIndicator';
 import { FleetBoard, type LeadNote } from '@/components/native/FleetBoard';
-import { decideRoute } from '@/hooks/fleetLead';
+import { clampTitle, decideRoute } from '@/hooks/fleetLead';
 import { useFleetAttentionStore } from '@/stores/fleetAttentionStore';
 import { useFleet } from '@/hooks/useFleet';
 import { useGitHubMarkUri, MARK_SIZE } from '@/components/native/GitHubMark';
@@ -552,7 +552,10 @@ export default function CodeScreen() {
   const routeFromBoard = React.useCallback(
     (repoId: string, prompt: string) => {
       const lanes = Object.values(fleetRef.current.workers);
-      const titleOf = (id: string) => fleetRef.current.workers[id]?.title ?? 'that worker';
+      // Workers spawned before the Lead existed carry their whole brief as a title, and the note
+      // is one line — name them short enough that the correction beside it stays readable.
+      const titleOf = (id: string) =>
+        clampTitle(fleetRef.current.workers[id]?.title ?? 'that worker');
       // Nothing running → nothing to route between. Skip the round-trip entirely.
       if (lanes.length === 0) {
         setLead(null);
