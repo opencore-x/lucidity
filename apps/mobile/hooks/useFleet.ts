@@ -282,7 +282,8 @@ export function useFleet() {
         // One worker delivered; others may still be running or yet to be added — never end the fleet.
         onFleetDone: () => {},
       };
-      const id = client.conduct(repoId, 'run', trimmed, cb, singlePlan);
+      // ephemeral: a quick incremental spawn shouldn't create a parent task on the board.
+      const id = client.conduct(repoId, 'run', trimmed, cb, singlePlan, undefined, true);
       setState((s) => ({ ...s, conductTurnId: id }));
       return workerId;
     },

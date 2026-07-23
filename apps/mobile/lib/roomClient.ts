@@ -895,10 +895,11 @@ export class LucidRoomClient {
     prompt: string,
     cb: AskCallbacks,
     plan?: FleetPlan,
-    resume?: string
+    resume?: string,
+    ephemeral?: boolean
   ): string {
     return this.enqueue(
-      { kind: 'conduct', repoId, phase, prompt, plan, resume },
+      { kind: 'conduct', repoId, phase, prompt, plan, resume, ephemeral },
       cb,
       CODE_FIRST_TOKEN_TIMEOUT
     );

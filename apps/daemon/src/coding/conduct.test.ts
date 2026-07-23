@@ -177,6 +177,43 @@ test('run phase: dispatches workers, integrates cleanly, reports a full fleet_do
   }
 });
 
+test('run phase: ephemeral skips the dogfood task graph', async () => {
+  const repo = initRepo();
+  const baseDir = tmpBase();
+  try {
+    const tasks: any[] = [];
+    const api = {
+      async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+        if (endpoint === '/api/tasks' && options.method === 'POST') {
+          tasks.push(JSON.parse(String(options.body)));
+          return { id: 'x' } as T;
+        }
+        return {} as T;
+      },
+    };
+    const events: any[] = [];
+    await runConductTurn(
+      { id: '019f861a-abfe-71ed-bd9c-aec5eb795934', repoId: 'osm', phase: 'run', prompt: 'quick', plan: plan(), ephemeral: true },
+      {
+        repos: [{ id: 'osm', path: repo }],
+        executor: fakeExecutor(''),
+        send: (o) => events.push(o),
+        api,
+        baseDir,
+        maxParallel: 2,
+        runWorker: fakeWorker((id) => ({ file: `${id}.txt`, content: `x ${id}\n` })),
+        openPr: async () => ({ url: 'https://github.com/x/y/pull/1' }),
+      },
+    );
+    assert.equal(tasks.length, 0, 'no board tasks created for an ephemeral run');
+    const done = events.find((e) => e.type === 'fleet_done');
+    assert.equal(done.delivered, 2, 'but the workers still deliver their PRs');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
 test('run phase: overlapping workers each get their own PR (no local merge, no conflict)', async () => {
   const repo = initRepo();
   const baseDir = tmpBase();

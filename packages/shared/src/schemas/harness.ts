@@ -178,6 +178,9 @@ export const ConductRequestSchema = HarnessRequestBase.extend({
   plan: FleetPlanSchema.optional(),
   /** Conductor (lead) session id to continue its planning conversation across turns. */
   resume: z.string().optional(),
+  /** Skip the dogfood task graph (no parent/subtask on the board). Set for quick incremental
+   *  spawns so the board isn't spammed with a parent per task; the fleet UI tracks them anyway. */
+  ephemeral: z.boolean().optional(),
 });
 
 // Stop an in-flight request (the phone's stop button). `targetId` is the original
