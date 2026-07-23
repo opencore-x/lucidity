@@ -629,79 +629,65 @@ export function ConductorPanel({
                     </View>
                   );
                 })}
-                {/* Keep adding work: each send spins up ANOTHER worker in parallel (its own PR). */}
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 8,
-                    marginTop: 12,
-                    borderTopWidth: 1,
-                    borderTopColor: c.border,
-                    paddingTop: 12,
-                  }}
-                >
-                  <TextInput
-                    value={spawnText}
-                    onChangeText={setSpawnText}
-                    placeholder="Add another task — spins up a new worker…"
-                    placeholderTextColor={c.dim}
-                    style={{ flex: 1, backgroundColor: c.card, borderRadius: 10, color: c.text, fontSize: 14, paddingHorizontal: 12, paddingVertical: 10 }}
-                    onSubmitEditing={addTask}
-                    returnKeyType="send"
-                  />
-                  <Pressable
-                    onPress={addTask}
-                    hitSlop={8}
-                    disabled={!spawnText.trim()}
-                    style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: spawnText.trim() ? c.accent : c.chip, alignItems: 'center', justifyContent: 'center' }}
-                  >
-                    <Text style={{ color: spawnText.trim() ? '#fff' : c.dim, fontSize: 22, fontWeight: '700', marginTop: -2 }}>+</Text>
-                  </Pressable>
-                </View>
-                {state.result ? (
-                  <View style={{ backgroundColor: c.card, borderRadius: 14, padding: 14, marginTop: 16 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                      <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: '#22c55e', alignItems: 'center', justifyContent: 'center', marginRight: 9 }}>
-                        <Text style={{ color: '#fff', fontSize: 13, fontWeight: '800' }}>✓</Text>
-                      </View>
-                      <Text style={{ color: c.text, fontSize: 15, fontWeight: '700', flex: 1 }}>
-                        {state.result.delivered} of {state.result.total} delivered
-                      </Text>
-                    </View>
-                    <Text style={{ color: c.dim, fontSize: 12, marginTop: 8 }}>
-                      Each worker opened its own PR — open them from the workers above.
-                    </Text>
-                    <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
-                      <PrimaryButton label="Done" onPress={startOver} c={c} tone="plain" />
-                    </View>
-                  </View>
-                ) : state.flow === 'chat' ? (
-                  <>
-                    {Object.values(state.workers).some((w) => w.status === 'queued') ? (
-                      <View style={{ flexDirection: 'row', marginTop: 16 }}>
-                        <PrimaryButton label="▶ Start all workers" onPress={() => repoId && briefAll(repoId)} c={c} />
-                      </View>
-                    ) : null}
-                    <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
-                      <PrimaryButton label="Start over" onPress={startOver} c={c} tone="plain" />
-                      <PrimaryButton label="Deliver as PRs" onPress={confirmMerge} c={c} />
-                    </View>
-                  </>
-                ) : (
-                  <View style={{ marginTop: 12 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                      <ActivityIndicator color={c.accent} />
-                      <Text style={{ color: c.dim, fontSize: 13, marginLeft: 8 }}>Running the fleet…</Text>
-                    </View>
-                    <View style={{ flexDirection: 'row', marginTop: 12 }}>
-                      <PrimaryButton label="Stop fleet" onPress={stopFleet} c={c} tone="plain" />
-                    </View>
-                  </View>
-                )}
+                {Object.keys(state.workers).length === 0 ? (
+                  <Text style={{ color: c.dim, fontSize: 13, marginTop: 20, textAlign: 'center' }}>
+                    No workers yet — describe a task below to spin one up.
+                  </Text>
+                ) : null}
               </>
             ) : null}
           </ScrollView>
+          {/* Board bottom bar — pinned like a chat: contextual status, then the composer that
+              keeps the fleet growing. Cards scroll above; this stays put. */}
+          {showBoard && !selectedLane ? (
+            <View style={{ borderTopWidth: 1, borderTopColor: c.border, paddingTop: 10 }}>
+              {state.result ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
+                  <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: '#22c55e', alignItems: 'center', justifyContent: 'center', marginRight: 8 }}>
+                    <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>✓</Text>
+                  </View>
+                  <Text style={{ color: c.text, fontSize: 13, fontWeight: '600', flex: 1 }} numberOfLines={1}>
+                    {state.result.delivered} of {state.result.total} delivered · each has its own PR
+                  </Text>
+                  <Pressable onPress={startOver} hitSlop={8}>
+                    <Text style={{ color: c.accent, fontSize: 13, fontWeight: '600' }}>Done</Text>
+                  </Pressable>
+                </View>
+              ) : state.flow === 'chat' ? (
+                <View style={{ flexDirection: 'row', gap: 10, marginBottom: 10 }}>
+                  {Object.values(state.workers).some((w) => w.status === 'queued') ? (
+                    <PrimaryButton label="▶ Start all" onPress={() => repoId && briefAll(repoId)} c={c} />
+                  ) : null}
+                  <PrimaryButton label="Deliver as PRs" onPress={confirmMerge} c={c} />
+                </View>
+              ) : state.phase === 'running' ? (
+                <View style={{ alignItems: 'center', marginBottom: 8 }}>
+                  <Pressable onPress={stopFleet} hitSlop={8}>
+                    <Text style={{ color: c.dim, fontSize: 12, fontWeight: '600' }}>■ Stop the fleet</Text>
+                  </Pressable>
+                </View>
+              ) : null}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <TextInput
+                  value={spawnText}
+                  onChangeText={setSpawnText}
+                  placeholder="Describe another task — spins up a worker…"
+                  placeholderTextColor={c.dim}
+                  style={{ flex: 1, backgroundColor: c.card, borderRadius: 12, color: c.text, fontSize: 15, paddingHorizontal: 14, paddingVertical: 11 }}
+                  onSubmitEditing={addTask}
+                  returnKeyType="send"
+                />
+                <Pressable
+                  onPress={addTask}
+                  hitSlop={8}
+                  disabled={!spawnText.trim()}
+                  style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: spawnText.trim() ? c.accent : c.chip, alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <Text style={{ color: spawnText.trim() ? '#fff' : c.dim, fontSize: 20, fontWeight: '700' }}>↑</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
         </View>
       </KeyboardAvoidingView>
     </Modal>
