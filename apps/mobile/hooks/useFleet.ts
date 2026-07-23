@@ -48,6 +48,8 @@ export interface WorkerLane {
   /** This worker's own PR once delivered (per-feature delivery); `prError` if it couldn't open. */
   prUrl?: string;
   prError?: string;
+  /** A `deliver()` turn is in flight for this worker. */
+  delivering?: boolean;
 }
 
 export interface FleetState {
@@ -342,6 +344,47 @@ export function useFleet() {
     [appendDelta, patchWorker, pushTurn, patchLastLucid],
   );
 
+  /**
+   * Deliver ONE worker as its own PR, on demand.
+   *
+   * A spawn delivers itself: `run` ends by opening the worker's PR. But a worker you had to STEER
+   * — its spawn died on a dropped socket, or it stopped to ask something and you talked it the
+   * rest of the way — never reaches that tail, because a steer is a plain `code` turn. Its commits
+   * would sit on `fleet/<repo>/<workerId>` with no way out of the app. This runs the daemon's
+   * `integrate` phase against a one-worker plan: the same openFleetPr + worktree reclaim the auto
+   * path uses, just triggered by you instead of by the end of a run.
+   */
+  const deliver = React.useCallback(
+    (repoId: string, workerId: string) => {
+      const client = getSharedRoomClient();
+      const lane = stateRef.current.workers[workerId];
+      if (!client || !lane || lane.delivering) return;
+      patchWorker(workerId, { delivering: true, prError: undefined });
+      const plan: FleetPlan = {
+        goal: lane.title,
+        workers: [
+          { workerId, title: lane.title, brief: lane.brief, ownedPaths: [], mergeOrder: 1 },
+        ],
+      };
+      const cb: AskCallbacks = {
+        onDelta: () => {},
+        onWorkerPr: (wid, meta) =>
+          patchWorker(wid, {
+            ...(meta.url ? { prUrl: meta.url } : {}),
+            ...(meta.error ? { prError: meta.error } : {}),
+          }),
+        onWorkerStatus: (wid, status) => patchWorker(wid, { status }),
+        onDone: () => patchWorker(workerId, { delivering: false }),
+        onCancelled: () => patchWorker(workerId, { delivering: false }),
+        onError: (m) => patchWorker(workerId, { delivering: false, prError: m }),
+      };
+      // ephemeral: delivering an existing worker must not mint another task graph.
+      const id = client.conduct(repoId, 'integrate', lane.title, cb, plan, undefined, true);
+      setState((s) => ({ ...s, conductTurnId: id }));
+    },
+    [patchWorker],
+  );
+
   /** Stop a worker's in-flight chat turn (design-first). Its onCancelled settles the lane. */
   const stopWorker = React.useCallback((workerId: string) => {
     const client = getSharedRoomClient();
@@ -366,6 +409,7 @@ export function useFleet() {
     state,
     spawn,
     sendToWorker,
+    deliver,
     stopWorker,
     stopFleet,
     reset,

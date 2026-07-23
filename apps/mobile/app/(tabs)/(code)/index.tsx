@@ -356,6 +356,16 @@ export default function CodeScreen() {
   React.useEffect(() => {
     if (selectedWorker && !fleet.state.workers[selectedWorker]) setSelectedWorker(null);
   }, [selectedWorker, fleet.state.workers]);
+  // A worker that has work on its branch but no PR can be delivered by hand — the case a spawn's
+  // own delivery never covers because the run died and you steered it home instead. `prUrl` alone
+  // gates "already delivered", so a run that ended `merged` with a FAILED PR still offers Deliver
+  // as a retry; a worker that only ever answered a question has no branch and offers nothing.
+  const canDeliverWorker =
+    !!workerLane &&
+    !workerLane.prUrl &&
+    workerLane.status !== 'queued' &&
+    workerLane.status !== 'working' &&
+    !!(workerLane.diff || workerLane.diffStat || workerLane.branch);
 
   // Mirror "needs attention" counts into the store so the tab badge + tab-bar accessory pull-back
   // keep working now that the ConductorPanel effect that used to write them is gone.
@@ -621,6 +631,21 @@ export default function CodeScreen() {
                   hitSlop={10}
                   style={{ paddingHorizontal: 8 }}>
                   <Text style={{ color: '#0a84ff', fontSize: 15, fontWeight: '600' }}>PR ↗</Text>
+                </Pressable>
+              ) : canDeliverWorker ? (
+                <Pressable
+                  onPress={() => activeRepo && fleet.deliver(activeRepo, workerLane.workerId)}
+                  disabled={workerLane.delivering}
+                  hitSlop={10}
+                  style={{ paddingHorizontal: 8 }}>
+                  <Text
+                    style={{
+                      color: workerLane.delivering ? '#8e8e93' : '#0a84ff',
+                      fontSize: 15,
+                      fontWeight: '600',
+                    }}>
+                    {workerLane.delivering ? 'Delivering…' : 'Deliver'}
+                  </Text>
                 </Pressable>
               ) : null
             ) : (
