@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert, Linking, Pressable, Text, View } from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import type { WorkspaceMode } from '@lucidity/shared';
 import { Stack, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -34,7 +34,17 @@ import {
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { PrListSheet } from '@/components/native/PrIndicator';
 import { ConductorPanel } from '@/components/native/ConductorPanel';
-import { useFleetAttentionStore, fleetNewsSummary } from '@/stores/fleetAttentionStore';
+import { useFleetAttentionStore } from '@/stores/fleetAttentionStore';
+
+/** Status → dot color for the Code chat's inline workers strip (mirrors ConductorPanel). */
+const FLEET_DOT: Record<string, string> = {
+  queued: '#9ca3af',
+  working: '#0a84ff',
+  review: '#f59e0b',
+  merged: '#22c55e',
+  blocked: '#ef4444',
+  failed: '#ef4444',
+};
 import { useGitHubMarkUri, MARK_SIZE } from '@/components/native/GitHubMark';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -339,6 +349,7 @@ export default function CodeScreen() {
   const fleetBlocked = useFleetAttentionStore((s) => s.blocked);
   const fleetDone = useFleetAttentionStore((s) => s.done);
   const fleetOpenRequested = useFleetAttentionStore((s) => s.openRequested);
+  const fleetLanes = useFleetAttentionStore((s) => s.lanes);
   const fleetNews = fleetReview > 0 || fleetBlocked > 0 || fleetDone;
   React.useEffect(() => {
     if (fleetOpenRequested && useFleetAttentionStore.getState().consumeOpen()) {
@@ -727,21 +738,36 @@ export default function CodeScreen() {
         result={activePrs}
         dark={dark}
       />
-      {/* Fleet pull-back: when the fleet has news while its sheet is closed, a tap-to-reopen glass
-          pill drops below the header. From another tab, the tab-bar accessory reopens it instead. */}
-      {activeRepo && fleetNews && !conductorOpen ? (
-        <View
-          pointerEvents="box-none"
-          style={{ position: 'absolute', left: 0, right: 0, top: headerHeight + 6, alignItems: 'center' }}
-        >
-          <Host matchContents colorScheme={scheme}>
-            <Button
-              label={`Fleet · ${fleetNewsSummary({ review: fleetReview, blocked: fleetBlocked, done: fleetDone })}`}
-              systemImage={fleetBlocked > 0 ? 'exclamationmark.triangle.fill' : 'person.2.fill'}
+      {/* Workers strip — the fleet's dashboard folded into the Code chat. A horizontal row of the
+          active workers (status dot + title) that scrolls behind nothing and sits under the header;
+          tap any chip to open the full-screen Fleet. Shows whenever a fleet is active and its sheet
+          is closed. (Cross-tab, the tab-bar accessory still handles pull-back.) */}
+      {activeRepo && fleetLanes.length > 0 && !conductorOpen ? (
+        <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: headerHeight + 4 }}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: 12, gap: 6, alignItems: 'center' }}
+          >
+            <Pressable
               onPress={() => setConductorOpen(true)}
-              modifiers={[buttonStyle('glassProminent')]}
-            />
-          </Host>
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#0a84ff', borderRadius: 16, paddingHorizontal: 11, paddingVertical: 6 }}
+            >
+              <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>Fleet · {fleetLanes.length}</Text>
+            </Pressable>
+            {fleetLanes.map((l) => (
+              <Pressable
+                key={l.workerId}
+                onPress={() => setConductorOpen(true)}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: dark ? '#1c1c1f' : '#eef0f3', borderRadius: 16, paddingHorizontal: 10, paddingVertical: 6, maxWidth: 170 }}
+              >
+                <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: FLEET_DOT[l.status] ?? '#9ca3af' }} />
+                <Text numberOfLines={1} style={{ color: dark ? '#f5f5f5' : '#111114', fontSize: 12, fontWeight: '600' }}>
+                  {l.title}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
         </View>
       ) : null}
       {/* Fleet: fan-out is triggered from the composer (the person.2 button beside Send) — no

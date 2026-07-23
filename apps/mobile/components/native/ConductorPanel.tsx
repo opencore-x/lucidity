@@ -357,6 +357,20 @@ export function ConductorPanel({
     });
   }, [visible, state.workers, state.phase]);
 
+  // Mirror the worker lanes ALWAYS (even while the sheet is open), so the Code chat can render an
+  // inline workers strip — the dashboard, folded into the chat. Empty once the fleet is reset.
+  React.useEffect(() => {
+    useFleetAttentionStore
+      .getState()
+      .setLanes(
+        Object.values(state.workers).map((w) => ({
+          workerId: w.workerId,
+          title: w.title,
+          status: w.status,
+        })),
+      );
+  }, [state.workers]);
+
   const [goal, setGoal] = React.useState('');
   const [draft, setDraft] = React.useState<FleetPlan | null>(null);
   const [selected, setSelected] = React.useState<string | null>(null);

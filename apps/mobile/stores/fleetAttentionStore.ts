@@ -1,4 +1,12 @@
 import { create } from 'zustand';
+import type { WorkerStatus } from '@lucidity/shared';
+
+/** A worker lane, mirrored for the Code chat's inline workers strip. */
+export interface FleetLane {
+  workerId: string;
+  title: string;
+  status: WorkerStatus;
+}
 
 /**
  * Cross-tab pull-back for the Fleet (#344).
@@ -20,7 +28,11 @@ interface FleetAttentionState {
   done: boolean;
   /** Set by the accessory to ask the Code tab to reopen the full-screen Fleet. */
   openRequested: boolean;
+  /** The current fleet's worker lanes, mirrored ALWAYS (even while open) so the Code chat can show
+   *  an inline workers strip. Empty when there's no active fleet. */
+  lanes: FleetLane[];
   set: (s: { review: number; blocked: number; done: boolean }) => void;
+  setLanes: (lanes: FleetLane[]) => void;
   requestOpen: () => void;
   /** Read-and-clear the reopen request; returns whether one was pending. */
   consumeOpen: () => boolean;
@@ -32,7 +44,9 @@ export const useFleetAttentionStore = create<FleetAttentionState>((set, get) => 
   blocked: 0,
   done: false,
   openRequested: false,
+  lanes: [],
   set: ({ review, blocked, done }) => set({ review, blocked, done }),
+  setLanes: (lanes) => set({ lanes }),
   requestOpen: () => set({ openRequested: true }),
   consumeOpen: () => {
     const was = get().openRequested;
