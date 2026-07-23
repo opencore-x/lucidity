@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { uuidv7 } from 'uuidv7';
 import type { FleetPlan, WorkerStatus } from '@lucidity/shared';
 import { getSharedRoomClient, type AskCallbacks } from '@/lib/roomClient';
 
@@ -222,6 +223,72 @@ export function useFleet() {
     [startFleet],
   );
 
+  // Incremental: add ONE more worker to the running fleet WITHOUT resetting the others — fires a
+  // one-worker auto run that delivers its own PR. This is "keep telling Lucid what you want": each
+  // call spins up another agent in parallel. Because per-feature delivery makes workers fully
+  // independent, a spawn is just a run with a single-worker plan; the lanes accumulate here.
+  const spawn = React.useCallback(
+    (repoId: string, brief: string, title?: string): string | null => {
+      const client = getSharedRoomClient();
+      if (!client) {
+        setState((s) => ({ ...s, phase: 'error', error: 'Not connected to Lucid.' }));
+        return null;
+      }
+      const trimmed = brief.trim();
+      if (!trimmed) return null;
+      const workerId = uuidv7();
+      const laneTitle = (title?.trim() || trimmed.split('\n')[0] || 'New task').slice(0, 80);
+      const singlePlan: FleetPlan = {
+        goal: laneTitle,
+        workers: [
+          {
+            workerId,
+            title: laneTitle,
+            brief: trimmed,
+            ownedPaths: [],
+            mergeOrder: Object.keys(stateRef.current.workers).length + 1,
+          },
+        ],
+      };
+      setState((s) => ({
+        ...s,
+        phase: 'running',
+        flow: 'auto',
+        repoId,
+        workers: {
+          ...s.workers,
+          [workerId]: { workerId, title: laneTitle, brief: trimmed, status: 'working', transcript: '' },
+        },
+        result: undefined,
+      }));
+      const cb: AskCallbacks = {
+        onDelta: () => {},
+        onDone: () => {},
+        onError: (m) => patchWorker(workerId, { status: 'failed', detail: m }),
+        onFleetPlan: (p) => {
+          for (const pw of p.workers) client.subscribeWorker(pw.workerId, autoWorkerCb(pw.workerId));
+        },
+        onWorkerStatus: (wid, status, meta) =>
+          patchWorker(wid, {
+            status,
+            ...(meta.detail ? { detail: meta.detail } : {}),
+            ...(meta.diffStat ? { diffStat: meta.diffStat } : {}),
+          }),
+        onWorkerPr: (wid, meta) =>
+          patchWorker(wid, {
+            ...(meta.url ? { prUrl: meta.url } : {}),
+            ...(meta.error ? { prError: meta.error } : {}),
+          }),
+        // One worker delivered; others may still be running or yet to be added — never end the fleet.
+        onFleetDone: () => {},
+      };
+      const id = client.conduct(repoId, 'run', trimmed, cb, singlePlan);
+      setState((s) => ({ ...s, conductTurnId: id }));
+      return workerId;
+    },
+    [autoWorkerCb, patchWorker],
+  );
+
   // Design-first: chat one worker. Continues its session (resume) so it's a real conversation, in
   // its own fleet/<repo>/<workerId> worktree. Its frames come back on the code turn's own id.
   const sendToWorker = React.useCallback(
@@ -341,6 +408,7 @@ export function useFleet() {
     plan,
     run,
     setup,
+    spawn,
     sendToWorker,
     briefWorker,
     briefAll,
