@@ -294,12 +294,17 @@ function WorkerDetail({
             <Text style={{ color: '#ef4444', fontSize: 13, fontWeight: '600' }}>Stop</Text>
           </Pressable>
         ) : null}
-        <Text style={{ color: STATUS_COLOR[lane.status], fontSize: 12, fontWeight: '600' }}>{STATUS_LABEL[lane.status]}</Text>
+        <View style={{ backgroundColor: c.chip, borderRadius: 8, paddingHorizontal: 9, paddingVertical: 3, flexDirection: 'row', alignItems: 'center' }}>
+          <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: STATUS_COLOR[lane.status], marginRight: 5 }} />
+          <Text style={{ color: STATUS_COLOR[lane.status], fontSize: 11, fontWeight: '700' }}>{STATUS_LABEL[lane.status]}</Text>
+        </View>
       </View>
       <ScrollView style={{ maxHeight: 320 }} keyboardShouldPersistTaps="handled">
-        <Text style={{ color: c.dim, fontSize: 13, fontStyle: 'italic', marginBottom: 6 }}>{lane.brief}</Text>
+        <Text style={{ color: c.dim, fontSize: 13, fontStyle: 'italic', marginBottom: 8 }}>{lane.brief}</Text>
         {lane.transcript ? (
-          <Text style={{ color: c.text, fontSize: 13, lineHeight: 19 }}>{lane.transcript.trim()}</Text>
+          <View style={{ backgroundColor: c.card, borderRadius: 12, padding: 12 }}>
+            <Text style={{ color: c.text, fontSize: 13, lineHeight: 19 }}>{lane.transcript.trim()}</Text>
+          </View>
         ) : canChat ? (
           <Pressable
             onPress={onStart}
@@ -655,11 +660,16 @@ export function ConductorPanel({
                   </Pressable>
                 </View>
                 {state.result ? (
-                  <View style={{ marginTop: 14 }}>
-                    <Text style={{ color: c.text, fontSize: 14, fontWeight: '600' }}>
-                      {state.result.delivered} of {state.result.total} delivered as pull requests
-                    </Text>
-                    <Text style={{ color: c.dim, fontSize: 12, marginTop: 6 }}>
+                  <View style={{ backgroundColor: c.card, borderRadius: 14, padding: 14, marginTop: 16 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: '#22c55e', alignItems: 'center', justifyContent: 'center', marginRight: 9 }}>
+                        <Text style={{ color: '#fff', fontSize: 13, fontWeight: '800' }}>✓</Text>
+                      </View>
+                      <Text style={{ color: c.text, fontSize: 15, fontWeight: '700', flex: 1 }}>
+                        {state.result.delivered} of {state.result.total} delivered
+                      </Text>
+                    </View>
+                    <Text style={{ color: c.dim, fontSize: 12, marginTop: 8 }}>
                       Each worker opened its own PR — open them from the workers above.
                     </Text>
                     <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
