@@ -1160,6 +1160,7 @@ export function ChatSurface({
   dark,
   suggestions,
   fab,
+  transcriptOverride,
   topInset = 0,
   bottomInset = 0,
   voice,
@@ -1204,6 +1205,11 @@ export function ChatSurface({
    *  above the composer on the right, so they ride up with the keyboard. Several stack into a
    *  column, last one nearest the composer. */
   fab?: React.ReactNode;
+  /** SwiftUI @expo/ui content ONLY (renders inside this surface's Host, like `fab` and the
+   *  suggestion pills — no RN nodes, no inner Host). When set it REPLACES the messages/suggestions
+   *  block; the composer, fabs, keyboard, and bottom reserve are untouched. The Fleet board rides
+   *  in here so the worktree screen keeps the Code chrome. */
+  transcriptOverride?: React.ReactNode;
   /** Height of the transparent blur header the scroll extends *under*. Applied as top padding
    *  on the scroll CONTENT (not an outer view) so the first row clears the header while older
    *  rows scroll up beneath it and get blurred by `headerBlurEffect` — the native fade. */
@@ -1425,7 +1431,9 @@ export function ChatSurface({
                 setComposerHidden(false);
               }),
             ]}>
-            {messages.length === 0 ? (
+            {transcriptOverride ? (
+              transcriptOverride
+            ) : messages.length === 0 ? (
               suggestions && suggestions.length > 0 ? (
                 // Educate on an empty transcript: an intro line + tappable glass pills that
                 // prefill the composer (never auto-send), left-aligned as a menu of examples.
