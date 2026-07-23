@@ -540,32 +540,42 @@ export function ConductorPanel({
 
             {showComposer ? (
               <>
+                <Text style={{ color: c.text, fontSize: 20, fontWeight: '700', marginTop: 6 }}>
+                  Fan out a goal
+                </Text>
+                <Text style={{ color: c.dim, fontSize: 13, marginTop: 4, marginBottom: 14, lineHeight: 18 }}>
+                  Describe something bigger and Lucid splits it into parallel workers — each on its
+                  own branch, each opening its own PR. Or just type a single task in the chat to spin
+                  up one worker.
+                </Text>
                 <TextInput
                   value={goal}
                   onChangeText={setGoal}
                   editable={state.phase !== 'planning'}
-                  placeholder="Describe a goal to fan out — or a list of tasks…"
+                  placeholder="e.g. Add dark mode, a settings screen, and tests for the API…"
                   placeholderTextColor={c.dim}
                   multiline
-                  style={{ backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.border, color: c.text, fontSize: 15, padding: 12, minHeight: 90, textAlignVertical: 'top' }}
+                  style={{ backgroundColor: c.card, borderRadius: 14, color: c.text, fontSize: 16, padding: 14, minHeight: 120, textAlignVertical: 'top' }}
                 />
                 {state.phase === 'planning' ? (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 12 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 14, backgroundColor: c.card, borderRadius: 12, padding: 12 }}>
                     <ActivityIndicator color={c.accent} />
-                    <Text style={{ color: c.dim, fontSize: 13, marginLeft: 8, flex: 1 }} numberOfLines={2}>
-                      {state.narration ? state.narration.slice(-120) : 'Planning the fan-out…'}
+                    <Text style={{ color: c.dim, fontSize: 13, marginLeft: 10, flex: 1 }} numberOfLines={3}>
+                      {state.narration ? state.narration.slice(-160) : 'Lucid is reading the repo and planning the fan-out…'}
                     </Text>
                   </View>
                 ) : (
-                  <>
-                    <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
-                      <PrimaryButton label="Assign work" onPress={buildManually} c={c} tone="plain" />
-                      <PrimaryButton label="Plan fan-out" onPress={() => repoId && plan(repoId, goal.trim())} c={c} disabled={!repoId || !goal.trim()} />
-                    </View>
-                    <Text style={{ color: c.dim, fontSize: 12, marginTop: 8 }}>
-                      Assign work to set up workers yourself, or let Lucid plan the fan-out from your goal.
+                  <View style={{ marginTop: 16, gap: 6 }}>
+                    <PrimaryButton label="Plan fan-out" onPress={() => repoId && plan(repoId, goal.trim())} c={c} disabled={!repoId || !goal.trim()} />
+                    <Text style={{ color: c.dim, fontSize: 12, paddingHorizontal: 2 }}>
+                      Lucid reads the repo and splits your goal into workers you can edit before they run.
                     </Text>
-                  </>
+                    <View style={{ height: 6 }} />
+                    <PrimaryButton label="Set up workers myself" onPress={buildManually} c={c} tone="plain" />
+                    <Text style={{ color: c.dim, fontSize: 12, paddingHorizontal: 2 }}>
+                      Write each worker's task by hand instead.
+                    </Text>
+                  </View>
                 )}
               </>
             ) : null}
