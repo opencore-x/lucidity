@@ -329,8 +329,15 @@ export function ConductorPanel({
 }) {
   const c = palette(dark);
   const insets = useSafeAreaInsets();
-  const { state, plan, run, setup, sendToWorker, briefWorker, briefAll, stopWorker, stopFleet, integrate, reset } =
+  const { state, plan, run, setup, spawn, sendToWorker, briefWorker, briefAll, stopWorker, stopFleet, integrate, reset } =
     useFleet();
+  const [spawnText, setSpawnText] = React.useState('');
+  const addTask = () => {
+    if (repoId && spawnText.trim()) {
+      spawn(repoId, spawnText.trim());
+      setSpawnText('');
+    }
+  };
 
   // Cross-tab pull-back (#344): mirror what the fleet needs while you're NOT looking at it into a
   // global store, so the tab-bar accessory + the Code tab can pull you back. Cleared the instant
@@ -550,6 +557,36 @@ export function ConductorPanel({
                 {Object.values(state.workers).map((lane) => (
                   <WorkerLaneRow key={lane.workerId} lane={lane} c={c} onPress={() => setSelected(lane.workerId)} />
                 ))}
+                {/* Keep adding work: each send spins up ANOTHER worker in parallel (its own PR). */}
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 8,
+                    marginTop: 12,
+                    borderTopWidth: 1,
+                    borderTopColor: c.border,
+                    paddingTop: 12,
+                  }}
+                >
+                  <TextInput
+                    value={spawnText}
+                    onChangeText={setSpawnText}
+                    placeholder="Add another task — spins up a new worker…"
+                    placeholderTextColor={c.dim}
+                    style={{ flex: 1, backgroundColor: c.card, borderRadius: 10, color: c.text, fontSize: 14, paddingHorizontal: 12, paddingVertical: 10 }}
+                    onSubmitEditing={addTask}
+                    returnKeyType="send"
+                  />
+                  <Pressable
+                    onPress={addTask}
+                    hitSlop={8}
+                    disabled={!spawnText.trim()}
+                    style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: spawnText.trim() ? c.accent : c.chip, alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <Text style={{ color: spawnText.trim() ? '#fff' : c.dim, fontSize: 22, fontWeight: '700', marginTop: -2 }}>+</Text>
+                  </Pressable>
+                </View>
                 {state.result ? (
                   <View style={{ marginTop: 14 }}>
                     <Text style={{ color: c.text, fontSize: 14, fontWeight: '600' }}>
