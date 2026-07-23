@@ -327,7 +327,7 @@ export default function CodeScreen() {
   } = useLucid();
   // Fleet state lifted here (from the ConductorPanel modal) so the worktree-mode composer can
   // spawn workers and the sheet drills into the same lanes. #121: fleet is worktree-only.
-  const fleet = useFleet();
+  const fleet = useFleet(activeRepo);
   const messages = activeRepo != null ? (sessions[activeRepo] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
   const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode));

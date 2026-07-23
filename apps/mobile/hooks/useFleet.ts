@@ -9,6 +9,11 @@ import type { AskMessage } from '@/hooks/useLucidAsk';
  * The workers running on one repo. Kept OUT of the giant useLucidAsk provider — it borrows the
  * shared room client and drives the `conduct` protocol itself.
  *
+ * State is keyed by repo (like useLucidAsk's `sessions[activeRepo]`): the Code screen stays mounted
+ * across repo switches, so a single flat map would show one repo's board under another's. Each repo
+ * gets its own `FleetState`; `useFleet(activeRepo)` returns that repo's slice. Worker frames still
+ * route by globally-unique `workerId`, so the per-worker patchers just find the owning repo bucket.
+ *
  * Lanes accumulate: each message at the board `spawn()`s another worker (a one-worker `conduct
  * run` that delivers its own PR), and `sendToWorker()` steers one you've drilled into. A worker's
  * frames arrive two ways — a spawn streams under `requestId === workerId` (subscribed here), a
@@ -59,6 +64,14 @@ const INITIAL: FleetState = {
   workers: {},
 };
 
+/** Find the repo bucket that owns a worker. Worker ids are globally-unique uuidv7, so this is
+ *  unambiguous — it lets the per-worker patchers stay repo-agnostic (a frame carries only a
+ *  workerId, not the repo it was spawned on). */
+function repoOfWorker(byRepo: Record<string, FleetState>, workerId: string): string | undefined {
+  for (const rid in byRepo) if (byRepo[rid]!.workers[workerId]) return rid;
+  return undefined;
+}
+
 function toolVerb(name: string): string {
   return name === 'Read'
     ? 'Reading a file…'
@@ -78,24 +91,31 @@ function lastLine(s: string): string | undefined {
     .pop();
 }
 
-export function useFleet() {
-  const [state, setState] = React.useState<FleetState>(INITIAL);
-  const stateRef = React.useRef(state);
-  stateRef.current = state;
+export function useFleet(activeRepo: string | null | undefined) {
+  const [byRepo, setByRepo] = React.useState<Record<string, FleetState>>({});
+  const byRepoRef = React.useRef(byRepo);
+  byRepoRef.current = byRepo;
+  const state = (activeRepo ? byRepo[activeRepo] : undefined) ?? INITIAL;
 
   const patchWorker = React.useCallback((id: string, patch: Partial<WorkerLane>) => {
-    setState((s) =>
-      s.workers[id]
-        ? { ...s, workers: { ...s.workers, [id]: { ...s.workers[id]!, ...patch } } }
-        : s,
-    );
+    setByRepo((all) => {
+      const rid = repoOfWorker(all, id);
+      if (!rid) return all;
+      const fs = all[rid]!;
+      return {
+        ...all,
+        [rid]: { ...fs, workers: { ...fs.workers, [id]: { ...fs.workers[id]!, ...patch } } },
+      };
+    });
   }, []);
 
   // Apply `fn` to a worker's last lucid message — where a running turn's text/tools/diff/state land.
   const patchLastLucid = React.useCallback((id: string, fn: (m: AskMessage) => AskMessage) => {
-    setState((s) => {
-      const lane = s.workers[id];
-      if (!lane) return s;
+    setByRepo((all) => {
+      const rid = repoOfWorker(all, id);
+      if (!rid) return all;
+      const fs = all[rid]!;
+      const lane = fs.workers[id]!;
       const msgs = lane.messages;
       let li = -1;
       for (let i = msgs.length - 1; i >= 0; i--) {
@@ -104,10 +124,13 @@ export function useFleet() {
           break;
         }
       }
-      if (li < 0) return s;
+      if (li < 0) return all;
       const next = msgs.slice();
       next[li] = fn(next[li]!);
-      return { ...s, workers: { ...s.workers, [id]: { ...lane, messages: next } } };
+      return {
+        ...all,
+        [rid]: { ...fs, workers: { ...fs.workers, [id]: { ...lane, messages: next } } },
+      };
     });
   }, []);
 
@@ -116,20 +139,25 @@ export function useFleet() {
   const pushTurn = React.useCallback((id: string, userText: string) => {
     const userId = uuidv7();
     const lucidId = uuidv7();
-    setState((s) => {
-      const lane = s.workers[id];
-      if (!lane) return s;
+    setByRepo((all) => {
+      const rid = repoOfWorker(all, id);
+      if (!rid) return all;
+      const fs = all[rid]!;
+      const lane = fs.workers[id]!;
       return {
-        ...s,
-        workers: {
-          ...s.workers,
-          [id]: {
-            ...lane,
-            messages: [
-              ...lane.messages,
-              { id: userId, role: 'user', text: userText },
-              { id: lucidId, role: 'lucid', text: '', state: 'streaming' },
-            ],
+        ...all,
+        [rid]: {
+          ...fs,
+          workers: {
+            ...fs.workers,
+            [id]: {
+              ...lane,
+              messages: [
+                ...lane.messages,
+                { id: userId, role: 'user', text: userText },
+                { id: lucidId, role: 'lucid', text: '', state: 'streaming' },
+              ],
+            },
           },
         },
       };
@@ -137,9 +165,11 @@ export function useFleet() {
   }, []);
 
   const appendDelta = React.useCallback((id: string, t: string) => {
-    setState((s) => {
-      const lane = s.workers[id];
-      if (!lane) return s;
+    setByRepo((all) => {
+      const rid = repoOfWorker(all, id);
+      if (!rid) return all;
+      const fs = all[rid]!;
+      const lane = fs.workers[id]!;
       const msgs = lane.messages;
       let li = -1;
       for (let i = msgs.length - 1; i >= 0; i--) {
@@ -148,15 +178,18 @@ export function useFleet() {
           break;
         }
       }
-      if (li < 0) return s;
+      if (li < 0) return all;
       const next = msgs.slice();
       const text = next[li]!.text + t;
       next[li] = { ...next[li]!, text };
       return {
-        ...s,
-        workers: {
-          ...s.workers,
-          [id]: { ...lane, messages: next, detail: lastLine(text)?.slice(0, 90) ?? lane.detail },
+        ...all,
+        [rid]: {
+          ...fs,
+          workers: {
+            ...fs.workers,
+            [id]: { ...lane, messages: next, detail: lastLine(text)?.slice(0, 90) ?? lane.detail },
+          },
         },
       };
     });
@@ -196,7 +229,10 @@ export function useFleet() {
     (repoId: string, brief: string, title?: string): string | null => {
       const client = getSharedRoomClient();
       if (!client) {
-        setState((s) => ({ ...s, phase: 'error', error: 'Not connected to Lucid.' }));
+        setByRepo((all) => ({
+          ...all,
+          [repoId]: { ...(all[repoId] ?? INITIAL), phase: 'error', error: 'Not connected to Lucid.' },
+        }));
         return null;
       }
       const trimmed = brief.trim();
@@ -216,30 +252,35 @@ export function useFleet() {
             title: laneTitle,
             brief: trimmed,
             ownedPaths: [],
-            mergeOrder: Object.keys(stateRef.current.workers).length + 1,
+            mergeOrder: Object.keys(byRepoRef.current[repoId]?.workers ?? {}).length + 1,
           },
         ],
       };
-      setState((s) => ({
-        ...s,
-        phase: 'running',
-        flow: 'auto',
-        repoId,
-        workers: {
-          ...s.workers,
-          [workerId]: {
-            workerId,
-            title: laneTitle,
-            brief: trimmed,
-            status: 'working',
-            messages: [
-              { id: briefMsgId, role: 'user', text: trimmed },
-              { id: replyMsgId, role: 'lucid', text: '', state: 'streaming' },
-            ],
+      setByRepo((all) => {
+        const prev = all[repoId] ?? INITIAL;
+        return {
+          ...all,
+          [repoId]: {
+            ...prev,
+            phase: 'running',
+            repoId,
+            workers: {
+              ...prev.workers,
+              [workerId]: {
+                workerId,
+                title: laneTitle,
+                brief: trimmed,
+                status: 'working',
+                messages: [
+                  { id: briefMsgId, role: 'user', text: trimmed },
+                  { id: replyMsgId, role: 'lucid', text: '', state: 'streaming' },
+                ],
+              },
+            },
+            result: undefined,
           },
-        },
-        result: undefined,
-      }));
+        };
+      });
       const cb: AskCallbacks = {
         onDelta: () => {},
         onDone: () => {},
@@ -272,7 +313,10 @@ export function useFleet() {
       };
       // ephemeral: a quick incremental spawn shouldn't create a parent task on the board.
       const id = client.conduct(repoId, 'run', trimmed, cb, singlePlan, undefined, true);
-      setState((s) => ({ ...s, conductTurnId: id }));
+      setByRepo((all) => ({
+        ...all,
+        [repoId]: { ...(all[repoId] ?? INITIAL), conductTurnId: id },
+      }));
       return workerId;
     },
     [autoWorkerCb, patchWorker, patchLastLucid],
@@ -285,7 +329,7 @@ export function useFleet() {
     (repoId: string, workerId: string, prompt: string) => {
       const client = getSharedRoomClient();
       if (!client) return;
-      const resume = stateRef.current.workers[workerId]?.resume;
+      const resume = byRepoRef.current[repoId]?.workers[workerId]?.resume;
       patchWorker(workerId, { status: 'working', sending: true, detail: undefined });
       pushTurn(workerId, prompt); // a real user bubble + a fresh streaming lucid bubble
       const cb: AskCallbacks = {
@@ -341,7 +385,7 @@ export function useFleet() {
   const deliver = React.useCallback(
     (repoId: string, workerId: string) => {
       const client = getSharedRoomClient();
-      const lane = stateRef.current.workers[workerId];
+      const lane = byRepoRef.current[repoId]?.workers[workerId];
       if (!client || !lane || lane.delivering) return;
       patchWorker(workerId, { delivering: true, prError: undefined });
       const plan: FleetPlan = {
@@ -364,7 +408,10 @@ export function useFleet() {
       };
       // ephemeral: delivering an existing worker must not mint another task graph.
       const id = client.conduct(repoId, 'integrate', lane.title, cb, plan, undefined, true);
-      setState((s) => ({ ...s, conductTurnId: id }));
+      setByRepo((all) => ({
+        ...all,
+        [repoId]: { ...(all[repoId] ?? INITIAL), conductTurnId: id },
+      }));
     },
     [patchWorker],
   );
@@ -377,35 +424,53 @@ export function useFleet() {
    */
   const removeWorker = React.useCallback((workerId: string) => {
     const client = getSharedRoomClient();
-    const lane = stateRef.current.workers[workerId];
+    const rid = repoOfWorker(byRepoRef.current, workerId);
+    if (!rid) return;
+    const lane = byRepoRef.current[rid]!.workers[workerId];
     if (lane?.turnId) client?.stop(lane.turnId);
-    setState((s) => {
-      if (!s.workers[workerId]) return s;
-      const workers = { ...s.workers };
+    setByRepo((all) => {
+      const fs = all[rid];
+      if (!fs?.workers[workerId]) return all;
+      const workers = { ...fs.workers };
       delete workers[workerId];
-      return { ...s, workers };
+      return { ...all, [rid]: { ...fs, workers } };
     });
   }, []);
 
   /** Stop a worker's in-flight chat turn (design-first). Its onCancelled settles the lane. */
   const stopWorker = React.useCallback((workerId: string) => {
     const client = getSharedRoomClient();
-    const lane = stateRef.current.workers[workerId];
+    const rid = repoOfWorker(byRepoRef.current, workerId);
+    const lane = rid ? byRepoRef.current[rid]!.workers[workerId] : undefined;
     if (!client || !lane?.turnId) return;
     client.stop(lane.turnId);
   }, []);
 
-  /** Stop the whole fleet (auto run / integrate) — cancels the conduct turn, which makes the
-   *  daemon bail before integration. */
+  /** Stop the whole fleet (auto run / integrate) on the active repo — cancels its conduct turn,
+   *  which makes the daemon bail before integration. */
   const stopFleet = React.useCallback(() => {
     const client = getSharedRoomClient();
-    const id = stateRef.current.conductTurnId;
-    if (!client || !id) return;
+    if (!client || !activeRepo) return;
+    const id = byRepoRef.current[activeRepo]?.conductTurnId;
+    if (!id) return;
     client.stop(id);
-    setState((s) => ({ ...s, phase: s.phase === 'running' ? 'done' : s.phase }));
-  }, []);
+    setByRepo((all) => {
+      const fs = all[activeRepo];
+      if (!fs) return all;
+      return { ...all, [activeRepo]: { ...fs, phase: fs.phase === 'running' ? 'done' : fs.phase } };
+    });
+  }, [activeRepo]);
 
-  const reset = React.useCallback(() => setState(INITIAL), []);
+  /** Clear the active repo's board. */
+  const reset = React.useCallback(() => {
+    if (!activeRepo) return;
+    setByRepo((all) => {
+      if (!all[activeRepo]) return all;
+      const next = { ...all };
+      delete next[activeRepo];
+      return next;
+    });
+  }, [activeRepo]);
 
   return {
     state,
