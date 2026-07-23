@@ -530,9 +530,31 @@ test('conduct → routes to the conductHandler with phase, prompt, and plan', as
       images: undefined,
       plan: undefined,
       resume: undefined,
+      ephemeral: undefined,
     },
   ]);
   assert.equal(sent.length, 0, 'the handler replies, not the dispatcher');
+});
+
+// This hop used to copy the conduct fields by hand and forget `ephemeral`, so every quick spawn
+// minted a parent task + subtask no matter what the phone asked for. conduct.ts honours the flag,
+// so testing it there passed while the wire path silently dropped it — assert it HERE.
+test('conduct → forwards the ephemeral flag to the conductHandler', async () => {
+  const { deps } = harness();
+  const seen: { ephemeral?: boolean }[] = [];
+  deps.conductHandler = async (req) => void seen.push(req);
+  await dispatchRequest(
+    JSON.stringify({
+      id: rid(23),
+      kind: 'conduct',
+      repoId: 'r',
+      phase: 'run',
+      prompt: 'quick spawn',
+      ephemeral: true,
+    }),
+    deps,
+  );
+  assert.equal(seen[0]?.ephemeral, true);
 });
 
 test('conduct → errors cleanly when the conductor is not enabled', async () => {
