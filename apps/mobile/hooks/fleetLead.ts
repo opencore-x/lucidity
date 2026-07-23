@@ -67,6 +67,17 @@ export function buildLeadPrompt(message: string, workers: LeadWorkerView[]): str
   ].join('\n');
 }
 
+/**
+ * A card title has one line to say which worker this is. The prompt asks for six words and the
+ * chat model cheerfully returns the whole brief back, so clamp it here instead of trusting it —
+ * the board is unreadable when every card is a paragraph.
+ */
+export function clampTitle(raw: string): string {
+  const words = raw.trim().replace(/\s+/g, ' ').split(' ');
+  const short = words.slice(0, 6).join(' ');
+  return (short.length > 44 ? `${short.slice(0, 43).trimEnd()}…` : short) || raw.trim();
+}
+
 /** Pull the decision out of a reply that may be wrapped in prose or a code fence. */
 export function parseLeadDecision(
   raw: string,
@@ -98,7 +109,9 @@ export function parseLeadDecision(
   if (o.action === 'spawn') {
     return {
       action: 'spawn',
-      ...(typeof o.title === 'string' && o.title.trim() ? { title: o.title.trim() } : {}),
+      ...(typeof o.title === 'string' && o.title.trim()
+        ? { title: clampTitle(o.title) }
+        : {}),
       ...(known(o.alternativeWorkerId)
         ? { alternativeWorkerId: known(o.alternativeWorkerId)! }
         : {}),
