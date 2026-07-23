@@ -127,7 +127,7 @@ function EditableWorkerRow({
   onRemove: () => void;
 }) {
   return (
-    <View style={{ paddingVertical: 10, borderTopWidth: 1, borderTopColor: c.border }}>
+    <View style={{ backgroundColor: c.card, borderRadius: 12, padding: 12, marginTop: 8 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
         <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: c.chip, alignItems: 'center', justifyContent: 'center', marginRight: 8 }}>
           <Text style={{ color: c.dim, fontSize: 11, fontWeight: '700' }}>{index + 1}</Text>
@@ -149,7 +149,7 @@ function EditableWorkerRow({
         placeholder="What should this worker do?"
         placeholderTextColor={c.dim}
         multiline
-        style={{ color: c.dim, fontSize: 13, backgroundColor: c.card, borderRadius: 8, padding: 8, minHeight: 54, textAlignVertical: 'top' }}
+        style={{ color: c.text, fontSize: 13, backgroundColor: c.sheet, borderRadius: 8, padding: 8, minHeight: 54, textAlignVertical: 'top' }}
       />
       {w.ownedPaths.length > 0 ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
@@ -582,8 +582,12 @@ export function ConductorPanel({
 
             {showPlan && draft ? (
               <>
-                <Text style={{ color: c.dim, fontSize: 13, marginBottom: 2 }}>
-                  Edit the tasks, add or remove workers, then fan out.
+                <Text style={{ color: c.text, fontSize: 20, fontWeight: '700', marginTop: 6, marginBottom: 2 }}>
+                  Your workers
+                </Text>
+                <Text style={{ color: c.dim, fontSize: 13, marginBottom: 12, lineHeight: 18 }}>
+                  Edit each one, add or remove workers, then fan out — each runs on its own branch
+                  and opens its own PR.
                 </Text>
                 {draft.workers.map((w, i) => (
                   <EditableWorkerRow
@@ -595,15 +599,18 @@ export function ConductorPanel({
                     onRemove={() => removeWorker(w.workerId)}
                   />
                 ))}
-                <Pressable onPress={addWorker} style={{ paddingVertical: 12, marginTop: 4 }}>
-                  <Text style={{ color: c.accent, fontSize: 14, fontWeight: '600' }}>+ Add worker</Text>
+                <Pressable
+                  onPress={addWorker}
+                  style={{ borderWidth: 1, borderColor: c.border, borderStyle: 'dashed', borderRadius: 12, paddingVertical: 13, alignItems: 'center', marginTop: 10 }}
+                >
+                  <Text style={{ color: c.accent, fontSize: 14, fontWeight: '600' }}>+ Add a worker</Text>
                 </Pressable>
-                <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
-                  <PrimaryButton label="Start over" onPress={startOver} c={c} tone="plain" />
-                  <PrimaryButton label="Fan out & chat" onPress={() => repoId && draft && setup(repoId, goal.trim() || draft.goal, normalized(draft))} c={c} disabled={!canFanOut} />
-                </View>
-                <View style={{ flexDirection: 'row', marginTop: 10 }}>
-                  <PrimaryButton label="Fan out & run (auto)" onPress={() => repoId && draft && run(repoId, goal.trim() || draft.goal, normalized(draft))} c={c} tone="plain" disabled={!canFanOut} />
+                <View style={{ gap: 8, marginTop: 18 }}>
+                  <PrimaryButton label="Fan out & run" onPress={() => repoId && draft && run(repoId, goal.trim() || draft.goal, normalized(draft))} c={c} disabled={!canFanOut} />
+                  <PrimaryButton label="Fan out & chat first" onPress={() => repoId && draft && setup(repoId, goal.trim() || draft.goal, normalized(draft))} c={c} tone="plain" disabled={!canFanOut} />
+                  <Pressable onPress={startOver} style={{ alignItems: 'center', paddingVertical: 6 }}>
+                    <Text style={{ color: c.dim, fontSize: 13, fontWeight: '600' }}>Start over</Text>
+                  </Pressable>
                 </View>
               </>
             ) : null}
