@@ -2,8 +2,7 @@ import { useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { milestonesApi } from '@/api/milestones';
 import { useToastStore } from '@/stores/toastStore';
-import type { Milestone } from '@lucidity/shared';
-import type { Task } from '@lucidity/shared';
+import type { Milestone, Task } from '@lucidity/shared';
 
 const UNDO_DELAY = 4000;
 
