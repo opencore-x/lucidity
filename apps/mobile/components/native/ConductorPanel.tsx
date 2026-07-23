@@ -259,6 +259,11 @@ function WorkerDetail({
         <Text style={{ color: c.text, fontSize: 16, fontWeight: '700', flex: 1 }} numberOfLines={1}>
           {lane.title}
         </Text>
+        {lane.prUrl ? (
+          <Pressable onPress={() => Linking.openURL(lane.prUrl!)} hitSlop={8} style={{ marginRight: 10 }}>
+            <Text style={{ color: c.accent, fontSize: 13, fontWeight: '600' }}>Open PR ↗</Text>
+          </Pressable>
+        ) : null}
         {lane.sending ? (
           <Pressable onPress={onStop} hitSlop={8} style={{ marginRight: 10 }}>
             <Text style={{ color: '#ef4444', fontSize: 13, fontWeight: '600' }}>Stop</Text>
@@ -289,26 +294,26 @@ function WorkerDetail({
         ) : null}
         {lane.diff ? <DiffView diff={lane.diff} c={c} /> : null}
       </ScrollView>
-      {canChat ? (
-        <View style={{ flexDirection: 'row', alignItems: 'flex-end', marginTop: 10, gap: 8 }}>
-          <TextInput
-            value={input}
-            onChangeText={setInput}
-            editable={!lane.sending}
-            placeholder="Tell this worker what to do…"
-            placeholderTextColor={c.dim}
-            multiline
-            style={{ flex: 1, backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.border, color: c.text, fontSize: 14, padding: 10, maxHeight: 100 }}
-          />
-          <Pressable
-            onPress={send}
-            disabled={!input.trim() || lane.sending}
-            style={{ backgroundColor: c.accent, opacity: !input.trim() || lane.sending ? 0.5 : 1, borderRadius: 12, paddingVertical: 11, paddingHorizontal: 16 }}
-          >
-            <Text style={{ color: '#fff', fontWeight: '600' }}>Send</Text>
-          </Pressable>
-        </View>
-      ) : null}
+      {/* Steer/refine ANY worker by drilling in and talking to it (its follow-up runs in its own
+          worktree). Available regardless of flow — this is how you refine a worker's work. */}
+      <View style={{ flexDirection: 'row', alignItems: 'flex-end', marginTop: 10, gap: 8 }}>
+        <TextInput
+          value={input}
+          onChangeText={setInput}
+          editable={!lane.sending}
+          placeholder="Tell this worker what to do next…"
+          placeholderTextColor={c.dim}
+          multiline
+          style={{ flex: 1, backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.border, color: c.text, fontSize: 14, padding: 10, maxHeight: 100 }}
+        />
+        <Pressable
+          onPress={send}
+          disabled={!input.trim() || lane.sending}
+          style={{ backgroundColor: c.accent, opacity: !input.trim() || lane.sending ? 0.5 : 1, borderRadius: 12, paddingVertical: 11, paddingHorizontal: 16 }}
+        >
+          <Text style={{ color: '#fff', fontWeight: '600' }}>Send</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
