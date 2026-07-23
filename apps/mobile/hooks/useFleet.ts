@@ -2,28 +2,20 @@ import * as React from 'react';
 import { uuidv7 } from 'uuidv7';
 import type { FleetPlan, WorkerStatus } from '@lucidity/shared';
 import { getSharedRoomClient, type AskCallbacks } from '@/lib/roomClient';
+import { clampTitle } from '@/hooks/fleetLead';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 
 /**
- * State for one conductor fan-out. Kept OUT of the giant useLucidAsk provider — it borrows the
- * shared room client and drives the `conduct` protocol. Two flows:
- *  - AUTO ("fan out & run"): `run()` dispatches every worker to code and integrates — hands-off.
- *  - DESIGN-FIRST ("fan out & chat"): `setup()` creates the worktrees without coding; you
- *    `sendToWorker()` to chat each one into shape (it codes as you direct); `integrate()` merges.
+ * The workers running on one repo. Kept OUT of the giant useLucidAsk provider — it borrows the
+ * shared room client and drives the `conduct` protocol itself.
  *
- * A worker's frames route two different ways: in AUTO they arrive under `requestId === workerId`
- * (subscribed here); in CHAT they arrive under a `code` turn's own id (the code() callback). Both
- * update the same lane.
+ * Lanes accumulate: each message at the board `spawn()`s another worker (a one-worker `conduct
+ * run` that delivers its own PR), and `sendToWorker()` steers one you've drilled into. A worker's
+ * frames arrive two ways — a spawn streams under `requestId === workerId` (subscribed here), a
+ * steer under its own `code` turn's id — and both land in the same lane.
  */
 
-export type FleetPhase =
-  | 'idle'
-  | 'planning'
-  | 'planned'
-  | 'ready' // design-first: workers created, ready to brief
-  | 'running'
-  | 'done'
-  | 'error';
+export type FleetPhase = 'idle' | 'running' | 'done' | 'error';
 
 export interface WorkerLane {
   workerId: string;
@@ -54,28 +46,17 @@ export interface WorkerLane {
 
 export interface FleetState {
   phase: FleetPhase;
-  /** Which flow is live once fanned out. */
-  flow: 'auto' | 'chat' | null;
-  /** The conduct turn's request id (auto run / integrate), so the whole fleet can be stopped. */
+  /** The conduct turn's request id, so the whole fleet can be stopped. */
   conductTurnId?: string;
-  goal: string;
   repoId?: string;
-  plan?: FleetPlan;
-  /** The lead's planning narration (deltas), shown while a plan forms. */
-  narration: string;
   workers: Record<string, WorkerLane>;
-  conflicts: { workerId: string; paths: string[]; message: string }[];
   result?: { delivered: number; total: number };
   error?: string;
 }
 
 const INITIAL: FleetState = {
   phase: 'idle',
-  flow: null,
-  goal: '',
-  narration: '',
   workers: {},
-  conflicts: [],
 };
 
 function toolVerb(name: string): string {
@@ -223,7 +204,10 @@ export function useFleet() {
       const workerId = uuidv7();
       const briefMsgId = uuidv7();
       const replyMsgId = uuidv7();
-      const laneTitle = (title?.trim() || trimmed.split('\n')[0] || 'New task').slice(0, 80);
+      // The Lead names a worker when it routed one, but the FIRST worker on a board skips routing
+      // (nothing to route between) — so without clamping here, worker 1 wears its whole brief on
+      // the card while every worker after it gets a short name.
+      const laneTitle = clampTitle(title?.trim() || trimmed.split('\n')[0] || 'New task');
       const singlePlan: FleetPlan = {
         goal: laneTitle,
         workers: [

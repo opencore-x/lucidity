@@ -1168,7 +1168,6 @@ export function ChatSurface({
   voice,
   readOnly = false,
   composerRole = 'chat',
-  onFanOut,
 }: {
   messages: AskMessage[];
   emptyHint: string;
@@ -1198,8 +1197,6 @@ export function ChatSurface({
   /** Which model/effort pair the composer's pill edits — `code` on the Code tab, `chat`
    *  (default) for Ask Lucid. */
   composerRole?: ModelRole;
-  /** Code tab only: show a fan-out button in the composer that opens the Fleet. */
-  onFanOut?: () => void;
   scheme: 'dark' | 'light';
   dark: boolean;
   suggestions?: Suggestion[];
@@ -1620,7 +1617,6 @@ export function ChatSurface({
                 onChangeText={onChangeText}
                 voice={voice}
                 role={composerRole}
-                onFanOut={onFanOut}
               />
             </VStack>
           </VStack>
