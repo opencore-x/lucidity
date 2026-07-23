@@ -325,6 +325,7 @@ export function ConductorPanel({
   initialGoal,
   onClose,
   fleet,
+  openToWorker,
 }: {
   visible: boolean;
   repoId: string | null;
@@ -335,6 +336,8 @@ export function ConductorPanel({
   /** The fleet state, lifted to the Code tab so its composer can spawn workers and its strip can
    *  read the same lanes this sheet drills into. */
   fleet: ReturnType<typeof useFleet>;
+  /** When set, drill straight into this worker's page on open (a composer spawn lands here). */
+  openToWorker?: string | null;
 }) {
   const c = palette(dark);
   const insets = useSafeAreaInsets();
@@ -383,6 +386,11 @@ export function ConductorPanel({
   const [goal, setGoal] = React.useState('');
   const [draft, setDraft] = React.useState<FleetPlan | null>(null);
   const [selected, setSelected] = React.useState<string | null>(null);
+  // A composer spawn asks us to drill straight into the new worker's page (Q3). Fires on each new
+  // spawn (openToWorker is a fresh workerId each time), never fighting a manual back-out.
+  React.useEffect(() => {
+    if (openToWorker) setSelected(openToWorker);
+  }, [openToWorker]);
 
   // On open, seed the goal from what you already typed in the composer (fresh sheet only).
   React.useEffect(() => {

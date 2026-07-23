@@ -344,6 +344,8 @@ export default function CodeScreen() {
   const [diagOpen, setDiagOpen] = React.useState(false);
   const [conductorOpen, setConductorOpen] = React.useState(false);
   const [fleetSeed, setFleetSeed] = React.useState('');
+  /** When a composer send spawns a worker, drill the fleet straight into its page (Q3). */
+  const [fleetFocusWorker, setFleetFocusWorker] = React.useState<string | null>(null);
   const composerRef = React.useRef<LucidComposerHandle>(null);
 
   // Fleet pull-back (#344): the fleet runs in the background; when a worker finishes/blocks while
@@ -519,9 +521,10 @@ export default function CodeScreen() {
         return;
       }
       // Worktree = the fleet command center: each task spins up its own worker (its own worktree,
-      // its own PR). Spawn it and open the fleet so you land on your worker; drilling in steers it.
-      // (Images aren't carried into a spawn yet.)
-      spawn(activeRepo, prompt);
+      // its own PR). Spawn it and drill straight into ITS page (Q3 — the worker mental model), so
+      // you watch it work. (Images aren't carried into a spawn yet.)
+      const workerId = spawn(activeRepo, prompt);
+      setFleetFocusWorker(workerId);
       setConductorOpen(true);
     },
     [activeRepo, activeMode, activeRow, code, spawn]
@@ -793,6 +796,7 @@ export default function CodeScreen() {
         initialGoal={fleetSeed}
         onClose={() => setConductorOpen(false)}
         fleet={fleet}
+        openToWorker={fleetFocusWorker}
       />
     </View>
   );
