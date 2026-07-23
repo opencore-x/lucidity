@@ -100,6 +100,8 @@ export type ConductHandler = (
     images?: HarnessImage[];
     plan?: FleetPlan;
     resume?: string;
+    /** A quick incremental spawn: skip the dogfood task graph (no parent task, no subtask). */
+    ephemeral?: boolean;
   },
   ctx: { send: (obj: unknown) => void; signal?: AbortSignal },
 ) => Promise<void>;
@@ -530,6 +532,9 @@ export async function dispatchRequest(
               images: req.images,
               plan: req.plan,
               resume: req.resume,
+              // Forward it or a quick spawn silently mints a parent task + subtask anyway: the
+              // phone sends `ephemeral`, conduct honours it, and this hop used to drop it.
+              ephemeral: req.ephemeral,
             },
             { send, signal },
           ),
