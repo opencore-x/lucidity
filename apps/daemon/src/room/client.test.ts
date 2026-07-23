@@ -4,9 +4,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExecutorStreamEvent, LucidHarness } from '@lucidity/runtime';
+import WebSocket from 'ws';
 import {
   createHeartbeat,
   dispatchRequest,
+  needsRedial,
   roomUrl,
   type DispatchDeps,
 } from './client.js';
@@ -858,4 +860,28 @@ test('attention → a failed compose keeps the cached board rather than nulling 
 
   const resp = sent.at(-1) as { board: { boards: { text: string }[] } | null };
   assert.equal(resp.board?.boards[0]?.text, 'Cached board.');
+});
+
+// The daemon once sat out of the room for 11 minutes after a Wi-Fi switch: a bare socket error,
+// no 'close' behind it, and reconnection hung off 'close' alone. These pin the rule that decides
+// whether to dial again, so a dead-but-healthy daemon can't come back.
+test('needsRedial → dials when there is no socket at all', () => {
+  assert.equal(needsRedial({ stopped: false, readyState: undefined, reconnectPending: false }), true);
+});
+
+test('needsRedial → dials when the socket is closed or closing', () => {
+  for (const readyState of [WebSocket.CLOSING, WebSocket.CLOSED]) {
+    assert.equal(needsRedial({ stopped: false, readyState, reconnectPending: false }), true);
+  }
+});
+
+test('needsRedial → leaves a live or dialing socket alone', () => {
+  for (const readyState of [WebSocket.OPEN, WebSocket.CONNECTING]) {
+    assert.equal(needsRedial({ stopped: false, readyState, reconnectPending: false }), false);
+  }
+});
+
+test('needsRedial → never double-dials or fights a stopped client', () => {
+  assert.equal(needsRedial({ stopped: false, readyState: undefined, reconnectPending: true }), false);
+  assert.equal(needsRedial({ stopped: true, readyState: undefined, reconnectPending: false }), false);
 });
