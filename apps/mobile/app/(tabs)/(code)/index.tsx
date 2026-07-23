@@ -35,6 +35,7 @@ import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { PrListSheet } from '@/components/native/PrIndicator';
 import { ConductorPanel } from '@/components/native/ConductorPanel';
 import { useFleetAttentionStore } from '@/stores/fleetAttentionStore';
+import { useFleet } from '@/hooks/useFleet';
 
 /** Status → dot color for the Code chat's inline workers strip (mirrors ConductorPanel). */
 const FLEET_DOT: Record<string, string> = {
@@ -334,6 +335,9 @@ export default function CodeScreen() {
     getLedger,
     sendIncident,
   } = useLucid();
+  // Fleet state lifted here (from the ConductorPanel modal) so the worktree-mode composer can
+  // spawn workers and the sheet drills into the same lanes. #121: fleet is worktree-only.
+  const fleet = useFleet();
   const messages = activeRepo != null ? (sessions[activeRepo] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
   const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode));
@@ -504,13 +508,23 @@ export default function CodeScreen() {
    * not destructive — a blocking dialog was pure friction. The daemon runs on whatever's live and
    * flags `movedFrom`, which the turn bubble surfaces as a quiet non-blocking notice.
    */
+  const spawn = fleet.spawn;
   const submit = React.useCallback(
     (prompt: string, images?: ComposerImage[]) => {
       if (!activeRepo) return;
-      if (activeMode !== 'in-place') return code(activeRepo, prompt, undefined, images);
-      code(activeRepo, prompt, activeRow?.branch, images);
+      if (activeMode === 'in-place') {
+        // In-place = the familiar single-agent chat, inline (no worker concept — one shared
+        // checkout can't host parallel isolated agents).
+        code(activeRepo, prompt, activeRow?.branch, images);
+        return;
+      }
+      // Worktree = the fleet command center: each task spins up its own worker (its own worktree,
+      // its own PR). Spawn it and open the fleet so you land on your worker; drilling in steers it.
+      // (Images aren't carried into a spawn yet.)
+      spawn(activeRepo, prompt);
+      setConductorOpen(true);
     },
-    [activeRepo, activeMode, activeRow, code]
+    [activeRepo, activeMode, activeRow, code, spawn]
   );
 
   // Voice (#290/#291): mirror the Lucid tab — one mic in the composer, no mode toggle. Talk → the
@@ -600,7 +614,7 @@ export default function CodeScreen() {
                 activeRepo
                   ? activeMode === 'in-place'
                     ? 'Lucid works alongside you'
-                    : 'Lucid works on its own copy'
+                    : 'Describe a task — Lucid spins up a worker'
                   : 'Pick a repo…'
               }
               onSubmit={submit}
@@ -778,6 +792,7 @@ export default function CodeScreen() {
         dark={dark}
         initialGoal={fleetSeed}
         onClose={() => setConductorOpen(false)}
+        fleet={fleet}
       />
     </View>
   );
