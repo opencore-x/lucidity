@@ -642,6 +642,28 @@ export interface RoomClientHandle {
 
 const MAX_BACKOFF_MS = 30_000;
 
+// Last-resort re-dial watchdog. Reconnection used to hang off exactly ONE event — 'close' —
+// so any path that skipped it left the daemon alive but permanently out of the room, with the
+// phone showing "Connecting to Mac Mini…" forever. Seen for real on a Wi-Fi switch: a bare
+// `socket error:` with no message, no 'close' after it, and nothing re-dialed for 11 minutes
+// until the daemon was kicked by hand. The half-open heartbeat (#146) can't save that case —
+// it only ticks while readyState is OPEN. So we also sweep on a timer and re-dial whenever no
+// live socket exists and no attempt is already armed.
+const REDIAL_WATCHDOG_MS = 30_000;
+
+/**
+ * Should we dial again right now? Pure so the "daemon never came back" class of bug is
+ * testable without a socket: `readyState` is the current socket's (undefined = no socket).
+ */
+export function needsRedial(state: {
+  stopped: boolean;
+  readyState?: number;
+  reconnectPending: boolean;
+}): boolean {
+  if (state.stopped || state.reconnectPending) return false;
+  return state.readyState !== WebSocket.OPEN && state.readyState !== WebSocket.CONNECTING;
+}
+
 // Client-side liveness watchdog (#146). The `ws` package auto-answers the server's
 // protocol pings, so the SERVER always sees us as alive — but nothing tells the daemon
 // when its OWN socket has gone half-open (the Mac's Wi-Fi dropped or its LAN IP changed,
@@ -773,7 +795,15 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     attempt++;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
-      connect();
+      // connect() can throw synchronously while the network is mid-switch (DNS/interface in
+      // flux). Unguarded, that escapes the timer with no timer left to fire and nothing
+      // rearms — the daemon is out of the room for good. Catch it and back off instead.
+      try {
+        connect();
+      } catch (err) {
+        log(`re-dial failed: ${err instanceof Error ? err.message : String(err)}`);
+        scheduleReconnect();
+      }
     }, delay);
     reconnectTimer.unref?.();
   }
@@ -873,13 +903,28 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     ws.on('error', (err: Error) => {
       telemetry.record('error', err.message);
       log(`socket error: ${err.message}`);
-      // A 'close' follows and drives reconnection.
+      // 'close' USUALLY follows and drives reconnection — but a Wi-Fi switch produced an
+      // error with an empty message and no close at all, and the daemon never re-dialed.
+      // Arm it here too; scheduleReconnect is a no-op when an attempt is already pending,
+      // so the ordinary error-then-close path still dials exactly once.
+      if (socket === ws) socket = null;
+      scheduleReconnect();
     });
   }
+
+  // The sweep that makes "out of the room forever" unreachable, whatever the socket did.
+  const redialWatchdog = setInterval(() => {
+    if (!needsRedial({ stopped, readyState: socket?.readyState, reconnectPending: !!reconnectTimer }))
+      return;
+    log('watchdog: no live socket and nothing pending — re-dialing');
+    scheduleReconnect(); // records its own 'reconnect' telemetry
+  }, REDIAL_WATCHDOG_MS);
+  redialWatchdog.unref?.();
 
   function stop(): void {
     if (stopped) return;
     stopped = true;
+    clearInterval(redialWatchdog);
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
