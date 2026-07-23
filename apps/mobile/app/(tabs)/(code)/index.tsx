@@ -622,7 +622,7 @@ export default function CodeScreen() {
                 if (activeRepo != null) draftsRef.current[activeRepo] = t;
               }}
               onFanOut={
-                activeRepo
+                activeRepo && activeMode !== 'in-place'
                   ? () => {
                       setFleetSeed(draftsRef.current[activeRepo] ?? '');
                       setConductorOpen(true);
@@ -756,7 +756,7 @@ export default function CodeScreen() {
           active workers (status dot + title) that scrolls behind nothing and sits under the header;
           tap any chip to open the full-screen Fleet. Shows whenever a fleet is active and its sheet
           is closed. (Cross-tab, the tab-bar accessory still handles pull-back.) */}
-      {activeRepo && fleetLanes.length > 0 && !conductorOpen ? (
+      {activeRepo && activeMode !== 'in-place' && fleetLanes.length > 0 && !conductorOpen ? (
         <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: headerHeight + 4 }}>
           <ScrollView
             horizontal
