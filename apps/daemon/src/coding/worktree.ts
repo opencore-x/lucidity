@@ -70,6 +70,24 @@ export async function currentBranch(repoRoot: string): Promise<string> {
   return (await git(repoRoot, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
 }
 
+/**
+ * How many commits this worktree's HEAD carries that `base` doesn't.
+ *
+ * Tells a worker that actually did work from one that only answered a question. The latter's
+ * branch is still sitting exactly on base, and delivering it opens a PR with no commits — which
+ * fails, and used to file the worker under "delivered" while it was really waiting on you.
+ * Any git trouble answers 1 ("assume it has work"), so a delivery is never lost to a bad read.
+ */
+export async function commitsAhead(worktreePath: string, base: string): Promise<number> {
+  try {
+    const out = await git(worktreePath, ['rev-list', '--count', `${base}..HEAD`]);
+    const n = Number.parseInt(out.trim(), 10);
+    return Number.isFinite(n) ? n : 1;
+  } catch {
+    return 1;
+  }
+}
+
 /** Canonical `https://github.com/owner/repo` for a git remote URL, or undefined when it isn't a
  *  github.com remote. Normalises the three spellings and strips a trailing `.git`:
  *    git@github.com:owner/repo.git          (scp-like SSH)

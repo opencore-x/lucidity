@@ -4,6 +4,7 @@ import type { RepoEntry } from '../config.js';
 import { resolveRepo } from './repos.js';
 import { isAbortError } from '../streamDeadline.js';
 import {
+  commitsAhead,
   currentBranch,
   removeWorktree,
   sessionBranch,
@@ -62,6 +63,8 @@ export interface RunConductTurnDeps {
   runWorker?: (req: CodeTurnRequest, deps: RunCodeTurnDeps) => Promise<void>;
   /** Seam: open one worker's PR (push its branch + open/reuse a PR). Defaults to {@link openFleetPr}. */
   openPr?: typeof openFleetPr;
+  /** Seam: how many commits a worker's branch carries. Defaults to {@link commitsAhead}. */
+  commitsAhead?: typeof commitsAhead;
 }
 
 const DEFAULT_MAX_PARALLEL = 2;
@@ -390,6 +393,21 @@ async function deliverAndReport(
     if (deps.signal?.aborted) return;
     const worktree = sessionWorktreePath(req.repoId, deps.baseDir, w.workerId);
     const branch = sessionBranch(req.repoId, w.workerId);
+    // A worker that stopped to ask you something never committed anything: its branch still sits
+    // on base. Delivering it opens an empty PR that fails, and parks it under DELIVERED wearing
+    // that error while it's actually waiting for an answer. Leave it in review, keep its worktree
+    // (a steer continues in it), and say nothing — it isn't done, so it isn't delivered.
+    if (base && (await (deps.commitsAhead ?? commitsAhead)(worktree, base)) === 0) {
+      deps.send({
+        type: 'worker_status',
+        requestId: req.id,
+        workerId: w.workerId,
+        status: 'review',
+        detail: 'Waiting on you — nothing committed yet.',
+      });
+      void sync(w.workerId, 'review');
+      continue;
+    }
     const pr: FleetPrResult = await openPr(
       worktree,
       branch,
