@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentExecutor } from '@lucidity/runtime';
-import { ensureWorkspace } from './worktree.js';
+import { ensureWorkspace, sessionWorktreePath } from './worktree.js';
 import { runConductTurn, diffStat, type RunConductTurnDeps } from './conduct.js';
 import type { FleetPlan } from '@lucidity/shared';
 
@@ -449,4 +449,46 @@ test('an unknown repo errors', async () => {
     { repos: [], executor: fakeExecutor(''), send: (o) => events.push(o) },
   );
   assert.ok(events.some((e) => e.type === 'error' && /allowlist/.test(e.message)));
+});
+
+// A worker that stops to ASK you something never commits: its branch still sits on base. Delivery
+// used to run anyway, open an empty PR that fails, and file it under DELIVERED wearing that error
+// — while it was really waiting for an answer. It belongs in review, with its worktree intact so
+// a steer can continue in it.
+test('integrate phase: a worker that never committed is left waiting, not delivered', async () => {
+  const repo = initRepo();
+  const baseDir = tmpBase();
+  try {
+    // Worker 0 did the work; worker 1 only asked a question, so its worktree stays untouched.
+    const ws0 = await ensureWorkspace(repo, 'osm', { fresh: true, baseDir, workerId: IDS[0]! });
+    writeFileSync(join(ws0.path, 'done.txt'), 'x\n');
+    git(ws0.path, ['add', '-A']);
+    git(ws0.path, ['commit', '-qm', 'real work']);
+    await ensureWorkspace(repo, 'osm', { fresh: true, baseDir, workerId: IDS[1]! });
+
+    const events: any[] = [];
+    await runConductTurn(
+      { id: '019f861a-abfe-71ed-bd9c-aec5eb795935', repoId: 'osm', phase: 'integrate', prompt: 'x', plan: plan() },
+      {
+        repos: [{ id: 'osm', path: repo }],
+        executor: fakeExecutor(''),
+        send: (o) => events.push(o),
+        baseDir,
+        openPr: async (_wt, branch) => ({ url: `https://github.com/x/y/pull/${branch}` }),
+      },
+    );
+
+    const prs = events.filter((e) => e.type === 'worker_pr');
+    assert.deepEqual(prs.map((e) => e.workerId), [IDS[0]], 'only the worker with commits gets a PR');
+    const statusOf = (id: string) =>
+      events.filter((e) => e.type === 'worker_status' && e.workerId === id).at(-1)?.status;
+    assert.equal(statusOf(IDS[0]!), 'merged');
+    assert.equal(statusOf(IDS[1]!), 'review', 'the asking worker stays in review, not delivered');
+    const done = events.find((e) => e.type === 'fleet_done');
+    assert.deepEqual({ delivered: done.delivered, total: done.total }, { delivered: 1, total: 2 });
+    assert.ok(existsSync(sessionWorktreePath('osm', baseDir, IDS[1]!)), 'its worktree survives for a steer');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
 });
