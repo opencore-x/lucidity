@@ -45,7 +45,7 @@ declare module 'whisper.rn/index.js' {
     code: number;
     data?: TranscribeResult;
     error?: string;
-    slices?: Array<{ code: number; error?: string; data?: TranscribeResult }>;
+    slices?: { code: number; error?: string; data?: TranscribeResult }[];
   }
 
   export interface WhisperContext {

@@ -82,6 +82,8 @@
   "devDependencies": {
     "@types/react": "~19.2.10",
     "dotenv": "^17.2.3",
+    "eslint": "^9.39.3",
+    "eslint-config-expo": "~56.0.4",
     "prettier": "^3.6.2",
     "typescript": "~5.9.2"
   },

@@ -387,7 +387,7 @@ test('collapseHeartbeats summarizes healthy runs but keeps anomalies + imbalance
 // `requestId`, so these prove it's handled above that and never reaches the pending lookup.
 
 test('an unsolicited attention board reaches the callback', async () => {
-  const got: Array<[{ label?: string; text: string }[], string]> = [];
+  const got: [{ label?: string; text: string }[], string][] = [];
   const { client, socket } = await makeClient({ onAttentionBoard: (b, w) => got.push([b, w]) });
   socket().open();
 

@@ -3,8 +3,8 @@ import type {
   ProjectMemberWithUser,
   InviteProjectMember,
   MemberAccess,
+  ProjectVisibility,
 } from '@lucidity/shared';
-import type { ProjectVisibility } from '@lucidity/shared';
 
 export const projectMembersApi = {
   list: (projectId: string) =>
