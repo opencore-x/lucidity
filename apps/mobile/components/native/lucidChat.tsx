@@ -175,16 +175,24 @@ export function HeaderTitle({
   title,
   subtitle,
   scheme,
+  compact = false,
 }: {
   title: string;
   subtitle?: string | null;
   scheme: 'dark' | 'light';
+  /** A lighter title for a secondary screen (e.g. a single worker) — smaller and less bold than
+   *  the repo header, so drilling into a worker doesn't shout the way the top-level chat does. */
+  compact?: boolean;
 }) {
   return (
     <View style={{ alignItems: 'center' }}>
       <Text
         numberOfLines={1}
-        style={{ fontSize: 17, fontWeight: '600', color: COLORS[scheme].foreground }}>
+        style={{
+          fontSize: compact ? 14 : 17,
+          fontWeight: compact ? '500' : '600',
+          color: COLORS[scheme].foreground,
+        }}>
         {title}
       </Text>
       {subtitle ? (

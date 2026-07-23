@@ -356,6 +356,11 @@ export default function CodeScreen() {
   // The lane whose own chat is open, and a guard so a vanished worker (fleet reset) never strands
   // the screen on a missing lane.
   const workerLane = selectedWorker ? fleet.state.workers[selectedWorker] : undefined;
+  // "Worker 1", "Worker 2"… in the order they were spawned (Record keys keep insertion order for
+  // uuidv7 ids). A short, stable name for the header — the task itself is the first chat bubble.
+  const workerIndex = selectedWorker
+    ? Object.keys(fleet.state.workers).indexOf(selectedWorker) + 1
+    : 0;
   React.useEffect(() => {
     if (selectedWorker && !fleet.state.workers[selectedWorker]) setSelectedWorker(null);
   }, [selectedWorker, fleet.state.workers]);
@@ -691,7 +696,12 @@ export default function CodeScreen() {
           // No repo open → plain "Code", no subtitle.
           headerTitle: () =>
             workerLane ? (
-              <HeaderTitle title={workerLane.title} subtitle={workerLane.status} scheme={scheme} />
+              <HeaderTitle
+                title={`Worker ${workerIndex}`}
+                subtitle={workerLane.status}
+                scheme={scheme}
+                compact
+              />
             ) : (
               <HeaderTitle
                 title={activeRepo ? shortRepo(activeRepo) : 'Code'}
@@ -711,9 +721,11 @@ export default function CodeScreen() {
             workerLane ? (
               <Pressable
                 onPress={() => setSelectedWorker(null)}
-                hitSlop={10}
+                hitSlop={16}
                 style={{ paddingHorizontal: 8 }}>
-                <Text style={{ color: '#0a84ff', fontSize: 17, fontWeight: '600' }}>‹ Fleet</Text>
+                <Text style={{ color: '#0a84ff', fontSize: 26, fontWeight: '400', lineHeight: 28 }}>
+                  ‹
+                </Text>
               </Pressable>
             ) : (
               <DiagDot onPress={() => setDiagOpen(true)} getSnapshot={getSnapshot} />
