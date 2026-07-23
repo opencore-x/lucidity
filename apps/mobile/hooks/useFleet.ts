@@ -2,6 +2,7 @@ import * as React from 'react';
 import { uuidv7 } from 'uuidv7';
 import type { FleetPlan, WorkerStatus } from '@lucidity/shared';
 import { getSharedRoomClient, type AskCallbacks } from '@/lib/roomClient';
+import type { AskMessage } from '@/hooks/useLucidAsk';
 
 /**
  * State for one conductor fan-out. Kept OUT of the giant useLucidAsk provider — it borrows the
@@ -43,6 +44,29 @@ export interface WorkerLane {
   /** This worker's own PR once delivered (per-feature delivery); `prError` if it couldn't open. */
   prUrl?: string;
   prError?: string;
+}
+
+/**
+ * Render a worker's stream through the SAME ChatSurface the single-agent chat uses, by adapting its
+ * lane into AskMessages: the brief as the opening user bubble, then the worker's whole transcript as
+ * one lucid bubble carrying its diff. Phase-A stopgap — lossy only in that multi-turn steer collapses
+ * into a single blob; Phase B replaces `transcript: string` with real per-turn `messages` and this
+ * adapter goes away.
+ */
+export function laneToMessages(lane: WorkerLane): AskMessage[] {
+  return [
+    { id: `${lane.workerId}-brief`, role: 'user', text: lane.brief },
+    {
+      id: `${lane.workerId}-reply`,
+      role: 'lucid',
+      text: lane.transcript,
+      tools: [],
+      mode: 'worktree',
+      ...(lane.diff ? { diff: lane.diff } : {}),
+      ...(lane.branch ? { branch: lane.branch } : {}),
+      state: lane.sending ? 'streaming' : lane.status === 'failed' ? 'error' : 'done',
+    },
+  ];
 }
 
 export interface FleetState {
