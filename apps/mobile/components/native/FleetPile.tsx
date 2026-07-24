@@ -68,9 +68,9 @@ const GHOST: Record<'light' | 'dark', {
     chipBg: 'rgba(0,0,0,0.28)',
   },
   light: {
-    fill: ['#eef0f4', '#e7eaef', '#dfe3ea'],
-    sheen: 0.5,
-    rim: 'rgba(0,0,0,0.10)',
+    fill: ['#ffffff', '#fbfcfe', '#f2f5f9'],
+    sheen: 0,
+    rim: 'rgba(0,0,0,0.14)',
     label: 'rgba(0,0,0,0.45)',
     title: 'rgba(0,0,0,0.62)',
     subtitle: 'rgba(0,0,0,0.4)',
