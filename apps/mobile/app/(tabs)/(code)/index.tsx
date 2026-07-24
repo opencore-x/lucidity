@@ -37,6 +37,7 @@ import { FleetBoard, type LeadNote } from '@/components/native/FleetBoard';
 import { clampTitle, decideRoute } from '@/hooks/fleetLead';
 import { useFleetAttentionStore } from '@/stores/fleetAttentionStore';
 import { useFleetState } from '@/hooks/useFleetContext';
+import type { WorkerLane } from '@/hooks/useFleet';
 import { useGitHubMarkUri, MARK_SIZE } from '@/components/native/GitHubMark';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -51,6 +52,8 @@ import { useSpeakReply } from '@/hooks/useSpeakReply';
 import { stopAloud } from '@/lib/voice/tts/speaker';
 
 const NEW_REPO = '__new__';
+// Stable empty roster so the board doesn't re-render on every fleet change when no repo is open.
+const EMPTY_WORKERS: Record<string, WorkerLane> = {};
 
 /**
  * What the Mac has said about coding in a checkout (#121). The daemon answers `repos` with
@@ -352,16 +355,27 @@ export default function CodeScreen() {
   // A routing note belongs to the repo it was made in — switching repos shows another board.
   React.useEffect(() => setLead(null), [activeRepo]);
 
+  // The fleet holds every repo's lanes in one map; the board on screen is only this repo's. Filter
+  // by repoId so one repo's workers never render on another's board (or count toward its badge).
+  const boardWorkers = React.useMemo(() => {
+    if (!activeRepo) return EMPTY_WORKERS;
+    const scoped: Record<string, WorkerLane> = {};
+    for (const [id, w] of Object.entries(fleet.state.workers)) {
+      if (w.repoId === activeRepo) scoped[id] = w;
+    }
+    return scoped;
+  }, [fleet.state.workers, activeRepo]);
+
   // Mirror "needs attention" counts into the store so the tab badge + tab-bar accessory pull-back
   // keep working now that the ConductorPanel effect that used to write them is gone.
   React.useEffect(() => {
-    const lanes = Object.values(fleet.state.workers);
+    const lanes = Object.values(boardWorkers);
     useFleetAttentionStore.getState().set({
       review: lanes.filter((w) => w.status === 'review').length,
       blocked: lanes.filter((w) => w.status === 'blocked' || w.status === 'failed').length,
       done: fleet.state.phase === 'done',
     });
-  }, [fleet.state.workers, fleet.state.phase]);
+  }, [boardWorkers, fleet.state.phase]);
   // Per-session composer drafts. The composer is a single shared instance across coding
   // sessions, so without this the text you type in one repo bleeds into the next. `onChangeText`
   // keeps each repo's live draft in this ref (no re-render); the seeding effect below restores
@@ -739,7 +753,7 @@ export default function CodeScreen() {
               transcriptOverride={
                 showBoard ? (
                   <FleetBoard
-                    workers={fleet.state.workers}
+                    workers={boardWorkers}
                     onSelect={(workerId) =>
                       router.push({
                         pathname: '/worker/[id]',
@@ -780,9 +794,11 @@ export default function CodeScreen() {
               scheme={scheme}
               dark={dark}
               suggestions={showBoard ? undefined : codeSuggestions}
-              // The board reads top-down and is short, so sit it closer under the header than the
-              // bottom-anchored chat needs — pull the pile up rather than stranding it mid-screen.
-              topInset={showBoard ? Math.max(insets.top, headerHeight - 64) : headerHeight}
+              // The board reads top-down and is short, so sit it right under the header rather than
+              // stranding it mid-screen. The header already clears the safe area, so the board needs
+              // only a small gap below it — NOT another full `insets.top` (that left ~80px of dead
+              // space above the first pill). ChatSurface adds its own +16, so this is the extra.
+              topInset={showBoard ? 8 : headerHeight}
               // Just the bar's height above the home indicator — ChatSurface's full-height Host
               // already insets its content by the home-indicator safe area, so the full clearance
               // would double-count it and float the composer a gap above the bar.

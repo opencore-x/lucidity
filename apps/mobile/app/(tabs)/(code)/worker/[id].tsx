@@ -49,8 +49,12 @@ export default function WorkerScreen() {
   const fleet = useFleetState();
 
   const workerLane = fleet.state.workers[workerId];
-  // "Worker 1", "Worker 2"… in spawn order (Record keys keep insertion order for uuidv7 ids).
-  const workerIndex = Object.keys(fleet.state.workers).indexOf(workerId) + 1;
+  // "Worker 1", "Worker 2"… in spawn order, scoped to this worker's repo so the number matches the
+  // board card (the board only shows one repo's lanes). Record keys keep insertion order for uuidv7.
+  const workerIndex =
+    Object.values(fleet.state.workers)
+      .filter((w) => w.repoId === workerLane?.repoId)
+      .findIndex((w) => w.workerId === workerId) + 1;
   const messages = workerLane?.messages ?? EMPTY_MESSAGES;
   const sending = !!workerLane?.sending;
   const composerRef = React.useRef<LucidComposerHandle>(null);
