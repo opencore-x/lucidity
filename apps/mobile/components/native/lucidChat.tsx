@@ -844,12 +844,30 @@ function ToolLine({
   );
 }
 
-/** The monospace `12s` counter shown beside a live turn's thinking word / tool line. */
+/** The monospace `12s` counter pinned to the trailing edge of a live turn's thinking word / tool
+ *  line. Deliberately faint — it's a background heartbeat that shouldn't pull the eye off the reply. */
 function ElapsedLabel({ secs }: { secs: number }) {
   return (
-    <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12, design: 'monospaced' })]}>
+    <UIText
+      modifiers={[foregroundStyle(MUTED), font({ size: 12, design: 'monospaced' }), opacity(0.3)]}>
       {formatElapsed(secs)}
     </UIText>
+  );
+}
+
+/** The frozen total a settled turn took, right-aligned and even fainter than the live counter — the
+ *  ticking clock repurposed as a quiet footer once the reply lands, so a slow turn's cost is legible
+ *  after the fact. Hidden on turns recovered after relaunch, which never ran the live counter so
+ *  `secs` stays 0. */
+function TotalElapsedLabel({ secs }: { secs: number }) {
+  return (
+    <HStack modifiers={[fullWidthLeading]}>
+      <Spacer />
+      <UIText
+        modifiers={[foregroundStyle(MUTED), font({ size: 11, design: 'monospaced' }), opacity(0.28)]}>
+        {formatElapsed(secs)}
+      </UIText>
+    </HStack>
   );
 }
 
@@ -986,6 +1004,7 @@ const LucidBubble = React.memo(function LucidBubble({
         <WorkingGlyph size={20} state={orbStateForTurn(msg.tools, false)} />
         <UIText
           modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{`${thinkingWord}…`}</UIText>
+        <Spacer />
         <ElapsedLabel secs={elapsed} />
       </HStack>
     );
@@ -1035,6 +1054,9 @@ const LucidBubble = React.memo(function LucidBubble({
             Stopped
           </UIText>
         ) : null}
+        {/* Once the turn lands, the live counter's frozen final value becomes a faint footer — the
+            timer earns its keep at the end by showing how long the reply took. */}
+        {msg.state === 'done' && elapsed > 0 ? <TotalElapsedLabel secs={elapsed} /> : null}
       </VStack>
     </CopyContextMenu>
   );
