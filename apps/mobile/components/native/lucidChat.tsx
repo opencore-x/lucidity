@@ -306,6 +306,30 @@ export function useThinkingWord(active: boolean): string {
   return word;
 }
 
+/** Seconds a turn has been processing, ticking once a second while `active` and frozen the moment
+ *  it settles — the Claude Code-style elapsed counter beside the thinking word / tool line (#287).
+ *  Anchored to the first moment the turn went active (not the message's creation) so time it spent
+ *  queued behind an earlier turn isn't counted as processing. */
+export function useElapsedSeconds(active: boolean): number {
+  const [secs, setSecs] = React.useState(0);
+  React.useEffect(() => {
+    if (!active) return;
+    // A fresh bubble mounts at 0 and this fires once a second; the tick recomputes from a captured
+    // start so a dropped frame can't make the counter drift.
+    const startedAt = Date.now();
+    const id = setInterval(() => setSecs(Math.floor((Date.now() - startedAt) / 1000)), 1000);
+    return () => clearInterval(id);
+  }, [active]);
+  return secs;
+}
+
+/** `12s`, or `2m 05s` once a turn runs past a minute — coding turns can be long. */
+export function formatElapsed(secs: number): string {
+  if (secs < 60) return `${secs}s`;
+  const m = Math.floor(secs / 60);
+  return `${m}m ${String(secs % 60).padStart(2, '0')}s`;
+}
+
 /** How fast a streaming reply reveals: each frame shows a slice of the still-hidden backlog
  *  (ease-out — a big burst drains fast, a trickle shows a couple of chars), so the model's bursty
  *  token delivery reads as one continuous stream instead of the raw 25-step/sec staircase. */
@@ -772,7 +796,15 @@ function WorkingGlyph({ size = 20, state = 'working' }: { size?: 64 | 20; state?
  * is worth a line; once the turn settles, only the tally is. So: `Read…` while streaming,
  * `Read and 22 more tools used` after. The ordered record still exists in the Markdown export.
  */
-function ToolLine({ tools, working }: { tools: ToolMark[]; working: boolean }) {
+function ToolLine({
+  tools,
+  working,
+  elapsed,
+}: {
+  tools: ToolMark[];
+  working: boolean;
+  elapsed: number;
+}) {
   if (!tools.length) return null;
   const rest = tools.length - 1;
   const label = working
@@ -792,13 +824,24 @@ function ToolLine({ tools, working }: { tools: ToolMark[]; working: boolean }) {
   );
   // While the turn is live, pair the tool line with the shimmering glyph so a long, tool-heavy
   // exploration keeps moving on screen instead of sitting on a static `Read…` and reading as
-  // stuck (#313). Once the turn settles, the tally stands alone.
+  // stuck (#313), and tack on the elapsed timer so a slow turn shows it's still counting. Once
+  // the turn settles, the tally stands alone.
   if (!working) return line;
   return (
     <HStack spacing={7} modifiers={[fullWidthLeading]}>
       <WorkingGlyph size={20} state={orbStateForTurn(tools, false)} />
       {line}
+      <ElapsedLabel secs={elapsed} />
     </HStack>
+  );
+}
+
+/** The monospace `12s` counter shown beside a live turn's thinking word / tool line. */
+function ElapsedLabel({ secs }: { secs: number }) {
+  return (
+    <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12, design: 'monospaced' })]}>
+      {formatElapsed(secs)}
+    </UIText>
   );
 }
 
@@ -894,6 +937,8 @@ const LucidBubble = React.memo(function LucidBubble({
   // bails, same as a truly empty reply.
   const copyText = msg.text.trim() ? msg.text : (msg.diff ?? '');
   const thinkingWord = useThinkingWord(working && !hasBody);
+  // Seconds this turn has been processing — shown beside the thinking word and the live tool line.
+  const elapsed = useElapsedSeconds(working);
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(msg.text, working);
 
@@ -933,6 +978,7 @@ const LucidBubble = React.memo(function LucidBubble({
         <WorkingGlyph size={20} state={orbStateForTurn(msg.tools, false)} />
         <UIText
           modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{`${thinkingWord}…`}</UIText>
+        <ElapsedLabel secs={elapsed} />
       </HStack>
     );
   }
@@ -964,7 +1010,7 @@ const LucidBubble = React.memo(function LucidBubble({
             <WorkingGlyph size={20} state="shaping" />
           </HStack>
         ) : null}
-        <ToolLine tools={msg.tools ?? []} working={working} />
+        <ToolLine tools={msg.tools ?? []} working={working} elapsed={elapsed} />
         {msg.diff ? (
           <>
             <UIText modifiers={[foregroundStyle(ACCENT), font({ size: 12 }), fullWidthLeading]}>

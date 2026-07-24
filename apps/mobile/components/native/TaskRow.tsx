@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { HStack, VStack, Image, Text, ProgressView } from '@expo/ui/swift-ui';
+import { HStack, VStack, Image, Text, ProgressView, Button, ContextMenu } from '@expo/ui/swift-ui';
 import {
   contentShape,
   shapes,
@@ -18,8 +18,6 @@ import { formatRelativeTime } from '@/utils/helpers';
 import type { Task } from '@lucidity/shared';
 
 const MUTED_GRAY = '#8E8E93';
-const DONE_GREEN = '#22C55E';
-const CHECKBOX_GRAY = '#C7C7CC';
 
 // Second-line metadata is deliberately small + quiet.
 const META_ICON = 11;
@@ -70,12 +68,14 @@ function getReminderColor(reminderAt: string | Date | null | undefined): string 
 }
 
 /**
- * A native @expo/ui task row for the project / Inbox / Today / Search lists. The checkbox
- * (tap to toggle) sits beside a VStack of the title (full width, so it rarely truncates)
- * and a quieter second line of metadata — task number, recurring ↻, subtask progress,
- * reminder 🔔, and the due-date pill (or, for completed tasks, the completed-at time).
- * Tasks with no metadata collapse to a single line. The whole row opens the task sheet;
- * swipe actions are attached by the parent List.
+ * A native @expo/ui task row for the project / Inbox / Today / Search lists. The title (full
+ * width, so it rarely truncates) sits above a quieter second line of metadata — task number,
+ * recurring ↻, subtask progress, reminder 🔔, and the due-date pill (or, for completed tasks,
+ * the completed-at time). Tasks with no metadata collapse to a single line.
+ *
+ * There's no leading checkbox — it ate a column of width on every row for an action taken rarely.
+ * A tap opens the task sheet; completion lives in the long-press context menu ("Mark as done").
+ * Swipe actions are attached by the parent List.
  */
 export function TaskRow({
   task,
@@ -85,8 +85,7 @@ export function TaskRow({
 }: {
   task: Task;
   progress: { completed: number; total: number } | null;
-  // Omitted in read-only (view-access) lists: the checkbox still shows completion
-  // state but no longer toggles.
+  // Omitted in read-only (view-access) lists: no long-press "done" action.
   onToggle?: () => void;
   onOpen: () => void;
 }) {
@@ -176,44 +175,59 @@ export function TaskRow({
     }
   }
 
+  const row = (
+    <VStack
+      spacing={5}
+      alignment="leading"
+      modifiers={[
+        frame({ maxWidth: Infinity, alignment: 'leading' }),
+        contentShape(shapes.rectangle()),
+        onTapGesture(onOpen),
+      ]}>
+      <Text
+        modifiers={[
+          font({ size: 16 }),
+          lineLimit(2),
+          frame({ maxWidth: Infinity, alignment: 'leading' }),
+          ...(completed ? [foregroundStyle(MUTED_GRAY)] : []),
+        ]}>
+        {task.title}
+      </Text>
+      {/* The metadata line is ALWAYS rendered (with a transparent, chip-height
+          placeholder when empty) so a row never changes height as chips come and go —
+          e.g. swiping a metadata-less task to "Today" adds the due pill without the
+          1-line→2-line jump that made the swipe feel jerky. */}
+      <HStack spacing={8} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+        {meta.length > 0 ? (
+          meta
+        ) : (
+          <Text
+            modifiers={[
+              font({ size: META_FONT }),
+              padding({ vertical: 3 }),
+              foregroundStyle('#00000000'),
+            ]}>
+            {' '}
+          </Text>
+        )}
+      </HStack>
+    </VStack>
+  );
+
+  // Read-only lists pass no onToggle — the row is display-only, no completion affordance.
+  if (!onToggle) return row;
+
+  // Completion moved off the row into a long-press menu (the old leading checkbox is gone).
   return (
-    <HStack spacing={10} alignment="top" modifiers={[contentShape(shapes.rectangle()), onTapGesture(onOpen)]}>
-      <Image
-        systemName={completed ? 'checkmark.circle.fill' : 'circle'}
-        size={22}
-        color={completed ? DONE_GREEN : CHECKBOX_GRAY}
-        onPress={onToggle}
-      />
-      {/* onToggle is undefined in read-only lists, so the checkbox is display-only. */}
-      <VStack spacing={5} alignment="leading" modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-        <Text
-          modifiers={[
-            font({ size: 16 }),
-            lineLimit(2),
-            frame({ maxWidth: Infinity, alignment: 'leading' }),
-            ...(completed ? [foregroundStyle(MUTED_GRAY)] : []),
-          ]}>
-          {task.title}
-        </Text>
-        {/* The metadata line is ALWAYS rendered (with a transparent, chip-height
-            placeholder when empty) so a row never changes height as chips come and go —
-            e.g. swiping a metadata-less task to "Today" adds the due pill without the
-            1-line→2-line jump that made the swipe feel jerky. */}
-        <HStack spacing={8} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-          {meta.length > 0 ? (
-            meta
-          ) : (
-            <Text
-              modifiers={[
-                font({ size: META_FONT }),
-                padding({ vertical: 3 }),
-                foregroundStyle('#00000000'),
-              ]}>
-              {' '}
-            </Text>
-          )}
-        </HStack>
-      </VStack>
-    </HStack>
+    <ContextMenu>
+      <ContextMenu.Items>
+        <Button
+          systemImage={completed ? 'arrow.uturn.backward' : 'checkmark.circle.fill'}
+          label={completed ? 'Mark as not done' : 'Mark as done'}
+          onPress={onToggle}
+        />
+      </ContextMenu.Items>
+      <ContextMenu.Trigger>{row}</ContextMenu.Trigger>
+    </ContextMenu>
   );
 }

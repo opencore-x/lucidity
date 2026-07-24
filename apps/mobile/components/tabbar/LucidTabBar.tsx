@@ -11,7 +11,6 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import {
-  AudioLines,
   ChevronsUpDown,
   Flag,
   Folder,
@@ -27,6 +26,7 @@ import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import GlassMaterial from './GlassMaterial';
 import { GlowOverlay } from './GlowOverlay';
 import TabBarPill, { type PillTab } from './TabBarPill';
+import { LucidMark } from './LucidMark';
 import { selectionTick } from './haptics';
 import {
   COLORS,
@@ -289,7 +289,7 @@ export function LucidTabBar({
               style={lucid.style}>
               <GlassMaterial borderRadius={LUCID_HALF} style={styles.lucid}>
                 <View style={styles.lucidInner}>
-                  <AudioLines
+                  <LucidMark
                     size={ICON_SIZE}
                     color={COLORS.iconDefault}
                     strokeWidth={ICON_STROKE_WIDTH}
