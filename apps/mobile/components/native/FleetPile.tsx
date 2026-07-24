@@ -1,5 +1,14 @@
 import * as React from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
+import Animated, {
+  FadeOut,
+  LinearTransition,
+  useSharedValue,
+  useAnimatedStyle,
+  withSpring,
+  withTiming,
+  withDelay,
+} from 'react-native-reanimated';
 import Svg, { Path, Defs, LinearGradient, Stop } from 'react-native-svg';
 import type { WorkerStatus } from '@lucidity/shared';
 import type { WorkerLane } from '@/hooks/useFleet';
@@ -12,8 +21,8 @@ import type { WorkerLane } from '@/hooks/useFleet';
  * scroll. Running workers ride the front as colored glass cards; grey "ready" slots sit behind them.
  */
 
-const CARD_H = 150; // full card height
-const PEEK = 92; // how much of a card shows before the next covers it
+export const CARD_H = 150; // full card height
+export const PEEK = 92; // how much of a card shows before the next covers it
 const RADIUS = 24; // corner radius (locked with Ankit)
 const TAPER = 0.035; // bottom inset as a fraction of width — the tapered silhouette
 
@@ -66,6 +75,28 @@ function taperPath(w: number, h: number): string {
   const inset = w * TAPER;
   return roundedPath([[0, 0], [w, 0], [w - inset, h], [inset, h]], RADIUS);
 }
+
+const SPRING = { damping: 16, stiffness: 150, mass: 0.9 } as const;
+// A new card rises + fades + settles into the pile — the "a task became a worker" beat. On first
+// mount every card runs this, staggered by index, for a soft cascade reveal.
+function makeEnter(index: number) {
+  return () => {
+    'worklet';
+    const delay = Math.min(index, 6) * 32;
+    return {
+      initialValues: { opacity: 0, transform: [{ translateY: 26 }, { scale: 0.94 }] },
+      animations: {
+        opacity: withDelay(delay, withTiming(1, { duration: 280 })),
+        transform: [
+          { translateY: withDelay(delay, withSpring(0, SPRING)) },
+          { scale: withDelay(delay, withSpring(1, SPRING)) },
+        ],
+      },
+    };
+  };
+}
+// Cards spring to new slots when the pile grows/shrinks (a worker spawns, a ghost is consumed).
+const PILE_LAYOUT = LinearTransition.springify().damping(18).stiffness(160);
 
 type Item =
   | { kind: 'worker'; lane: WorkerLane }
@@ -128,11 +159,28 @@ function Card({
     : subtitleFor(item.lane);
   const stat = ghost ? undefined : item.lane.diffStat;
 
+  // Tap-lift: the card rises + swells a touch under the finger, then springs back.
+  const lift = useSharedValue(0);
+  const liftStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: lift.value * -6 }, { scale: 1 + lift.value * 0.03 }],
+  }));
+
   return (
-    <Pressable
-      onPress={onPress}
-      style={{ position: 'absolute', top: index * PEEK, left: 0, width, height: CARD_H }}>
-      <Svg width={width} height={CARD_H} style={StyleSheet.absoluteFill}>
+    <Animated.View
+      style={{ position: 'absolute', top: index * PEEK, left: 0, width, height: CARD_H, zIndex: index }}
+      entering={makeEnter(index)}
+      exiting={FadeOut.duration(160)}
+      layout={PILE_LAYOUT}>
+      <Pressable
+        onPress={onPress}
+        onPressIn={() => {
+          lift.value = withSpring(1, SPRING);
+        }}
+        onPressOut={() => {
+          lift.value = withSpring(0, SPRING);
+        }}>
+        <Animated.View style={[{ width, height: CARD_H }, liftStyle]}>
+          <Svg width={width} height={CARD_H} style={StyleSheet.absoluteFill}>
         <Defs>
           <LinearGradient id={`tint${index}`} x1="10%" y1="0%" x2="70%" y2="100%">
             <Stop offset="0" stopColor={ghost ? '#1c2029' : tint[0]} />
@@ -182,7 +230,9 @@ function Card({
           ) : null}
         </View>
       </View>
-    </Pressable>
+        </Animated.View>
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -209,7 +259,7 @@ function subtitleFor(lane: WorkerLane): string {
 const styles = StyleSheet.create({
   body: { position: 'absolute', top: 14, left: 16, right: 16 },
   idline: { flexDirection: 'row', alignItems: 'center' },
-  branch: { fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  branch: { fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'], flexShrink: 1, marginRight: 8 },
   title: { fontSize: 18, fontWeight: '800', color: '#ffffff', marginTop: 5, letterSpacing: -0.2 },
   subrow: { flexDirection: 'row', alignItems: 'center', marginTop: 3 },
   subtitle: { fontSize: 13, flexShrink: 1 },
