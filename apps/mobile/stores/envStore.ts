@@ -21,6 +21,9 @@ interface EnvState {
   devUrl: string;
   /** Gates the developer-only Settings (API environment switch). */
   developerMode: boolean;
+  /** Reveals the hidden "Thinking Orbs" gallery in Settings, earned by tapping the version row
+   *  five times. Persisted so, once found, it stays put for quick picks. */
+  orbsUnlocked: boolean;
   /**
    * The Ask Lucid room is transport infra (like the Clerk key), decoupled from the
    * REST switch: it always dials the prod relay so the phone and the Mac's daemon
@@ -63,6 +66,7 @@ interface EnvState {
   setEnv: (env: ApiEnv) => void;
   setDevUrl: (devUrl: string) => void;
   setDeveloperMode: (developerMode: boolean) => void;
+  setOrbsUnlocked: (orbsUnlocked: boolean) => void;
   setRoomFollowsEnv: (roomFollowsEnv: boolean) => void;
   setDefaultWorkspaceMode: (defaultWorkspaceMode: WorkspaceMode) => void;
   setVoiceMode: (voiceMode: boolean) => void;
@@ -91,6 +95,7 @@ export const useEnvStore = create<EnvState>()(
       // Dev builds default to developer mode on (dogfooding); prod builds off until
       // the user opts in. Persisted, so the choice sticks after first launch.
       developerMode: !isProdBuild,
+      orbsUnlocked: false,
       roomFollowsEnv: false,
       // The checkout, out of the box: the repos a new user has are the ones they're already
       // working in, so a turn should pick up the branch and the uncommitted work they left
@@ -110,6 +115,7 @@ export const useEnvStore = create<EnvState>()(
       setEnv: (env) => set({ env }),
       setDevUrl: (devUrl) => set({ devUrl }),
       setDeveloperMode: (developerMode) => set({ developerMode }),
+      setOrbsUnlocked: (orbsUnlocked) => set({ orbsUnlocked }),
       setRoomFollowsEnv: (roomFollowsEnv) => set({ roomFollowsEnv }),
       setDefaultWorkspaceMode: (defaultWorkspaceMode) => set({ defaultWorkspaceMode }),
       setVoiceMode: (voiceMode) => set({ voiceMode }),
@@ -146,6 +152,7 @@ export const useEnvStore = create<EnvState>()(
         env: state.env,
         devUrl: state.devUrl,
         developerMode: state.developerMode,
+        orbsUnlocked: state.orbsUnlocked,
         roomFollowsEnv: state.roomFollowsEnv,
         defaultWorkspaceMode: state.defaultWorkspaceMode,
         voiceMode: state.voiceMode,
