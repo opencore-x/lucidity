@@ -19,6 +19,9 @@ export type FleetPhase = 'idle' | 'running' | 'done' | 'error';
 
 export interface WorkerLane {
   workerId: string;
+  /** The repo this worker runs on. Lanes for every repo share one fleet state, so the board and
+   *  attention counts filter on this — without it a repo's cards leak onto every other repo. */
+  repoId: string;
   title: string;
   brief: string;
   status: WorkerStatus;
@@ -229,6 +232,7 @@ export function useFleet() {
           ...s.workers,
           [workerId]: {
             workerId,
+            repoId,
             title: laneTitle,
             brief: trimmed,
             status: 'working',
