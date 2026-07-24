@@ -211,15 +211,19 @@ export function sessionBranchName(repoId: string): string {
   return `lucid/${repoId.replace(/[^A-Za-z0-9._-]/g, '-')}`;
 }
 
-/** How a repo's workspace reads in the nav subtitle: the branch Lucid commits onto, plus a
- *  marker when that branch is the user's own live checkout rather than an isolated worktree.
- *  The branch is unknown until the daemon answers `repos` (and on a detached HEAD it never
- *  arrives), so in-place falls back to naming the checkout rather than guessing a branch. */
+/** How a repo's workspace reads in the nav subtitle: the branch Lucid commits onto, plus the name
+ *  of the mode it runs in. The branch is unknown until the daemon answers `repos` (and on a
+ *  detached HEAD it never arrives), so solo falls back to naming the checkout rather than
+ *  guessing a branch.
+ *
+ *  The mode word here MUST be the same word the session menu puts on its radio rows — "solo" and
+ *  "fleet". This line used to say "in place" and "worktree" (the internal names for the same two
+ *  modes), which left a first-time reader with two vocabularies and nothing connecting them. */
 export function workspaceLabel(repoId: string, mode: WorkspaceMode, branch?: string): string {
-  if (mode === 'in-place') return branch ? `${branch} · in place` : 'your checkout · in place';
-  // Worktree reads as an OUTCOME, not a location: every task here fans out into its own PR. The
+  if (mode === 'in-place') return branch ? `${branch} · solo` : 'your checkout · solo';
+  // Fleet reads as an OUTCOME, not a location: every task here fans out into its own PR. The
   // per-worker branches are fleet/<repo>/<id>, so naming one branch would only mislead.
-  return 'worktree · a PR per task';
+  return 'fleet · a PR per task';
 }
 
 /** Added/removed line counts for a unified diff, the way `git diff --stat` counts them: the `+++`
@@ -1067,6 +1071,46 @@ const LucidBubble = React.memo(function LucidBubble({
 type SFSymbol = NonNullable<React.ComponentProps<typeof Image>['systemName']>;
 export type Suggestion = { icon: SFSymbol; label: string; prompt: string };
 
+/** A short teaching note above an empty transcript: what mode this session runs in, what that
+ *  means for the user's files, and the one tap that changes it. Shown only while there's nothing
+ *  else to read, and gone the moment the conversation starts — so it costs a first-timer a glance
+ *  and costs everyone else nothing. */
+export type EmptyNote = {
+  title: string;
+  body: string;
+  /** Omit when the mode can't be switched (the Mac never offered the choice). */
+  action?: { label: string; onPress: () => void };
+};
+
+/** Renders an <EmptyNote>. The action is a plain accent-colored line rather than a button: it sits
+ *  in a reading block, and a glass capsule here would compete with the suggestion pills below it
+ *  for the eye when only one of them starts work. */
+function EmptyNoteView({ note, fg }: { note: EmptyNote; fg: string }) {
+  return (
+    <VStack
+      spacing={5}
+      alignment="leading"
+      modifiers={[frame({ maxWidth: Infinity }), padding({ top: 24, leading: 6, trailing: 6 })]}>
+      <UIText modifiers={[foregroundStyle(fg), font({ size: 15, weight: 'semibold' })]}>
+        {note.title}
+      </UIText>
+      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 })]}>{note.body}</UIText>
+      {note.action ? (
+        <UIText
+          modifiers={[
+            foregroundStyle(ACCENT),
+            font({ size: 13 }),
+            padding({ top: 3 }),
+            contentShape(shapes.rectangle()),
+            onTapGesture(note.action.onPress),
+          ]}>
+          {note.action.label}
+        </UIText>
+      ) : null}
+    </VStack>
+  );
+}
+
 /** A floating stop button that surfaces only while a reply is being read aloud, so the speech can
  *  be silenced with a single tap instead of long-pressing the bubble to reach the menu's Stop. Same
  *  glass platter as the other chat fabs; it unmounts the instant speech ends. The context-menu Stop
@@ -1248,6 +1292,7 @@ function QueueStrip({
 export function ChatSurface({
   messages,
   emptyHint,
+  emptyNote,
   placeholder,
   onSubmit,
   onStop,
@@ -1269,6 +1314,8 @@ export function ChatSurface({
 }: {
   messages: AskMessage[];
   emptyHint: string;
+  /** Teaching note above `emptyHint` on an empty transcript. Absent → nothing to teach. */
+  emptyNote?: EmptyNote;
   /** Required unless `readOnly` — there's no composer to place it in. */
   placeholder?: string;
   onSubmit?: (text: string, images?: ComposerImage[]) => void;
@@ -1533,58 +1580,70 @@ export function ChatSurface({
             {transcriptOverride ? (
               transcriptOverride
             ) : messages.length === 0 ? (
-              suggestions && suggestions.length > 0 ? (
-                // Educate on an empty transcript: an intro line + tappable glass pills that
-                // prefill the composer (never auto-send), left-aligned as a menu of examples.
-                <VStack
-                  spacing={9}
-                  alignment="leading"
-                  modifiers={[frame({ maxWidth: Infinity }), padding({ top: 24, bottom: 8 })]}>
+              // Wrapper so the mode note can sit above whichever empty body applies. With no note
+              // this is a single-child VStack — `spacing` never applies, so the layout is byte-for
+              // -byte what it was before.
+              <VStack spacing={14} alignment="leading" modifiers={[frame({ maxWidth: Infinity })]}>
+                {emptyNote ? (
+                  <EmptyNoteView note={emptyNote} fg={COLORS[scheme].foreground} />
+                ) : null}
+                {suggestions && suggestions.length > 0 ? (
+                  // Educate on an empty transcript: an intro line + tappable glass pills that
+                  // prefill the composer (never auto-send), left-aligned as a menu of examples.
+                  <VStack
+                    spacing={9}
+                    alignment="leading"
+                    modifiers={[
+                      frame({ maxWidth: Infinity }),
+                      // The note already spends the top gap when it's there.
+                      padding({ top: emptyNote ? 0 : 24, bottom: 8 }),
+                    ]}>
+                    <UIText
+                      modifiers={[
+                        foregroundStyle(MUTED),
+                        font({ size: 14 }),
+                        padding({ leading: 6, bottom: 6 }),
+                      ]}>
+                      {emptyHint}
+                    </UIText>
+                    {suggestions.map((s) => (
+                      <HStack
+                        key={s.label}
+                        spacing={9}
+                        modifiers={[
+                          padding({ horizontal: 14, vertical: 10 }),
+                          glassEffect({
+                            glass: { variant: 'regular', interactive: true },
+                            shape: 'capsule',
+                          }),
+                          contentShape(shapes.capsule()),
+                          onTapGesture(() => composerRef?.current?.setText(s.prompt)),
+                        ]}>
+                        <Image systemName={s.icon} size={14} color={ACCENT} />
+                        {/* One line always — keeps every pill a tidy single-row capsule. */}
+                        <UIText
+                          modifiers={[
+                            foregroundStyle(COLORS[scheme].foreground),
+                            font({ size: 13 }),
+                            lineLimit(1),
+                          ]}>
+                          {s.label}
+                        </UIText>
+                      </HStack>
+                    ))}
+                  </VStack>
+                ) : (
                   <UIText
                     modifiers={[
                       foregroundStyle(MUTED),
-                      font({ size: 14 }),
-                      padding({ leading: 6, bottom: 6 }),
+                      font({ size: 16 }),
+                      frame({ maxWidth: Infinity, alignment: 'center' }),
+                      padding({ vertical: 80, horizontal: 24 }),
                     ]}>
                     {emptyHint}
                   </UIText>
-                  {suggestions.map((s) => (
-                    <HStack
-                      key={s.label}
-                      spacing={9}
-                      modifiers={[
-                        padding({ horizontal: 14, vertical: 10 }),
-                        glassEffect({
-                          glass: { variant: 'regular', interactive: true },
-                          shape: 'capsule',
-                        }),
-                        contentShape(shapes.capsule()),
-                        onTapGesture(() => composerRef?.current?.setText(s.prompt)),
-                      ]}>
-                      <Image systemName={s.icon} size={14} color={ACCENT} />
-                      {/* One line always — keeps every pill a tidy single-row capsule. */}
-                      <UIText
-                        modifiers={[
-                          foregroundStyle(COLORS[scheme].foreground),
-                          font({ size: 13 }),
-                          lineLimit(1),
-                        ]}>
-                        {s.label}
-                      </UIText>
-                    </HStack>
-                  ))}
-                </VStack>
-              ) : (
-                <UIText
-                  modifiers={[
-                    foregroundStyle(MUTED),
-                    font({ size: 16 }),
-                    frame({ maxWidth: Infinity, alignment: 'center' }),
-                    padding({ vertical: 80, horizontal: 24 }),
-                  ]}>
-                  {emptyHint}
-                </UIText>
-              )
+                )}
+              </VStack>
             ) : (
               shown.map((m) =>
                 m.role === 'user' ? (

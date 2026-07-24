@@ -62,12 +62,16 @@ export function FleetBoard({
   scheme,
   repoLabel,
   lead,
+  onSwitchSolo,
 }: {
   workers: Record<string, WorkerLane>;
   onSelect: (workerId: string) => void;
   scheme: 'light' | 'dark';
   repoLabel: string;
   lead?: LeadNote | null;
+  /** Leave Fleet for Solo from the empty board — the mirror of the note the Solo transcript shows
+   *  (#353). Absent when the Mac never offered the choice. */
+  onSwitchSolo?: () => void;
 }) {
   const fg = COLORS[scheme].foreground;
   const lanes = Object.values(workers);
@@ -79,12 +83,25 @@ export function FleetBoard({
         alignment="leading"
         modifiers={[frame({ maxWidth: Infinity }), padding({ top: 28, horizontal: 6 })]}>
         <UIText modifiers={[foregroundStyle(fg), font({ size: 17, weight: 'semibold' })]}>
-          Fan out work on {repoLabel}
+          Fleet · fan out work on {repoLabel}
         </UIText>
         <UIText modifiers={[foregroundStyle(MUTED), font({ size: 14 })]}>
           Every task you send here starts its own worker — its own branch, its own pull request,
-          tracked on this board. Send a few to run them in parallel.
+          tracked on this board. Send a few to run them in parallel. Your checkout stays untouched.
         </UIText>
+        {/* Names the other mode, so Fleet doesn't read as the only way Lucid can work. */}
+        {onSwitchSolo ? (
+          <UIText
+            modifiers={[
+              foregroundStyle(ACCENT),
+              font({ size: 14 }),
+              padding({ top: 2 }),
+              contentShape(shapes.rectangle()),
+              onTapGesture(onSwitchSolo),
+            ]}>
+            Switch to Solo — Lucid edits your checkout instead
+          </UIText>
+        ) : null}
       </VStack>
     );
   }

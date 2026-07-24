@@ -29,6 +29,7 @@ import {
   FAB_ICON_SIZE,
   YELLOW,
   type Suggestion,
+  type EmptyNote,
 } from '@/components/native/lucidChat';
 import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { PrListSheet } from '@/components/native/PrIndicator';
@@ -506,6 +507,33 @@ export default function CodeScreen() {
     [activeRepo, activeMode, activeRow, inPlace, machine, sending, setRepoMode]
   );
 
+  // Whether the workspace is the user's to choose at all — same gate the session menu's radio
+  // section uses, so the empty state never offers a switch the menu won't honor.
+  const canSwitchWorkspace = inPlace !== 'denied' && inPlace !== 'unknown';
+
+  /**
+   * Which mode this session runs in, said out loud on an empty transcript (#353). The mode is the
+   * biggest thing about a coding session and it used to live only inside the ellipsis menu, spelled
+   * with words ("Solo") that the nav subtitle didn't use ("in place") — so a first-timer had no way
+   * to connect the two, or to know a choice existed. This says it where they're already looking,
+   * while there's nothing else to read, and gets out of the way the moment they send anything.
+   *
+   * Solo only. Fleet's empty board teaches itself (see <FleetBoard>) and carries the mirror link.
+   */
+  const emptyNote = React.useMemo<EmptyNote | undefined>(() => {
+    if (!activeRepo || activeMode !== 'in-place') return undefined;
+    return {
+      title: `Solo · Lucid works in ${activeRow?.branch ?? 'your checkout'}`,
+      body: `It edits the files you have checked out${machine ? ` on ${machine}` : ''}, alongside your own changes, and leaves them uncommitted for you to review.`,
+      action: canSwitchWorkspace
+        ? {
+            label: 'Switch to Fleet — every task gets its own branch and PR',
+            onPress: () => switchWorkspace('worktree'),
+          }
+        : undefined,
+    };
+  }, [activeRepo, activeMode, activeRow?.branch, machine, canSwitchWorkspace, switchWorkspace]);
+
   /**
    * Send a coding turn. In-place, we pass the branch the composer is showing as `expectedBranch`,
    * but we no longer stop to confirm when the Mac has moved off it: since #128 an in-place turn
@@ -721,12 +749,16 @@ export default function CodeScreen() {
                     scheme={scheme}
                     repoLabel={activeRepo ? shortRepo(activeRepo) : 'this repo'}
                     lead={lead}
+                    onSwitchSolo={
+                      canSwitchWorkspace ? () => switchWorkspace('in-place') : undefined
+                    }
                   />
                 ) : undefined
               }
               emptyHint={
                 activeRepo ? `Ask Lucid to work on ${activeRepo} — tap one, or just ask:` : ''
               }
+              emptyNote={showBoard ? undefined : emptyNote}
               placeholder={
                 activeRepo
                   ? activeMode === 'in-place'
