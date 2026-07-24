@@ -550,6 +550,14 @@ const UserBubble = React.memo(function UserBubble({
   images?: { uri: string }[];
   scheme: 'dark' | 'light';
 }) {
+  const { width: windowWidth } = useWindowDimensions();
+  // Shrink the thumbnails so the whole strip fits the content column instead of overflowing it.
+  // Fixed 132pt frames don't wrap or shrink, so a full row of attachments (e.g. 4×132 + 3×6 = 546pt)
+  // blew past the ~361pt column and forced the entire native host to scale/scroll horizontally. Cap
+  // at SENT_THUMB for 1–2 photos; below that, split the available width evenly. 16pt gutter, 6pt gaps.
+  const thumbSize = images?.length
+    ? Math.min(SENT_THUMB, Math.floor((windowWidth - 32 - (images.length - 1) * 6) / images.length))
+    : SENT_THUMB;
   return (
     <VStack
       alignment="leading"
@@ -566,7 +574,7 @@ const UserBubble = React.memo(function UserBubble({
               modifiers={[
                 resizable(),
                 aspectRatio({ contentMode: 'fill' }),
-                frame({ width: SENT_THUMB, height: SENT_THUMB }),
+                frame({ width: thumbSize, height: thumbSize }),
                 clipShape('roundedRectangle', 14),
               ]}
             />

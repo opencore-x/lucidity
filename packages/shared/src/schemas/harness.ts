@@ -42,7 +42,7 @@ export const HarnessImageSchema = z.object({
 });
 
 // At most a handful per turn — keeps the worst-case replay-buffer footprint bounded.
-const harnessImagesField = z.array(HarnessImageSchema).max(4).optional();
+const harnessImagesField = z.array(HarnessImageSchema).max(6).optional();
 
 // One-shot question to Lucid ("Ask Lucid"). The only kind that carries free text.
 export const AskRequestSchema = HarnessRequestBase.extend({

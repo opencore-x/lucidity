@@ -30,7 +30,7 @@ const MAX_DIM = 1568;
 const JPEG_QUALITY = 0.7;
 /** Matches the daemon's per-turn cap (shared `HarnessImageSchema`), so the UI never lets you
  *  attach more than the wire will accept. */
-export const MAX_IMAGES = 4;
+export const MAX_IMAGES = 6;
 
 /** Resize (long edge → {@link MAX_DIM}) and re-encode one image as JPEG, returning the base64
  *  payload + the rewritten local uri. Returns null if the manipulation fails (a corrupt pick,

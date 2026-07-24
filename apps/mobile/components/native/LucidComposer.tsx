@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AppState } from 'react-native';
+import { AppState, useWindowDimensions } from 'react-native';
 import {
   HStack,
   VStack,
@@ -263,6 +263,14 @@ export const LucidComposer = React.forwardRef<
 
   // Remaining free slots (per-turn cap). Drives the menu's picker limit and greys the trigger.
   const remaining = MAX_IMAGES - images.length;
+
+  // Shrink the preview chips so a full row (up to MAX_IMAGES) fits the field instead of overflowing
+  // it — a fixed THUMB times 6 runs past the column. Cap at THUMB for a few photos; below that split
+  // the available width (16pt field padding each side, 8pt gaps). Never below 40pt to keep the ✕ tappable.
+  const { width: windowWidth } = useWindowDimensions();
+  const thumbSize = images.length
+    ? Math.max(40, Math.min(THUMB, Math.floor((windowWidth - 32 - (images.length - 1) * 8) / images.length)))
+    : THUMB;
   const attachDisabled = disabled || remaining <= 0;
 
   // Whether the attach menu offers Paste — the native `Menu` is declarative, so the clipboard
@@ -370,7 +378,7 @@ export const LucidComposer = React.forwardRef<
                 modifiers={[
                   resizable(),
                   aspectRatio({ contentMode: 'fill' }),
-                  frame({ width: THUMB, height: THUMB }),
+                  frame({ width: thumbSize, height: thumbSize }),
                   clipShape('roundedRectangle', 10),
                 ]}
               />
