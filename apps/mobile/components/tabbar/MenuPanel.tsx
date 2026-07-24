@@ -248,6 +248,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    // Match the rows' horizontal inset so the "Menu" title lines up with the row icons (and the
+    // gear with the rows' right edge).
+    paddingHorizontal: 16,
     paddingBottom: 12,
   },
   headerName: {
@@ -261,6 +264,7 @@ const styles = StyleSheet.create({
     margin: -12,
   },
   dividerContainer: {
+    paddingHorizontal: 16,
     paddingBottom: 8,
   },
   divider: {
