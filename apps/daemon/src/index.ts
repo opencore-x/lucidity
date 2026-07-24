@@ -35,6 +35,8 @@ import { runCodeTurn } from './coding/runCodeTurn.js';
 import { runConductTurn } from './coding/conduct.js';
 import { cloneRepo } from './coding/cloneRepo.js';
 import { listAllowlist } from './coding/discover.js';
+import { resolveRepo } from './coding/repos.js';
+import { watchBranches } from './coding/branchWatch.js';
 
 const KNOWN_JOBS = ['briefing', 'weekly-review'] as const;
 
@@ -306,6 +308,21 @@ async function main(): Promise<void> {
   // phone. A board composed before this point is logged and dropped rather than queued (#320).
   attention.attach(roomClient.push);
 
+  // Live branch in the phone's header (#121 follow-up): watch each in-place repo's HEAD and push a
+  // fresh `repos` the instant the Mac's checkout moves, so the header doesn't wait for the phone's
+  // next poll. Roots are captured once — a repo cloned in later is still covered by the ordinary
+  // poll until the next restart.
+  const branchAllow = listAllowlist(config);
+  const branchRoots = branchAllow
+    .flatMap((r) => resolveRepo(r.id, branchAllow) ?? [])
+    .map((r) => r.root);
+  const branchWatcher =
+    branchRoots.length > 0
+      ? watchBranches(branchRoots, () => {
+          void roomClient.pushRepos();
+        })
+      : null;
+
   const tz = config.timezone ? ` ${config.timezone}` : '';
   const next = briefingJob.nextRun();
   const weekly = config.weeklyReview
@@ -330,6 +347,7 @@ async function main(): Promise<void> {
     console.error('[daemon] shutting down.');
     scheduler.stop();
     chatServer.close();
+    branchWatcher?.stop();
     roomClient.stop();
     roomController.abort();
     process.exit(0);

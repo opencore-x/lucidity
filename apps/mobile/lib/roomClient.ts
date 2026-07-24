@@ -218,6 +218,9 @@ export interface RoomClientOptions {
   /** The daemon pushed new attention boards for the Dashboard (#320). Unsolicited — they arrive
    *  whenever Lucid composes them, not in reply to a request, so this can't go through `pending`. */
   onAttentionBoard?: (boards: { label?: string; text: string }[], writtenAt: string) => void;
+  /** The daemon pushed a fresh repo list (#121 follow-up) — unsolicited, when the Mac's checkout
+   *  moved — so the header's branch updates without waiting for the next `repos` poll. */
+  onReposPush?: (repos: RepoRow[]) => void;
   /** Persistence for the flight-recorder ledger (#314). The provider injects the file-backed
    *  store; omitted (e.g. a headless test) → the ledger stays in memory. Keeping it injected
    *  is also why this module has no expo-file-system import — it stays platform-agnostic. */
@@ -1147,6 +1150,15 @@ export class LucidRoomClient {
         this.diag('attention', `${boards.length} board(s)`);
         this.opts.onAttentionBoard?.(boards, writtenAt);
       }
+      return;
+    }
+
+    // Daemon-pushed repo list (#121 follow-up). Unsolicited — no requestId — so, like the
+    // attention board above, it must be caught here before the seq dedup and pending-request
+    // lookup below (both key on requestId). A dropped push heals on the next `repos` poll.
+    if (msg.kind === 'repos' && typeof msg.requestId !== 'string') {
+      const repos = Array.isArray(msg.repos) ? (msg.repos as RepoRow[]) : [];
+      this.opts.onReposPush?.(repos);
       return;
     }
 

@@ -638,6 +638,12 @@ export interface RoomClientHandle {
    * trigger, so a missed push heals instead of needing to be replayed.
    */
   push(frame: unknown): void;
+  /**
+   * Recompute the repo list and push it unsolicited (#121 follow-up). The branch watcher calls
+   * this when the Mac's checkout moves, so the phone's header refreshes near-instantly instead of
+   * waiting for its next `repos` poll.
+   */
+  pushRepos(): Promise<void>;
 }
 
 const MAX_BACKOFF_MS = 30_000;
@@ -786,6 +792,36 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     sendRaw(obj);
   };
 
+  // The phone's repo list — recomputed live so a freshly-cloned repo appears with no restart, and
+  // each row carries its current branch (what an in-place turn commits onto, #121). Shared by the
+  // `repos` request handler and the unsolicited pushRepos() refresh below.
+  const listRepos = async (): Promise<RepoInfo[]> => {
+    const allow = listAllowlist(config);
+    const resolved = allow.flatMap((r) => resolveRepo(r.id, allow) ?? []);
+    return Promise.all(
+      resolved.map(async (r) => {
+        // A detached HEAD reports the literal "HEAD" — not a branch, so send none.
+        const [branch, htmlUrl] = await Promise.all([
+          currentBranch(r.root).catch(() => ''),
+          repoWebUrl(r.root).catch(() => undefined),
+        ]);
+        return {
+          id: r.id,
+          branch: branch && branch !== 'HEAD' ? branch : undefined,
+          allowInPlace: config.allowInPlace,
+          htmlUrl,
+        };
+      }),
+    );
+  };
+
+  // Unsolicited repo refresh (#121 follow-up): the branch watcher fires this when the Mac's
+  // checkout moves, so the phone's header updates without waiting for its next `repos` poll. A raw
+  // push — no requestId, like the attention board (#320); a dropped one heals on the next poll.
+  const pushRepos = async (): Promise<void> => {
+    sendRaw({ kind: 'repos', repos: await listRepos() });
+  };
+
   function scheduleReconnect(): void {
     if (stopped || reconnectTimer) return;
     const delay =
@@ -851,30 +887,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         inFlight,
         attention: opts.attention,
         logger: log,
-        // Live allowlist (#78): explicit entries + repos discovered under the trusted
-        // roots, recomputed per request so a freshly-cloned repo appears with no
-        // restart. Only advertise ids that resolve to a git checkout, so a stale entry
-        // drops out instead of failing when the phone taps it. Each row carries its
-        // live branch, which is what an in-place turn would commit onto (#121).
-        listRepos: async () => {
-          const allow = listAllowlist(config);
-          const resolved = allow.flatMap((r) => resolveRepo(r.id, allow) ?? []);
-          return Promise.all(
-            resolved.map(async (r) => {
-              // A detached HEAD reports the literal "HEAD" — not a branch, so send none.
-              const [branch, htmlUrl] = await Promise.all([
-                currentBranch(r.root).catch(() => ''),
-                repoWebUrl(r.root).catch(() => undefined),
-              ]);
-              return {
-                id: r.id,
-                branch: branch && branch !== 'HEAD' ? branch : undefined,
-                allowInPlace: config.allowInPlace,
-                htmlUrl,
-              };
-            }),
-          );
-        },
+        // Live allowlist (#78) + each row's live branch (#121); shared with pushRepos above.
+        listRepos,
         listPrs: (repoId, mode) => resolvePrs(repoId, mode, config),
         getConfig,
         setConfig,
@@ -939,5 +953,5 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   }
   if (!stopped) connect();
 
-  return { stop, push: sendRaw };
+  return { stop, push: sendRaw, pushRepos };
 }
