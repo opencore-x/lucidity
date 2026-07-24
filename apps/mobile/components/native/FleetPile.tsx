@@ -47,6 +47,37 @@ const TINTS: [string, string, string][] = [
 const ADDED = '#8effa3';
 const REMOVED = '#ff9db0';
 
+// Inactive "ready" slots have no signature tint, so they take the surface color — light grey in
+// light mode, near-black in dark. Active worker cards keep their vivid glass tints in both modes.
+const GHOST: Record<'light' | 'dark', {
+  fill: [string, string, string];
+  sheen: number;
+  rim: string;
+  label: string;
+  title: string;
+  subtitle: string;
+  chipBg: string;
+}> = {
+  dark: {
+    fill: ['#1c2029', '#171b23', '#12151c'],
+    sheen: 0.08,
+    rim: 'rgba(255,255,255,0.16)',
+    label: 'rgba(255,255,255,0.5)',
+    title: 'rgba(255,255,255,0.82)',
+    subtitle: 'rgba(255,255,255,0.42)',
+    chipBg: 'rgba(0,0,0,0.28)',
+  },
+  light: {
+    fill: ['#eef0f4', '#e7eaef', '#dfe3ea'],
+    sheen: 0.5,
+    rim: 'rgba(0,0,0,0.10)',
+    label: 'rgba(0,0,0,0.45)',
+    title: 'rgba(0,0,0,0.62)',
+    subtitle: 'rgba(0,0,0,0.4)',
+    chipBg: 'rgba(0,0,0,0.06)',
+  },
+};
+
 type Pt = [number, number];
 const sub = (a: Pt, b: Pt): Pt => [a[0] - b[0], a[1] - b[1]];
 const len = (v: Pt) => Math.hypot(v[0], v[1]) || 1;
@@ -106,11 +137,13 @@ export function FleetPile({
   workers,
   ghosts,
   width,
+  scheme,
   onSelect,
 }: {
   workers: WorkerLane[];
   ghosts: number;
   width: number;
+  scheme: 'light' | 'dark';
   onSelect: (workerId: string) => void;
 }) {
   const items: Item[] = [
@@ -127,6 +160,7 @@ export function FleetPile({
           item={it}
           index={i}
           width={width}
+          scheme={scheme}
           onPress={it.kind === 'worker' ? () => onSelect(it.lane.workerId) : undefined}
         />
       ))}
@@ -138,16 +172,19 @@ function Card({
   item,
   index,
   width,
+  scheme,
   onPress,
 }: {
   item: Item;
   index: number;
   width: number;
+  scheme: 'light' | 'dark';
   onPress?: () => void;
 }) {
   const d = React.useMemo(() => taperPath(width, CARD_H), [width]);
   const ghost = item.kind === 'ghost';
   const tint = TINTS[index % TINTS.length]!;
+  const g = GHOST[scheme];
   const meta = ghost ? STATUS_META.queued : STATUS_META[item.lane.status];
 
   const label = `Worker ${index + 1}`;
@@ -181,12 +218,12 @@ function Card({
           <Svg width={width} height={CARD_H} style={StyleSheet.absoluteFill}>
         <Defs>
           <LinearGradient id={`tint${index}`} x1="10%" y1="0%" x2="70%" y2="100%">
-            <Stop offset="0" stopColor={ghost ? '#1c2029' : tint[0]} />
-            <Stop offset="0.6" stopColor={ghost ? '#171b23' : tint[1]} />
-            <Stop offset="1" stopColor={ghost ? '#12151c' : tint[2]} />
+            <Stop offset="0" stopColor={ghost ? g.fill[0] : tint[0]} />
+            <Stop offset="0.6" stopColor={ghost ? g.fill[1] : tint[1]} />
+            <Stop offset="1" stopColor={ghost ? g.fill[2] : tint[2]} />
           </LinearGradient>
           <LinearGradient id={`sheen${index}`} x1="50%" y1="0%" x2="50%" y2="46%">
-            <Stop offset="0" stopColor="#ffffff" stopOpacity={ghost ? 0.08 : 0.34} />
+            <Stop offset="0" stopColor="#ffffff" stopOpacity={ghost ? g.sheen : 0.34} />
             <Stop offset="1" stopColor="#ffffff" stopOpacity={0} />
           </LinearGradient>
           <LinearGradient id={`rim${index}`} x1="50%" y1="0%" x2="50%" y2="100%">
@@ -197,25 +234,25 @@ function Card({
         </Defs>
         <Path d={d} fill={`url(#tint${index})`} />
         <Path d={d} fill={`url(#sheen${index})`} />
-        <Path d={d} stroke={`url(#rim${index})`} strokeWidth={1.2} fill="none" />
+        <Path d={d} stroke={ghost ? g.rim : `url(#rim${index})`} strokeWidth={1.2} fill="none" />
       </Svg>
       <View style={styles.body} pointerEvents="none">
         <View style={styles.idline}>
           <Text
             numberOfLines={1}
-            style={[styles.branch, { color: ghost ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.9)' }]}>
+            style={[styles.branch, { color: ghost ? g.label : 'rgba(255,255,255,0.9)' }]}>
             {label}
           </Text>
           <View style={{ flex: 1 }} />
-          <Chip label={meta.label} color={meta.color} />
+          <Chip label={meta.label} color={meta.color} bg={ghost ? g.chipBg : undefined} />
         </View>
-        <Text numberOfLines={1} style={[styles.title, ghost && { color: 'rgba(255,255,255,0.82)' }]}>
+        <Text numberOfLines={1} style={[styles.title, ghost && { color: g.title }]}>
           {title}
         </Text>
         <View style={styles.subrow}>
           <Text
             numberOfLines={1}
-            style={[styles.subtitle, { color: ghost ? 'rgba(255,255,255,0.42)' : 'rgba(255,255,255,0.85)' }]}>
+            style={[styles.subtitle, { color: ghost ? g.subtitle : 'rgba(255,255,255,0.85)' }]}>
             {subtitle}
           </Text>
           {stat ? (
@@ -234,9 +271,9 @@ function Card({
   );
 }
 
-function Chip({ label, color }: { label: string; color: string }) {
+function Chip({ label, color, bg }: { label: string; color: string; bg?: string }) {
   return (
-    <View style={styles.chip}>
+    <View style={[styles.chip, bg ? { backgroundColor: bg } : null]}>
       <View style={[styles.dot, { backgroundColor: color }]} />
       <Text style={[styles.chipText, { color }]}>{label}</Text>
     </View>

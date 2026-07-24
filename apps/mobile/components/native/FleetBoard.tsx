@@ -101,7 +101,7 @@ export function FleetBoard({
         </VStack>
       ) : null}
       <RNHostView matchContents>
-        <FleetPile workers={lanes} ghosts={ghosts} width={pileWidth} onSelect={onSelect} />
+        <FleetPile workers={lanes} ghosts={ghosts} width={pileWidth} scheme={scheme} onSelect={onSelect} />
       </RNHostView>
     </VStack>
   );
