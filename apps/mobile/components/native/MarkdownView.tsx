@@ -61,17 +61,20 @@ function InlineText({
   theme,
   size,
   weight,
+  breaks,
 }: {
   content: string;
   theme: Theme;
   size: number;
   weight?: 'regular' | 'semibold';
+  breaks?: boolean;
 }) {
   // SwiftUI's `markdownEnabled` Text drops a soft line break (a single '\n' inside a paragraph)
-  // entirely rather than rendering it as a space, gluing "end.Next" together. CommonMark treats a
-  // soft break as a space, so normalize it to one — but leave hard breaks (a line ending in two
-  // spaces or a backslash) for SwiftUI to render as an actual newline.
-  const text = content.replace(/([^\s\\])[ \t]*\n[ \t]*/g, '$1 ');
+  // entirely rather than rendering it as a space, gluing "end.Next" together. In `breaks` mode (a
+  // narration log, where the model's own line structure is the point) turn every soft break into a
+  // hard break so each line stands on its own; otherwise follow CommonMark and collapse it to a
+  // single space — leaving genuine hard breaks (two trailing spaces or a backslash) for SwiftUI.
+  const text = content.replace(/([^\s\\])[ \t]*\n[ \t]*/g, breaks ? '$1  \n' : '$1 ');
   return (
     <Text markdownEnabled modifiers={[foregroundStyle(theme.text), font({ size, weight }), fullWidth]}>
       {text}
@@ -96,11 +99,13 @@ function ListBlock({
   tokens,
   theme,
   keyBase,
+  breaks,
 }: {
   ordered: boolean;
   tokens: MarkdownItToken[];
   theme: Theme;
   keyBase: string;
+  breaks?: boolean;
 }) {
   const items: React.ReactNode[] = [];
   let i = 0;
@@ -114,7 +119,7 @@ function ListBlock({
         <HStack key={`${keyBase}-li-${i}`} spacing={8} alignment="top">
           <Text modifiers={[foregroundStyle(theme.muted), font({ size: 16 })]}>{marker}</Text>
           <VStack spacing={4} alignment="leading" modifiers={[fullWidth]}>
-            {renderBlocks(inner, theme, `${keyBase}-li-${i}`)}
+            {renderBlocks(inner, theme, `${keyBase}-li-${i}`, breaks)}
           </VStack>
         </HStack>
       );
@@ -142,7 +147,12 @@ function Blockquote({ children, theme }: { children: React.ReactNode; theme: The
   );
 }
 
-function renderBlocks(tokens: MarkdownItToken[], theme: Theme, keyBase: string): React.ReactNode[] {
+function renderBlocks(
+  tokens: MarkdownItToken[],
+  theme: Theme,
+  keyBase: string,
+  breaks?: boolean
+): React.ReactNode[] {
   const out: React.ReactNode[] = [];
   let i = 0;
   while (i < tokens.length) {
@@ -159,6 +169,7 @@ function renderBlocks(tokens: MarkdownItToken[], theme: Theme, keyBase: string):
             theme={theme}
             size={HEADING_SIZE[level] ?? 16}
             weight="semibold"
+            breaks={breaks}
           />
         );
         i = findClose(tokens, i) + 1;
@@ -166,7 +177,9 @@ function renderBlocks(tokens: MarkdownItToken[], theme: Theme, keyBase: string):
       }
       case 'paragraph_open': {
         const inline = tokens[i + 1];
-        out.push(<InlineText key={key} content={inline?.content ?? ''} theme={theme} size={16} />);
+        out.push(
+          <InlineText key={key} content={inline?.content ?? ''} theme={theme} size={16} breaks={breaks} />
+        );
         i = findClose(tokens, i) + 1;
         break;
       }
@@ -186,6 +199,7 @@ function renderBlocks(tokens: MarkdownItToken[], theme: Theme, keyBase: string):
             tokens={tokens.slice(i + 1, close)}
             theme={theme}
             keyBase={key}
+            breaks={breaks}
           />
         );
         i = close + 1;
@@ -195,7 +209,7 @@ function renderBlocks(tokens: MarkdownItToken[], theme: Theme, keyBase: string):
         const close = findClose(tokens, i);
         out.push(
           <Blockquote key={key} theme={theme}>
-            {renderBlocks(tokens.slice(i + 1, close), theme, key)}
+            {renderBlocks(tokens.slice(i + 1, close), theme, key, breaks)}
           </Blockquote>
         );
         i = close + 1;
@@ -234,7 +248,18 @@ function splitTopLevel(tokens: MarkdownItToken[], lines: string[]): Block[] {
   return blocks;
 }
 
-export function MarkdownView({ content, dark }: { content: string; dark: boolean }) {
+export function MarkdownView({
+  content,
+  dark,
+  breaks,
+}: {
+  content: string;
+  dark: boolean;
+  /** Preserve the source's line structure — every soft line break renders as a real newline instead
+   *  of being collapsed into flowing prose. For narration/working logs, where the model's own
+   *  line-by-line layout is the content, not incidental wrapping. */
+  breaks?: boolean;
+}) {
   const theme = React.useMemo(() => themeFor(dark), [dark]);
   // Re-parsing the whole (growing) message on every streamed flush is cheap in JS, but rebuilding
   // every block's native SwiftUI subtree each time is not — late in a long reply it blows the frame
@@ -257,14 +282,16 @@ export function MarkdownView({ content, dark }: { content: string; dark: boolean
       live.add(b.key);
       let node = cache.get(b.key);
       if (node === undefined) {
-        node = <React.Fragment key={b.key}>{renderBlocks(b.tokens, theme, b.key)}</React.Fragment>;
+        node = (
+          <React.Fragment key={b.key}>{renderBlocks(b.tokens, theme, b.key, breaks)}</React.Fragment>
+        );
         cache.set(b.key, node);
       }
       out.push(node);
     }
     for (const k of cache.keys()) if (!live.has(k)) cache.delete(k); // drop superseded tail states
     return out;
-  }, [content, theme]);
+  }, [content, theme, breaks]);
 
   return (
     <VStack spacing={10} alignment="leading" modifiers={[fullWidth]}>
