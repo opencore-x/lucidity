@@ -1,7 +1,7 @@
 import * as React from 'react';
-import { Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native';
+import { Alert, Linking, View } from 'react-native';
 import type { WorkspaceMode } from '@lucidity/shared';
-import { Stack, useFocusEffect } from 'expo-router';
+import { Stack, useFocusEffect, useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Host, Image, Menu, Section, Button, ControlGroup, Text as UIText } from '@expo/ui/swift-ui';
 import { resizable, frame, disabled, buttonStyle } from '@/lib/ui/modifiers';
@@ -35,7 +35,7 @@ import { PrListSheet } from '@/components/native/PrIndicator';
 import { FleetBoard, type LeadNote } from '@/components/native/FleetBoard';
 import { clampTitle, decideRoute } from '@/hooks/fleetLead';
 import { useFleetAttentionStore } from '@/stores/fleetAttentionStore';
-import { useFleet } from '@/hooks/useFleet';
+import { useFleetState } from '@/hooks/useFleetContext';
 import { useGitHubMarkUri, MARK_SIZE } from '@/components/native/GitHubMark';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -293,6 +293,7 @@ export default function CodeScreen() {
   const insets = useSafeAreaInsets();
   const headerHeight = insets.top + 44; // standard (non-large) iOS nav bar
   const voiceMode = useEnvStore((s) => s.voiceMode);
+  const router = useRouter();
 
   const {
     sessions,
@@ -327,14 +328,11 @@ export default function CodeScreen() {
   } = useLucid();
   // Fleet state lifted here (from the ConductorPanel modal) so the worktree-mode composer can
   // spawn workers and the sheet drills into the same lanes. #121: fleet is worktree-only.
-  const fleet = useFleet();
+  const fleet = useFleetState();
   const messages = activeRepo != null ? (sessions[activeRepo] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
   const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode));
   const [diagOpen, setDiagOpen] = React.useState(false);
-  /** The worker whose own chat is open (worktree mode); null → the radar board. Replaces the old
-   *  full-screen Fleet modal — the board and worker chats now live inside the Code screen itself. */
-  const [selectedWorker, setSelectedWorker] = React.useState<string | null>(null);
   // What the Lead did with the last board message (see `routeFromBoard`).
   const [lead, setLead] = React.useState<LeadNote | null>(null);
   const composerRef = React.useRef<LucidComposerHandle>(null);
@@ -348,37 +346,16 @@ export default function CodeScreen() {
   const fleetOpenRequested = useFleetAttentionStore((s) => s.openRequested);
   const fleetNews = fleetReview > 0 || fleetBlocked > 0 || fleetDone;
   React.useEffect(() => {
-    if (fleetOpenRequested && useFleetAttentionStore.getState().consumeOpen()) {
-      setSelectedWorker(null); // pull-back from another tab = "show me the board"
-    }
+    // The Fleet accessory navigates to this tab first — which pops any open worker screen back to
+    // the board — so all that's left here is to clear the one-shot flag.
+    if (fleetOpenRequested) useFleetAttentionStore.getState().consumeOpen();
   }, [fleetOpenRequested]);
 
-  // The lane whose own chat is open, and a guard so a vanished worker (fleet reset) never strands
-  // the screen on a missing lane.
-  const workerLane = selectedWorker ? fleet.state.workers[selectedWorker] : undefined;
-  // "Worker 1", "Worker 2"… in the order they were spawned (Record keys keep insertion order for
-  // uuidv7 ids). A short, stable name for the header — the task itself is the first chat bubble.
-  const workerIndex = selectedWorker
-    ? Object.keys(fleet.state.workers).indexOf(selectedWorker) + 1
-    : 0;
-  React.useEffect(() => {
-    if (selectedWorker && !fleet.state.workers[selectedWorker]) setSelectedWorker(null);
-  }, [selectedWorker, fleet.state.workers]);
   // The Lead reads the roster when the message is sent, not when this screen last rendered.
   const fleetRef = React.useRef(fleet.state);
   fleetRef.current = fleet.state;
   // A routing note belongs to the repo it was made in — switching repos shows another board.
   React.useEffect(() => setLead(null), [activeRepo]);
-  // A worker that has work on its branch but no PR can be delivered by hand — the case a spawn's
-  // own delivery never covers because the run died and you steered it home instead. `prUrl` alone
-  // gates "already delivered", so a run that ended `merged` with a FAILED PR still offers Deliver
-  // as a retry; a worker that only ever answered a question has no branch and offers nothing.
-  const canDeliverWorker =
-    !!workerLane &&
-    !workerLane.prUrl &&
-    workerLane.status !== 'queued' &&
-    workerLane.status !== 'working' &&
-    !!(workerLane.diff || workerLane.diffStat || workerLane.branch);
 
   // Mirror "needs attention" counts into the store so the tab badge + tab-bar accessory pull-back
   // keep working now that the ConductorPanel effect that used to write them is gone.
@@ -456,10 +433,9 @@ export default function CodeScreen() {
     [repos, activeRepo]
   );
   const activeMode: WorkspaceMode = activeRepo ? modeFor(activeRepo) : 'worktree';
-  // Worktree with no worker drilled in = the radar board (its composer spawns workers). Drilled in =
-  // that worker's own chat, its stream adapted into messages so it renders through this same surface.
-  const showBoard = activeMode !== 'in-place' && !selectedWorker;
-  const workerMessages = workerLane?.messages ?? EMPTY_MESSAGES;
+  // Worktree mode = the radar board (its composer spawns workers, tapping one drills into that
+  // worker's own screen). In-place = the familiar single-agent chat inline.
+  const showBoard = activeMode !== 'in-place';
   const stopWorker = fleet.stopWorker;
   const inPlace = React.useMemo(() => inPlaceSupportOf(activeRow), [activeRow]);
   const activePrs = activeRepo ? prs[activeRepo] : undefined;
@@ -640,28 +616,32 @@ export default function CodeScreen() {
         code(activeRepo, prompt, activeRow?.branch, images);
         return;
       }
-      if (selectedWorker) {
-        // Drilled into a worker → steer it; its follow-up runs in that worker's own worktree.
-        // Unambiguous: you're in its room, so nothing needs routing.
-        sendToWorker(activeRepo, selectedWorker, prompt);
-        return;
-      }
       // On the board → the Lead decides. New work spawns a worker, a refinement steers the worker
       // already doing it, and a question about the fleet is just answered. Whatever it picks shows
       // as a line you can overrule in one tap. (Images aren't carried into a spawn yet.)
       routeFromBoard(activeRepo, prompt);
     },
-    [activeRepo, activeMode, activeRow, code, routeFromBoard, sendToWorker, selectedWorker]
+    [activeRepo, activeMode, activeRow, code, routeFromBoard]
   );
 
   // Voice (#290/#291): mirror the Lucid tab — one mic in the composer, no mode toggle. Talk → the
   // coding reply is spoken (code fences are stripped to "(code)", so it reads the prose, not the
   // diff); type → silent. Barge-in: starting to talk silences any reply mid-sentence. Dictation
   // routes through `submit`, same as a typed turn. Only live with a repo open.
+  // Only the focused screen owns the mic. When a worker screen is pushed on top, this board blurs
+  // but stays mounted, so gate voice on focus — otherwise two live capture sessions fight over the
+  // engine. (See the matching gate in worker/[id].)
+  const [focused, setFocused] = React.useState(true);
+  useFocusEffect(
+    React.useCallback(() => {
+      setFocused(true);
+      return () => setFocused(false);
+    }, [])
+  );
   const speakNextRef = React.useRef(false);
   const speak = useSpeakReply({ messages, shouldSpeakRef: speakNextRef });
   const voiceInput = useVoiceInput({
-    enabled: voiceMode && activeRepo != null,
+    enabled: voiceMode && activeRepo != null && focused,
     onFinal: (t) => {
       speakNextRef.current = true; // this turn was spoken → speak its reply
       submit(t);
@@ -694,78 +674,33 @@ export default function CodeScreen() {
           // owner half of the id, which this line used to spend itself on. It only *reports*:
           // a nav title view can't receive taps, so the switcher lives in the session menu.
           // No repo open → plain "Code", no subtitle.
-          headerTitle: () =>
-            workerLane ? (
-              <HeaderTitle
-                title={`Worker ${workerIndex}`}
-                subtitle={workerLane.status}
-                scheme={scheme}
-                compact
-              />
-            ) : (
-              <HeaderTitle
-                title={activeRepo ? shortRepo(activeRepo) : 'Code'}
-                subtitle={
-                  activeRepo ? workspaceLabel(activeRepo, activeMode, activeRow?.branch) : null
-                }
-                scheme={scheme}
-              />
-            ),
+          headerTitle: () => (
+            <HeaderTitle
+              title={activeRepo ? shortRepo(activeRepo) : 'Code'}
+              subtitle={
+                activeRepo ? workspaceLabel(activeRepo, activeMode, activeRow?.branch) : null
+              }
+              scheme={scheme}
+            />
+          ),
           headerShown: !wheelVisible,
           // Transparent bar; <HeaderBlurFade> does the progressive-blur fade under it (not
           // headerBlurEffect, whose hard edge read as wrong). See (ask)/index for the why.
           headerTransparent: true,
           headerShadowVisible: false,
           headerStyle: { backgroundColor: 'transparent' },
-          headerLeft: () =>
-            workerLane ? (
-              <Pressable
-                onPress={() => setSelectedWorker(null)}
-                hitSlop={16}
-                style={{ paddingHorizontal: 8 }}>
-                <Text style={{ color: '#0a84ff', fontSize: 26, fontWeight: '400', lineHeight: 28 }}>
-                  ‹
-                </Text>
-              </Pressable>
-            ) : (
-              <DiagDot onPress={() => setDiagOpen(true)} getSnapshot={getSnapshot} />
-            ),
+          headerLeft: () => <DiagDot onPress={() => setDiagOpen(true)} getSnapshot={getSnapshot} />,
           // A simple + opens the repo picker (new session). Blur the SwiftUI composer first so
           // the wheel opens in full, not squeezed above the keyboard.
-          headerRight: () =>
-            workerLane ? (
-              workerLane.prUrl ? (
-                <Pressable
-                  onPress={() => Linking.openURL(workerLane.prUrl!)}
-                  hitSlop={10}
-                  style={{ paddingHorizontal: 8 }}>
-                  <Text style={{ color: '#0a84ff', fontSize: 15, fontWeight: '600' }}>PR ↗</Text>
-                </Pressable>
-              ) : canDeliverWorker ? (
-                <Pressable
-                  onPress={() => activeRepo && fleet.deliver(activeRepo, workerLane.workerId)}
-                  disabled={workerLane.delivering}
-                  hitSlop={10}
-                  style={{ paddingHorizontal: 8 }}>
-                  <Text
-                    style={{
-                      color: workerLane.delivering ? '#8e8e93' : '#0a84ff',
-                      fontSize: 15,
-                      fontWeight: '600',
-                    }}>
-                    {workerLane.delivering ? 'Delivering…' : 'Deliver'}
-                  </Text>
-                </Pressable>
-              ) : null
-            ) : (
-              <HeaderNewTabButton
-                onPress={() => {
-                  composerRef.current?.dismissKeyboard();
-                  setShowWheel(true);
-                }}
-                scheme={scheme}
-              />
-            ),
+          headerRight: () => (
+            <HeaderNewTabButton
+              onPress={() => {
+                composerRef.current?.dismissKeyboard();
+                setShowWheel(true);
+              }}
+              scheme={scheme}
+            />
+          ),
         }}
       />
       {/* Ambient Aurora glow behind the coding transcript, while Lucid is thinking. */}
@@ -778,12 +713,17 @@ export default function CodeScreen() {
           <View style={{ flex: 1 }}>
             <ChatSurface
               composerRole="code"
-              messages={selectedWorker ? workerMessages : showBoard ? EMPTY_MESSAGES : messages}
+              messages={showBoard ? EMPTY_MESSAGES : messages}
               transcriptOverride={
                 showBoard ? (
                   <FleetBoard
                     workers={fleet.state.workers}
-                    onSelect={setSelectedWorker}
+                    onSelect={(workerId) =>
+                      router.push({
+                        pathname: '/worker/[id]',
+                        params: { id: workerId },
+                      } as unknown as Href)
+                    }
                     scheme={scheme}
                     repoLabel={activeRepo ? shortRepo(activeRepo) : 'this repo'}
                     lead={lead}
@@ -797,9 +737,7 @@ export default function CodeScreen() {
                 activeRepo
                   ? activeMode === 'in-place'
                     ? 'Lucid works alongside you'
-                    : selectedWorker
-                      ? 'Steer this worker…'
-                      : 'Describe a task — Lucid spins up a worker'
+                    : 'Describe a task — Lucid spins up a worker'
                   : 'Pick a repo…'
               }
               onSubmit={submit}
@@ -807,25 +745,22 @@ export default function CodeScreen() {
                 if (activeRepo != null) draftsRef.current[activeRepo] = t;
               }}
               onStop={() => {
-                if (selectedWorker) stopWorker(selectedWorker);
-                else if (activeRepo) stop(activeRepo);
+                if (activeRepo) stop(activeRepo);
               }}
-              onResend={activeRepo && !selectedWorker ? (id) => resend(activeRepo, id) : undefined}
-              onDropQueued={
-                activeRepo && !selectedWorker ? (id) => dropQueued(activeRepo, id) : undefined
-              }
-              sending={selectedWorker ? !!workerLane?.sending : sending}
+              onResend={activeRepo ? (id) => resend(activeRepo, id) : undefined}
+              onDropQueued={activeRepo ? (id) => dropQueued(activeRepo, id) : undefined}
+              sending={sending}
               composerRef={composerRef}
               scheme={scheme}
               dark={dark}
-              suggestions={showBoard || selectedWorker ? undefined : codeSuggestions}
+              suggestions={showBoard ? undefined : codeSuggestions}
               topInset={headerHeight}
               // Just the bar's height above the home indicator — ChatSurface's full-height Host
               // already insets its content by the home-indicator safe area, so the full clearance
               // would double-count it and float the composer a gap above the bar.
               bottomInset={BAR_RESERVED}
               voice={
-                voiceMode && activeRepo
+                voiceMode && activeRepo && focused
                   ? {
                       active: true,
                       open: voiceInput.open,
@@ -839,7 +774,7 @@ export default function CodeScreen() {
                   : undefined
               }
               fab={
-                activeRepo && !selectedWorker ? (
+                activeRepo ? (
                   // Stacked top→bottom by ChatSurface's fab column: the session switcher, then the
                   // session's own controls nearest the thumb. GitHub used to be a third circle on
                   // top; it's a section inside the actions menu now. The column stays visible and
