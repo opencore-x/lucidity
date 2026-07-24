@@ -1,48 +1,29 @@
 import * as React from 'react';
-import { VStack, HStack, Image, Spacer, Text as UIText } from '@expo/ui/swift-ui';
+import { useWindowDimensions } from 'react-native';
+import { VStack, HStack, Image, Spacer, Text as UIText, RNHostView } from '@expo/ui/swift-ui';
 import {
   frame,
   padding,
   foregroundStyle,
   font,
-  glassEffect,
   contentShape,
   onTapGesture,
   shapes,
   lineLimit,
 } from '@/lib/ui/modifiers';
-import type { WorkerStatus } from '@lucidity/shared';
 import type { WorkerLane } from '@/hooks/useFleet';
 import { COLORS } from '@/lib/theme';
 import { ACCENT, MUTED } from '@/components/native/lucidChat';
+import { FleetPile } from '@/components/native/FleetPile';
 
-const STATUS_COLOR: Record<WorkerStatus, string> = {
-  queued: '#9ca3af',
-  working: '#0a84ff',
-  review: '#f59e0b',
-  merged: '#22c55e',
-  blocked: '#ef4444',
-  failed: '#ef4444',
-};
-
-/** The board groups worker lanes under these headers, active first, delivered last. */
-const STATUS_GROUPS: { key: string; label: string; statuses: WorkerStatus[] }[] = [
-  { key: 'working', label: 'WORKING', statuses: ['working'] },
-  { key: 'review', label: 'REVIEW', statuses: ['review'] },
-  { key: 'ready', label: 'READY', statuses: ['queued'] },
-  { key: 'blocked', label: 'NEEDS YOU', statuses: ['blocked', 'failed'] },
-  { key: 'done', label: 'DELIVERED', statuses: ['merged'] },
-];
-
-const ADDED = '#30D158';
-const REMOVED = '#FF453A';
+const MIN_SLOTS = 5; // pad the pile with grey "ready" slots up to this many
 
 /**
- * The Fleet "radar" board — the main content of the worktree Code screen. Authored in @expo/ui
- * SwiftUI (NOT React Native) so it renders inside ChatSurface's Host as `transcriptOverride`,
- * keeping the Code chrome (nav, session-menu fabs, composer) wrapped around it — no separate modal.
- * Workers are grouped by status; tapping a card drills into that worker's own chat. When empty it
- * teaches the Fleet model: each task you send becomes its own worker on its own branch + PR.
+ * The Squad board — the main content of the worktree Code screen. The lead row and empty hint are
+ * @expo/ui SwiftUI (crisp native text, themed) so they sit naturally in ChatSurface's Host; the
+ * stacked worker cards are React Native + SVG (a real tapered pile that SwiftUI can't draw), hosted
+ * through `<RNHostView>`. Tapping a card drills into that worker's chat; the composer below is the
+ * always-available dispatcher channel.
  */
 /** What the Lead did with your last message, and the one tap that overrules it. */
 export interface LeadNote {
@@ -74,67 +55,48 @@ export function FleetBoard({
   onSwitchSolo?: () => void;
 }) {
   const fg = COLORS[scheme].foreground;
+  const { width } = useWindowDimensions();
   const lanes = Object.values(workers);
-
-  if (lanes.length === 0 && !lead) {
-    return (
-      <VStack
-        spacing={10}
-        alignment="leading"
-        modifiers={[frame({ maxWidth: Infinity }), padding({ top: 28, horizontal: 6 })]}>
-        <UIText modifiers={[foregroundStyle(fg), font({ size: 17, weight: 'semibold' })]}>
-          Put a squad on {repoLabel}
-        </UIText>
-        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 14 })]}>
-          Every task you send here starts its own worker — its own branch, its own pull request,
-          tracked on this board. Send a few to run them in parallel. Your checkout stays untouched.
-        </UIText>
-        {/* Names the other mode, so Fleet doesn't read as the only way Lucid can work. */}
-        {onSwitchSolo ? (
-          <UIText
-            modifiers={[
-              foregroundStyle(ACCENT),
-              font({ size: 14 }),
-              padding({ top: 2 }),
-              contentShape(shapes.rectangle()),
-              onTapGesture(onSwitchSolo),
-            ]}>
-            Switch to Solo — Lucid edits your checkout instead
-          </UIText>
-        ) : null}
-      </VStack>
-    );
-  }
+  const ghosts = Math.max(0, MIN_SLOTS - lanes.length);
+  // The transcript column is inset 16pt each side by ChatSurface — the pile spans what's left.
+  const pileWidth = width - 32;
 
   return (
     <VStack
-      spacing={8}
+      spacing={12}
       alignment="leading"
       modifiers={[frame({ maxWidth: Infinity }), padding({ top: 12, bottom: 8 })]}>
       {lead ? <LeadRow lead={lead} fg={fg} /> : null}
-      {STATUS_GROUPS.map((g) => {
-        const groupLanes = lanes.filter((w) => g.statuses.includes(w.status));
-        if (groupLanes.length === 0) return null;
-        return (
-          <VStack
-            key={g.key}
-            spacing={8}
-            alignment="leading"
-            modifiers={[frame({ maxWidth: Infinity }), padding({ top: 6 })]}>
+      {lanes.length === 0 && !lead ? (
+        <VStack
+          spacing={6}
+          alignment="leading"
+          modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 6, top: 6, bottom: 2 })]}>
+          <UIText modifiers={[foregroundStyle(fg), font({ size: 17, weight: 'semibold' })]}>
+            Put a squad on {repoLabel}
+          </UIText>
+          <UIText modifiers={[foregroundStyle(MUTED), font({ size: 14 })]}>
+            Every task you send starts its own worker — its own branch, its own pull request. These
+            slots are ready; send a few to run them in parallel.
+          </UIText>
+          {/* Names the other mode, so Squad doesn't read as the only way Lucid can work. */}
+          {onSwitchSolo ? (
             <UIText
               modifiers={[
-                foregroundStyle(MUTED),
-                font({ size: 11, weight: 'bold' }),
-                padding({ leading: 6 }),
+                foregroundStyle(ACCENT),
+                font({ size: 14 }),
+                padding({ top: 2 }),
+                contentShape(shapes.rectangle()),
+                onTapGesture(onSwitchSolo),
               ]}>
-              {g.label} · {groupLanes.length}
+              Switch to Solo — Lucid edits your checkout instead
             </UIText>
-            {groupLanes.map((w) => (
-              <WorkerCard key={w.workerId} lane={w} fg={fg} onPress={() => onSelect(w.workerId)} />
-            ))}
-          </VStack>
-        );
-      })}
+          ) : null}
+        </VStack>
+      ) : null}
+      <RNHostView matchContents>
+        <FleetPile workers={lanes} ghosts={ghosts} width={pileWidth} onSelect={onSelect} />
+      </RNHostView>
     </VStack>
   );
 }
@@ -178,63 +140,6 @@ function LeadRow({ lead, fg }: { lead: LeadNote; fg: string }) {
           {lead.answer}
         </UIText>
       ) : null}
-    </VStack>
-  );
-}
-
-function WorkerCard({ lane, fg, onPress }: { lane: WorkerLane; fg: string; onPress: () => void }) {
-  const stat = lane.diffStat;
-  const subtitle =
-    lane.detail ??
-    (lane.status === 'review' && !lane.diff && !lane.diffStat
-      ? 'Scoped only — open it and say “go ahead”'
-      : lane.status === 'merged'
-        ? 'Delivered'
-        : ' ');
-  return (
-    <VStack
-      spacing={4}
-      alignment="leading"
-      modifiers={[
-        frame({ maxWidth: Infinity }),
-        padding({ horizontal: 12, vertical: 10 }),
-        glassEffect({
-          glass: { variant: 'regular', interactive: true },
-          shape: 'roundedRectangle',
-          cornerRadius: 14,
-        }),
-        contentShape(shapes.rectangle()),
-        onTapGesture(onPress),
-      ]}>
-      <HStack spacing={8} modifiers={[frame({ maxWidth: Infinity })]}>
-        <Image systemName="circle.fill" size={9} color={STATUS_COLOR[lane.status]} />
-        <UIText
-          modifiers={[foregroundStyle(fg), font({ size: 15, weight: 'semibold' }), lineLimit(1)]}>
-          {lane.title}
-        </UIText>
-        <Spacer />
-        {lane.prUrl ? (
-          <UIText modifiers={[foregroundStyle(ACCENT), font({ size: 12, weight: 'semibold' })]}>
-            PR ↗
-          </UIText>
-        ) : lane.prError ? (
-          <UIText modifiers={[foregroundStyle(MUTED), font({ size: 11 })]}>PR failed</UIText>
-        ) : (
-          <Image systemName="chevron.right" size={12} color={MUTED} />
-        )}
-      </HStack>
-      <HStack spacing={8} modifiers={[frame({ maxWidth: Infinity })]}>
-        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 }), lineLimit(2)]}>
-          {subtitle}
-        </UIText>
-        <Spacer />
-        {stat ? (
-          <HStack spacing={4}>
-            <UIText modifiers={[foregroundStyle(ADDED), font({ size: 12 })]}>+{stat.added}</UIText>
-            <UIText modifiers={[foregroundStyle(REMOVED), font({ size: 12 })]}>−{stat.removed}</UIText>
-          </HStack>
-        ) : null}
-      </HStack>
     </VStack>
   );
 }

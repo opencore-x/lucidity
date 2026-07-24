@@ -1,0 +1,229 @@
+import * as React from 'react';
+import { View, Text, Pressable, StyleSheet } from 'react-native';
+import Svg, { Path, Defs, LinearGradient, Stop } from 'react-native-svg';
+import type { WorkerStatus } from '@lucidity/shared';
+import type { WorkerLane } from '@/hooks/useFleet';
+
+/**
+ * The Squad pile — the stacked, tapered "receipt stack" of workers, drawn in React Native + SVG so
+ * it can do what @expo/ui SwiftUI can't: a real tapered-trapezoid card silhouette and an overlapping
+ * pile. It's hosted inside the Code screen's SwiftUI chat via `<RNHostView>` (see FleetBoard), sized
+ * to its own content (matchContents) so the SwiftUI ScrollView scrolls the whole pile — no nested
+ * scroll. Running workers ride the front as colored glass cards; grey "ready" slots sit behind them.
+ */
+
+const CARD_H = 150; // full card height
+const PEEK = 92; // how much of a card shows before the next covers it
+const RADIUS = 24; // corner radius (locked with Ankit)
+const TAPER = 0.035; // bottom inset as a fraction of width — the tapered silhouette
+
+const STATUS_META: Record<WorkerStatus, { label: string; color: string }> = {
+  queued: { label: 'READY', color: '#9ca3af' },
+  working: { label: 'WORKING', color: '#0a84ff' },
+  review: { label: 'REVIEW', color: '#f59e0b' },
+  merged: { label: 'DELIVERED', color: '#22c55e' },
+  blocked: { label: 'NEEDS YOU', color: '#ef4444' },
+  failed: { label: 'NEEDS YOU', color: '#ef4444' },
+};
+
+/** Signature tint per worker (cycled by lane index), kept from the reference stack. */
+const TINTS: [string, string, string][] = [
+  ['#4b53ff', '#7a3bd6', '#3a2a8a'],
+  ['#ff7a1a', '#e0452f', '#7a1d3a'],
+  ['#3d6bff', '#5b8bff', '#2b3a8a'],
+  ['#12b877', '#0e9c6a', '#0a5a3a'],
+  ['#ff5c8a', '#f0567a', '#8a2d4a'],
+];
+
+const ADDED = '#8effa3';
+const REMOVED = '#ff9db0';
+
+type Pt = [number, number];
+const sub = (a: Pt, b: Pt): Pt => [a[0] - b[0], a[1] - b[1]];
+const len = (v: Pt) => Math.hypot(v[0], v[1]) || 1;
+
+/** A polygon with each sharp corner replaced by a quadratic curve — the rounded tapered trapezoid. */
+function roundedPath(pts: Pt[], r: number): string {
+  const n = pts.length;
+  let d = '';
+  for (let i = 0; i < n; i++) {
+    const p0 = pts[(i - 1 + n) % n]!;
+    const p1 = pts[i]!;
+    const p2 = pts[(i + 1) % n]!;
+    const e1 = sub(p0, p1);
+    const e2 = sub(p2, p1);
+    const rr = Math.min(r, len(e1) / 2, len(e2) / 2);
+    const u1: Pt = [e1[0] / len(e1), e1[1] / len(e1)];
+    const u2: Pt = [e2[0] / len(e2), e2[1] / len(e2)];
+    const a: Pt = [p1[0] + u1[0] * rr, p1[1] + u1[1] * rr];
+    const b: Pt = [p1[0] + u2[0] * rr, p1[1] + u2[1] * rr];
+    d += `${i === 0 ? 'M' : 'L'} ${a[0]} ${a[1]} Q ${p1[0]} ${p1[1]} ${b[0]} ${b[1]} `;
+  }
+  return d + 'Z';
+}
+
+function taperPath(w: number, h: number): string {
+  const inset = w * TAPER;
+  return roundedPath([[0, 0], [w, 0], [w - inset, h], [inset, h]], RADIUS);
+}
+
+type Item =
+  | { kind: 'worker'; lane: WorkerLane }
+  | { kind: 'ghost'; slot: number };
+
+export function FleetPile({
+  workers,
+  ghosts,
+  width,
+  onSelect,
+}: {
+  workers: WorkerLane[];
+  ghosts: number;
+  width: number;
+  onSelect: (workerId: string) => void;
+}) {
+  const items: Item[] = [
+    ...workers.map((lane): Item => ({ kind: 'worker', lane })),
+    ...Array.from({ length: ghosts }, (_, g): Item => ({ kind: 'ghost', slot: workers.length + g + 1 })),
+  ];
+  const height = Math.max(CARD_H, (items.length - 1) * PEEK + CARD_H);
+
+  return (
+    <View style={{ width, height }}>
+      {items.map((it, i) => (
+        <Card
+          key={it.kind === 'worker' ? it.lane.workerId : `ghost-${it.slot}`}
+          item={it}
+          index={i}
+          width={width}
+          onPress={it.kind === 'worker' ? () => onSelect(it.lane.workerId) : undefined}
+        />
+      ))}
+    </View>
+  );
+}
+
+function Card({
+  item,
+  index,
+  width,
+  onPress,
+}: {
+  item: Item;
+  index: number;
+  width: number;
+  onPress?: () => void;
+}) {
+  const d = React.useMemo(() => taperPath(width, CARD_H), [width]);
+  const ghost = item.kind === 'ghost';
+  const tint = TINTS[index % TINTS.length]!;
+  const meta = ghost ? STATUS_META.queued : STATUS_META[item.lane.status];
+
+  const branch = ghost
+    ? `worker · slot ${item.slot}`
+    : item.lane.branch ?? `worker/${slugify(item.lane.title)}`;
+  const title = ghost ? 'Ready to be assigned' : item.lane.title;
+  const subtitle = ghost
+    ? 'Send a task and it becomes this worker.'
+    : subtitleFor(item.lane);
+  const stat = ghost ? undefined : item.lane.diffStat;
+
+  return (
+    <Pressable
+      onPress={onPress}
+      style={{ position: 'absolute', top: index * PEEK, left: 0, width, height: CARD_H }}>
+      <Svg width={width} height={CARD_H} style={StyleSheet.absoluteFill}>
+        <Defs>
+          <LinearGradient id={`tint${index}`} x1="10%" y1="0%" x2="70%" y2="100%">
+            <Stop offset="0" stopColor={ghost ? '#1c2029' : tint[0]} />
+            <Stop offset="0.6" stopColor={ghost ? '#171b23' : tint[1]} />
+            <Stop offset="1" stopColor={ghost ? '#12151c' : tint[2]} />
+          </LinearGradient>
+          <LinearGradient id={`sheen${index}`} x1="50%" y1="0%" x2="50%" y2="46%">
+            <Stop offset="0" stopColor="#ffffff" stopOpacity={ghost ? 0.08 : 0.34} />
+            <Stop offset="1" stopColor="#ffffff" stopOpacity={0} />
+          </LinearGradient>
+          <LinearGradient id={`rim${index}`} x1="50%" y1="0%" x2="50%" y2="100%">
+            <Stop offset="0" stopColor="#ffffff" stopOpacity={0.6} />
+            <Stop offset="0.5" stopColor="#ffffff" stopOpacity={0.14} />
+            <Stop offset="1" stopColor="#ffffff" stopOpacity={0.28} />
+          </LinearGradient>
+        </Defs>
+        <Path d={d} fill={`url(#tint${index})`} />
+        <Path d={d} fill={`url(#sheen${index})`} />
+        <Path d={d} stroke={`url(#rim${index})`} strokeWidth={1.2} fill="none" />
+      </Svg>
+      <View style={styles.body} pointerEvents="none">
+        <View style={styles.idline}>
+          <Text
+            numberOfLines={1}
+            style={[styles.branch, { color: ghost ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.9)' }]}>
+            {branch}
+          </Text>
+          <View style={{ flex: 1 }} />
+          <Chip label={meta.label} color={meta.color} />
+        </View>
+        <Text numberOfLines={1} style={[styles.title, ghost && { color: 'rgba(255,255,255,0.82)' }]}>
+          {title}
+        </Text>
+        <View style={styles.subrow}>
+          <Text
+            numberOfLines={1}
+            style={[styles.subtitle, { color: ghost ? 'rgba(255,255,255,0.42)' : 'rgba(255,255,255,0.85)' }]}>
+            {subtitle}
+          </Text>
+          {stat ? (
+            <View style={styles.stat}>
+              <Text style={[styles.statText, { color: ADDED }]}>+{stat.added}</Text>
+              <Text style={[styles.statText, { color: REMOVED }]}>−{stat.removed}</Text>
+            </View>
+          ) : !ghost && item.lane.prUrl ? (
+            <Text style={styles.pr}>PR ↗</Text>
+          ) : null}
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+function Chip({ label, color }: { label: string; color: string }) {
+  return (
+    <View style={styles.chip}>
+      <View style={[styles.dot, { backgroundColor: color }]} />
+      <Text style={[styles.chipText, { color }]}>{label}</Text>
+    </View>
+  );
+}
+
+function slugify(s: string): string {
+  return s.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '').slice(0, 20);
+}
+
+function subtitleFor(lane: WorkerLane): string {
+  if (lane.detail) return lane.detail;
+  if (lane.status === 'review' && !lane.diff && !lane.diffStat) return 'Scoped only — open it and say “go ahead”';
+  if (lane.status === 'merged') return 'Delivered';
+  return lane.brief.split('\n')[0] || ' ';
+}
+
+const styles = StyleSheet.create({
+  body: { position: 'absolute', top: 14, left: 16, right: 16 },
+  idline: { flexDirection: 'row', alignItems: 'center' },
+  branch: { fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  title: { fontSize: 18, fontWeight: '800', color: '#ffffff', marginTop: 5, letterSpacing: -0.2 },
+  subrow: { flexDirection: 'row', alignItems: 'center', marginTop: 3 },
+  subtitle: { fontSize: 13, flexShrink: 1 },
+  stat: { flexDirection: 'row', marginLeft: 8 },
+  statText: { fontSize: 12, fontWeight: '600', marginLeft: 4 },
+  pr: { fontSize: 12, fontWeight: '600', color: '#ffffff', marginLeft: 8 },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0,0,0,0.28)',
+  },
+  dot: { width: 6, height: 6, borderRadius: 3, marginRight: 5 },
+  chipText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.3 },
+});
