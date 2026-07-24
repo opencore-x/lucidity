@@ -24,6 +24,7 @@ import {
   Button,
   ContextMenu,
   ProgressView,
+  RNHostView,
   Spacer,
   Text as UIText,
   useNativeState,
@@ -51,7 +52,6 @@ import {
   animation,
   Animation,
   disabled,
-  symbolEffect,
   lineLimit,
   controlSize,
   clipShape,
@@ -60,6 +60,7 @@ import {
 } from '@/lib/ui/modifiers';
 import type { WorkspaceMode } from '@lucidity/shared';
 import { MarkdownView } from '@/components/native/MarkdownView';
+import { ThinkingOrb, type OrbState } from '@/components/native/thinking-orb';
 import {
   LucidComposer,
   type LucidComposerHandle,
@@ -734,26 +735,32 @@ function TurnStatus({
   );
 }
 
-/** The shimmering sparkles that means a turn is actively working. Shared by the pre-first-token
- *  "Thinking…" line and the in-flight tool line so the motion never drops out mid-turn (#313). */
-function WorkingGlyph({ size = 16 }: { size?: number }) {
+/** Which orb animation fits what Lucid is doing this instant. A read/search tool in flight reads as
+ *  `searching`; an edit/write/run tool as `solving`; prose streaming with no tool as `shaping`; and
+ *  the bare pre-token wait (or anything unrecognised) as `working`. Chat only uses these four of the
+ *  orb's six states — `listening`/`composing` belong to the voice surface. */
+function orbStateForTurn(tools: ToolMark[] | undefined, hasText: boolean): OrbState {
+  const last = tools && tools.length ? tools[tools.length - 1].name.toLowerCase() : '';
+  if (last) {
+    if (/read|grep|glob|search|fetch|list|explore|find|web|get|todo|ls/.test(last)) return 'searching';
+    if (/edit|write|patch|apply|bash|notebook|create|delete|move|run|update|command|multi/.test(last))
+      return 'solving';
+    return 'working';
+  }
+  return hasText ? 'shaping' : 'working';
+}
+
+/** The live animated indicator that a turn is actively working — a Skia thinking-orb (jakubantalik's
+ *  dotted "thought orb", ported to RN). It's a plain RN `<Canvas>`, so inside the chat's SwiftUI tree
+ *  it has to be hosted through `RNHostView` (the same RN-in-SwiftUI bridge, not a straight swap for
+ *  the old SF Symbol). `size` is the orb's tuned 20pt inline preset; the container box is squared to
+ *  match so it lines up on the text baseline. Shared by the pre-first-token "Thinking…" line and the
+ *  in-flight tool line so the motion never drops out mid-turn (#313). */
+function WorkingGlyph({ size = 20, state = 'working' }: { size?: 64 | 20; state?: OrbState }) {
   return (
-    <Image
-      systemName="sparkles"
-      size={size}
-      color={ACCENT}
-      modifiers={[
-        symbolEffect(
-          {
-            effect: 'variableColor',
-            fillStyle: 'cumulative',
-            playbackStyle: 'reversing',
-            inactiveLayers: 'dim',
-          },
-          { options: { repeat: 'continuous' } }
-        ),
-      ]}
-    />
+    <RNHostView matchContents>
+      <ThinkingOrb state={state} size={size} theme="auto" />
+    </RNHostView>
   );
 }
 
@@ -789,7 +796,7 @@ function ToolLine({ tools, working }: { tools: ToolMark[]; working: boolean }) {
   if (!working) return line;
   return (
     <HStack spacing={7} modifiers={[fullWidthLeading]}>
-      <WorkingGlyph size={12} />
+      <WorkingGlyph size={20} state={orbStateForTurn(tools, false)} />
       {line}
     </HStack>
   );
@@ -923,7 +930,7 @@ const LucidBubble = React.memo(function LucidBubble({
     // inline with the rotating word — no floating overlay to mis-align over the text.
     return (
       <HStack spacing={7} modifiers={[fullWidthLeading]}>
-        <WorkingGlyph />
+        <WorkingGlyph size={20} state={orbStateForTurn(msg.tools, false)} />
         <UIText
           modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{`${thinkingWord}…`}</UIText>
       </HStack>
@@ -950,6 +957,13 @@ const LucidBubble = React.memo(function LucidBubble({
           </UIText>
         ) : null}
         {msg.text ? <MarkdownView content={revealed} dark={dark} /> : null}
+        {/* A plain reply (no tools) still streaming reads as `shaping` — a small orb so a talking
+            turn keeps a heartbeat while the prose fills in, gone the instant it settles. */}
+        {working && !hasTools ? (
+          <HStack modifiers={[fullWidthLeading]}>
+            <WorkingGlyph size={20} state="shaping" />
+          </HStack>
+        ) : null}
         <ToolLine tools={msg.tools ?? []} working={working} />
         {msg.diff ? (
           <>
