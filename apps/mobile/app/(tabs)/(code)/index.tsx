@@ -255,12 +255,12 @@ function SessionActionsMenu({
       {inPlace !== 'denied' && inPlace !== 'unknown' ? (
         <Section title={hostLabelAtStart(machine)}>
           <Button
-            label="Worktree"
+            label="Fleet"
             systemImage={mode === 'worktree' ? 'largecircle.fill.circle' : 'circle'}
             onPress={() => onSelectWorkspace('worktree')}
           />
           <Button
-            label="Checkout"
+            label="Solo"
             systemImage={
               mode === 'in-place'
                 ? 'largecircle.fill.circle'
@@ -487,17 +487,17 @@ export default function CodeScreen() {
       const [title, message] =
         next === 'in-place'
           ? [
-              'Work in your checkout?',
+              'Switch to Solo?',
               `Lucid will edit ${branch ?? 'the branch you have checked out'}${machine ? ` on ${machine}` : ''} directly, alongside your uncommitted changes, and leave what it touches uncommitted for you to review.\n\nThis conversation starts over.`,
             ]
           : [
-              'Switch to worktree mode',
-              `Each task you send becomes its own worker — its own branch, its own pull request, tracked on the board. Run several at once, and your checkout stays untouched.\n\nThis conversation starts over, and any commits from earlier worktree sessions are discarded.`,
+              'Switch to Fleet?',
+              `Each task you send becomes its own worker — its own branch, its own pull request, tracked on the board. Run several at once, and your checkout stays untouched.\n\nThis conversation starts over, and any commits from earlier Fleet runs are discarded.`,
             ];
       Alert.alert(title, message, [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: next === 'in-place' ? 'Use my checkout' : 'Switch to worktree',
+          text: next === 'in-place' ? 'Switch to Solo' : 'Switch to Fleet',
           style: next === 'in-place' ? 'default' : 'destructive',
           onPress: () => setRepoMode(activeRepo, next),
         },
