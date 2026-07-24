@@ -83,7 +83,7 @@ export function FleetBoard({
         alignment="leading"
         modifiers={[frame({ maxWidth: Infinity }), padding({ top: 28, horizontal: 6 })]}>
         <UIText modifiers={[foregroundStyle(fg), font({ size: 17, weight: 'semibold' })]}>
-          Fleet · fan out work on {repoLabel}
+          Put a squad on {repoLabel}
         </UIText>
         <UIText modifiers={[foregroundStyle(MUTED), font({ size: 14 })]}>
           Every task you send here starts its own worker — its own branch, its own pull request,

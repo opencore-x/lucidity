@@ -217,13 +217,13 @@ export function sessionBranchName(repoId: string): string {
  *  guessing a branch.
  *
  *  The mode word here MUST be the same word the session menu puts on its radio rows — "solo" and
- *  "fleet". This line used to say "in place" and "worktree" (the internal names for the same two
+ *  "squad". This line used to say "in place" and "worktree" (the internal names for the same two
  *  modes), which left a first-time reader with two vocabularies and nothing connecting them. */
 export function workspaceLabel(repoId: string, mode: WorkspaceMode, branch?: string): string {
   if (mode === 'in-place') return branch ? `${branch} · solo` : 'your checkout · solo';
-  // Fleet reads as an OUTCOME, not a location: every task here fans out into its own PR. The
-  // per-worker branches are fleet/<repo>/<id>, so naming one branch would only mislead.
-  return 'fleet · a PR per task';
+  // Squad reads as an OUTCOME, not a location: every task here becomes its own worker and its own
+  // PR. The per-worker branches are fleet/<repo>/<id>, so naming one branch would only mislead.
+  return 'squad · a PR per task';
 }
 
 /** Added/removed line counts for a unified diff, the way `git diff --stat` counts them: the `+++`

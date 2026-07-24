@@ -43,7 +43,7 @@ function roster(workers: LeadWorkerView[]): string {
 
 export function buildLeadPrompt(message: string, workers: LeadWorkerView[]): string {
   return [
-    'You are the lead of a fleet of coding agents. Someone typed a message at the fleet board.',
+    'You are the dispatcher for a squad of coding agents. Someone typed a message at the squad board.',
     'Decide what should happen to it. Answer with ONLY a JSON object — no prose, no code fence.',
     '',
     'The workers:',
@@ -54,7 +54,7 @@ export function buildLeadPrompt(message: string, workers: LeadWorkerView[]): str
     '',
     '{"action":"spawn"|"steer"|"answer","workerId":"...","title":"...","answer":"...","alternativeWorkerId":"..."}',
     '',
-    '- "answer" when the message is a QUESTION ABOUT THE FLEET — what a worker did, said, or is',
+    '- "answer" when the message is a QUESTION ABOUT THE SQUAD — what a worker did, said, or is',
     '  doing, which worker owns what, how many are running. Answer it directly in "answer" (max 2',
     '  sentences) from the worker information above. A question that actually asks for new code is',
     '  not this.',
