@@ -10,7 +10,6 @@ import { VoiceOverlay } from '@/components/native/voice/VoiceOverlay';
 import { TranscriptSheet } from '@/components/native/voice/TranscriptSheet';
 import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
 import { useEnvStore } from '@/stores/envStore';
-import { useColorScheme } from '@/hooks/useColorScheme';
 
 /**
  * The tab shell.

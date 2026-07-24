@@ -3,8 +3,8 @@ import { Alert, Linking, View } from 'react-native';
 import type { WorkspaceMode } from '@lucidity/shared';
 import { Stack, useFocusEffect, useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Host, Image, Menu, Section, Button, ControlGroup, Text as UIText } from '@expo/ui/swift-ui';
-import { resizable, frame, disabled, buttonStyle } from '@/lib/ui/modifiers';
+import { Image, Menu, Section, Button, ControlGroup, Text as UIText } from '@expo/ui/swift-ui';
+import { resizable, frame, disabled } from '@/lib/ui/modifiers';
 import { ChatGlow } from '@/components/native/ChatGlow';
 import { useEnvStore } from '@/stores/envStore';
 import { RepoWheel } from '@/components/native/RepoWheel';
@@ -337,14 +337,8 @@ export default function CodeScreen() {
   const [lead, setLead] = React.useState<LeadNote | null>(null);
   const composerRef = React.useRef<LucidComposerHandle>(null);
 
-  // Fleet pull-back (#344): the fleet runs in the background; when a worker finishes/blocks while
-  // its sheet is closed, surface a tap-to-reopen banner. The tab-bar accessory can also ask us to
-  // reopen from another tab (openRequested).
-  const fleetReview = useFleetAttentionStore((s) => s.review);
-  const fleetBlocked = useFleetAttentionStore((s) => s.blocked);
-  const fleetDone = useFleetAttentionStore((s) => s.done);
+  // Fleet pull-back (#344): the tab-bar accessory can ask us to reopen the board from another tab.
   const fleetOpenRequested = useFleetAttentionStore((s) => s.openRequested);
-  const fleetNews = fleetReview > 0 || fleetBlocked > 0 || fleetDone;
   React.useEffect(() => {
     // The Fleet accessory navigates to this tab first — which pops any open worker screen back to
     // the board — so all that's left here is to clear the one-shot flag.

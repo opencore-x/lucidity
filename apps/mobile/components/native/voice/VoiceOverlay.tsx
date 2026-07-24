@@ -147,17 +147,6 @@ export function VoiceOverlay() {
     openSheet();
   }, [openSheet]);
 
-  // What Lucid is saying back, as it streams. Shown the moment any of it exists, which is what
-  // closes the silent gap: the answer appears on screen well before Kokoro has synthesised a
-  // single word of it.
-  const reply = React.useMemo(() => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i];
-      if (m?.role === 'lucid') return m.text?.trim() ?? '';
-    }
-    return '';
-  }, [messages]);
-
   // Same rule the transcript uses: cycle a word only until the reply has actual body, then get
   // out of the way and let the words themselves be the feedback.
   const thinkingWord = useThinkingWord(sending || speak.preparing);

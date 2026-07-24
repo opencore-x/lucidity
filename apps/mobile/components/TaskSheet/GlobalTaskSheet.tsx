@@ -649,7 +649,6 @@ const PARENT_NONE = '__noparent__';
  */
 function TaskSheetLevel({ depth }: { depth: number }) {
   const { colorScheme } = useColorScheme();
-  const scheme = colorScheme === 'dark' ? 'dark' : 'light';
 
   const isPresented = useSheetStore((s) => s.isPresented);
   const taskStack = useSheetStore((s) => s.taskStack);
