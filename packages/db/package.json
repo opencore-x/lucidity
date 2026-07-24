@@ -13,6 +13,7 @@
   },
   "scripts": {
     "build": "tsc",
+    "check-types": "tsc --noEmit",
     "dev": "tsc --watch --preserveWatchOutput",
     "db:push": "NODE_OPTIONS='--import tsx' drizzle-kit push",
     "db:migrate": "NODE_OPTIONS='--import tsx' drizzle-kit migrate",
