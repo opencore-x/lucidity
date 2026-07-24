@@ -256,7 +256,7 @@ function SessionActionsMenu({
       {inPlace !== 'denied' && inPlace !== 'unknown' ? (
         <Section title={hostLabelAtStart(machine)}>
           <Button
-            label="Fleet"
+            label="Squad"
             systemImage={mode === 'worktree' ? 'largecircle.fill.circle' : 'circle'}
             onPress={() => onSelectWorkspace('worktree')}
           />
@@ -492,13 +492,13 @@ export default function CodeScreen() {
               `Lucid will edit ${branch ?? 'the branch you have checked out'}${machine ? ` on ${machine}` : ''} directly, alongside your uncommitted changes, and leave what it touches uncommitted for you to review.\n\nThis conversation starts over.`,
             ]
           : [
-              'Switch to Fleet?',
-              `Each task you send becomes its own worker — its own branch, its own pull request, tracked on the board. Run several at once, and your checkout stays untouched.\n\nThis conversation starts over, and any commits from earlier Fleet runs are discarded.`,
+              'Switch to Squad?',
+              `Each task you send becomes its own worker — its own branch, its own pull request, tracked on the board. Run several at once, and your checkout stays untouched.\n\nThis conversation starts over, and any commits from earlier Squad runs are discarded.`,
             ];
       Alert.alert(title, message, [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: next === 'in-place' ? 'Switch to Solo' : 'Switch to Fleet',
+          text: next === 'in-place' ? 'Switch to Solo' : 'Switch to Squad',
           style: next === 'in-place' ? 'default' : 'destructive',
           onPress: () => setRepoMode(activeRepo, next),
         },
@@ -518,7 +518,7 @@ export default function CodeScreen() {
    * to connect the two, or to know a choice existed. This says it where they're already looking,
    * while there's nothing else to read, and gets out of the way the moment they send anything.
    *
-   * Solo only. Fleet's empty board teaches itself (see <FleetBoard>) and carries the mirror link.
+   * Solo only. Squad's empty board teaches itself (see <FleetBoard>) and carries the mirror link.
    */
   const emptyNote = React.useMemo<EmptyNote | undefined>(() => {
     if (!activeRepo || activeMode !== 'in-place') return undefined;
@@ -527,7 +527,7 @@ export default function CodeScreen() {
       body: `It edits the files you have checked out${machine ? ` on ${machine}` : ''}, alongside your own changes, and leaves them uncommitted for you to review.`,
       action: canSwitchWorkspace
         ? {
-            label: 'Switch to Fleet — every task gets its own branch and PR',
+            label: 'Switch to Squad — every task gets its own worker, branch and PR',
             onPress: () => switchWorkspace('worktree'),
           }
         : undefined,

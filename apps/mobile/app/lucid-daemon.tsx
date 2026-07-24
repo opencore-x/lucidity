@@ -44,7 +44,7 @@ const DANGER_RED = '#FF3B30';
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 const WORKSPACE_FOOTER =
-  'Where Lucid codes in a repo you haven’t chosen for yet. Solo continues the work you left uncommitted on your computer, on the branch you have checked out, and leaves its changes uncommitted for you to review. Fleet keeps it on its own branch, away from your files. Change any single repo from the menu under its name on the Code tab; sessions already open keep the workspace they started in.';
+  'Where Lucid codes in a repo you haven’t chosen for yet. Solo continues the work you left uncommitted on your computer, on the branch you have checked out, and leaves its changes uncommitted for you to review. Squad puts every task on its own worker, on its own branch, away from your files. Change any single repo from the menu under its name on the Code tab; sessions already open keep the workspace they started in.';
 
 /** The model aliases surfaced in the picker; the daemon accepts any string, so a machine set to
  *  something off-list gets it spliced in so the picker still reflects truth. */
@@ -370,7 +370,7 @@ export default function LucidDaemonScreen() {
                 selection={defaultWorkspaceMode}
                 onSelectionChange={(v) => setDefaultWorkspaceMode(v as WorkspaceMode)}
                 modifiers={[pickerStyle('segmented')]}>
-                <Text modifiers={[tag('worktree')]}>Fleet</Text>
+                <Text modifiers={[tag('worktree')]}>Squad</Text>
                 <Text modifiers={[tag('in-place')]}>Solo</Text>
               </Picker>
             </Section>

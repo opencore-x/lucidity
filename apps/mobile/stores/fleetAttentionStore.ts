@@ -65,6 +65,6 @@ export function fleetNewsSummary(s: { review: number; blocked: number; done: boo
   const parts: string[] = [];
   if (s.review) parts.push(`${s.review} ready`);
   if (s.blocked) parts.push(`${s.blocked} blocked`);
-  if (parts.length === 0) return s.done ? 'Fleet done' : '';
+  if (parts.length === 0) return s.done ? 'Squad done' : '';
   return parts.join(' · ');
 }
