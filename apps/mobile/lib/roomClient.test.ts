@@ -62,6 +62,7 @@ async function makeClient(
     autoIncident?: boolean;
     lostGraceMs?: number;
     onAttentionBoard?: (boards: { label?: string; text: string }[], writtenAt: string) => void;
+    onReposPush?: (repos: unknown[]) => void;
   } = {}
 ) {
   const sockets: FakeSocket[] = [];
@@ -74,6 +75,7 @@ async function makeClient(
     autoIncident: opts.autoIncident,
     lostGraceMs: opts.lostGraceMs,
     onAttentionBoard: opts.onAttentionBoard,
+    onReposPush: opts.onReposPush,
     socketFactory: () => {
       const s = new FakeSocket();
       sockets.push(s);
@@ -461,6 +463,35 @@ test('a malformed board is dropped rather than delivered half-empty', async () =
   socket().message({ type: 'attention_board', boards: [], writtenAt: '2026-07-19T07:30:00.000Z' });
 
   assert.deepEqual(got, []);
+  client.close();
+});
+
+// The daemon pushes a fresh repo list when the Mac's checkout moves (#121 follow-up). It arrives
+// with no requestId, so — like the attention board — it has to be caught before the pending/seq
+// path, which keys on requestId. This pins the unsolicited path.
+test('an unsolicited repos frame (no requestId) refreshes the repo list', async () => {
+  const got: unknown[][] = [];
+  const { client, socket } = await makeClient({ onReposPush: (r) => got.push(r) });
+  socket().open();
+
+  const repos = [{ id: 'opencore/lucidity', branch: 'main', allowInPlace: true }];
+  socket().message({ kind: 'repos', repos });
+
+  assert.equal(got.length, 1);
+  assert.deepEqual(got[0], repos);
+  client.close();
+});
+
+// A normal repos REPLY carries a requestId and must go through the pending-request path, NOT the
+// unsolicited push handler — otherwise every poll would double-apply.
+test('a repos reply (with requestId) does not fire the unsolicited push handler', async () => {
+  const got: unknown[][] = [];
+  const { client, socket } = await makeClient({ onReposPush: (r) => got.push(r) });
+  socket().open();
+
+  socket().message({ requestId: 'req-1', kind: 'repos', repos: [{ id: 'x', allowInPlace: true }] });
+
+  assert.equal(got.length, 0);
   client.close();
 });
 

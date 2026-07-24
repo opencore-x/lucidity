@@ -305,6 +305,9 @@ function useLucidAskState() {
       // the last-known board instead of nothing.
       onAttentionBoard: (boards, writtenAt) =>
         useAttentionStore.getState().setAttention(boards, writtenAt),
+      // The daemon pushes a fresh list when the Mac's checkout moves (#121 follow-up); apply it
+      // straight to state so the header's branch updates without waiting for the next poll.
+      onReposPush: setRepos,
     });
     clientRef.current = client;
     // Publish for out-of-provider screens (Settings → Daemon Settings). Cleared on
