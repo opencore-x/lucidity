@@ -780,7 +780,9 @@ export default function CodeScreen() {
               scheme={scheme}
               dark={dark}
               suggestions={showBoard ? undefined : codeSuggestions}
-              topInset={headerHeight}
+              // The board reads top-down and is short, so sit it closer under the header than the
+              // bottom-anchored chat needs — pull the pile up rather than stranding it mid-screen.
+              topInset={showBoard ? Math.max(insets.top, headerHeight - 64) : headerHeight}
               // Just the bar's height above the home indicator — ChatSurface's full-height Host
               // already insets its content by the home-indicator safe area, so the full clearance
               // would double-count it and float the composer a gap above the bar.
