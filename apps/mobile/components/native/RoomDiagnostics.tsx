@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { View, Text, Pressable, ScrollView, Modal } from 'react-native';
-import { Host, Button as UIButton, Picker, Text as UIText } from '@expo/ui/swift-ui';
-import { buttonStyle, pickerStyle, tag } from '@/lib/ui/modifiers';
+import { Host, Picker, Text as UIText } from '@expo/ui/swift-ui';
+import { pickerStyle, tag } from '@/lib/ui/modifiers';
 import * as Clipboard from 'expo-clipboard';
 import {
   roomWsUrl,
@@ -398,10 +398,8 @@ export function RoomDiagnostics({
               />
               {/* Copy the full dump as a round glass icon (doc.on.doc → checkmark once copied). */}
               <HeaderGlassButton systemImage={copied ? 'checkmark' : 'doc.on.doc'} onPress={copy} />
-              {/* Done: a native liquid-glass pill, matching the glass buttons used across the app. */}
-              <Host matchContents colorScheme={scheme}>
-                <UIButton onPress={onClose} label="Done" modifiers={[buttonStyle('glass')]} />
-              </Host>
+              {/* Close: a round glass xmark, matching the send/copy icons so all three read as one set. */}
+              <HeaderGlassButton systemImage="xmark" onPress={onClose} />
             </View>
           </View>
 
