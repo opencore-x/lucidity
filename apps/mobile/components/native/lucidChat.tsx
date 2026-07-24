@@ -39,7 +39,6 @@ import {
   glassEffect,
   scrollDismissesKeyboard,
   defaultScrollAnchor,
-  scrollPosition,
   scrollTargetLayout,
   id,
   shapes,
@@ -137,14 +136,15 @@ export const fabGlass = (diameter: number = FAB_DIAMETER, scrim?: string) => [
   ...(scrim ? [background(scrim, shapes.circle())] : []),
 ];
 
-/** The 1pt sentinel pinned below the transcript's bottom padding. Writing this id to the
- *  `scrollPosition` state is what scrolls the transcript down to the newest message. */
+/** The 1pt sentinel pinned below the transcript's bottom padding — the id a re-enabled
+ *  scroll-to-bottom arrow would target. Anchoring is otherwise owned by `defaultScrollAnchor`. */
 const BOTTOM_ID = 'transcript-bottom';
 
 /** The scroll-to-bottom arrow taps but doesn't scroll (GH #116), so it stays off screen rather
- *  than baiting people into a dead control. Its wiring — the `scrollPosition` binding, the
- *  `id()`-tagged sentinel, the `atBottom` state — is all still live behind this, so flipping it
- *  back to `true` is enough to pick the bug up again. */
+ *  than baiting people into a dead control. Its `scrollPosition` binding has since been removed —
+ *  it fought `defaultScrollAnchor('bottom')` and stopped sent messages pinning to the bottom — so
+ *  flipping this back to `true` also needs a scroll mechanism that doesn't reintroduce that
+ *  conflict; the `id()`-tagged sentinel and `atBottom` state are kept as the seam. */
 const SHOW_SCROLL_TO_BOTTOM = false;
 
 /** owner/name → name. The header (and the working accessory) show the short repo.
@@ -1440,10 +1440,18 @@ export function ChatSurface({
   // Drives the scroll-to-bottom arrow. Deliberately NOT `composerHidden`, which a transcript tap
   // clears while the user is still scrolled far up — the arrow has to survive that.
   const [atBottom, setAtBottom] = React.useState(true);
-  // Writing this native state scrolls the SwiftUI ScrollView to the view carrying that `id()`.
+  // Writing this native state used to scroll the SwiftUI ScrollView to the view carrying that
+  // `id()`, via a `scrollPosition(scrollTarget)` binding on the ScrollView.
   const scrollTarget = useNativeState<string | null>(null);
-  // BROKEN — the write lands but SwiftUI doesn't scroll. Tracked in GH #116; prime suspect is
-  // `defaultScrollAnchor('bottom')` and `scrollPosition` both wanting to own the anchor.
+  // The `scrollPosition` binding has been REMOVED. It fought `defaultScrollAnchor('bottom')` for
+  // ownership of the anchor (the two-suspect note in GH #116) and, with the binding attached, a
+  // freshly-sent message no longer pinned to the bottom — it landed *behind* the composer instead
+  // of scrolling up into view. Dropping the binding lets `defaultScrollAnchor('bottom')` keep the
+  // newest message pinned above the composer on send, which is the whole point of a chat anchor.
+  //
+  // That leaves this write path inert (the scroll-to-bottom arrow is disabled anyway — see
+  // SHOW_SCROLL_TO_BOTTOM). Re-enabling the arrow will need a scroll mechanism that doesn't
+  // reintroduce the anchor conflict; the `scrollTarget`/`atBottom` plumbing is kept as the seam.
   //
   // Don't reach for `withAnimation` to ease this: its body must be a compiled worklet and it
   // *throws* otherwise, which from inside a rAF is silent. A plain write is meant to scroll
@@ -1547,7 +1555,6 @@ export function ChatSurface({
             // groups from the top), so a short/empty board sits up top instead of floating low.
             defaultScrollAnchor(transcriptOverride ? 'top' : 'bottom'),
             scrollDismissesKeyboard('interactively'),
-            scrollPosition(scrollTarget, { anchor: 'bottom' }),
             onScrollPhaseChange(onScroll),
           ]}>
           {/* `scrollTargetLayout` registers this stack's children as scroll targets; only the
