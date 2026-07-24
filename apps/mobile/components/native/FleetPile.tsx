@@ -150,9 +150,7 @@ function Card({
   const tint = TINTS[index % TINTS.length]!;
   const meta = ghost ? STATUS_META.queued : STATUS_META[item.lane.status];
 
-  const branch = ghost
-    ? `worker · slot ${item.slot}`
-    : item.lane.branch ?? `worker/${slugify(item.lane.title)}`;
+  const label = `Worker ${index + 1}`;
   const title = ghost ? 'Ready to be assigned' : item.lane.title;
   const subtitle = ghost
     ? 'Send a task and it becomes this worker.'
@@ -206,7 +204,7 @@ function Card({
           <Text
             numberOfLines={1}
             style={[styles.branch, { color: ghost ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.9)' }]}>
-            {branch}
+            {label}
           </Text>
           <View style={{ flex: 1 }} />
           <Chip label={meta.label} color={meta.color} />
@@ -243,10 +241,6 @@ function Chip({ label, color }: { label: string; color: string }) {
       <Text style={[styles.chipText, { color }]}>{label}</Text>
     </View>
   );
-}
-
-function slugify(s: string): string {
-  return s.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '').slice(0, 20);
 }
 
 function subtitleFor(lane: WorkerLane): string {

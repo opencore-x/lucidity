@@ -10,13 +10,14 @@ import {
   onTapGesture,
   shapes,
   lineLimit,
+  glassEffect,
 } from '@/lib/ui/modifiers';
 import type { WorkerLane } from '@/hooks/useFleet';
 import { COLORS } from '@/lib/theme';
 import { ACCENT, MUTED } from '@/components/native/lucidChat';
 import { FleetPile } from '@/components/native/FleetPile';
 
-const MIN_SLOTS = 5; // pad the pile with grey "ready" slots up to this many
+const MIN_SLOTS = 4; // pad the pile with grey "ready" slots up to this many
 
 /**
  * The Squad board — the main content of the worktree Code screen. The lead row and empty hint are
@@ -65,33 +66,38 @@ export function FleetBoard({
     <VStack
       spacing={12}
       alignment="leading"
-      modifiers={[frame({ maxWidth: Infinity }), padding({ top: 12, bottom: 8 })]}>
+      modifiers={[frame({ maxWidth: Infinity }), padding({ top: 2, bottom: 8 })]}>
       {lead ? <LeadRow lead={lead} fg={fg} /> : null}
       {lanes.length === 0 && !lead ? (
+        // A compact liquid-glass card — two lines, not a wall of onboarding copy.
         <VStack
-          spacing={6}
+          spacing={4}
           alignment="leading"
-          modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 6, top: 6, bottom: 2 })]}>
-          <UIText modifiers={[foregroundStyle(fg), font({ size: 17, weight: 'semibold' })]}>
+          modifiers={[
+            frame({ maxWidth: Infinity }),
+            padding({ horizontal: 16, vertical: 13 }),
+            glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 20 }),
+          ]}>
+          <UIText modifiers={[foregroundStyle(fg), font({ size: 15, weight: 'semibold' })]}>
             Put a squad on {repoLabel}
           </UIText>
-          <UIText modifiers={[foregroundStyle(MUTED), font({ size: 14 })]}>
-            Every task you send starts its own worker — its own branch, its own pull request. These
-            slots are ready; send a few to run them in parallel.
-          </UIText>
-          {/* Names the other mode, so Squad doesn't read as the only way Lucid can work. */}
-          {onSwitchSolo ? (
-            <UIText
-              modifiers={[
-                foregroundStyle(ACCENT),
-                font({ size: 14 }),
-                padding({ top: 2 }),
-                contentShape(shapes.rectangle()),
-                onTapGesture(onSwitchSolo),
-              ]}>
-              Switch to Solo — Lucid edits your checkout instead
+          <HStack spacing={6} modifiers={[frame({ maxWidth: Infinity })]}>
+            <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 }), lineLimit(1)]}>
+              Each task becomes its own worker — branch &amp; PR.
             </UIText>
-          ) : null}
+            <Spacer />
+            {onSwitchSolo ? (
+              <UIText
+                modifiers={[
+                  foregroundStyle(ACCENT),
+                  font({ size: 13, weight: 'semibold' }),
+                  contentShape(shapes.rectangle()),
+                  onTapGesture(onSwitchSolo),
+                ]}>
+                Solo →
+              </UIText>
+            ) : null}
+          </HStack>
         </VStack>
       ) : null}
       <RNHostView matchContents>
