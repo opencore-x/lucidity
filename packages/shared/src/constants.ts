@@ -87,15 +87,25 @@ export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 // known-good on the subscription path, so the phone offers exactly this set (splicing in
 // the live value if a machine is configured to something else). Labels/blurbs are cosmetic.
 //
-// `version` is a HAND-MAINTAINED display string, and the one thing here that can go stale:
-// the alias is what's stable, and it silently follows whatever the CLI currently resolves
-// `opus`/`sonnet`/`haiku` to. Nothing in this repo knows the real answer — the daemon only
-// ever sends the alias — so when Anthropic ships a new Opus/Sonnet/Haiku, this drifts until
+// A bare alias (`opus`/`sonnet`/`haiku`) silently follows whatever the CLI currently resolves
+// it to — so `opus` tracks the latest Opus (now Opus 5). To keep an older release selectable
+// even after the alias moves on, we pin it with its full model id (`claude-opus-4-8`), which
+// the CLI accepts verbatim and never re-resolves. `opus` is the coding default (see the
+// daemon's `codeModel`), so a repo turn rides the newest Opus without anyone editing config.
+//
+// `version` is a HAND-MAINTAINED display string, and the one thing here that can go stale on
+// the bare aliases: when Anthropic ships a new Opus/Sonnet/Haiku the alias drifts until
 // someone edits it here. Update this list at the same time, or drop `version` and go back to
 // the bare name. (The durable fix is to read the resolved id out of the CLI's stream-json
 // init event and report it with the daemon config; that's a feature, not a constant.)
 export const CLAUDE_MODEL_OPTIONS = [
-  { alias: 'opus', label: 'Opus', version: '4.8', blurb: 'For complex tasks' },
+  { alias: 'opus', label: 'Opus', version: '5', blurb: 'Newest, for complex tasks' },
+  {
+    alias: 'claude-opus-4-8',
+    label: 'Opus',
+    version: '4.8',
+    blurb: 'Previous Opus',
+  },
   {
     alias: 'sonnet',
     label: 'Sonnet',
