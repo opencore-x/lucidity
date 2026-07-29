@@ -1,0 +1,22 @@
+{
+  "enabledPlugins": {
+    "playwright@claude-plugins-official": true,
+    "expo@claude-plugins-official": true
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/incident-digest.sh\""
+          },
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/voice-diag-digest.sh\""
+          }
+        ]
+      }
+    ]
+  }
+}

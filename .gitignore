@@ -42,8 +42,17 @@ yarn-error.log*
 docs.local/
 .expo/
 
-# Local Claude Code state (per-user, do not commit)
-.claude/
+# Local Claude Code state (per-user, do not commit) — except the two things that are
+# project behaviour rather than personal scratch: settings.json (the SHARED project
+# settings; settings.local.json below stays per-user) and the SessionStart hooks it
+# registers. Those are tested by apps/daemon/src/room/incidentHook.test.ts and are
+# referenced as live in CLAUDE.md, so a fresh clone or worktree needs them.
+#
+# Must be `.claude/*`, not `.claude/` — git does not descend into an excluded
+# directory, so the negations below would silently do nothing under a bare `.claude/`.
+.claude/*
+!.claude/settings.json
+!.claude/hooks/
 
 # Personal learning quizzes (per-user, do not commit)
 quiz/
