@@ -230,7 +230,7 @@ export function RepoWheel({
           BAR_RESERVED is the bar's footprint above the home indicator, so this clears its top edge.
           Hidden when there are no open tabs: the wheel is the root, so there's nowhere to dismiss to. */}
       {dismissible ? (
-        <View style={{ position: 'absolute', right: 20, bottom: insets.bottom + BAR_RESERVED + 32, zIndex: 3 }}>
+        <View style={{ position: 'absolute', right: 20, bottom: insets.bottom + BAR_RESERVED + 52, zIndex: 3 }}>
           <Host matchContents colorScheme="dark">
             <Button
               onPress={onClose}
