@@ -13,12 +13,13 @@ import { scheduleOnRN } from 'react-native-worklets';
 import * as Haptics from 'expo-haptics';
 import { Host, Button, Image } from '@expo/ui/swift-ui';
 import { buttonStyle, frame, glassEffect } from '@/lib/ui/modifiers';
+import { BAR_RESERVED } from '@/components/tabbar/constants';
 
-// A picker-wheel detent tick, fired each time the scroll crosses into a new row. `selectionAsync`
-// is the exact haptic iOS uses for its native scroll pickers — light enough to fire repeatedly
-// during a fling without becoming a buzz (unlike the tab bar's firmer Medium impact).
+// A picker-wheel detent tick, fired each time the scroll crosses into a new row. Heavy impact so
+// each row lands firmer than the tab bar's Medium nav tick — the wheel should feel like a
+// substantial physical dial.
 function wheelTick() {
-  Haptics.selectionAsync().catch(() => {
+  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {
     // best-effort — a device without a Taptic Engine just no-ops
   });
 }
@@ -224,9 +225,12 @@ export function RepoWheel({
       </Animated.ScrollView>
 
       {/* Liquid-glass dismiss — bottom-right for one-handed reach. Chevron-down instead of ✕.
+          Lifted clear of the tab bar: it floats over the wheel at bottom:0, and its right-side
+          Lucid FAB sits exactly where this button would land at insets.bottom + 20, hiding it.
+          BAR_RESERVED is the bar's footprint above the home indicator, so this clears its top edge.
           Hidden when there are no open tabs: the wheel is the root, so there's nowhere to dismiss to. */}
       {dismissible ? (
-        <View style={{ position: 'absolute', right: 20, bottom: insets.bottom + 20, zIndex: 3 }}>
+        <View style={{ position: 'absolute', right: 20, bottom: insets.bottom + BAR_RESERVED + 12, zIndex: 3 }}>
           <Host matchContents colorScheme="dark">
             <Button
               onPress={onClose}
