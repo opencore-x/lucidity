@@ -67,6 +67,7 @@ import {
   type ComposerVoice,
 } from '@/components/native/LucidComposer';
 import type { ModelRole } from '@/stores/daemonConfigStore';
+import { useTabBarStore } from '@/stores/tabBarStore';
 import { COLORS } from '@/lib/theme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import type { AskMessage } from '@/hooks/useLucidAsk';
@@ -1492,6 +1493,17 @@ export function ChatSurface({
   const totalRef = React.useRef(messages.length);
   limitRef.current = limit;
   totalRef.current = messages.length;
+  // Same reason: whether this surface is one of the bar-docked ones (see `bottomInset`).
+  const barDockedRef = React.useRef(bottomInset > 0);
+  barDockedRef.current = bottomInset > 0;
+
+  // Never leave the bar hidden behind us. This surface can go away mid-scroll — a push from a fab,
+  // a session switch, the wheel opening over it — and the closing `idle` that would have revealed
+  // the bar never arrives. (LucidTabBar reveals on navigation too; this covers the rest.)
+  React.useEffect(() => {
+    if (!bottomInset) return;
+    return () => useTabBarStore.getState().setHidden(false);
+  }, [bottomInset]);
 
   // Re-arm once the wider window is actually on screen. Latching until scroll-idle instead
   // would strand the loader whenever a batch is too short to push the offset back past the
@@ -1508,7 +1520,13 @@ export function ChatSurface({
       // The fabs hide on any *user-driven* scroll motion and return on `idle`. `animating` is a
       // programmatic scroll (e.g. the bottom anchor pinning a new message), so it must NOT hide
       // them — otherwise every incoming reply would flick them away.
-      setFabHidden(phase === 'tracking' || phase === 'interacting' || phase === 'decelerating');
+      const scrolling =
+        phase === 'tracking' || phase === 'interacting' || phase === 'decelerating';
+      setFabHidden(scrolling);
+      // The tab bar goes with them, the way iOS 26 minimizes a native one under a moving scroll
+      // view. Only from a surface actually docked under the bar (`bottomInset`) — the read-only
+      // transcript sheet is presented over it and has no business moving it.
+      if (barDockedRef.current) useTabBarStore.getState().setHidden(scrolling);
 
       const nearBottom = geo.contentOffsetY >= geo.contentHeight - geo.containerHeight - 48;
       // `atBottom` moves only on the same two edges as `composerHidden`, never on a bare `idle`.

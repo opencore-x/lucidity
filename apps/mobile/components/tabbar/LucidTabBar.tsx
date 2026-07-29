@@ -23,6 +23,7 @@ import {
 } from 'lucide-react-native';
 import { usePathname } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
+import { useTabBarStore } from '@/stores/tabBarStore';
 import GlassMaterial from './GlassMaterial';
 import { GlowOverlay } from './GlowOverlay';
 import TabBarPill, { type PillTab } from './TabBarPill';
@@ -222,8 +223,33 @@ export function LucidTabBar({
     };
   });
 
+  // Scroll-minimize, asked for through `tabBarStore` by whichever surface is scrolling (the chat).
+  // iOS 26 does this for a real UITabBar; ours is a sibling view of every scene, so the travel is
+  // computed rather than granted — the whole stack (accessory, pill, Lucid capsule) plus the bottom
+  // padding it floats on, and a little slack so the glass edge clears instead of parking flush.
+  const hidden = useTabBarStore((s) => s.hidden);
+  const hideProgress = useSharedValue(0);
+  const barTravel =
+    (accessory ? ACCESSORY_HEIGHT + TAB_BAR_GAP : 0) +
+    PILL_HEIGHT +
+    Math.max(0, insets.bottom + TAB_BAR_BOTTOM_PADDING - BAR_SAFE_AREA_OVERLAP) +
+    8;
+  useEffect(() => {
+    // Out a touch quicker than it comes back: leaving should feel like getting out of the way,
+    // returning like settling.
+    hideProgress.set(withTiming(hidden ? 1 : 0, { duration: hidden ? 200 : 260 }));
+  }, [hidden, hideProgress]);
+  // Any navigation reveals it again. A scroll that ends in a push (tapping through mid-coast) never
+  // reports its closing `idle`, which would otherwise strand the bar off-screen on the next screen.
+  useEffect(() => {
+    useTabBarStore.getState().setHidden(false);
+  }, [pathname]);
+  const hideStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: hideProgress.get() * barTravel }],
+  }));
+
   return (
-    <View
+    <Animated.View
       pointerEvents="box-none"
       style={[
         styles.wrap,
@@ -239,6 +265,7 @@ export function LucidTabBar({
         // Only while the menu is open, so the bar doesn't sit under a full-screen box the rest of
         // the time and steal touches from whatever's behind it.
         isMenuOpen && { height: BACKDROP_HEIGHT, justifyContent: 'flex-end' },
+        hideStyle,
       ]}>
       {isMenuOpen ? (
         <Pressable
@@ -307,7 +334,7 @@ export function LucidTabBar({
           </GestureDetector>
         ) : null}
       </View>
-    </View>
+    </Animated.View>
   );
 }
 
