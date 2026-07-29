@@ -2,6 +2,7 @@ import * as React from 'react';
 import { View, ActivityIndicator } from 'react-native';
 import { Stack } from 'expo-router';
 import { Host, ZStack, HStack, List, Section, Text as UIText } from '@expo/ui/swift-ui';
+import { useCollapsingTitle, LargeTitleRow } from '@/lib/collapsingTitle';
 import {
   listStyle,
   refreshable,
@@ -32,6 +33,7 @@ const DUE_TODAY_AMBER = '#F59E0B';
 export default function TodayScreen() {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
+  const { scrollModifier, headerTitle } = useCollapsingTitle('Today');
 
   const { data: tasks = [], isLoading: tasksLoading, refetch: refetchTasks } = useTasks();
   const { isLoading: projectsLoading, refetch: refetchProjects } = useProjects();
@@ -109,7 +111,9 @@ export default function TodayScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: 'Today', headerRight }} />
+      <Stack.Screen
+        options={{ title: 'Today', headerRight, headerLargeTitle: false, headerTitle }}
+      />
       <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
         <Host style={{ flex: 1 }} colorScheme={scheme}>
           {/* ZStack (not VStack) so the List fills the whole Host — its dark insetGrouped
@@ -121,10 +125,12 @@ export default function TodayScreen() {
             modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
             <List
               modifiers={[
+                ...(scrollModifier ? [scrollModifier] : []),
                 listStyle('insetGrouped'),
                 refreshable(onRefresh),
                 scrollDismissesKeyboard('interactively'),
               ]}>
+              <LargeTitleRow title="Today" />
               {todayTasks.length === 0 ? (
                 <UIText
                   modifiers={[

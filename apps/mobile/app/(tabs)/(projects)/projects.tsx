@@ -9,6 +9,7 @@ import {
   Host,
   ZStack,
   List,
+  Section,
   HStack,
   Text,
   Image,
@@ -16,6 +17,7 @@ import {
   SwipeActions,
   Button,
 } from '@expo/ui/swift-ui';
+import { useCollapsingTitle, LargeTitleRow } from '@/lib/collapsingTitle';
 import {
   padding,
   listStyle,
@@ -94,6 +96,7 @@ export default function ProjectsScreen() {
   const router = useRouter();
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
+  const { scrollModifier, headerTitle } = useCollapsingTitle('Projects');
 
   const { data: tasks = [], isLoading: tasksLoading, refetch: refetchTasks } = useTasks();
   const {
@@ -178,7 +181,9 @@ export default function ProjectsScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: 'Projects', headerRight }} />
+      <Stack.Screen
+        options={{ title: 'Projects', headerRight, headerLargeTitle: false, headerTitle }}
+      />
       <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
         <Host style={{ flex: 1 }} colorScheme={scheme}>
           {/* ZStack so the List fills the Host behind the translucent glass composer —
@@ -191,11 +196,14 @@ export default function ProjectsScreen() {
             ]}>
             <List
               modifiers={[
+                ...(scrollModifier ? [scrollModifier] : []),
                 listStyle('insetGrouped'),
                 refreshable(onRefresh),
                 scrollDismissesKeyboard('interactively'),
               ]}>
-              {rows.map((r) => {
+              <LargeTitleRow title="Projects" />
+              <Section>
+                {rows.map((r) => {
                 const isInbox = r.project.id === INBOX_PROJECT_ID;
                 const open = () => router.push(`/project/${r.project.id}`);
 
@@ -225,7 +233,8 @@ export default function ProjectsScreen() {
                     </SwipeActions.Actions>
                   </SwipeActions>
                 );
-              })}
+                })}
+              </Section>
               <ListBottomInset />
             </List>
             {composing ? (

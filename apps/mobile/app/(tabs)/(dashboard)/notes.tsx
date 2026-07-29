@@ -1,7 +1,8 @@
 import * as React from 'react';
 import { View, ActivityIndicator, Alert, useWindowDimensions } from 'react-native';
 import { Stack, useRouter, type Href } from 'expo-router';
-import { Host, List, Text as UIText } from '@expo/ui/swift-ui';
+import { Host, List, Section, Text as UIText } from '@expo/ui/swift-ui';
+import { useCollapsingTitle, LargeTitleRow } from '@/lib/collapsingTitle';
 import { listStyle, refreshable, frame, foregroundStyle, padding } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
@@ -18,6 +19,7 @@ const MUTED_GRAY = '#8E8E93';
 export default function NotesScreen() {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
+  const { scrollModifier, headerTitle } = useCollapsingTitle('Notes');
   const router = useRouter();
 
   const { data: notes = [], isLoading, refetch } = useNotes();
@@ -79,15 +81,20 @@ export default function NotesScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: 'Notes', headerRight }} />
+      <Stack.Screen
+        options={{ title: 'Notes', headerRight, headerLargeTitle: false, headerTitle }}
+      />
       <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
         <Host style={{ flex: 1 }} colorScheme={scheme}>
           <List
             modifiers={[
+              ...(scrollModifier ? [scrollModifier] : []),
               listStyle('insetGrouped'),
               refreshable(onRefresh),
               padding({ horizontal: gutter }),
             ]}>
+            <LargeTitleRow title="Notes" />
+            <Section>
             {notes.length === 0 ? (
               <UIText
                 modifiers={[
@@ -102,6 +109,7 @@ export default function NotesScreen() {
                 <NoteRow key={note.path} note={note} onOpen={() => openNote(note.path)} />
               ))
             )}
+            </Section>
             <ListBottomInset />
           </List>
         </Host>
