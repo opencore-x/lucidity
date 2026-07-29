@@ -142,13 +142,15 @@ export const fabGlass = (diameter: number = FAB_DIAMETER, scrim?: string) => [
  *  scroll-to-bottom arrow would target. Anchoring is otherwise owned by `defaultScrollAnchor`. */
 const BOTTOM_ID = 'transcript-bottom';
 
-/** The scroll-to-bottom arrow (GH #116). It works again on SDK 57's `@expo/ui`: the earlier
- *  `scrollPosition` binding used the DEFAULT (top) anchor, so at the bottom it tracked a mid-
- *  transcript message and, on a new send, fought `defaultScrollAnchor('bottom')` by yanking that
- *  message back to the top — pushing the fresh message behind the composer. Binding with
- *  `anchor: 'bottom'` makes it track the trailing `BOTTOM_ID` sentinel instead, which agrees with
- *  `defaultScrollAnchor('bottom')`, so the two no longer conflict. The state write is also now on
- *  the UI runtime via `scheduleOnUI` (a JS-thread write is a no-op that trips Main Thread Checker). */
+/** The counterpart sentinel at the head of the transcript. Exists only so `scrollPosition` has a
+ *  second view to resolve to — see the note at its render site. */
+const TOP_ID = 'transcript-top';
+
+/** The scroll-to-bottom arrow (GH #116), re-enabled. The binding is back, now bottom-anchored so
+ *  it agrees with `defaultScrollAnchor('bottom')` instead of fighting it, and the transcript has a
+ *  second scroll target (TOP_ID) so writing BOTTOM_ID is an actual state change rather than a
+ *  same-value no-op. Verified on the simulator: with one sentinel the arrow is inert, with two it
+ *  jumps to the newest message. `defaultScrollAnchor` was never the culprit. */
 const SHOW_SCROLL_TO_BOTTOM = true;
 
 /** owner/name → name. The header (and the working accessory) show the short repo.
@@ -1447,13 +1449,11 @@ export function ChatSurface({
   // Writing this native state scrolls the SwiftUI ScrollView to the view carrying that `id()`,
   // via the `scrollPosition(scrollTarget, { anchor: 'bottom' })` binding on the ScrollView below.
   const scrollTarget = useNativeState<string | null>(null);
-  // The write MUST run on the UI runtime — `@expo/ui`'s ScrollView docs are explicit that a write
-  // from the JS runtime is a no-op that trips Main Thread Checker. `scheduleOnUI` hops it to the
-  // UI thread; the `'worklet'` directive compiles the closure so it can run there. The
-  // null-then-rearm is because a write only scrolls when the value CHANGES: when the arrow is
-  // visible we're scrolled up (bottom-anchored binding reads null, since only the sentinel carries
-  // an id), but clearing to null first keeps this correct even if the binding still held BOTTOM_ID.
-  // The two writes are split across a frame so they don't coalesce into a single no-op.
+  // `scheduleOnUI` hops the write to the UI runtime, which is what @expo/ui's docs ask for (a
+  // JS-thread write still scrolls, but trips Main Thread Checker). The null-then-rearm across a
+  // frame is the part that matters: a write only scrolls when the value CHANGES, and the two
+  // halves in a single tick would coalesce into one no-op. What makes the change real is TOP_ID —
+  // without a second scroll target the binding never holds anything but BOTTOM_ID. See #116.
   const scrollToBottom = React.useCallback(() => {
     scheduleOnUI(() => {
       'worklet';
@@ -1593,6 +1593,16 @@ export function ChatSurface({
                 setComposerHidden(false);
               }),
             ]}>
+            {/* Second scroll target, and the reason the arrow works at all (GH #116).
+                `scrollPosition(id:)` only scrolls when the bound value CHANGES, and it resolves
+                against the identified views in the target layout. With the bottom sentinel as the
+                ONLY id, the binding latched to it permanently, so writing BOTTOM_ID wrote the value
+                it already held — a no-op, which is exactly what a dead arrow looks like. A second
+                id gives it something else to resolve to while scrolled up, so the write is a real
+                change. 1pt and empty: cheaper than putting an id on every bubble. */}
+            <HStack modifiers={[frame({ maxWidth: Infinity, height: 1 }), id(TOP_ID)]}>
+              <Spacer />
+            </HStack>
             {transcriptOverride ? (
               transcriptOverride
             ) : messages.length === 0 ? (
