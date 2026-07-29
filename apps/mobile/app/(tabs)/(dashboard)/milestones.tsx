@@ -5,6 +5,7 @@ import {
   Host,
   ZStack,
   List,
+  Section,
   ScrollView,
   HStack,
   Button,
@@ -230,7 +231,12 @@ export default function MilestonesScreen() {
                 scrollDismissesKeyboard('interactively'),
               ]}>
               <LargeTitleRow title="Milestones" />
-              {projectsWithMilestones.length > 1 ? (
+              {/* The rows live in their own Section so the inset card's rounded corners belong to
+                  the content. Left loose in the list, the heading above and the bottom inset below
+                  are the section's first and last rows, and being transparent spacers they take
+                  the rounding with them — which is how the card ended up square top and bottom. */}
+              <Section>
+                {projectsWithMilestones.length > 1 ? (
                 <ScrollView
                   axes="horizontal"
                   modifiers={[
@@ -277,6 +283,7 @@ export default function MilestonesScreen() {
                   </SwipeActions>
                 ))
               )}
+              </Section>
               <ListBottomInset />
             </List>
 
