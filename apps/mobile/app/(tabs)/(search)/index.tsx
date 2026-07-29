@@ -15,6 +15,7 @@ import {
   Image,
   Text as UIText,
 } from '@expo/ui/swift-ui';
+import { useCollapsingTitle, LargeTitleRow } from '@/lib/collapsingTitle';
 import {
   listStyle,
   refreshable,
@@ -79,6 +80,7 @@ function ProjectResultRow({
 export default function SearchScreen() {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
+  const { scrollModifier, headerTitle } = useCollapsingTitle('Search');
   const router = useRouter();
 
   const { data: tasks = [], isLoading: tasksLoading, refetch: refetchTasks } = useTasks();
@@ -205,7 +207,13 @@ export default function SearchScreen() {
   return (
     <>
       <Stack.Screen
-        options={{ title: 'Search', headerRight, headerSearchBarOptions: searchBarOptions }}
+        options={{
+          title: 'Search',
+          headerRight,
+          headerSearchBarOptions: searchBarOptions,
+          headerLargeTitle: false,
+          headerTitle,
+        }}
       />
       <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
         <Host style={{ flex: 1 }} colorScheme={scheme}>
@@ -214,10 +222,12 @@ export default function SearchScreen() {
             modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
             <List
               modifiers={[
+                ...(scrollModifier ? [scrollModifier] : []),
                 listStyle('insetGrouped'),
                 refreshable(onRefresh),
                 scrollDismissesKeyboard('interactively'),
               ]}>
+              <LargeTitleRow title="Search" />
               {hasQuery ? (
                 <>
                   {filteredProjects.length > 0 ? (
