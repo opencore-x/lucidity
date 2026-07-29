@@ -10,7 +10,9 @@
 import * as Haptics from 'expo-haptics';
 
 export function selectionTick() {
-  Haptics.selectionAsync().catch(() => {
+  // `selectionAsync` is iOS's lightest tick (the picker-wheel detent) and reads as too weak for a
+  // drag control, so we use a Medium impact — a firmer detent that still isn't a full thunk.
+  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {
     // haptics are best-effort — a device without a Taptic Engine just no-ops
   });
 }
