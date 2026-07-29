@@ -27,6 +27,7 @@ import {
   scrollTargetLayout,
   id as scrollTargetId,
 } from '@/lib/ui/modifiers';
+import { useCollapsingTitle, LargeTitleRow } from '@/lib/collapsingTitle';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
@@ -99,6 +100,10 @@ export default function MilestonesScreen() {
 
   // Scroll the selected filter pill into view so a persisted selection isn't left clipped
   // at the right edge when the screen opens. ('all' is the leftmost pill's id.)
+  // The native large title can't collapse over a SwiftUI List, so the heading is a list row and
+  // the inline title cross-fades in as it scrolls off (#190).
+  const { scrollModifier, headerTitle } = useCollapsingTitle('Milestones');
+
   const tabScrollState = useNativeState<string | null>(null);
   const revealedSelectedPill = React.useRef(false);
   React.useEffect(() => {
@@ -196,7 +201,19 @@ export default function MilestonesScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: 'Milestones', headerRight }} />
+      <Stack.Screen
+        options={{
+          title: 'Milestones',
+          headerRight,
+          headerLargeTitle: false,
+          headerTitle,
+          // Stays transparent so the bar disappears into the page at rest, with a blur to catch
+          // rows once they start passing underneath — the backdrop the system large title got for
+          // free. A solid colour can't do this: the page here is the List's own grouped grey, not
+          // COLORS.background.
+          headerBlurEffect: 'regular',
+        }}
+      />
       <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
         <Host style={{ flex: 1 }} colorScheme={scheme}>
           <ZStack
@@ -207,10 +224,12 @@ export default function MilestonesScreen() {
             ]}>
             <List
               modifiers={[
+                ...(scrollModifier ? [scrollModifier] : []),
                 listStyle('insetGrouped'),
                 refreshable(onRefresh),
                 scrollDismissesKeyboard('interactively'),
               ]}>
+              <LargeTitleRow title="Milestones" />
               {projectsWithMilestones.length > 1 ? (
                 <ScrollView
                   axes="horizontal"
