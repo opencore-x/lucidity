@@ -15,11 +15,11 @@ import { Host, Button, Image } from '@expo/ui/swift-ui';
 import { buttonStyle, frame, glassEffect } from '@/lib/ui/modifiers';
 import { BAR_RESERVED } from '@/components/tabbar/constants';
 
-// A picker-wheel detent tick, fired each time the scroll crosses into a new row. Heavy impact so
-// each row lands firmer than the tab bar's Medium nav tick — the wheel should feel like a
-// substantial physical dial.
+// A picker-wheel detent tick, fired each time the scroll crosses into a new row. Medium impact —
+// Heavy read as too strong per row on a fast fling; this is one notch softer while still giving
+// the wheel a firm, physical-dial detent.
 function wheelTick() {
-  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {
+  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {
     // best-effort — a device without a Taptic Engine just no-ops
   });
 }
@@ -230,7 +230,7 @@ export function RepoWheel({
           BAR_RESERVED is the bar's footprint above the home indicator, so this clears its top edge.
           Hidden when there are no open tabs: the wheel is the root, so there's nowhere to dismiss to. */}
       {dismissible ? (
-        <View style={{ position: 'absolute', right: 20, bottom: insets.bottom + BAR_RESERVED + 12, zIndex: 3 }}>
+        <View style={{ position: 'absolute', right: 20, bottom: insets.bottom + BAR_RESERVED + 32, zIndex: 3 }}>
           <Host matchContents colorScheme="dark">
             <Button
               onPress={onClose}
