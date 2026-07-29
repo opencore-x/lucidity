@@ -701,12 +701,16 @@ export default function CodeScreen() {
   }, [voiceInput.error]);
 
   // While focused with a repo open the user is viewing it — clears its attention dot;
-  // re-runs when the open repo changes. null while on the wheel / off-tab.
+  // re-runs when the open repo changes. null off-tab, and on the wheel only when it's the root
+  // (no session behind it). Opened over a live session the wheel is just an overlay — one tap
+  // from the transcript it covers — so viewing stays put: the tab-bar accessory shouldn't slide
+  // up to narrate a chat the user never left, and that chat's own reply shouldn't raise an
+  // attention dot for a screen they're still on.
   useFocusEffect(
     React.useCallback(() => {
-      setViewing(wheelVisible ? null : activeRepo);
+      setViewing(activeRepo);
       return () => setViewing(null);
-    }, [setViewing, activeRepo, wheelVisible])
+    }, [setViewing, activeRepo])
   );
 
   return (
