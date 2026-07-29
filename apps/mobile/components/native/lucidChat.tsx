@@ -112,9 +112,11 @@ export const FAB_DIAMETER = 56;
  *  A translate (never an opacity/scale fade) is deliberate: opacity/scaleEffect on a SwiftUI Menu
  *  misaligns its tap region, which is what dropped taps through in the reverted first attempt. */
 const FAB_HIDE_OFFSET = FAB_DIAMETER + 64;
-/** The scroll-to-bottom arrow is deliberately smaller than the two primary fabs — a transient
- *  "take me back" affordance, not a peer of the session menu. */
-const ARROW_DIAMETER = 44;
+/** How much of the transcript's tail counts as "the end is in view" for the jump-to-newest fab.
+ *  Deliberately far wider than the 48pt edge the composer returns on: the arrow only means "take me
+ *  back to the newest message", so once the last section is on screen it has nothing left to offer,
+ *  and a live control hovering over the final bubble is just something to fat-finger. */
+const AT_END_SLACK = 220;
 /** What the transcript reserves at its end before the floating stack has been measured — roughly a
  *  composer plus one fab. The real value replaces it on the first layout pass. */
 const BOTTOM_RESERVE_MIN = 154;
@@ -146,13 +148,6 @@ const BOTTOM_ID = 'transcript-bottom';
 /** The counterpart sentinel at the head of the transcript. Exists only so `scrollPosition` has a
  *  second view to resolve to — see the note at its render site. */
 const TOP_ID = 'transcript-top';
-
-/** The scroll-to-bottom arrow (GH #116), re-enabled. The binding is back, now bottom-anchored so
- *  it agrees with `defaultScrollAnchor('bottom')` instead of fighting it, and the transcript has a
- *  second scroll target (TOP_ID) so writing BOTTOM_ID is an actual state change rather than a
- *  same-value no-op. Verified on the simulator: with one sentinel the arrow is inert, with two it
- *  jumps to the newest message. `defaultScrollAnchor` was never the culprit. */
-const SHOW_SCROLL_TO_BOTTOM = true;
 
 /** owner/name → name. The header (and the working accessory) show the short repo.
  *  (Param is `repoId`, not `id` — that name is taken by the scroll-target modifier above.) */
@@ -1188,6 +1183,41 @@ function StopReplyFab({
   );
 }
 
+/**
+ * Jump back to the newest message (GH #116) — WITHOUT opening the keyboard, which is what a
+ * transcript tap does.
+ *
+ * A full-size peer in the left column, directly above stop. It used to be a smaller circle floated
+ * on its own in the middle of the ZStack, which put it squarely over the composer whenever the
+ * keyboard was up: the composer rides above the keys, the arrow's own bottom padding didn't, and the
+ * two landed on each other. Sharing the interrupt column means one thing owns that geometry.
+ *
+ * Unmounts once the end of the transcript is in view (see AT_END_SLACK) rather than fading in place
+ * — the same self-gating the other two fabs in this column do, and it keeps the column from
+ * reserving room for a control that has nothing to offer.
+ */
+function JumpToNewestFab({
+  scheme,
+  endInView,
+  onPress,
+}: {
+  scheme: 'dark' | 'light';
+  endInView: boolean;
+  onPress: () => void;
+}) {
+  if (endInView) return null;
+  return (
+    <Button onPress={onPress} modifiers={[buttonStyle('plain')]}>
+      <Image
+        systemName="arrow.down"
+        size={FAB_ICON_SIZE}
+        color={ACCENT}
+        modifiers={fabGlass(FAB_DIAMETER, FAB_SCRIM[scheme])}
+      />
+    </Button>
+  );
+}
+
 /** The prompt behind a lucid turn: the user message immediately before it, which is how
  *  `runTurn` appends the pair. Falls back to a placeholder rather than an empty row. */
 function promptFor(messages: AskMessage[], lucidId: string): string {
@@ -1444,9 +1474,11 @@ export function ChatSurface({
     return () => cancelAnimationFrame(raf);
   }, [composerHidden, composerRef]);
 
-  // Drives the scroll-to-bottom arrow. Deliberately NOT `composerHidden`, which a transcript tap
-  // clears while the user is still scrolled far up — the arrow has to survive that.
-  const [atBottom, setAtBottom] = React.useState(true);
+  // Drives the jump-to-newest fab: is the tail of the transcript on screen? Deliberately NOT
+  // `composerHidden`, which a transcript tap clears while the user is still scrolled far up — the
+  // arrow has to survive that. Starts true so a freshly mounted (bottom-anchored) transcript doesn't
+  // flash it.
+  const [endInView, setEndInView] = React.useState(true);
   // Writing this native state scrolls the SwiftUI ScrollView to the view carrying that `id()`,
   // via the `scrollPosition(scrollTarget, { anchor: 'bottom' })` binding on the ScrollView below.
   const scrollTarget = useNativeState<string | null>(null);
@@ -1483,6 +1515,10 @@ export function ChatSurface({
     setWindowedSession(sessionKey);
     setLimit(WINDOW_SIZE);
     growingRef.current = false;
+    // The new transcript opens at its end (`defaultScrollAnchor('bottom')`), so a stale "scrolled
+    // up" from the session you just left would otherwise strand the jump-to-newest fab on screen
+    // until the next scroll.
+    setEndInView(true);
   }
 
   const shown = messages.length > limit ? messages.slice(-limit) : messages;
@@ -1528,20 +1564,22 @@ export function ChatSurface({
       // transcript sheet is presented over it and has no business moving it.
       if (barDockedRef.current) useTabBarStore.getState().setHidden(scrolling);
 
-      const nearBottom = geo.contentOffsetY >= geo.contentHeight - geo.containerHeight - 48;
-      // `atBottom` moves only on the same two edges as `composerHidden`, never on a bare `idle`.
-      // A settled scroll that ISN'T near the bottom is also what mount looks like — one `idle` with
-      // contentOffsetY 0, fired before `defaultScrollAnchor('bottom')` lands — and trusting it there
-      // showed the arrow on a transcript that was already scrolled to its end.
+      const remaining = geo.contentHeight - geo.containerHeight - geo.contentOffsetY;
+      // The composer returns only right at the end, and only on a settled scroll.
+      const nearBottom = remaining <= 48;
       if (phase === 'idle') {
-        if (nearBottom) {
-          setComposerHidden(false);
-          setAtBottom(true);
-        }
+        if (nearBottom) setComposerHidden(false);
       } else if (!nearBottom) {
         setComposerHidden(true);
-        setAtBottom(false);
       }
+
+      // The arrow's band is far wider (AT_END_SLACK) and it goes on ANY phase, so dragging into the
+      // last section drops it there and then instead of leaving it hovering over the final bubble.
+      // It only comes BACK on a user-driven phase: a settled scroll that isn't near the end is also
+      // what mount looks like — one `idle` at offset 0, fired before `defaultScrollAnchor('bottom')`
+      // lands — and trusting that showed the arrow on a transcript already at its end.
+      if (remaining <= AT_END_SLACK) setEndInView(true);
+      else if (scrolling) setEndInView(false);
 
       // Reveal older messages before the user reaches the very top, so the window grows
       // beneath the scroll rather than after it bottoms out against it. The bottom anchor
@@ -1761,7 +1799,11 @@ export function ChatSurface({
                   animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
                 ]}>
                 <SilenceFab scheme={scheme} voiceOpen={!!voice?.open} />
-                {/* Below silence, so the more urgent of the two is nearest the thumb. */}
+                {/* Between silence and stop: it comes and goes with the scroll, so it doesn't get
+                  the thumb's spot, and each of the three unmounts when it has nothing to do — so
+                  whatever IS live sits nearest the thumb. */}
+                <JumpToNewestFab scheme={scheme} endInView={endInView} onPress={scrollToBottom} />
+                {/* Below the rest, so the most urgent control is nearest the thumb. */}
                 <StopReplyFab scheme={scheme} canStop={sending} onStop={onStop} />
               </VStack>
               <Spacer />
@@ -1776,10 +1818,10 @@ export function ChatSurface({
                 ]}>
                 {/* The caller's fabs, full-opacity and directly tappable. The scrim disc behind each
                   glass circle (see FAB_SCRIM) is what stops the transcript bleeding through — an
-                  earlier `scaleEffect`/`opacity` fade keyed on `atBottom` also dimmed them while
-                  scrolled up, but that signal only ever fed the hidden arrow and stuck `false` (so
-                  they read as permanently faded), and `scaleEffect` on a Menu label misaligned its
-                  tap region, dropping taps through to the composer behind. */}
+                  earlier `scaleEffect`/`opacity` fade keyed on the at-the-end signal also dimmed them
+                  while scrolled up, but that signal only ever fed the hidden arrow and stuck `false`
+                  (so they read as permanently faded), and `scaleEffect` on a Menu label misaligned
+                  its tap region, dropping taps through to the composer behind. */}
                 {fab}
               </VStack>
             </HStack>
@@ -1822,37 +1864,10 @@ export function ChatSurface({
             </VStack>
           </VStack>
         )}
-        {/* Jump back to the newest message WITHOUT opening the keyboard — a transcript tap is what
-            reveals the composer and keyboard. Fades in whenever the transcript isn't near its
-            bottom, which is also when the composer has slid away, so it drops into the strip the
-            composer just vacated: near the bottom edge, centered between the tab bar's left cluster
-            and its trailing Lucid pod.
-
-            A sibling of the composer's stack rather than a child, and declared AFTER it, so it both
-            sits lower than the fab column can reach and hit-tests in front of the composer instead
-            of behind it. It takes the same keyboard-aware bar lift as the composer (`liftInset`)
-            plus 18pt, so it rests just above the floating bar rather than behind the glass.
-
-            Hidden for now: the tap fires but the transcript doesn't move (GH #116), and a dead
-            control is worse than none. Everything below is intact behind SHOW_SCROLL_TO_BOTTOM. */}
-        {SHOW_SCROLL_TO_BOTTOM ? (
-          <Button
-            onPress={scrollToBottom}
-            modifiers={[
-              buttonStyle('plain'),
-              padding({ bottom: 18 + liftInset }),
-              opacity(atBottom ? 0 : 1),
-              disabled(atBottom),
-              animation(Animation.easeInOut({ duration: 0.25 }), atBottom),
-            ]}>
-            <Image
-              systemName="arrow.down"
-              size={18}
-              color={ACCENT}
-              modifiers={fabGlass(ARROW_DIAMETER, FAB_SCRIM[scheme])}
-            />
-          </Button>
-        ) : null}
+        {/* The jump-to-newest arrow used to float here, on its own in the middle of the ZStack. It
+            now rides in the left fab column (see <JumpToNewestFab>): floated separately it sat over
+            the composer whenever the keyboard was up — the composer rises with the keys, this
+            didn't — and it kept its own copy of the bar-lift geometry to do it. */}
       </ZStack>
     </Host>
   );
