@@ -29,6 +29,13 @@ export { loadDefaultPersona } from './persona/index.js';
 export type { AgentExecutor, ExecutorRunInput, ExecutorResult, ExecutorStreamEvent } from './executor/types.js';
 export { ClaudeCodeExecutor } from './executor/claudeCode.js';
 export type { ClaudeCodeExecutorOptions } from './executor/claudeCode.js';
+export {
+  EXPECTED_CLI_VERSION,
+  checkCliVersion,
+  parseCliVersion,
+  probeCliVersion,
+} from './executor/cliVersion.js';
+export type { CliVersion, CliVersionCheck, CliVersionStatus } from './executor/cliVersion.js';
 
 // Harness seam — the one callable surface both transports invoke (ask/briefing/journal)
 export { createLucidHarness } from './harness/index.js';
