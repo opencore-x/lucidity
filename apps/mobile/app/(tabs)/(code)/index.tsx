@@ -312,6 +312,7 @@ export default function CodeScreen() {
     setRepoMode,
     activeRepo,
     setActiveRepo,
+    focusNonce,
     openRepos,
     openRepo,
     needsAttention,
@@ -429,6 +430,14 @@ export default function CodeScreen() {
   // Show the fan wheel when explicitly opened OR when no repo is open. Gated on `hydrated`
   // so a returning user's restored coding session doesn't flash the wheel.
   const wheelVisible = hydrated && (showWheel || activeRepo == null);
+
+  // Any explicit "focus this repo's chat" (a wheel pick, or an accessory jump from another tab)
+  // bumps `focusNonce` — close the wheel so the jump lands on the chat instead of leaving the
+  // picker up over it. Opening the wheel doesn't call openRepo, so this never fights it. The
+  // no-op fire on mount is harmless (the wheel is already closed).
+  React.useEffect(() => {
+    setShowWheel(false);
+  }, [focusNonce]);
 
   // Seed the composer with the on-screen session's saved draft — on every switch, and when the
   // composer remounts after the wheel closes. `focus: false` leaves the keyboard state untouched.

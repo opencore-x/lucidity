@@ -201,6 +201,11 @@ function useLucidAskState() {
   // The Code tab's current repo (null = show the repo wheel). The Lucid pod is always
   // session '', so it needs no such pointer — this is purely the Code screen's view.
   const [activeRepo, setActiveRepo] = React.useState<string | null>(null);
+  // Bumped on every explicit "focus this repo's chat" (openRepo) — a wheel pick, an accessory
+  // jump, a fresh clone. The Code tab watches it to dismiss the repo wheel so an incoming jump
+  // lands on the chat rather than leaving the picker up. A counter, not activeRepo, because a
+  // jump can target the repo that's already active (its turn just finished).
+  const [focusNonce, setFocusNonce] = React.useState(0);
   // The Code tab's open-tab strip: an ordered list of repo ids the user has opened,
   // independent of whether they've chatted in them yet — so you can stack several repos
   // as tabs before coding in any. Persisted so the strip survives a relaunch.
@@ -434,6 +439,7 @@ function useLucidAskState() {
     if (!id) return;
     setOpenRepos((prev) => (prev.includes(id) ? prev : [...prev, id]));
     setActiveRepo(id);
+    setFocusNonce((n) => n + 1); // signal the Code tab to close the wheel and show this chat
   }, []);
 
   /**
@@ -1107,6 +1113,7 @@ function useLucidAskState() {
       turnBranches,
       activeRepo,
       setActiveRepo,
+      focusNonce,
       openRepos,
       openRepo,
       needsAttention,
@@ -1143,6 +1150,7 @@ function useLucidAskState() {
       setRepoMode,
       turnBranches,
       activeRepo,
+      focusNonce,
       openRepos,
       openRepo,
       needsAttention,
