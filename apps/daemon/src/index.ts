@@ -4,6 +4,8 @@ import {
   ClaudeCodeExecutor,
   createLucidHarness,
   createApiClient,
+  checkCliVersion,
+  probeCliVersion,
 } from '@lucidity/runtime';
 import {
   loadConfig,
@@ -337,10 +339,16 @@ async function main(): Promise<void> {
   const shell = chatAgent
     ? ` Shell: ${config.agentMode === 'danger' ? 'GOD MODE (bypass)' : 'Puny God (auto)'} in ${chatAgent.cwd}.`
     : '';
+  // The CLI is the daemon's actual engine and it auto-updates underneath us, so record
+  // which version answered at boot. Drift is a warning, never a block — see
+  // EXPECTED_CLI_VERSION for why (the variadic --disallowedTools regression).
+  const cli = checkCliVersion(await probeCliVersion());
+  if (cli.status !== 'ok') console.error(`[daemon] WARNING: ${cli.message}.`);
+
   console.error(
     `[daemon] Lucid daemon started. Briefing ${config.briefingTime}${tz} → ${deliverer.name}${weekly}. ` +
       `Next briefing: ${next ? next.toISOString() : 'unknown'}. Chat on 127.0.0.1:${config.chatPort}. ` +
-      `Room dialing ${config.apiUrl}. ${tools}.${shell}`,
+      `Room dialing ${config.apiUrl}. ${tools}.${shell} ${cli.message}.`,
   );
 
   const shutdown = () => {
