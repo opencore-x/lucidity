@@ -9,8 +9,19 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
+import * as Haptics from 'expo-haptics';
 import { Host, Button, Image } from '@expo/ui/swift-ui';
 import { buttonStyle, frame, glassEffect } from '@/lib/ui/modifiers';
+
+// A picker-wheel detent tick, fired each time the scroll crosses into a new row. `selectionAsync`
+// is the exact haptic iOS uses for its native scroll pickers — light enough to fire repeatedly
+// during a fling without becoming a buzz (unlike the tab bar's firmer Medium impact).
+function wheelTick() {
+  Haptics.selectionAsync().catch(() => {
+    // best-effort — a device without a Taptic Engine just no-ops
+  });
+}
 
 /**
  * The fan-wheel session picker (M6 #284): a curved "cylinder" list of sessions —
@@ -141,14 +152,24 @@ export function RepoWheel({
   // half-arc. The active session stays findable by its green dot.
   const midIndex = Math.max(0, Math.floor((items.length - 1) / 2));
   const scrollY = useSharedValue(midIndex * ITEM_H);
+  // Row the wheel last ticked on, so onScroll fires one haptic per row crossed, not per frame.
+  const lastTickIndex = useSharedValue(midIndex);
   // Keep the shared scroll value in sync when the list size changes — repos can load
   // while the wheel is already open (e.g. the daemon reconnects); the ScrollView is
   // re-keyed below on `items.length` so it re-applies the centred contentOffset.
   React.useEffect(() => {
     scrollY.value = midIndex * ITEM_H;
+    lastTickIndex.value = midIndex;
   }, [midIndex]); // eslint-disable-line react-hooks/exhaustive-deps
   const onScroll = useAnimatedScrollHandler((e) => {
     scrollY.value = e.contentOffset.y;
+    // Tick once per row the focus crosses. `onScroll` runs on the UI thread, so hop back to JS
+    // with `scheduleOnRN` to invoke the native haptics module.
+    const idx = Math.round(e.contentOffset.y / ITEM_H);
+    if (idx !== lastTickIndex.value) {
+      lastTickIndex.value = idx;
+      scheduleOnRN(wheelTick);
+    }
   });
   const { height } = Dimensions.get('window');
   const pad = height / 2 - ITEM_H / 2;
