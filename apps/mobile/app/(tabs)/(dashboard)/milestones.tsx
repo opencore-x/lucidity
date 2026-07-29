@@ -207,11 +207,11 @@ export default function MilestonesScreen() {
           headerRight,
           headerLargeTitle: false,
           headerTitle,
-          // Stays transparent so the bar disappears into the page at rest, with a blur to catch
-          // rows once they start passing underneath — the backdrop the system large title got for
-          // free. A solid colour can't do this: the page here is the List's own grouped grey, not
-          // COLORS.background.
-          headerBlurEffect: 'regular',
+          // No headerBlurEffect override on purpose. The bar stays transparent, so rows pass
+          // behind the inline title without a backdrop. A UIBlurEffect material would cover them,
+          // but naming one opts the bar out of iOS 26's Liquid Glass and leaves it looking like a
+          // pre-26 app — see the `isIOS26 ? undefined` in lib/headerConfig.ts, which is there for
+          // exactly this reason.
         }}
       />
       <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
