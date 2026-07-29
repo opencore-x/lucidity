@@ -40,6 +40,7 @@ import {
   scrollDismissesKeyboard,
   defaultScrollAnchor,
   scrollTargetLayout,
+  scrollPosition,
   id,
   shapes,
   contentShape,
@@ -70,6 +71,7 @@ import { COLORS } from '@/lib/theme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import type { ComposerImage } from '@/lib/imageAttachments';
+import { scheduleOnUI } from 'react-native-worklets';
 
 // Shared building blocks for the two Lucid surfaces — the Lucid pod (general chat)
 // and the Code tab (repo coding). Kept in one place so bubbles, the thinking
@@ -140,12 +142,14 @@ export const fabGlass = (diameter: number = FAB_DIAMETER, scrim?: string) => [
  *  scroll-to-bottom arrow would target. Anchoring is otherwise owned by `defaultScrollAnchor`. */
 const BOTTOM_ID = 'transcript-bottom';
 
-/** The scroll-to-bottom arrow taps but doesn't scroll (GH #116), so it stays off screen rather
- *  than baiting people into a dead control. Its `scrollPosition` binding has since been removed —
- *  it fought `defaultScrollAnchor('bottom')` and stopped sent messages pinning to the bottom — so
- *  flipping this back to `true` also needs a scroll mechanism that doesn't reintroduce that
- *  conflict; the `id()`-tagged sentinel and `atBottom` state are kept as the seam. */
-const SHOW_SCROLL_TO_BOTTOM = false;
+/** The scroll-to-bottom arrow (GH #116). It works again on SDK 57's `@expo/ui`: the earlier
+ *  `scrollPosition` binding used the DEFAULT (top) anchor, so at the bottom it tracked a mid-
+ *  transcript message and, on a new send, fought `defaultScrollAnchor('bottom')` by yanking that
+ *  message back to the top — pushing the fresh message behind the composer. Binding with
+ *  `anchor: 'bottom'` makes it track the trailing `BOTTOM_ID` sentinel instead, which agrees with
+ *  `defaultScrollAnchor('bottom')`, so the two no longer conflict. The state write is also now on
+ *  the UI runtime via `scheduleOnUI` (a JS-thread write is a no-op that trips Main Thread Checker). */
+const SHOW_SCROLL_TO_BOTTOM = true;
 
 /** owner/name → name. The header (and the working accessory) show the short repo.
  *  (Param is `repoId`, not `id` — that name is taken by the scroll-target modifier above.) */
@@ -1440,27 +1444,26 @@ export function ChatSurface({
   // Drives the scroll-to-bottom arrow. Deliberately NOT `composerHidden`, which a transcript tap
   // clears while the user is still scrolled far up — the arrow has to survive that.
   const [atBottom, setAtBottom] = React.useState(true);
-  // Writing this native state used to scroll the SwiftUI ScrollView to the view carrying that
-  // `id()`, via a `scrollPosition(scrollTarget)` binding on the ScrollView.
+  // Writing this native state scrolls the SwiftUI ScrollView to the view carrying that `id()`,
+  // via the `scrollPosition(scrollTarget, { anchor: 'bottom' })` binding on the ScrollView below.
   const scrollTarget = useNativeState<string | null>(null);
-  // The `scrollPosition` binding has been REMOVED. It fought `defaultScrollAnchor('bottom')` for
-  // ownership of the anchor (the two-suspect note in GH #116) and, with the binding attached, a
-  // freshly-sent message no longer pinned to the bottom — it landed *behind* the composer instead
-  // of scrolling up into view. Dropping the binding lets `defaultScrollAnchor('bottom')` keep the
-  // newest message pinned above the composer on send, which is the whole point of a chat anchor.
-  //
-  // That leaves this write path inert (the scroll-to-bottom arrow is disabled anyway — see
-  // SHOW_SCROLL_TO_BOTTOM). Re-enabling the arrow will need a scroll mechanism that doesn't
-  // reintroduce the anchor conflict; the `scrollTarget`/`atBottom` plumbing is kept as the seam.
-  //
-  // Don't reach for `withAnimation` to ease this: its body must be a compiled worklet and it
-  // *throws* otherwise, which from inside a rAF is silent. A plain write is meant to scroll
-  // instantly. The null-then-rearm is because a write only scrolls when the value CHANGES, and
-  // both halves in one tick would coalesce into a no-op.
+  // The write MUST run on the UI runtime — `@expo/ui`'s ScrollView docs are explicit that a write
+  // from the JS runtime is a no-op that trips Main Thread Checker. `scheduleOnUI` hops it to the
+  // UI thread; the `'worklet'` directive compiles the closure so it can run there. The
+  // null-then-rearm is because a write only scrolls when the value CHANGES: when the arrow is
+  // visible we're scrolled up (bottom-anchored binding reads null, since only the sentinel carries
+  // an id), but clearing to null first keeps this correct even if the binding still held BOTTOM_ID.
+  // The two writes are split across a frame so they don't coalesce into a single no-op.
   const scrollToBottom = React.useCallback(() => {
-    scrollTarget.value = null;
+    scheduleOnUI(() => {
+      'worklet';
+      scrollTarget.value = null;
+    });
     requestAnimationFrame(() => {
-      scrollTarget.value = BOTTOM_ID;
+      scheduleOnUI(() => {
+        'worklet';
+        scrollTarget.value = BOTTOM_ID;
+      });
     });
   }, [scrollTarget]);
 
@@ -1556,6 +1559,12 @@ export function ChatSurface({
             defaultScrollAnchor(transcriptOverride ? 'top' : 'bottom'),
             scrollDismissesKeyboard('interactively'),
             onScrollPhaseChange(onScroll),
+            // Bottom-anchored so it agrees with `defaultScrollAnchor('bottom')` rather than fighting
+            // it (GH #116). Chat only — the top-anchored board has no scroll-to-bottom arrow and a
+            // bottom binding would fight its 'top' default anchor.
+            ...(transcriptOverride
+              ? []
+              : [scrollPosition(scrollTarget, { anchor: 'bottom' })]),
           ]}>
           {/* `scrollTargetLayout` registers this stack's children as scroll targets; only the
               trailing Spacer carries an `id()`, so no per-message ids and no extra view per bubble. */}
