@@ -100,8 +100,28 @@ export default function MilestonesScreen() {
   // Scroll the selected filter pill into view so a persisted selection isn't left clipped
   // at the right edge when the screen opens. ('all' is the leftmost pill's id.)
   const tabScrollState = useNativeState<string | null>(null);
+  const revealedSelectedPill = React.useRef(false);
   React.useEffect(() => {
-    tabScrollState.value = effectiveProjectId ?? 'all';
+    const target = effectiveProjectId ?? 'all';
+    // Immediate write: this is the one that matters when you tap a pill, since the strip is
+    // already laid out by then.
+    tabScrollState.value = target;
+
+    // On a cold open it isn't. The pills have no layout when this effect first runs, so SwiftUI
+    // drops the write above and then settles the binding on whichever pill sits at the centre
+    // anchor — which is how a persisted selection ends up clipped at the edge (#200). Re-assert
+    // once, after the strip has had a chance to lay out. The null first is what makes it a real
+    // change: `scrollPosition` only scrolls when the bound value actually differs, so re-writing
+    // `target` over a binding that already settled there would be a no-op.
+    if (revealedSelectedPill.current || projectsWithMilestones.length === 0) return;
+    revealedSelectedPill.current = true;
+    const t = setTimeout(() => {
+      tabScrollState.value = null;
+      requestAnimationFrame(() => {
+        tabScrollState.value = target;
+      });
+    }, 150);
+    return () => clearTimeout(t);
   }, [effectiveProjectId, projectsWithMilestones.length, tabScrollState]);
 
   const onRefresh = React.useCallback(async () => {
