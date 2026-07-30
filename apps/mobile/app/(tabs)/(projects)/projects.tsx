@@ -17,7 +17,7 @@ import {
   SwipeActions,
   Button,
 } from '@expo/ui/swift-ui';
-import { useCollapsingTitle, LargeTitleRow } from '@/lib/collapsingTitle';
+import { useCollapsingTitle } from '@/lib/collapsingTitle';
 import {
   padding,
   listStyle,
@@ -182,10 +182,9 @@ export default function ProjectsScreen() {
   return (
     <>
       <Stack.Screen
-        options={{ title: 'Projects', headerRight, headerLargeTitle: false, headerTitle }}
+        options={{ title: 'Projects', headerRight, headerTitle }}
       />
-      <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
-        <Host style={{ flex: 1 }} colorScheme={scheme}>
+      <Host style={{ flex: 1 }} colorScheme={scheme}>
           {/* ZStack so the List fills the Host behind the translucent glass composer —
               same pattern as the project / Today screens. */}
           <ZStack
@@ -201,7 +200,6 @@ export default function ProjectsScreen() {
                 refreshable(onRefresh),
                 scrollDismissesKeyboard('interactively'),
               ]}>
-              <LargeTitleRow title="Projects" />
               <Section>
                 {rows.map((r) => {
                 const isInbox = r.project.id === INBOX_PROJECT_ID;
@@ -246,8 +244,7 @@ export default function ProjectsScreen() {
               />
             ) : null}
           </ZStack>
-        </Host>
-      </View>
+      </Host>
     </>
   );
 }

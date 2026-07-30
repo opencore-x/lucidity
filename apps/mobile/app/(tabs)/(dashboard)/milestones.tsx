@@ -28,7 +28,7 @@ import {
   scrollTargetLayout,
   id as scrollTargetId,
 } from '@/lib/ui/modifiers';
-import { useCollapsingTitle, LargeTitleRow } from '@/lib/collapsingTitle';
+import { useCollapsingTitle } from '@/lib/collapsingTitle';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
@@ -206,7 +206,6 @@ export default function MilestonesScreen() {
         options={{
           title: 'Milestones',
           headerRight,
-          headerLargeTitle: false,
           headerTitle,
           // No headerBlurEffect override on purpose. The bar stays transparent, so rows pass
           // behind the inline title without a backdrop. A UIBlurEffect material would cover them,
@@ -215,8 +214,7 @@ export default function MilestonesScreen() {
           // exactly this reason.
         }}
       />
-      <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
-        <Host style={{ flex: 1 }} colorScheme={scheme}>
+      <Host style={{ flex: 1 }} colorScheme={scheme}>
           <ZStack
             alignment="bottom"
             modifiers={[
@@ -230,7 +228,6 @@ export default function MilestonesScreen() {
                 refreshable(onRefresh),
                 scrollDismissesKeyboard('interactively'),
               ]}>
-              <LargeTitleRow title="Milestones" />
               {/* The rows live in their own Section so the inset card's rounded corners belong to
                   the content. Left loose in the list, the heading above and the bottom inset below
                   are the section's first and last rows, and being transparent spacers they take
@@ -295,8 +292,7 @@ export default function MilestonesScreen() {
               />
             ) : null}
           </ZStack>
-        </Host>
-      </View>
+      </Host>
     </>
   );
 }

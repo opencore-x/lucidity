@@ -15,7 +15,7 @@ import {
   Image,
   Text as UIText,
 } from '@expo/ui/swift-ui';
-import { useCollapsingTitle, LargeTitleRow } from '@/lib/collapsingTitle';
+import { useCollapsingTitle } from '@/lib/collapsingTitle';
 import {
   listStyle,
   refreshable,
@@ -211,12 +211,10 @@ export default function SearchScreen() {
           title: 'Search',
           headerRight,
           headerSearchBarOptions: searchBarOptions,
-          headerLargeTitle: false,
           headerTitle,
         }}
       />
-      <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
-        <Host style={{ flex: 1 }} colorScheme={scheme}>
+      <Host style={{ flex: 1 }} colorScheme={scheme}>
           <ZStack
             alignment="bottom"
             modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
@@ -227,7 +225,6 @@ export default function SearchScreen() {
                 refreshable(onRefresh),
                 scrollDismissesKeyboard('interactively'),
               ]}>
-              <LargeTitleRow title="Search" />
               {hasQuery ? (
                 <>
                   {filteredProjects.length > 0 ? (
@@ -299,8 +296,7 @@ export default function SearchScreen() {
               />
             ) : null}
           </ZStack>
-        </Host>
-      </View>
+      </Host>
     </>
   );
 }

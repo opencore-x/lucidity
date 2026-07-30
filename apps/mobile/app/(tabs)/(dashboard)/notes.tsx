@@ -2,7 +2,7 @@ import * as React from 'react';
 import { View, ActivityIndicator, Alert, useWindowDimensions } from 'react-native';
 import { Stack, useRouter, type Href } from 'expo-router';
 import { Host, List, Section, Text as UIText } from '@expo/ui/swift-ui';
-import { useCollapsingTitle, LargeTitleRow } from '@/lib/collapsingTitle';
+import { useCollapsingTitle } from '@/lib/collapsingTitle';
 import { listStyle, refreshable, frame, foregroundStyle, padding } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
@@ -82,10 +82,9 @@ export default function NotesScreen() {
   return (
     <>
       <Stack.Screen
-        options={{ title: 'Notes', headerRight, headerLargeTitle: false, headerTitle }}
+        options={{ title: 'Notes', headerRight, headerTitle }}
       />
-      <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
-        <Host style={{ flex: 1 }} colorScheme={scheme}>
+      <Host style={{ flex: 1 }} colorScheme={scheme}>
           <List
             modifiers={[
               ...(scrollModifier ? [scrollModifier] : []),
@@ -93,7 +92,6 @@ export default function NotesScreen() {
               refreshable(onRefresh),
               padding({ horizontal: gutter }),
             ]}>
-            <LargeTitleRow title="Notes" />
             <Section>
             {notes.length === 0 ? (
               <UIText
@@ -112,8 +110,7 @@ export default function NotesScreen() {
             </Section>
             <ListBottomInset />
           </List>
-        </Host>
-      </View>
+      </Host>
     </>
   );
 }
