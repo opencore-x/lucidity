@@ -3,6 +3,7 @@ import { View, ActivityIndicator, StyleSheet } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { Host, List, Section, Text as UIText } from '@expo/ui/swift-ui';
 import { listStyle, foregroundStyle, font } from '@/lib/ui/modifiers';
+import { useCollapsingTitle, LargeTitleRow } from '@/lib/collapsingTitle';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
@@ -25,6 +26,11 @@ export default function JournalDayScreen() {
   const { date } = useLocalSearchParams<{ date: string }>();
   const localDate = typeof date === 'string' ? date : '';
 
+  const heading = localDate ? dayLabel(localDate) : 'Journal';
+  // Same reason as the index screen: a SwiftUI List's scroll view is invisible to
+  // react-native-screens, so the large title is drawn as a row instead.
+  const { scrollModifier, headerTitle } = useCollapsingTitle(heading);
+
   const day = useJournalDay(localDate || null);
   const remove = useDeleteSegment(localDate);
 
@@ -33,10 +39,15 @@ export default function JournalDayScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: localDate ? dayLabel(localDate) : 'Journal' }} />
+      <Stack.Screen options={{ title: heading, headerLargeTitle: false, headerTitle }} />
       <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
         <Host style={{ flex: 1 }} colorScheme={scheme}>
-          <List modifiers={[listStyle('insetGrouped')]}>
+          <List
+            modifiers={[
+              ...(scrollModifier ? [scrollModifier] : []),
+              listStyle('insetGrouped'),
+            ]}>
+            <LargeTitleRow title={heading} />
             <Section
               footer={
                 segments.length > 0 ? (
