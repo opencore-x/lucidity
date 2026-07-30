@@ -37,6 +37,7 @@ import {
   useDeleteSegment,
 } from '@/hooks/useJournal';
 import { SegmentRow } from '@/components/native/journal/SegmentRow';
+import { useCorrectPrompt } from '@/components/native/journal/useCorrectPrompt';
 import { localDateOf } from '@/lib/localDate';
 import { dayLabel, daySubtitle } from '@/lib/journalDates';
 
@@ -83,6 +84,7 @@ export default function JournalScreen() {
   const day = useJournalDay(today);
   const days = useJournalDays();
   const remove = useDeleteSegment(today);
+  const onCorrect = useCorrectPrompt(today);
 
   // Names the actual engine on the capture ('whisper-small', 'apple'), which is the first
   // thing worth knowing when re-reading a garbled day.
@@ -202,6 +204,7 @@ export default function JournalScreen() {
                   segment={segment}
                   scheme={scheme}
                   onDelete={(s) => remove.mutate(s.id)}
+                  onCorrect={onCorrect}
                 />
               ))}
             </Section>

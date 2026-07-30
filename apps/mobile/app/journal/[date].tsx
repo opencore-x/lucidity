@@ -1,12 +1,12 @@
 import * as React from 'react';
-import { Alert } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { Host, List, Section, Text as UIText } from '@expo/ui/swift-ui';
 import { listStyle, listSectionMargins, foregroundStyle, font } from '@/lib/ui/modifiers';
 import { LARGE_TITLE_CONTENT_GAP } from '@/lib/headerConfig';
 import { useCollapsingTitle } from '@/lib/collapsingTitle';
 import { useColorScheme } from '@/hooks/useColorScheme';
-import { useJournalDay, useDeleteSegment, useCorrectSegment } from '@/hooks/useJournal';
+import { useJournalDay, useDeleteSegment } from '@/hooks/useJournal';
+import { useCorrectPrompt } from '@/components/native/journal/useCorrectPrompt';
 import { SegmentRow } from '@/components/native/journal/SegmentRow';
 import { dayLabel, daySubtitle } from '@/lib/journalDates';
 
@@ -33,38 +33,8 @@ export default function JournalDayScreen() {
 
   const day = useJournalDay(localDate || null);
   const remove = useDeleteSegment(localDate);
-  const correct = useCorrectSegment(localDate);
 
-  /**
-   * Whisper is wrong sometimes, names especially, and a journal is mostly names.
-   *
-   * `Alert.prompt` rather than a sheet: this is a one-field edit on text that is usually a
-   * couple of sentences, and a whole screen for it would make fixing a misheard name feel
-   * like a chore nobody does. Seeded with what's on screen so a correction is an edit, not a
-   * retype. Clearing it and saving restores the raw words — which the server treats as
-   * "undo", not as an empty correction.
-   */
-  const onCorrect = React.useCallback(
-    (segment: { id: string; transcript: string; correctedTranscript: string | null }) => {
-      Alert.prompt(
-        'Fix the words',
-        'The original stays recorded — this is what gets read back and extracted.',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Save',
-            onPress: (text?: string) => {
-              const trimmed = (text ?? '').trim();
-              correct.mutate({ segmentId: segment.id, text: trimmed.length ? trimmed : null });
-            },
-          },
-        ],
-        'plain-text',
-        segment.correctedTranscript ?? segment.transcript,
-      );
-    },
-    [correct],
-  );
+  const onCorrect = useCorrectPrompt(localDate);
 
   const segments = day.data?.segments ?? [];
   const totalMs = segments.reduce((sum, s) => sum + (s.durationMs ?? 0), 0);
