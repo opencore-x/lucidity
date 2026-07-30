@@ -65,7 +65,12 @@ function ConversationRow({
     <HStack
       spacing={12}
       modifiers={[contentShape(shapes.rectangle()), onTapGesture(onPress)]}>
-      <Monogram name={other?.name} handle={other?.handle} size={38} />
+      <Monogram
+        name={other?.name}
+        handle={other?.handle}
+        avatarUrl={other?.avatarUrl}
+        size={38}
+      />
       <VStack spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
         <UIText
           modifiers={[

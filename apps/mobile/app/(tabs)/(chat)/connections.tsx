@@ -66,6 +66,7 @@ function PersonRow({
       <Monogram
         name={connection.user?.name}
         handle={connection.user?.handle}
+        avatarUrl={connection.user?.avatarUrl}
         size={30}
       />
       <VStack spacing={1} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
