@@ -16,17 +16,32 @@ const MUTED = '#8E8E93';
 const DEBOUNCE_MS = 400;
 
 /**
- * The "choose your @handle" gate.
+ * The "choose your @handle" picker.
  *
- * Shown in place of a social screen while the signed-in user has no handle. Handles are
- * how people find and address each other, so there's nothing coherent to show in Chat
- * until one exists — hence a gate rather than a dismissible prompt.
+ * Two callers, one component. As a GATE it stands in for a social screen while the
+ * signed-in user has no handle — there's nothing coherent to show in Chat until one
+ * exists, hence a gate rather than a dismissible prompt. As a RENAME it's the same
+ * picker with different copy, because the fiddly parts (availability debounce, the
+ * "will be saved as @…" preview, taken/reserved verdicts) are exactly what two copies
+ * would drift apart on.
  *
  * Normalises locally with the same `normalizeHandle` the server uses, so the preview
  * under the field is exactly what would be stored rather than an approximation that
  * could disagree with it.
  */
-export function HandleGate({ onClaimed }: { onClaimed?: () => void }) {
+export function HandleGate({
+  onClaimed,
+  title = 'Pick your handle',
+  subtitle = 'This is how people find you and start a chat. You can change it later.',
+  submitLabel = 'Continue',
+}: {
+  /** Receives the canonical handle that was actually saved — the rename caller needs
+   *  it to send you to the right profile afterwards. */
+  onClaimed?: (handle: string) => void;
+  title?: string;
+  subtitle?: string;
+  submitLabel?: string;
+}) {
   const { colorScheme: scheme } = useColorScheme();
   const [raw, setRaw] = React.useState('');
   const [debounced, setDebounced] = React.useState<string | null>(null);
@@ -62,7 +77,7 @@ export function HandleGate({ onClaimed }: { onClaimed?: () => void }) {
 
   const onSubmit = React.useCallback(() => {
     if (!available) return;
-    claim.mutate(canonical, { onSuccess: () => onClaimed?.() });
+    claim.mutate(canonical, { onSuccess: () => onClaimed?.(canonical) });
   }, [available, canonical, claim, onClaimed]);
 
   return (
@@ -80,11 +95,9 @@ export function HandleGate({ onClaimed }: { onClaimed?: () => void }) {
           color: COLORS[scheme].foreground,
           marginBottom: 8,
         }}>
-        Pick your handle
+        {title}
       </Text>
-      <Text style={{ fontSize: 15, color: MUTED, marginBottom: 28 }}>
-        This is how people find you and start a chat. You can change it later.
-      </Text>
+      <Text style={{ fontSize: 15, color: MUTED, marginBottom: 28 }}>{subtitle}</Text>
 
       <View
         style={{
@@ -162,7 +175,7 @@ export function HandleGate({ onClaimed }: { onClaimed?: () => void }) {
           <ActivityIndicator color="#fff" />
         ) : (
           <Text style={{ color: '#fff', fontSize: 16, fontWeight: '600' }}>
-            Continue
+            {submitLabel}
           </Text>
         )}
       </Pressable>

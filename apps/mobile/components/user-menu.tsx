@@ -34,18 +34,19 @@ export function UserMenu() {
   const dark = colorScheme === 'dark';
   const email = user?.emailAddresses[0]?.emailAddress ?? '';
   const displayName = user?.fullName || email || 'Account';
-  // A UIMenu section header is text-only (no avatar block), so fold the email onto
-  // the name line when there's a distinct name to show.
-  const headerTitle = email && email !== displayName ? `${displayName} · ${email}` : displayName;
   const avatarUri = useRemoteImageUri(user?.imageUrl);
 
   // Your own profile had no entry point anywhere — every route to /profile came from
-  // someone ELSE's row or thread. The screen already handles the self case ("This is
-  // you"); it just couldn't be reached. This menu is where "your account" lives, so it
-  // belongs here.
+  // someone ELSE's row or thread. The screen already handles the self case; it just
+  // couldn't be reached. This menu is where "your account" lives, so it belongs here.
   //
   // Only offered once a handle exists, because that's what the route keys on. Someone
   // who hasn't been through the gate has nothing to show yet.
+  //
+  // The menu deliberately has no name/email header: a UIMenu section title is plain
+  // grey caption text with no avatar, so it read as a label rather than as "you", and
+  // it repeated what the avatar you just tapped already says. Name, @handle and email
+  // belong on the profile, which is one tap away.
   const myHandle = useMe().data?.handle ?? null;
 
   const onToggleTheme = () => setColorScheme(dark ? 'light' : 'dark');
@@ -79,7 +80,7 @@ export function UserMenu() {
   return (
     <Host matchContents colorScheme={dark ? 'dark' : 'light'}>
       <Menu label={avatarLabel}>
-        <Section title={headerTitle}>
+        <Section>
           {myHandle ? (
             <Button
               label={`@${myHandle}`}

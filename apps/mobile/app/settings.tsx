@@ -9,6 +9,7 @@ import {
   Button,
   Image,
   HStack,
+  VStack,
   Spacer,
 } from '@expo/ui/swift-ui';
 import {
@@ -18,11 +19,15 @@ import {
   frame,
   foregroundStyle,
   buttonStyle,
+  font,
+  lineLimit,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { useRouter } from 'expo-router';
 import { useEnvStore } from '@/stores/envStore';
+import { useMe } from '@/hooks/useMe';
+import { Monogram } from '@/components/native/Monogram';
 
 const MUTED_GRAY = '#8E8E93';
 
@@ -65,6 +70,54 @@ function NavRow({
 }
 
 /**
+ * The account card at the top of Settings — avatar, name, @handle, chevron.
+ *
+ * Taller than a nav row on purpose: this is the iOS Apple-ID-card idiom, where your
+ * account sits above everything else rather than reading as one more setting. It's the
+ * second door to your own profile (the avatar menu is the other), and the one people
+ * reach for by habit.
+ *
+ * Hidden until a handle exists, because /profile keys on it — someone who hasn't been
+ * through the onboarding gate has nothing to open.
+ */
+function AccountRow({
+  name,
+  handle,
+  avatarUrl,
+  chevron,
+  onPress,
+}: {
+  name: string;
+  handle: string;
+  avatarUrl: string | null;
+  chevron: string;
+  onPress: () => void;
+}) {
+  return (
+    <Button onPress={onPress} modifiers={[buttonStyle('plain')]}>
+      <HStack spacing={12}>
+        <Monogram name={name} handle={handle} avatarUrl={avatarUrl} size={54} />
+        <VStack spacing={2} alignment="leading">
+          <Text modifiers={[font({ size: 19, weight: 'semibold' }), lineLimit(1)]}>
+            {name}
+          </Text>
+          <Text
+            modifiers={[
+              font({ size: 14 }),
+              foregroundStyle(MUTED_GRAY),
+              lineLimit(1),
+            ]}>
+            {`@${handle}`}
+          </Text>
+        </VStack>
+        <Spacer />
+        <Image systemName="chevron.right" size={13} color={chevron} />
+      </HStack>
+    </Button>
+  );
+}
+
+/**
  * Settings — a nav-first native grouped `List` (the iOS Settings idiom). Everyday
  * config lives behind drill-in rows (Voice, Daemon, API Key); Developer Mode reveals
  * the backend/relay plumbing. Heavy config moved out into its own screens so each
@@ -81,6 +134,8 @@ export default function SettingsScreen() {
   const largeScreen = useIsLargeScreen();
   // Center the grouped list into a readable column on a wide iPad; no-op on a phone (#303).
   const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
+
+  const me = useMe().data;
 
   const orbsUnlocked = useEnvStore((s) => s.orbsUnlocked);
   const setOrbsUnlocked = useEnvStore((s) => s.setOrbsUnlocked);
@@ -107,6 +162,18 @@ export default function SettingsScreen() {
           scrollDismissesKeyboard('interactively'),
           padding({ horizontal: gutter }),
         ]}>
+        {me?.handle ? (
+          <Section>
+            <AccountRow
+              name={me.name}
+              handle={me.handle}
+              avatarUrl={me.avatarUrl}
+              chevron={chevron}
+              onPress={() => router.push(`/profile/${me.handle}`)}
+            />
+          </Section>
+        ) : null}
+
         <Section title="Lucid">
           <NavRow
             systemImage="waveform"
