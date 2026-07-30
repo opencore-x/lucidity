@@ -1,56 +1,32 @@
 import * as React from 'react';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
-import { Text as UIText } from '@expo/ui/swift-ui';
 
-import {
-  useScrollGeometryChange,
-  font,
-  foregroundStyle,
-  padding,
-  listRowSeparator,
-  listRowInsets,
-  listRowBackground,
-  frame,
-} from '@/lib/ui/modifiers';
+import { useScrollGeometryChange } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from './theme';
 import { NATIVE_FONTS } from './fonts';
 
 /**
- * The iOS large title, rebuilt for screens whose content is an `@expo/ui` SwiftUI `List`.
+ * The small inline nav-bar title, for screens whose content is an `@expo/ui` SwiftUI `List`.
  *
- * `headerLargeTitle` is driven by react-native-screens watching an RN scroll view's content
- * offset. A SwiftUI `List` scrolls inside its own `UIScrollView`, buried in the Host's hosting
- * controller, so react-native-screens never sees it: the title just sits there while the content
- * slides underneath (#190). Upstream tracked this at expo/expo#40717 and closed it as a UIKit
- * issue, so there is nothing to wait for.
+ * The *large* title is native and needs nothing from this file — `headerLargeTitle` collapses
+ * correctly over a SwiftUI `List` as long as the `Host` is the screen's ROOT view. #190 was
+ * long diagnosed as a UIKit limitation (expo/expo#40717) and worked around by rebuilding the
+ * heading as a list row; the real cause was an RN `<View style={{flex:1}}>` wrapping the
+ * `Host`, which hides the SwiftUI `UIScrollView` from react-native-screens' search.
+ * `app/settings.tsx` never had the bug because it never had the wrapper.
  *
- * SDK 57's `useScrollGeometryChange` is the missing half — it reports the SwiftUI scroll view's
- * geometry directly. So the heading becomes a real row at the top of the list (it scrolls away
- * because it IS content, not because we move it) and this drives the inline nav-bar title's
- * opacity to cross-fade in as the heading leaves. Same two-part shape as the system's.
+ * What iOS does NOT draw for us in that arrangement is the small inline title that fades in
+ * as the large one leaves — so that half stays here. `useScrollGeometryChange` (SDK 57)
+ * reports the SwiftUI scroll view's offset directly, and drives the opacity on the UI thread
+ * via a worklet, so there is no JS round-trip per frame.
  *
- * ── UPDATE (journal, 2026-07-31): the diagnosis above is only half right. ────────────────
- * react-native-screens fails to find the SwiftUI scroll view when an RN `<View>` is
- * interposed between the screen and the `Host`. Render the `Host` as the screen's ROOT view
- * and the NATIVE `headerLargeTitle` collapses correctly over an @expo/ui `List` — which is
- * why `app/settings.tsx` (Host at the root, no wrapper) never needed this at all.
+ * The rebuilt-heading approach (`LargeTitleRow`) was removed on 2026-07-31: a heading as a
+ * real list row sits below the List's top inset AND above a full section gap, measuring 142pt
+ * from nav bar to first content against the native 64pt.
  *
- * That matters because `LargeTitleRow` is expensive: a real list row sits below the List's
- * top inset and above a full section gap, so the nav-bar-to-content distance is 142pt
- * against the native 64pt. Measured on an iPhone 17 Pro.
- *
- * `app/journal/*` now uses the native large title and imports ONLY `useCollapsingTitle`, for
- * the one piece iOS still doesn't draw in that arrangement: the small inline title. The six
- * screens still importing `LargeTitleRow` should migrate the same way — drop their wrapper
- * `<View>`, drop the row, keep the hook.
- *
- * The callback is a worklet, so the fade runs on the UI thread and stays smooth without a
- * JS-thread round-trip per frame.
- *
- * @platform ios 18+ — below that `useScrollGeometryChange` is a no-op, so the inline title simply
- * stays hidden and the heading scrolls away on its own. Degrades to today's behaviour, minus the
- * large title that never collapsed anyway.
+ * @platform ios 18+ — below that `useScrollGeometryChange` is a no-op, so the inline title
+ * stays hidden. The native large title and its collapse are unaffected.
  */
 export function useCollapsingTitle(title: string) {
   const progress = useSharedValue(0);
@@ -87,32 +63,5 @@ function CollapsedTitle({ title, progress }: { title: string; progress: { value:
       ]}>
       {title}
     </Animated.Text>
-  );
-}
-
-/**
- * The big heading, as the first row of the List. It scrolls away because it is content — no
- * transform, no measuring, nothing to keep in sync with the scroll position.
- *
- * Rendered with the list-row chrome stripped (no separator, no insets, no cell background) so it
- * reads as a page heading rather than a list item.
- */
-export function LargeTitleRow({ title }: { title: string }) {
-  const { colorScheme: scheme } = useColorScheme();
-  return (
-    <UIText
-      modifiers={[
-        font({ family: NATIVE_FONTS.bold, size: 38 }),
-        foregroundStyle(COLORS[scheme].foreground),
-        frame({ maxWidth: Infinity, alignment: 'leading' }),
-        padding({ top: 4, bottom: 8 }),
-        listRowInsets({ top: 0, leading: 0, bottom: 0, trailing: 0 }),
-        listRowSeparator('hidden'),
-        // Clear, so the heading reads as sitting on the page background above the first
-        // insetGrouped card — where the system large title sits — instead of inside it.
-        listRowBackground('transparent'),
-      ]}>
-      {title}
-    </UIText>
   );
 }
