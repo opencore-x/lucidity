@@ -3,7 +3,8 @@ import { uuidv7 } from 'uuidv7';
 import { db } from '../lib/db.js';
 import { comments, tasks, users, eq, and, sql } from '@lucidity/db';
 import { CreateCommentSchema, UpdateCommentSchema } from '@lucidity/shared';
-import { getCurrentUser } from '../lib/auth.js';
+import { getCurrentUser, callerUsedApiKey } from '../lib/auth.js';
+import { deriveAuthorKind, sourceForAuthorKind } from '../lib/attribution.js';
 import { assertTaskAccess } from '../lib/authz.js';
 
 const router = new Hono();
@@ -30,8 +31,10 @@ router.get('/:taskId/comments', async (c) => {
       source: comments.source,
       createdAt: comments.createdAt,
       updatedAt: comments.updatedAt,
+      authorKind: comments.authorKind,
       authorName: users.name,
       authorAvatarUrl: users.avatarUrl,
+      authorHandle: users.handle,
     })
     .from(comments)
     .leftJoin(users, eq(comments.userId, users.id))
@@ -59,14 +62,32 @@ router.post('/:taskId/comments', async (c) => {
 
   const id = uuidv7();
 
+  // Attribution is DERIVED, never taken from the body. `{ ...parsed.data }` used to spread
+  // the client's `source` straight into the row, so anything holding a user's Clerk session
+  // could post a comment signed as Lucid. Now a 'claude' claim is only honoured from an
+  // API-key caller; an app session is a person by definition.
+  //
+  // Deliberately not "API key ⇒ agent": API keys are also how iOS Shortcuts capture, and
+  // that's a human. The key unlocks the claim, the caller still has to make it.
+  const authorKind = deriveAuthorKind({
+    viaApiKey: callerUsedApiKey(c),
+    claimsAgent: parsed.data.source === 'claude',
+  });
+  const source = sourceForAuthorKind(authorKind);
+
   const [newComment] = await db
     .insert(comments)
-    .values({ ...parsed.data, id, taskId, userId: user.id })
+    .values({ id, taskId, userId: user.id, content: parsed.data.content, source, authorKind })
     .returning();
 
-  // Echo the author's name + avatar so the new comment renders them immediately.
+  // Echo the author's identity so the new comment renders it immediately.
   return c.json(
-    { ...newComment, authorName: user.name, authorAvatarUrl: user.avatarUrl },
+    {
+      ...newComment,
+      authorName: user.name,
+      authorAvatarUrl: user.avatarUrl,
+      authorHandle: user.handle,
+    },
     201,
   );
 });
