@@ -1,23 +1,27 @@
 import * as React from 'react';
-import { Text as UIText } from '@expo/ui/swift-ui';
+import { Image, Text as UIText } from '@expo/ui/swift-ui';
 import {
   frame,
   font,
   foregroundStyle,
   backgroundOverlay,
   clipShape,
+  resizable,
 } from '@/lib/ui/modifiers';
+import { useRemoteImageUri } from '@/hooks/useRemoteImageUri';
 
 /**
- * A initials-in-a-circle avatar.
+ * An avatar: the person's photo when they have one, initials-in-a-circle otherwise.
  *
- * This is the design, not a fallback for a missing photo — the social concept mockup
- * shows monograms throughout ("M" for Maya Rao). Which is fortunate, because @expo/ui's
- * `Image` only accepts `systemName`, `assetName`, or `uiImage` (a LOCAL file uri, whose
- * own docs note it "performs a synchronous read operation that blocks the main thread").
- * There is no remote-URL path at all, so rendering someone's Clerk avatar inside a
- * SwiftUI tree would mean downloading it to disk first and then blocking the main thread
- * once per row. Initials cost nothing and never fail to load.
+ * The photo path exists because @expo/ui's `Image` takes no remote URL — only
+ * `systemName`, `assetName`, or `uiImage` (a local file). `useRemoteImageUri` bridges
+ * that by caching the URL to disk first; the comment rows in GlobalTaskSheet had been
+ * doing this all along. I initially concluded remote avatars were impossible here and
+ * was wrong, so this is worth stating plainly: they work, via that hook.
+ *
+ * Initials are not merely a fallback — the social concept mockup uses monograms
+ * throughout ("M" for Maya Rao), so they're the intended look for anyone without a
+ * picture, and they can't fail to load or pop in late.
  *
  * The colour is derived from the handle rather than random or sequential, so the same
  * person is the same colour on every screen and across relaunches — that consistency is
@@ -65,16 +69,34 @@ export function initialsFor(name?: string | null, handle?: string | null): strin
 export function Monogram({
   name,
   handle,
+  avatarUrl,
   size = 38,
 }: {
   name?: string | null;
   handle?: string | null;
+  /** Remote photo. Cached to a local file before SwiftUI can draw it; while that's in
+   *  flight (or if it fails) the initials show, so there's never an empty hole. */
+  avatarUrl?: string | null;
   size?: number;
 }) {
   // Key on the handle when there is one: a display name can change, and the colour
   // shouldn't move when someone edits theirs.
   const key = (handle ?? name ?? '?').toLowerCase();
   const initials = initialsFor(name, handle);
+  const photo = useRemoteImageUri(avatarUrl);
+
+  if (photo) {
+    return (
+      <Image
+        uiImage={photo}
+        modifiers={[
+          resizable(),
+          frame({ width: size, height: size }),
+          clipShape('circle'),
+        ]}
+      />
+    );
+  }
 
   // A single Text carrying its own circular background, rather than a stack over a shape:
   // @expo/ui exposes no Circle view, so the circle comes from `backgroundOverlay` +

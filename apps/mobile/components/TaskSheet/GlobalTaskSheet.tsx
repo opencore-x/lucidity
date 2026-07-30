@@ -46,6 +46,7 @@ import {
   symbolEffect,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
+import { useRemoteImageUri } from '@/hooks/useRemoteImageUri';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSheetStore } from '@/stores/sheetStore';
 import { useToastStore } from '@/stores/toastStore';
@@ -103,32 +104,6 @@ function useClaudeLogoUri(): string | null {
       active = false;
     };
   }, [uri]);
-  return uri;
-}
-
-// The native Image renders local files only (uiImage), so cache a remote avatar URL to a
-// local file and hand back its URI. Returns null (→ SF Symbol placeholder) while loading
-// or on failure. expo-asset dedupes by URL, so repeat authors don't re-download.
-function useRemoteImageUri(url: string | null | undefined): string | null {
-  const [uri, setUri] = React.useState<string | null>(null);
-  React.useEffect(() => {
-    if (!url) {
-      setUri(null);
-      return;
-    }
-    let active = true;
-    Asset.fromURI(url)
-      .downloadAsync()
-      .then((a) => {
-        if (active) setUri(a.localUri ?? null);
-      })
-      .catch(() => {
-        if (active) setUri(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [url]);
   return uri;
 }
 

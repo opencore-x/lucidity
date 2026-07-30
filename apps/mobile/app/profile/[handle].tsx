@@ -241,6 +241,7 @@ export default function ProfileScreen() {
                       <Monogram
                         name={person!.name}
                         handle={person!.handle}
+                        avatarUrl={person!.avatarUrl}
                         size={86}
                       />
                       <UIText modifiers={[font({ size: 24, weight: 'bold' }), lineLimit(1)]}>
