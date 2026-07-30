@@ -8,3 +8,4 @@ export * from './timeSessions.js';
 export * from './projectMembers.js';
 export * from './connections.js';
 export * from './conversations.js';
+export * from './journal.js';

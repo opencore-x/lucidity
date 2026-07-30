@@ -39,6 +39,13 @@ import {
   CreateMessageSchema,
   MessageWithAuthorSchema,
 } from './schemas/conversation.js';
+import {
+  JournalDaySchema,
+  JournalDayWithSegmentsSchema,
+  JournalDaySummarySchema,
+  JournalSegmentSchema,
+  CreateJournalSegmentSchema,
+} from './schemas/journal.js';
 
 import {
   ProjectSchema,
@@ -168,6 +175,11 @@ export type ConnectionStatus = (typeof CONNECTION_STATUS_VALUES)[number];
 export type Conversation = z.infer<typeof ConversationSchema>;
 export type CreateConversation = z.input<typeof CreateConversationSchema>;
 export type ConversationSummary = z.infer<typeof ConversationSummarySchema>;
+export type JournalDay = z.infer<typeof JournalDaySchema>;
+export type JournalDayWithSegments = z.infer<typeof JournalDayWithSegmentsSchema>;
+export type JournalDaySummary = z.infer<typeof JournalDaySummarySchema>;
+export type JournalSegment = z.infer<typeof JournalSegmentSchema>;
+export type CreateJournalSegment = z.input<typeof CreateJournalSegmentSchema>;
 export type Message = z.infer<typeof MessageSchema>;
 export type CreateMessage = z.input<typeof CreateMessageSchema>;
 export type MessageWithAuthor = z.infer<typeof MessageWithAuthorSchema>;

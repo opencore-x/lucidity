@@ -206,6 +206,22 @@ flips the simulator.
 **A failed fetch must not render as an empty state.** `data ?? []` turns an error into "you
 have nothing", which sent one session hunting a phantom server bug. Surface the error.
 
+**A Drizzle `sql<Date>` aggregate is a lie, and it shifts timezones.** ``sql<Date |
+null>`min(${table.someTimestamp})` `` compiles clean, reads clean, and returns the string
+`"2026-07-20 07:00:00"` at runtime — an aggregate bypasses the column's type mapping, so
+the annotation is decoration, not a cast. The damage lands downstream: `new
+Date("2026-07-20 07:00:00")` (space-separated, no `Z`) parses as **local** time, so every
+timestamp silently shifts by the reader's offset. That only misbehaves for readers outside
+UTC, and it reads as a data bug rather than a serialisation one. Format in SQL instead:
+`to_char(min(...), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`. Plain column selects are unaffected —
+this is only aggregates and raw fragments.
+
+**A rejected write can still leave a row behind.** Anything that find-or-creates a parent
+*before* validating the child leaks empty parents: a journal POST rejected with 409 had
+already created the day, so a client replaying ids it didn't own could litter someone's
+timeline with days they never wrote. Settle the child's identity first, then touch the
+parent. Invisible until you assert on a second user's list being empty.
+
 **Most of a `buttonStyle('plain')` row is dead to touch.** A SwiftUI Button hit-tests
 where its label actually *draws*, not over the label's frame — so a `<Button><HStack>icon
 · label · Spacer · chevron</HStack></Button>` responds on the icon and the text and

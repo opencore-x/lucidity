@@ -336,6 +336,38 @@ export const DAEMON_RESTART_FIELDS = [
   'agentMode',
 ] as const;
 
+// How a journal segment was captured. 'voice' is the point of the feature; 'typed' is
+// the fallback for a room too loud to talk in.
+export const JOURNAL_SOURCES = ['voice', 'typed'] as const;
+export type JournalSource = (typeof JOURNAL_SOURCES)[number];
+
+// A generous ceiling on one capture's transcript. Two minutes of speech is roughly 2,500
+// characters, so this is ~8x the longest segment the roll-over in `useVoiceInput` can
+// produce — big enough never to truncate a real thought, small enough to bound a bad
+// client.
+export const TRANSCRIPT_MAX_LENGTH = 20000;
+
+const LOCAL_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * A journal day is keyed by the phone's LOCAL calendar date, sent as `YYYY-MM-DD`.
+ *
+ * The round-trip through `Date.UTC` is what rejects `2026-02-30`: JS normalises an
+ * out-of-range day forward into the next month rather than failing, so the only proof a
+ * date is real is that all three parts survive the trip unchanged. A regex alone accepts
+ * the 30th of February quite happily.
+ */
+export function isValidLocalDate(value: string): boolean {
+  if (!LOCAL_DATE_RE.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number) as [number, number, number];
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return (
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === month - 1 &&
+    parsed.getUTCDate() === day
+  );
+}
+
 // The phone's answer to an approval request during a `code` turn (M7 permission
 // bridge): a mutating/risky tool call auto mode escalated to the human.
 export const APPROVAL_DECISIONS = ['allow', 'deny'] as const;
