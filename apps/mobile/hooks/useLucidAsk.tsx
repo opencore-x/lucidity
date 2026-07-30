@@ -18,6 +18,7 @@ import { loadSessions, saveSessions } from '@/lib/sessionStore';
 import { fileFlightRecorderStore } from '@/lib/flightRecorderStore';
 import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
 import { useAttentionStore } from '@/stores/attentionStore';
+import { useChatEventSink, useTypingExpiry } from '@/hooks/useConversations';
 import type { ComposerImage } from '@/lib/imageAttachments';
 
 export interface AskMessage {
@@ -190,6 +191,17 @@ function useLucidAskState() {
   const getTokenRef = React.useRef(getToken);
   getTokenRef.current = getToken;
 
+  // Chat frames (M4) land on this same socket but belong to the query cache and the
+  // typing store, not to this hook's transcript state. Held in a ref so the client's
+  // construction effect doesn't depend on the sink's identity — a changed dep there
+  // would tear down and re-dial the socket.
+  const chatSink = useChatEventSink();
+  const chatSinkRef = React.useRef(chatSink);
+  chatSinkRef.current = chatSink;
+  // Age out typing indicators nobody re-pinged. Mounted here because this provider is
+  // the one thing guaranteed to be alive whenever the socket is.
+  useTypingExpiry();
+
   // One transcript per session, keyed by session id: '' = the general Chat (Lucid pod),
   // any other key = a repo id (a coding session). Turns patch the session they were
   // started in, so a background session keeps streaming while you view another.
@@ -313,6 +325,10 @@ function useLucidAskState() {
       // The daemon pushes a fresh list when the Mac's checkout moves (#121 follow-up); apply it
       // straight to state so the header's branch updates without waiting for the next poll.
       onReposPush: setRepos,
+      // Chat frames (M4). Through a ref for the same reason as `getToken`: the sink closes
+      // over the query client, and putting it in this effect's deps would tear down and
+      // re-dial the socket every time it changed identity.
+      onChatEvent: (e) => chatSinkRef.current?.(e),
     });
     clientRef.current = client;
     // Publish for out-of-provider screens (Settings → Daemon Settings). Cleared on

@@ -90,7 +90,14 @@ function TabShell() {
             />
           )}>
           <Tabs.Screen name="(dashboard)" />
+          {/* Still registered even though Chat took its slot in `SLOT_ROUTES`. The bar
+              builds itself from that constant rather than from the navigator's route
+              list, so a screen with no slot simply has no button — but it has to stay
+              declared here or the MenuPanel's `/projects` row would navigate nowhere.
+              That's also why `/projects` was added to `OVERFLOW_ICONS`: it's a menu-only
+              destination now, so the chevron circle wears its icon when you're on it. */}
           <Tabs.Screen name="(projects)" />
+          <Tabs.Screen name="(chat)" />
           <Tabs.Screen name="(code)" />
           <Tabs.Screen name="(search)" />
         </Tabs>
