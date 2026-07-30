@@ -31,6 +31,25 @@ export class Scheduler {
     return job;
   }
 
+  /**
+   * Schedule `onTick` every `hours` hours, on the hour.
+   *
+   * For work that should keep up with the day rather than happen at a moment — the journal
+   * sweep, where a capture made at 9am shouldn't wait until tomorrow's briefing to be read.
+   */
+  scheduleEveryHours(hours: number, onTick: () => void, options: DailyJobOptions = {}): Cron {
+    if (!Number.isInteger(hours) || hours < 1 || hours > 23) {
+      throw new Error(`Invalid interval "${hours}"; expected whole hours from 1 to 23.`);
+    }
+    const job = new Cron(
+      `0 */${hours} * * *`,
+      { timezone: options.timezone, protect: true },
+      onTick,
+    );
+    this.jobs.push(job);
+    return job;
+  }
+
   stop(): void {
     for (const job of this.jobs) job.stop();
     this.jobs.length = 0;

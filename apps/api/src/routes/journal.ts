@@ -25,6 +25,7 @@ import {
 } from '@lucidity/shared';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
+import { accessibleProjectIds } from '../lib/authz.js';
 import {
   isCaptureTimeSane,
   isLocalDateConsistent,
@@ -315,7 +316,13 @@ router.put('/segments/:id/observations', async (c) => {
   const parsed = WriteJournalObservationsSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
-  const { extractorVersion, model, observations } = parsed.data;
+  const { extractorVersion, model, error, observations } = parsed.data;
+
+  // A failed pass has nothing to say about the transcript, so letting it also carry
+  // observations would mean storing half a result and calling it an error.
+  if (error && observations.length > 0) {
+    return c.json({ error: 'A failed pass cannot also report observations' }, 400);
+  }
 
   const [segment] = await db
     .select()
@@ -378,7 +385,7 @@ router.put('/segments/:id/observations', async (c) => {
       extractorVersion,
       model,
       observationCount: observations.length,
-      error: null,
+      error: error ?? null,
     })
     .onConflictDoUpdate({
       target: journalSegmentExtractions.segmentId,
@@ -387,7 +394,7 @@ router.put('/segments/:id/observations', async (c) => {
         extractorVersion,
         model,
         observationCount: observations.length,
-        error: null,
+        error: error ?? null,
       },
     });
 
@@ -417,11 +424,12 @@ async function checkLinksBelongToUser(
 
   const projectIds = distinct('projectId');
   if (projectIds.length > 0) {
-    const owned = await db
-      .select({ id: projects.id })
-      .from(projects)
-      .where(and(eq(projects.userId, userId), inArray(projects.id, projectIds)));
-    const missing = projectIds.find((id) => !owned.some((p) => p.id === id));
+    // Readable, not owned. The catalogue the extractor is offered comes from
+    // `GET /api/projects`, which is read-scoped — checking ownership here instead would
+    // silently refuse every link to a project that was shared with you, and the failure
+    // would look like the extractor being bad at its job.
+    const readable = new Set(await accessibleProjectIds(userId, 'read'));
+    const missing = projectIds.find((id) => !readable.has(id));
     if (missing) return `Project ${missing} is not yours to link`;
   }
 
