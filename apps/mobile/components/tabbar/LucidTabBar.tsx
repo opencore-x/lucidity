@@ -16,6 +16,7 @@ import {
   FolderKanban,
   LayoutGrid,
   MessagesSquare,
+  Mic,
   NotebookText,
   Search,
   Sun,
@@ -107,6 +108,7 @@ const OVERFLOW_ICONS: Partial<Record<string, LucideIcon>> = {
   '/projects': FolderKanban,
   '/milestones': Flag,
   '/notes': NotebookText,
+  '/journal': Mic,
 };
 
 const LUCID_HALF = LUCID_BUTTON_SIZE / 2;

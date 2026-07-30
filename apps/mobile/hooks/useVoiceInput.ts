@@ -59,8 +59,19 @@ export function useVoiceInput(opts: {
   onFinal: (text: string) => void;
   /** Fired the instant capture starts — the screen uses it to stop any TTS (barge-in). */
   onRecordingStart?: () => void;
+  /**
+   * At the capture cap, commit what's been said and immediately open the next capture
+   * instead of ending the session (#368).
+   *
+   * For a chat composer the cap ending the turn is right — you asked a question, two
+   * minutes is a long question. For journalling it's wrong: someone narrating a drive is
+   * mid-sentence at 2:00 and the session going quiet loses the rest of the story. Rolling
+   * turns the cap into a segment boundary, which also bounds memory and means a crash
+   * costs one segment rather than the whole drive.
+   */
+  rollOverAtCap?: boolean;
 }): VoiceInput {
-  const { enabled, onFinal, onRecordingStart } = opts;
+  const { enabled, onFinal, onRecordingStart, rollOverAtCap = false } = opts;
   const sttModelId = useEnvStore((s) => s.sttModelId);
   const resolvedEngine = React.useMemo(() => resolveSttEngine(sttModelId), [sttModelId]);
   // The engine we'll actually use. Starts as the selected one, but falls back to Apple if that
@@ -91,6 +102,9 @@ export function useVoiceInput(opts: {
   onFinalRef.current = onFinal;
   const onStartRef = React.useRef(onRecordingStart);
   onStartRef.current = onRecordingStart;
+  // Read by the cap timer, which outlives the render that armed it.
+  const rollOverRef = React.useRef(rollOverAtCap);
+  rollOverRef.current = rollOverAtCap;
 
   React.useEffect(() => {
     let alive = true;
@@ -208,8 +222,18 @@ export function useVoiceInput(opts: {
         },
       });
       maxTimer.current = setTimeout(() => {
+        // Read before commit(): commit → finish() clears activeRef, so afterwards there's
+        // no way to tell a live session from one the user had already closed.
+        const rolling = rollOverRef.current && activeRef.current;
         commit(lastPartialRef.current);
         void engine.abort();
+        if (rolling) {
+          // The cap is a segment boundary, not the end of the thought. commit() has
+          // already cleared recordingRef and committedRef via finish(), which is exactly
+          // what startCapture needs to open the next one — it re-arms committedRef itself.
+          activeRef.current = true;
+          void startCaptureRef.current();
+        }
       }, MAX_MS);
       if (!activeRef.current) {
         // Released while engine.start() was still resolving → end the capture we just opened.
@@ -220,6 +244,11 @@ export function useVoiceInput(opts: {
       setError(e instanceof Error ? e.message : 'Could not start recording');
     }
   }, [engine, finish, commit]);
+
+  // startCapture's cap timer re-enters startCapture; the ref breaks the closure cycle, the
+  // same way endCaptureRef does below.
+  const startCaptureRef = React.useRef(startCapture);
+  startCaptureRef.current = startCapture;
 
   // Stop capturing and commit. `engine.stop()` commits the transcript (Whisper transcribes the
   // buffered tail then fires onFinal; Apple stops the session → async final). If the engine produced

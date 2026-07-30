@@ -2,6 +2,7 @@ import {
   Sun,
   Flag,
   FolderKanban,
+  Mic,
   NotebookText,
   Settings,
   type LucideIcon,
@@ -45,6 +46,7 @@ const MENU_ITEMS: MenuItemData[] = [
   { icon: FolderKanban, label: 'Projects', href: '/projects' },
   { icon: Flag, label: 'Milestones', href: '/milestones' },
   { icon: NotebookText, label: 'Notes', href: '/notes' },
+  { icon: Mic, label: 'Journal', href: '/journal' },
 ];
 
 const STAGGER_IN_MS = 40;

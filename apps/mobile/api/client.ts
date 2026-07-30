@@ -20,10 +20,20 @@ export function setTokenGetter(getter: TokenGetter) {
   tokenGetter = getter;
 }
 
-export async function apiClient<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+/**
+ * The authenticated request, handing back the raw `Response`.
+ *
+ * `apiClient` collapses every failure into an `Error` with a message string, which is the
+ * right shape for React Query — a hook only needs something to show. A retry queue needs
+ * more: whether a failure is worth retrying is entirely a question of the status code, and
+ * "the payload is malformed" and "the server is having a bad minute" must not be treated
+ * alike. Parsing that back out of `API Error: 429` would be a string-matching contract
+ * nobody would maintain.
+ */
+export async function apiFetch(endpoint: string, options: RequestInit = {}): Promise<Response> {
   const token = tokenGetter ? await tokenGetter() : null;
 
-  const response = await fetch(`${getApiUrl()}${endpoint}`, {
+  return fetch(`${getApiUrl()}${endpoint}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
@@ -31,6 +41,10 @@ export async function apiClient<T>(endpoint: string, options: RequestInit = {}):
       ...options.headers,
     },
   });
+}
+
+export async function apiClient<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const response = await apiFetch(endpoint, options);
 
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
