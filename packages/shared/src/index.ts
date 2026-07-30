@@ -11,6 +11,14 @@ export {
   MEMBER_ACCESS_VALUES,
   PROJECT_ACCESS_VALUES,
   SENDER_KINDS,
+  CONNECTION_STATUS_VALUES,
+  HANDLE_MIN_LENGTH,
+  HANDLE_MAX_LENGTH,
+  HANDLE_PATTERN,
+  HANDLE_RESERVED,
+  MESSAGE_MAX_LENGTH,
+  normalizeHandle,
+  isReservedHandle,
   HARNESS_REQUEST_KINDS,
   WORKSPACE_MODES,
   EFFORT_LEVELS,
@@ -43,7 +51,26 @@ export {
   UserSchema,
   CreateUserSchema,
   UpdateUserSchema,
+  HandleSchema,
+  PublicUserSchema,
+  ClaimHandleSchema,
 } from './schemas/user.js';
+
+// Social (M4)
+export {
+  ConnectionSchema,
+  CreateConnectionSchema,
+  ConnectionWithUserSchema,
+} from './schemas/connection.js';
+
+export {
+  ConversationSchema,
+  CreateConversationSchema,
+  ConversationSummarySchema,
+  MessageSchema,
+  CreateMessageSchema,
+  MessageWithAuthorSchema,
+} from './schemas/conversation.js';
 
 export {
   ProjectSchema,
@@ -150,6 +177,18 @@ export type {
   ProjectVisibility,
   MemberAccess,
   ProjectAccess,
+  PublicUser,
+  ClaimHandle,
+  Connection,
+  CreateConnection,
+  ConnectionWithUser,
+  ConnectionStatus,
+  Conversation,
+  CreateConversation,
+  ConversationSummary,
+  Message,
+  CreateMessage,
+  MessageWithAuthor,
   SenderKind,
   HarnessRequestKind,
   WorkspaceMode,

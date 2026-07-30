@@ -45,7 +45,132 @@ export const PROJECT_ACCESS_VALUES = ['owner', 'edit', 'view'] as const;
 // requests/messages, and M4 DM threads reuse it so an agent reply can later post
 // into a human conversation under one `author_kind`. 'human' for now; real
 // 'agent' turns ship with interactive chat.
+//
+// M4 deliberately reuses this rather than introducing a parallel `AUTHOR_KIND`:
+// the values would be identical, and two names for one concept is how the comment
+// author-kind and the message sender-kind drift apart later.
 export const SENDER_KINDS = ['human', 'agent'] as const;
+
+// A social connection between two users. Directional (requester → addressee) but
+// symmetric in effect: once 'accepted', either side may open a conversation. There
+// is no 'declined' — a decline deletes the row, so the requester can ask again
+// later and a refusal leaves no permanent record to read.
+export const CONNECTION_STATUS_VALUES = ['pending', 'accepted'] as const;
+
+// @handle rules. Handles are the public identifier for a user (invites, mentions,
+// profile lookup), so they are lowercased-canonical: @Ankit and @ankit are the same
+// handle, stored as 'ankit'. The DB holds the canonical form under a case-insensitive
+// unique index; `normalizeHandle` is the single place that canonicalises.
+export const HANDLE_MIN_LENGTH = 3;
+export const HANDLE_MAX_LENGTH = 30;
+
+// Lowercase alphanumerics and underscores. Case is normalised before validation, so
+// this pattern only ever sees canonical input — an uppercase handle is not rejected,
+// it is lowercased first. Paired with a "not all underscores" refinement in
+// HandleSchema, since '___' matches this but is not a name.
+export const HANDLE_PATTERN = /^[a-z0-9_]{3,30}$/;
+
+// Handles that cannot be claimed. Two distinct reasons, both real:
+//
+// 1. Route collisions. Handles are meant to be linkable (lucidity.my/<handle>), and
+//    the public share link already lives at lucidity.my/p/<id> — so 'p' MUST stay
+//    reserved or a user could claim a handle that shadows every shared project.
+//    The rest mirror current and plausible top-level paths.
+// 2. Impersonation. 'lucid', 'luce', 'claude', 'support', 'admin' and friends would
+//    let a user pose as the product or its agent inside a DM thread, which is exactly
+//    the surface a mediated-chat feature makes dangerous.
+//
+// Kept as a flat list rather than a regex: it wants to be greppable and appendable.
+export const HANDLE_RESERVED = [
+  // Product / agent identities — impersonation surface
+  'lucid',
+  'luce',
+  'lucidity',
+  'claude',
+  'anthropic',
+  'agent',
+  'bot',
+  'assistant',
+  'official',
+  'team',
+  'staff',
+  'system',
+  'root',
+  'admin',
+  'administrator',
+  'moderator',
+  'mod',
+  // Contact / trust addresses
+  'support',
+  'help',
+  'security',
+  'abuse',
+  'billing',
+  'legal',
+  'privacy',
+  'terms',
+  'contact',
+  'info',
+  'noreply',
+  'no-reply',
+  'postmaster',
+  'webmaster',
+  'hostmaster',
+  // Route collisions — 'p' is load-bearing (public share links), see above
+  'p',
+  'api',
+  'app',
+  'www',
+  'auth',
+  'login',
+  'logout',
+  'signin',
+  'signup',
+  'me',
+  'settings',
+  'profile',
+  'profiles',
+  'user',
+  'users',
+  'chat',
+  'chats',
+  'inbox',
+  'search',
+  'today',
+  'week',
+  'tasks',
+  'projects',
+  'milestones',
+  'notes',
+  'code',
+  'new',
+  'edit',
+  'delete',
+  // Words that read as an audience rather than a person
+  'all',
+  'everyone',
+  'here',
+  'channel',
+  'anonymous',
+  'null',
+  'undefined',
+] as const;
+
+/** Canonical form of a handle: trims, drops a leading '@', lowercases. The one place
+ *  canonicalisation happens — validation, uniqueness and lookup all run on the output,
+ *  so @Ankit, ankit and " @ANKIT " are the same handle. */
+export function normalizeHandle(input: string): string {
+  return input.trim().replace(/^@+/, '').toLowerCase();
+}
+
+/** Whether a handle is on the reserved list. Expects an already-normalised handle. */
+export function isReservedHandle(handle: string): boolean {
+  return (HANDLE_RESERVED as readonly string[]).includes(handle);
+}
+
+// A single DM's ceiling. Generous for chat, bounded so a message can't be used as
+// blob storage. Enforced in the schema so both the composer and the API agree.
+export const MESSAGE_MAX_LENGTH = 4000;
 
 // The capabilities Lucid exposes over the harness, satisfied identically by both
 // transports — the local daemon gateway (free) and the hosted Pro server. `code`
@@ -99,7 +224,12 @@ export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 // the bare name. (The durable fix is to read the resolved id out of the CLI's stream-json
 // init event and report it with the daemon config; that's a feature, not a constant.)
 export const CLAUDE_MODEL_OPTIONS = [
-  { alias: 'opus', label: 'Opus', version: '5', blurb: 'Newest, for complex tasks' },
+  {
+    alias: 'opus',
+    label: 'Opus',
+    version: '5',
+    blurb: 'Newest, for complex tasks',
+  },
   {
     alias: 'claude-opus-4-8',
     label: 'Opus',
