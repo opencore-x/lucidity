@@ -19,7 +19,9 @@ import {
   UserSchema,
   CreateUserSchema,
   UpdateUserSchema,
+  UpdateProfileSchema,
   PublicUserSchema,
+  PublicProfileSchema,
   ClaimHandleSchema,
 } from './schemas/user.js';
 
@@ -42,6 +44,7 @@ import {
   ProjectSchema,
   CreateProjectSchema,
   UpdateProjectSchema,
+  SharedProjectSchema,
 } from './schemas/project.js';
 
 import {
@@ -125,6 +128,7 @@ export type UpdateUser = z.infer<typeof UpdateUserSchema>;
 export type Project = z.infer<typeof ProjectSchema>;
 export type CreateProject = z.input<typeof CreateProjectSchema>;
 export type UpdateProject = z.infer<typeof UpdateProjectSchema>;
+export type SharedProject = z.infer<typeof SharedProjectSchema>;
 
 export type Milestone = z.infer<typeof MilestoneSchema>;
 export type CreateMilestone = z.infer<typeof CreateMilestoneSchema>;
@@ -152,7 +156,9 @@ export type ProjectAccess = (typeof PROJECT_ACCESS_VALUES)[number];
 // (normalises case, strips '@'), so the caller's type is a plain string while the
 // validated output is the canonical form.
 export type PublicUser = z.infer<typeof PublicUserSchema>;
+export type PublicProfile = z.infer<typeof PublicProfileSchema>;
 export type ClaimHandle = z.input<typeof ClaimHandleSchema>;
+export type UpdateProfile = z.input<typeof UpdateProfileSchema>;
 
 export type Connection = z.infer<typeof ConnectionSchema>;
 export type CreateConnection = z.input<typeof CreateConnectionSchema>;

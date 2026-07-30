@@ -31,3 +31,18 @@ export const ProjectSchema = CreateProjectSchema.extend({
 
 // Partial schema for updates
 export const UpdateProjectSchema = CreateProjectSchema.partial();
+
+// One row of the "Shared with you" section on someone's profile: a project both the
+// viewer and the profiled user can reach.
+//
+// `access` is deliberately the VIEWER'S access, not theirs. Two reasons, and the
+// choice is the whole design of this shape: showing what the other person can do
+// leaks their permissions elsewhere to anyone who can see their profile, and it isn't
+// the useful fact anyway — "you can edit Launch" tells you whether tapping through
+// will let you change anything. Their access is their business.
+export const SharedProjectSchema = z.object({
+  id: z.uuidv7(),
+  name: z.string(),
+  color: z.string().nullable(),
+  access: z.enum(PROJECT_ACCESS_VALUES),
+});

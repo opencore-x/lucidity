@@ -175,6 +175,21 @@ export function isReservedHandle(handle: string): boolean {
 // blob storage. Enforced in the schema so both the composer and the API agree.
 export const MESSAGE_MAX_LENGTH = 4000;
 
+// The profile bio. Deliberately a tagline, not an about-me — the concept's line is
+// "Designer · building calm software" and the profile header is a doorway, not a
+// dossier. 80 is roughly two thirds of a tweet: enough for a role and a sentence
+// fragment, short enough that it stays one or two lines under the @handle on a phone.
+// A longer limit would silently become a paragraph and wreck the header layout.
+export const BIO_MAX_LENGTH = 80;
+
+/** Canonical form of a bio: collapses internal whitespace (a pasted multi-line blurb
+ *  would otherwise break the header) and turns an all-blank value into null, so
+ *  "cleared" and "never set" are the same state rather than two. */
+export function normalizeBio(input: string): string | null {
+  const collapsed = input.replace(/\s+/g, ' ').trim();
+  return collapsed.length > 0 ? collapsed : null;
+}
+
 // The capabilities Lucid exposes over the harness, satisfied identically by both
 // transports — the local daemon gateway (free) and the hosted Pro server. `code`
 // (M7) drives Claude Code in a repo on the user's machine. `getConfig`/`setConfig`
