@@ -247,6 +247,16 @@ gives element frames, which is how the y=66-behind-the-header bug was actually f
 looks like a dead button. `idb` also needs `idb_companion --udid <udid>` running, or taps
 no-op with no error.
 
+**A shell `EXPO_PUBLIC_*` override does NOT beat the root `.env` under `expo start`.**
+`EXPO_PUBLIC_API_URL=http://host:3099 pnpm dev:mobile` looks like it works — Metro starts,
+the bundle builds, the app runs — and the bundle still contains whatever `.env` says. Symptom
+is a screen that renders perfectly with no data and no error, because the app is talking to an
+API host that isn't listening; it reads as "the query returned nothing". Expo logs
+`injecting env (8) from ../../.env` and that wins. To check rather than assume, grep the served
+bundle: `curl -s 'http://localhost:8081/<entry>.bundle?platform=ios&dev=true' | grep -o 'host:30[0-9][0-9]'`.
+The fix is to run the API on the port `.env` already names, which also means the port-3001
+warning above applies — verify a route you just added answers before trusting any result.
+
 **Port 3001 may belong to another workspace.** A stale API from a different checkout answers
 200 and 404s your new routes, so you silently test the wrong build. Run yours on another
 port and confirm a new route responds before trusting any result.
