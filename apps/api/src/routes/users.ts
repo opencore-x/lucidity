@@ -1,6 +1,22 @@
 import { Hono } from 'hono';
-import { users, eq, sql } from '@lucidity/db';
-import { HandleSchema, ClaimHandleSchema } from '@lucidity/shared';
+import {
+  users,
+  projects,
+  projectMembers,
+  eq,
+  and,
+  or,
+  sql,
+  inArray,
+  isNotNull,
+} from '@lucidity/db';
+import {
+  HandleSchema,
+  ClaimHandleSchema,
+  UpdateProfileSchema,
+  type ProjectAccess,
+  type SharedProject,
+} from '@lucidity/shared';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
 import { consumeRateLimit, rateLimitRetryAfter } from '../lib/rateLimit.js';
@@ -104,12 +120,120 @@ router.get('/by-handle/:handle', async (c) => {
       handle: users.handle,
       name: users.name,
       avatarUrl: users.avatarUrl,
+      bio: users.bio,
     })
     .from(users)
     .where(handleMatches(parsed.data));
 
   if (!found) return c.json({ error: 'User not found' }, 404);
   return c.json(found);
+});
+
+// GET /api/users/by-handle/:handle/shared-projects
+// The "Shared with you" section of a profile: projects both the caller and the person
+// being viewed can reach.
+//
+// Not a leak, and it's worth being explicit about why: every row returned is a project
+// the CALLER already has access to. The other person's presence is only ever used to
+// filter that list down, never to widen it, so this can't tell you about work you
+// couldn't already open. `access` is the caller's own — see SharedProjectSchema for
+// why showing theirs would be both a leak and the less useful fact.
+//
+// "Has access" means owner or member, i.e. an explicit relationship. A `public`
+// project is technically readable by everyone, but listing it here would say "you two
+// share this" about a project neither was invited to, which is noise.
+router.get('/by-handle/:handle/shared-projects', async (c) => {
+  const caller = await getCurrentUser(c);
+
+  const parsed = HandleSchema.safeParse(c.req.param('handle'));
+  if (!parsed.success) return c.json({ error: 'User not found' }, 404);
+
+  const [other] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(handleMatches(parsed.data));
+
+  if (!other) return c.json({ error: 'User not found' }, 404);
+
+  // Your own profile has no "shared with you" — every project you can reach would
+  // qualify, which turns a section about overlap into a second project list.
+  if (other.id === caller.id) return c.json([]);
+
+  const theirMemberships = db
+    .select({ projectId: projectMembers.projectId })
+    .from(projectMembers)
+    .where(eq(projectMembers.userId, other.id));
+
+  const rows = await db
+    .select({
+      id: projects.id,
+      name: projects.name,
+      color: projects.color,
+      ownerId: projects.userId,
+      memberAccess: projectMembers.access,
+    })
+    .from(projects)
+    // Joined on the caller's membership only, so `memberAccess` is unambiguously
+    // theirs; the other side is an existence filter and needs no columns.
+    .leftJoin(
+      projectMembers,
+      and(
+        eq(projectMembers.projectId, projects.id),
+        eq(projectMembers.userId, caller.id),
+      ),
+    )
+    .where(
+      and(
+        eq(projects.isArchived, false),
+        or(eq(projects.userId, caller.id), isNotNull(projectMembers.id)),
+        or(eq(projects.userId, other.id), inArray(projects.id, theirMemberships)),
+      ),
+    )
+    .orderBy(projects.name);
+
+  const shared: SharedProject[] = rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    color: r.color,
+    access: (r.ownerId === caller.id
+      ? 'owner'
+      : (r.memberAccess ?? 'view')) as ProjectAccess,
+  }));
+
+  return c.json(shared);
+});
+
+// PATCH /api/users/me { name?, bio? }
+// Your own display name and bio. Handle is NOT here — it has its own endpoint because
+// it needs uniqueness and reserved-word handling that a generic profile patch would
+// have to duplicate.
+router.patch('/me', async (c) => {
+  const user = await getCurrentUser(c);
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = UpdateProfileSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.flatten() }, 400);
+  }
+
+  // An empty patch is a no-op, not an error — but it must not write `updatedAt` and
+  // must not build a `set({})`, which Drizzle rejects at runtime.
+  const { name, bio } = parsed.data;
+  if (name === undefined && bio === undefined) return c.json(user);
+
+  const [updated] = await db
+    .update(users)
+    .set({
+      ...(name !== undefined ? { name } : {}),
+      // `bio` may legitimately be null here — that's the clear, not an omission.
+      ...(bio !== undefined ? { bio } : {}),
+      updatedAt: new Date(),
+    })
+    .where(eq(users.id, user.id))
+    .returning();
+
+  if (!updated) return c.json({ error: 'User not found' }, 404);
+  return c.json(updated);
 });
 
 // PATCH /api/users/me/handle { handle }

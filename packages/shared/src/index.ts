@@ -17,8 +17,10 @@ export {
   HANDLE_PATTERN,
   HANDLE_RESERVED,
   MESSAGE_MAX_LENGTH,
+  BIO_MAX_LENGTH,
   normalizeHandle,
   isReservedHandle,
+  normalizeBio,
   HARNESS_REQUEST_KINDS,
   WORKSPACE_MODES,
   EFFORT_LEVELS,
@@ -52,8 +54,11 @@ export {
   CreateUserSchema,
   UpdateUserSchema,
   HandleSchema,
+  BioSchema,
   PublicUserSchema,
+  PublicProfileSchema,
   ClaimHandleSchema,
+  UpdateProfileSchema,
 } from './schemas/user.js';
 
 // Social (M4)
@@ -76,6 +81,7 @@ export {
   ProjectSchema,
   CreateProjectSchema,
   UpdateProjectSchema,
+  SharedProjectSchema,
 } from './schemas/project.js';
 
 export {
@@ -161,6 +167,7 @@ export type {
   Project,
   CreateProject,
   UpdateProject,
+  SharedProject,
   Milestone,
   CreateMilestone,
   UpdateMilestone,
@@ -179,7 +186,9 @@ export type {
   MemberAccess,
   ProjectAccess,
   PublicUser,
+  PublicProfile,
   ClaimHandle,
+  UpdateProfile,
   Connection,
   CreateConnection,
   ConnectionWithUser,
