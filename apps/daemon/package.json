@@ -14,7 +14,7 @@
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
     "check-types": "tsc --noEmit",
-    "test": "tsx --test src/delivery/delivery.test.ts src/vault.test.ts src/config.test.ts src/streamDeadline.test.ts src/turnLog.test.ts src/room/journalSource.test.ts src/room/client.test.ts src/room/incidents.test.ts src/room/detectors.test.ts src/room/incidentHook.test.ts src/room/room.integration.test.ts src/coding/repos.test.ts src/coding/worktree.test.ts src/coding/runCodeTurn.test.ts src/coding/fleetPlan.test.ts src/coding/fleetTasks.test.ts src/coding/fleetIntegrate.test.ts src/coding/conduct.test.ts src/coding/branchWatch.test.ts"
+    "test": "tsx --test src/scheduler.test.ts src/delivery/delivery.test.ts src/vault.test.ts src/config.test.ts src/streamDeadline.test.ts src/turnLog.test.ts src/room/journalSource.test.ts src/room/client.test.ts src/room/incidents.test.ts src/room/detectors.test.ts src/room/incidentHook.test.ts src/room/room.integration.test.ts src/coding/repos.test.ts src/coding/worktree.test.ts src/coding/runCodeTurn.test.ts src/coding/fleetPlan.test.ts src/coding/fleetTasks.test.ts src/coding/fleetIntegrate.test.ts src/coding/conduct.test.ts src/coding/branchWatch.test.ts"
   },
   "dependencies": {
     "@lucidity/mcp-server": "workspace:*",

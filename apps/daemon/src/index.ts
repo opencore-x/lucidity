@@ -22,6 +22,7 @@ import { Scheduler } from './scheduler.js';
 import { runJob } from './jobs/runner.js';
 import { runBriefing } from './jobs/briefing.js';
 import { runWeeklyReview } from './jobs/weeklyReview.js';
+import { runExtraction } from './jobs/extraction.js';
 import { createDeliverer, isDeliveryChannel } from './delivery/index.js';
 import { createAttentionPublisher } from './attention.js';
 import { installAgent, uninstallAgent, agentStatus } from './install.js';
@@ -40,7 +41,11 @@ import { listAllowlist } from './coding/discover.js';
 import { resolveRepo } from './coding/repos.js';
 import { watchBranches } from './coding/branchWatch.js';
 
-const KNOWN_JOBS = ['briefing', 'weekly-review'] as const;
+const KNOWN_JOBS = ['briefing', 'weekly-review', 'extraction'] as const;
+
+/** How often the journal sweep runs. Four hours keeps a morning capture from waiting for
+ *  tomorrow while staying well inside a day's worth of model calls. */
+const EXTRACTION_INTERVAL_HOURS = 4;
 
 /** Delay between acking a restart-inducing `setConfig` and exiting, so the reply flushes
  *  to the phone before the socket drops (launchd then relaunches with the new config). */
@@ -148,6 +153,8 @@ async function main(): Promise<void> {
       await runJob('weekly-review', queue, () =>
         runWeeklyReview(config, executor, deliverer),
       );
+    } else if (jobName === 'extraction') {
+      await runJob('extraction', queue, () => runExtraction(config, executor));
     } else {
       console.error(
         `Unknown job "${jobName}". Known jobs: ${KNOWN_JOBS.join(', ')}.`,
@@ -187,6 +194,16 @@ async function main(): Promise<void> {
       { timezone: config.timezone },
     );
   }
+
+  // The journal sweep. Through the day rather than at a moment: something said at 9am
+  // shouldn't wait for tomorrow's briefing to be read, and the batch is capped, so a quiet
+  // week catching up costs the same as a busy one. It delivers nothing — this is the step
+  // that makes the briefing and the weekly review better, not another thing to read.
+  scheduler.scheduleEveryHours(
+    EXTRACTION_INTERVAL_HOURS,
+    () => void runJob('extraction', queue, () => runExtraction(config, executor)),
+    { timezone: config.timezone },
+  );
 
   // Interactive chat server (lite local gateway): loopback + token auth.
   const chatServer = createChatServer({

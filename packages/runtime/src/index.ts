@@ -12,6 +12,21 @@ export { buildMemoryReflectionPrompt } from './prompts/reflection.js';
 export type { BuildMemoryReflectionPromptInput, ReflectionPrompt } from './prompts/reflection.js';
 export { buildChatSystemPrompt, buildChatToolsNote } from './prompts/chat.js';
 export type { BuildChatSystemPromptInput } from './prompts/chat.js';
+export {
+  buildExtractionPrompt,
+  parseExtractionOutput,
+  locateQuote,
+  resolveObservations,
+} from './prompts/extraction.js';
+export type {
+  BuildExtractionPromptInput,
+  ExtractionPrompt,
+  ExtractionCatalogue,
+  CatalogueEntry,
+  RawObservation,
+  ResolvedObservation,
+  ResolveResult,
+} from './prompts/extraction.js';
 export { buildWeeklyReviewPrompt } from './prompts/weeklyReview.js';
 export type {
   BuildWeeklyReviewPromptInput,

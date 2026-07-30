@@ -128,6 +128,16 @@ export const ExtractedObservationSchema = z
 export const WriteJournalObservationsSchema = z.object({
   extractorVersion: z.string().min(1).max(32),
   model: z.string().max(64).optional(),
+  /**
+   * Why this pass produced nothing, when it failed rather than found nothing.
+   *
+   * Recording it still marks the segment done at this version, which looks wrong and
+   * isn't: a segment that fails is usually going to fail again — a transcript the model
+   * chokes on doesn't heal — and an automatic retry is how a nightly batch job turns into
+   * a bill nobody can explain. The error is visible instead, and bumping
+   * `extractorVersion` is the deliberate way to make it try again.
+   */
+  error: z.string().max(500).optional(),
   observations: z.array(
     ExtractedObservationSchema.safeExtend({
       projectId: z.uuidv7().nullish(),
