@@ -33,6 +33,19 @@ export const journalApi = {
     return res.json() as Promise<JournalDayWithSegments>;
   },
 
+  /**
+   * Fix what Whisper misheard. `null` clears the correction and falls back to the raw words.
+   *
+   * The server writes a separate field and never touches the transcript, and it drops the
+   * observations that were read from the old text — their character offsets would otherwise
+   * point at spans that have moved.
+   */
+  correct: (segmentId: string, correctedTranscript: string | null) =>
+    apiClient<JournalSegment>(`/api/journal/segments/${encodeURIComponent(segmentId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ correctedTranscript }),
+    }),
+
   delete: (segmentId: string) =>
     apiClient<{ ok: true }>(`/api/journal/segments/${encodeURIComponent(segmentId)}`, {
       method: 'DELETE',
