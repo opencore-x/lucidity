@@ -1,12 +1,34 @@
 import { Hono } from 'hono';
 import { uuidv7 } from 'uuidv7';
-import { journalDays, journalSegments, eq, and, sql, desc, asc } from '@lucidity/db';
-import { CreateJournalSegmentSchema, LocalDateSchema } from '@lucidity/shared';
+import {
+  journalDays,
+  journalSegments,
+  journalObservations,
+  journalSegmentExtractions,
+  projects,
+  tasks,
+  connections,
+  eq,
+  and,
+  or,
+  sql,
+  desc,
+  asc,
+  isNull,
+  inArray,
+} from '@lucidity/db';
+import {
+  CreateJournalSegmentSchema,
+  WriteJournalObservationsSchema,
+  LocalDateSchema,
+  EXTRACTOR_VERSION,
+} from '@lucidity/shared';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
 import {
   isCaptureTimeSane,
   isLocalDateConsistent,
+  isOffsetRangeWithin,
   buildPreview,
 } from '../lib/journal-policy.js';
 
@@ -212,6 +234,235 @@ router.get('/days/:date', async (c) => {
 
   return c.json({ ...day, segments });
 });
+
+const EXTRACTION_BATCH_SIZE = 25;
+const MAX_EXTRACTION_BATCH_SIZE = 100;
+
+// GET /api/journal/segments/unextracted?limit=&extractorVersion= — the sweep's work queue.
+//
+// Registered BEFORE any `/segments/:id` route: a literal segment and a parameter compete
+// for the same shape, and the one declared first wins. `unextracted` would otherwise be
+// read as an id.
+//
+// "Unextracted" means no extraction row AT THIS VERSION, not no observations. A segment
+// that legitimately yielded nothing is done, and inferring the queue from the observations
+// table would hand it back on every sweep forever. Bumping the version is therefore how a
+// re-extraction is ordered — the whole reason the transcripts are kept immutable.
+router.get('/segments/unextracted', async (c) => {
+  const user = await getCurrentUser(c);
+
+  const limitParam = Number(c.req.query('limit'));
+  const limit =
+    Number.isFinite(limitParam) && limitParam > 0
+      ? Math.min(limitParam, MAX_EXTRACTION_BATCH_SIZE)
+      : EXTRACTION_BATCH_SIZE;
+
+  const version = c.req.query('extractorVersion') ?? EXTRACTOR_VERSION;
+
+  const rows = await db
+    .select({
+      id: journalSegments.id,
+      dayId: journalSegments.dayId,
+      userId: journalSegments.userId,
+      capturedAt: journalSegments.capturedAt,
+      transcript: journalSegments.transcript,
+      durationMs: journalSegments.durationMs,
+      source: journalSegments.source,
+      engine: journalSegments.engine,
+      createdAt: journalSegments.createdAt,
+      updatedAt: journalSegments.updatedAt,
+      localDate: journalDays.localDate,
+      timeZone: journalDays.timeZone,
+    })
+    .from(journalSegments)
+    .innerJoin(journalDays, eq(journalDays.id, journalSegments.dayId))
+    .leftJoin(
+      journalSegmentExtractions,
+      and(
+        eq(journalSegmentExtractions.segmentId, journalSegments.id),
+        eq(journalSegmentExtractions.extractorVersion, version),
+      ),
+    )
+    .where(
+      and(
+        eq(journalSegments.userId, user.id),
+        isNull(journalSegmentExtractions.segmentId),
+      ),
+    )
+    // Oldest first: a day reads in order, and an interrupted sweep resumes where it stopped
+    // rather than leaving a hole in the middle of last Tuesday.
+    .orderBy(asc(journalSegments.capturedAt))
+    .limit(limit);
+
+  return c.json(rows);
+});
+
+// PUT /api/journal/segments/:id/observations — the extractor writing back.
+//
+// PUT, not POST: a pass over a segment REPLACES whatever the last pass thought. That makes
+// re-extraction idempotent and is the read side of "raw is immutable, structure is derived".
+//
+// The links arrive already resolved by the daemon, and every one of them is re-checked
+// against the caller here. The daemon is the side that can afford the lookups; the API is
+// the side that must not take its word for them, because a resolver bug that stapled
+// someone else's project onto your journal would be invisible until it surfaced in your
+// weekly review.
+router.put('/segments/:id/observations', async (c) => {
+  const user = await getCurrentUser(c);
+  const segmentId = c.req.param('id');
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = WriteJournalObservationsSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+  const { extractorVersion, model, observations } = parsed.data;
+
+  const [segment] = await db
+    .select()
+    .from(journalSegments)
+    .where(and(eq(journalSegments.id, segmentId), eq(journalSegments.userId, user.id)));
+
+  // Someone else's segment reads as absent rather than forbidden — a 403 would confirm the
+  // id exists, and journals are the last thing that should answer questions about
+  // themselves to people who don't own them.
+  if (!segment) return c.json({ error: 'Segment not found' }, 404);
+
+  const strayOffset = observations.find(
+    (o) => !isOffsetRangeWithin(segment.transcript, o.startOffset, o.endOffset),
+  );
+  if (strayOffset) {
+    return c.json(
+      {
+        error: `Offsets ${strayOffset.startOffset}–${strayOffset.endOffset} fall outside a transcript of ${segment.transcript.length} characters`,
+      },
+      400,
+    );
+  }
+
+  const linkError = await checkLinksBelongToUser(user.id, observations);
+  if (linkError) return c.json({ error: linkError }, 400);
+
+  // Order matters: replace the observations first and record the pass LAST. A crash in
+  // between leaves the segment with no extraction row at this version, so the next sweep
+  // simply does it again. The reverse order would mark a segment done while its
+  // observations were half-written, and nothing would ever revisit it.
+  await db.delete(journalObservations).where(eq(journalObservations.segmentId, segmentId));
+
+  if (observations.length > 0) {
+    await db.insert(journalObservations).values(
+      observations.map((o) => ({
+        id: uuidv7(),
+        segmentId,
+        userId: user.id,
+        kind: o.kind,
+        label: o.label,
+        value: o.value ?? null,
+        unit: o.unit ?? null,
+        occurredAt: o.occurredAt ?? null,
+        confidence: o.confidence,
+        startOffset: o.startOffset,
+        endOffset: o.endOffset,
+        projectId: o.projectId ?? null,
+        taskId: o.taskId ?? null,
+        personUserId: o.personUserId ?? null,
+      })),
+    );
+  }
+
+  await db
+    .insert(journalSegmentExtractions)
+    .values({
+      segmentId,
+      userId: user.id,
+      extractedAt: new Date(),
+      extractorVersion,
+      model,
+      observationCount: observations.length,
+      error: null,
+    })
+    .onConflictDoUpdate({
+      target: journalSegmentExtractions.segmentId,
+      set: {
+        extractedAt: new Date(),
+        extractorVersion,
+        model,
+        observationCount: observations.length,
+        error: null,
+      },
+    });
+
+  const written = await db
+    .select()
+    .from(journalObservations)
+    .where(eq(journalObservations.segmentId, segmentId))
+    .orderBy(asc(journalObservations.startOffset));
+
+  return c.json({ segmentId, observations: written });
+});
+
+/**
+ * Every foreign key an extractor proposed, re-checked against the caller. Returns a message
+ * on the first thing that isn't theirs, or null when everything is.
+ *
+ * One query per table rather than per observation — a talkative day is a lot of rows, and
+ * this runs inside a write the daemon is waiting on.
+ */
+async function checkLinksBelongToUser(
+  userId: string,
+  observations: { projectId?: string | null; taskId?: string | null; personUserId?: string | null }[],
+): Promise<string | null> {
+  const distinct = (key: 'projectId' | 'taskId' | 'personUserId') => [
+    ...new Set(observations.map((o) => o[key]).filter((v): v is string => Boolean(v))),
+  ];
+
+  const projectIds = distinct('projectId');
+  if (projectIds.length > 0) {
+    const owned = await db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(eq(projects.userId, userId), inArray(projects.id, projectIds)));
+    const missing = projectIds.find((id) => !owned.some((p) => p.id === id));
+    if (missing) return `Project ${missing} is not yours to link`;
+  }
+
+  const taskIds = distinct('taskId');
+  if (taskIds.length > 0) {
+    const owned = await db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(and(eq(tasks.userId, userId), inArray(tasks.id, taskIds)));
+    const missing = taskIds.find((id) => !owned.some((t) => t.id === id));
+    if (missing) return `Task ${missing} is not yours to link`;
+  }
+
+  const personIds = distinct('personUserId');
+  if (personIds.length > 0) {
+    // A connection row is directional but what it grants is symmetric, so both columns have
+    // to be tested — checking only `requesterId = me` silently misses half of anyone's
+    // connections, and the mentions it drops would be exactly the people who added you.
+    const linked = await db
+      .select({ requesterId: connections.requesterId, addresseeId: connections.addresseeId })
+      .from(connections)
+      .where(
+        and(
+          eq(connections.status, 'accepted'),
+          or(
+            and(eq(connections.requesterId, userId), inArray(connections.addresseeId, personIds)),
+            and(eq(connections.addresseeId, userId), inArray(connections.requesterId, personIds)),
+          ),
+        ),
+      );
+    const reachable = new Set(
+      linked.flatMap((row) => [row.requesterId, row.addresseeId]).filter((id) => id !== userId),
+    );
+    const missing = personIds.find((id) => !reachable.has(id));
+    // Mentioning someone you aren't connected to is normal — the label keeps the name and
+    // the link stays null. What isn't allowed is asserting the link anyway.
+    if (missing) return `You are not connected to ${missing}, so a mention cannot link to them`;
+  }
+
+  return null;
+}
 
 // DELETE /api/journal/segments/:id — drop one capture. People misfire the mic, and a
 // journal you can't correct is one you stop trusting.
