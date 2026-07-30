@@ -22,6 +22,7 @@ import {
   contentShape,
   shapes,
 } from '@/lib/ui/modifiers';
+import { useCollapsingTitle, LargeTitleRow } from '@/lib/collapsingTitle';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
@@ -85,6 +86,11 @@ export default function JournalScreen() {
   // thing worth knowing when re-reading a garbled day.
   const sttModelId = useEnvStore((st) => st.sttModelId);
 
+  // The native large title can't collapse over a SwiftUI List — react-native-screens
+  // watches an RN scroll view and never sees the one buried in the Host (#190). So the
+  // heading is a real list row and the inline title cross-fades in as it leaves.
+  const { scrollModifier, headerTitle } = useCollapsingTitle('Journal');
+
   const segmentStartRef = React.useRef<Date>(new Date());
 
   const voice = useVoiceInput({
@@ -124,10 +130,17 @@ export default function JournalScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: 'Journal' }} />
+      <Stack.Screen
+        options={{ title: 'Journal', headerLargeTitle: false, headerTitle }}
+      />
       <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
         <Host style={{ flex: 1 }} colorScheme={scheme}>
-          <List modifiers={[listStyle('insetGrouped')]}>
+          <List
+            modifiers={[
+              ...(scrollModifier ? [scrollModifier] : []),
+              listStyle('insetGrouped'),
+            ]}>
+            <LargeTitleRow title="Journal" />
             <Section
               footer={
                 <UIText>
