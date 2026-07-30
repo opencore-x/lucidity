@@ -1,41 +1,13 @@
 import * as React from 'react';
 import { Host, Menu, Section, Button, Image, Text, ZStack } from '@expo/ui/swift-ui';
 import { frame, glassEffect, resizable, clipShape } from '@/lib/ui/modifiers';
-import { Asset } from 'expo-asset';
 import { useAuth, useUser } from '@clerk/clerk-expo';
 import { useRouter } from 'expo-router';
 import { useColorScheme } from '@/hooks/useColorScheme';
+import { useRemoteImageUri } from '@/hooks/useRemoteImageUri';
+import { useMe } from '@/hooks/useMe';
 
 const AVATAR_SIZE = 36;
-
-/**
- * Download a remote image (the Clerk avatar URL) to a local cache file so the
- * native @expo/ui Image can show it via `uiImage` — it can't load remote URLs.
- * Returns null until ready / if there's no image, so the caller falls back to
- * initials.
- */
-function useDownloadedImageUri(remoteUrl: string | undefined): string | null {
-  const [uri, setUri] = React.useState<string | null>(null);
-  React.useEffect(() => {
-    if (!remoteUrl) {
-      setUri(null);
-      return;
-    }
-    let active = true;
-    Asset.fromURI(remoteUrl)
-      .downloadAsync()
-      .then((a) => {
-        if (active) setUri(a.localUri ?? null);
-      })
-      .catch(() => {
-        if (active) setUri(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [remoteUrl]);
-  return uri;
-}
 
 function getInitials(name: string): string {
   return name
@@ -65,9 +37,21 @@ export function UserMenu() {
   // A UIMenu section header is text-only (no avatar block), so fold the email onto
   // the name line when there's a distinct name to show.
   const headerTitle = email && email !== displayName ? `${displayName} · ${email}` : displayName;
-  const avatarUri = useDownloadedImageUri(user?.imageUrl);
+  const avatarUri = useRemoteImageUri(user?.imageUrl);
+
+  // Your own profile had no entry point anywhere — every route to /profile came from
+  // someone ELSE's row or thread. The screen already handles the self case ("This is
+  // you"); it just couldn't be reached. This menu is where "your account" lives, so it
+  // belongs here.
+  //
+  // Only offered once a handle exists, because that's what the route keys on. Someone
+  // who hasn't been through the gate has nothing to show yet.
+  const myHandle = useMe().data?.handle ?? null;
 
   const onToggleTheme = () => setColorScheme(dark ? 'light' : 'dark');
+  const onProfile = () => {
+    if (myHandle) router.push(`/profile/${myHandle}`);
+  };
   const onSettings = () => router.push('/settings');
   const onSignOut = () => {
     void signOut();
@@ -96,6 +80,13 @@ export function UserMenu() {
     <Host matchContents colorScheme={dark ? 'dark' : 'light'}>
       <Menu label={avatarLabel}>
         <Section title={headerTitle}>
+          {myHandle ? (
+            <Button
+              label={`@${myHandle}`}
+              systemImage="person.crop.circle"
+              onPress={onProfile}
+            />
+          ) : null}
           <Button
             label={dark ? 'Light Mode' : 'Dark Mode'}
             systemImage={dark ? 'sun.max.fill' : 'moon.fill'}

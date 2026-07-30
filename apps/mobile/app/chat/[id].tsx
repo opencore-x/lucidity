@@ -47,7 +47,18 @@ function isMine(m: ThreadMessage, myUserId: string | null): boolean {
   return m.senderUserId === 'me' || (myUserId !== null && m.senderUserId === myUserId);
 }
 
-function Bubble({ message, mine }: { message: ThreadMessage; mine: boolean }) {
+function Bubble({
+  message,
+  mine,
+  scheme,
+}: {
+  message: ThreadMessage;
+  mine: boolean;
+  /** Needed explicitly: an incoming bubble's colours are BOTH theme-dependent, and the
+   *  wrong default here is invisible in light mode. */
+  scheme: 'light' | 'dark';
+}) {
+  const dark = scheme === 'dark';
   return (
     <View
       style={{
@@ -58,13 +69,28 @@ function Bubble({ message, mine }: { message: ThreadMessage; mine: boolean }) {
         paddingHorizontal: 14,
         paddingVertical: 9,
         borderRadius: 18,
-        backgroundColor: mine ? BLUE : 'rgba(120,120,128,0.20)',
+        // The incoming fill has to be lifted in dark mode. At 0.20 alpha over a near-black
+        // background the bubble was so close to the page that it stopped reading as a
+        // bubble at all; the sender's blue was doing all the work of distinguishing sides.
+        backgroundColor: mine
+          ? BLUE
+          : dark
+            ? 'rgba(120,120,128,0.36)'
+            : 'rgba(120,120,128,0.20)',
         // A message still in flight is dimmed rather than badged — the whole bubble
         // reading as provisional is clearer than a small status glyph, and it needs no
         // extra layout that would shift when the ack arrives.
         opacity: message.pending ? 0.55 : 1,
       }}>
-      <Text style={{ color: mine ? '#fff' : undefined, fontSize: 16 }}>
+      {/* An explicit colour on BOTH branches. This used to be `mine ? '#fff' : undefined`,
+          and RN's default Text colour is flat black rather than the adaptive label colour —
+          so every incoming message rendered black on dark grey and was unreadable. It
+          looked perfect in light mode, which is why it shipped. */}
+      <Text
+        style={{
+          color: mine ? '#FFFFFF' : COLORS[scheme].foreground,
+          fontSize: 16,
+        }}>
         {message.content}
       </Text>
     </View>
@@ -142,9 +168,9 @@ export default function ThreadScreen() {
 
   const renderItem = React.useCallback(
     ({ item }: { item: ThreadMessage }) => (
-      <Bubble message={item} mine={isMine(item, myUserId)} />
+      <Bubble message={item} mine={isMine(item, myUserId)} scheme={scheme} />
     ),
-    [myUserId],
+    [myUserId, scheme],
   );
 
   return (
