@@ -33,6 +33,34 @@ function daysBetweenIsoDates(a: string, b: string): number {
   return Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / MS_PER_DAY);
 }
 
+/**
+ * An observation's character range has to actually land inside the transcript it claims to
+ * quote. Offsets are half-open — `[start, end)` — so `end` may equal the length.
+ *
+ * This is not defensive tidiness. The whole promise of the review queue is that a proposal
+ * can be shown beside the words that produced it, and a model that hallucinates an offset
+ * past the end of the text produces a proposal whose evidence renders as empty. An
+ * observation nobody can trace back is one nobody should be asked to accept, so it's
+ * rejected at the boundary rather than stored and discovered later by a blank quote in the
+ * UI.
+ *
+ * Measured in UTF-16 code units, matching `String.prototype.slice` — which is what will do
+ * the quoting — rather than bytes or code points.
+ */
+export function isOffsetRangeWithin(
+  transcript: string,
+  startOffset: number,
+  endOffset: number,
+): boolean {
+  return (
+    Number.isInteger(startOffset) &&
+    Number.isInteger(endOffset) &&
+    startOffset >= 0 &&
+    endOffset > startOffset &&
+    endOffset <= transcript.length
+  );
+}
+
 export const PREVIEW_MAX_LENGTH = 140;
 
 /**

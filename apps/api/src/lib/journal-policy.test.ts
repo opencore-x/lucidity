@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   isCaptureTimeSane,
   isLocalDateConsistent,
+  isOffsetRangeWithin,
   buildPreview,
   MAX_CLOCK_SKEW_MS,
   PREVIEW_MAX_LENGTH,
@@ -79,4 +80,54 @@ test('preview: long text cuts on a word boundary', () => {
 test('preview: one giant word is hard-sliced', () => {
   const preview = buildPreview('x'.repeat(500));
   assert.equal(preview, 'x'.repeat(PREVIEW_MAX_LENGTH) + '…');
+});
+
+// Offsets are what make an observation checkable against the words behind it. A range that
+// doesn't land inside the transcript produces a proposal whose evidence renders blank.
+const SPAN = 'Visited Jaquar about the sauna project.';
+
+test('offsets: a range inside the transcript is accepted', () => {
+  assert.equal(isOffsetRangeWithin(SPAN, 8, 14), true);
+  assert.equal(SPAN.slice(8, 14), 'Jaquar');
+});
+
+// Half-open: end may equal the length, which is how a trailing span is expressed.
+test('offsets: end may equal the transcript length', () => {
+  assert.equal(isOffsetRangeWithin(SPAN, 0, SPAN.length), true);
+});
+
+test('offsets: a range running past the end is rejected', () => {
+  assert.equal(isOffsetRangeWithin(SPAN, 0, SPAN.length + 1), false);
+});
+
+// The empty range is the shape a model produces when it wants to comment on the segment as
+// a whole rather than quote it. There's nothing to show, so it isn't evidence.
+test('offsets: an empty or inverted range is rejected', () => {
+  assert.equal(isOffsetRangeWithin(SPAN, 5, 5), false);
+  assert.equal(isOffsetRangeWithin(SPAN, 14, 8), false);
+});
+
+test('offsets: a negative start is rejected', () => {
+  assert.equal(isOffsetRangeWithin(SPAN, -1, 6), false);
+});
+
+// Zod already types these as ints, but this is the last gate before a slice() and a
+// fractional offset silently truncates rather than failing.
+test('offsets: non-integers are rejected', () => {
+  assert.equal(isOffsetRangeWithin(SPAN, 0.5, 6), false);
+  assert.equal(isOffsetRangeWithin(SPAN, 0, 6.5), false);
+  assert.equal(isOffsetRangeWithin(SPAN, 0, Number.NaN), false);
+});
+
+// An emoji is one code point but TWO UTF-16 units, and `.length` and `slice()` both count
+// the latter. A model that hands back code-point offsets would land short by one per emoji,
+// so pin the convention: 13 visible characters, length 14.
+test('offsets: measured in UTF-16 units, matching slice()', () => {
+  const withEmoji = 'walked 🚶 home';
+  assert.equal([...withEmoji].length, 13);
+  assert.equal(withEmoji.length, 14);
+  assert.equal(isOffsetRangeWithin(withEmoji, 0, 14), true);
+  assert.equal(isOffsetRangeWithin(withEmoji, 0, 15), false);
+  // Slicing on the boundary the validator accepts gives back the whole string.
+  assert.equal(withEmoji.slice(0, 14), withEmoji);
 });
