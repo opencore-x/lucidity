@@ -217,6 +217,22 @@ port and confirm a new route responds before trusting any result.
 per-user scratch and ignored. A mockup that stays untracked is invisible to every other
 worktree — that already caused two screens to be built from guesswork.
 
+**Write handoff docs to the MAIN worktree's `.claude/`, never the one you're standing in.**
+Conductor worktrees are disposable, and archiving one deletes the directory — which takes
+every gitignored file with it. `~/conductor/archived-contexts/<workspace>/` preserves only
+Conductor's own `.context/` (a `todos.md` plus attachments), *not* `.claude/`. That is how
+`HANDOFF-m10-journal.md` was lost: written in a worktree, referenced by name from six
+Lucidity tasks as "full context for a fresh session", gone when the workspace was archived,
+and unrecoverable. Handoffs stay gitignored — they hold throwaway scripts' output and
+sometimes prod credentials, so tracking them is not the fix. Resolve the destination rather
+than hardcoding a path, since it differs per machine:
+
+    git worktree list --porcelain | head -1 | cut -d' ' -f2-
+
+Read from there too — a handoff you can't find in the worktree you're in is probably sitting
+in the main checkout. And prefer the Lucidity task/milestone comment for anything a single
+task owns: that is the copy which survived this incident intact, while the doc did not.
+
 **In React Native, `color: undefined` on `<Text>` is flat BLACK, not the adaptive label
 colour.** So `color: mine ? '#fff' : undefined` gave dark-on-dark chat bubbles that were
 unreadable in dark mode — and perfect in light mode, which is why it shipped. Name a colour
