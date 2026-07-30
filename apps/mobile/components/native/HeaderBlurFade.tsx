@@ -8,9 +8,20 @@ type Tint = React.ComponentProps<typeof BlurView>['tint'];
 
 /**
  * A progressive ("variable") blur strip pinned to the top edge — our stand-in for the iOS 26
- * scroll-edge fade. The real effect (and Bluesky's `expo-scroll-edge-effect`) only attaches to a
- * native RN `ScrollView`; our transcript is a SwiftUI `ScrollView` inside an `@expo/ui` `Host`,
- * so neither can reach it.
+ * scroll-edge fade.
+ *
+ * The old rationale here said the real effect "only attaches to a native RN `ScrollView`, and our
+ * transcript is a SwiftUI `ScrollView` inside an `@expo/ui` `Host`, so neither can reach it".
+ * **That was wrong** — it inherited the large-title misdiagnosis (#190). The native fade works
+ * over a SwiftUI scroll perfectly well; what breaks it is an RN `<View>` between the screen and
+ * the `Host`, which hides the scroll view from react-native-screens. Every migrated list screen
+ * now gets the fade for free with none of this.
+ *
+ * This still earns its place on the two Code screens, for a different reason: they can't put the
+ * `Host` at the screen root. The SwiftUI scroll is buried inside `ChatSurface` under two `<View>`
+ * wrappers, with `ChatGlow`, this component and `ConnectionToast` as siblings around it.
+ * Restoring the native fade there means restructuring so the Host comes first and the overlays are
+ * absolutely positioned over it — worth doing, not yet done.
  *
  * We mask a single `BlurView` with a vertical `LinearGradient` alpha ramp: opaque only at the very
  * top edge (keeping the status bar legible), decaying across the nav-bar band and then tapering to
