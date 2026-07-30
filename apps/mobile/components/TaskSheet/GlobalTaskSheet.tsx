@@ -45,6 +45,7 @@ import {
   scrollDismissesKeyboard,
   symbolEffect,
 } from '@/lib/ui/modifiers';
+import { useRouter } from 'expo-router';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useRemoteImageUri } from '@/hooks/useRemoteImageUri';
 import { useQueryClient } from '@tanstack/react-query';
@@ -412,18 +413,37 @@ function NativeUndoBar() {
 }
 
 /** One comment: author row (avatar + @name + relative time) + markdown body. */
+/**
+ * How a comment's author is labelled.
+ *
+ * An agent comment reads "@ankit · via Lucid" — the PERSON it acted for, not the agent's
+ * own name. That's the point of the attribution work: comments used to be signed with a
+ * hardcoded "@claude", which lost track of whose intent they carried. Falls back to the
+ * display name when someone hasn't claimed a handle yet, so this never renders a bare '@'.
+ */
+function authorLabel(comment: Comment, fallbackName: string): string {
+  const who = comment.authorHandle
+    ? `@${comment.authorHandle}`
+    : (comment.authorName || fallbackName);
+  return comment.authorKind === 'agent' ? `${who} · via Lucid` : who;
+}
+
 function CommentRow({
   comment,
   displayName,
   claudeLogoUri,
   avatarUrl,
+  onPressAuthor,
 }: {
   comment: Comment;
   displayName: string;
   claudeLogoUri: string | null;
   avatarUrl: string | null;
+  onPressAuthor?: () => void;
 }) {
-  const isClaude = comment.source === 'claude';
+  // Branch on authorKind, not `source`. `source` is the legacy field and the server now
+  // keeps the two in lockstep, but authorKind is the one that means what it says.
+  const isClaude = comment.authorKind === 'agent';
   const { colorScheme } = useColorScheme();
   const avatarLocalUri = useRemoteImageUri(isClaude ? null : avatarUrl);
   return (
@@ -451,7 +471,15 @@ function CommentRow({
             color={isClaude ? CLAUDE_PURPLE : MENU_VALUE_GRAY}
           />
         )}
-        <Text modifiers={[font({ size: 16, weight: 'medium' })]}>{`@${displayName}`}</Text>
+        <Text
+          modifiers={[
+            font({ size: 16, weight: 'medium' }),
+            ...(onPressAuthor
+              ? [contentShape(shapes.rectangle()), onTapGesture(onPressAuthor)]
+              : []),
+          ]}>
+          {displayName}
+        </Text>
         <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY), font({ size: 14 })]}>
           {formatRelativeTime(comment.createdAt)}
         </Text>
@@ -481,8 +509,15 @@ function CommentsSection({
   const { data: comments } = useComments(taskId);
   const { deleteComment } = useUndoableDeleteComment();
   const claudeLogoUri = useClaudeLogoUri();
+  const router = useRouter();
 
   const userName = user?.username || user?.fullName?.toLowerCase().replace(/\s+/g, '') || 'you';
+  // Tapping a comment author opens their profile — the entry point #244 was built for.
+  // Only offered when they have a handle, since that's what the route keys on.
+  const openProfile = React.useCallback(
+    (handle: string) => router.push(`/profile/${handle}`),
+    [router],
+  );
 
   const list = comments ?? [];
   const [expanded, setExpanded] = React.useState(true);
@@ -519,9 +554,12 @@ function CommentsSection({
                 <CommentRow
                   key={c.id}
                   comment={c}
-                  displayName={c.source === 'claude' ? 'claude' : c.authorName || userName}
+                  displayName={authorLabel(c, userName)}
                   claudeLogoUri={claudeLogoUri}
                   avatarUrl={c.authorAvatarUrl ?? null}
+                  onPressAuthor={
+                    c.authorHandle ? () => openProfile(c.authorHandle!) : undefined
+                  }
                 />
               ))
             ) : (
@@ -536,9 +574,12 @@ function CommentsSection({
                   <CommentRow
                     key={c.id}
                     comment={c}
-                    displayName={c.source === 'claude' ? 'claude' : c.authorName || userName}
+                    displayName={authorLabel(c, userName)}
                     claudeLogoUri={claudeLogoUri}
                     avatarUrl={c.authorAvatarUrl ?? null}
+                    onPressAuthor={
+                      c.authorHandle ? () => openProfile(c.authorHandle!) : undefined
+                    }
                   />
                 ))}
               </List.ForEach>

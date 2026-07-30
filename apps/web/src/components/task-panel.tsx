@@ -448,6 +448,19 @@ function SubtaskRow({
   )
 }
 
+/**
+ * How a comment's author is labelled. Mirrors the mobile `authorLabel` — an agent comment
+ * reads "@ankit · via Lucid", naming the PERSON it acted for rather than the agent. Falls
+ * back to the display name when someone hasn't claimed a handle, so this never renders a
+ * bare '@'.
+ */
+function authorLabel(comment: Comment): string {
+  const who = comment.authorHandle
+    ? `@${comment.authorHandle}`
+    : (comment.authorName || 'unknown')
+  return comment.authorKind === 'agent' ? `${who} · via Lucid` : who
+}
+
 function CommentRow({
   comment,
   onDelete,
@@ -467,13 +480,16 @@ function CommentRow({
         </button>
       </div>
       <p className="mt-1 text-xs text-muted-foreground">
+        {/* The author, then the time. Replaces a bare ' (AI)' suffix that said a machine
+            wrote this but not which person's intent it carried. */}
+        <span className="font-medium text-foreground">{authorLabel(comment)}</span>
+        {' · '}
         {new Date(comment.createdAt).toLocaleDateString('en-US', {
           month: 'short',
           day: 'numeric',
           hour: 'numeric',
           minute: '2-digit',
         })}
-        {comment.source === 'claude' && ' (AI)'}
       </p>
     </div>
   )
