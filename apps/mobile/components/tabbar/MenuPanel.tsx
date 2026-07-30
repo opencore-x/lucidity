@@ -49,6 +49,12 @@ const MENU_ITEMS: MenuItemData[] = [
   { icon: Mic, label: 'Journal', href: '/journal' },
 ];
 
+// The stagger below needs one SharedValue per row, and hooks can't be called in a loop over
+// a runtime-length list — so the count is pinned here and asserted against the shared values
+// created in MenuPanel. Adding a row without adding a value renders `undefined.get()` and
+// white-screens the whole app.
+const ITEM_COUNT = MENU_ITEMS.length;
+
 const STAGGER_IN_MS = 40;
 const STAGGER_OUT_MS = 10;
 const ITEM_IN_DURATION = 250;
@@ -123,10 +129,17 @@ export default function MenuPanel({
   const item1 = useSharedValue(0);
   const item2 = useSharedValue(0);
   const item3 = useSharedValue(0);
+  const item4 = useSharedValue(0);
   const itemProgresses = React.useMemo(
-    () => [item0, item1, item2, item3],
-    [item0, item1, item2, item3]
+    () => [item0, item1, item2, item3, item4],
+    [item0, item1, item2, item3, item4]
   );
+  if (__DEV__ && itemProgresses.length < ITEM_COUNT) {
+    console.warn(
+      `[MenuPanel] ${ITEM_COUNT} menu items but ${itemProgresses.length} progress values — ` +
+        'add a useSharedValue for the new row.'
+    );
+  }
   const wasOpen = useSharedValue(false);
 
   const go = React.useCallback(
@@ -153,35 +166,23 @@ export default function MenuPanel({
       if (goingUp && current > 0.1 && !wasOpen.get()) {
         wasOpen.set(true);
         headerProgress.set(withTiming(1, { duration: ITEM_IN_DURATION }));
-        itemProgresses[0].set(
-          withDelay(1 * STAGGER_IN_MS, withTiming(1, { duration: ITEM_IN_DURATION }))
-        );
-        itemProgresses[1].set(
-          withDelay(2 * STAGGER_IN_MS, withTiming(1, { duration: ITEM_IN_DURATION }))
-        );
-        itemProgresses[2].set(
-          withDelay(3 * STAGGER_IN_MS, withTiming(1, { duration: ITEM_IN_DURATION }))
-        );
-        itemProgresses[3].set(
-          withDelay(4 * STAGGER_IN_MS, withTiming(1, { duration: ITEM_IN_DURATION }))
-        );
+        // Looped rather than unrolled so the cascade tracks MENU_ITEMS instead of needing
+        // a hand-written line per row.
+        for (let i = 0; i < ITEM_COUNT; i++) {
+          itemProgresses[i]?.set(
+            withDelay((i + 1) * STAGGER_IN_MS, withTiming(1, { duration: ITEM_IN_DURATION }))
+          );
+        }
       } else if (!goingUp && current < 0.95 && wasOpen.get()) {
         wasOpen.set(false);
         // Reverse order on the way out — bottom item leaves first.
-        itemProgresses[3].set(
-          withDelay(0 * STAGGER_OUT_MS, withTiming(0, { duration: ITEM_OUT_DURATION }))
-        );
-        itemProgresses[2].set(
-          withDelay(1 * STAGGER_OUT_MS, withTiming(0, { duration: ITEM_OUT_DURATION }))
-        );
-        itemProgresses[1].set(
-          withDelay(2 * STAGGER_OUT_MS, withTiming(0, { duration: ITEM_OUT_DURATION }))
-        );
-        itemProgresses[0].set(
-          withDelay(3 * STAGGER_OUT_MS, withTiming(0, { duration: ITEM_OUT_DURATION }))
-        );
+        for (let i = 0; i < ITEM_COUNT; i++) {
+          itemProgresses[ITEM_COUNT - 1 - i]?.set(
+            withDelay(i * STAGGER_OUT_MS, withTiming(0, { duration: ITEM_OUT_DURATION }))
+          );
+        }
         headerProgress.set(
-          withDelay(4 * STAGGER_OUT_MS, withTiming(0, { duration: ITEM_OUT_DURATION }))
+          withDelay(ITEM_COUNT * STAGGER_OUT_MS, withTiming(0, { duration: ITEM_OUT_DURATION }))
         );
       }
     }
