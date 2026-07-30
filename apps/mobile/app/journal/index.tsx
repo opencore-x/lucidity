@@ -38,6 +38,7 @@ import {
 } from '@/hooks/useJournal';
 import { SegmentRow } from '@/components/native/journal/SegmentRow';
 import { useCorrectPrompt } from '@/components/native/journal/useCorrectPrompt';
+import { usePendingProposals } from '@/hooks/useProposals';
 import { localDateOf } from '@/lib/localDate';
 import { dayLabel, daySubtitle } from '@/lib/journalDates';
 
@@ -85,6 +86,8 @@ export default function JournalScreen() {
   const days = useJournalDays();
   const remove = useDeleteSegment(today);
   const onCorrect = useCorrectPrompt(today);
+  const proposals = usePendingProposals();
+  const waiting = proposals.data?.length ?? 0;
 
   // Names the actual engine on the capture ('whisper-small', 'apple'), which is the first
   // thing worth knowing when re-reading a garbled day.
@@ -256,6 +259,29 @@ export default function JournalScreen() {
                     </HStack>
                   </Button>
                 ) : null}
+              </Section>
+            ) : null}
+
+            {waiting > 0 ? (
+              // Only shown when there is something to decide. A permanent entry point to an
+              // empty queue trains people to ignore it, which is the same way the queue dies
+              // as being asked about thirty obvious links a week.
+              <Section>
+                <Button
+                  onPress={() => router.push('/review')}
+                  modifiers={[buttonStyle('plain')]}>
+                  <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
+                    <UIText modifiers={[foregroundStyle(fg), font({ size: 16 })]}>
+                      {waiting === 1 ? '1 thing to review' : `${waiting} things to review`}
+                    </UIText>
+                    <Spacer />
+                    <Image
+                      systemName="chevron.right"
+                      size={13}
+                      color={scheme === 'dark' ? '#5B5B5F' : '#C7C7CC'}
+                    />
+                  </HStack>
+                </Button>
               </Section>
             ) : null}
 
