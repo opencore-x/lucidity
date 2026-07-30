@@ -13,9 +13,11 @@ const SOLID_AT = 0.4;
 /**
  * A progressive frost rising from the bottom edge, behind the voice overlay (#326).
  *
- * The mirror of {@link import('../HeaderBlurFade').HeaderBlurFade} — same technique, opposite
- * direction: a single `BlurView` masked by a vertical `LinearGradient` alpha ramp, so the frost
- * dissolves to *nothing* at its top edge rather than ending on a hard line.
+ * A single `BlurView` masked by a vertical `LinearGradient` alpha ramp, so the frost dissolves to
+ * *nothing* at its top edge rather than ending on a hard line. The Code screens used to run the
+ * mirror image of this at the top edge (`HeaderBlurFade`); that one is gone, because a scroll view
+ * fades its own content under a nav bar natively. This one keeps the manual technique on purpose —
+ * there is no scroll view here to ask. It frosts a band of whatever the *overlay* covers.
  *
  * It exists because the overlay is a Modal covering the whole window, tab bar included. Without
  * it the waveform drew straight over live UI — Dashboard cards, the shortcut row, the tab bar's
