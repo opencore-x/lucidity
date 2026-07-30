@@ -128,6 +128,14 @@ function Routes() {
           />
           <Stack.Screen name="journal/[date]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen
+            name="journal/fix/[segmentId]"
+            options={{ title: 'Fix the words' }}
+          />
+          <Stack.Screen
+            name="review"
+            options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'Review' }}
+          />
+          <Stack.Screen
             name="api-key"
             options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'API Key' }}
           />
