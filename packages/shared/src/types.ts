@@ -5,6 +5,7 @@ import {
   MEMBER_ACCESS_VALUES,
   PROJECT_ACCESS_VALUES,
   SENDER_KINDS,
+  CONNECTION_STATUS_VALUES,
   HARNESS_REQUEST_KINDS,
   APPROVAL_DECISIONS,
   WORKSPACE_MODES,
@@ -18,7 +19,24 @@ import {
   UserSchema,
   CreateUserSchema,
   UpdateUserSchema,
+  PublicUserSchema,
+  ClaimHandleSchema,
 } from './schemas/user.js';
+
+import {
+  ConnectionSchema,
+  CreateConnectionSchema,
+  ConnectionWithUserSchema,
+} from './schemas/connection.js';
+
+import {
+  ConversationSchema,
+  CreateConversationSchema,
+  ConversationSummarySchema,
+  MessageSchema,
+  CreateMessageSchema,
+  MessageWithAuthorSchema,
+} from './schemas/conversation.js';
 
 import {
   ProjectSchema,
@@ -129,6 +147,24 @@ export type InviteProjectMember = z.input<typeof InviteProjectMemberSchema>;
 export type ProjectVisibility = (typeof PROJECT_VISIBILITY_VALUES)[number];
 export type MemberAccess = (typeof MEMBER_ACCESS_VALUES)[number];
 export type ProjectAccess = (typeof PROJECT_ACCESS_VALUES)[number];
+
+// Social (M4). Handle-bearing inputs use z.input because HandleSchema *transforms*
+// (normalises case, strips '@'), so the caller's type is a plain string while the
+// validated output is the canonical form.
+export type PublicUser = z.infer<typeof PublicUserSchema>;
+export type ClaimHandle = z.input<typeof ClaimHandleSchema>;
+
+export type Connection = z.infer<typeof ConnectionSchema>;
+export type CreateConnection = z.input<typeof CreateConnectionSchema>;
+export type ConnectionWithUser = z.infer<typeof ConnectionWithUserSchema>;
+export type ConnectionStatus = (typeof CONNECTION_STATUS_VALUES)[number];
+
+export type Conversation = z.infer<typeof ConversationSchema>;
+export type CreateConversation = z.input<typeof CreateConversationSchema>;
+export type ConversationSummary = z.infer<typeof ConversationSummarySchema>;
+export type Message = z.infer<typeof MessageSchema>;
+export type CreateMessage = z.input<typeof CreateMessageSchema>;
+export type MessageWithAuthor = z.infer<typeof MessageWithAuthorSchema>;
 
 // Lucid harness wire contract (M6)
 export type SenderKind = (typeof SENDER_KINDS)[number];
