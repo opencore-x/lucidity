@@ -96,6 +96,9 @@ const SYSTEM_PROMPT = [
   '7. Do not extract feelings, opinions or self-criticism. This is a record of what',
   '   happened, and inferring a mood from a tired voice is the kind of wrong that makes',
   '   someone stop journalling.',
+  '8. Say each thing once. If two entries would mean the same, keep the more specific one.',
+  '   Every entry becomes something a person has to accept or reject by hand, and being',
+  '   asked twice about one fact is how they stop reading the list.',
 ].join('\n');
 
 function formatCatalogue(label: string, entries: CatalogueEntry[]): string {
@@ -297,5 +300,59 @@ export function resolveObservations(
     });
   }
 
-  return { observations, dropped };
+  return dedupe(observations, dropped);
+}
+
+/** Case- and punctuation-insensitive, for comparing two labels the model wrote separately. */
+function normaliseLabel(label: string): string {
+  return label
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Collapses observations that say the same thing twice.
+ *
+ * This is a real failure mode, not a hypothetical: on a live capture the extractor returned
+ * both "three from own team attended" and "Neucleosoft team" over the byte-identical span.
+ * Every duplicate becomes a separate row in the review queue, and being asked to accept the
+ * same fact twice is precisely how a review queue stops getting opened.
+ *
+ * The rule is deliberately narrow — same `kind`, AND either the same span or the same label
+ * once normalised. Two DIFFERENT kinds over one span are usually two real observations that
+ * happen to share their evidence (a `fact` about team size and a `mention` of the company
+ * both live in the same sentence), and collapsing those would lose information. Better to
+ * leave a near-duplicate in than to eat something distinct.
+ *
+ * Highest confidence wins, so the survivor is the one the model was surest of.
+ */
+function dedupe(
+  observations: ResolvedObservation[],
+  dropped: { label: string; reason: string }[],
+): ResolveResult {
+  const kept: ResolvedObservation[] = [];
+
+  for (const candidate of observations) {
+    const twinIndex = kept.findIndex(
+      (existing) =>
+        existing.kind === candidate.kind &&
+        ((existing.startOffset === candidate.startOffset &&
+          existing.endOffset === candidate.endOffset) ||
+          normaliseLabel(existing.label) === normaliseLabel(candidate.label)),
+    );
+
+    if (twinIndex === -1) {
+      kept.push(candidate);
+      continue;
+    }
+
+    const twin = kept[twinIndex]!;
+    const loser = candidate.confidence > twin.confidence ? twin : candidate;
+    if (candidate.confidence > twin.confidence) kept[twinIndex] = candidate;
+    dropped.push({ label: loser.label, reason: `duplicate of "${kept[twinIndex]!.label}"` });
+  }
+
+  return { observations: kept, dropped };
 }

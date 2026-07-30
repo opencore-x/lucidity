@@ -166,7 +166,7 @@ export async function runExtraction(
     `Read ${extracted} of ${segments.length} journal ${segments.length === 1 ? 'capture' : 'captures'}.`,
     `${observationCount} observation${observationCount === 1 ? '' : 's'} written.`,
   ];
-  if (droppedCount > 0) lines.push(`${droppedCount} dropped as unquotable.`);
+  if (droppedCount > 0) lines.push(`${droppedCount} dropped (unquotable or duplicate).`);
   if (failed > 0) lines.push(`${failed} failed:`, ...notes.map((n) => `  ${n}`));
 
   return { text: lines.join('\n'), costUsd: costUsd || undefined };

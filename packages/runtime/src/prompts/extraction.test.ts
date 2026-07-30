@@ -203,7 +203,10 @@ test('resolve: value and unit survive together', () => {
 test('resolve: a number with no unit is stripped, not fatal', () => {
   const { observations, dropped } = resolveObservations(
     TRANSCRIPT,
-    [raw({ value: 8201 }), raw({ unit: 'steps' })],
+    [
+      raw({ label: 'number only', quote: 'Visited Jaquar', value: 8201 }),
+      raw({ label: 'unit only', quote: 'About 8,201 steps.', unit: 'steps' }),
+    ],
     CATALOGUE,
   );
   assert.equal(dropped.length, 0);
@@ -218,7 +221,11 @@ test('resolve: a number with no unit is stripped, not fatal', () => {
 test('resolve: confidence falls back to 0.5 when absent or out of range', () => {
   const { observations } = resolveObservations(
     TRANSCRIPT,
-    [raw({ confidence: null }), raw({ confidence: 4 }), raw({ confidence: 0.9 })],
+    [
+      raw({ label: 'absent', quote: 'Visited Jaquar', confidence: null }),
+      raw({ label: 'out of range', quote: 'the sauna project', confidence: 4 }),
+      raw({ label: 'in range', quote: 'About 8,201 steps.', confidence: 0.9 }),
+    ],
     CATALOGUE,
   );
   assert.equal(observations[0]?.confidence, 0.5);
@@ -230,5 +237,61 @@ test('resolve: confidence falls back to 0.5 when absent or out of range', () => 
 test('resolve: an empty list resolves to an empty list', () => {
   const { observations, dropped } = resolveObservations(TRANSCRIPT, [], CATALOGUE);
   assert.equal(observations.length, 0);
+  assert.equal(dropped.length, 0);
+});
+
+// ---- dedupe ----------------------------------------------------------------
+// A live capture returned both "three from own team attended" and "Neucleosoft team" over
+// the byte-identical span. Each duplicate is another row someone has to accept by hand.
+
+test('dedupe: same kind over the same span collapses, highest confidence wins', () => {
+  const { observations, dropped } = resolveObservations(
+    TRANSCRIPT,
+    [
+      raw({ kind: 'fact', label: 'quote was high', confidence: 0.4 }),
+      raw({ kind: 'fact', label: 'the quote came back high', confidence: 0.9 }),
+    ],
+    CATALOGUE,
+  );
+  assert.equal(observations.length, 1);
+  assert.equal(observations[0]?.confidence, 0.9);
+  assert.equal(observations[0]?.label, 'the quote came back high');
+  assert.match(dropped[0]!.reason, /duplicate/);
+});
+
+// Deliberately narrow: a fact about team size and a mention of the company genuinely both
+// live in one sentence, and collapsing those would lose information.
+test('dedupe: different kinds over one span are both kept', () => {
+  const { observations, dropped } = resolveObservations(
+    TRANSCRIPT,
+    [raw({ kind: 'fact', label: 'a' }), raw({ kind: 'mention', label: 'b' })],
+    CATALOGUE,
+  );
+  assert.equal(observations.length, 2);
+  assert.equal(dropped.length, 0);
+});
+
+test('dedupe: the same label in different words collapses across spans', () => {
+  const { observations } = resolveObservations(
+    TRANSCRIPT,
+    [
+      raw({ label: 'Walked to the office!', quote: 'walked back to the office' }),
+      raw({ label: 'walked to the office', quote: 'Jaquar' }),
+    ],
+    CATALOGUE,
+  );
+  assert.equal(observations.length, 1);
+});
+
+test('dedupe: distinct observations survive', () => {
+  const { observations, dropped } = resolveObservations(
+    TRANSCRIPT,
+    [
+      raw({ label: 'walked to the office', quote: 'walked back to the office' }),
+      raw({ label: 'visited Jaquar', quote: 'Visited Jaquar' }),
+    ],
+    CATALOGUE,
+  );
+  assert.equal(observations.length, 2);
   assert.equal(dropped.length, 0);
 });
