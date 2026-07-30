@@ -205,3 +205,23 @@ flips the simulator.
 
 **A failed fetch must not render as an empty state.** `data ?? []` turns an error into "you
 have nothing", which sent one session hunting a phantom server bug. Surface the error.
+
+**Most of a `buttonStyle('plain')` row is dead to touch.** A SwiftUI Button hit-tests
+where its label actually *draws*, not over the label's frame — so a `<Button><HStack>icon
+· label · Spacer · chevron</HStack></Button>` responds on the icon and the text and
+ignores the wide gap the `Spacer` opens up, which is most of the row. Symptom: the row
+looks right, the accessibility frame reports the full width (`Button: 'Edit Profile'
+@(16,414,370x52)`), and taps in the middle silently do nothing. A centred label has the
+mirror-image problem — only the word itself is live, so a full-width "Save" is a ~40pt
+target in a 370pt row. Fix is one modifier on the inner stack:
+`contentShape(shapes.rectangle())`. Verified both directions on the simulator, before and
+after. Note `frame({ maxWidth: Infinity })` does NOT do this — a frame is layout, not hit
+testing. Also: `disabled` is a **modifier**, not a Button prop (`<Button disabled>` is a
+type error, and would have been a no-op).
+
+**A static route segment silently shadows its dynamic sibling.** `/profile/[handle]` means
+`app/profile/edit.tsx` makes `@edit` unreachable forever — the static file wins. That's why
+`HANDLE_RESERVED` in `packages/shared/src/constants.ts` exists and why it lists route words
+(`edit`, `settings`, `p`, …). Before adding a file under a directory that has a `[param]`
+route, either reserve the word or nest one level deeper (`profile/edit/handle.tsx` is three
+segments and cannot collide).

@@ -21,6 +21,8 @@ import {
   buttonStyle,
   font,
   lineLimit,
+  contentShape,
+  shapes,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
@@ -38,6 +40,10 @@ const API_KEY_FOOTER =
  * A grouped-list navigation row: a tinted leading icon in a fixed-width column, a
  * primary-colored label, and a trailing chevron. `plain` button style so the label
  * stays primary text — a default Button would tint the whole row with the accent.
+ *
+ * `contentShape` is load-bearing, not decoration: a plain-style Button hit-tests only
+ * where its label actually DRAWS, so without it the gap the Spacer opens up between
+ * the label and the chevron — most of the row — is dead to touch.
  */
 function NavRow({
   systemImage,
@@ -54,7 +60,7 @@ function NavRow({
 }) {
   return (
     <Button onPress={onPress} modifiers={[buttonStyle('plain')]}>
-      <HStack spacing={12}>
+      <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
         <Image
           systemName={systemImage}
           size={17}
@@ -95,7 +101,7 @@ function AccountRow({
 }) {
   return (
     <Button onPress={onPress} modifiers={[buttonStyle('plain')]}>
-      <HStack spacing={12}>
+      <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
         <Monogram name={name} handle={handle} avatarUrl={avatarUrl} size={54} />
         <VStack spacing={2} alignment="leading">
           <Text modifiers={[font({ size: 19, weight: 'semibold' }), lineLimit(1)]}>

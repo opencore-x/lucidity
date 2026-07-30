@@ -104,7 +104,8 @@ function ActionRow({
 }
 
 /** A grouped-list nav row: label, chevron, whole row tappable. Matches the Settings
- *  idiom so "Edit Profile" reads as a place rather than as another action button. */
+ *  idiom so "Edit Profile" reads as a place rather than as another action button.
+ *  `contentShape` is what makes "whole row" true — see the Settings NavRow. */
 function NavRow({
   label,
   systemImage,
@@ -120,7 +121,7 @@ function NavRow({
 }) {
   return (
     <Button onPress={onPress} modifiers={[buttonStyle('plain')]}>
-      <HStack spacing={12}>
+      <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
         <Image
           systemName={systemImage}
           size={17}

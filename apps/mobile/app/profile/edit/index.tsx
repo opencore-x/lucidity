@@ -23,6 +23,8 @@ import {
   textFieldStyle,
   lineLimit,
   disabled,
+  contentShape,
+  shapes,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
@@ -158,6 +160,10 @@ function EditProfileForm({ me }: { me: Me }) {
                 font({ size: 16, weight: 'semibold' }),
                 frame({ maxWidth: Infinity, alignment: 'center' }),
                 padding({ vertical: 4 }),
+                // Extends the hit area to the whole row. Without it a plain-style
+                // Button is only tappable where its label actually draws — here, the
+                // ~40pt-wide word "Save" in a 370pt row, with dead space either side.
+                contentShape(shapes.rectangle()),
               ]}>
               {update.isPending ? 'Saving…' : 'Save'}
             </UIText>
