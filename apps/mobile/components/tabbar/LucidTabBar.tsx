@@ -126,6 +126,9 @@ export function LucidTabBar({
   accessory?: ReactNode;
 }) {
   const menuProgress = useSharedValue(0);
+  // Where the menu is *heading* (0 closed, 1 open), as opposed to where the spring currently is.
+  // Every open/closed decision reads this; `menuProgress` is for drawing only.
+  const menuTarget = useSharedValue(0);
   // Drives the dismiss backdrop, so it has to be React state rather than only a shared value.
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
@@ -144,33 +147,59 @@ export function LucidTabBar({
     ? CIRCLE_INDEX
     : Math.max(0, SLOT_ROUTES.indexOf(activeName ?? ''));
 
+  const toggleMenu = useCallback(() => {
+    // Read the *target*, never `menuProgress` — that's a spring in flight, so two toggles landing
+    // inside one animation (the chevron's Tap and the pan's onEnd both fire for a sloppy tap) each
+    // saw the old value and both re-opened, leaving `isMenuOpen` true with the backdrop up.
+    const opening = menuTarget.get() < 0.5;
+    menuTarget.set(opening ? 1 : 0);
+    cancelAnimation(menuProgress);
+    menuProgress.set(withSpring(opening ? 1 : 0, opening ? SPRING_MENU_OPEN : SPRING_MENU_CLOSE));
+    setIsMenuOpen(opening);
+  }, [menuProgress, menuTarget]);
+
+  const closeMenu = useCallback(() => {
+    menuTarget.set(0);
+    cancelAnimation(menuProgress);
+    menuProgress.set(withSpring(0, SPRING_MENU_CLOSE));
+    setIsMenuOpen(false);
+  }, [menuProgress, menuTarget]);
+
   const setActiveTab = useCallback(
     (index: number) => {
       const name = SLOT_ROUTES[index];
       const route = name ? state.routes.find((r) => r.name === name) : undefined;
       if (!route) return;
+      // Unconditional: a tab committed by the pill's pan (rather than a slot tap) used to leave
+      // `isMenuOpen` true, so the screen-tall dismiss backdrop stayed mounted over the screen it
+      // had just navigated to and ate every touch — the app looked frozen but rendered fine.
+      closeMenu();
       const event = navigation.emit({
         type: 'tabPress',
         target: route.key,
         canPreventDefault: true,
       });
-      if (!event.defaultPrevented) navigation.navigate(route.name);
+      if (event.defaultPrevented) return;
+
+      if (state.routes[state.index]?.key === route.key) {
+        // Already the focused tab, where `navigate` is a no-op. Today/Milestones/Notes are pushed
+        // *inside* the dashboard stack, so parking on one leaves `(dashboard)` focused and tapping
+        // Dash did nothing at all, forever — the "it never navigates back to Dashboard" report.
+        // Popping the nested stack is what a stock tab bar does with a press on the active tab.
+        //
+        // The action is written out rather than built with `StackActions.popToTop()` because
+        // expo-router re-exports `StackRouter` but not `StackActions`. `target` pins it to this
+        // tab's own stack, so an untargeted dispatch can't bubble up and pop the root instead.
+        const nestedKey = route.state?.key;
+        if (nestedKey && (route.state?.index ?? 0) > 0) {
+          navigation.dispatch({ type: 'POP_TO_TOP', target: nestedKey });
+        }
+        return;
+      }
+      navigation.navigate(route.name);
     },
-    [navigation, state.routes]
+    [navigation, state.routes, state.index, closeMenu]
   );
-
-  const toggleMenu = useCallback(() => {
-    const opening = menuProgress.get() < 0.5;
-    cancelAnimation(menuProgress);
-    menuProgress.set(withSpring(opening ? 1 : 0, opening ? SPRING_MENU_OPEN : SPRING_MENU_CLOSE));
-    setIsMenuOpen(opening);
-  }, [menuProgress]);
-
-  const closeMenu = useCallback(() => {
-    cancelAnimation(menuProgress);
-    menuProgress.set(withSpring(0, SPRING_MENU_CLOSE));
-    setIsMenuOpen(false);
-  }, [menuProgress]);
 
   // Android's back gesture should dismiss the menu before it unwinds navigation — an open
   // overlay that a back press ignores reads as the app being stuck. Returning true swallows the
@@ -207,7 +236,7 @@ export function LucidTabBar({
     };
   });
 
-  const gestures = usePillGestures(setActiveTab, menuProgress, toggleMenu);
+  const gestures = usePillGestures(setActiveTab, menuTarget, toggleMenu);
   const lucid = useLucidButtonGestures(onLucidPress);
 
   // The pill's 0ms long-press latches a hovered slot the instant you touch down — including a
@@ -345,7 +374,7 @@ export function LucidTabBar({
 /** Drag-across-the-pill, deformation and the menu pull. Ported from the reference. */
 function usePillGestures(
   setActiveTab: (index: number) => void,
-  menuProgress: ReturnType<typeof useSharedValue<number>>,
+  menuTarget: ReturnType<typeof useSharedValue<number>>,
   toggleMenu: () => void
 ) {
   const pillPressed = useSharedValue(0);
@@ -423,7 +452,7 @@ function usePillGestures(
 
         // Latched: once the drag has become a menu pull, dragging back down doesn't silently
         // turn it into a tab switch.
-        if (ovY < MENU_DRAG_THRESHOLD && !menuTriggeredByDrag.get() && menuProgress.get() < 0.5) {
+        if (ovY < MENU_DRAG_THRESHOLD && !menuTriggeredByDrag.get() && menuTarget.get() < 0.5) {
           menuTriggeredByDrag.set(true);
           hoveredTab.set(-1);
           scheduleOnRN(toggleMenu);
@@ -456,7 +485,11 @@ function usePillGestures(
         overflowX.set(withSpring(0, SPRING_BOUNCY));
         overflowY.set(withSpring(0, SPRING_BOUNCY));
 
-        if (wasDragMenu) {
+        // While the panel is open the pill's slots are behind it and unreachable, but this pan
+        // still spans the whole panel: a touch in its top PILL_HEIGHT band (the "Menu" header)
+        // keeps a slot latched, so a small drag there navigated to a tab nobody aimed at. The
+        // panel's own rows and the backdrop own every gesture once it's open.
+        if (wasDragMenu || menuTarget.get() > 0.5) {
           hoveredTab.set(-1);
           return;
         }
@@ -485,7 +518,7 @@ function usePillGestures(
     hoveredTab,
     menuTriggeredByDrag,
     detectAnyTab,
-    menuProgress,
+    menuTarget,
     toggleMenu,
     pendingTab,
     applyPendingTab,

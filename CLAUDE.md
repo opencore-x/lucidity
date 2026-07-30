@@ -225,3 +225,28 @@ type error, and would have been a no-op).
 (`edit`, `settings`, `p`, …). Before adding a file under a directory that has a `[param]`
 route, either reserve the word or nest one level deeper (`profile/edit/handle.tsx` is three
 segments and cannot collide).
+
+**`navigation.navigate(tabName)` on the tab that is ALREADY focused is a silent no-op — it does
+not pop that tab's nested stack.** Symptom: tap Today, then tap the Dash slot, and nothing
+happens, ever. It reads as *intermittent* because the header back chevron and the swipe-back
+still work, so you only meet it when you reach for the tab bar. Today/Milestones/Notes are
+*pushed inside* the `(dashboard)` stack rather than being tabs of their own, so standing on one
+still leaves `(dashboard)` focused and the "go to Dashboard" press has nowhere to go. A stock
+`BottomTabBar` branches here and pops; our hand-rolled `LucidTabBar` didn't. Fix is to dispatch
+`{ type: 'POP_TO_TOP', target: route.state.key }` when the pressed tab is the focused one —
+written out longhand because expo-router re-exports `StackRouter` but **not** `StackActions`
+(`expo-router/react-navigation` is only `native` + `elements`; `StackActions` sits under the
+unexported `routers` subpath). Always pass `target`, or the action bubbles up and pops the root.
+Related: a menu of destinations must not `router.push`. Pushing the route you're already on, or
+hopping A→B→A, stacks duplicates, so back then needs as many presses as you made hops — which
+reads as a dead button. `router.navigate` pops to an existing entry instead.
+
+**A full-screen dismiss backdrop is invisible until it eats a touch.** `LucidTabBar` grows to
+`BACKDROP_HEIGHT` (the whole screen) and mounts a `Pressable` over everything whenever
+`isMenuOpen`. Any path that navigates without also clearing that state leaves the app rendering
+perfectly and responding to nothing — the same failure `stores/voiceOverlayStore.ts` was written
+to document for the voice Modal. Two ways in here: the pill's pan committed a tab without
+calling `closeMenu`, and `toggleMenu` decided open-vs-closed by reading `menuProgress.get()`, a
+**spring in flight** — two toggles landing inside one animation both saw the stale value and
+both re-opened. Keep a separate shared value for where the animation is *heading* and never
+branch on the animated one; that one is for drawing only.

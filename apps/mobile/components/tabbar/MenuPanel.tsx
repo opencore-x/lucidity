@@ -130,9 +130,14 @@ export default function MenuPanel({
   const go = React.useCallback(
     (href: string) => {
       onNavigate();
-      router.push(href as Parameters<typeof router.push>[0]);
+      // A menu is a set of destinations, not a drill-down, so `push` was wrong twice over: the row
+      // for the screen you're already on pushed a second copy of it, and hopping Today → Notes →
+      // Today stacked three deep. Either way back needed as many presses as you'd made hops, which
+      // reads as the button being dead. `navigate` pops to an existing entry instead.
+      if (pathname === href) return;
+      router.navigate(href as Parameters<typeof router.navigate>[0]);
     },
-    [onNavigate, router]
+    [onNavigate, router, pathname]
   );
 
   // Watches the parent's progress rather than taking an `open` prop, so the cascade starts as the
