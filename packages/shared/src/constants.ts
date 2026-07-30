@@ -347,6 +347,29 @@ export type JournalSource = (typeof JOURNAL_SOURCES)[number];
 // client.
 export const TRANSCRIPT_MAX_LENGTH = 20000;
 
+// What the extractor can read out of a transcript.
+//   activity   — something you did, sometimes with a number ("walked 8,201 steps")
+//   mention    — a person, company or project that came up ("Jaquar", "the sauna project")
+//   commitment — something you said you'd do, which #373 later asks you about
+//   fact       — worth keeping but none of the above ("the quote came back too high")
+export const JOURNAL_OBSERVATION_KINDS = [
+  'activity',
+  'mention',
+  'commitment',
+  'fact',
+] as const;
+export type JournalObservationKind = (typeof JOURNAL_OBSERVATION_KINDS)[number];
+
+// Bump when the extractor's prompt or output shape changes in a way that makes older rows
+// worth redoing. The sweep re-reads anything stamped with a different version, which is
+// what makes retro-extraction — the reason raw transcripts are immutable — a one-line
+// change rather than a migration.
+export const EXTRACTOR_VERSION = '1';
+
+// A label is a short handle ("walked to the office"), not a sentence. Long enough for a
+// real project name, short enough that a model that starts narrating gets rejected.
+export const OBSERVATION_LABEL_MAX_LENGTH = 200;
+
 const LOCAL_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**

@@ -45,6 +45,9 @@ import {
   JournalDaySummarySchema,
   JournalSegmentSchema,
   CreateJournalSegmentSchema,
+  ExtractedObservationSchema,
+  WriteJournalObservationsSchema,
+  JournalObservationSchema,
 } from './schemas/journal.js';
 
 import {
@@ -180,6 +183,11 @@ export type JournalDayWithSegments = z.infer<typeof JournalDayWithSegmentsSchema
 export type JournalDaySummary = z.infer<typeof JournalDaySummarySchema>;
 export type JournalSegment = z.infer<typeof JournalSegmentSchema>;
 export type CreateJournalSegment = z.input<typeof CreateJournalSegmentSchema>;
+// `z.input` on the write shapes: the daemon builds these before parsing, so it wants the
+// shape it supplies (occurredAt as a string off a model's JSON) not the coerced result.
+export type ExtractedObservation = z.input<typeof ExtractedObservationSchema>;
+export type WriteJournalObservations = z.input<typeof WriteJournalObservationsSchema>;
+export type JournalObservation = z.infer<typeof JournalObservationSchema>;
 export type Message = z.infer<typeof MessageSchema>;
 export type CreateMessage = z.input<typeof CreateMessageSchema>;
 export type MessageWithAuthor = z.infer<typeof MessageWithAuthorSchema>;

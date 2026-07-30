@@ -33,10 +33,18 @@ export {
   AGENT_MODES,
   WORKER_STATUSES,
   JOURNAL_SOURCES,
+  JOURNAL_OBSERVATION_KINDS,
+  OBSERVATION_LABEL_MAX_LENGTH,
+  EXTRACTOR_VERSION,
   TRANSCRIPT_MAX_LENGTH,
   isValidLocalDate,
 } from './constants.js';
-export type { AgentMode, WorkerStatus, JournalSource } from './constants.js';
+export type {
+  AgentMode,
+  WorkerStatus,
+  JournalSource,
+  JournalObservationKind,
+} from './constants.js';
 
 // Notes
 export { parseFrontmatter, noteTitle } from './notes.js';
@@ -87,6 +95,9 @@ export {
   JournalDaySummarySchema,
   JournalSegmentSchema,
   CreateJournalSegmentSchema,
+  ExtractedObservationSchema,
+  WriteJournalObservationsSchema,
+  JournalObservationSchema,
 } from './schemas/journal.js';
 
 export {
@@ -213,6 +224,9 @@ export type {
   JournalDaySummary,
   JournalSegment,
   CreateJournalSegment,
+  ExtractedObservation,
+  WriteJournalObservations,
+  JournalObservation,
   Message,
   CreateMessage,
   MessageWithAuthor,
