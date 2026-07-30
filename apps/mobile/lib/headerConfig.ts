@@ -24,4 +24,4 @@ export const LARGE_TITLE_SCREEN_OPTIONS = {
  * the List (the title is drawn by the nav bar, not by the list), so it spaces the content
  * without touching the title itself.
  */
-export const LARGE_TITLE_CONTENT_GAP = 12;
+export const LARGE_TITLE_CONTENT_GAP = 24;
