@@ -32,8 +32,11 @@ export {
   DAEMON_RESTART_FIELDS,
   AGENT_MODES,
   WORKER_STATUSES,
+  JOURNAL_SOURCES,
+  TRANSCRIPT_MAX_LENGTH,
+  isValidLocalDate,
 } from './constants.js';
-export type { AgentMode, WorkerStatus } from './constants.js';
+export type { AgentMode, WorkerStatus, JournalSource } from './constants.js';
 
 // Notes
 export { parseFrontmatter, noteTitle } from './notes.js';
@@ -76,6 +79,15 @@ export {
   CreateMessageSchema,
   MessageWithAuthorSchema,
 } from './schemas/conversation.js';
+export {
+  LocalDateSchema,
+  TranscriptSchema,
+  JournalDaySchema,
+  JournalDayWithSegmentsSchema,
+  JournalDaySummarySchema,
+  JournalSegmentSchema,
+  CreateJournalSegmentSchema,
+} from './schemas/journal.js';
 
 export {
   ProjectSchema,
@@ -196,6 +208,11 @@ export type {
   Conversation,
   CreateConversation,
   ConversationSummary,
+  JournalDay,
+  JournalDayWithSegments,
+  JournalDaySummary,
+  JournalSegment,
+  CreateJournalSegment,
   Message,
   CreateMessage,
   MessageWithAuthor,
