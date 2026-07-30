@@ -15,7 +15,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   orientation: 'portrait',
   icon: './assets/images/icon.png',
   scheme: 'lucidity',
-  userInterfaceStyle: 'automatic',
+  // Dark whatever the OS is set to — see hooks/useColorScheme.ts, which is the JS half of the
+  // same decision. This one covers launch, before JS is up: 'automatic' let a light-mode device
+  // flash a white window behind the (black) splash.
+  userInterfaceStyle: 'dark',
   assetBundlePatterns: ['**/*'],
   ios: {
     supportsTablet: true,

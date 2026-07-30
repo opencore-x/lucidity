@@ -10,44 +10,44 @@ export type ColorScheme = 'light' | 'dark';
  * 5.0-preview hook could report `light`/`undefined` on first render — the cause of
  * the dark-mode text washout in the note viewer, see task #192).
  *
- * The effective scheme is a module-level manual override (set by the in-app theme
- * toggle) falling back to the system appearance via React Native's `Appearance`.
- * The override is in-memory only, so it resets to the system setting on cold start
- * (matching the prior behavior). `useSyncExternalStore` keeps every subscriber in
- * lockstep with both the override and live system-appearance changes.
+ * The app is dark by default whatever the OS appearance is: the design is drawn for
+ * dark, and the system setting is deliberately not a signal we follow. The in-app
+ * toggle (components/user-menu.tsx) can still switch to light, in memory only, so a
+ * cold start comes back dark.
+ *
+ * `Appearance.setColorScheme` is called alongside every change — including once at
+ * module load — so UIKit and React Native's own `useColorScheme` (which components
+ * outside this hook read, e.g. ThinkingOrb) stay in lockstep with the chosen scheme
+ * rather than drifting back to the OS. `userInterfaceStyle: 'dark'` in app.config.ts
+ * is the native half of the same decision, covering the frames before JS is up.
  */
-let override: ColorScheme | null = null;
+export const DEFAULT_COLOR_SCHEME: ColorScheme = 'dark';
+
+let current: ColorScheme = DEFAULT_COLOR_SCHEME;
 const listeners = new Set<() => void>();
+
+Appearance.setColorScheme(DEFAULT_COLOR_SCHEME);
 
 function emit() {
   listeners.forEach((l) => l());
 }
 
 function getSnapshot(): ColorScheme {
-  if (override) return override;
-  return Appearance.getColorScheme() === 'dark' ? 'dark' : 'light';
+  return current;
 }
 
 function subscribe(onChange: () => void) {
   listeners.add(onChange);
-  const sub = Appearance.addChangeListener(emit);
   return () => {
     listeners.delete(onChange);
-    sub.remove();
   };
 }
 
-/** Set the manual theme override and keep the native UIKit appearance in lockstep. */
+/** Set the theme and keep the native UIKit appearance in lockstep. */
 export function setColorScheme(scheme: ColorScheme) {
-  override = scheme;
+  if (scheme === current) return;
+  current = scheme;
   Appearance.setColorScheme(scheme);
-  emit();
-}
-
-/** Drop the manual override and follow the system appearance again. */
-export function clearColorSchemeOverride() {
-  override = null;
-  Appearance.setColorScheme('unspecified');
   emit();
 }
 
