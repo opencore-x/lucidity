@@ -18,6 +18,7 @@ import commentRouter from './routes/comments.js';
 import timeSessionRouter from './routes/timeSessions.js';
 import { taskQueryRouter, searchRouter } from './routes/taskQueries.js';
 import publicRouter from './routes/public.js';
+import connectionRouter from './routes/connections.js';
 
 const app = new Hono();
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
@@ -45,11 +46,12 @@ app.get('/api/room', createRoomHandler(upgradeWebSocket));
 app.route('/api/public', publicRouter);
 
 app.route('/api/auth/api-key', apiKeyRouter);
-app.route('/api/tasks', commentRouter);      // :taskId/comments/* must be before /:id
+app.route('/api/tasks', commentRouter); // :taskId/comments/* must be before /:id
 app.route('/api/tasks', timeSessionRouter); // :taskId/timer/*, :taskId/time-sessions/* before /:id
-app.route('/api/tasks', taskQueryRouter);   // Must be before taskRouter so /today, /week match first
+app.route('/api/tasks', taskQueryRouter); // Must be before taskRouter so /today, /week match first
 app.route('/api/tasks', taskRouter);
 app.route('/api/users', userRouter);
+app.route('/api/connections', connectionRouter);
 app.route('/api/projects', projectMemberRouter); // :id/members/* before /:id
 app.route('/api/projects', projectRouter);
 app.route('/api/milestones', milestoneRouter);
