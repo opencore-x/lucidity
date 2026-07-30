@@ -17,9 +17,21 @@ export const journalApi = {
     return apiClient<JournalDaySummary[]>(`/api/journal/days${qs ? `?${qs}` : ''}`);
   },
 
-  /** One day and everything said on it, oldest first. */
-  day: (localDate: string) =>
-    apiClient<JournalDayWithSegments>(`/api/journal/days/${encodeURIComponent(localDate)}`),
+  /**
+   * One day and everything said on it, oldest first. `null` means nothing was journalled
+   * that day.
+   *
+   * The server's 404 is correct REST — there is no such day row — but it is not an error
+   * from here. Letting it throw made every fresh morning render "couldn't load your
+   * journal" (and retry three times first), which is precisely the `data ?? []` mistake in
+   * reverse: an empty state dressed up as a failure.
+   */
+  async day(localDate: string): Promise<JournalDayWithSegments | null> {
+    const res = await apiFetch(`/api/journal/days/${encodeURIComponent(localDate)}`);
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`Could not load ${localDate}: ${res.status}`);
+    return res.json() as Promise<JournalDayWithSegments>;
+  },
 
   delete: (segmentId: string) =>
     apiClient<{ ok: true }>(`/api/journal/segments/${encodeURIComponent(segmentId)}`, {

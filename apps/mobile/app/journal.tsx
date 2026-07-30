@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View, ActivityIndicator, Alert } from 'react-native';
+import { View, ActivityIndicator, Alert, StyleSheet } from 'react-native';
 import { Stack } from 'expo-router';
 import {
   Host,
@@ -204,9 +204,13 @@ export default function JournalScreen() {
           </List>
         </Host>
 
+        {/* Absolute, not a sibling in the column: a second `flex: 1` view here splits the
+            screen with the Host and leaves the list occupying half of it. */}
         {day.isLoading ? (
-          <View style={[layout.flex1, { justifyContent: 'center' }]} pointerEvents="none">
-            <ActivityIndicator />
+          <View style={StyleSheet.absoluteFill} pointerEvents="none">
+            <View style={[layout.flex1, { justifyContent: 'center' }]}>
+              <ActivityIndicator />
+            </View>
           </View>
         ) : null}
       </View>
