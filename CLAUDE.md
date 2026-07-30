@@ -195,5 +195,13 @@ port and confirm a new route responds before trusting any result.
 per-user scratch and ignored. A mockup that stays untracked is invisible to every other
 worktree — that already caused two screens to be built from guesswork.
 
+**In React Native, `color: undefined` on `<Text>` is flat BLACK, not the adaptive label
+colour.** So `color: mine ? '#fff' : undefined` gave dark-on-dark chat bubbles that were
+unreadable in dark mode — and perfect in light mode, which is why it shipped. Name a colour
+on every branch (`COLORS[scheme].foreground`). Same trap for any translucent fill: a
+`rgba(120,120,128,0.20)` surface that reads fine on white nearly vanishes on near-black, so
+check both schemes before believing a surface works. `xcrun simctl ui <udid> appearance dark`
+flips the simulator.
+
 **A failed fetch must not render as an empty state.** `data ?? []` turns an error into "you
 have nothing", which sent one session hunting a phantom server bug. Surface the error.
