@@ -1,0 +1,108 @@
+import { apiClient } from './client';
+import type {
+  PublicUser,
+  ConnectionWithUser,
+  ConversationSummary,
+  MessageWithAuthor,
+} from '@lucidity/shared';
+
+/** What the availability endpoint answers. `handle` is the canonical form the server
+ *  judged, so the picker can show what the user would actually get; `reason` is only
+ *  present when the handle is malformed or reserved. */
+export interface HandleAvailability {
+  available: boolean;
+  handle?: string;
+  reason?: string;
+}
+
+/** A send reports which recipients had no live socket. Push notifications will
+ *  consume this; until then it's useful for knowing whether a message landed live. */
+export interface SentMessage extends MessageWithAuthor {
+  undelivered?: string[];
+}
+
+export const handlesApi = {
+  available: (handle: string) =>
+    apiClient<HandleAvailability>(
+      `/api/users/handle-available?handle=${encodeURIComponent(handle)}`,
+    ),
+
+  claim: (handle: string) =>
+    apiClient<{ id: string; handle: string | null }>('/api/users/me/handle', {
+      method: 'PATCH',
+      body: JSON.stringify({ handle }),
+    }),
+
+  byHandle: (handle: string) =>
+    apiClient<PublicUser>(`/api/users/by-handle/${encodeURIComponent(handle)}`),
+};
+
+export const connectionsApi = {
+  /** Accepted connections only. */
+  list: () => apiClient<ConnectionWithUser[]>('/api/connections'),
+
+  /** Requests waiting on YOU — the actionable list, and what a badge counts. */
+  pending: () => apiClient<ConnectionWithUser[]>('/api/connections/pending'),
+
+  /** Requests you sent that haven't been answered. Status only, not actionable. */
+  outgoing: () => apiClient<ConnectionWithUser[]>('/api/connections/outgoing'),
+
+  request: (handle: string) =>
+    apiClient<ConnectionWithUser>('/api/connections', {
+      method: 'POST',
+      body: JSON.stringify({ handle }),
+    }),
+
+  accept: (id: string) =>
+    apiClient<ConnectionWithUser>(`/api/connections/${id}/accept`, {
+      method: 'POST',
+    }),
+
+  decline: (id: string) =>
+    apiClient<void>(`/api/connections/${id}/decline`, { method: 'POST' }),
+
+  /** Removes an accepted connection, and doubles as "cancel my outgoing request". */
+  remove: (id: string) =>
+    apiClient<void>(`/api/connections/${id}`, { method: 'DELETE' }),
+};
+
+export const conversationsApi = {
+  list: () => apiClient<ConversationSummary[]>('/api/conversations'),
+
+  /** Find-or-create. Returns `existing` so a caller can tell whether it just made
+   *  a thread, without having to compare against a previous list. */
+  open: (handle: string) =>
+    apiClient<{ id: string; otherUser: PublicUser; existing: boolean }>(
+      '/api/conversations',
+      { method: 'POST', body: JSON.stringify({ handle }) },
+    ),
+
+  /** Oldest-first within the page. `before` takes a message id (uuidv7, so it's also
+   *  the sort key) to page backwards through history. */
+  messages: (conversationId: string, before?: string) =>
+    apiClient<MessageWithAuthor[]>(
+      `/api/conversations/${conversationId}/messages${before ? `?before=${before}` : ''}`,
+    ),
+
+  /** `id` is a client-generated uuidv7 so the optimistic bubble keeps its identity
+   *  and a retry after a lost response can't post the message twice. */
+  send: (conversationId: string, content: string, id?: string) =>
+    apiClient<SentMessage>(`/api/conversations/${conversationId}/messages`, {
+      method: 'POST',
+      body: JSON.stringify(id ? { id, content } : { content }),
+    }),
+
+  markRead: (conversationId: string, upTo?: string) =>
+    apiClient<{ read: number }>(`/api/conversations/${conversationId}/read`, {
+      method: 'POST',
+      body: JSON.stringify(upTo ? { upTo } : {}),
+    }),
+
+  /** Fire-and-forget: the server drops it if the other side isn't connected, and
+   *  nothing is stored, so a failure here is never worth surfacing. */
+  typing: (conversationId: string) =>
+    apiClient<{ notified: number }>(
+      `/api/conversations/${conversationId}/typing`,
+      { method: 'POST' },
+    ),
+};

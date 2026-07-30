@@ -11,6 +11,7 @@ import type {
   DaemonConfigPatch,
   ConfigResponse,
   VoiceDiagReportRequest,
+  MessageWithAuthor,
 } from '@lucidity/shared';
 import { FlightRecorder, type TurnRecord, type FlightRecorderStore } from './flightRecorder';
 
@@ -63,6 +64,8 @@ export type RoomDiagKind =
   | 'presence'
   // The daemon pushed an attention board for the Dashboard (#320) — unsolicited, no requestId.
   | 'attention'
+  // A server-pushed chat frame (M4): message / typing / read. The room's one cross-user path.
+  | 'chat'
   | 'send'
   | 'timeout'
   | 'lost'
@@ -202,6 +205,32 @@ export interface AskCallbacks {
   onFleetDone?: (meta: { delivered: number; total: number }) => void;
 }
 
+/**
+ * A server-pushed chat frame (M4). Three shapes on one discriminant:
+ *  - `message` carries the whole message, so a bubble renders with no round-trip;
+ *  - `typing` is ephemeral and nothing persists it;
+ *  - `read` reports which of MY messages the other side just read, so ticks advance.
+ */
+export type ChatEvent =
+  | {
+      type: 'message';
+      conversationId: string;
+      message: MessageWithAuthor;
+    }
+  | {
+      type: 'typing';
+      conversationId: string;
+      userId: string;
+      handle: string | null;
+    }
+  | {
+      type: 'read';
+      conversationId: string;
+      byUserId: string;
+      messageIds: string[];
+      at: string;
+    };
+
 export interface RoomClientOptions {
   /** ws(s)://host/api/room?role=phone */
   url: string;
@@ -221,6 +250,11 @@ export interface RoomClientOptions {
   /** The daemon pushed a fresh repo list (#121 follow-up) — unsolicited, when the Mac's checkout
    *  moved — so the header's branch updates without waiting for the next `repos` poll. */
   onReposPush?: (repos: RepoRow[]) => void;
+  /** A chat frame the SERVER pushed because another user acted (M4): a new message, a
+   *  typing indicator, or a read receipt. Unlike everything else here this doesn't come
+   *  from the Mac — it's the room's one cross-user path. Never the source of truth; the
+   *  message is committed before the push, so a missed frame heals on the next fetch. */
+  onChatEvent?: (event: ChatEvent) => void;
   /** Persistence for the flight-recorder ledger (#314). The provider injects the file-backed
    *  store; omitted (e.g. a headless test) → the ledger stays in memory. Keeping it injected
    *  is also why this module has no expo-file-system import — it stays platform-agnostic. */
@@ -1149,6 +1183,23 @@ export class LucidRoomClient {
       if (boards.length && writtenAt) {
         this.diag('attention', `${boards.length} board(s)`);
         this.opts.onAttentionBoard?.(boards, writtenAt);
+      }
+      return;
+    }
+
+    // Chat frames (M4): a message, a typing indicator, or a read receipt, pushed by the
+    // SERVER on another user's action rather than by the daemon. Same reason they're
+    // handled up here as presence and the attention board — no `requestId`, so the seq
+    // dedup and pending-request lookup below would drop them.
+    //
+    // A dropped frame is never a lost message: the server committed it before pushing,
+    // so the next fetch of the thread still has it. This is only the fast path.
+    if (msg.type === 'message' || msg.type === 'typing' || msg.type === 'read') {
+      const conversationId =
+        typeof msg.conversationId === 'string' ? msg.conversationId : null;
+      if (conversationId) {
+        this.diag('chat', `${msg.type} in ${conversationId.slice(0, 8)}`);
+        this.opts.onChatEvent?.(msg as unknown as ChatEvent);
       }
       return;
     }

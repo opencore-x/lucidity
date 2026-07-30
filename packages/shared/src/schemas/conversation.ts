@@ -70,4 +70,7 @@ export const ConversationSummarySchema = z.object({
       createdAt: z.coerce.date(),
     })
     .nullable(),
+  // Messages in this thread the caller hasn't read — a count of their own unread
+  // receipts, so it's inherently per-viewer rather than a property of the thread.
+  unreadCount: z.number().int().nonnegative(),
 });
