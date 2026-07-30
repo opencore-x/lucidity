@@ -124,24 +124,29 @@ export default function ProfileScreen() {
     return { kind: 'none' };
   }, [person, me.data?.id, accepted.data, pending.data, outgoing.data]);
 
+  // Hoisted to a plain binding rather than read as `person?.handle` inside each
+  // callback: the React Compiler can't preserve the memoization when the dependency is
+  // an optional member expression but the body dereferences it after a guard.
+  const personHandle = person?.handle ?? null;
+
   const onMessage = React.useCallback(() => {
-    if (!person?.handle) return;
-    openConversation.mutate(person.handle, {
+    if (!personHandle) return;
+    openConversation.mutate(personHandle, {
       onSuccess: (conversation) => router.push(`/chat/${conversation.id}`),
       onError: () => Alert.alert('Could not open that chat'),
     });
-  }, [person?.handle, openConversation, router]);
+  }, [personHandle, openConversation, router]);
 
   const onConnect = React.useCallback(() => {
-    if (!person?.handle) return;
-    request.mutate(person.handle, {
+    if (!personHandle) return;
+    request.mutate(personHandle, {
       onError: (err: unknown) =>
         Alert.alert(
           'Request not sent',
           err instanceof Error ? err.message : 'Please try again',
         ),
     });
-  }, [person?.handle, request]);
+  }, [personHandle, request]);
 
   const action = React.useMemo(() => {
     switch (relationship.kind) {
