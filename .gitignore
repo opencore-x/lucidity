@@ -53,6 +53,13 @@ docs.local/
 .claude/*
 !.claude/settings.json
 !.claude/hooks/
+# Design artefacts are shared, not scratch. A mockup that lives only in the worktree it
+# was generated in is invisible to every other worktree and to anyone implementing from
+# it — which happened: the social concept was written here, then an agent in a Conductor
+# worktree couldn't find it and rebuilt the screens from guesswork. Everything else under
+# .claude stays ignored (plans, handoffs, spikes, per-user settings.local.json, throwaway
+# seed/verify scripts that carry test credentials).
+!.claude/design/
 
 # Personal learning quizzes (per-user, do not commit)
 quiz/
