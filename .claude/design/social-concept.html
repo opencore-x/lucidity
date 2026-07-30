@@ -1,0 +1,797 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+</head>
+<body>
+<title>Lucidity Social — UI Concept</title>
+
+<!-- ============================ SVG SPRITE ============================ -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M20 20l-4.7-4.7" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 11.8L20 4.5l-7 15-3-6-6-1.7z" fill="currentColor"/></symbol>
+    <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 19.5c0-3.7 2.9-6.3 6.5-6.3s6.5 2.6 6.5 6.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 11.5c0 3.6-3.4 6.3-7.7 6.3-1 0-2-.15-2.9-.42L4.5 19l1.1-3.5C4.6 14.4 4 13 4 11.5 4 7.9 7.6 5 12 5s8 2.9 8 6.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 2.5l1.9 6L20 10l-6.1 1.5L12 17.5 10.1 11.5 4 10l6.1-1.5z" fill="currentColor"/><path d="M18.5 15l.7 2.2 2.3.6-2.3.6-.7 2.2-.7-2.2-2.3-.6 2.3-.6z" fill="currentColor" opacity=".8"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="6.5" y="10.5" width="11" height="9" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 10.5V8a3 3 0 016 0v2.5" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="18.5" cy="12" r="1.7" fill="currentColor"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8.5h3.2l1.4-2h6.8l1.4 2H20a1 1 0 011 1V18a1 1 0 01-1 1H4a1 1 0 01-1-1V9.5a1 1 0 011-1z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.2" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 8a2 2 0 012-2h3.4l2 2H18a2 2 0 012 2v7a2 2 0 01-2 2H6a2 2 0 01-2-2z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    <symbol id="i-compose" viewBox="0 0 24 24"><path d="M5 8.5v9a1.5 1.5 0 001.5 1.5h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M18 3.8l2.2 2.2-8.4 8.4-2.9.7.7-2.9z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 11v5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="8" r="1.1" fill="currentColor"/></symbol>
+    <symbol id="i-check-badge" viewBox="0 0 24 24"><path d="M12 2.6l2.3 1.7 2.8-.3 1 2.7 2.4 1.5-.6 2.8 1.3 2.5-2 2 .1 2.9-2.8.8-1.6 2.4-2.7-1-2.7 1-1.6-2.4-2.8-.8.1-2.9-2-2 1.3-2.5-.6-2.8 2.4-1.5 1-2.7 2.8.3z" fill="currentColor"/><path d="M8.5 12.2l2.4 2.4 4.6-5" fill="none" stroke="var(--card)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+
+<div class="page">
+
+  <!-- ============================ HERO ============================ -->
+  <header class="hero">
+    <p class="eyebrow">Lucidity · Social layer · Design concept</p>
+    <h1>A quiet layer for the<br><em>people you share work with.</em></h1>
+    <p class="lede">Not a social network — no feed, no followers, no timeline. Just a consent-gated
+      thread of messages and honest attribution, grafted onto a task app that stays private by
+      default. Here is what it could look like.</p>
+    <div class="meta-row">
+      <span class="tag"><span class="dot"></span>Not yet built</span>
+      <span class="tag mono">0 / 15 tasks</span>
+      <span class="tag mono">M4 · Social</span>
+      <span class="tag">Decisions locked</span>
+    </div>
+  </header>
+
+  <!-- ============================ PRINCIPLES ============================ -->
+  <section class="principles" aria-label="Principles">
+    <article class="tenet">
+      <svg class="t-ico"><use href="#i-lock"/></svg>
+      <h3>Private by default</h3>
+      <p>Your tasks, notes and Inbox stay yours. Nothing becomes social until you invite one person to one project.</p>
+    </article>
+    <article class="tenet">
+      <svg class="t-ico"><use href="#i-person"/></svg>
+      <h3>Consent before contact</h3>
+      <p>No one can message you until you accept a request. Open to anyone by <span class="mono">@handle</span> — but only with a yes.</p>
+    </article>
+    <article class="tenet">
+      <svg class="t-ico agent"><use href="#i-spark"/></svg>
+      <h3>Human first, agent-ready</h3>
+      <p>Every message carries a sender kind. People today; <span class="mono">via&nbsp;Lucid</span> when the agent joins the thread.</p>
+    </article>
+    <article class="tenet">
+      <svg class="t-ico"><use href="#i-chat"/></svg>
+      <h3>Small on purpose</h3>
+      <p>One tap to share, one field to find a friend. Low cognitive load is the feature, not a constraint.</p>
+    </article>
+  </section>
+
+  <!-- ============================ ACT 01 — IDENTITY ============================ -->
+  <section class="act">
+    <div class="act-head">
+      <p class="eyebrow"><span class="num">01</span>Identity</p>
+      <h2>You are an <span class="mono hl">@handle</span>, chosen before anything else.</h2>
+      <p class="act-lede">The first thing the social layer asks for — and it won't let you past it.
+        A handle is how people find you, how comments are signed, how a project invite lands. One
+        forced, friendly step at signup, renameable later.</p>
+      <ul class="decisions">
+        <li>Blocking onboarding gate — no skip.</li>
+        <li>Unique, case-insensitive, live availability check.</li>
+        <li>Renameable; this is identity, not a username you regret.</li>
+      </ul>
+    </div>
+
+    <div class="stage">
+      <figure class="figure">
+        <div class="device">
+          <div class="screen">
+            <div class="statusbar"><span class="sb-time">9:41</span><span class="sb-icons"><i class="sb-signal"></i><i class="sb-wifi"></i><i class="sb-batt"></i></span></div>
+            <div class="scr-body onboard">
+              <div class="ob-top">
+                <div class="brandmark"><svg><use href="#i-spark"/></svg></div>
+                <h4 class="ob-title">Pick your handle</h4>
+                <p class="ob-sub">This is how people find you across Lucidity.</p>
+              </div>
+              <div class="handle-field">
+                <span class="hf-at">@</span>
+                <span class="hf-val">ankit</span>
+                <span class="hf-ok"><svg><use href="#i-check"/></svg></span>
+              </div>
+              <p class="hf-status ok"><span class="mono">@ankit</span> is available</p>
+              <p class="ob-help">3–20 letters, numbers or underscores. You can change it later.</p>
+              <div class="ob-foot">
+                <button class="btn btn-primary btn-block">Continue</button>
+                <p class="ob-gate"><svg class="mini"><use href="#i-lock"/></svg> A handle is required to continue</p>
+              </div>
+            </div>
+          </div>
+        </div>
+        <figcaption>Onboarding gate — the one screen you can't dismiss.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- ============================ ACT 02 — CONNECTIONS ============================ -->
+  <section class="act">
+    <div class="act-head">
+      <p class="eyebrow amber"><span class="num">02</span>Connections</p>
+      <h2>A handshake, not a follow.</h2>
+      <p class="act-lede">Search a handle, send a request, wait for a yes. Contact is a two-sided
+        agreement — the lightweight consent gate that every message later depends on. Requesting is
+        open to anyone; being reachable is always your call.</p>
+      <ul class="decisions">
+        <li>Request → accept / decline. No DMs without it.</li>
+        <li>Pending state is visible on both sides.</li>
+        <li>Remove a connection any time — it just closes the door.</li>
+      </ul>
+    </div>
+
+    <div class="stage">
+      <figure class="figure">
+        <div class="device">
+          <div class="screen">
+            <div class="statusbar dark-sb"><span class="sb-time">9:41</span><span class="sb-icons"><i class="sb-signal"></i><i class="sb-wifi"></i><i class="sb-batt"></i></span></div>
+            <div class="navbar"><button class="nav-lead"><svg><use href="#i-back"/></svg></button><span class="nav-title">Add people</span><span class="nav-trail"></span></div>
+            <div class="scr-body list-body">
+              <div class="searchbar"><svg class="sf"><use href="#i-search"/></svg><span class="sf-ph">Search a handle or name</span></div>
+
+              <p class="grp-label">Requests</p>
+              <div class="card">
+                <div class="row row-req">
+                  <span class="avatar av-maya">M</span>
+                  <div class="row-main">
+                    <span class="row-name">Maya Rao</span>
+                    <span class="row-sub mono">@maya · wants to connect</span>
+                  </div>
+                </div>
+                <div class="req-actions">
+                  <button class="btn btn-primary btn-sm">Accept</button>
+                  <button class="btn btn-ghost btn-sm">Decline</button>
+                </div>
+              </div>
+
+              <p class="grp-label">Results</p>
+              <div class="card">
+                <div class="row">
+                  <span class="avatar av-dev">D</span>
+                  <div class="row-main"><span class="row-name">Dev Patel</span><span class="row-sub mono">@devp</span></div>
+                  <button class="btn btn-tint btn-sm">Add</button>
+                </div>
+                <div class="sep"></div>
+                <div class="row">
+                  <span class="avatar av-sara">S</span>
+                  <div class="row-main"><span class="row-name">Sara Kim</span><span class="row-sub mono">@sara</span></div>
+                  <button class="btn btn-quiet btn-sm">Requested</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <figcaption>Incoming request, a fresh result, and a pending "Requested" — all three states in one view.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- ============================ ACT 03 — MESSAGES ============================ -->
+  <section class="act act-wide">
+    <div class="act-head">
+      <p class="eyebrow"><span class="num">03</span>Messages</p>
+      <h2>Direct, calm, and legible about who's speaking.</h2>
+      <p class="act-lede">A Chats tab holds your threads; each is plain iMessage-grammar — your
+        words on one side, theirs on the other. The twist is the sender kind: a message can come
+        from a person, or <span class="mono">via Lucid</span> when the agent acts in the thread.
+        Human replies today, the agent slot wired and waiting.</p>
+      <ul class="decisions">
+        <li>Threads gated on an accepted connection.</li>
+        <li>Your bubbles in <span class="hl">iris</span>; theirs in neutral.</li>
+        <li>Agent turns tinted <span class="hl amber">amber</span> and labelled — never disguised as you.</li>
+      </ul>
+    </div>
+
+    <div class="stage stage-duo">
+      <!-- Chats list -->
+      <figure class="figure">
+        <div class="device">
+          <div class="screen">
+            <div class="statusbar dark-sb"><span class="sb-time">9:41</span><span class="sb-icons"><i class="sb-signal"></i><i class="sb-wifi"></i><i class="sb-batt"></i></span></div>
+            <div class="navbar navbar-large"><span class="nav-large-title">Chats</span><button class="nav-trail icon"><svg><use href="#i-compose"/></svg></button></div>
+            <div class="scr-body list-body tight">
+              <div class="card">
+                <div class="row conv">
+                  <span class="avatar av-maya">M</span>
+                  <div class="row-main"><span class="row-name">Maya Rao</span><span class="row-sub">See you at standup 👋</span></div>
+                  <span class="row-time mono">9:24</span>
+                </div>
+                <div class="sep"></div>
+                <div class="row conv">
+                  <span class="avatar av-dev">D</span>
+                  <div class="row-main"><span class="row-name">Dev Patel</span><span class="row-sub">Shared "Groceries" with you</span></div>
+                  <span class="row-time mono">Tue</span>
+                </div>
+                <div class="sep"></div>
+                <div class="row conv">
+                  <span class="avatar av-lucid"><svg><use href="#i-spark"/></svg></span>
+                  <div class="row-main"><span class="row-name">Lucid</span><span class="row-sub">Your weekly review is ready <span class="via">· via Lucid</span></span></div>
+                  <span class="row-time mono">8:00</span>
+                </div>
+              </div>
+              <p class="future-note">The Lucid thread arrives with the AI milestone — the row is here to show it fits.</p>
+            </div>
+            <div class="tabbar">
+              <span class="tab"><svg><use href="#i-check-badge"/></svg><b>Today</b></span>
+              <span class="tab"><svg><use href="#i-folder"/></svg><b>Projects</b></span>
+              <span class="tab tab-on"><svg><use href="#i-chat"/></svg><b>Chats</b></span>
+              <span class="tab"><svg><use href="#i-search"/></svg><b>Search</b></span>
+            </div>
+          </div>
+        </div>
+        <figcaption>The Chats tab — where a new surface slots into the existing bar (placement's an open call).</figcaption>
+      </figure>
+
+      <!-- Thread -->
+      <figure class="figure">
+        <div class="device">
+          <div class="screen">
+            <div class="statusbar dark-sb"><span class="sb-time">9:41</span><span class="sb-icons"><i class="sb-signal"></i><i class="sb-wifi"></i><i class="sb-batt"></i></span></div>
+            <div class="navbar thread-nav">
+              <button class="nav-lead"><svg><use href="#i-back"/></svg></button>
+              <div class="thread-id"><span class="avatar av-maya sm">M</span><span class="thread-name">Maya Rao</span></div>
+              <button class="nav-trail icon"><svg><use href="#i-info"/></svg></button>
+            </div>
+            <div class="scr-body thread-body">
+              <div class="sys-chip">Connected · Jun 12</div>
+              <div class="bubble in">Are you free to review the launch checklist?</div>
+              <div class="bubble out">Yep — looking now</div>
+              <div class="bubble out">Shared "Launch" with you, edit access</div>
+              <div class="bubble in short">🙏</div>
+              <div class="bubble agent">
+                <span class="agent-tag"><svg><use href="#i-spark"/></svg>via Lucid</span>
+                Reminder set — launch review at 4:00 PM
+              </div>
+              <div class="typing"><span></span><span></span><span></span></div>
+            </div>
+            <div class="composer">
+              <button class="cm-cam"><svg><use href="#i-camera"/></svg></button>
+              <div class="cm-input">Message</div>
+              <button class="cm-send"><svg><use href="#i-send"/></svg></button>
+            </div>
+          </div>
+        </div>
+        <figcaption>Human bubbles and one agent turn — the sender kind reads at a glance.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- ============================ ACT 04 — PRESENCE ============================ -->
+  <section class="act">
+    <div class="act-head">
+      <p class="eyebrow amber"><span class="num">04</span>Presence</p>
+      <h2>A profile that's a doorway, not a dossier.</h2>
+      <p class="act-lede">Just enough to recognise someone and act: a face, a name, a handle, and the
+        two things you'd want — message them, or see what you already share. Consumer-simple, no
+        stats to farm.</p>
+      <ul class="decisions">
+        <li>Avatar · display name · <span class="mono">@handle</span> — that's the identity.</li>
+        <li>Connection state is a fact, shown plainly.</li>
+        <li>Shared projects tie presence back to the work.</li>
+      </ul>
+    </div>
+
+    <div class="stage">
+      <figure class="figure">
+        <div class="device">
+          <div class="screen">
+            <div class="statusbar dark-sb"><span class="sb-time">9:41</span><span class="sb-icons"><i class="sb-signal"></i><i class="sb-wifi"></i><i class="sb-batt"></i></span></div>
+            <div class="navbar"><button class="nav-lead"><svg><use href="#i-back"/></svg></button><span class="nav-title"></span><button class="nav-trail icon"><svg><use href="#i-dots"/></svg></button></div>
+            <div class="scr-body profile-body">
+              <div class="prof-hero">
+                <span class="avatar av-maya xl">M</span>
+                <h4 class="prof-name">Maya Rao</h4>
+                <p class="prof-handle mono">@maya</p>
+                <p class="prof-bio">Designer · building calm software</p>
+                <span class="conn-chip"><svg><use href="#i-check"/></svg>Connected</span>
+              </div>
+              <div class="prof-actions">
+                <button class="btn btn-primary btn-block"><svg class="btn-ico"><use href="#i-chat"/></svg>Message</button>
+              </div>
+              <p class="grp-label">Shared with you</p>
+              <div class="card">
+                <div class="row"><span class="ico-cell iris"><svg><use href="#i-folder"/></svg></span><div class="row-main"><span class="row-name">Launch</span><span class="row-sub">Can edit</span></div><svg class="chev"><use href="#i-next"/></svg></div>
+                <div class="sep"></div>
+                <div class="row"><span class="ico-cell"><svg><use href="#i-folder"/></svg></span><div class="row-main"><span class="row-name">Groceries</span><span class="row-sub">Can view</span></div><svg class="chev"><use href="#i-next"/></svg></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <figcaption>Recognise, message, or open the work you share — nothing more to manage.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- ============================ ACT 05 — ATTRIBUTION & SHARING ============================ -->
+  <section class="act act-wide">
+    <div class="act-head">
+      <p class="eyebrow"><span class="num">05</span>Attribution &amp; sharing</p>
+      <h2>Every voice is named — and <span class="mono hl">@handle</span> replaces the invite email.</h2>
+      <p class="act-lede">The social layer reaches back into the existing app. Comments stop being
+        signed by a hardcoded <span class="mono">@claude</span> and start carrying a real, server-derived
+        author: a person's handle, or <span class="mono">@handle · via Lucid</span> when the agent
+        acted on their behalf. And project sharing — email-only until now — invites by handle with a
+        per-person view / edit pick.</p>
+      <ul class="decisions">
+        <li><span class="mono">author_kind</span> is derived on the server, never spoofable.</li>
+        <li>Human vs. agent is a colour and a label, not a guess.</li>
+        <li>Invite by handle; access is a picker, not a role system.</li>
+      </ul>
+    </div>
+
+    <div class="stage stage-duo">
+      <!-- Comments with attribution -->
+      <figure class="figure">
+        <div class="device">
+          <div class="screen">
+            <div class="statusbar dark-sb"><span class="sb-time">9:41</span><span class="sb-icons"><i class="sb-signal"></i><i class="sb-wifi"></i><i class="sb-batt"></i></span></div>
+            <div class="navbar"><button class="nav-lead"><svg><use href="#i-back"/></svg></button><span class="nav-title">Launch checklist</span><span class="nav-trail"></span></div>
+            <div class="scr-body comments-body">
+              <div class="task-head"><span class="checkbox"></span><span class="task-title">Ship the launch checklist</span></div>
+              <p class="grp-label">Comments</p>
+
+              <div class="comment">
+                <span class="avatar av-ankit">A</span>
+                <div class="cm-body">
+                  <div class="cm-meta"><span class="cm-author">@ankit</span><span class="cm-time mono">2:14 PM</span></div>
+                  <p class="cm-text">Pushed the final copy — ready for a look.</p>
+                </div>
+              </div>
+
+              <div class="comment">
+                <span class="avatar av-lucid"><svg><use href="#i-spark"/></svg></span>
+                <div class="cm-body">
+                  <div class="cm-meta"><span class="cm-author">@ankit <span class="via">· via Lucid</span></span><span class="cm-time mono">2:15 PM</span></div>
+                  <p class="cm-text cm-agent">Summarised the thread and closed 3 finished subtasks.</p>
+                </div>
+              </div>
+
+              <div class="comment">
+                <span class="avatar av-maya">M</span>
+                <div class="cm-body">
+                  <div class="cm-meta"><span class="cm-author">@maya</span><span class="cm-time mono">2:20 PM</span></div>
+                  <p class="cm-text">Looks good to ship. 🚀</p>
+                </div>
+              </div>
+            </div>
+            <div class="composer"><div class="cm-input">Add a comment</div><button class="cm-send"><svg><use href="#i-send"/></svg></button></div>
+          </div>
+        </div>
+        <figcaption>The same author, two kinds — <span class="mono">@ankit</span> and <span class="mono amber">@ankit · via Lucid</span>.</figcaption>
+      </figure>
+
+      <!-- Share sheet -->
+      <figure class="figure">
+        <div class="device">
+          <div class="screen">
+            <div class="statusbar dark-sb"><span class="sb-time">9:41</span><span class="sb-icons"><i class="sb-signal"></i><i class="sb-wifi"></i><i class="sb-batt"></i></span></div>
+            <div class="sheet-grab"></div>
+            <div class="sheet-head"><span class="sheet-title">Share "Launch"</span><button class="sheet-done">Done</button></div>
+            <div class="scr-body share-body">
+              <p class="grp-label">Visibility</p>
+              <div class="segment">
+                <span class="seg">Private</span>
+                <span class="seg seg-on">Shared</span>
+                <span class="seg">Public</span>
+              </div>
+
+              <p class="grp-label">Invite by handle</p>
+              <div class="handle-field slim">
+                <span class="hf-at">@</span><span class="hf-ph">handle</span>
+                <button class="btn btn-tint btn-sm">Add</button>
+              </div>
+
+              <p class="grp-label">People</p>
+              <div class="card">
+                <div class="row"><span class="avatar av-ankit sm">A</span><div class="row-main"><span class="row-name">You</span><span class="row-sub mono">@ankit</span></div><span class="role-static">Owner</span></div>
+                <div class="sep"></div>
+                <div class="row"><span class="avatar av-maya sm">M</span><div class="row-main"><span class="row-name">Maya Rao</span><span class="row-sub mono">@maya</span></div><span class="role-pick">Can edit <svg class="rp-chev"><use href="#i-next"/></svg></span></div>
+                <div class="sep"></div>
+                <div class="row"><span class="avatar av-dev sm">D</span><div class="row-main"><span class="row-name">Dev Patel</span><span class="row-sub mono">@devp</span></div><span class="role-pick">Can view <svg class="rp-chev"><use href="#i-next"/></svg></span></div>
+                <div class="sep"></div>
+                <div class="row"><span class="avatar av-sara sm ghost">S</span><div class="row-main"><span class="row-name muted">Sara Kim</span><span class="row-sub mono">@sara</span></div><span class="role-static muted">Invited</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <figcaption>Visibility, invite-by-handle, and a per-person view / edit pick — the M3 sharing sheet, upgraded.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- ============================ CLOSING ============================ -->
+  <section class="closing">
+    <div class="close-key">
+      <p class="eyebrow">Reading the colour</p>
+      <div class="key-rows">
+        <div class="key-row"><span class="sw sw-iris"></span><div><b>Iris — you &amp; people</b><span>Your bubbles, primary actions, human handles.</span></div></div>
+        <div class="key-row"><span class="sw sw-amber"></span><div><b>Amber — via Lucid</b><span>The agent's light. Every agent turn, tinted and labelled.</span></div></div>
+        <div class="key-row"><span class="sw sw-neutral"></span><div><b>Neutral — the room</b><span>Their bubbles, cards, chrome. The calm the accents sit on.</span></div></div>
+      </div>
+    </div>
+    <div class="close-not">
+      <p class="eyebrow amber">Deliberately absent</p>
+      <ul class="not-list">
+        <li>No feed, no followers, no public timeline.</li>
+        <li>No task assignment — <span class="mono">/today</span> and <span class="mono">/week</span> stay personal.</li>
+        <li>Notes and Inbox never become social.</li>
+        <li>No roles engine — sharing is a picker, not RBAC.</li>
+      </ul>
+      <p class="open-q"><b>One open question</b> — does Chats earn a tab, or live behind the profile? The mockup guesses a tab; the bar is already full.</p>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <p>Lucidity · Social layer · a visual concept for discussion — nothing here is built yet.</p>
+  </footer>
+</div>
+
+<style>
+  :root{
+    --bg:#eef0f6; --bg-2:#e6e8f1; --card:#ffffff; --card-2:#f6f7fb;
+    --ink:#14151d; --ink-2:#5c5f70; --ink-3:#8a8d9e; --hair:#e2e4ee; --hair-2:#eceef5;
+    --iris:#5b54e6; --iris-soft:#ecebfd; --iris-ink:#4a43d6;
+    --amber:#c8871a; --amber-soft:#fbefd8; --amber-ink:#a56e11;
+    --green:#25a462; --red:#e0483f; --neutral-bubble:#e9eaf1;
+    --serif:ui-serif,"New York","Iowan Old Style",Palatino,Georgia,serif;
+    --ui:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;
+    --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,monospace;
+    --phone-bg:#f2f2f7; --phone-card:#ffffff; --phone-ink:#1c1c1e; --phone-ink2:#8a8a8e;
+    --phone-hair:#e4e4ea; --phone-nav:rgba(248,248,252,.82); --phone-tab:rgba(248,248,252,.9);
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0b0b10; --bg-2:#111119; --card:#16161f; --card-2:#1c1c27;
+      --ink:#f1f2f8; --ink-2:#a5a7ba; --ink-3:#71738a; --hair:#25263200; --hair:#262735; --hair-2:#1e1f2b;
+      --iris:#8983f4; --iris-soft:#211f3d; --iris-ink:#a29dff;
+      --amber:#e6ac53; --amber-soft:#2e2410; --amber-ink:#f0bd6e;
+      --green:#3ecb7f; --red:#ff6961; --neutral-bubble:#2a2a36;
+      --phone-bg:#000000; --phone-card:#1c1c1e; --phone-ink:#f5f5f7; --phone-ink2:#8d8d93;
+      --phone-hair:#2c2c30; --phone-nav:rgba(24,24,27,.82); --phone-tab:rgba(20,20,23,.9);
+    }
+  }
+  :root[data-theme="light"]{
+    --bg:#eef0f6; --bg-2:#e6e8f1; --card:#ffffff; --card-2:#f6f7fb;
+    --ink:#14151d; --ink-2:#5c5f70; --ink-3:#8a8d9e; --hair:#e2e4ee; --hair-2:#eceef5;
+    --iris:#5b54e6; --iris-soft:#ecebfd; --iris-ink:#4a43d6;
+    --amber:#c8871a; --amber-soft:#fbefd8; --amber-ink:#a56e11;
+    --green:#25a462; --red:#e0483f; --neutral-bubble:#e9eaf1;
+    --phone-bg:#f2f2f7; --phone-card:#ffffff; --phone-ink:#1c1c1e; --phone-ink2:#8a8a8e;
+    --phone-hair:#e4e4ea; --phone-nav:rgba(248,248,252,.82); --phone-tab:rgba(248,248,252,.9);
+  }
+  :root[data-theme="dark"]{
+    --bg:#0b0b10; --bg-2:#111119; --card:#16161f; --card-2:#1c1c27;
+    --ink:#f1f2f8; --ink-2:#a5a7ba; --ink-3:#71738a; --hair:#262735; --hair-2:#1e1f2b;
+    --iris:#8983f4; --iris-soft:#211f3d; --iris-ink:#a29dff;
+    --amber:#e6ac53; --amber-soft:#2e2410; --amber-ink:#f0bd6e;
+    --green:#3ecb7f; --red:#ff6961; --neutral-bubble:#2a2a36;
+    --phone-bg:#000000; --phone-card:#1c1c1e; --phone-ink:#f5f5f7; --phone-ink2:#8d8d93;
+    --phone-hair:#2c2c30; --phone-nav:rgba(24,24,27,.82); --phone-tab:rgba(20,20,23,.9);
+  }
+
+  *{box-sizing:border-box}
+  body{margin:0}
+  .page{
+    background:
+      radial-gradient(120% 80% at 15% -10%, color-mix(in oklab,var(--iris) 12%,transparent), transparent 60%),
+      radial-gradient(110% 70% at 100% 0%, color-mix(in oklab,var(--amber) 9%,transparent), transparent 55%),
+      var(--bg);
+    color:var(--ink); font-family:var(--ui);
+    -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+    min-height:100vh; padding:clamp(20px,5vw,72px) clamp(16px,4vw,40px) 60px;
+  }
+  .mono{font-family:var(--mono); font-size:.94em; letter-spacing:-.01em}
+  .hl{color:var(--iris-ink)} .hl.amber,.amber.hl{color:var(--amber-ink)}
+  .amber{color:var(--amber-ink)}
+
+  /* ---------- editorial shell ---------- */
+  .hero,.principles,.act,.closing,.foot{max-width:1160px;margin-inline:auto}
+  .eyebrow{
+    font-family:var(--mono); text-transform:uppercase; letter-spacing:.18em;
+    font-size:.7rem; color:var(--ink-2); margin:0 0 18px; display:flex; align-items:center; gap:12px; flex-wrap:wrap;
+  }
+  .eyebrow.amber{color:var(--amber-ink)}
+  .eyebrow .num{
+    font-size:.72rem; letter-spacing:.05em; color:var(--iris-ink);
+    border:1px solid color-mix(in oklab,var(--iris) 40%,transparent); border-radius:6px; padding:2px 7px;
+  }
+  .eyebrow.amber .num{color:var(--amber-ink); border-color:color-mix(in oklab,var(--amber) 45%,transparent)}
+
+  .hero{padding:clamp(10px,3vw,28px) 0 clamp(30px,5vw,52px)}
+  .hero h1{
+    font-family:var(--serif); font-weight:520; font-size:clamp(2.3rem,6.2vw,4.1rem);
+    line-height:1.03; letter-spacing:-.02em; margin:0 0 22px; text-wrap:balance; max-width:16ch;
+  }
+  .hero h1 em{font-style:italic; color:var(--iris-ink)}
+  .lede{font-size:clamp(1.02rem,1.7vw,1.24rem); line-height:1.55; color:var(--ink-2); max-width:60ch; margin:0 0 26px}
+  .meta-row{display:flex; gap:10px; flex-wrap:wrap}
+  .tag{
+    font-size:.78rem; padding:6px 12px; border-radius:100px; background:var(--card);
+    border:1px solid var(--hair); color:var(--ink-2); display:inline-flex; align-items:center; gap:7px;
+  }
+  .tag.mono{font-family:var(--mono); font-size:.74rem}
+  .tag .dot{width:7px;height:7px;border-radius:50%;background:var(--amber);box-shadow:0 0 0 3px color-mix(in oklab,var(--amber) 25%,transparent)}
+
+  /* ---------- principles ---------- */
+  .principles{display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin-block:clamp(24px,4vw,44px)}
+  .tenet{
+    background:var(--card); border:1px solid var(--hair); border-radius:18px; padding:22px 20px;
+    display:flex; flex-direction:column; gap:9px;
+  }
+  .t-ico{width:26px;height:26px;color:var(--iris); margin-bottom:4px}
+  .t-ico.agent{color:var(--amber)}
+  .tenet h3{margin:0; font-size:1.02rem; font-weight:640; letter-spacing:-.01em}
+  .tenet p{margin:0; font-size:.9rem; line-height:1.5; color:var(--ink-2)}
+
+  /* ---------- act ---------- */
+  .act{
+    display:grid; grid-template-columns:minmax(0,1fr) auto; gap:clamp(28px,5vw,68px);
+    align-items:center; padding:clamp(44px,7vw,90px) 0; border-top:1px solid var(--hair-2);
+  }
+  .act-wide{grid-template-columns:1fr}
+  .act-head h2{
+    font-family:var(--serif); font-weight:540; font-size:clamp(1.7rem,3.2vw,2.5rem);
+    line-height:1.12; letter-spacing:-.02em; margin:0 0 18px; text-wrap:balance; max-width:20ch;
+  }
+  .act-wide .act-head h2{max-width:26ch}
+  .act-lede{font-size:1.03rem; line-height:1.6; color:var(--ink-2); margin:0 0 20px; max-width:62ch}
+  .decisions{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:10px; max-width:56ch}
+  .decisions li{position:relative; padding-left:22px; font-size:.92rem; line-height:1.45; color:var(--ink-2)}
+  .decisions li::before{
+    content:""; position:absolute; left:2px; top:.5em; width:8px; height:8px; border-radius:2px;
+    background:var(--iris); transform:rotate(45deg);
+  }
+  .act:nth-of-type(even) .decisions li::before{background:var(--amber)}
+
+  .stage{display:flex; justify-content:center; gap:clamp(20px,3vw,40px); flex-wrap:wrap}
+  .stage-duo{justify-content:center}
+  .figure{margin:0; display:flex; flex-direction:column; align-items:center; gap:14px; max-width:300px}
+  figcaption{font-family:var(--serif); font-style:italic; font-size:.9rem; line-height:1.4; color:var(--ink-3); text-align:center; max-width:30ch}
+  figcaption .amber{font-style:normal}
+
+  /* ---------- device ---------- */
+  .device{
+    width:290px; border-radius:46px; padding:11px; background:
+      linear-gradient(150deg,#2a2a30,#0e0e12 60%);
+    box-shadow:0 2px 4px rgba(0,0,0,.3),0 30px 60px -22px rgba(20,20,50,.5),
+      inset 0 0 0 1.5px rgba(255,255,255,.06);
+  }
+  @media (prefers-color-scheme:light){.device{box-shadow:0 2px 4px rgba(30,30,60,.12),0 34px 64px -26px rgba(50,50,110,.42),inset 0 0 0 1.5px rgba(255,255,255,.08)}}
+  :root[data-theme="light"] .device{box-shadow:0 2px 4px rgba(30,30,60,.12),0 34px 64px -26px rgba(50,50,110,.42),inset 0 0 0 1.5px rgba(255,255,255,.08)}
+  .screen{
+    position:relative; border-radius:36px; overflow:hidden; background:var(--phone-bg);
+    height:600px; display:flex; flex-direction:column; color:var(--phone-ink);
+    font-size:13px; line-height:1.35;
+  }
+  .screen::after{ /* dynamic island */
+    content:""; position:absolute; top:9px; left:50%; transform:translateX(-50%);
+    width:82px; height:23px; background:#050506; border-radius:14px; z-index:20;
+  }
+
+  .statusbar{height:40px; flex:0 0 40px; display:flex; align-items:center; justify-content:space-between; padding:0 20px 0 24px; font-weight:600; font-size:12.5px; position:relative; z-index:5}
+  .sb-time{letter-spacing:.02em}
+  .sb-icons{display:flex; align-items:center; gap:6px}
+  .sb-signal{width:16px;height:10px;background:
+    linear-gradient(to right,currentColor 3px,transparent 3px 4px,currentColor 4px 7px,transparent 7px 8px,currentColor 8px 11px,transparent 11px 12px,currentColor 12px);
+    -webkit-mask:linear-gradient(to top right,#000 55%,transparent 55%); mask:linear-gradient(to top right,#000 60%,transparent 60%); color:currentColor; display:inline-block}
+  .sb-wifi{width:15px;height:11px;background:currentColor;-webkit-mask:radial-gradient(circle at 50% 100%,transparent 2px,#000 2.5px 3.5px,transparent 4px),radial-gradient(circle at 50% 100%,transparent 5px,#000 5.5px 6.5px,transparent 7px),radial-gradient(circle at 50% 100%,#000 1.4px,transparent 1.8px);mask:radial-gradient(circle at 50% 100%,transparent 2px,#000 2.5px 3.5px,transparent 4px),radial-gradient(circle at 50% 100%,transparent 5px,#000 5.5px 6.5px,transparent 7px),radial-gradient(circle at 50% 100%,#000 1.4px,transparent 1.8px);-webkit-mask-composite:source-over;display:inline-block}
+  .sb-batt{width:22px;height:11px;border:1px solid currentColor;border-radius:3px;position:relative;opacity:.9}
+  .sb-batt::before{content:"";position:absolute;inset:1.5px;width:70%;background:currentColor;border-radius:1px}
+  .sb-batt::after{content:"";position:absolute;right:-3px;top:3px;width:2px;height:5px;background:currentColor;border-radius:0 1px 1px 0;opacity:.7}
+
+  .scr-body{flex:1; overflow:hidden; padding:0 16px}
+
+  /* nav bars */
+  .navbar{height:44px; flex:0 0 44px; display:flex; align-items:center; justify-content:space-between; padding:0 12px; position:relative; z-index:4;
+    background:var(--phone-nav); backdrop-filter:blur(18px) saturate(1.6); -webkit-backdrop-filter:blur(18px) saturate(1.6); border-bottom:.5px solid var(--phone-hair)}
+  .nav-title{font-size:15px; font-weight:640; position:absolute; left:50%; transform:translateX(-50%); max-width:60%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .nav-lead,.nav-trail{width:34px;height:34px;display:flex;align-items:center;justify-content:center;color:var(--iris);background:none;border:none;padding:0;cursor:pointer}
+  .nav-lead svg,.nav-trail svg{width:24px;height:24px}
+  .nav-trail.icon svg{width:22px;height:22px}
+  .navbar-large{height:52px;flex-basis:52px;flex-direction:column;align-items:flex-start;justify-content:center;padding:0 18px;position:relative}
+  .nav-large-title{font-size:26px;font-weight:730;letter-spacing:-.02em}
+  .navbar-large .nav-trail{position:absolute;right:12px;top:9px}
+  .thread-nav{padding:0 8px}
+  .thread-id{display:flex;flex-direction:column;align-items:center;gap:1px;position:absolute;left:50%;transform:translateX(-50%)}
+  .thread-name{font-size:13px;font-weight:640}
+
+  /* search */
+  .searchbar{display:flex;align-items:center;gap:7px;background:var(--neutral-bubble);border-radius:11px;padding:8px 11px;margin:12px 0 4px;color:var(--phone-ink2)}
+  .searchbar .sf{width:17px;height:17px}
+  .sf-ph{font-size:13.5px}
+
+  /* group labels + cards */
+  .grp-label{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--phone-ink2);font-weight:600;margin:16px 4px 7px}
+  .list-body,.tight{padding-top:2px}
+  .card{background:var(--phone-card);border-radius:14px;overflow:hidden}
+  .row{display:flex;align-items:center;gap:11px;padding:10px 13px;min-height:52px}
+  .sep{height:.5px;background:var(--phone-hair);margin-left:50px}
+  .row-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+  .row-name{font-size:14.5px;font-weight:560;letter-spacing:-.01em}
+  .row-name.muted{color:var(--phone-ink2)}
+  .row-sub{font-size:12.5px;color:var(--phone-ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .row-time{font-size:12px;color:var(--phone-ink2);align-self:flex-start;margin-top:3px}
+  .chev{width:18px;height:18px;color:var(--phone-ink2);opacity:.6;flex:0 0 auto}
+  .ico-cell{width:34px;height:34px;border-radius:9px;background:var(--neutral-bubble);display:flex;align-items:center;justify-content:center;color:var(--phone-ink2);flex:0 0 auto}
+  .ico-cell svg{width:19px;height:19px}
+  .ico-cell.iris{background:var(--iris-soft);color:var(--iris)}
+
+  /* avatars */
+  .avatar{width:38px;height:38px;border-radius:50%;flex:0 0 auto;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:640;font-size:15px;letter-spacing:.01em}
+  .avatar.sm{width:30px;height:30px;font-size:12.5px}
+  .avatar.xl{width:88px;height:88px;font-size:34px;box-shadow:0 0 0 3px var(--phone-card),0 0 0 5px color-mix(in oklab,var(--iris) 40%,transparent)}
+  .av-maya{background:linear-gradient(140deg,#ff8a5b,#e5545b)}
+  .av-dev{background:linear-gradient(140deg,#26c1c9,#1b8f9e)}
+  .av-sara{background:linear-gradient(140deg,#f78bc2,#d94f97)}
+  .av-ankit{background:linear-gradient(140deg,#7d78f0,#4a43d6)}
+  .av-lucid{background:linear-gradient(140deg,#f4c04e,#d98e1c);color:#3a2a05}
+  .av-lucid svg{width:20px;height:20px}
+  .avatar.ghost{opacity:.5}
+
+  /* buttons */
+  .btn{font-family:var(--ui);font-weight:600;border:none;cursor:pointer;border-radius:11px;font-size:14px;padding:9px 16px;display:inline-flex;align-items:center;justify-content:center;gap:7px;line-height:1}
+  .btn-ico{width:17px;height:17px}
+  .btn-primary{background:var(--iris);color:#fff}
+  .btn-tint{background:var(--iris-soft);color:var(--iris-ink);padding:7px 15px}
+  .btn-ghost{background:transparent;color:var(--red)}
+  .btn-quiet{background:var(--neutral-bubble);color:var(--phone-ink2)}
+  .btn-block{width:100%;padding:13px;font-size:15px;border-radius:13px}
+  .btn-sm{font-size:13px;padding:6px 13px;border-radius:9px}
+
+  /* onboarding */
+  .onboard{display:flex;flex-direction:column;padding-top:28px;text-align:center}
+  .ob-top{display:flex;flex-direction:column;align-items:center;gap:8px}
+  .brandmark{width:56px;height:56px;border-radius:17px;background:linear-gradient(150deg,#f4c04e,#d98e1c);display:flex;align-items:center;justify-content:center;color:#3a2a05;margin-bottom:6px;box-shadow:0 10px 24px -8px color-mix(in oklab,var(--amber) 60%,transparent)}
+  .brandmark svg{width:30px;height:30px}
+  .ob-title{font-size:25px;font-weight:730;letter-spacing:-.02em;margin:4px 0 0}
+  .ob-sub{font-size:13.5px;color:var(--phone-ink2);margin:0;max-width:24ch}
+  .handle-field{display:flex;align-items:center;gap:2px;background:var(--phone-card);border:1.5px solid var(--iris);border-radius:14px;padding:14px 16px;margin:26px 0 10px;box-shadow:0 0 0 4px var(--iris-soft)}
+  .hf-at{font-family:var(--mono);font-size:19px;color:var(--phone-ink2);font-weight:600}
+  .hf-val{font-size:19px;font-weight:600;letter-spacing:-.01em}
+  .hf-val::after{content:"";display:inline-block;width:1.5px;height:20px;background:var(--iris);margin-left:2px;vertical-align:-3px;animation:blink 1.1s steps(1) infinite}
+  .hf-ok{margin-left:auto;width:24px;height:24px;border-radius:50%;background:var(--green);color:#fff;display:flex;align-items:center;justify-content:center}
+  .hf-ok svg{width:16px;height:16px}
+  .hf-status{font-size:13px;margin:0;text-align:left;padding-left:4px}
+  .hf-status.ok{color:var(--green);font-weight:560}
+  .ob-help{font-size:12px;color:var(--phone-ink2);margin:8px 0 0;text-align:left;padding-left:4px;line-height:1.4}
+  .ob-foot{margin-top:auto;padding-bottom:26px;display:flex;flex-direction:column;gap:12px}
+  .ob-gate{display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;color:var(--phone-ink2);margin:0}
+  .mini{width:13px;height:13px}
+
+  /* requests */
+  .row-req{padding-bottom:6px}
+  .req-actions{display:flex;gap:8px;padding:2px 13px 12px 61px}
+  .req-actions .btn{flex:1}
+
+  /* conversation + future note */
+  .conv .row-sub{max-width:150px}
+  .via{color:var(--amber-ink);font-weight:560}
+  .future-note{font-size:11.5px;color:var(--phone-ink2);line-height:1.4;margin:10px 6px 0;font-style:italic}
+
+  /* tab bar */
+  .tabbar{height:64px;flex:0 0 64px;display:flex;padding:8px 6px 20px;background:var(--phone-tab);backdrop-filter:blur(20px) saturate(1.7);-webkit-backdrop-filter:blur(20px) saturate(1.7);border-top:.5px solid var(--phone-hair)}
+  .tab{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--phone-ink2);font-size:0}
+  .tab svg{width:25px;height:25px}
+  .tab b{font-size:10px;font-weight:560}
+  .tab-on{color:var(--iris)}
+
+  /* thread */
+  .thread-body{display:flex;flex-direction:column;gap:7px;padding-top:12px;overflow:hidden;justify-content:flex-end}
+  .sys-chip{align-self:center;font-size:11px;color:var(--phone-ink2);background:var(--neutral-bubble);padding:4px 12px;border-radius:100px;margin-bottom:4px}
+  .bubble{max-width:76%;padding:8px 13px;border-radius:19px;font-size:13.5px;line-height:1.35;position:relative}
+  .bubble.in{align-self:flex-start;background:var(--neutral-bubble);color:var(--phone-ink);border-bottom-left-radius:6px}
+  .bubble.out{align-self:flex-end;background:var(--iris);color:#fff;border-bottom-right-radius:6px}
+  .bubble.short{font-size:20px;padding:6px 13px}
+  .bubble.agent{align-self:flex-start;background:var(--amber-soft);color:var(--phone-ink);border:1px solid color-mix(in oklab,var(--amber) 40%,transparent);border-bottom-left-radius:6px;display:flex;flex-direction:column;gap:4px}
+  .agent-tag{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--amber-ink)}
+  .agent-tag svg{width:12px;height:12px}
+  .typing{align-self:flex-start;background:var(--neutral-bubble);border-radius:16px;padding:9px 14px;display:flex;gap:4px}
+  .typing span{width:6px;height:6px;border-radius:50%;background:var(--phone-ink2);opacity:.5;animation:bob 1.2s infinite ease-in-out}
+  .typing span:nth-child(2){animation-delay:.15s}.typing span:nth-child(3){animation-delay:.3s}
+
+  /* composer */
+  .composer{flex:0 0 auto;display:flex;align-items:center;gap:9px;padding:9px 13px 22px;background:var(--phone-tab);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-top:.5px solid var(--phone-hair)}
+  .cm-cam{background:none;border:none;color:var(--iris);padding:0;display:flex;cursor:pointer}
+  .cm-cam svg{width:26px;height:26px}
+  .cm-input{flex:1;background:var(--phone-card);border:.5px solid var(--phone-hair);border-radius:100px;padding:9px 15px;color:var(--phone-ink2);font-size:13.5px}
+  .cm-send{width:31px;height:31px;border-radius:50%;background:var(--iris);color:#fff;border:none;display:flex;align-items:center;justify-content:center;cursor:pointer;flex:0 0 auto}
+  .cm-send svg{width:19px;height:19px;margin-left:-1px}
+
+  /* profile */
+  .profile-body{padding-top:6px}
+  .prof-hero{display:flex;flex-direction:column;align-items:center;gap:5px;padding:14px 0 18px;text-align:center}
+  .prof-name{font-size:22px;font-weight:730;letter-spacing:-.02em;margin:8px 0 0}
+  .prof-handle{font-size:14px;color:var(--phone-ink2);margin:0}
+  .prof-bio{font-size:13px;color:var(--phone-ink2);margin:6px 0 4px}
+  .conn-chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:var(--green);background:color-mix(in oklab,var(--green) 14%,transparent);padding:5px 12px;border-radius:100px;margin-top:4px}
+  .conn-chip svg{width:14px;height:14px}
+  .prof-actions{margin:4px 0 6px}
+
+  /* comments */
+  .comments-body{padding-top:12px}
+  .task-head{display:flex;align-items:center;gap:11px;padding:4px 4px 2px}
+  .checkbox{width:22px;height:22px;border-radius:7px;border:2px solid var(--iris);flex:0 0 auto}
+  .task-title{font-size:16px;font-weight:640;letter-spacing:-.01em}
+  .comment{display:flex;gap:10px;padding:10px 2px}
+  .cm-body{flex:1;min-width:0}
+  .cm-meta{display:flex;align-items:baseline;gap:8px;margin-bottom:2px}
+  .cm-author{font-size:13.5px;font-weight:640;color:var(--iris-ink)}
+  .cm-author .via{color:var(--amber-ink)}
+  .cm-time{font-size:11px;color:var(--phone-ink2)}
+  .cm-text{font-size:13.5px;line-height:1.45;margin:0;color:var(--phone-ink)}
+  .cm-text.cm-agent{background:var(--amber-soft);border:1px solid color-mix(in oklab,var(--amber) 30%,transparent);border-radius:11px;padding:8px 11px}
+
+  /* share sheet */
+  .sheet-grab{height:5px;width:38px;border-radius:3px;background:var(--phone-ink2);opacity:.4;margin:8px auto 0}
+  .sheet-head{display:flex;align-items:center;justify-content:space-between;padding:8px 18px 6px}
+  .sheet-title{font-size:17px;font-weight:730;letter-spacing:-.01em}
+  .sheet-done{background:none;border:none;color:var(--iris);font-family:var(--ui);font-size:15px;font-weight:640;cursor:pointer}
+  .share-body{padding-top:2px}
+  .segment{display:flex;background:var(--neutral-bubble);border-radius:11px;padding:3px;gap:2px}
+  .seg{flex:1;text-align:center;font-size:13px;font-weight:560;padding:7px 0;border-radius:8px;color:var(--phone-ink2)}
+  .seg-on{background:var(--phone-card);color:var(--phone-ink);box-shadow:0 1px 3px rgba(0,0,0,.12);font-weight:640}
+  .handle-field.slim{margin:0;padding:8px 10px 8px 16px;border-width:1px;box-shadow:none;border-color:var(--phone-hair)}
+  .handle-field.slim .hf-ph{font-size:16px;color:var(--phone-ink2);flex:1;text-align:left;margin-left:2px}
+  .handle-field.slim .btn{margin-left:auto}
+  .role-static{font-size:13px;color:var(--phone-ink2);font-weight:560}
+  .role-static.muted{color:var(--amber-ink)}
+  .role-pick{font-size:13px;color:var(--iris-ink);font-weight:560;display:inline-flex;align-items:center;gap:2px}
+  .rp-chev{width:15px;height:15px;transform:rotate(90deg);opacity:.7}
+
+  /* ---------- closing ---------- */
+  .closing{display:grid;grid-template-columns:1fr 1fr;gap:20px;padding:clamp(40px,6vw,72px) 0 20px;border-top:1px solid var(--hair-2)}
+  .close-key,.close-not{background:var(--card);border:1px solid var(--hair);border-radius:20px;padding:26px 24px}
+  .key-rows{display:flex;flex-direction:column;gap:16px}
+  .key-row{display:flex;gap:14px;align-items:flex-start}
+  .sw{width:26px;height:26px;border-radius:8px;flex:0 0 auto;margin-top:2px}
+  .sw-iris{background:var(--iris)}
+  .sw-amber{background:linear-gradient(140deg,#f4c04e,#d98e1c)}
+  .sw-neutral{background:var(--neutral-bubble);border:1px solid var(--hair)}
+  .key-row b{display:block;font-size:.95rem;margin-bottom:2px}
+  .key-row span:last-child{font-size:.86rem;color:var(--ink-2);line-height:1.4;display:block}
+  .not-list{list-style:none;padding:0;margin:0 0 18px;display:flex;flex-direction:column;gap:11px}
+  .not-list li{position:relative;padding-left:24px;font-size:.92rem;line-height:1.45;color:var(--ink-2)}
+  .not-list li::before{content:"×";position:absolute;left:4px;top:-1px;color:var(--red);font-weight:700;font-size:1.05rem}
+  .open-q{font-size:.92rem;line-height:1.5;color:var(--ink-2);border-top:1px solid var(--hair);padding-top:16px;margin:0}
+  .open-q b{color:var(--ink)}
+
+  .foot{text-align:center;padding:40px 0 8px}
+  .foot p{font-family:var(--serif);font-style:italic;color:var(--ink-3);font-size:.9rem;margin:0}
+
+  /* ---------- motion ---------- */
+  @keyframes blink{0%,50%{opacity:1}51%,100%{opacity:0}}
+  @keyframes bob{0%,60%,100%{transform:translateY(0);opacity:.5}30%{transform:translateY(-4px);opacity:.9}}
+  @media (prefers-reduced-motion:no-preference){
+    .figure{opacity:0;transform:translateY(22px);animation:rise .7s cubic-bezier(.2,.7,.2,1) forwards}
+    .stage-duo .figure:nth-child(2){animation-delay:.12s}
+    @keyframes rise{to{opacity:1;transform:none}}
+  }
+  @media (prefers-reduced-motion:reduce){
+    .hf-val::after,.typing span{animation:none}
+  }
+
+  /* ---------- responsive ---------- */
+  @media (max-width:900px){
+    .principles{grid-template-columns:repeat(2,1fr)}
+    .act{grid-template-columns:1fr;gap:32px}
+    .closing{grid-template-columns:1fr}
+  }
+  @media (max-width:520px){
+    .principles{grid-template-columns:1fr}
+    .device{width:270px}
+    .hero h1 br{display:none}
+  }
+</style>
+</body>
+</html>
