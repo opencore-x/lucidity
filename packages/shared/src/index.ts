@@ -36,6 +36,10 @@ export {
   JOURNAL_OBSERVATION_KINDS,
   OBSERVATION_LABEL_MAX_LENGTH,
   EXTRACTOR_VERSION,
+  PROPOSAL_KINDS,
+  PROPOSAL_STATUSES,
+  PROPOSAL_LINK_TARGETS,
+  LINK_AUTO_ACCEPT_CONFIDENCE,
   TRANSCRIPT_MAX_LENGTH,
   isValidLocalDate,
 } from './constants.js';
@@ -44,6 +48,9 @@ export type {
   WorkerStatus,
   JournalSource,
   JournalObservationKind,
+  ProposalKind,
+  ProposalStatus,
+  ProposalLinkTarget,
 } from './constants.js';
 
 // Notes
@@ -101,6 +108,17 @@ export {
   WriteJournalObservationsSchema,
   JournalObservationSchema,
 } from './schemas/journal.js';
+
+export {
+  ProposalSchema,
+  ProposalWithEvidenceSchema,
+  CreateProposalSchema,
+  AcceptProposalSchema,
+  RejectProposalSchema,
+  TaskProposalPayloadSchema,
+  LinkProposalPayloadSchema,
+  ProposalPayloadSchema,
+} from './schemas/proposal.js';
 
 export {
   ProjectSchema,
@@ -231,6 +249,13 @@ export type {
   ExtractedObservation,
   WriteJournalObservations,
   JournalObservation,
+  Proposal,
+  ProposalWithEvidence,
+  CreateProposal,
+  AcceptProposal,
+  RejectProposal,
+  TaskProposalPayload,
+  LinkProposalPayload,
   Message,
   CreateMessage,
   MessageWithAuthor,

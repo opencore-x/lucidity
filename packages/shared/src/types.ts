@@ -53,6 +53,16 @@ import {
 } from './schemas/journal.js';
 
 import {
+  ProposalSchema,
+  ProposalWithEvidenceSchema,
+  CreateProposalSchema,
+  AcceptProposalSchema,
+  RejectProposalSchema,
+  TaskProposalPayloadSchema,
+  LinkProposalPayloadSchema,
+} from './schemas/proposal.js';
+
+import {
   ProjectSchema,
   CreateProjectSchema,
   UpdateProjectSchema,
@@ -194,6 +204,13 @@ export type JournalSegmentWithObservations = z.infer<
 export type ExtractedObservation = z.input<typeof ExtractedObservationSchema>;
 export type WriteJournalObservations = z.input<typeof WriteJournalObservationsSchema>;
 export type JournalObservation = z.infer<typeof JournalObservationSchema>;
+export type Proposal = z.infer<typeof ProposalSchema>;
+export type ProposalWithEvidence = z.infer<typeof ProposalWithEvidenceSchema>;
+export type CreateProposal = z.input<typeof CreateProposalSchema>;
+export type AcceptProposal = z.input<typeof AcceptProposalSchema>;
+export type RejectProposal = z.input<typeof RejectProposalSchema>;
+export type TaskProposalPayload = z.infer<typeof TaskProposalPayloadSchema>;
+export type LinkProposalPayload = z.infer<typeof LinkProposalPayloadSchema>;
 export type Message = z.infer<typeof MessageSchema>;
 export type CreateMessage = z.input<typeof CreateMessageSchema>;
 export type MessageWithAuthor = z.infer<typeof MessageWithAuthorSchema>;

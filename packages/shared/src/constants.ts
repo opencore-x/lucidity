@@ -366,6 +366,23 @@ export type JournalObservationKind = (typeof JOURNAL_OBSERVATION_KINDS)[number];
 // change rather than a migration.
 export const EXTRACTOR_VERSION = '1';
 
+// One queue for everything Lucid infers. Kinds get added here rather than growing a second
+// queue — habits (M2 #61) will land as a third kind, not a parallel list.
+export const PROPOSAL_KINDS = ['task', 'link'] as const;
+export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
+
+export const PROPOSAL_STATUSES = ['pending', 'accepted', 'rejected'] as const;
+export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
+
+export const PROPOSAL_LINK_TARGETS = ['project', 'task'] as const;
+export type ProposalLinkTarget = (typeof PROPOSAL_LINK_TARGETS)[number];
+
+// Above this, a link is applied without asking. A mention resolving to a project you already
+// have is the boring, obviously-right case, and asking about thirty of them a week is how a
+// review queue gets switched off — the volume risk is the real risk in #370. Only genuinely
+// new things (a commitment, a habit, a person) are ever queued.
+export const LINK_AUTO_ACCEPT_CONFIDENCE = 0.8;
+
 // A label is a short handle ("walked to the office"), not a sentence. Long enough for a
 // real project name, short enough that a model that starts narrating gets rejected.
 export const OBSERVATION_LABEL_MAX_LENGTH = 200;
