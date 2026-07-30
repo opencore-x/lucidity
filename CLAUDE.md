@@ -167,6 +167,19 @@ empty while the query is `status: 'success'`. For a chat, anchor to the bottom
 inset that makes content taller than the viewport while the offset stays at the top, so
 everything but the first row drops below the fold (and one test message won't reveal it).
 
+**An RN `<View>` wrapping the `Host` silently breaks the native large-title collapse.**
+react-native-screens drives `headerLargeTitle` by finding a scroll view in the screen's view
+hierarchy; interpose a `<View style={{flex:1}}>` between the screen and an `@expo/ui` `Host`
+and it never finds the SwiftUI `UIScrollView`, so the title sits frozen while rows slide
+underneath. That is the real cause of #190 — it was diagnosed as a UIKit limitation
+(expo/expo#40717) and worked around with `LargeTitleRow`, but `app/settings.tsx` never had
+the bug because it renders `Host` as the screen's root. **Fix is to delete the wrapper, not
+to rebuild the title.** The workaround costs layout too: a heading rendered as a list row
+sits below the List's top inset *and* above a full section gap, measuring 142pt from nav bar
+to first content against the native 64pt (iPhone 17 Pro). One caveat — iOS still won't draw
+the *small* inline title in this arrangement, so keep `useCollapsingTitle`'s `headerTitle`
+for that half. `app/journal/*` is the migrated example; six screens still use `LargeTitleRow`.
+
 **`headerLargeTitle: false` is required when a screen draws its own `LargeTitleRow`.** Omit
 it and the title renders twice — once natively, once in the list.
 
