@@ -49,19 +49,40 @@ const DESTINATIONS: Destination[] = [
 ];
 
 /**
+ * Things you *put in*, as opposed to ways of slicing what's already there.
+ *
+ * Kept as a separate row under its own heading rather than appended to DESTINATIONS,
+ * because that row's heading ("Tasks grouped by") is a promise about what's in it — the
+ * same reason Notes was moved out of it. A journal entry isn't a grouping of tasks either.
+ * Notes belongs here too whenever someone wants it back on the Dashboard.
+ */
+export const CAPTURE_DESTINATIONS: Destination[] = [
+  { id: 'journal', label: 'Journal', icon: 'mic.fill', href: '/journal' },
+];
+
+/**
  * Horizontally scrollable row of squircle shortcuts under the Deck.
  *
  * Scrollable rather than a fixed three-up grid because the set is meant to grow — the layout
  * shouldn't have to be renegotiated the first time a fourth destination earns a spot.
  */
-export function JumpRow({ scheme, inset }: { scheme: 'light' | 'dark'; inset: number }) {
+export function JumpRow({
+  scheme,
+  inset,
+  destinations = DESTINATIONS,
+}: {
+  scheme: 'light' | 'dark';
+  inset: number;
+  /** Defaults to the task groupings; pass `CAPTURE_DESTINATIONS` for the capture row. */
+  destinations?: Destination[];
+}) {
   const router = useRouter();
 
   return (
     <Host style={{ height: JUMP_ROW_HEIGHT }} colorScheme={scheme}>
       <ScrollView axes="horizontal" showsIndicators={false}>
         <HStack spacing={12} modifiers={[padding({ horizontal: inset, vertical: 4 })]}>
-          {DESTINATIONS.map((d) => (
+          {destinations.map((d) => (
             <Squircle
               key={d.id}
               label={d.label}
