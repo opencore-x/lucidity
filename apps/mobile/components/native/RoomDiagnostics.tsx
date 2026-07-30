@@ -14,7 +14,7 @@ import {
 } from '@/lib/roomClient';
 import type { TurnState } from '@/lib/flightRecorder';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
-import { useEnvStore, PROD_API_URL } from '@/stores/envStore';
+import { useEnvStore } from '@/stores/envStore';
 import { COLORS } from '@/lib/theme';
 
 /**
@@ -58,9 +58,9 @@ function dotColor(snap: RoomSnapshot | null): string {
   return GREEN;
 }
 
-/** The room's actually-dialed URL disagrees with where the room policy says it should be
- *  (always prod, unless the developer "room follows environment" override is on) → the
- *  socket hasn't re-dialed yet (stale bundle, or pre-relaunch). */
+/** The room's actually-dialed URL disagrees with the build's API host → the socket hasn't
+ *  re-dialed yet (stale bundle, or pre-relaunch). Both should always be the same host now
+ *  that the environment switch is gone. */
 function roomMismatch(roomTarget: string, snap: RoomSnapshot | null): boolean {
   return snap != null && roomWsUrl(roomTarget) !== snap.url;
 }
@@ -184,9 +184,6 @@ function buildDump(
   lines.push(`Lucid room diagnostics @ ${new Date(now).toISOString()}`);
   lines.push(`env: ${apiUrl}`);
   lines.push(
-    `room policy: ${roomTarget === PROD_API_URL ? 'always prod' : `follows env (${roomTarget})`}`
-  );
-  lines.push(
     `room: ${snap.url}${roomWsUrl(roomTarget) !== snap.url ? '  ⚠︎ MISMATCH — socket not on the room target' : ''}`
   );
   lines.push(
@@ -292,9 +289,9 @@ export function RoomDiagnostics({
   colors: { card: string; border: string };
 }) {
   const apiUrl = useEnvStore((s) => s.apiUrl());
-  const roomFollowsEnv = useEnvStore((s) => s.roomFollowsEnv);
   // Where the room policy says the socket SHOULD be — prod unless the dev override is on.
-  const roomTarget = roomFollowsEnv ? apiUrl : PROD_API_URL;
+  // Same host as REST, always — the room no longer has its own target.
+  const roomTarget = apiUrl;
   const [snap, setSnap] = React.useState<RoomSnapshot | null>(null);
   const [log, setLog] = React.useState<readonly RoomDiagEvent[]>([]);
   const [ledger, setLedger] = React.useState<readonly TurnRecord[]>([]);
@@ -447,10 +444,6 @@ export function RoomDiagnostics({
                   color={snap.daemonConnected ? GREEN : RED}
                 />
                 <Row label="env" value={apiUrl.replace(/^https?:\/\//, '')} />
-                <Row
-                  label="room policy"
-                  value={roomFollowsEnv ? 'follows environment' : 'always prod'}
-                />
                 <Row
                   label="room socket"
                   value={snap.url.replace(/^wss?:\/\//, '').replace('/api/room?role=phone', '')}

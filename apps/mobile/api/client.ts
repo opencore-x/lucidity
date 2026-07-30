@@ -1,14 +1,10 @@
 import { Platform } from 'react-native';
-import Constants from 'expo-constants';
-import { useEnvStore } from '@/stores/envStore';
+import { API_URL } from '@/stores/envStore';
 
-// Resolved per-request (not cached at module load) so the in-app environment toggle
-// takes effect immediately. Falls back to the build-time config if the store is empty.
+// Fixed by the build — there is no runtime environment switch any more, so this no
+// longer has to be re-resolved per request.
 const getApiUrl = () => {
-  const baseUrl =
-    useEnvStore.getState().apiUrl() ||
-    Constants.expoConfig?.extra?.apiUrl ||
-    'http://localhost:3001';
+  const baseUrl = API_URL;
   // Android emulator uses 10.0.2.2 to access host machine's localhost
   if (Platform.OS === 'android' && baseUrl.includes('localhost')) {
     return baseUrl.replace('localhost', '10.0.2.2');

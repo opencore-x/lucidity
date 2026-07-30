@@ -7,30 +7,23 @@ import type { WorkspaceMode } from '@lucidity/shared';
 export const PROD_API_URL = 'https://api.lucidity.my';
 const DEFAULT_DEV_URL = 'http://localhost:3001';
 
-export type ApiEnv = 'production' | 'development';
-
-// Seed defaults from the build so existing dev/prod builds behave unchanged until
-// the user overrides them: a production build (extra.apiUrl === PROD) defaults to
-// Production; any other build (a local dev build) defaults to Development and seeds
-// the dev URL from the build's .env. Persisted choices win after hydration.
+/**
+ * The API this build talks to, decided at build time and not switchable at runtime.
+ *
+ * There used to be a Settings picker (Development/Production + an editable dev URL) and
+ * a separate "room follows environment" toggle. All three are gone: a dev build already
+ * carries the dev URL from `.env` and a production build carries the prod one, so the
+ * switch only ever created ways for the app to be half-pointed at two backends — REST at
+ * one host and the room WebSocket at another, which is exactly the split that made live
+ * chat look broken while both halves were individually fine.
+ */
 const buildUrl = Constants.expoConfig?.extra?.apiUrl as string | undefined;
-const isProdBuild = buildUrl === PROD_API_URL;
+export const API_URL = buildUrl || DEFAULT_DEV_URL;
 
 interface EnvState {
-  env: ApiEnv;
-  devUrl: string;
-  /** Gates the developer-only Settings (API environment switch). */
-  developerMode: boolean;
   /** Reveals the hidden "Thinking Orbs" gallery in Settings, earned by tapping the version row
    *  five times. Persisted so, once found, it stays put for quick picks. */
   orbsUnlocked: boolean;
-  /**
-   * The Ask Lucid room is transport infra (like the Clerk key), decoupled from the
-   * REST switch: it always dials the prod relay so the phone and the Mac's daemon
-   * meet in ONE room, home or away. This override re-couples it to `env` for the
-   * rare case of developing the relay code itself against a local API.
-   */
-  roomFollowsEnv: boolean;
   /**
    * Where a coding session runs when its repo hasn't been given one explicitly (#121).
    *
@@ -63,11 +56,7 @@ interface EnvState {
   kokoroVoice: string;
   /** Selected downloadable on-device STT model id (#295/#296), or null for the Apple default. */
   sttModelId: string | null;
-  setEnv: (env: ApiEnv) => void;
-  setDevUrl: (devUrl: string) => void;
-  setDeveloperMode: (developerMode: boolean) => void;
   setOrbsUnlocked: (orbsUnlocked: boolean) => void;
-  setRoomFollowsEnv: (roomFollowsEnv: boolean) => void;
   setDefaultWorkspaceMode: (defaultWorkspaceMode: WorkspaceMode) => void;
   setVoiceMode: (voiceMode: boolean) => void;
   setVoiceHintSeen: (voiceHintSeen: boolean) => void;
@@ -76,7 +65,8 @@ interface EnvState {
   setKokoroEnabled: (kokoroEnabled: boolean) => void;
   setKokoroVoice: (kokoroVoice: string) => void;
   setSttModelId: (sttModelId: string | null) => void;
-  /** The active base URL for the API client. */
+  /** The base URL for the API client. Fixed by the build; kept as a function so the
+   *  many existing call sites don't have to change shape. */
   apiUrl: () => string;
 }
 
@@ -90,13 +80,7 @@ const secureStorage = {
 export const useEnvStore = create<EnvState>()(
   persist(
     (set, get) => ({
-      env: isProdBuild ? 'production' : 'development',
-      devUrl: isProdBuild ? DEFAULT_DEV_URL : (buildUrl ?? DEFAULT_DEV_URL),
-      // Dev builds default to developer mode on (dogfooding); prod builds off until
-      // the user opts in. Persisted, so the choice sticks after first launch.
-      developerMode: !isProdBuild,
       orbsUnlocked: false,
-      roomFollowsEnv: false,
       // The checkout, out of the box: the repos a new user has are the ones they're already
       // working in, so a turn should pick up the branch and the uncommitted work they left
       // there. Safe as a default because an in-place turn doesn't commit — it parks an undo
@@ -112,11 +96,7 @@ export const useEnvStore = create<EnvState>()(
       kokoroEnabled: false,
       kokoroVoice: 'heart',
       sttModelId: null,
-      setEnv: (env) => set({ env }),
-      setDevUrl: (devUrl) => set({ devUrl }),
-      setDeveloperMode: (developerMode) => set({ developerMode }),
       setOrbsUnlocked: (orbsUnlocked) => set({ orbsUnlocked }),
-      setRoomFollowsEnv: (roomFollowsEnv) => set({ roomFollowsEnv }),
       setDefaultWorkspaceMode: (defaultWorkspaceMode) => set({ defaultWorkspaceMode }),
       setVoiceMode: (voiceMode) => set({ voiceMode }),
       setVoiceHintSeen: (voiceHintSeen) => set({ voiceHintSeen }),
@@ -125,12 +105,12 @@ export const useEnvStore = create<EnvState>()(
       setKokoroEnabled: (kokoroEnabled) => set({ kokoroEnabled }),
       setKokoroVoice: (kokoroVoice) => set({ kokoroVoice }),
       setSttModelId: (sttModelId) => set({ sttModelId }),
-      apiUrl: () => (get().env === 'production' ? PROD_API_URL : get().devUrl),
+      apiUrl: () => API_URL,
     }),
     {
       name: 'lucidity-env',
       storage: createJSONStorage(() => secureStorage),
-      version: 1,
+      version: 2,
       /**
        * v0 → v1: move installs onto the new `in-place` workspace default. Without this only
        * fresh installs would get it — a persisted `'worktree'` would win forever.
@@ -142,18 +122,24 @@ export const useEnvStore = create<EnvState>()(
        * reach for this shape again; a future default change needs a "user has set this" flag.
        */
       migrate: (persisted, version) => {
-        const state = persisted as Partial<EnvState> | undefined;
+        let state = persisted as Partial<EnvState> | undefined;
         if (!state) return state;
-        if (version < 1) return { ...state, defaultWorkspaceMode: 'in-place' as WorkspaceMode };
+        if (version < 1) {
+          state = { ...state, defaultWorkspaceMode: 'in-place' as WorkspaceMode };
+        }
+        if (version < 2) {
+          // v1 → v2: the API-environment switch and the room-follows-environment toggle
+          // are gone. Strip them so a persisted blob can't keep pointing an install at a
+          // dev URL that no longer exists on this machine.
+          const { env, devUrl, developerMode, roomFollowsEnv, ...rest } =
+            state as Record<string, unknown>;
+          state = rest as Partial<EnvState>;
+        }
         return state;
       },
       // Persist only the user's choices (not the computed getter / actions).
       partialize: (state) => ({
-        env: state.env,
-        devUrl: state.devUrl,
-        developerMode: state.developerMode,
         orbsUnlocked: state.orbsUnlocked,
-        roomFollowsEnv: state.roomFollowsEnv,
         defaultWorkspaceMode: state.defaultWorkspaceMode,
         voiceMode: state.voiceMode,
         voiceHintSeen: state.voiceHintSeen,

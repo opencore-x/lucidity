@@ -4,7 +4,7 @@ import Constants from 'expo-constants';
 import { useAuth } from '@clerk/clerk-expo';
 import type { WorkspaceMode } from '@lucidity/shared';
 import { withSpokenReplyNudge } from '@lucidity/shared';
-import { useEnvStore, PROD_API_URL } from '@/stores/envStore';
+import { useEnvStore, API_URL } from '@/stores/envStore';
 import {
   LucidRoomClient,
   roomWsUrl,
@@ -75,15 +75,6 @@ export interface AskMessage {
    *  retires instead of lingering to spawn duplicate turns on every tap. The failed bubble (and its
    *  status line) stays as history — only the retry affordance goes. */
   resent?: boolean;
-}
-
-/** Resolve the REST API base the same way api/client.ts does (env toggle → build config → default). */
-function resolveApiUrl(): string {
-  return (
-    useEnvStore.getState().apiUrl() ||
-    (Constants.expoConfig?.extra?.apiUrl as string | undefined) ||
-    'http://localhost:3001'
-  );
 }
 
 const CHAT_SESSION = ''; // the general (no-repo) Chat session — the Lucid pod
@@ -289,8 +280,7 @@ function useLucidAskState() {
   // developer-mode "room follows environment" override re-couples it for the rare
   // case of developing the relay code itself; both inputs are subscribed so toggling
   // either re-dials the socket live (no relaunch).
-  const roomFollowsEnv = useEnvStore((s) => s.roomFollowsEnv);
-  const apiEnvUrl = useEnvStore((s) => s.apiUrl());
+
   // Settings lives outside LucidProvider, so the global default rides the env store rather
   // than this context — it's the one piece of coding state a non-Code screen has to write.
   const defaultWorkspaceMode = useEnvStore((s) => s.defaultWorkspaceMode);
@@ -298,10 +288,11 @@ function useLucidAskState() {
   // code default, not the user's — see the pinning effect below.
   const [envHydrated, setEnvHydrated] = React.useState(() => useEnvStore.persist.hasHydrated());
   React.useEffect(() => useEnvStore.persist.onFinishHydration(() => setEnvHydrated(true)), []);
-  const url = React.useMemo(
-    () => roomWsUrl(roomFollowsEnv ? resolveApiUrl() : PROD_API_URL),
-    [roomFollowsEnv, apiEnvUrl]
-  );
+  // The room now dials the SAME host as REST, always. It used to default to the prod
+  // relay regardless of the REST target, which meant a dev build had its API on one host
+  // and its socket on another — messages persisted locally but were pushed to a relay
+  // that knew nothing about them. One host or the split comes straight back.
+  const url = React.useMemo(() => roomWsUrl(API_URL), []);
 
   React.useEffect(() => {
     const client = new LucidRoomClient({
