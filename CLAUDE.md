@@ -216,6 +216,16 @@ UTC, and it reads as a data bug rather than a serialisation one. Format in SQL i
 `to_char(min(...), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`. Plain column selects are unaffected —
 this is only aggregates and raw fragments.
 
+**Adding a row to the tab bar's overflow menu white-screens the app.** `MENU_ITEMS` in
+`components/tabbar/MenuPanel.tsx` looks like plain data, but a *third* thing is sized to
+it: one hand-declared `useSharedValue` per row, with the open/close stagger unrolled at
+hardcoded indices. A fifth item renders `undefined.get()` and takes down the entire app
+with a red screen pointing at an animation file, nowhere near the line you edited.
+Typecheck and lint are both clean. The file's own comment warns about keeping `MENU_ITEMS`
+and `LucidTabBar`'s `OVERFLOW_ICONS` in step and doesn't mention the shared values at all —
+the cascade is a loop now, but add the `useSharedValue` too. Hooks can't be called in a
+loop over the list, so this can't be fully automatic.
+
 **A rejected write can still leave a row behind.** Anything that find-or-creates a parent
 *before* validating the child leaks empty parents: a journal POST rejected with 409 had
 already created the day, so a client replaying ids it didn't own could litter someone's
