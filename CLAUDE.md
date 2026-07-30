@@ -130,6 +130,15 @@ Traps that have each cost real debugging time. They share a shape: the code look
 correct, typecheck and lint pass, and the symptom points somewhere else entirely. Read
 this before concluding something is broken.
 
+**Keep this section fed.** When something costs you real time — especially when you were
+confidently wrong about it — add an entry. That's what earns a place here: non-obvious from
+the file you were editing, invisible to typecheck, and it misled you. Config that looks dead
+but is load-bearing; a library constraint you'd reasonably infer from the types and get
+wrong; a symptom that points at the wrong layer. Not ordinary bugs, and not anything a
+reader would find by opening the file. Lead with the *symptom*, then the cause, then the fix
+— whoever reads this arrives with a symptom, not a diagnosis. And say plainly when an
+earlier session got it wrong; that admission is the part that stops the next one repeating it.
+
 **The Lucid room ALWAYS dials `api.lucidity.my` — never the build's API host.** The Mac's
 daemon dials prod unconditionally, so if the phone's room socket follows the build instead,
 the two land in different rooms and Lucid goes "Your computer is offline". `roomFollowsEnv`
