@@ -21,6 +21,7 @@ import {
 import { Alert } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { EditableField } from '@/components/native/EditableField';
+import { Monogram } from '@/components/native/Monogram';
 import {
   useProjectMembers,
   useInviteMember,
@@ -59,16 +60,18 @@ export function ProjectShareSection({ project }: { project: Project }) {
   const updateAccess = useUpdateMemberAccess(projectId);
   const removeMember = useRemoveMember(projectId);
 
-  // Bumping the key remounts the email field, clearing it after a successful invite.
+  // Bumping the key remounts the invite field, clearing it after a successful invite.
   const [inviteKey, setInviteKey] = React.useState(0);
   const [inviteAccess, setInviteAccess] = React.useState<MemberAccess>('edit');
 
   const handleInvite = React.useCallback(
-    (email: string) => {
-      const trimmed = email.trim();
+    (identifier: string) => {
+      const trimmed = identifier.trim();
       if (!trimmed) return;
+      // One field, either kind of identifier. Classified server-side with the same shared
+      // helper, so the error the user sees matches the rule actually applied.
       invite.mutate(
-        { email: trimmed, access: inviteAccess },
+        { identifier: trimmed, access: inviteAccess },
         {
           onSuccess: () => setInviteKey((k) => k + 1),
           onError: (err) => {
@@ -141,17 +144,25 @@ export function ProjectShareSection({ project }: { project: Project }) {
           key={`invite-${inviteKey}`}
           value=""
           allowEmpty
-          placeholder="Invite by email…"
+          placeholder="Invite by @handle or email…"
           onCommit={handleInvite}
         />
 
         {members.map((m) => (
           <HStack key={m.userId} spacing={10}>
-            <Image systemName="person.crop.circle.fill" size={28} color={SECONDARY} />
+            <Monogram
+              name={m.name}
+              handle={m.handle}
+              avatarUrl={m.avatarUrl}
+              size={28}
+            />
             <VStack alignment="leading" spacing={1}>
               <Text>{m.name}</Text>
+              {/* Prefer the handle: it's how you'd address or invite them elsewhere, and
+                  showing a collaborator's email to every other member is more than the
+                  roster needs. Falls back to email for anyone without a handle yet. */}
               <Text modifiers={[font({ size: 13 }), foregroundStyle(SECONDARY)]}>
-                {m.email}
+                {m.handle ? `@${m.handle}` : m.email}
               </Text>
             </VStack>
             <Spacer />
