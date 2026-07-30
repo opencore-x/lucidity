@@ -213,7 +213,13 @@ router.get('/', async (c) => {
     unreadRows.map((r) => [r.conversationId, r.n]),
   );
 
-  const list = ids.map((id) => {
+  // Drop threads whose other participant no longer exists. `users` cascades to
+  // `conversation_participants`, so deleting an account leaves a one-sided DM behind —
+  // which rendered as a row labelled "Unknown" with a '?' avatar and nothing you could do
+  // with it. There's no one to message, so it isn't a conversation any more.
+  const alive = ids.filter((id) => otherByConversation.has(id));
+
+  const list = alive.map((id) => {
     const last = lastByConversation.get(id);
     return {
       id,
