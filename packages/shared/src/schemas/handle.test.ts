@@ -26,12 +26,12 @@ test('HandleSchema: canonicalises rather than rejecting case and @', () => {
 test('HandleSchema: accepts letters, numbers, underscores at the length bounds', () => {
   assert.equal(claim('abc').success, true);
   assert.equal(claim('a_1').success, true);
-  assert.equal(claim('a'.repeat(30)).success, true);
+  assert.equal(claim('a'.repeat(20)).success, true);
 });
 
 test('HandleSchema: rejects out-of-range lengths', () => {
   assert.equal(claim('ab').success, false);
-  assert.equal(claim('a'.repeat(31)).success, false);
+  assert.equal(claim('a'.repeat(21)).success, false);
 });
 
 test('HandleSchema: rejects characters that would break a URL or a mention', () => {
