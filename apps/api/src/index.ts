@@ -21,6 +21,7 @@ import publicRouter from './routes/public.js';
 import connectionRouter from './routes/connections.js';
 import conversationRouter from './routes/conversations.js';
 import journalRouter from './routes/journal.js';
+import proposalRouter from './routes/proposals.js';
 
 const app = new Hono();
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
@@ -56,6 +57,7 @@ app.route('/api/users', userRouter);
 app.route('/api/connections', connectionRouter);
 app.route('/api/conversations', conversationRouter);
 app.route('/api/journal', journalRouter);
+app.route('/api/proposals', proposalRouter);
 app.route('/api/projects', projectMemberRouter); // :id/members/* before /:id
 app.route('/api/projects', projectRouter);
 app.route('/api/milestones', milestoneRouter);

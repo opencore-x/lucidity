@@ -6,8 +6,14 @@ import {
   type AgentExecutor,
   type ExtractionCatalogue,
 } from '@lucidity/runtime';
-import { EXTRACTOR_VERSION } from '@lucidity/shared';
-import type { Project, Task, ConnectionWithUser } from '@lucidity/shared';
+import { EXTRACTOR_VERSION, LINK_AUTO_ACCEPT_CONFIDENCE } from '@lucidity/shared';
+import type {
+  Project,
+  Task,
+  ConnectionWithUser,
+  JournalObservation,
+  CreateProposal,
+} from '@lucidity/shared';
 import type { DaemonConfig } from '../config.js';
 import type { JobResult } from './runner.js';
 
@@ -97,6 +103,7 @@ export async function runExtraction(
   let extracted = 0;
   let observationCount = 0;
   let droppedCount = 0;
+  let proposed = 0;
   let failed = 0;
   let costUsd = 0;
   const notes: string[] = [];
@@ -141,14 +148,32 @@ export async function runExtraction(
         console.warn(`[extraction] dropped "${d.label}" — ${d.reason}`);
       }
 
-      await api.request(`/api/journal/segments/${segment.id}/observations`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          extractorVersion: version,
-          model,
-          observations,
-        }),
-      });
+      // A link the extractor isn't sure about must not be written as fact. Above the
+      // threshold it's the boring obviously-right case (a mention resolving to a project you
+      // already have) and asking about thirty a week is how a review queue gets switched off;
+      // below it, the link is stripped here and offered as a proposal instead. That is the
+      // whole "propose, never assert" rule, applied at the only point where it can be.
+      const asserted = observations.map((o) =>
+        o.confidence >= LINK_AUTO_ACCEPT_CONFIDENCE
+          ? o
+          : { ...o, projectId: null, taskId: null, personUserId: null },
+      );
+
+      const written = await api.request<{ observations: JournalObservation[] }>(
+        `/api/journal/segments/${segment.id}/observations`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({ extractorVersion: version, model, observations: asserted }),
+        },
+      );
+
+      proposed += await offerProposals(
+        api,
+        observations,
+        written.observations ?? [],
+        catalogue,
+        version,
+      );
 
       extracted += 1;
       observationCount += observations.length;
@@ -167,6 +192,7 @@ export async function runExtraction(
     `${observationCount} observation${observationCount === 1 ? '' : 's'} written.`,
   ];
   if (droppedCount > 0) lines.push(`${droppedCount} dropped (unquotable or duplicate).`);
+  if (proposed > 0) lines.push(`${proposed} waiting for you to accept or reject.`);
   if (failed > 0) lines.push(`${failed} failed:`, ...notes.map((n) => `  ${n}`));
 
   return { text: lines.join('\n'), costUsd: costUsd || undefined };
@@ -233,4 +259,86 @@ async function loadCatalogue(api: {
       ...(c.user.handle ? { hint: `@${c.user.handle}` } : {}),
     })),
   };
+}
+
+/**
+ * Turning what was read into things a person can say yes or no to.
+ *
+ * Two sources, and only two on purpose. A commitment ("I'll send the quote tomorrow") becomes
+ * a task proposal, because that is a thing you would otherwise have to remember to type. A
+ * low-confidence link becomes a link proposal, because the extractor guessed and a guess
+ * written as fact is the one failure this milestone is built to avoid.
+ *
+ * Everything else — activities, facts, confident links — is stored and never queued. Volume is
+ * the real risk in #370: a talkative day could throw off thirty proposals, and thirty
+ * notifications is a feature people switch off in a week.
+ */
+async function offerProposals(
+  api: { request<T>(endpoint: string, options?: RequestInit): Promise<T> },
+  resolved: { kind: string; label: string; confidence: number; startOffset: number; projectId?: string | null; taskId?: string | null }[],
+  written: JournalObservation[],
+  catalogue: ExtractionCatalogue,
+  version: string,
+): Promise<number> {
+  // The API mints ids, so the two lists are matched on the span they quote. `startOffset` is
+  // unique per (kind, span) after deduping, which is what makes this safe.
+  const idFor = (o: { kind: string; startOffset: number }) =>
+    written.find((w) => w.kind === o.kind && w.startOffset === o.startOffset)?.id;
+
+  const wanted: CreateProposal[] = [];
+
+  for (const o of resolved) {
+    const observationId = idFor(o);
+    if (!observationId) continue;
+
+    if (o.kind === 'commitment') {
+      wanted.push({
+        kind: 'task',
+        summary: o.label,
+        confidence: o.confidence,
+        payload: { title: o.label, ...(o.projectId ? { projectId: o.projectId } : {}) },
+        observationId,
+        source: `extractor-${version}`,
+      });
+      continue;
+    }
+
+    if (o.confidence >= LINK_AUTO_ACCEPT_CONFIDENCE) continue;
+
+    const target = o.projectId
+      ? ({ target: 'project' as const, id: o.projectId })
+      : o.taskId
+        ? ({ target: 'task' as const, id: o.taskId })
+        : null;
+    if (!target) continue;
+
+    const name =
+      (target.target === 'project' ? catalogue.projects : catalogue.tasks).find(
+        (e) => e.id === target.id,
+      )?.name ?? 'something you have';
+
+    wanted.push({
+      kind: 'link',
+      summary: `${o.label} — about ${name}?`,
+      confidence: o.confidence,
+      payload: { target: target.target, targetId: target.id, targetName: name },
+      observationId,
+      source: `extractor-${version}`,
+    });
+  }
+
+  let created = 0;
+  for (const proposal of wanted) {
+    try {
+      await api.request('/api/proposals', { method: 'POST', body: JSON.stringify(proposal) });
+      created += 1;
+    } catch (err) {
+      // A proposal that fails to save is not worth failing the segment over — the observation
+      // is stored either way, and the sweep re-offers on the next version bump.
+      console.warn(
+        `[extraction] could not offer "${proposal.summary}": ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+  return created;
 }
