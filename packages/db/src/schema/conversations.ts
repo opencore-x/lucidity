@@ -1,0 +1,111 @@
+import {
+  pgTable,
+  pgEnum,
+  uuid,
+  timestamp,
+  text,
+  unique,
+  index,
+} from 'drizzle-orm/pg-core';
+
+import { users } from './users.js';
+
+export const senderKindEnum = pgEnum('sender_kind', ['human', 'agent']);
+
+/**
+ * A conversation carries no title, type or owner — it's an id, and its participants
+ * are rows in `conversation_participants`.
+ *
+ * v1 only creates 2-participant DMs, but deliberately isn't shaped as userA/userB:
+ * that shape makes group threads a migration instead of just more rows, and it makes
+ * "find the DM between these two" a query with two orderings to worry about.
+ */
+export const conversations = pgTable('conversations', {
+  id: uuid('id').primaryKey(),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const conversationParticipants = pgTable(
+  'conversation_participants',
+  {
+    id: uuid('id').primaryKey(),
+    conversationId: uuid('conversation_id')
+      .references(() => conversations.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: uuid('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow(),
+  },
+  (table) => [
+    unique('conversation_participants_conversation_user_unique').on(
+      table.conversationId,
+      table.userId,
+    ),
+    // "List my conversations" starts here, so it's the hot path.
+    index('conversation_participants_user_idx').on(table.userId),
+  ],
+);
+
+export const messages = pgTable(
+  'messages',
+  {
+    id: uuid('id').primaryKey(),
+    conversationId: uuid('conversation_id')
+      .references(() => conversations.id, { onDelete: 'cascade' })
+      .notNull(),
+    senderUserId: uuid('sender_user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    // Reuses the harness's sender kinds. v1 writes only 'human'; 'agent' is what a
+    // mediated turn will be, and exists now so that doesn't need a migration.
+    senderKind: senderKindEnum('sender_kind').default('human').notNull(),
+    content: text('content').notNull(),
+    createdAt: timestamp('created_at').defaultNow(),
+  },
+  (table) => [
+    // Thread fetch and pagination both run (conversation, id) — ids are uuidv7 so
+    // they're already time-ordered, which is why pagination keys on id rather than
+    // createdAt: two messages in the same millisecond can't swap places between pages.
+    index('messages_conversation_id_idx').on(table.conversationId, table.id),
+  ],
+);
+
+/**
+ * Per-recipient delivery/read state — the ticks.
+ *
+ * A row per (message, recipient) rather than columns on `messages`, even though v1 is
+ * DMs only and columns would be simpler. In a DM the two shapes are equivalent; in a
+ * group thread "delivered" and "read" stop being single values, and the column version
+ * has to be migrated away under live data. This is the cheap version of that decision.
+ *
+ * The sender gets no row: their own message is trivially read by them, and skipping it
+ * keeps "who still hasn't seen this" a straight count of unread rows.
+ *
+ * Both timestamps are nullable and only ever move forward — null delivered means the
+ * recipient's client has never acknowledged it. Read implies delivered; nothing depends
+ * on that ordering being enforced, but a reader who sets read without delivered would
+ * make delivery counts wrong, so the API sets both.
+ */
+export const messageReceipts = pgTable(
+  'message_receipts',
+  {
+    id: uuid('id').primaryKey(),
+    messageId: uuid('message_id')
+      .references(() => messages.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: uuid('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    deliveredAt: timestamp('delivered_at'),
+    readAt: timestamp('read_at'),
+  },
+  (table) => [
+    unique('message_receipts_message_user_unique').on(
+      table.messageId,
+      table.userId,
+    ),
+    // Unread badge per user: "my receipts where readAt is null".
+    index('message_receipts_user_idx').on(table.userId),
+  ],
+);
