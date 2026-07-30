@@ -1,0 +1,436 @@
+import { Hono } from 'hono';
+import { uuidv7 } from 'uuidv7';
+import {
+  conversations,
+  conversationParticipants,
+  messages,
+  messageReceipts,
+  connections,
+  users,
+  eq,
+  and,
+  or,
+  sql,
+  desc,
+  asc,
+  inArray,
+  isNull,
+} from '@lucidity/db';
+import {
+  CreateConversationSchema,
+  CreateMessageSchema,
+} from '@lucidity/shared';
+import { db } from '../lib/db.js';
+import { getCurrentUser } from '../lib/auth.js';
+
+const router = new Hono();
+
+/**
+ * DM conversations.
+ *
+ * Two authorization rules, and they are not the same rule:
+ *   - to READ or POST in a conversation you must be a participant;
+ *   - to CREATE one you must have an ACCEPTED connection with the other person.
+ * Keeping them separate matters: removing a connection later must not retroactively
+ * lock someone out of a thread they were part of, or history disappears from under
+ * them. Participation is the durable fact; the connection is only the entry ticket.
+ */
+
+const MESSAGE_PAGE_SIZE = 50;
+
+/** Conversation ids the caller participates in. */
+async function myConversationIds(userId: string): Promise<string[]> {
+  const rows = await db
+    .select({ id: conversationParticipants.conversationId })
+    .from(conversationParticipants)
+    .where(eq(conversationParticipants.userId, userId));
+  return rows.map((r) => r.id);
+}
+
+/** Throws-free participation check. */
+async function isParticipant(
+  conversationId: string,
+  userId: string,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ id: conversationParticipants.id })
+    .from(conversationParticipants)
+    .where(
+      and(
+        eq(conversationParticipants.conversationId, conversationId),
+        eq(conversationParticipants.userId, userId),
+      ),
+    );
+  return Boolean(row);
+}
+
+/** Whether these two have an accepted connection, in either direction. */
+async function areConnected(a: string, b: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: connections.id })
+    .from(connections)
+    .where(
+      and(
+        eq(connections.status, 'accepted'),
+        or(
+          and(eq(connections.requesterId, a), eq(connections.addresseeId, b)),
+          and(eq(connections.requesterId, b), eq(connections.addresseeId, a)),
+        ),
+      ),
+    );
+  return Boolean(row);
+}
+
+// POST /api/conversations { handle } — find-or-create a DM.
+// Find-or-create rather than create, because the client asking "let me talk to @bob"
+// doesn't know whether a thread exists, and if it guessed, two taps would make two
+// threads for one relationship.
+router.post('/', async (c) => {
+  const user = await getCurrentUser(c);
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = CreateConversationSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+  const [target] = await db
+    .select({
+      id: users.id,
+      handle: users.handle,
+      name: users.name,
+      avatarUrl: users.avatarUrl,
+    })
+    .from(users)
+    .where(sql`lower(${users.handle}) = ${parsed.data.handle}`);
+
+  if (!target) return c.json({ error: 'User not found' }, 404);
+  if (target.id === user.id) {
+    return c.json({ error: 'You cannot message yourself' }, 400);
+  }
+  if (!(await areConnected(user.id, target.id))) {
+    return c.json({ error: 'You are not connected to that user' }, 403);
+  }
+
+  // An existing DM is a conversation both are in. With participants as rows rather
+  // than userA/userB columns, that's "conversations I'm in, intersected with
+  // conversations they're in" — no ordering to worry about.
+  const mine = await myConversationIds(user.id);
+  if (mine.length > 0) {
+    const [shared] = await db
+      .select({ id: conversationParticipants.conversationId })
+      .from(conversationParticipants)
+      .where(
+        and(
+          eq(conversationParticipants.userId, target.id),
+          inArray(conversationParticipants.conversationId, mine),
+        ),
+      );
+    if (shared) {
+      return c.json({ id: shared.id, otherUser: target, existing: true });
+    }
+  }
+
+  const conversationId = uuidv7();
+  await db.insert(conversations).values({ id: conversationId });
+  await db.insert(conversationParticipants).values([
+    { id: uuidv7(), conversationId, userId: user.id },
+    { id: uuidv7(), conversationId, userId: target.id },
+  ]);
+
+  return c.json(
+    { id: conversationId, otherUser: target, existing: false },
+    201,
+  );
+});
+
+// GET /api/conversations — list with last-message preview and unread count.
+router.get('/', async (c) => {
+  const user = await getCurrentUser(c);
+
+  const ids = await myConversationIds(user.id);
+  if (ids.length === 0) return c.json([]);
+
+  // The other participant of each thread.
+  const others = await db
+    .select({
+      conversationId: conversationParticipants.conversationId,
+      id: users.id,
+      handle: users.handle,
+      name: users.name,
+      avatarUrl: users.avatarUrl,
+    })
+    .from(conversationParticipants)
+    .innerJoin(users, eq(conversationParticipants.userId, users.id))
+    .where(
+      and(
+        inArray(conversationParticipants.conversationId, ids),
+        sql`${conversationParticipants.userId} <> ${user.id}`,
+      ),
+    );
+  const otherByConversation = new Map(others.map((o) => [o.conversationId, o]));
+
+  // Last message per conversation. DISTINCT ON is the one-query version of this;
+  // ordering by id (uuidv7, time-ordered) rather than createdAt so two messages in
+  // the same millisecond can't tie and pick arbitrarily.
+  const lastRows = await db
+    .select({
+      conversationId: messages.conversationId,
+      content: messages.content,
+      senderUserId: messages.senderUserId,
+      senderKind: messages.senderKind,
+      createdAt: messages.createdAt,
+    })
+    .from(messages)
+    .where(
+      sql`${messages.id} in (
+        select distinct on (m.conversation_id) m.id
+        from messages m
+        where m.conversation_id in ${ids}
+        order by m.conversation_id, m.id desc
+      )`,
+    );
+  const lastByConversation = new Map(
+    lastRows.map((m) => [m.conversationId, m]),
+  );
+
+  // Unread = my receipts with no readAt.
+  const unreadRows = await db
+    .select({
+      conversationId: messages.conversationId,
+      n: sql<number>`count(*)::int`,
+    })
+    .from(messageReceipts)
+    .innerJoin(messages, eq(messageReceipts.messageId, messages.id))
+    .where(
+      and(
+        eq(messageReceipts.userId, user.id),
+        isNull(messageReceipts.readAt),
+        inArray(messages.conversationId, ids),
+      ),
+    )
+    .groupBy(messages.conversationId);
+  const unreadByConversation = new Map(
+    unreadRows.map((r) => [r.conversationId, r.n]),
+  );
+
+  const list = ids.map((id) => {
+    const last = lastByConversation.get(id);
+    return {
+      id,
+      otherUser: otherByConversation.get(id) ?? null,
+      lastMessage: last
+        ? {
+            content: last.content,
+            senderUserId: last.senderUserId,
+            senderKind: last.senderKind,
+            createdAt: last.createdAt,
+          }
+        : null,
+      unreadCount: unreadByConversation.get(id) ?? 0,
+    };
+  });
+
+  // Most recently active first; a thread with no messages yet sorts by its own id so
+  // a just-created empty conversation still appears at the top where the user left it.
+  list.sort((a, b) => {
+    const at = a.lastMessage?.createdAt?.getTime() ?? 0;
+    const bt = b.lastMessage?.createdAt?.getTime() ?? 0;
+    if (at !== bt) return bt - at;
+    return a.id < b.id ? 1 : -1;
+  });
+
+  return c.json(list);
+});
+
+// GET /api/conversations/:id/messages?before=<id> — participants only, oldest-first
+// within the page. Pagination keys on the uuidv7 id, not createdAt.
+router.get('/:id/messages', async (c) => {
+  const user = await getCurrentUser(c);
+  const conversationId = c.req.param('id');
+
+  if (!(await isParticipant(conversationId, user.id))) {
+    // 404 rather than 403 — a non-participant shouldn't learn the thread exists.
+    return c.json({ error: 'Conversation not found' }, 404);
+  }
+
+  const before = c.req.query('before');
+  const limit = Math.min(
+    Number(c.req.query('limit')) || MESSAGE_PAGE_SIZE,
+    MESSAGE_PAGE_SIZE,
+  );
+
+  const rows = await db
+    .select({
+      id: messages.id,
+      conversationId: messages.conversationId,
+      senderUserId: messages.senderUserId,
+      senderKind: messages.senderKind,
+      content: messages.content,
+      createdAt: messages.createdAt,
+      authorHandle: users.handle,
+      authorName: users.name,
+      authorAvatarUrl: users.avatarUrl,
+    })
+    .from(messages)
+    .innerJoin(users, eq(messages.senderUserId, users.id))
+    .where(
+      before
+        ? and(
+            eq(messages.conversationId, conversationId),
+            sql`${messages.id} < ${before}`,
+          )
+        : eq(messages.conversationId, conversationId),
+    )
+    .orderBy(desc(messages.id))
+    .limit(limit);
+
+  // Fetched newest-first so the page is the newest `limit`; returned oldest-first
+  // because that's the order a thread renders in.
+  return c.json(rows.reverse());
+});
+
+// POST /api/conversations/:id/messages { content, id? } — send.
+// Accepts a client-supplied uuidv7 so an optimistic bubble keeps its identity and a
+// retry can't double-post. Without that, a flaky network turns one message into two.
+router.post('/:id/messages', async (c) => {
+  const user = await getCurrentUser(c);
+  const conversationId = c.req.param('id');
+
+  if (!(await isParticipant(conversationId, user.id))) {
+    return c.json({ error: 'Conversation not found' }, 404);
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = CreateMessageSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+  const clientId =
+    typeof body?.id === 'string' && body.id.length > 0 ? body.id : null;
+  if (clientId) {
+    const [existing] = await db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(eq(messages.id, clientId));
+    // Idempotent replay: same id, already stored. Return it rather than erroring, so
+    // a client that retried after a lost response converges instead of duplicating.
+    if (existing) {
+      const [full] = await db
+        .select()
+        .from(messages)
+        .where(eq(messages.id, clientId));
+      return c.json(full, 200);
+    }
+  }
+
+  const messageId = clientId ?? uuidv7();
+  const [created] = await db
+    .insert(messages)
+    .values({
+      id: messageId,
+      conversationId,
+      senderUserId: user.id,
+      senderKind: 'human',
+      content: parsed.data.content,
+    })
+    .returning();
+
+  // A receipt per OTHER participant. The sender gets none — their own message is
+  // trivially read by them, and omitting it keeps unread counts a plain row count.
+  const recipients = await db
+    .select({ userId: conversationParticipants.userId })
+    .from(conversationParticipants)
+    .where(
+      and(
+        eq(conversationParticipants.conversationId, conversationId),
+        sql`${conversationParticipants.userId} <> ${user.id}`,
+      ),
+    );
+  if (recipients.length > 0) {
+    await db.insert(messageReceipts).values(
+      recipients.map((r) => ({
+        id: uuidv7(),
+        messageId,
+        userId: r.userId,
+      })),
+    );
+  }
+
+  return c.json(created, 201);
+});
+
+// POST /api/conversations/:id/read — mark everything up to `upTo` (or all) as read.
+// Sets deliveredAt too when it's still null: a client that read a message obviously
+// received it, and leaving delivered null would make delivery counts wrong.
+router.post('/:id/read', async (c) => {
+  const user = await getCurrentUser(c);
+  const conversationId = c.req.param('id');
+
+  if (!(await isParticipant(conversationId, user.id))) {
+    return c.json({ error: 'Conversation not found' }, 404);
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const upTo = typeof body?.upTo === 'string' ? body.upTo : null;
+
+  const mine = db
+    .select({ id: messages.id })
+    .from(messages)
+    .where(
+      upTo
+        ? and(
+            eq(messages.conversationId, conversationId),
+            sql`${messages.id} <= ${upTo}`,
+          )
+        : eq(messages.conversationId, conversationId),
+    );
+
+  const now = new Date();
+  const updated = await db
+    .update(messageReceipts)
+    .set({
+      readAt: now,
+      deliveredAt: sql`coalesce(${messageReceipts.deliveredAt}, ${now})`,
+    })
+    .where(
+      and(
+        eq(messageReceipts.userId, user.id),
+        isNull(messageReceipts.readAt),
+        inArray(messageReceipts.messageId, mine),
+      ),
+    )
+    .returning({ messageId: messageReceipts.messageId });
+
+  return c.json({ read: updated.length });
+});
+
+// GET /api/conversations/:id/receipts — per-message state for MY sent messages, so
+// the thread can render ticks. Only the sender needs this, so it only reports on
+// messages the caller sent.
+router.get('/:id/receipts', async (c) => {
+  const user = await getCurrentUser(c);
+  const conversationId = c.req.param('id');
+
+  if (!(await isParticipant(conversationId, user.id))) {
+    return c.json({ error: 'Conversation not found' }, 404);
+  }
+
+  const rows = await db
+    .select({
+      messageId: messageReceipts.messageId,
+      userId: messageReceipts.userId,
+      deliveredAt: messageReceipts.deliveredAt,
+      readAt: messageReceipts.readAt,
+    })
+    .from(messageReceipts)
+    .innerJoin(messages, eq(messageReceipts.messageId, messages.id))
+    .where(
+      and(
+        eq(messages.conversationId, conversationId),
+        eq(messages.senderUserId, user.id),
+      ),
+    )
+    .orderBy(asc(messageReceipts.messageId));
+
+  return c.json(rows);
+});
+
+export default router;
