@@ -113,7 +113,11 @@ export const MENU_HEIGHT =
 export const SLOT_ROUTES: readonly (string | null)[] = [
   '(dashboard)',
   '(code)',
-  '(projects)',
+  // Chat took the slot Projects used to hold. Projects kept its MenuPanel row, which
+  // was always there, so nothing was orphaned — but that also means Projects is now a
+  // menu-ONLY destination and had to be added to `OVERFLOW_ICONS` in LucidTabBar.tsx,
+  // or its screen lights no slot at all.
+  '(chat)',
   '(search)',
   null,
 ];

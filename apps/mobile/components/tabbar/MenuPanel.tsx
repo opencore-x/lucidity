@@ -40,8 +40,8 @@ type MenuItemData = { icon: LucideIcon; label: string; href: string };
 
 const MENU_ITEMS: MenuItemData[] = [
   { icon: Sun, label: 'Today', href: '/today' },
-  // Projects also has its own tab, and keeps it. The tab is how you get there while browsing;
-  // this is how you get there from inside a pushed screen without walking back out first.
+  // Projects is menu-only since Chat took its tab slot, so this row is now the ONLY way to
+  // reach it. It was already here, which is why removing the tab orphaned nothing.
   { icon: FolderKanban, label: 'Projects', href: '/projects' },
   { icon: Flag, label: 'Milestones', href: '/milestones' },
   { icon: NotebookText, label: 'Notes', href: '/notes' },

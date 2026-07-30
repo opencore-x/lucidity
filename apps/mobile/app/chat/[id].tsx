@@ -1,0 +1,208 @@
+import * as React from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  FlatList,
+  Pressable,
+  KeyboardAvoidingView,
+  Platform,
+  ActivityIndicator,
+} from 'react-native';
+import { Stack, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useColorScheme } from '@/hooks/useColorScheme';
+import { COLORS } from '@/lib/theme';
+import { layout } from '@/lib/layout';
+import {
+  useMessages,
+  useSendMessage,
+  useMarkRead,
+  useTypingPing,
+  newMessageId,
+} from '@/hooks/useConversations';
+import { useMyUserId } from '@/hooks/useMe';
+import type { MessageWithAuthor } from '@lucidity/shared';
+
+const BLUE = '#0A84FF';
+const MUTED = '#8E8E93';
+
+/**
+ * A message with the client-only `pending` flag the optimistic path adds. Not part of
+ * the server shape, which is why it's a local intersection rather than a schema field.
+ */
+type ThreadMessage = MessageWithAuthor & { pending?: boolean };
+
+/**
+ * Whether this bubble is mine.
+ *
+ * The optimistic row is written with senderUserId 'me' because the composer doesn't
+ * know the real user id, and the server's copy that replaces it carries the true id.
+ * So "mine" has to accept both — checking only the real id would make an in-flight
+ * bubble jump sides for the instant before the ack lands.
+ */
+function isMine(m: ThreadMessage, myUserId: string | null): boolean {
+  return m.senderUserId === 'me' || (myUserId !== null && m.senderUserId === myUserId);
+}
+
+function Bubble({ message, mine }: { message: ThreadMessage; mine: boolean }) {
+  return (
+    <View
+      style={{
+        alignSelf: mine ? 'flex-end' : 'flex-start',
+        maxWidth: '78%',
+        marginVertical: 3,
+        marginHorizontal: 12,
+        paddingHorizontal: 14,
+        paddingVertical: 9,
+        borderRadius: 18,
+        backgroundColor: mine ? BLUE : 'rgba(120,120,128,0.20)',
+        // A message still in flight is dimmed rather than badged — the whole bubble
+        // reading as provisional is clearer than a small status glyph, and it needs no
+        // extra layout that would shift when the ack arrives.
+        opacity: message.pending ? 0.55 : 1,
+      }}>
+      <Text style={{ color: mine ? '#fff' : undefined, fontSize: 16 }}>
+        {message.content}
+      </Text>
+    </View>
+  );
+}
+
+export default function ThreadScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { colorScheme: scheme } = useColorScheme();
+  const insets = useSafeAreaInsets();
+
+  const myUserId = useMyUserId();
+  const { data, isLoading } = useMessages(id);
+  const send = useSendMessage(id ?? '');
+  const markRead = useMarkRead(id ?? '');
+  const pingTyping = useTypingPing(id);
+
+  const [draft, setDraft] = React.useState('');
+  const listRef = React.useRef<FlatList<ThreadMessage>>(null);
+
+  const messages = (data ?? []) as ThreadMessage[];
+
+  // The thread is open, so anything in it has been seen. Keyed on the newest message
+  // id rather than length so a replaced optimistic row doesn't re-trigger it.
+  const newestId = messages.length > 0 ? messages[messages.length - 1]!.id : null;
+  React.useEffect(() => {
+    if (!id || !newestId) return;
+    markRead.mutate(newestId);
+    // markRead is a stable mutation object per render of this hook; including it would
+    // re-run this on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, newestId]);
+
+  const onSubmit = React.useCallback(() => {
+    const content = draft.trim();
+    if (!content || !id) return;
+    // Clear before awaiting so the field empties on tap rather than after the round
+    // trip — the optimistic bubble is already carrying the text.
+    setDraft('');
+    send.mutate({ content, id: newMessageId() });
+  }, [draft, id, send]);
+
+  const onChangeDraft = React.useCallback(
+    (text: string) => {
+      setDraft(text);
+      if (text.length > 0) pingTyping();
+    },
+    [pingTyping],
+  );
+
+  const renderItem = React.useCallback(
+    ({ item }: { item: ThreadMessage }) => (
+      <Bubble message={item} mine={isMine(item, myUserId)} />
+    ),
+    [myUserId],
+  );
+
+  return (
+    <>
+      <Stack.Screen options={{ title: 'Chat', headerLargeTitle: false }} />
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
+        {isLoading ? (
+          <View style={[layout.flex1, { justifyContent: 'center' }]}>
+            <ActivityIndicator />
+          </View>
+        ) : (
+          <FlatList
+            ref={listRef}
+            data={messages}
+            keyExtractor={(m) => m.id}
+            renderItem={renderItem}
+            contentContainerStyle={{ paddingVertical: 12 }}
+            // A chat opens at the newest message. Maintaining position on content
+            // change keeps an arriving message from yanking the view while you're
+            // reading history further up.
+            maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+            onContentSizeChange={() =>
+              listRef.current?.scrollToEnd({ animated: false })
+            }
+            ListEmptyComponent={
+              <Text
+                style={{
+                  color: MUTED,
+                  textAlign: 'center',
+                  marginTop: 48,
+                }}>
+                Say something
+              </Text>
+            }
+          />
+        )}
+
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'flex-end',
+            gap: 8,
+            paddingHorizontal: 12,
+            paddingTop: 8,
+            paddingBottom: insets.bottom + 8,
+            borderTopWidth: 0.5,
+            borderTopColor: 'rgba(120,120,128,0.3)',
+          }}>
+          <TextInput
+            value={draft}
+            onChangeText={onChangeDraft}
+            placeholder="Message"
+            placeholderTextColor={MUTED}
+            multiline
+            style={{
+              flex: 1,
+              maxHeight: 120,
+              minHeight: 38,
+              paddingHorizontal: 14,
+              paddingTop: 9,
+              paddingBottom: 9,
+              borderRadius: 19,
+              backgroundColor: 'rgba(120,120,128,0.16)',
+              color: COLORS[scheme].foreground,
+              fontSize: 16,
+            }}
+            onSubmitEditing={onSubmit}
+          />
+          <Pressable
+            onPress={onSubmit}
+            disabled={draft.trim().length === 0}
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: 19,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: draft.trim().length > 0 ? BLUE : 'rgba(120,120,128,0.2)',
+            }}>
+            <Text style={{ color: '#fff', fontSize: 18, fontWeight: '600' }}>↑</Text>
+          </Pressable>
+        </View>
+      </KeyboardAvoidingView>
+    </>
+  );
+}

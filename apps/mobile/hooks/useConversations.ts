@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { uuidv7 } from 'uuidv7';
 import { conversationsApi } from '@/api/social';
 import type { ChatEvent } from '@/lib/roomClient';
+import { useChatTypingStore } from '@/stores/chatTypingStore';
 import type { ConversationSummary, MessageWithAuthor } from '@lucidity/shared';
 
 const listKey = ['conversations'] as const;
@@ -146,46 +147,30 @@ export function useTypingPing(conversationId: string | undefined) {
 }
 
 /** How long a typing indicator stays up without a refresh ping. Comfortably longer
- *  than the sender's throttle so a continuously-typing peer never flickers. */
+ *  than the sender's 3s throttle so a continuously-typing peer never flickers. */
 const TYPING_EXPIRY_MS = 5000;
 
 /**
- * Applies server-pushed chat frames to the React Query cache.
+ * Applies server-pushed chat frames to the React Query cache and the typing store.
  *
- * Call once, high up (alongside the room provider). Returns the set of conversation
- * ids someone is currently typing in.
+ * Returned as a plain callback rather than wired to component state, because the frame
+ * arrives on the room socket (owned by LucidProvider) while the UI that renders it may
+ * not be mounted. Typing therefore goes to a store; messages and receipts go to the
+ * query cache.
  *
- * Everything here is cache reconciliation, never a source of truth — each handler is
- * written so that dropping the frame entirely leaves the app correct-but-stale, which
- * is what makes a flaky socket a latency problem rather than a correctness one.
+ * Every branch is written so that dropping the frame leaves the app correct-but-stale
+ * rather than wrong — that's what keeps a flaky socket a latency problem instead of a
+ * correctness one.
  */
 export function useChatEventSink() {
   const queryClient = useQueryClient();
-  const [typingIn, setTypingIn] = useState<Record<string, number>>({});
 
-  // Expire stale indicators. Driven by a timer rather than a "stopped" frame because a
-  // stopped frame can be the one that gets dropped, and then the indicator sticks
-  // forever — the failure everyone has seen in some chat app.
-  useEffect(() => {
-    if (Object.keys(typingIn).length === 0) return;
-    const t = setInterval(() => {
-      const cutoff = Date.now() - TYPING_EXPIRY_MS;
-      setTypingIn((prev) => {
-        const next = Object.fromEntries(
-          Object.entries(prev).filter(([, at]) => at > cutoff),
-        );
-        return Object.keys(next).length === Object.keys(prev).length
-          ? prev
-          : next;
-      });
-    }, 1000);
-    return () => clearInterval(t);
-  }, [typingIn]);
-
-  const onChatEvent = useCallback(
+  return useCallback(
     (event: ChatEvent) => {
+      const { markTyping, clearTyping } = useChatTypingStore.getState();
+
       if (event.type === 'typing') {
-        setTypingIn((prev) => ({ ...prev, [event.conversationId]: Date.now() }));
+        markTyping(event.conversationId, Date.now());
         return;
       }
 
@@ -196,28 +181,24 @@ export function useChatEventSink() {
           (old) => {
             if (!old) return old; // thread not loaded — its own fetch will include this
             // Dedup by id. The sender also gets its own message back from the POST, and
-            // a reconnect can replay, so append-blindly would double bubbles.
+            // a reconnect can replay, so appending blindly would double bubbles.
             if (old.some((m) => m.id === message.id)) {
               return old.map((m) => (m.id === message.id ? message : m));
             }
             return [...old, message];
           },
         );
-        // The list needs a new preview, a bumped order and a fresh unread count —
-        // more than is worth patching by hand, so let it refetch.
+        // The list needs a new preview, a bumped order and a fresh unread count — more
+        // than is worth patching by hand, so let it refetch.
         queryClient.invalidateQueries({ queryKey: ['conversations'] });
-        // A message arriving means the sender isn't typing any more.
-        setTypingIn((prev) => {
-          if (!(conversationId in prev)) return prev;
-          const { [conversationId]: _drop, ...rest } = prev;
-          return rest;
-        });
+        // A message arriving means the sender has stopped typing.
+        clearTyping(conversationId);
         return;
       }
 
       if (event.type === 'read') {
-        // Ticks are rendered from the receipts query, so just refresh it for this
-        // thread rather than trying to mutate per-message state in place.
+        // Ticks render from the receipts query, so refresh that for this thread rather
+        // than trying to mutate per-message state in place.
         queryClient.invalidateQueries({
           queryKey: ['conversations', event.conversationId, 'receipts'],
         });
@@ -225,11 +206,21 @@ export function useChatEventSink() {
     },
     [queryClient],
   );
+}
 
-  return {
-    onChatEvent,
-    typingConversationIds: new Set(Object.keys(typingIn)),
-  };
+/**
+ * Expires stale typing indicators. Mount once, high up.
+ *
+ * Age-based rather than driven by a "stopped" frame, because that frame is the one that
+ * gets dropped — and then the indicator never clears.
+ */
+export function useTypingExpiry(): void {
+  useEffect(() => {
+    const t = setInterval(() => {
+      useChatTypingStore.getState().expireBefore(Date.now() - TYPING_EXPIRY_MS);
+    }, 1000);
+    return () => clearInterval(t);
+  }, []);
 }
 
 /** A client-side uuidv7 for an outgoing message — time-ordered, so an optimistic

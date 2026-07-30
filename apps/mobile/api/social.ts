@@ -21,6 +21,21 @@ export interface SentMessage extends MessageWithAuthor {
   undelivered?: string[];
 }
 
+/** The signed-in user as the API sees them. Distinct from Clerk's user: `id` here is
+ *  the Lucidity id that message/connection rows reference, and Clerk's id is not
+ *  interchangeable with it. */
+export interface Me {
+  id: string;
+  email: string;
+  name: string;
+  handle: string | null;
+  avatarUrl: string | null;
+}
+
+export const meApi = {
+  get: () => apiClient<Me>('/api/users/me'),
+};
+
 export const handlesApi = {
   available: (handle: string) =>
     apiClient<HandleAvailability>(

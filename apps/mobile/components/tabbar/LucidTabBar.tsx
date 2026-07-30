@@ -13,8 +13,9 @@ import { scheduleOnRN } from 'react-native-worklets';
 import {
   ChevronsUpDown,
   Flag,
-  Folder,
+  FolderKanban,
   LayoutGrid,
+  MessagesSquare,
   NotebookText,
   Search,
   Sun,
@@ -64,7 +65,7 @@ import {
  * rewritten, because the source of truth is expo-router's navigation state. Everything else —
  * material, gestures, deformation, menu morph — is kept as close to the original as it goes.
  *
- * Slot mapping: Dash, Code, Projects, Search, then a trailing chevron circle that toggles the menu
+ * Slot mapping: Dash, Code, Chat, Search, then a trailing chevron circle that toggles the menu
  * instead of navigating, then Lucid detached in the reference's search-button position. Lucid is
  * detached precisely because it is *not* a route — it fires the voice overlay on whatever screen
  * you're already reading, which is exactly what a native tab could never do (the navigator emits
@@ -78,7 +79,7 @@ import {
 const TABS: PillTab[] = [
   { icon: LayoutGrid, label: 'Dash' },
   { icon: Terminal, label: 'Code' },
-  { icon: Folder, label: 'Projects' },
+  { icon: MessagesSquare, label: 'Chat' },
   { icon: Search, label: 'Search' },
   // The circle. Not a route — toggles the menu. A double chevron rather than `⋯` (which said
   // "more of something" without saying where from, leaving the drag-up gesture with no affordance)
@@ -95,12 +96,15 @@ const TABS: PillTab[] = [
  * you'd drilled past it. When the focused path is one of these, the chevron circle wears the
  * destination's icon instead and takes the highlight, so the bar always says where you are.
  *
- * Projects is deliberately absent: it keeps its own tab, which already carries the cue — the same
- * reason it's the one menu row that maps to a slot. Icons mirror MenuPanel's MENU_ITEMS; keep the
- * two in step (the symptom of drift is only a missing morph, never a crash).
+ * Projects belongs here now. It used to be deliberately absent because it had its own tab that
+ * carried the cue by itself — Chat took that slot, so Projects became menu-only and without an
+ * entry here its screen would light nothing at all and the bar would stop saying where you are.
+ * Icons mirror MenuPanel's MENU_ITEMS; keep the two in step (the symptom of drift is only a
+ * missing morph, never a crash).
  */
 const OVERFLOW_ICONS: Partial<Record<string, LucideIcon>> = {
   '/today': Sun,
+  '/projects': FolderKanban,
   '/milestones': Flag,
   '/notes': NotebookText,
 };
