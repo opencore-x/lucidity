@@ -23,7 +23,9 @@ import {
   lineLimit,
   contentShape,
   shapes,
+  listSectionMargins,
 } from '@/lib/ui/modifiers';
+import { LARGE_TITLE_CONTENT_GAP } from '@/lib/headerConfig';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { useRouter } from 'expo-router';
@@ -169,7 +171,10 @@ export default function SettingsScreen() {
           padding({ horizontal: gutter }),
         ]}>
         {me?.handle ? (
-          <Section>
+          <Section
+            modifiers={[
+              listSectionMargins({ length: LARGE_TITLE_CONTENT_GAP, edges: 'top' }),
+            ]}>
             <AccountRow
               name={me.name}
               handle={me.handle}
@@ -180,7 +185,15 @@ export default function SettingsScreen() {
           </Section>
         ) : null}
 
-        <Section title="Lucid">
+        {/* Carries the top gap only when the account card above it isn't rendered — the
+            air belongs under the large title, not between two sections. */}
+        <Section
+          title="Lucid"
+          modifiers={
+            me?.handle
+              ? []
+              : [listSectionMargins({ length: LARGE_TITLE_CONTENT_GAP, edges: 'top' })]
+          }>
           <NavRow
             systemImage="waveform"
             label="Voice"
