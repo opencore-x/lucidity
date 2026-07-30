@@ -50,10 +50,15 @@ function PersonRow({
   connection,
   trailing,
   onPress,
+  onViewProfile,
 }: {
   connection: ConnectionWithUser;
   trailing?: React.ReactNode;
   onPress?: () => void;
+  /** Tapping the avatar or the @handle opens the profile, while tapping the rest of the
+   *  row does the row's main action. Keeps "look at who this is" reachable without
+   *  turning every row into a menu. */
+  onViewProfile?: () => void;
 }) {
   const handle = connection.user?.handle
     ? `@${connection.user.handle}`
@@ -64,10 +69,25 @@ function PersonRow({
       modifiers={
         onPress ? [contentShape(shapes.rectangle()), onTapGesture(onPress)] : []
       }>
-      <Image systemName="person.crop.circle.fill" size={30} color={MUTED} />
+      <Image
+        systemName="person.crop.circle.fill"
+        size={30}
+        color={MUTED}
+        modifiers={
+          onViewProfile
+            ? [contentShape(shapes.rectangle()), onTapGesture(onViewProfile)]
+            : []
+        }
+      />
       <VStack spacing={1} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
         <UIText
-          modifiers={[lineLimit(1), frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+          modifiers={[
+            lineLimit(1),
+            frame({ maxWidth: Infinity, alignment: 'leading' }),
+            ...(onViewProfile
+              ? [contentShape(shapes.rectangle()), onTapGesture(onViewProfile)]
+              : []),
+          ]}>
           {handle}
         </UIText>
         {connection.user?.name ? (
@@ -122,6 +142,13 @@ export default function ConnectionsScreen() {
       },
     });
   }, [handleDraft, request]);
+
+  const viewProfile = React.useCallback(
+    (connection: ConnectionWithUser) => {
+      if (connection.user?.handle) router.push(`/profile/${connection.user.handle}`);
+    },
+    [router],
+  );
 
   const onOpenChat = React.useCallback(
     (connection: ConnectionWithUser) => {
@@ -182,6 +209,7 @@ export default function ConnectionsScreen() {
                   <PersonRow
                     key={c.id}
                     connection={c}
+                    onViewProfile={() => viewProfile(c)}
                     trailing={
                       <HStack spacing={12}>
                         <UIText
@@ -213,6 +241,7 @@ export default function ConnectionsScreen() {
                   <PersonRow
                     key={c.id}
                     connection={c}
+                    onViewProfile={() => viewProfile(c)}
                     trailing={
                       <UIText
                         modifiers={[
@@ -236,6 +265,7 @@ export default function ConnectionsScreen() {
                     key={c.id}
                     connection={c}
                     onPress={() => onOpenChat(c)}
+                    onViewProfile={() => viewProfile(c)}
                     trailing={
                       <UIText
                         modifiers={[
