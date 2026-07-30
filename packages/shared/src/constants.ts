@@ -62,13 +62,16 @@ export const CONNECTION_STATUS_VALUES = ['pending', 'accepted'] as const;
 // handle, stored as 'ankit'. The DB holds the canonical form under a case-insensitive
 // unique index; `normalizeHandle` is the single place that canonicalises.
 export const HANDLE_MIN_LENGTH = 3;
-export const HANDLE_MAX_LENGTH = 30;
+// 20, matching the social concept's stated rule ("3–20 letters, numbers or
+// underscores"). The DB column is varchar(30) and stays that way — a wider column with a
+// narrower validator costs nothing and leaves room to relax the rule without a migration.
+export const HANDLE_MAX_LENGTH = 20;
 
 // Lowercase alphanumerics and underscores. Case is normalised before validation, so
 // this pattern only ever sees canonical input — an uppercase handle is not rejected,
 // it is lowercased first. Paired with a "not all underscores" refinement in
 // HandleSchema, since '___' matches this but is not a name.
-export const HANDLE_PATTERN = /^[a-z0-9_]{3,30}$/;
+export const HANDLE_PATTERN = /^[a-z0-9_]{3,20}$/;
 
 // Handles that cannot be claimed. Two distinct reasons, both real:
 //
