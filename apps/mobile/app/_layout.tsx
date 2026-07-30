@@ -112,6 +112,7 @@ function Routes() {
               than living inside the (chat) group, so its composer owns the bottom of the
               screen instead of competing with the tab bar for it. */}
           <Stack.Screen name="chat/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="profile/[handle]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen
             name="settings"
             options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'Settings' }}
