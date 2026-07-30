@@ -30,6 +30,21 @@ import { NATIVE_FONTS } from './fonts';
  * because it IS content, not because we move it) and this drives the inline nav-bar title's
  * opacity to cross-fade in as the heading leaves. Same two-part shape as the system's.
  *
+ * ── UPDATE (journal, 2026-07-31): the diagnosis above is only half right. ────────────────
+ * react-native-screens fails to find the SwiftUI scroll view when an RN `<View>` is
+ * interposed between the screen and the `Host`. Render the `Host` as the screen's ROOT view
+ * and the NATIVE `headerLargeTitle` collapses correctly over an @expo/ui `List` — which is
+ * why `app/settings.tsx` (Host at the root, no wrapper) never needed this at all.
+ *
+ * That matters because `LargeTitleRow` is expensive: a real list row sits below the List's
+ * top inset and above a full section gap, so the nav-bar-to-content distance is 142pt
+ * against the native 64pt. Measured on an iPhone 17 Pro.
+ *
+ * `app/journal/*` now uses the native large title and imports ONLY `useCollapsingTitle`, for
+ * the one piece iOS still doesn't draw in that arrangement: the small inline title. The six
+ * screens still importing `LargeTitleRow` should migrate the same way — drop their wrapper
+ * `<View>`, drop the row, keep the hook.
+ *
  * The callback is a worklet, so the fade runs on the UI thread and stays smooth without a
  * JS-thread round-trip per frame.
  *
