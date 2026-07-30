@@ -7,6 +7,20 @@ import { unauthorizedError } from './errors.js';
 import { getUserByApiKey } from './apiKeyAuth.js';
 
 /**
+ * Whether this request authenticated with an API key (`Bearer luc_…`) rather than a Clerk
+ * JWT. Used to decide whether a caller is even ALLOWED to claim agent authorship: a
+ * Clerk-authenticated phone or web session is a person by definition and can never
+ * declare itself an agent, so `author_kind` can't be forged from the app.
+ *
+ * Note what this deliberately does NOT do: it doesn't equate "API key" with "agent". API
+ * keys are also how iOS Shortcuts capture tasks, and that's a human. The key only unlocks
+ * the claim; the caller still has to make it.
+ */
+export function callerUsedApiKey(c: Context): boolean {
+  return c.req.header('Authorization')?.startsWith('Bearer luc_') ?? false;
+}
+
+/**
  * Get current authenticated user from Clerk context or API key.
  * Creates user in DB on first login (just-in-time sync for Clerk).
  * Throws AppError if not authenticated.

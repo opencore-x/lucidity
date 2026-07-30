@@ -92,6 +92,13 @@
       "when": 1785395182543,
       "tag": "0012_third_retro_girl",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1785409124635,
+      "tag": "0013_curly_harpoon",
+      "breakpoints": true
     }
   ]
 }

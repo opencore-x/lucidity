@@ -10,6 +10,16 @@ import { tasks } from './tasks.js';
 
 export const commentSourceEnum = pgEnum('comment_source', ['user', 'claude']);
 
+/**
+ * Who wrote a comment: a person, or Lucid acting on their behalf.
+ *
+ * A NEW enum rather than widening `comment_source` in place — drizzle-kit #4944 tries to
+ * drop and recreate an edited pgEnum and fails. `source` stays for back-compat (the web
+ * task panel still reads it) but is legacy: `author_kind` is the one to branch on, and
+ * both are now derived server-side from how the caller authenticated.
+ */
+export const authorKindEnum = pgEnum('author_kind', ['human', 'agent']);
+
 export const comments = pgTable('comments', {
   id: uuid('id').primaryKey(),
   taskId: uuid('task_id')
@@ -20,6 +30,7 @@ export const comments = pgTable('comments', {
     .notNull(),
   content: text('content').notNull(),
   source: commentSourceEnum('source').default('user').notNull(),
+  authorKind: authorKindEnum('author_kind').default('human').notNull(),
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),
 });
