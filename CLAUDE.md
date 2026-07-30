@@ -180,6 +180,15 @@ to first content against the native 64pt (iPhone 17 Pro). One caveat — iOS sti
 the *small* inline title in this arrangement, so keep `useCollapsingTitle`'s `headerTitle`
 for that half. `app/journal/*` is the migrated example; six screens still use `LargeTitleRow`.
 
+**`padding` on a `List` resizes the List, and its background stops filling the screen.** It
+insets the *frame*, not the content, so the grouped background shrinks with it and the bare
+screen shows through as a border down the sides and under the content — reported as "a bar
+that looks weird", which points nowhere near the modifier that caused it. It only shows up
+where the list doesn't cover the whole screen, so a long list hides it. `padding` on a
+`Section` is no good either: that inflates the section's rows (a 71pt row became 83pt)
+rather than adding space above it. To put air above a section use
+`listSectionMargins({ length: N, edges: 'top' })`.
+
 **`headerLargeTitle: false` is required when a screen draws its own `LargeTitleRow`.** Omit
 it and the title renders twice — once natively, once in the list.
 
