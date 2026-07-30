@@ -2,19 +2,20 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { uuidv7 } from 'uuidv7';
 import { db } from '../lib/db.js';
-import { projectMembers, users, eq, and } from '@lucidity/db';
-import { MEMBER_ACCESS_VALUES } from '@lucidity/shared';
+import { projectMembers, users, eq, and, sql } from '@lucidity/db';
+import {
+  MEMBER_ACCESS_VALUES,
+  InviteProjectMemberSchema,
+  classifyInvitee,
+} from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
 import { assertProjectAccess, assertProjectOwner } from '../lib/authz.js';
 
 const router = new Hono();
 
-// v1 invites an EXISTING user by email; default access lets a collaborator
-// work the project immediately. (@handle picker + pending invites: Social milestone.)
-const InviteSchema = z.object({
-  email: z.string().email(),
-  access: z.enum(MEMBER_ACCESS_VALUES).default('edit'),
-});
+// Invites an EXISTING user by @handle or email; default access lets a collaborator work
+// the project immediately. Pending invites for people without an account yet are #359.
+const InviteSchema = InviteProjectMemberSchema;
 
 const UpdateAccessSchema = z.object({
   access: z.enum(MEMBER_ACCESS_VALUES),
@@ -35,6 +36,7 @@ router.get('/:id/members', async (c) => {
       name: users.name,
       email: users.email,
       avatarUrl: users.avatarUrl,
+      handle: users.handle,
     })
     .from(projectMembers)
     .innerJoin(users, eq(projectMembers.userId, users.id))
@@ -43,7 +45,8 @@ router.get('/:id/members', async (c) => {
   return c.json(members);
 });
 
-// POST /api/projects/:id/members { email, access } — owner-only.
+// POST /api/projects/:id/members { identifier, access } — owner-only. `identifier` is an
+// @handle or an email; see classifyInvitee for why both are accepted.
 router.post('/:id/members', async (c) => {
   const user = await getCurrentUser(c);
   const projectId = c.req.param('id');
@@ -53,11 +56,33 @@ router.post('/:id/members', async (c) => {
   const parsed = InviteSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
+  // Same classifier the client uses, so the two can't disagree about what was typed.
+  const who = classifyInvitee(parsed.data.identifier);
+  if (!who) {
+    return c.json({ error: 'Enter an @handle or an email address' }, 400);
+  }
+
   const [invitee] = await db
     .select()
     .from(users)
-    .where(eq(users.email, parsed.data.email));
-  if (!invitee) return c.json({ error: 'No user with that email' }, 404);
+    .where(
+      who.kind === 'handle'
+        ? sql`lower(${users.handle}) = ${who.handle}`
+        : eq(users.email, who.email),
+    );
+  if (!invitee) {
+    // Name what was actually looked for — "no user with that email" when the person typed
+    // a handle sent one session hunting the wrong thing.
+    return c.json(
+      {
+        error:
+          who.kind === 'handle'
+            ? `No one is using @${who.handle}`
+            : 'No user with that email',
+      },
+      404,
+    );
+  }
 
   if (invitee.id === project.userId) {
     return c.json({ error: 'The owner already has full access' }, 400);
@@ -91,6 +116,7 @@ router.post('/:id/members', async (c) => {
       name: invitee.name,
       email: invitee.email,
       avatarUrl: invitee.avatarUrl,
+      handle: invitee.handle,
     },
     201,
   );

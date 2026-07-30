@@ -103,6 +103,7 @@ export {
   UpdateProjectMemberSchema,
   ProjectMemberWithUserSchema,
   InviteProjectMemberSchema,
+  classifyInvitee,
 } from './schemas/projectMember.js';
 
 export {
