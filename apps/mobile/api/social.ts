@@ -1,6 +1,9 @@
 import { apiClient } from './client';
 import type {
   PublicUser,
+  PublicProfile,
+  SharedProject,
+  UpdateProfile,
   ConnectionWithUser,
   ConversationSummary,
   MessageWithAuthor,
@@ -30,10 +33,19 @@ export interface Me {
   name: string;
   handle: string | null;
   avatarUrl: string | null;
+  bio: string | null;
 }
 
 export const meApi = {
   get: () => apiClient<Me>('/api/users/me'),
+
+  /** Name and bio only. A handle change goes through `handlesApi.claim` — it can fail
+   *  with 409 in a way neither of these can, so they don't share an endpoint. */
+  update: (patch: UpdateProfile) =>
+    apiClient<Me>('/api/users/me', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
 };
 
 export const handlesApi = {
@@ -49,7 +61,14 @@ export const handlesApi = {
     }),
 
   byHandle: (handle: string) =>
-    apiClient<PublicUser>(`/api/users/by-handle/${encodeURIComponent(handle)}`),
+    apiClient<PublicProfile>(`/api/users/by-handle/${encodeURIComponent(handle)}`),
+
+  /** Projects the caller and this person are both in. `access` is the CALLER's — see
+   *  SharedProjectSchema for why it isn't theirs. */
+  sharedProjects: (handle: string) =>
+    apiClient<SharedProject[]>(
+      `/api/users/by-handle/${encodeURIComponent(handle)}/shared-projects`,
+    ),
 };
 
 export const connectionsApi = {

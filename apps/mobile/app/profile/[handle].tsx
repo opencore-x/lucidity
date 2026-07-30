@@ -8,6 +8,8 @@ import {
   VStack,
   HStack,
   Image,
+  Spacer,
+  Button,
   Text as UIText,
 } from '@expo/ui/swift-ui';
 import {
@@ -20,6 +22,8 @@ import {
   onTapGesture,
   lineLimit,
   padding,
+  buttonStyle,
+  multilineTextAlignment,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
@@ -34,13 +38,22 @@ import {
   useRequestConnection,
   useAcceptConnection,
   useRemoveConnection,
+  useSharedProjects,
 } from '@/hooks/useConnections';
 import { useOpenConversation } from '@/hooks/useConversations';
 import { Monogram } from '@/components/native/Monogram';
-import type { ConnectionWithUser } from '@lucidity/shared';
+import type { ConnectionWithUser, ProjectAccess } from '@lucidity/shared';
 
 const MUTED = '#8E8E93';
 const BLUE = '#0A84FF';
+
+/** How the viewer's own access reads in a row. Never the other person's — the endpoint
+ *  answers with yours on purpose. */
+const ACCESS_LABEL: Record<ProjectAccess, string> = {
+  owner: 'Owner',
+  edit: 'Can edit',
+  view: 'Can view',
+};
 
 /**
  * The relationship between the viewer and the profile they're looking at, which is what
@@ -87,6 +100,38 @@ function ActionRow({
         {label}
       </UIText>
     </HStack>
+  );
+}
+
+/** A grouped-list nav row: label, chevron, whole row tappable. Matches the Settings
+ *  idiom so "Edit Profile" reads as a place rather than as another action button. */
+function NavRow({
+  label,
+  systemImage,
+  accent,
+  chevron,
+  onPress,
+}: {
+  label: string;
+  systemImage: React.ComponentProps<typeof Image>['systemName'];
+  accent: string;
+  chevron: string;
+  onPress: () => void;
+}) {
+  return (
+    <Button onPress={onPress} modifiers={[buttonStyle('plain')]}>
+      <HStack spacing={12}>
+        <Image
+          systemName={systemImage}
+          size={17}
+          color={accent}
+          modifiers={[frame({ width: 26, alignment: 'center' })]}
+        />
+        <UIText>{label}</UIText>
+        <Spacer />
+        <Image systemName="chevron.right" size={13} color={chevron} />
+      </HStack>
+    </Button>
   );
 }
 
@@ -138,6 +183,17 @@ export default function ProfileScreen() {
   // callback: the React Compiler can't preserve the memoization when the dependency is
   // an optional member expression but the body dereferences it after a guard.
   const personHandle = person?.handle ?? null;
+  const isSelf = relationship.kind === 'self';
+
+  // Skipped on your own profile: the server answers [] there, and asking anyway would
+  // flash an empty section on the screen you look at most.
+  const shared = useSharedProjects(personHandle, !isSelf);
+  const sharedProjects = shared.data ?? [];
+
+  // Only ever your own — the by-handle lookup deliberately withholds email, so this
+  // can't leak: it comes from /users/me and is rendered only when you're looking at
+  // yourself.
+  const myEmail = isSelf ? (me.data?.email ?? null) : null;
 
   const onMessage = React.useCallback(() => {
     if (!personHandle) return;
@@ -255,6 +311,24 @@ export default function ProfileScreen() {
                         ]}>
                         {`@${person!.handle}`}
                       </UIText>
+                      {person!.bio ? (
+                        <UIText
+                          modifiers={[
+                            font({ size: 15 }),
+                            // Named on purpose: `undefined` here is flat black in RN,
+                            // not the adaptive label colour, which is invisible in dark
+                            // mode and perfect in light.
+                            foregroundStyle(COLORS[scheme].foreground),
+                            lineLimit(2),
+                            // Centre the wrapped SECOND line too: frame alignment only
+                            // centres the text block, not the lines inside it.
+                            multilineTextAlignment('center'),
+                            padding({ horizontal: 24 }),
+                            frame({ maxWidth: Infinity, alignment: 'center' }),
+                          ]}>
+                          {person!.bio}
+                        </UIText>
+                      ) : null}
                       {relationship.kind === 'connected' ? (
                         <HStack spacing={5}>
                           <Image
@@ -275,19 +349,72 @@ export default function ProfileScreen() {
                     <Section>
                       <ActionRow {...action} />
                     </Section>
-                  ) : (
-                    <Section>
-                      <UIText
-                        modifiers={[
-                          foregroundStyle(MUTED),
-                          font({ size: 14 }),
-                          frame({ maxWidth: Infinity, alignment: 'center' }),
-                          padding({ vertical: 8 }),
-                        ]}>
-                        This is you
-                      </UIText>
+                  ) : null}
+
+                  {/* Your own profile. It used to say "This is you" — accurate and
+                      useless. What you actually want here is to change what everyone
+                      else just read, and your email, which is the one thing on this
+                      screen nobody else can see. */}
+                  {isSelf ? (
+                    <>
+                      <Section>
+                        <NavRow
+                          label="Edit Profile"
+                          systemImage="pencil"
+                          accent={BLUE}
+                          chevron={scheme === 'dark' ? '#5B5B5F' : '#C7C7CC'}
+                          onPress={() => router.push('/profile/edit')}
+                        />
+                      </Section>
+                      {myEmail ? (
+                        <Section
+                          footer={
+                            <UIText>
+                              Only you can see your email. Everyone else sees your name,
+                              @handle and bio.
+                            </UIText>
+                          }>
+                          <HStack spacing={12}>
+                            <UIText modifiers={[foregroundStyle(MUTED)]}>Email</UIText>
+                            <Spacer />
+                            <UIText modifiers={[foregroundStyle(MUTED), lineLimit(1)]}>
+                              {myEmail}
+                            </UIText>
+                          </HStack>
+                        </Section>
+                      ) : null}
+                    </>
+                  ) : null}
+
+                  {/* Shared with you — the only place the social layer reaches back into
+                      the work. Hidden rather than shown empty: "no projects in common"
+                      is a fact nobody needs stated. */}
+                  {sharedProjects.length > 0 ? (
+                    <Section title="Shared with you">
+                      {sharedProjects.map((p) => (
+                        <HStack
+                          key={p.id}
+                          spacing={12}
+                          modifiers={[
+                            contentShape(shapes.rectangle()),
+                            onTapGesture(() => router.push(`/project/${p.id}`)),
+                          ]}>
+                          <Image
+                            key={p.color ?? 'none'}
+                            systemName="circle.fill"
+                            size={12}
+                            color={p.color ?? MUTED}
+                          />
+                          <UIText modifiers={[lineLimit(1)]}>{p.name}</UIText>
+                          <Spacer />
+                          <UIText
+                            modifiers={[font({ size: 14 }), foregroundStyle(MUTED)]}>
+                            {ACCESS_LABEL[p.access]}
+                          </UIText>
+                        </HStack>
+                      ))}
                     </Section>
-                  )}
+                  ) : null}
 
                   {relationship.kind === 'connected' ? (
                     <Section>

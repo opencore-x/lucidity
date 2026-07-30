@@ -48,6 +48,22 @@ export function useHandleLookup(handle: string | null) {
   });
 }
 
+/**
+ * The projects you and this person are both in — the "Shared with you" section.
+ *
+ * Keyed off the handle rather than the user id so it invalidates naturally with the
+ * lookup above. Not run for your own handle: the server answers [] there, but skipping
+ * the call means the section never flashes empty on your own profile.
+ */
+export function useSharedProjects(handle: string | null, enabled = true) {
+  return useQuery({
+    queryKey: ['sharedProjects', handle],
+    queryFn: () => handlesApi.sharedProjects(handle!),
+    enabled: Boolean(handle) && enabled,
+    retry: false,
+  });
+}
+
 export function useRequestConnection() {
   const queryClient = useQueryClient();
   return useMutation({

@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { meApi, handlesApi, type Me } from '@/api/social';
+import type { PublicProfile } from '@lucidity/shared';
 
 const meKey = ['me'] as const;
 
@@ -41,6 +42,30 @@ export function useClaimHandle() {
       queryClient.setQueryData<Me>(meKey, (old) =>
         old ? { ...old, handle: claimed.handle } : old,
       );
+    },
+  });
+}
+
+/**
+ * Edit your own display name and bio.
+ *
+ * Writes through to the handle lookup as well as `me`, because your own profile screen
+ * reads the person from `['handleLookup', handle]` — the same query it uses for
+ * everyone else. Patching only `me` would save the bio and leave the screen you just
+ * came back to still showing the old one until something happened to refetch it.
+ */
+export function useUpdateProfile() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: meApi.update,
+    onSuccess: (updated) => {
+      queryClient.setQueryData<Me>(meKey, updated);
+      if (updated.handle) {
+        queryClient.setQueryData<PublicProfile>(
+          ['handleLookup', updated.handle],
+          (old) => (old ? { ...old, name: updated.name, bio: updated.bio } : old),
+        );
+      }
     },
   });
 }
