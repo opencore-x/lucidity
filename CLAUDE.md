@@ -123,3 +123,68 @@ Each bundle records every stage transform, so a lost word can be pinned to the s
 - audio (`<ts>.wav`) — transcribe it (Whisper) and diff the transcript against `speakable`: words in the text but absent from the audio are Kokoro garbling/clipping mid-sentence.
 
 New captures are surfaced at session start by `.claude/hooks/voice-diag-digest.sh`. Full design + phasing (auto-capture is a later step) in `.claude/HANDOFF-voice-diagnostics.md`.
+
+## Gotchas
+
+Traps that have each cost real debugging time. They share a shape: the code looks
+correct, typecheck and lint pass, and the symptom points somewhere else entirely. Read
+this before concluding something is broken.
+
+**The Lucid room ALWAYS dials `api.lucidity.my` — never the build's API host.** The Mac's
+daemon dials prod unconditionally, so if the phone's room socket follows the build instead,
+the two land in different rooms and Lucid goes "Your computer is offline". `roomFollowsEnv`
+looked like dead config and was removed once; it wasn't. Consequence to accept, not fix: on
+a dev build REST points at the local API while the socket points at prod, so a
+server-pushed frame (a live DM) is emitted by the local API into a relay the phone isn't
+listening to. To exercise live push, make both ends agree — point `EXPO_PUBLIC_API_URL` at
+prod, or repoint the daemon at the local API.
+
+**The REST API host is build-time only.** There is no runtime environment picker any more
+(no Development/Production toggle, no editable dev URL, no Developer Mode). `.env` decides.
+
+**`@expo/ui`'s `Image` takes no remote URL** — only `systemName`, `assetName`, or `uiImage`
+(a local `file://`). That does NOT mean remote images are impossible: use
+`hooks/useRemoteImageUri`, which caches the URL to a local file via `expo-asset`. Two
+separate sessions concluded remote avatars were unsupported because the types say nothing
+about URLs. Also note a `uiImage` PNG loads in ORIGINAL rendering mode, so `color` /
+`foregroundStyle` are no-ops on it (they only tint template SF Symbols).
+
+**A translucent header will hide the top of a scroll view.** With `LARGE_TITLE_SCREEN_OPTIONS`,
+a `FlatList` that lays content out from the top puts its first row at roughly `y=66` —
+behind the nav bar, invisible, and indistinguishable from "no data". Symptom: the list looks
+empty while the query is `status: 'success'`. For a chat, anchor to the bottom
+(`contentContainerStyle: { flexGrow: 1, justifyContent: 'flex-end' }`). Do **not** reach for
+`contentInsetAdjustmentBehavior="automatic"` alongside `flexGrow: 1` — it adds a header-sized
+inset that makes content taller than the viewport while the offset stays at the top, so
+everything but the first row drops below the fold (and one test message won't reveal it).
+
+**`headerLargeTitle: false` is required when a screen draws its own `LargeTitleRow`.** Omit
+it and the title renders twice — once natively, once in the list.
+
+**Nested `onTapGesture` does not reliably win in SwiftUI.** A tappable child inside a
+tappable row (e.g. "tap the avatar for the profile, the rest of the row for the chat") loses
+to the parent every time. Give a row one destination.
+
+**Lint catches a class of bug `tsc` cannot.** The React Compiler rejects a `useCallback`/
+`useMemo` whose dependency is an optional member expression (`person?.handle`) that the body
+then dereferences (`person.handle`) — reported as `Compilation Skipped: Existing memoization
+could not be preserved`, an *error*. Hoist to a plain binding first. `pnpm check-types` is
+clean through all of these, so run `pnpm lint` before committing mobile work.
+
+**Verify UI by reading the accessibility tree, not just screenshots.** `idb ui describe-all`
+gives element frames, which is how the y=66-behind-the-header bug was actually found.
+`idb ui tap` takes **point** coordinates (402×874 on an iPhone 17 Pro) while screenshots are
+**pixels** (1206×2622) — divide by the 3× scale or every tap silently lands off-screen and
+looks like a dead button. `idb` also needs `idb_companion --udid <udid>` running, or taps
+no-op with no error.
+
+**Port 3001 may belong to another workspace.** A stale API from a different checkout answers
+200 and 404s your new routes, so you silently test the wrong build. Run yours on another
+port and confirm a new route responds before trusting any result.
+
+**Design mockups live in `.claude/design/` and are tracked.** The rest of `.claude` is
+per-user scratch and ignored. A mockup that stays untracked is invisible to every other
+worktree — that already caused two screens to be built from guesswork.
+
+**A failed fetch must not render as an empty state.** `data ?? []` turns an error into "you
+have nothing", which sent one session hunting a phantom server bug. Surface the error.
