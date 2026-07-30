@@ -28,6 +28,7 @@ import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
 import { UserMenu } from '@/components/user-menu';
 import { ListBottomInset } from '@/components/native/ListBottomInset';
+import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { Monogram } from '@/components/native/Monogram';
 import { useConversations } from '@/hooks/useConversations';
 import { usePendingRequests } from '@/hooks/useConnections';
@@ -141,10 +142,30 @@ export default function ChatScreen() {
     await Promise.all([conversations.refetch(), pending.refetch()]);
   }, [conversations, pending]);
 
-  const headerRight = React.useCallback(() => <UserMenu />, []);
-
   const rows = conversations.data ?? [];
   const requests = pending.data ?? [];
+  const pendingCount = requests.length;
+
+  // A persistent way to reach "Add people". Without it the connections screen was only
+  // reachable from a pending-request row — which is hidden when you have none, so a user
+  // with no connections and no incoming requests (i.e. everyone, on day one) had no way
+  // to add anybody. The badge count rides on the icon so an incoming request is visible
+  // from the tab even when the Requests section is scrolled away.
+  const headerRight = React.useCallback(
+    () => (
+      <View style={layout.row}>
+        <HeaderGlassButton
+          systemImage={
+            pendingCount > 0 ? 'person.crop.circle.badge.plus' : 'person.badge.plus'
+          }
+          onPress={() => router.push('/connections')}
+        />
+        <UserMenu />
+      </View>
+    ),
+    [router, pendingCount],
+  );
+
 
   // No handle means there is nothing coherent to show here — you can't be found and
   // can't address anyone — so the gate replaces the screen rather than sitting on top

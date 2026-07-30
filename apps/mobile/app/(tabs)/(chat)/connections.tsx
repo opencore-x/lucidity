@@ -38,7 +38,6 @@ import {
   useDeclineConnection,
   useRemoveConnection,
 } from '@/hooks/useConnections';
-import { useOpenConversation } from '@/hooks/useConversations';
 import { Monogram } from '@/components/native/Monogram';
 import type { ConnectionWithUser } from '@lucidity/shared';
 
@@ -50,15 +49,10 @@ function PersonRow({
   connection,
   trailing,
   onPress,
-  onViewProfile,
 }: {
   connection: ConnectionWithUser;
   trailing?: React.ReactNode;
   onPress?: () => void;
-  /** Tapping the avatar or the @handle opens the profile, while tapping the rest of the
-   *  row does the row's main action. Keeps "look at who this is" reachable without
-   *  turning every row into a menu. */
-  onViewProfile?: () => void;
 }) {
   const handle = connection.user?.handle
     ? `@${connection.user.handle}`
@@ -76,13 +70,7 @@ function PersonRow({
       />
       <VStack spacing={1} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
         <UIText
-          modifiers={[
-            lineLimit(1),
-            frame({ maxWidth: Infinity, alignment: 'leading' }),
-            ...(onViewProfile
-              ? [contentShape(shapes.rectangle()), onTapGesture(onViewProfile)]
-              : []),
-          ]}>
+          modifiers={[lineLimit(1), frame({ maxWidth: Infinity, alignment: 'leading' })]}>
           {handle}
         </UIText>
         {connection.user?.name ? (
@@ -114,7 +102,6 @@ export default function ConnectionsScreen() {
   const accept = useAcceptConnection();
   const decline = useDeclineConnection();
   const remove = useRemoveConnection();
-  const openConversation = useOpenConversation();
 
   const [handleDraft, setHandleDraft] = React.useState('');
 
@@ -138,23 +125,17 @@ export default function ConnectionsScreen() {
     });
   }, [handleDraft, request]);
 
+  // Rows open the PROFILE, not the chat. That's the mockup's model — "a profile that's a
+  // doorway" — and it also removes an ambiguity I'd built in by mistake: tapping the
+  // monogram was supposed to open the profile while the rest of the row opened the chat,
+  // but the row's own tap gesture swallowed the monogram's every time. Nested
+  // onTapGesture doesn't reliably win in SwiftUI, and a hit target that small was
+  // undiscoverable regardless. One destination per row; Message lives on the profile.
   const viewProfile = React.useCallback(
     (connection: ConnectionWithUser) => {
       if (connection.user?.handle) router.push(`/profile/${connection.user.handle}`);
     },
     [router],
-  );
-
-  const onOpenChat = React.useCallback(
-    (connection: ConnectionWithUser) => {
-      const handle = connection.user?.handle;
-      if (!handle) return;
-      openConversation.mutate(handle, {
-        onSuccess: (conversation) => router.push(`/chat/${conversation.id}`),
-        onError: () => Alert.alert('Could not open that chat'),
-      });
-    },
-    [openConversation, router],
   );
 
   const onRemove = React.useCallback(
@@ -204,7 +185,7 @@ export default function ConnectionsScreen() {
                   <PersonRow
                     key={c.id}
                     connection={c}
-                    onViewProfile={() => viewProfile(c)}
+                    onPress={() => viewProfile(c)}
                     trailing={
                       <HStack spacing={12}>
                         <UIText
@@ -236,7 +217,7 @@ export default function ConnectionsScreen() {
                   <PersonRow
                     key={c.id}
                     connection={c}
-                    onViewProfile={() => viewProfile(c)}
+                    onPress={() => viewProfile(c)}
                     trailing={
                       <UIText
                         modifiers={[
@@ -259,8 +240,7 @@ export default function ConnectionsScreen() {
                   <PersonRow
                     key={c.id}
                     connection={c}
-                    onPress={() => onOpenChat(c)}
-                    onViewProfile={() => viewProfile(c)}
+                    onPress={() => viewProfile(c)}
                     trailing={
                       <UIText
                         modifiers={[

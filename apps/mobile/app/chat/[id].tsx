@@ -9,7 +9,7 @@ import {
   Platform,
   ActivityIndicator,
 } from 'react-native';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
@@ -23,6 +23,7 @@ import {
   newMessageId,
 } from '@/hooks/useConversations';
 import { useMyUserId } from '@/hooks/useMe';
+import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import type { MessageWithAuthor } from '@lucidity/shared';
 
 const BLUE = '#0A84FF';
@@ -74,17 +75,37 @@ export default function ThreadScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { colorScheme: scheme } = useColorScheme();
   const insets = useSafeAreaInsets();
+  const router = useRouter();
 
   const myUserId = useMyUserId();
   // Title comes from the already-loaded conversation list rather than its own request —
   // you always arrive here from that list, so it's warm.
   const { data: conversations } = useConversations();
   const other = conversations?.find((c) => c.id === id)?.otherUser;
-  const headerLabel = other?.handle ? `@${other.handle}` : (other?.name ?? 'Chat');
+  // Plain binding, not `other?.handle` read inside the callbacks below — the React
+  // Compiler can't preserve memoization across an optional member expression that the
+  // body then dereferences. Same trap as the profile screen.
+  const otherHandle = other?.handle ?? null;
+  const headerLabel = otherHandle ? `@${otherHandle}` : (other?.name ?? 'Chat');
   const { data, isLoading } = useMessages(id);
   const send = useSendMessage(id ?? '');
   const markRead = useMarkRead(id ?? '');
   const pingTyping = useTypingPing(id);
+
+  // Opening the other person's profile from inside the thread, which is where iOS users
+  // look for it (tap the name in Messages/WhatsApp). A header button rather than making
+  // the title tappable: a nav-bar title isn't a reliable hit target here, and the glass
+  // tray already exists for exactly this.
+  const headerRight = React.useCallback(
+    () =>
+      otherHandle ? (
+        <HeaderGlassButton
+          systemImage="person.crop.circle"
+          onPress={() => router.push(`/profile/${otherHandle}`)}
+        />
+      ) : null,
+    [otherHandle, router],
+  );
 
   const [draft, setDraft] = React.useState('');
   const listRef = React.useRef<FlatList<ThreadMessage>>(null);
@@ -128,7 +149,9 @@ export default function ThreadScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: headerLabel, headerLargeTitle: false }} />
+      <Stack.Screen
+        options={{ title: headerLabel, headerLargeTitle: false, headerRight }}
+      />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
