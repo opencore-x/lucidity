@@ -180,6 +180,44 @@ to first content against the native 64pt (iPhone 17 Pro). One caveat — iOS sti
 the *small* inline title in this arrangement, so keep `useCollapsingTitle`'s `headerTitle`
 for that half. `app/journal/*` is the migrated example; six screens still use `LargeTitleRow`.
 
+**The large title and the scroll-edge fade are two different mechanisms — don't infer one from
+the other.** The gotcha above is real for the *large title*: react-native-screens finds the scroll
+view by walking `subviews[0]` from the screen's root
+(`ios/helpers/scroll-view/RNSScrollViewFinder.mm` — it is literally a `while` loop on
+`subviews[0]`), so anything ahead of the `Host` ends the walk. But the **fade** over content
+passing under the bar is drawn by the SwiftUI scroll view itself on iOS 26. It needs nothing from
+react-native-screens, survives any number of RN `<View>` wrappers, and doesn't care what the nav
+bar's appearance is. The Code screens carried a hand-rolled `HeaderBlurFade` (masked `BlurView`)
+on the theory that the native effect couldn't reach a SwiftUI scroll — it was stacking a second
+blur on top of a fade iOS was already drawing. Deleted. **How to tell them apart:** the large
+title is a frame check (`idb ui describe-all` before/after a scroll); the fade is a pixel check
+(crop the top band of two screenshots and diff them — see below).
+
+**`sips -c H W` crops from the CENTRE, not the top left.** So "crop the top 700 rows and compare"
+silently compares the middle of the screen instead, and two screenshots that differ only near the
+nav bar come out byte-identical — which reads as "my change had no effect" and is how one session
+nearly concluded a component was dead code. Use `ffmpeg -i in.png -vf "crop=W:H:X:Y" out.png`,
+which takes an explicit offset, and diff numerically rather than by eye:
+`ffmpeg -i a.png -i b.png -lavfi "blend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-" -f null -`.
+
+**A second workspace's Metro on :8081 will serve your simulator its bundle, not yours.** Same trap
+as the API on :3001, one layer down: `expo run:ios` in another worktree owns :8081, your
+`expo start --port 8082` sits idle, and the app keeps loading the *other* checkout's JS — so your
+edits appear to do nothing and every screenshot is of someone else's build. Symptom to watch for:
+your Metro log shows no bundle requests at all while the app is plainly running. The dev-client
+deep link (`lucidity://expo-development-client/?url=…`) does **not** override it on a build without
+expo-dev-launcher. What does work is the RN launch argument:
+`xcrun simctl launch <udid> com.lucidity.app -RCT_jsLocation 127.0.0.1:8082`. Confirm by watching
+your own Metro log for the bundle before trusting a single screenshot. Related: a fresh checkout
+needs `pnpm --filter @lucidity/shared --filter @lucidity/db build` before Metro can resolve
+`@lucidity/shared` — `pnpm install` alone leaves `dist/` missing and the bundle fails.
+
+**Fast Refresh goes silent when the file has a syntax error, and the app keeps showing the last
+good bundle.** So a screenshot taken after a broken edit is a screenshot of the code *before* it —
+identical-looking screenshots across three different edits is the tell, not a sign the edits didn't
+matter. Metro logs the `SyntaxError` and otherwise says nothing on screen. `grep -c SyntaxError`
+your Metro log before comparing any two shots, and prefer a full relaunch over trusting a refresh.
+
 **`padding` on a `List` resizes the List, and its background stops filling the screen.** It
 insets the *frame*, not the content, so the grouped background shrinks with it and the bare
 screen shows through as a border down the sides and under the content — reported as "a bar

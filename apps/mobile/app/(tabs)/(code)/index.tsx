@@ -31,7 +31,6 @@ import {
   type Suggestion,
   type EmptyNote,
 } from '@/components/native/lucidChat';
-import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import { PrListSheet } from '@/components/native/PrIndicator';
 import { FleetBoard, type LeadNote } from '@/components/native/FleetBoard';
 import { clampTitle, decideRoute } from '@/hooks/fleetLead';
@@ -733,8 +732,10 @@ export default function CodeScreen() {
             />
           ),
           headerShown: !wheelVisible,
-          // Transparent bar; <HeaderBlurFade> does the progressive-blur fade under it (not
-          // headerBlurEffect, whose hard edge read as wrong). See (ask)/index for the why.
+          // Transparent bar the transcript scrolls under. The fade over the content passing
+          // beneath it is drawn by the SwiftUI scroll view itself (iOS 26's scroll-edge effect):
+          // it needs nothing from us and is unaffected by this bar's appearance, which is why the
+          // hand-rolled progressive-blur strip this screen used to stack on top of it is gone.
           headerTransparent: true,
           headerShadowVisible: false,
           headerStyle: { backgroundColor: 'transparent' },
@@ -756,127 +757,122 @@ export default function CodeScreen() {
       <ChatGlow thinking={sending} scheme={scheme} />
       {!wheelVisible ? (
         // No outer paddingTop: the surface fills to the top so its scroll extends UNDER the
-        // transparent header; `topInset` clears the first row (see ChatSurface). <HeaderBlurFade>
-        // (below) fades the transcript under the bar — only while the chat is up, not the wheel.
-        <>
-          <View style={{ flex: 1 }}>
-            <ChatSurface
-              composerRole="code"
-              messages={showBoard ? EMPTY_MESSAGES : messages}
-              transcriptOverride={
-                showBoard ? (
-                  <FleetBoard
-                    workers={boardWorkers}
-                    onSelect={(workerId) =>
-                      router.push({
-                        pathname: '/worker/[id]',
-                        params: { id: workerId },
-                      } as unknown as Href)
-                    }
-                    scheme={scheme}
-                    repoLabel={activeRepo ? shortRepo(activeRepo) : 'this repo'}
-                    lead={lead}
-                    onSwitchSolo={
-                      canSwitchWorkspace ? () => switchWorkspace('in-place') : undefined
-                    }
+        // transparent header; `topInset` clears the first row (see ChatSurface). The scroll view
+        // fades its own content out as it passes beneath the bar.
+        <View style={{ flex: 1 }}>
+          <ChatSurface
+            composerRole="code"
+            messages={showBoard ? EMPTY_MESSAGES : messages}
+            transcriptOverride={
+              showBoard ? (
+                <FleetBoard
+                  workers={boardWorkers}
+                  onSelect={(workerId) =>
+                    router.push({
+                      pathname: '/worker/[id]',
+                      params: { id: workerId },
+                    } as unknown as Href)
+                  }
+                  scheme={scheme}
+                  repoLabel={activeRepo ? shortRepo(activeRepo) : 'this repo'}
+                  lead={lead}
+                  onSwitchSolo={canSwitchWorkspace ? () => switchWorkspace('in-place') : undefined}
+                />
+              ) : undefined
+            }
+            emptyHint={
+              activeRepo ? `Ask Lucid to work on ${activeRepo} — tap one, or just ask:` : ''
+            }
+            emptyNote={showBoard ? undefined : emptyNote}
+            placeholder={
+              activeRepo
+                ? activeMode === 'in-place'
+                  ? 'Lucid works alongside you'
+                  : 'Describe a task — Lucid spins up a worker'
+                : 'Pick a repo…'
+            }
+            onSubmit={submit}
+            onChangeText={(t) => {
+              if (activeRepo != null) draftsRef.current[activeRepo] = t;
+            }}
+            onStop={() => {
+              if (activeRepo) stop(activeRepo);
+            }}
+            onResend={activeRepo ? (id) => resend(activeRepo, id) : undefined}
+            onDropQueued={activeRepo ? (id) => dropQueued(activeRepo, id) : undefined}
+            sending={sending}
+            composerRef={composerRef}
+            scheme={scheme}
+            dark={dark}
+            suggestions={showBoard ? undefined : codeSuggestions}
+            // The board reads top-down and is short, so sit it right under the header rather than
+            // stranding it mid-screen. The header already clears the safe area, so the board needs
+            // only a small gap below it — NOT another full `insets.top` (that left ~80px of dead
+            // space above the first pill). ChatSurface adds its own +16, so this is the extra.
+            topInset={showBoard ? 8 : headerHeight}
+            // Just the bar's height above the home indicator — ChatSurface's full-height Host
+            // already insets its content by the home-indicator safe area, so the full clearance
+            // would double-count it and float the composer a gap above the bar.
+            bottomInset={BAR_RESERVED}
+            voice={
+              voiceMode && activeRepo && focused
+                ? {
+                    active: true,
+                    open: voiceInput.open,
+                    recording: voiceInput.recording,
+                    stopping: voiceInput.stopping,
+                    tierLabel: voiceInput.tier,
+                    onOpen: voiceInput.openSession,
+                    onToggle: voiceInput.toggle,
+                    onClose: voiceInput.closeSession,
+                  }
+                : undefined
+            }
+            fab={
+              activeRepo ? (
+                // Stacked top→bottom by ChatSurface's fab column: the session switcher, then the
+                // session's own controls nearest the thumb. GitHub used to be a third circle on
+                // top; it's a section inside the actions menu now. The column stays visible and
+                // rides the keyboard (and slides away on scroll), so nothing here fights the
+                // composer or transcript.
+                <>
+                  <SessionMenu
+                    repos={openRepos}
+                    active={activeRepo}
+                    attention={attentionList}
+                    hasAttention={attentionList.length > 0}
+                    scrim={FAB_SCRIM[scheme]}
+                    onSwitch={setActiveRepo}
+                    onNew={() => {
+                      composerRef.current?.dismissKeyboard();
+                      setShowWheel(true);
+                    }}
                   />
-                ) : undefined
-              }
-              emptyHint={
-                activeRepo ? `Ask Lucid to work on ${activeRepo} — tap one, or just ask:` : ''
-              }
-              emptyNote={showBoard ? undefined : emptyNote}
-              placeholder={
-                activeRepo
-                  ? activeMode === 'in-place'
-                    ? 'Lucid works alongside you'
-                    : 'Describe a task — Lucid spins up a worker'
-                  : 'Pick a repo…'
-              }
-              onSubmit={submit}
-              onChangeText={(t) => {
-                if (activeRepo != null) draftsRef.current[activeRepo] = t;
-              }}
-              onStop={() => {
-                if (activeRepo) stop(activeRepo);
-              }}
-              onResend={activeRepo ? (id) => resend(activeRepo, id) : undefined}
-              onDropQueued={activeRepo ? (id) => dropQueued(activeRepo, id) : undefined}
-              sending={sending}
-              composerRef={composerRef}
-              scheme={scheme}
-              dark={dark}
-              suggestions={showBoard ? undefined : codeSuggestions}
-              // The board reads top-down and is short, so sit it right under the header rather than
-              // stranding it mid-screen. The header already clears the safe area, so the board needs
-              // only a small gap below it — NOT another full `insets.top` (that left ~80px of dead
-              // space above the first pill). ChatSurface adds its own +16, so this is the extra.
-              topInset={showBoard ? 8 : headerHeight}
-              // Just the bar's height above the home indicator — ChatSurface's full-height Host
-              // already insets its content by the home-indicator safe area, so the full clearance
-              // would double-count it and float the composer a gap above the bar.
-              bottomInset={BAR_RESERVED}
-              voice={
-                voiceMode && activeRepo && focused
-                  ? {
-                      active: true,
-                      open: voiceInput.open,
-                      recording: voiceInput.recording,
-                      stopping: voiceInput.stopping,
-                      tierLabel: voiceInput.tier,
-                      onOpen: voiceInput.openSession,
-                      onToggle: voiceInput.toggle,
-                      onClose: voiceInput.closeSession,
-                    }
-                  : undefined
-              }
-              fab={
-                activeRepo ? (
-                  // Stacked top→bottom by ChatSurface's fab column: the session switcher, then the
-                  // session's own controls nearest the thumb. GitHub used to be a third circle on
-                  // top; it's a section inside the actions menu now. The column stays visible and
-                  // rides the keyboard (and slides away on scroll), so nothing here fights the
-                  // composer or transcript.
-                  <>
-                    <SessionMenu
-                      repos={openRepos}
-                      active={activeRepo}
-                      attention={attentionList}
-                      hasAttention={attentionList.length > 0}
-                      scrim={FAB_SCRIM[scheme]}
-                      onSwitch={setActiveRepo}
-                      onNew={() => {
-                        composerRef.current?.dismissKeyboard();
-                        setShowWheel(true);
-                      }}
-                    />
-                    <SessionActionsMenu
-                      mode={activeMode}
-                      inPlace={inPlace}
-                      scrim={FAB_SCRIM[scheme]}
-                      machine={machine}
-                      githubBase={activeRow?.htmlUrl}
-                      githubMarkUri={githubMarkUri}
-                      branchPrNumber={activeBranchPr?.number}
-                      onOpenPrs={() => setPrSheetOpen(true)}
-                      onSelectWorkspace={switchWorkspace}
-                      onShare={() => void shareConversation(messages, shortRepo(activeRepo))}
-                      onClear={() => {
-                        clearSession(activeRepo);
-                        composerRef.current?.setText('', { focus: false });
-                      }}
-                      onClose={() => {
-                        delete draftsRef.current[activeRepo];
-                        closeSession(activeRepo);
-                      }}
-                    />
-                  </>
-                ) : null
-              }
-            />
-          </View>
-          <HeaderBlurFade barHeight={headerHeight} />
-        </>
+                  <SessionActionsMenu
+                    mode={activeMode}
+                    inPlace={inPlace}
+                    scrim={FAB_SCRIM[scheme]}
+                    machine={machine}
+                    githubBase={activeRow?.htmlUrl}
+                    githubMarkUri={githubMarkUri}
+                    branchPrNumber={activeBranchPr?.number}
+                    onOpenPrs={() => setPrSheetOpen(true)}
+                    onSelectWorkspace={switchWorkspace}
+                    onShare={() => void shareConversation(messages, shortRepo(activeRepo))}
+                    onClear={() => {
+                      clearSession(activeRepo);
+                      composerRef.current?.setText('', { focus: false });
+                    }}
+                    onClose={() => {
+                      delete draftsRef.current[activeRepo];
+                      closeSession(activeRepo);
+                    }}
+                  />
+                </>
+              ) : null
+            }
+          />
+        </View>
       ) : null}
       <ConnectionToast
         state={connState}

@@ -4,7 +4,6 @@ import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-rou
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ChatGlow } from '@/components/native/ChatGlow';
-import { HeaderBlurFade } from '@/components/native/HeaderBlurFade';
 import {
   ConnectionToast,
   connStateOf,
@@ -131,8 +130,9 @@ export default function WorkerScreen() {
               compact
             />
           ),
-          // Native back button + edge-swipe-to-pop, provided by the stack. Transparent bar so
-          // <HeaderBlurFade> can do the progressive-blur fade, matching the board.
+          // Native back button + edge-swipe-to-pop, provided by the stack. Transparent bar the
+          // transcript scrolls under; the SwiftUI scroll view fades its own content out beneath
+          // it (iOS 26's scroll-edge effect), same as the board.
           headerTransparent: true,
           headerShadowVisible: false,
           headerStyle: { backgroundColor: 'transparent' },
@@ -194,7 +194,6 @@ export default function WorkerScreen() {
           }
         />
       </View>
-      <HeaderBlurFade barHeight={headerHeight} />
       <ConnectionToast
         state={connState}
         machine={machine}
