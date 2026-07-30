@@ -1,6 +1,11 @@
 import * as React from 'react';
 import { AppState } from 'react-native';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  useQuery,
+  useInfiniteQuery,
+  useMutation,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { uuidv7 } from 'uuidv7';
 import { journalApi } from '@/api/journal';
 import { JournalQueue } from '@/lib/journalQueue';
@@ -26,12 +31,37 @@ const queue = new JournalQueue({
 let hydration: Promise<void> | null = null;
 const ensureHydrated = () => (hydration ??= queue.hydrate());
 
+/** Days per request. Comfortably more than a screenful, so the first page never looks short. */
+const DAYS_PAGE_SIZE = 30;
+
+/**
+ * The timeline, a page at a time.
+ *
+ * It was a plain query taking the server's default and never asking for more, which is
+ * invisible until someone has journalled for a month and their earliest days quietly stop
+ * existing. The cursor is the oldest `localDate` in hand, not an offset — days are inserted
+ * only at the top, but an offset would still slide if a day were deleted mid-scroll.
+ */
 export function useJournalDays() {
-  return useQuery({
+  const query = useInfiniteQuery({
     queryKey: daysKey,
-    queryFn: () => journalApi.days(),
+    queryFn: ({ pageParam }: { pageParam?: string }) =>
+      journalApi.days({ limit: DAYS_PAGE_SIZE, ...(pageParam ? { before: pageParam } : {}) }),
+    initialPageParam: undefined as string | undefined,
+    // A short page means the end. Asking for one more to be sure would cost a round trip on
+    // every user who has journalled a round number of days.
+    getNextPageParam: (last: JournalDaySummary[]) =>
+      last.length < DAYS_PAGE_SIZE ? undefined : last[last.length - 1]?.localDate,
     staleTime: 30_000,
   });
+
+  // Callers want a list, not a page structure — the pagination is this hook's business.
+  const days = React.useMemo(
+    () => query.data?.pages.flat() ?? [],
+    [query.data],
+  );
+
+  return { ...query, days };
 }
 
 export function useJournalDay(localDate: string | null) {
@@ -61,6 +91,29 @@ export function useDeleteSegment(localDate: string) {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: dayKey(localDate) });
       // The day may have been the last capture, in which case it's gone from the timeline.
+      queryClient.invalidateQueries({ queryKey: daysKey });
+    },
+  });
+}
+
+/**
+ * Correcting what Whisper heard.
+ *
+ * No optimistic update, deliberately. The server also drops the observations read from the
+ * old text — their offsets point at spans that have moved — and guessing that consequence on
+ * the client would mean rendering a segment whose quotes are already wrong. One round trip
+ * is cheap next to showing someone evidence that no longer matches the words.
+ */
+export function useCorrectSegment(localDate: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ segmentId, text }: { segmentId: string; text: string | null }) =>
+      journalApi.correct(segmentId, text),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: dayKey(localDate) });
+      // The timeline's preview is built from the first capture's words, so a correction to
+      // it changes the list too.
       queryClient.invalidateQueries({ queryKey: daysKey });
     },
   });

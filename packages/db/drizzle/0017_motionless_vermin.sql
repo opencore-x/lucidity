@@ -1,0 +1,1 @@
+ALTER TABLE "journal_segments" ADD COLUMN "corrected_transcript" text;

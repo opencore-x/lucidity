@@ -49,11 +49,30 @@ export const JournalSegmentSchema = z.object({
   userId: z.uuidv7(),
   capturedAt: z.coerce.date(),
   transcript: z.string(),
+  correctedTranscript: z.string().nullable(),
   durationMs: z.number().nullable(),
   source: z.enum(JOURNAL_SOURCES),
   engine: z.string().nullable(),
   createdAt: z.coerce.date(),
   updatedAt: z.coerce.date(),
+});
+
+/**
+ * A hand-typed correction to what Whisper heard.
+ *
+ * Sent as `null` to clear it and fall back to the raw transcript — which is why this is
+ * `nullable()` rather than optional: an absent key and an explicit null have to mean
+ * different things, or "undo my correction" becomes impossible to express.
+ */
+export const CorrectJournalSegmentSchema = z.object({
+  correctedTranscript: z
+    .string()
+    .max(TRANSCRIPT_MAX_LENGTH, {
+      message: `A correction cannot exceed ${TRANSCRIPT_MAX_LENGTH} characters`,
+    })
+    .transform((s) => s.trim())
+    .refine((s) => s.length > 0, { message: 'A correction cannot be empty — send null to clear it' })
+    .nullable(),
 });
 
 export const JournalDaySchema = z.object({
@@ -65,8 +84,37 @@ export const JournalDaySchema = z.object({
   updatedAt: z.coerce.date(),
 });
 
+export const JournalObservationSchema = z.object({
+  id: z.uuidv7(),
+  segmentId: z.uuidv7(),
+  userId: z.uuidv7(),
+  kind: z.enum(JOURNAL_OBSERVATION_KINDS),
+  label: z.string(),
+  value: z.number().nullable(),
+  unit: z.string().nullable(),
+  occurredAt: z.coerce.date().nullable(),
+  confidence: z.number(),
+  startOffset: z.number(),
+  endOffset: z.number(),
+  projectId: z.uuidv7().nullable(),
+  taskId: z.uuidv7().nullable(),
+  personUserId: z.uuidv7().nullable(),
+  createdAt: z.coerce.date(),
+  updatedAt: z.coerce.date(),
+});
+
+/**
+ * A segment with whatever the extractor read out of it, so the words and the claims made
+ * about them arrive together. Being able to check an extraction against what was actually
+ * said is what makes the review queue trustworthy — otherwise you're accepting proposals on
+ * faith.
+ */
+export const JournalSegmentWithObservationsSchema = JournalSegmentSchema.extend({
+  observations: z.array(JournalObservationSchema),
+});
+
 export const JournalDayWithSegmentsSchema = JournalDaySchema.extend({
-  segments: z.array(JournalSegmentSchema),
+  segments: z.array(JournalSegmentWithObservationsSchema),
 });
 
 /**
@@ -147,21 +195,3 @@ export const WriteJournalObservationsSchema = z.object({
   ),
 });
 
-export const JournalObservationSchema = z.object({
-  id: z.uuidv7(),
-  segmentId: z.uuidv7(),
-  userId: z.uuidv7(),
-  kind: z.enum(JOURNAL_OBSERVATION_KINDS),
-  label: z.string(),
-  value: z.number().nullable(),
-  unit: z.string().nullable(),
-  occurredAt: z.coerce.date().nullable(),
-  confidence: z.number(),
-  startOffset: z.number(),
-  endOffset: z.number(),
-  projectId: z.uuidv7().nullable(),
-  taskId: z.uuidv7().nullable(),
-  personUserId: z.uuidv7().nullable(),
-  createdAt: z.coerce.date(),
-  updatedAt: z.coerce.date(),
-});

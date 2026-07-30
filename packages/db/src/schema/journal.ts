@@ -78,6 +78,20 @@ export const journalSegments = pgTable(
       .notNull(),
     capturedAt: timestamp('captured_at').notNull(),
     transcript: text('transcript').notNull(),
+    /**
+     * A hand-fixed version of the words, written ALONGSIDE the raw transcript and never
+     * over it.
+     *
+     * Whisper is wrong sometimes — names especially, and a journal is mostly names. But
+     * `transcript` is what the machine heard, and that stays true even once a person has
+     * corrected it: overwriting would make the raw record a lie and destroy the ability to
+     * measure how good the STT actually was. Null means nobody has touched it, which is the
+     * normal case; readers fall back to `transcript`.
+     *
+     * Extraction prefers this when present — a corrected name is exactly what makes a
+     * mention resolve to a real person.
+     */
+    correctedTranscript: text('corrected_transcript'),
     durationMs: integer('duration_ms'),
     source: journalSourceEnum('source').default('voice').notNull(),
     // Which STT engine produced this ('whisper-small', 'apple', …). Kept because a

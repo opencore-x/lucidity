@@ -22,6 +22,7 @@ import {
   truncationMode,
   contentShape,
   shapes,
+  disabled,
 } from '@/lib/ui/modifiers';
 import { LARGE_TITLE_CONTENT_GAP } from '@/lib/headerConfig';
 import { useCollapsingTitle } from '@/lib/collapsingTitle';
@@ -119,7 +120,7 @@ export default function JournalScreen() {
 
   const listening = voice.recording;
   const segments = day.data?.segments ?? [];
-  const earlier = (days.data ?? []).filter((d) => d.localDate !== today);
+  const earlier = days.days.filter((d) => d.localDate !== today);
 
   const onToggle = React.useCallback(() => {
     if (voice.supported === false) {
@@ -235,6 +236,33 @@ export default function JournalScreen() {
                     </HStack>
                   </Button>
                 ))}
+
+                {/* Explicit rather than scroll-triggered: `List` here is a SwiftUI list
+                    inside a Host, so there is no onEndReached to hang a fetch on, and a
+                    button that says what it will do beats a spinner that appears when you
+                    scroll too far. */}
+                {days.hasNextPage ? (
+                  <Button
+                    onPress={() => void days.fetchNextPage()}
+                    modifiers={[buttonStyle('plain'), disabled(days.isFetchingNextPage)]}>
+                    <HStack modifiers={[contentShape(shapes.rectangle())]}>
+                      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 14 })]}>
+                        {days.isFetchingNextPage ? 'Loading…' : 'Show earlier days'}
+                      </UIText>
+                      <Spacer />
+                    </HStack>
+                  </Button>
+                ) : null}
+              </Section>
+            ) : null}
+
+            {days.isError ? (
+              <Section>
+                {/* Same rule as the day below: a failed fetch must not render as "you have
+                    no earlier days". */}
+                <UIText modifiers={[foregroundStyle(RED), font({ size: 14 })]}>
+                  {"Couldn't load your earlier days."}
+                </UIText>
               </Section>
             ) : null}
 

@@ -19,6 +19,7 @@ import {
 } from '@lucidity/db';
 import {
   CreateJournalSegmentSchema,
+  CorrectJournalSegmentSchema,
   WriteJournalObservationsSchema,
   LocalDateSchema,
   EXTRACTOR_VERSION,
@@ -233,7 +234,73 @@ router.get('/days/:date', async (c) => {
     .where(eq(journalSegments.dayId, day.id))
     .orderBy(asc(journalSegments.capturedAt));
 
-  return c.json({ ...day, segments });
+  // The words and the claims made about them arrive together. Being able to check an
+  // extraction against what was actually said is what makes the review queue trustworthy —
+  // otherwise you're accepting proposals on faith. One query for the whole day rather than
+  // one per segment; a talkative day is still only a few dozen rows.
+  const observations = segments.length
+    ? await db
+        .select()
+        .from(journalObservations)
+        .where(
+          inArray(
+            journalObservations.segmentId,
+            segments.map((s) => s.id),
+          ),
+        )
+        .orderBy(asc(journalObservations.startOffset))
+    : [];
+
+  const bySegment = new Map<string, typeof observations>();
+  for (const o of observations) {
+    const list = bySegment.get(o.segmentId);
+    if (list) list.push(o);
+    else bySegment.set(o.segmentId, [o]);
+  }
+
+  return c.json({
+    ...day,
+    segments: segments.map((s) => ({ ...s, observations: bySegment.get(s.id) ?? [] })),
+  });
+});
+
+// PATCH /api/journal/segments/:id — fix what Whisper misheard.
+//
+// Writes a SEPARATE field and never touches `transcript`. The raw record is what the machine
+// heard, and that stays true after a person corrects it — overwriting would make the raw
+// record a lie and destroy any way of measuring how good the STT actually was. Send null to
+// clear the correction and fall back to the raw words.
+//
+// Correcting the words INVALIDATES everything derived from them. Observations carry
+// character offsets into the text they were read from, so editing that text leaves every
+// stored range pointing at the wrong span — a quote that silently slides by however many
+// characters the fix added. So the observations are dropped and the extraction record with
+// them, which puts the segment back in the sweep's queue to be read again properly.
+//
+// This is the milestone's first design call paying off: raw stays raw, structure is
+// disposable, and rebuilding it is cheap enough to do on every correction.
+router.patch('/segments/:id', async (c) => {
+  const user = await getCurrentUser(c);
+  const id = c.req.param('id');
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = CorrectJournalSegmentSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+  const [updated] = await db
+    .update(journalSegments)
+    .set({ correctedTranscript: parsed.data.correctedTranscript, updatedAt: new Date() })
+    .where(and(eq(journalSegments.id, id), eq(journalSegments.userId, user.id)))
+    .returning();
+
+  if (!updated) return c.json({ error: 'Segment not found' }, 404);
+
+  await db.delete(journalObservations).where(eq(journalObservations.segmentId, id));
+  await db
+    .delete(journalSegmentExtractions)
+    .where(eq(journalSegmentExtractions.segmentId, id));
+
+  return c.json({ ...updated, observations: [] });
 });
 
 const EXTRACTION_BATCH_SIZE = 25;
@@ -266,7 +333,12 @@ router.get('/segments/unextracted', async (c) => {
       dayId: journalSegments.dayId,
       userId: journalSegments.userId,
       capturedAt: journalSegments.capturedAt,
-      transcript: journalSegments.transcript,
+      // The corrected words when a person has fixed them, otherwise the raw ones. The
+      // extractor must read exactly the text the stored offsets will index into, and the
+      // UI quotes from the same string — one "effective transcript" everywhere, or a
+      // corrected name shifts every span after it.
+      transcript: sql<string>`coalesce(${journalSegments.correctedTranscript}, ${journalSegments.transcript})`,
+      correctedTranscript: journalSegments.correctedTranscript,
       durationMs: journalSegments.durationMs,
       source: journalSegments.source,
       engine: journalSegments.engine,
@@ -334,13 +406,17 @@ router.put('/segments/:id/observations', async (c) => {
   // themselves to people who don't own them.
   if (!segment) return c.json({ error: 'Segment not found' }, 404);
 
+  // Checked against the same string the extractor was handed — the correction when there is
+  // one. Validating against the raw transcript instead would reject perfectly good offsets
+  // on any segment someone had fixed.
+  const effective = segment.correctedTranscript ?? segment.transcript;
   const strayOffset = observations.find(
-    (o) => !isOffsetRangeWithin(segment.transcript, o.startOffset, o.endOffset),
+    (o) => !isOffsetRangeWithin(effective, o.startOffset, o.endOffset),
   );
   if (strayOffset) {
     return c.json(
       {
-        error: `Offsets ${strayOffset.startOffset}–${strayOffset.endOffset} fall outside a transcript of ${segment.transcript.length} characters`,
+        error: `Offsets ${strayOffset.startOffset}–${strayOffset.endOffset} fall outside a transcript of ${effective.length} characters`,
       },
       400,
     );
