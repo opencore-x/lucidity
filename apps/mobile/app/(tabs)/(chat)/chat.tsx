@@ -31,6 +31,8 @@ import { ListBottomInset } from '@/components/native/ListBottomInset';
 import { useConversations } from '@/hooks/useConversations';
 import { usePendingRequests } from '@/hooks/useConnections';
 import { useIsTyping } from '@/stores/chatTypingStore';
+import { useNeedsHandle } from '@/hooks/useMe';
+import { HandleGate } from '@/components/HandleGate';
 import { formatRelativeTime } from '@/utils/helpers';
 import type { ConversationSummary, ConnectionWithUser } from '@lucidity/shared';
 
@@ -143,6 +145,10 @@ export default function ChatScreen() {
   const router = useRouter();
   const { scrollModifier, headerTitle } = useCollapsingTitle('Chat');
 
+  // null while unknown. Rendering the list during that gap would flash it before the
+  // gate appeared, so this waits instead of guessing.
+  const needsHandle = useNeedsHandle();
+
   const conversations = useConversations();
   const pending = usePendingRequests();
 
@@ -154,6 +160,18 @@ export default function ChatScreen() {
 
   const rows = conversations.data ?? [];
   const requests = pending.data ?? [];
+
+  // No handle means there is nothing coherent to show here — you can't be found and
+  // can't address anyone — so the gate replaces the screen rather than sitting on top
+  // of it as a dismissible prompt.
+  if (needsHandle) {
+    return (
+      <>
+        <Stack.Screen options={{ title: 'Chat', headerLargeTitle: false }} />
+        <HandleGate />
+      </>
+    );
+  }
 
   return (
     <>
