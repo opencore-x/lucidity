@@ -27,6 +27,28 @@ import type { JobResult } from './runner.js';
 /** How many segments one sweep will read. A ceiling on the cost of a quiet week catching up. */
 const DEFAULT_BATCH = 25;
 
+/**
+ * Extraction does NOT use `config.codeModel`.
+ *
+ * That setting is Opus at xhigh effort, which is right for a briefing or a coding turn and
+ * disproportionate here: this is structured extraction against a rubric, and unlike the
+ * daily jobs it runs once per *capture*, so a talkative day is a dozen calls rather than
+ * one.
+ *
+ * The executor shells out to `claude -p` on the user's subscription, so the `costUsd` the
+ * CLI reports is an API-equivalent estimate, not a charge — the real budget being spent is
+ * rate-limit quota shared with the user's own interactive Claude Code. Still worth being
+ * careful with, just not for the reason the number suggests.
+ *
+ * Measured on the same two real captures: Opus/xhigh $0.68 and 12 observations, Sonnet/
+ * medium $0.40 and 8. Every quote landed correctly under both — the difference was
+ * coverage, and specifically that Sonnet missed the value+unit pairs ("3 of us", "8
+ * people") that quantified habits (M2 #61) will want. Two captures is not enough to settle
+ * it; revisit with a week of real journal behind it.
+ */
+const EXTRACTION_MODEL = 'sonnet';
+const EXTRACTION_EFFORT = 'medium';
+
 /** Catalogue sizes. Enough to link what someone actually talks about, bounded so a long
  *  task list can't push the transcript out of the model's attention. */
 const MAX_PROJECTS = 60;
@@ -45,6 +67,10 @@ export interface ExtractionOptions {
   limit?: number;
   /** Re-read anything not stamped with this version. Defaults to the shipped extractor. */
   extractorVersion?: string;
+  /** Override the extraction model — for weighing quality against cost. */
+  model?: string;
+  /** Override the reasoning effort. */
+  effort?: string;
 }
 
 export async function runExtraction(
@@ -55,6 +81,8 @@ export async function runExtraction(
   const api = createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey });
   const version = options.extractorVersion ?? EXTRACTOR_VERSION;
   const limit = options.limit ?? DEFAULT_BATCH;
+  const model = options.model ?? EXTRACTION_MODEL;
+  const effort = options.effort ?? EXTRACTION_EFFORT;
 
   const segments = await api.request<UnextractedSegment[]>(
     `/api/journal/segments/unextracted?limit=${limit}&extractorVersion=${encodeURIComponent(version)}`,
@@ -85,8 +113,8 @@ export async function runExtraction(
       const result = await executor.run({
         systemPrompt,
         userPrompt,
-        model: config.codeModel,
-        effort: config.codeEffort,
+        model,
+        effort,
       });
       costUsd += result.costUsd ?? 0;
 
@@ -94,7 +122,7 @@ export async function runExtraction(
       if (parsed.error) {
         // A reply we can't read is a failure, not an empty day. Recording it as "nothing
         // found" would quietly lose the segment forever — it would never come back round.
-        await recordFailure(api, segment.id, version, config.codeModel, parsed.error);
+        await recordFailure(api, segment.id, version, model, parsed.error);
         failed += 1;
         notes.push(`${segment.localDate}: could not read the reply — ${parsed.error}`);
         continue;
@@ -117,7 +145,7 @@ export async function runExtraction(
         method: 'PUT',
         body: JSON.stringify({
           extractorVersion: version,
-          model: config.codeModel,
+          model,
           observations,
         }),
       });
@@ -130,7 +158,7 @@ export async function runExtraction(
       notes.push(`${segment.localDate}: ${message}`);
       // Best-effort — if the API is what's broken, this write fails too and the segment
       // stays in the queue, which is the right outcome for an outage.
-      await recordFailure(api, segment.id, version, config.codeModel, message).catch(() => {});
+      await recordFailure(api, segment.id, version, model, message).catch(() => {});
     }
   }
 
@@ -176,30 +204,33 @@ function recordFailure(
 async function loadCatalogue(api: {
   request<T>(endpoint: string, options?: RequestInit): Promise<T>;
 }): Promise<ExtractionCatalogue> {
-  const [projects, tasks, connections] = await Promise.all([
+  // `/api/projects` and `/api/connections` return bare arrays; `/api/tasks` returns
+  // `{ tasks, total }`. Not a shape worth unifying from here — just don't assume.
+  const [projects, taskPage, connections] = await Promise.all([
     api.request<Project[]>('/api/projects').catch(() => []),
-    api.request<Task[]>('/api/tasks').catch(() => []),
+    // Open work only, asked for at the server rather than filtered here: the list endpoint
+    // defaults to 50 of everything, so filtering client-side would mean a catalogue built
+    // from whichever 50 tasks happened to come back, most of them long finished.
+    api
+      .request<{ tasks: Task[] }>(`/api/tasks?status=pending&limit=${MAX_TASKS}`)
+      .catch(() => ({ tasks: [] })),
     api.request<ConnectionWithUser[]>('/api/connections').catch(() => []),
   ]);
 
   return {
-    projects: projects.slice(0, MAX_PROJECTS).map((p) => ({
-      id: p.id,
-      name: p.name,
-      ...(p.description ? { hint: p.description.slice(0, 80) } : {}),
-    })),
-    // Open work only. A finished task is not something you're about to mention, and a
-    // year of completed tasks would crowd out the transcript.
-    tasks: tasks
-      .filter((t) => t.status !== 'completed')
-      .slice(0, MAX_TASKS)
-      .map((t) => ({ id: t.id, name: t.title })),
-    people: connections
-      .slice(0, MAX_PEOPLE)
-      .map((c) => ({
-        id: c.user.id,
-        name: c.user.name ?? c.user.handle ?? 'someone',
-        ...(c.user.handle ? { hint: `@${c.user.handle}` } : {}),
+    projects: projects
+      .filter((p) => !p.isArchived)
+      .slice(0, MAX_PROJECTS)
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        ...(p.description ? { hint: p.description.slice(0, 80) } : {}),
       })),
+    tasks: (taskPage.tasks ?? []).slice(0, MAX_TASKS).map((t) => ({ id: t.id, name: t.title })),
+    people: connections.slice(0, MAX_PEOPLE).map((c) => ({
+      id: c.user.id,
+      name: c.user.name ?? c.user.handle ?? 'someone',
+      ...(c.user.handle ? { hint: `@${c.user.handle}` } : {}),
+    })),
   };
 }
