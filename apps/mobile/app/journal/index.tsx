@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { View, ActivityIndicator, Alert, StyleSheet } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import {
   Host,
   List,
@@ -16,9 +16,9 @@ import {
   listStyle,
   foregroundStyle,
   font,
-  padding,
   buttonStyle,
   lineLimit,
+  truncationMode,
   contentShape,
   shapes,
 } from '@/lib/ui/modifiers';
@@ -27,23 +27,35 @@ import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useEnvStore } from '@/stores/envStore';
-import { useJournalCapture, useJournalDay, useDeleteSegment } from '@/hooks/useJournal';
+import {
+  useJournalCapture,
+  useJournalDay,
+  useJournalDays,
+  useDeleteSegment,
+} from '@/hooks/useJournal';
+import { SegmentRow } from '@/components/native/journal/SegmentRow';
 import { localDateOf } from '@/lib/localDate';
-import type { JournalSegment } from '@lucidity/shared';
+import { dayLabel, daySubtitle } from '@/lib/journalDates';
 
 const MUTED = '#8E8E93';
 const BLUE = '#0A84FF';
 const RED = '#FF453A';
 
-/** Module scope on purpose: a clock read inside the component reads as impure to the
- *  React Compiler, and this only ever runs from a capture callback. */
+/**
+ * How many lines of the live transcript stay on screen while you're talking.
+ *
+ * Paired with `truncationMode('head')` this is a teleprompter, not a truncation: the text
+ * grows past the window and the OLDEST lines fall off the top, so the words you just said
+ * are always the ones you can see. Left unbounded it pushed itself off the bottom of the
+ * screen and then clipped its own tail — which meant the one thing you actually needed to
+ * check, whether it heard you correctly, was the part being hidden.
+ */
+const LIVE_LINES = 5;
+
+/** Module scope: a clock read inside the component reads as impure to the React Compiler,
+ *  and this only ever runs from a capture callback. */
 function msSince(start: Date): number {
   return Math.max(0, new Date().getTime() - start.getTime());
-}
-
-function timeOf(iso: string | Date): string {
-  const d = typeof iso === 'string' ? new Date(iso) : iso;
-  return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
 
 /**
@@ -53,18 +65,20 @@ function timeOf(iso: string | Date): string {
  * `app/chat/[id].tsx` gives: a screen whose whole job is a capture control shouldn't be
  * arguing with the tab bar over the bottom of the screen.
  *
- * The design constraint is the car. Nothing here should need reading — one target, one
- * tap to start, one tap to stop, and the words are safe the moment they're transcribed
- * whether or not there's any signal.
+ * The design constraint is the car. Nothing here should need reading — one target, one tap
+ * to start, one tap to stop, and the words are safe the moment they're transcribed whether
+ * or not there's any signal.
  */
 export default function JournalScreen() {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const fg = COLORS[scheme].foreground;
+  const router = useRouter();
 
   const today = React.useMemo(() => localDateOf(new Date()), []);
   const { capture, pending } = useJournalCapture();
   const day = useJournalDay(today);
+  const days = useJournalDays();
   const remove = useDeleteSegment(today);
 
   // Names the actual engine on the capture ('whisper-small', 'apple'), which is the first
@@ -97,6 +111,7 @@ export default function JournalScreen() {
 
   const listening = voice.recording;
   const segments = day.data?.segments ?? [];
+  const earlier = (days.data ?? []).filter((d) => d.localDate !== today);
 
   const onToggle = React.useCallback(() => {
     if (voice.supported === false) {
@@ -106,16 +121,6 @@ export default function JournalScreen() {
     if (voice.open) voice.toggle();
     else voice.openSession();
   }, [voice]);
-
-  const onDelete = React.useCallback(
-    (segment: JournalSegment) => {
-      Alert.alert('Delete this capture?', segment.transcript.slice(0, 100), [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete', style: 'destructive', onPress: () => remove.mutate(segment.id) },
-      ]);
-    },
-    [remove],
-  );
 
   return (
     <>
@@ -157,7 +162,15 @@ export default function JournalScreen() {
 
             {voice.partial ? (
               <Section title="Saying">
-                <UIText modifiers={[foregroundStyle(fg), font({ size: 16 })]}>
+                {/* Head truncation, so a long dictation drops its OLDEST lines and the words
+                    you just spoke stay on screen. See LIVE_LINES. */}
+                <UIText
+                  modifiers={[
+                    foregroundStyle(fg),
+                    font({ size: 16 }),
+                    lineLimit(LIVE_LINES),
+                    truncationMode('head'),
+                  ]}>
                   {voice.partial}
                 </UIText>
               </Section>
@@ -171,33 +184,54 @@ export default function JournalScreen() {
                 ) : undefined
               }>
               {segments.map((segment) => (
-                <Button
+                <SegmentRow
                   key={segment.id}
-                  onPress={() => onDelete(segment)}
-                  modifiers={[buttonStyle('plain')]}>
-                  <VStack
-                    alignment="leading"
-                    spacing={4}
-                    modifiers={[contentShape(shapes.rectangle()), padding({ vertical: 2 })]}>
-                    <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 })]}>
-                      {timeOf(segment.capturedAt)}
-                    </UIText>
-                    {/* Named on both branches — an undefined colour renders flat black in
-                        RN, which vanishes in dark mode. */}
-                    <UIText modifiers={[foregroundStyle(fg), font({ size: 16 }), lineLimit(6)]}>
-                      {segment.transcript}
-                    </UIText>
-                  </VStack>
-                </Button>
+                  segment={segment}
+                  scheme={scheme}
+                  onDelete={(s) => remove.mutate(s.id)}
+                />
               ))}
             </Section>
 
+            {earlier.length > 0 ? (
+              <Section title="Earlier">
+                {earlier.map((d) => (
+                  <Button
+                    key={d.id}
+                    onPress={() => router.push(`/journal/${d.localDate}`)}
+                    modifiers={[buttonStyle('plain')]}>
+                    <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
+                      <VStack alignment="leading" spacing={3}>
+                        <UIText
+                          modifiers={[
+                            foregroundStyle(fg),
+                            font({ size: 16, weight: 'semibold' }),
+                          ]}>
+                          {dayLabel(d.localDate, today)}
+                        </UIText>
+                        <UIText
+                          modifiers={[foregroundStyle(MUTED), font({ size: 13 }), lineLimit(2)]}>
+                          {d.preview || daySubtitle(d.segmentCount, d.totalDurationMs)}
+                        </UIText>
+                      </VStack>
+                      <Spacer />
+                      <Image
+                        systemName="chevron.right"
+                        size={13}
+                        color={scheme === 'dark' ? '#5B5B5F' : '#C7C7CC'}
+                      />
+                    </HStack>
+                  </Button>
+                ))}
+              </Section>
+            ) : null}
+
             {day.isError ? (
               <Section>
-                {/* Never `?? []` an error into an empty state — "you said nothing today"
-                    is a lie that sends people hunting for a bug that isn't there. */}
+                {/* Never `?? []` an error into an empty state — "you said nothing today" is a
+                    lie that sends people hunting for a bug that isn't there. */}
                 <UIText modifiers={[foregroundStyle(RED), font({ size: 14 })]}>
-                  {"Couldn't load today's journal. Pull to try again."}
+                  {"Couldn't load today's journal."}
                 </UIText>
               </Section>
             ) : null}

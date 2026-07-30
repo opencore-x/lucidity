@@ -12,7 +12,7 @@
     "clean": "rm -rf .expo node_modules",
     "check-types": "tsc --noEmit",
     "lint": "expo lint",
-    "test": "tsx --test lib/flightRecorder.test.ts lib/roomClient.test.ts lib/journalQueue.test.ts lib/localDate.test.ts hooks/fleetLead.test.ts"
+    "test": "tsx --test lib/flightRecorder.test.ts lib/roomClient.test.ts lib/journalQueue.test.ts lib/localDate.test.ts lib/journalDates.test.ts hooks/fleetLead.test.ts"
   },
   "dependencies": {
     "@clerk/clerk-expo": "^2.19.20",

@@ -12,7 +12,8 @@ import { UserMenu } from '@/components/user-menu';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Deck, preferredDeckHeight } from '@/components/native/deck/Deck';
 import { useVisibleDeckPages } from '@/components/native/deck/registry';
-import { JumpRow } from '@/components/native/deck/JumpRow';
+import { JumpRow, CAPTURE_DESTINATIONS } from '@/components/native/deck/JumpRow';
+import { PILL_HEIGHT, TAB_BAR_BOTTOM_PADDING } from '@/components/tabbar/constants';
 import { useAttentionFetch } from '@/hooks/useAttention';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
@@ -93,11 +94,18 @@ export default function DashboardScreen() {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
           contentContainerStyle={[
             styles.content,
-            // The dashboard scene is full-height (unlike the other tabs), so the squircle row
-            // bleeds behind the translucent bar and reads through the glass — see
-            // `(tabs)/_layout.tsx`. `insets.bottom` reads 0 in here (the shell zeroes it), so this
-            // is just a little air under the last row before it slips behind the bar.
-            { paddingHorizontal: gutter, paddingBottom: insets.bottom + 16 },
+            // The dashboard scene is full-height (unlike the other tabs), so content bleeds
+            // behind the translucent bar and reads through the glass — see `(tabs)/_layout.tsx`.
+            // `insets.bottom` reads 0 in here (the shell zeroes it).
+            //
+            // The padding has to clear the whole bar, not just soften the overlap. With one
+            // shortcut row a small value was fine because the page barely scrolled; with two,
+            // the last row became unreachable — permanently under the bar with no scroll left
+            // to lift it out, so its tiles simply couldn't be tapped.
+            {
+              paddingHorizontal: gutter,
+              paddingBottom: insets.bottom + PILL_HEIGHT + TAB_BAR_BOTTOM_PADDING + 16,
+            },
           ]}>
           {/* Nothing has anything to say — show the shortcuts alone rather than an empty board. */}
           {pages.length > 0 ? (
@@ -122,6 +130,22 @@ export default function DashboardScreen() {
           </Text>
 
           <JumpRow scheme={scheme} inset={H_INSET} />
+
+          <Text
+            style={[
+              styles.heading,
+              {
+                color: COLORS[scheme].foreground,
+                marginHorizontal: H_INSET,
+                marginLeft: H_INSET + 5,
+              },
+            ]}>
+            Capture
+          </Text>
+
+          {/* Its own row rather than a fourth squircle above: that row is "tasks grouped by",
+              and a journal entry isn't a grouping of tasks. */}
+          <JumpRow scheme={scheme} inset={H_INSET} destinations={CAPTURE_DESTINATIONS} />
         </ScrollView>
       </View>
     </>
