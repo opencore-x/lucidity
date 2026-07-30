@@ -67,7 +67,12 @@ function roleFromQuery(value: string | undefined): Role | null {
  * one (`{"t":"kb"}`) to give it proof the socket is really alive.
  */
 function isKeepalive(data: string | ArrayBuffer | Uint8Array): boolean {
-  if (typeof data !== 'string' || data.length > 24 || data.indexOf('"ka"') === -1) return false;
+  if (
+    typeof data !== 'string' ||
+    data.length > 24 ||
+    data.indexOf('"ka"') === -1
+  )
+    return false;
   try {
     return (JSON.parse(data) as { t?: unknown }).t === 'ka';
   } catch {
@@ -169,7 +174,8 @@ export function createRoomHandler(
                 type: 'error',
                 requestId,
                 retryable: true, // daemon likely mid-reconnect → the phone resends once shortly
-                message: 'Your Mac (the Lucid daemon) isn’t connected right now — it should be back in a few seconds.',
+                message:
+                  'Your Mac (the Lucid daemon) isn’t connected right now — it should be back in a few seconds.',
               }),
             );
           }
@@ -193,8 +199,46 @@ export function createRoomHandler(
   });
 }
 
+/**
+ * Push a server-originated frame to a user's phone. Returns whether a phone was
+ * connected to receive it.
+ *
+ * This is the FIRST cross-user path in the room. Everything else here bridges one
+ * user's two peers and forwards opaquely; chat needs user A's action to reach user
+ * B's socket. It is deliberately a separate function built on `peer()` — the same
+ * mechanism `pushPresence` already uses — rather than a loosening of `forward()`,
+ * because `forward()` carries the daemon↔phone turn-buffer semantics and those
+ * guarantees should not get weaker as a side effect of adding chat.
+ *
+ * Not a delivery guarantee, and not a source of truth: the message is already
+ * committed to the database before this is called. A false return (or a frame lost
+ * to a half-open socket) costs nothing but immediacy — the recipient's next fetch
+ * still has it. That's also the signal #363 needs: no phone here means send a push.
+ */
+export function notifyUser(userId: string, payload: unknown): boolean {
+  const phone = registry.peer(userId, 'phone');
+  if (!phone) return false;
+  try {
+    phone.send(JSON.stringify(payload));
+    return true;
+  } catch {
+    // A socket that died between the lookup and the send. Treated as "not
+    // delivered" so the caller can fall back to a push.
+    return false;
+  }
+}
+
+/** Whether a user currently has a phone attached — the presence check that decides
+ *  socket-versus-push. Kept separate from `notifyUser` so a caller can branch before
+ *  building a payload it may not need. */
+export function isPhoneConnected(userId: string): boolean {
+  return Boolean(registry.peer(userId, 'phone'));
+}
+
 /** Start the heartbeat sweep. Call once after the server is listening. */
-export function startRoomHeartbeat(intervalMs: number = DEFAULT_HEARTBEAT_MS): () => void {
+export function startRoomHeartbeat(
+  intervalMs: number = DEFAULT_HEARTBEAT_MS,
+): () => void {
   const timer = setInterval(() => {
     // Belt-and-suspenders TTL bound: drop replay buffers nobody reconnected to,
     // even for a user whose phone AND daemon are fully offline (no forward/replay

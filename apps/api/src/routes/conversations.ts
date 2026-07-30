@@ -22,6 +22,7 @@ import {
 } from '@lucidity/shared';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
+import { notifyUser } from '../room/index.js';
 
 const router = new Hono();
 
@@ -354,7 +355,74 @@ router.post('/:id/messages', async (c) => {
     );
   }
 
-  return c.json(created, 201);
+  // Live delivery. Strictly AFTER the commit above, so the socket is an accelerator
+  // and never the only copy — a frame lost to a half-open socket costs immediacy,
+  // not the message.
+  //
+  // The frame carries the whole message rather than just its id. Sending only an id
+  // would make every message cost a round-trip before it could render, which is
+  // precisely what stops chat feeling live; and since the server already holds the
+  // content (this is not an E2E path, unlike the daemon relay) there's nothing gained
+  // by withholding it. The database is still authoritative — a client reconciles on
+  // its next fetch and drops duplicates by id.
+  const undelivered: string[] = [];
+  for (const r of recipients) {
+    const ok = notifyUser(r.userId, {
+      type: 'message',
+      conversationId,
+      message: {
+        ...created,
+        authorHandle: user.handle,
+        authorName: user.name,
+        authorAvatarUrl: user.avatarUrl,
+      },
+    });
+    if (!ok) undelivered.push(r.userId);
+  }
+
+  // Where #363 hooks in: these recipients had no phone attached, so they need a push
+  // notification instead. Returned rather than logged so the caller (and a test) can
+  // see the socket-or-push decision that was actually made.
+  return c.json({ ...created, undelivered }, 201);
+});
+
+// POST /api/conversations/:id/typing — ephemeral, fans out to the other participants
+// and persists NOTHING. Deliberately not a message: a typing indicator that outlives
+// the moment is worse than none, so there's no table and no retry. If the recipient
+// has no socket the frame is simply dropped.
+router.post('/:id/typing', async (c) => {
+  const user = await getCurrentUser(c);
+  const conversationId = c.req.param('id');
+
+  if (!(await isParticipant(conversationId, user.id))) {
+    return c.json({ error: 'Conversation not found' }, 404);
+  }
+
+  const others = await db
+    .select({ userId: conversationParticipants.userId })
+    .from(conversationParticipants)
+    .where(
+      and(
+        eq(conversationParticipants.conversationId, conversationId),
+        sql`${conversationParticipants.userId} <> ${user.id}`,
+      ),
+    );
+
+  let notified = 0;
+  for (const o of others) {
+    if (
+      notifyUser(o.userId, {
+        type: 'typing',
+        conversationId,
+        userId: user.id,
+        handle: user.handle,
+      })
+    ) {
+      notified += 1;
+    }
+  }
+
+  return c.json({ notified });
 });
 
 // POST /api/conversations/:id/read — mark everything up to `upTo` (or all) as read.
@@ -398,6 +466,30 @@ router.post('/:id/read', async (c) => {
       ),
     )
     .returning({ messageId: messageReceipts.messageId });
+
+  // Tell the other side their ticks moved. Without this the sender's second tick only
+  // appears on their next fetch, which is the difference between ticks that feel live
+  // and ticks that feel broken.
+  if (updated.length > 0) {
+    const others = await db
+      .select({ userId: conversationParticipants.userId })
+      .from(conversationParticipants)
+      .where(
+        and(
+          eq(conversationParticipants.conversationId, conversationId),
+          sql`${conversationParticipants.userId} <> ${user.id}`,
+        ),
+      );
+    for (const o of others) {
+      notifyUser(o.userId, {
+        type: 'read',
+        conversationId,
+        byUserId: user.id,
+        messageIds: updated.map((u) => u.messageId),
+        at: now.toISOString(),
+      });
+    }
+  }
 
   return c.json({ read: updated.length });
 });
