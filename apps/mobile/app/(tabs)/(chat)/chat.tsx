@@ -22,7 +22,9 @@ import {
   onTapGesture,
   lineLimit,
   padding,
+  listSectionMargins,
 } from '@/lib/ui/modifiers';
+import { LARGE_TITLE_CONTENT_GAP } from '@/lib/headerConfig';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
 import { UserMenu } from '@/components/user-menu';
@@ -201,7 +203,11 @@ export default function ChatScreen() {
             ]}>
 
             {requests.length > 0 ? (
-              <Section title={`Requests (${requests.length})`}>
+              <Section
+                title={`Requests (${requests.length})`}
+                modifiers={[
+                  listSectionMargins({ length: LARGE_TITLE_CONTENT_GAP, edges: 'top' }),
+                ]}>
                 {requests.map((r) => (
                   <RequestRow
                     key={r.id}
@@ -212,7 +218,15 @@ export default function ChatScreen() {
               </Section>
             ) : null}
 
-            <Section title="Conversations">
+            {/* Carries the gap only when Requests isn't above it — the air belongs under
+                the large title, not between two sections. */}
+            <Section
+              title="Conversations"
+              modifiers={
+                requests.length > 0
+                  ? []
+                  : [listSectionMargins({ length: LARGE_TITLE_CONTENT_GAP, edges: 'top' })]
+              }>
               {/* A failed fetch must not read as "you have no conversations" — that sent
                   me hunting a phantom bug once already. Surface it instead. */}
               {conversations.isError ? (
