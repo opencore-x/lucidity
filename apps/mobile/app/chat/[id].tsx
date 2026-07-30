@@ -15,6 +15,7 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import { layout } from '@/lib/layout';
 import {
+  useConversations,
   useMessages,
   useSendMessage,
   useMarkRead,
@@ -75,6 +76,11 @@ export default function ThreadScreen() {
   const insets = useSafeAreaInsets();
 
   const myUserId = useMyUserId();
+  // Title comes from the already-loaded conversation list rather than its own request —
+  // you always arrive here from that list, so it's warm.
+  const { data: conversations } = useConversations();
+  const other = conversations?.find((c) => c.id === id)?.otherUser;
+  const headerLabel = other?.handle ? `@${other.handle}` : (other?.name ?? 'Chat');
   const { data, isLoading } = useMessages(id);
   const send = useSendMessage(id ?? '');
   const markRead = useMarkRead(id ?? '');
@@ -122,7 +128,7 @@ export default function ThreadScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: 'Chat', headerLargeTitle: false }} />
+      <Stack.Screen options={{ title: headerLabel, headerLargeTitle: false }} />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
@@ -136,11 +142,23 @@ export default function ThreadScreen() {
             data={messages}
             keyExtractor={(m) => m.id}
             renderItem={renderItem}
-            contentContainerStyle={{ paddingVertical: 12 }}
-            // A chat opens at the newest message. Maintaining position on content
-            // change keeps an arriving message from yanking the view while you're
-            // reading history further up.
-            maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+            style={{ flex: 1 }}
+            // Anchor to the BOTTOM. `flexGrow: 1` + `justifyContent: 'flex-end'` makes a
+            // short thread sit above the composer the way every chat app does, instead of
+            // starting at the top — where, with this stack's translucent header, the first
+            // message rendered at y=66 and was completely hidden behind the nav bar. It
+            // was drawing all along; it just wasn't visible.
+            //
+            // Do NOT add `contentInsetAdjustmentBehavior="automatic"` here. It adds a
+            // header-sized top inset that fights `flexGrow: 1` — content ends up taller
+            // than the viewport while the offset stays at the top, so with more than one
+            // message everything but the first drops below the fold. Older messages
+            // scrolling under the translucent header is the normal iOS look anyway.
+            contentContainerStyle={{
+              flexGrow: 1,
+              justifyContent: 'flex-end',
+              paddingVertical: 12,
+            }}
             onContentSizeChange={() =>
               listRef.current?.scrollToEnd({ animated: false })
             }

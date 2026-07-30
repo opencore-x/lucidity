@@ -175,7 +175,12 @@ export default function ChatScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: 'Chat', headerRight, headerTitle }} />
+      {/* headerLargeTitle:false is load-bearing — `LargeTitleRow` below draws the big
+          title inside the list (so it scrolls with the content and collapses into the
+          nav bar), and leaving the native large title on renders "Chat" twice. */}
+      <Stack.Screen
+        options={{ title: 'Chat', headerRight, headerLargeTitle: false, headerTitle }}
+      />
       <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
         <Host style={{ flex: 1 }} colorScheme={scheme}>
           <List
@@ -199,7 +204,30 @@ export default function ChatScreen() {
             ) : null}
 
             <Section title="Conversations">
-              {rows.length > 0 ? (
+              {/* A failed fetch must not read as "you have no conversations" — that sent
+                  me hunting a phantom bug once already. Surface it instead. */}
+              {conversations.isError ? (
+                <VStack
+                  spacing={6}
+                  modifiers={[
+                    frame({ maxWidth: Infinity, alignment: 'center' }),
+                    padding({ vertical: 32 }),
+                  ]}>
+                  <UIText modifiers={[foregroundStyle('#FF453A'), font({ size: 14 })]}>
+                    {`Couldn’t load conversations`}
+                  </UIText>
+                  <UIText
+                    modifiers={[
+                      foregroundStyle(MUTED_GRAY),
+                      font({ size: 12 }),
+                      frame({ maxWidth: Infinity, alignment: 'center' }),
+                    ]}>
+                    {conversations.error instanceof Error
+                      ? conversations.error.message
+                      : 'Unknown error'}
+                  </UIText>
+                </VStack>
+              ) : rows.length > 0 ? (
                 rows.map((conversation) => (
                   <ConversationRow
                     key={conversation.id}
