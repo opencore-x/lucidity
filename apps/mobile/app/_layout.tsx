@@ -123,6 +123,10 @@ function Routes() {
           />
           <Stack.Screen name="voice" options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'Voice' }} />
           <Stack.Screen
+            name="journal"
+            options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'Journal' }}
+          />
+          <Stack.Screen
             name="api-key"
             options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'API Key' }}
           />
