@@ -7,7 +7,6 @@ import {
   Section,
   HStack,
   VStack,
-  Image,
   Button,
   TextField,
   Text as UIText,
@@ -40,6 +39,7 @@ import {
   useRemoveConnection,
 } from '@/hooks/useConnections';
 import { useOpenConversation } from '@/hooks/useConversations';
+import { Monogram } from '@/components/native/Monogram';
 import type { ConnectionWithUser } from '@lucidity/shared';
 
 const MUTED = '#8E8E93';
@@ -69,15 +69,10 @@ function PersonRow({
       modifiers={
         onPress ? [contentShape(shapes.rectangle()), onTapGesture(onPress)] : []
       }>
-      <Image
-        systemName="person.crop.circle.fill"
+      <Monogram
+        name={connection.user?.name}
+        handle={connection.user?.handle}
         size={30}
-        color={MUTED}
-        modifiers={
-          onViewProfile
-            ? [contentShape(shapes.rectangle()), onTapGesture(onViewProfile)]
-            : []
-        }
       />
       <VStack spacing={1} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
         <UIText

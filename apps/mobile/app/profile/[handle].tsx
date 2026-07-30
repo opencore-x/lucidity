@@ -36,6 +36,8 @@ import {
   useRemoveConnection,
 } from '@/hooks/useConnections';
 import { useOpenConversation } from '@/hooks/useConversations';
+import { Monogram } from '@/components/native/Monogram';
+import type { ConnectionWithUser } from '@lucidity/shared';
 
 const MUTED = '#8E8E93';
 const BLUE = '#0A84FF';
@@ -110,19 +112,27 @@ export default function ProfileScreen() {
 
   const person = lookup.data;
 
+  // Pulled out of the memo so its deps are plain arrays. Referencing `accepted.data`
+  // only inside a `typeof` annotation still counts as reading `accepted`, which the
+  // exhaustive-deps rule flags.
+  const acceptedRows = accepted.data;
+  const pendingRows = pending.data;
+  const outgoingRows = outgoing.data;
+  const myId = me.data?.id;
+
   const relationship: Relationship = React.useMemo(() => {
     if (!person) return { kind: 'none' };
-    if (me.data?.id === person.id) return { kind: 'self' };
-    const inList = (rows: typeof accepted.data) =>
+    if (myId === person.id) return { kind: 'self' };
+    const inList = (rows: ConnectionWithUser[] | undefined) =>
       rows?.find((c) => c.user?.id === person.id);
-    const a = inList(accepted.data);
+    const a = inList(acceptedRows);
     if (a) return { kind: 'connected', connectionId: a.id };
-    const i = inList(pending.data);
+    const i = inList(pendingRows);
     if (i) return { kind: 'incoming', connectionId: i.id };
-    const o = inList(outgoing.data);
+    const o = inList(outgoingRows);
     if (o) return { kind: 'outgoing', connectionId: o.id };
     return { kind: 'none' };
-  }, [person, me.data?.id, accepted.data, pending.data, outgoing.data]);
+  }, [person, myId, acceptedRows, pendingRows, outgoingRows]);
 
   // Hoisted to a plain binding rather than read as `person?.handle` inside each
   // callback: the React Compiler can't preserve the memoization when the dependency is
@@ -219,10 +229,8 @@ export default function ProfileScreen() {
                 </UIText>
               ) : (
                 <>
-                  {/* Identity block. A borderless section so the avatar and name read as
-                      a header rather than as the first row of a form. Avatar is an SF
-                      Symbol: @expo/ui's Image takes a local URI only, so a remote
-                      avatarUrl cannot render inside this SwiftUI tree. */}
+                  {/* Identity block. A borderless section so the monogram and name read
+                      as a header rather than as the first row of a form. */}
                   <Section>
                     <VStack
                       spacing={10}
@@ -230,10 +238,10 @@ export default function ProfileScreen() {
                         frame({ maxWidth: Infinity, alignment: 'center' }),
                         padding({ vertical: 20 }),
                       ]}>
-                      <Image
-                        systemName="person.crop.circle.fill"
+                      <Monogram
+                        name={person!.name}
+                        handle={person!.handle}
                         size={86}
-                        color={MUTED}
                       />
                       <UIText modifiers={[font({ size: 24, weight: 'bold' }), lineLimit(1)]}>
                         {person!.name}

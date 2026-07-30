@@ -4,7 +4,7 @@ import Constants from 'expo-constants';
 import { useAuth } from '@clerk/clerk-expo';
 import type { WorkspaceMode } from '@lucidity/shared';
 import { withSpokenReplyNudge } from '@lucidity/shared';
-import { useEnvStore, API_URL } from '@/stores/envStore';
+import { useEnvStore, PROD_API_URL } from '@/stores/envStore';
 import {
   LucidRoomClient,
   roomWsUrl,
@@ -288,11 +288,19 @@ function useLucidAskState() {
   // code default, not the user's — see the pinning effect below.
   const [envHydrated, setEnvHydrated] = React.useState(() => useEnvStore.persist.hasHydrated());
   React.useEffect(() => useEnvStore.persist.onFinishHydration(() => setEnvHydrated(true)), []);
-  // The room now dials the SAME host as REST, always. It used to default to the prod
-  // relay regardless of the REST target, which meant a dev build had its API on one host
-  // and its socket on another — messages persisted locally but were pushed to a relay
-  // that knew nothing about them. One host or the split comes straight back.
-  const url = React.useMemo(() => roomWsUrl(API_URL), []);
+  // ALWAYS the prod relay, never the build's API host.
+  //
+  // I tried making this follow the build and it broke Lucid immediately — "Your computer
+  // is offline" on a dev build. The Mac's daemon dials api.lucidity.my unconditionally, so
+  // the room has to as well or the phone and the daemon sit in two different rooms and
+  // never meet. This is transport infra, like the Clerk key, not part of the REST target.
+  //
+  // The cost is real and worth knowing: on a dev build REST points at the local API while
+  // the socket points at prod, so server-pushed social frames (a live DM) are emitted by
+  // the local API into a relay the phone isn't listening to. To exercise live chat, either
+  // point the build's EXPO_PUBLIC_API_URL at prod or repoint the daemon at the local API —
+  // both ends have to agree on one host.
+  const url = React.useMemo(() => roomWsUrl(PROD_API_URL), []);
 
   React.useEffect(() => {
     const client = new LucidRoomClient({

@@ -14,7 +14,7 @@ import {
 } from '@/lib/roomClient';
 import type { TurnState } from '@/lib/flightRecorder';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
-import { useEnvStore } from '@/stores/envStore';
+import { useEnvStore, PROD_API_URL } from '@/stores/envStore';
 import { COLORS } from '@/lib/theme';
 
 /**
@@ -290,8 +290,10 @@ export function RoomDiagnostics({
 }) {
   const apiUrl = useEnvStore((s) => s.apiUrl());
   // Where the room policy says the socket SHOULD be — prod unless the dev override is on.
-  // Same host as REST, always — the room no longer has its own target.
-  const roomTarget = apiUrl;
+  // The room is always the prod relay (the daemon dials it unconditionally), which on a
+  // dev build is deliberately NOT the REST host — worth showing both so the split is
+  // visible here rather than mistaken for a bug elsewhere.
+  const roomTarget = PROD_API_URL;
   const [snap, setSnap] = React.useState<RoomSnapshot | null>(null);
   const [log, setLog] = React.useState<readonly RoomDiagEvent[]>([]);
   const [ledger, setLedger] = React.useState<readonly TurnRecord[]>([]);

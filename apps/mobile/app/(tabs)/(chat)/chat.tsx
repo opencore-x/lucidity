@@ -28,6 +28,7 @@ import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
 import { UserMenu } from '@/components/user-menu';
 import { ListBottomInset } from '@/components/native/ListBottomInset';
+import { Monogram } from '@/components/native/Monogram';
 import { useConversations } from '@/hooks/useConversations';
 import { usePendingRequests } from '@/hooks/useConnections';
 import { useIsTyping } from '@/stores/chatTypingStore';
@@ -38,22 +39,6 @@ import type { ConversationSummary, ConnectionWithUser } from '@lucidity/shared';
 
 const MUTED_GRAY = '#8E8E93';
 const ICON_BLUE = '#0A84FF';
-
-/**
- * Avatars are SF Symbol placeholders, not the user's real picture. @expo/ui's Image
- * only takes a local URI, so a remote `avatarUrl` cannot be rendered here — showing
- * initials or a fetched image needs either a plain RN Image outside the SwiftUI tree
- * or a local cache step. Deliberately left as a placeholder rather than half-done.
- */
-function Avatar({ unread }: { unread: boolean }) {
-  return (
-    <Image
-      systemName="person.crop.circle.fill"
-      size={38}
-      color={unread ? ICON_BLUE : MUTED_GRAY}
-    />
-  );
-}
 
 function ConversationRow({
   conversation,
@@ -79,7 +64,7 @@ function ConversationRow({
     <HStack
       spacing={12}
       modifiers={[contentShape(shapes.rectangle()), onTapGesture(onPress)]}>
-      <Avatar unread={unread} />
+      <Monogram name={other?.name} handle={other?.handle} size={38} />
       <VStack spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
         <UIText
           modifiers={[
