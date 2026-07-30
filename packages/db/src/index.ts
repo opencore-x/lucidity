@@ -11,6 +11,7 @@ export * from './schema/apiKeys.js';
 export * from './schema/timeSessions.js';
 export * from './schema/projectMembers.js';
 export * from './schema/connections.js';
+export * from './schema/conversations.js';
 
 // Re-export drizzle-orm helpers
 export { eq, and, or, desc, asc, isNull, isNotNull, inArray, sql } from 'drizzle-orm';
