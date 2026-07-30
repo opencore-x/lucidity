@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View, ActivityIndicator, Alert, StyleSheet } from 'react-native';
+import { Alert } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import {
   Host,
@@ -14,6 +14,7 @@ import {
 } from '@expo/ui/swift-ui';
 import {
   listStyle,
+  padding,
   foregroundStyle,
   font,
   buttonStyle,
@@ -22,9 +23,9 @@ import {
   contentShape,
   shapes,
 } from '@/lib/ui/modifiers';
-import { useCollapsingTitle, LargeTitleRow } from '@/lib/collapsingTitle';
+import { LARGE_TITLE_CONTENT_GAP } from '@/lib/headerConfig';
+import { useCollapsingTitle } from '@/lib/collapsingTitle';
 import { useColorScheme } from '@/hooks/useColorScheme';
-import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useEnvStore } from '@/stores/envStore';
@@ -86,9 +87,10 @@ export default function JournalScreen() {
   // thing worth knowing when re-reading a garbled day.
   const sttModelId = useEnvStore((st) => st.sttModelId);
 
-  // The native large title can't collapse over a SwiftUI List — react-native-screens
-  // watches an RN scroll view and never sees the one buried in the Host (#190). So the
-  // heading is a real list row and the inline title cross-fades in as it leaves.
+  // Native `headerLargeTitle` handles the big title and its collapse — it works as long as
+  // the Host is the screen's root view (an interposed RN <View> hides the SwiftUI scroll
+  // view from react-native-screens, which is the whole of #190). What iOS does NOT draw for
+  // us here is the small inline title, so the scroll-geometry hook still supplies that.
   const { scrollModifier, headerTitle } = useCollapsingTitle('Journal');
 
   const segmentStartRef = React.useRef<Date>(new Date());
@@ -130,17 +132,14 @@ export default function JournalScreen() {
 
   return (
     <>
-      <Stack.Screen
-        options={{ title: 'Journal', headerLargeTitle: false, headerTitle }}
-      />
-      <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
-        <Host style={{ flex: 1 }} colorScheme={scheme}>
+      <Stack.Screen options={{ title: 'Journal', headerTitle }} />
+      <Host style={{ flex: 1 }} colorScheme={scheme}>
           <List
             modifiers={[
               ...(scrollModifier ? [scrollModifier] : []),
               listStyle('insetGrouped'),
+              padding({ top: LARGE_TITLE_CONTENT_GAP }),
             ]}>
-            <LargeTitleRow title="Journal" />
             <Section
               footer={
                 <UIText>
@@ -249,18 +248,7 @@ export default function JournalScreen() {
               </Section>
             ) : null}
           </List>
-        </Host>
-
-        {/* Absolute, not a sibling in the column: a second `flex: 1` view here splits the
-            screen with the Host and leaves the list occupying half of it. */}
-        {day.isLoading ? (
-          <View style={StyleSheet.absoluteFill} pointerEvents="none">
-            <View style={[layout.flex1, { justifyContent: 'center' }]}>
-              <ActivityIndicator />
-            </View>
-          </View>
-        ) : null}
-      </View>
+      </Host>
     </>
   );
 }
