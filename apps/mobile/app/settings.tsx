@@ -8,8 +8,6 @@ import {
   Text,
   Button,
   Image,
-  Picker,
-  Toggle,
   HStack,
   Spacer,
 } from '@expo/ui/swift-ui';
@@ -18,32 +16,18 @@ import {
   listStyle,
   scrollDismissesKeyboard,
   frame,
-  font,
   foregroundStyle,
-  tag,
-  pickerStyle,
-  textFieldStyle,
-  keyboardType,
-  autocorrectionDisabled,
-  textInputAutocapitalization,
-  labelsHidden,
   buttonStyle,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { useRouter } from 'expo-router';
 import { useEnvStore } from '@/stores/envStore';
-import { useQueryClient } from '@tanstack/react-query';
-import { EditableField } from '@/components/native/EditableField';
 
 const MUTED_GRAY = '#8E8E93';
 
 const API_KEY_FOOTER =
   'Connect AI assistants (Claude Desktop, Cursor) and enable ultra-fast task capture from your iPhone Lock Screen via iOS Shortcuts.';
-const ENV_FOOTER =
-  'Choose which backend the app talks to. Production is api.lucidity.my; Development points at a local server.';
-const ROOM_FOOTER =
-  'Ask Lucid’s phone↔daemon relay always uses api.lucidity.my, so chat works everywhere regardless of the environment above. Turn this on only while developing the relay code itself against a local server — the Lucid daemon on your computer must be repointed to the same server.';
 
 /**
  * A grouped-list navigation row: a tinted leading icon in a fixed-width column, a
@@ -98,17 +82,8 @@ export default function SettingsScreen() {
   // Center the grouped list into a readable column on a wide iPad; no-op on a phone (#303).
   const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
 
-  const env = useEnvStore((s) => s.env);
-  const devUrl = useEnvStore((s) => s.devUrl);
-  const developerMode = useEnvStore((s) => s.developerMode);
-  const roomFollowsEnv = useEnvStore((s) => s.roomFollowsEnv);
   const orbsUnlocked = useEnvStore((s) => s.orbsUnlocked);
-  const setEnv = useEnvStore((s) => s.setEnv);
-  const setDevUrl = useEnvStore((s) => s.setDevUrl);
-  const setDeveloperMode = useEnvStore((s) => s.setDeveloperMode);
   const setOrbsUnlocked = useEnvStore((s) => s.setOrbsUnlocked);
-  const setRoomFollowsEnv = useEnvStore((s) => s.setRoomFollowsEnv);
-  const queryClient = useQueryClient();
 
   const appVersion = Constants.expoConfig?.version ?? '1.0.0';
   // Tap the version row five times to reveal the hidden Thinking Orbs gallery (the classic
@@ -123,19 +98,6 @@ export default function SettingsScreen() {
       Alert.alert('Thinking Orbs unlocked', 'Find the gallery near the bottom of Settings.');
     }
   }, [orbsUnlocked, setOrbsUnlocked]);
-
-  function switchEnv(next: 'production' | 'development') {
-    if (next === env) return;
-    setEnv(next);
-    queryClient.clear(); // drop cached data so it refetches from the new backend
-  }
-
-  function commitDevUrl(value: string) {
-    if (value && value !== devUrl) {
-      setDevUrl(value);
-      queryClient.clear();
-    }
-  }
 
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
@@ -171,65 +133,6 @@ export default function SettingsScreen() {
             onPress={() => router.push('/api-key')}
           />
         </Section>
-
-        <Section
-          footer={
-            <Text>Show developer options, like switching which backend the app talks to.</Text>
-          }>
-          <HStack>
-            <Text>Developer Mode</Text>
-            <Spacer />
-            <Toggle
-              isOn={developerMode}
-              onIsOnChange={setDeveloperMode}
-              modifiers={[labelsHidden()]}
-            />
-          </HStack>
-        </Section>
-
-        {developerMode ? (
-          <Section title="API Environment" footer={<Text>{ENV_FOOTER}</Text>}>
-            <Picker
-              selection={env}
-              onSelectionChange={(v) => switchEnv(v as 'production' | 'development')}
-              modifiers={[pickerStyle('segmented')]}>
-              <Text modifiers={[tag('development')]}>Development</Text>
-              <Text modifiers={[tag('production')]}>Production</Text>
-            </Picker>
-
-            {env === 'development' ? (
-              <EditableField
-                value={devUrl}
-                onCommit={commitDevUrl}
-                placeholder="http://localhost:3001"
-                modifiers={[
-                  textFieldStyle('roundedBorder'),
-                  keyboardType('url'),
-                  autocorrectionDisabled(true),
-                  textInputAutocapitalization('never'),
-                ]}
-              />
-            ) : (
-              <Text modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 13 })]}>
-                Currently using https://api.lucidity.my
-              </Text>
-            )}
-          </Section>
-        ) : null}
-
-        {developerMode ? (
-          <Section title="Lucid Room" footer={<Text>{ROOM_FOOTER}</Text>}>
-            <HStack>
-              <Text>Room follows environment</Text>
-              <Spacer />
-              <Toggle
-                isOn={roomFollowsEnv}
-                onIsOnChange={setRoomFollowsEnv}
-                modifiers={[labelsHidden()]}
-              />
-            </HStack>
-          </Section>
-        ) : null}
 
         {orbsUnlocked ? (
           <Section
