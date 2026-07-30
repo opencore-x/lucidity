@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { Host, List, Section, Text as UIText } from '@expo/ui/swift-ui';
-import { listStyle, foregroundStyle, font, padding } from '@/lib/ui/modifiers';
+import { listStyle, listSectionMargins, foregroundStyle, font } from '@/lib/ui/modifiers';
 import { LARGE_TITLE_CONTENT_GAP } from '@/lib/headerConfig';
 import { useCollapsingTitle } from '@/lib/collapsingTitle';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -44,9 +44,9 @@ export default function JournalDayScreen() {
             modifiers={[
               ...(scrollModifier ? [scrollModifier] : []),
               listStyle('insetGrouped'),
-              padding({ top: LARGE_TITLE_CONTENT_GAP }),
             ]}>
             <Section
+              modifiers={[listSectionMargins({ length: LARGE_TITLE_CONTENT_GAP, edges: 'top' })]}
               footer={
                 segments.length > 0 ? (
                   <UIText>{daySubtitle(segments.length, totalMs)}</UIText>

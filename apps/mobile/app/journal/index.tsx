@@ -14,7 +14,7 @@ import {
 } from '@expo/ui/swift-ui';
 import {
   listStyle,
-  padding,
+  listSectionMargins,
   foregroundStyle,
   font,
   buttonStyle,
@@ -138,9 +138,9 @@ export default function JournalScreen() {
             modifiers={[
               ...(scrollModifier ? [scrollModifier] : []),
               listStyle('insetGrouped'),
-              padding({ top: LARGE_TITLE_CONTENT_GAP }),
             ]}>
             <Section
+              modifiers={[listSectionMargins({ length: LARGE_TITLE_CONTENT_GAP, edges: 'top' })]}
               footer={
                 <UIText>
                   {pending > 0
