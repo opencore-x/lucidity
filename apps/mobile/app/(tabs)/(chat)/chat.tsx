@@ -10,7 +10,7 @@ import {
   Image,
   Text as UIText,
 } from '@expo/ui/swift-ui';
-import { useCollapsingTitle, LargeTitleRow } from '@/lib/collapsingTitle';
+import { useCollapsingTitle } from '@/lib/collapsingTitle';
 import {
   listStyle,
   refreshable,
@@ -25,7 +25,6 @@ import {
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
-import { COLORS } from '@/lib/theme';
 import { UserMenu } from '@/components/user-menu';
 import { ListBottomInset } from '@/components/native/ListBottomInset';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
@@ -186,21 +185,20 @@ export default function ChatScreen() {
 
   return (
     <>
-      {/* headerLargeTitle:false is load-bearing — `LargeTitleRow` below draws the big
-          title inside the list (so it scrolls with the content and collapses into the
-          nav bar), and leaving the native large title on renders "Chat" twice. */}
+      {/* Native large title, which collapses correctly as long as the `Host` is this
+          screen's root view — an RN <View> in between hides the SwiftUI scroll view from
+          react-native-screens. `headerTitle` only supplies the small inline title, which
+          iOS doesn't draw itself in this arrangement. */}
       <Stack.Screen
-        options={{ title: 'Chat', headerRight, headerLargeTitle: false, headerTitle }}
+        options={{ title: 'Chat', headerRight, headerTitle }}
       />
-      <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
-        <Host style={{ flex: 1 }} colorScheme={scheme}>
+      <Host style={{ flex: 1 }} colorScheme={scheme}>
           <List
             modifiers={[
               ...(scrollModifier ? [scrollModifier] : []),
               listStyle('insetGrouped'),
               refreshable(onRefresh),
             ]}>
-            <LargeTitleRow title="Chat" />
 
             {requests.length > 0 ? (
               <Section title={`Requests (${requests.length})`}>
@@ -262,8 +260,7 @@ export default function ChatScreen() {
 
             <ListBottomInset />
           </List>
-        </Host>
-      </View>
+      </Host>
     </>
   );
 }
