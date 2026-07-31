@@ -23,6 +23,11 @@ declare class ParakeetSttModule extends NativeModule<ParakeetSttEvents> {
   abort(): Promise<void>;
   /** Unload the models and free memory. */
   dispose(): Promise<void>;
+  /**
+   * Unload, then delete the downloaded CoreML bundles (~590 MB). FluidAudio never refetches a
+   * file it can see, so this is the only way to recover from a download that stopped partway.
+   */
+  clearModelCache(): Promise<void>;
 }
 
 export default requireNativeModule<ParakeetSttModule>('ParakeetStt');

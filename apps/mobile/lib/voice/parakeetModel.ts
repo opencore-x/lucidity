@@ -41,20 +41,44 @@ export async function installParakeet(onProgress: (fraction: number) => void): P
     await ensureDir();
     await FileSystem.writeAsStringAsync(MARKER, new Date().toISOString());
     onProgress(1);
+  } catch (e) {
+    // The native side has already worked out whether refetching can help by comparing the
+    // encoder's on-disk size to its expected size. Carry that verdict up rather than letting the
+    // UI guess — offering "try again" for a model this device simply can't run is a dead loop.
+    const code = (e as { code?: string })?.code;
+    if (code === 'ERR_MODEL_INCOMPLETE' || code === 'ERR_MODEL_UNUSABLE') {
+      const err = new Error((e as Error).message) as ParakeetInstallError;
+      err.repairable = code === 'ERR_MODEL_INCOMPLETE';
+      throw err;
+    }
+    throw e;
   } finally {
     sub.remove();
   }
 }
 
+/** A `prepare()` failure the user can act on. */
+export type ParakeetInstallError = Error & {
+  /** True when the bytes on disk are incomplete, so deleting and refetching can actually fix it. */
+  repairable: boolean;
+};
+
+export function isParakeetInstallError(e: unknown): e is ParakeetInstallError {
+  return e instanceof Error && 'repairable' in e;
+}
+
 /**
- * Forget the model. This only unloads it and clears our marker — FluidAudio owns the bytes on
- * disk, so reclaiming them isn't ours to do from here. Called when the user picks a different
- * engine in Settings.
+ * Forget the model: unload it, delete FluidAudio's downloaded bundles, and clear our marker.
+ *
+ * Deleting the bytes is not optional housekeeping — FluidAudio's cache check is existence-only,
+ * so it will never refetch a file it can see. A download cut off midway therefore leaves a
+ * half-written bundle that fails to load on every subsequent attempt, and no amount of retrying
+ * clears it. Before this deleted anything, the only escape was reinstalling the app.
  */
 export async function removeParakeet(): Promise<void> {
   try {
     const mod = await import('@/modules/parakeet-stt');
-    await mod.default.dispose();
+    await mod.default.clearModelCache();
   } catch {
     // not linked into this binary — nothing loaded to release
   }
