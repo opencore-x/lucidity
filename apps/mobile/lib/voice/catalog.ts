@@ -16,10 +16,12 @@ const MANIFEST_URL = 'https://models.lucidity.my/stt/catalog.json';
 export const DEFAULT_CATALOG: VoiceModel[] = [
   {
     id: PARAKEET_MODEL_ID,
-    label: 'High accuracy — 610 MB',
-    // The int8 streaming encoder for the chosen latency tier (~590 MB) plus the decoder (14 MB),
-    // joint (3.5 MB) and vocab. Only ONE tier's encoder is fetched, not all four.
-    sizeBytes: 610_000_000,
+    label: 'High accuracy — 1.2 GB',
+    // The fp16 streaming encoder for the chosen latency tier (~1.18 GB) plus the decoder (14 MB),
+    // joint (3.5 MB) and vocab. Only ONE tier's encoder is fetched, not all four. This was 610 MB
+    // on the int8 encoder, which is half the size for the same accuracy and would still be the
+    // obvious choice — except it will not load on an A16 at all (see ParakeetRecognizer).
+    sizeBytes: 1_200_000_000,
     url: '',
     sha256: '',
     qualityTier: 'high',

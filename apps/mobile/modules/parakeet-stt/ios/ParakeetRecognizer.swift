@@ -57,9 +57,16 @@ final class ParakeetRecognizer {
         }
     }
 
-    /// Size of `weights/weight.bin` in the streaming encoder bundle, from the HuggingFace repo
-    /// (`FluidInference/parakeet-unified-en-0.6b-coreml`). Same for every latency tier.
-    private static let expectedEncoderWeightsBytes: Int64 = 589_979_840
+    /// Which encoder export to fetch and load.
+    ///
+    /// **fp16, despite costing twice the download**, because int8 does not run on an A16: the
+    /// iPhone 14 Pro fails to build an execution plan for it on the Neural Engine *and* on the
+    /// CPU, so there is no configuration where the cheaper export works there. FluidAudio already
+    /// documents the third failure (int8 on the GPU aborts MPSGraph's MLIR pass), which leaves
+    /// fp16 as the only export that is safe across compute units. int8's own selling point is
+    /// size, not speed — FluidAudio measures identical WER and identical ANE latency for the two —
+    /// so this trades ~590 MB of disk for a model that loads at all, and gives up nothing else.
+    private static let encoderPrecision: UnifiedEncoderPrecision = .fp16
 
     /// Where FluidAudio keeps this repo's CoreML bundles. Mirrors `ModelHub`'s own layout —
     /// deliberately NOT `ModelHub.clearAllCaches()`, which would also delete Kokoro's TTS voices.
@@ -68,15 +75,50 @@ final class ParakeetRecognizer {
             .appendingPathComponent("FluidAudio/Models")
     }
 
+    /// Ask FluidAudio for the bundle name rather than composing it here. The two must agree or the
+    /// size check below reads a path that doesn't exist, reports "missing", and offers a repair
+    /// that cannot help — which is exactly what a hand-written `_int8` suffix did the moment the
+    /// precision changed, since fp16 bundles carry no suffix at all.
     private func encoderWeightsSize(tier: Tier) -> Int64? {
         guard let dir = Self.modelsDirectory else { return nil }
-        let bundle = "parakeet_unified_encoder_streaming_\(tier.config.contextSuffix)_int8.mlmodelc"
+        let bundle = ModelNames.ParakeetUnified.streamingEncoderFile(
+            precision: Self.encoderPrecision, contextSuffix: tier.config.contextSuffix)
         let path = dir
             .appendingPathComponent(Repo.parakeetUnified.folderName)
             .appendingPathComponent(bundle)
             .appendingPathComponent("weights/weight.bin")
         let attrs = try? FileManager.default.attributesOfItem(atPath: path.path)
         return (attrs?[.size] as? NSNumber)?.int64Value
+    }
+
+    /// Delete streaming encoder bundles we are not going to load.
+    ///
+    /// FluidAudio's cache only ever grows: it fetches what's missing and never removes what's
+    /// obsolete. So changing precision or latency tier strands the previous encoder on disk
+    /// permanently — ~590 MB for an abandoned int8 bundle, ~1.18 GB for an fp16 one — counted by
+    /// nothing the Settings screen shows and invisible until the phone runs out of space. Every
+    /// device that tried the int8 build has one of these. Runs immediately before the load, so
+    /// the bundle being written by an in-flight download is never a candidate.
+    private func pruneStaleEncoders(keeping tier: Tier) {
+        guard let dir = Self.modelsDirectory?
+            .appendingPathComponent(Repo.parakeetUnified.folderName)
+        else { return }
+        let keep = ModelNames.ParakeetUnified.streamingEncoderFile(
+            precision: Self.encoderPrecision, contextSuffix: tier.config.contextSuffix)
+        let entries = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        for name in entries
+        where name.hasPrefix("parakeet_unified_encoder_streaming_") && name != keep {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
+        }
+    }
+
+    /// Render a failure with its domain and numeric code, not just `localizedDescription`.
+    /// CoreML hands the same sentence ("Failed to build the model execution plan") to a dozen
+    /// unrelated causes, so the code is the only part that identifies which one — and it's the
+    /// first thing anyone diagnosing this from a user's phone will need.
+    private func describe(_ error: Error) -> String {
+        let ns = error as NSError
+        return "\(ns.domain) \(ns.code): \(ns.localizedDescription)"
     }
 
     /// Delete this repo's bundles so the next `prepare()` refetches them. Necessary because
@@ -107,6 +149,23 @@ final class ParakeetRecognizer {
             case .ms2080: return UnifiedConfig(leftFrames: 70, chunkFrames: 13, rightFrames: 13)
             }
         }
+
+        /// Size of this tier's encoder `weights/weight.bin` in the HuggingFace repo
+        /// (`FluidInference/parakeet-unified-en-0.6b-coreml`). Each [L,C,R] tier is a separately
+        /// converted bundle, so the sizes differ — by under 0.2%, which is why an earlier single
+        /// constant went unnoticed, and also why only a genuinely truncated file trips the check.
+        func expectedEncoderWeightsBytes(precision: UnifiedEncoderPrecision) -> Int64 {
+            switch (self, precision) {
+            case (.ms320, .int8): return 589_486_784
+            case (.ms320, .fp16): return 1_175_592_256
+            case (.ms640, .int8): return 589_683_392
+            case (.ms640, .fp16): return 1_175_985_472
+            case (.ms1120, .int8): return 589_979_840
+            case (.ms1120, .fp16): return 1_176_575_296
+            case (.ms2080, .int8): return 590_571_264
+            case (.ms2080, .fp16): return 1_177_754_944
+            }
+        }
     }
 
     // The CONCRETE actor, deliberately not the `any StreamingAsrManager` existential that
@@ -117,9 +176,9 @@ final class ParakeetRecognizer {
     private var manager: StreamingUnifiedAsrManager?
     private var loadedTier: Tier?
 
-    /// True when the ANE rejected the int8 encoder and we fell back to CPU. Surfaced to JS so the
-    /// latency is explainable rather than looking like a regression, and so we can tell from a
-    /// user's device whether the fp16 export is worth its doubled download.
+    /// True when the Neural Engine rejected the encoder and we fell back to CPU. Surfaced to JS so
+    /// the latency is explainable rather than looking like a regression — on this path every
+    /// partial arrives late, and without the flag that reads as the model being bad.
     private(set) var loadedOnCpuOnly = false
 
     private let engine = AVAudioEngine()
@@ -156,23 +215,25 @@ final class ParakeetRecognizer {
             onProgress(progress.fractionCompleted)
         }
 
-        var mgr = StreamingUnifiedAsrManager(config: tier.config, encoderPrecision: .int8)
+        pruneStaleEncoders(keeping: tier)
+
+        var mgr = StreamingUnifiedAsrManager(
+            config: tier.config, encoderPrecision: Self.encoderPrecision)
         do {
             try await mgr.loadModels(to: nil, configuration: nil, progressHandler: progressHandler)
         } catch {
-            // The int8 encoder does not compile on every Neural Engine. FluidAudio's default
-            // configuration is `.cpuAndNeuralEngine`, and on A16 (iPhone 14 Pro) that fails with
-            // CoreML -14, "Failed to build the model execution plan" — which reads as a corrupt
-            // download even though the bytes are correct and complete. FluidAudio already
-            // documents the mirror-image failure for these weights on the GPU (MPSGraph's MLIR
-            // pass aborts), so int8 is simply fragile across compute units; only the fp16 export
-            // is safe everywhere, and it costs twice the download.
-            //
-            // Retrying on CPU is free: the files are already on disk, so this re-compiles rather
-            // than re-fetching. Slower than the ANE, but a working mic beats a fast unusable one.
+            // FluidAudio's default configuration is `.cpuAndNeuralEngine`, so a failure here means
+            // the Neural Engine refused the encoder — it surfaces as CoreML -14, "Failed to build
+            // the model execution plan", which reads like a corrupt download even when the bytes
+            // are complete. Retrying on CPU is nearly free: the files are already on disk, so this
+            // re-compiles rather than re-fetches. Slower, but a working mic beats a fast unusable
+            // one. (For int8 this fallback is known to be futile on A16 — both paths fail — which
+            // is why the precision above is fp16. Keep the retry: it costs one compile and covers
+            // the devices where only the ANE is the problem.)
             let cpuOnly = MLModelConfiguration()
             cpuOnly.computeUnits = .cpuOnly
-            mgr = StreamingUnifiedAsrManager(config: tier.config, encoderPrecision: .int8)
+            mgr = StreamingUnifiedAsrManager(
+                config: tier.config, encoderPrecision: Self.encoderPrecision)
             do {
                 try await mgr.loadModels(
                     to: nil, configuration: cpuOnly, progressHandler: progressHandler)
@@ -182,8 +243,8 @@ final class ParakeetRecognizer {
                 // one that still won't compile (it never will) — the UI offers different advice.
                 throw RecognizerError.modelUnreadable(
                     onDisk: encoderWeightsSize(tier: tier),
-                    expected: Self.expectedEncoderWeightsBytes,
-                    underlying: fallbackError.localizedDescription
+                    expected: tier.expectedEncoderWeightsBytes(precision: Self.encoderPrecision),
+                    underlying: describe(fallbackError)
                 )
             }
         }
