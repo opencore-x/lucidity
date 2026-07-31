@@ -1,36 +1,26 @@
 import type { VoiceModel } from './types';
+import { PARAKEET_MODEL_ID } from './stt';
 
 /**
- * The downloadable STT model catalog (#295). Fetched at runtime from a versioned manifest so
- * new/better models (large-v3-turbo, distil, …) appear WITHOUT an app release — the app ships
- * knowing nothing but the manifest URL and a bundled fallback. Labels are outcome-based
- * ("Balanced — 466 MB"), never raw SKUs.
+ * The downloadable STT model catalog (#295). Fetched at runtime from a versioned manifest so a
+ * better model can appear WITHOUT an app release — the app ships knowing nothing but the manifest
+ * URL and a bundled fallback. Labels are outcome-based ("High accuracy — 500 MB"), never raw SKUs.
+ *
+ * NOTE ON `url` — it is empty for Parakeet, and that is not an oversight. The Whisper entries this
+ * replaced were plain ggml files that `modelStore` downloaded itself; FluidAudio fetches and
+ * verifies Parakeet's CoreML bundles internally, so there is no single URL to point at and no file
+ * for us to manage. `lib/voice/parakeetModel.ts` answers "is it installed?" for this id instead.
  */
+const MANIFEST_URL = 'https://models.lucidity.my/stt/catalog.json';
 
-/** Production manifest, served from our own bucket for control + cheap egress. When it isn't
- *  reachable (offline, not yet deployed) we fall back to {@link DEFAULT_CATALOG}. */
-const MANIFEST_URL = 'https://models.lucidity.my/whisper/catalog.json';
-
-/**
- * Bundled fallback. URLs point at the canonical ggml weights on Hugging Face so downloads
- * resolve before our R2 mirror is stood up — production should repoint these at
- * models.lucidity.my. `sha256` is left blank here; integrity is size-checked on download and
- * full hashing is a native follow-up (hashing a 500 MB file in JS is infeasible).
- */
 export const DEFAULT_CATALOG: VoiceModel[] = [
   {
-    id: 'whisper-small',
-    label: 'Balanced — 466 MB',
-    sizeBytes: 487_000_000,
-    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin',
-    sha256: '',
-    qualityTier: 'balanced',
-  },
-  {
-    id: 'whisper-medium',
-    label: 'High accuracy — 1.5 GB',
-    sizeBytes: 1_533_000_000,
-    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin',
+    id: PARAKEET_MODEL_ID,
+    label: 'High accuracy — 610 MB',
+    // The int8 streaming encoder for the chosen latency tier (~590 MB) plus the decoder (14 MB),
+    // joint (3.5 MB) and vocab. Only ONE tier's encoder is fetched, not all four.
+    sizeBytes: 610_000_000,
+    url: '',
     sha256: '',
     qualityTier: 'high',
     minDeviceClass: 'A15',
