@@ -98,7 +98,7 @@ export class ParakeetStt implements SttEngine {
       })
     );
 
-    // Downloads on first use (~500 MB) and loads into CoreML; a no-op once warm.
+    // Downloads on first use (~1.2 GB) and loads into CoreML; a no-op once warm.
     await native.prepare();
     await native.start({ silenceMs: ENDPOINT_SILENCE_MS });
   }
