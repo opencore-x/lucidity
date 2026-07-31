@@ -35,6 +35,10 @@ final class SpikeViewModel: ObservableObject {
     /// Cold-start cost of the currently-loaded engine. Kept OUTSIDE `metrics` because that gets
     /// reset per run, while the model is loaded once and reused across several runs.
     private var lastModelLoadSeconds: TimeInterval?
+    private var lastModelDownloadSeconds: TimeInterval?
+    /// Timestamp of the last download-progress callback, used to draw the line between "fetching
+    /// 427 MB" and "compiling it into CoreML".
+    private var lastDownloadFinishedAt: Date?
 
     var isBusy: Bool {
         switch phase {
@@ -55,29 +59,49 @@ final class SpikeViewModel: ObservableObject {
         eouFired = false
 
         let started = Date()
+        // A cached model fires no progress callbacks at all, so this stays nil and the whole
+        // elapsed time is correctly attributed to load rather than download.
+        lastDownloadFinishedAt = nil
         do {
             if let chunk = engine.chunkSize {
                 let eng = EouEngine(chunkSize: chunk, debounceMs: 1280)
                 try await eng.load(progress: { [weak self] fraction in
-                    Task { @MainActor in self?.phase = .loading(fraction) }
+                    Task { @MainActor in self?.noteProgress(fraction) }
                 })
                 eouEngine = eng
                 tdtEngine = nil
+                await eng.warmUp()
             } else {
                 let eng = TdtEngine()
                 try await eng.load(progress: { [weak self] fraction in
-                    Task { @MainActor in self?.phase = .loading(fraction) }
+                    Task { @MainActor in self?.noteProgress(fraction) }
                 })
                 tdtEngine = eng
                 eouEngine = nil
+                await eng.warmUp()
             }
-            lastModelLoadSeconds = Date().timeIntervalSince(started)
+            let finished = Date()
+            if let downloadEnd = lastDownloadFinishedAt {
+                lastModelDownloadSeconds = downloadEnd.timeIntervalSince(started)
+                lastModelLoadSeconds = finished.timeIntervalSince(downloadEnd)
+            } else {
+                lastModelDownloadSeconds = nil
+                lastModelLoadSeconds = finished.timeIntervalSince(started)
+            }
+            metrics.modelDownloadSeconds = lastModelDownloadSeconds
             metrics.modelLoadSeconds = lastModelLoadSeconds
             loadedEngine = engine
             phase = .ready
         } catch {
             phase = .failed(describe(error))
         }
+    }
+
+    /// Every download-progress callback moves this forward, so whatever the last one was marks the
+    /// end of the fetch — everything after it is CoreML compile plus warm-up.
+    private func noteProgress(_ fraction: Double) {
+        lastDownloadFinishedAt = Date()
+        phase = .loading(fraction)
     }
 
     // MARK: - Recording
@@ -95,6 +119,7 @@ final class SpikeViewModel: ObservableObject {
         metrics.script = script.title
         metrics.reference = script.text
         metrics.modelLoadSeconds = lastModelLoadSeconds
+        metrics.modelDownloadSeconds = lastModelDownloadSeconds
         metrics.baselineMemoryMB = MemoryProbe.footprintMB()
         partialText = ""
         eouFired = false
@@ -151,12 +176,18 @@ final class SpikeViewModel: ObservableObject {
 
     private func handlePartial(_ text: String) {
         guard case .recording = phase, !text.isEmpty else { return }
-        guard let audioStart else { return }
+        // Latency is measured from the first SPEECH, not the first buffer — see
+        // `AudioCapture.firstSpeechAt`. Falling back to the buffer time only matters if a partial
+        // somehow arrives before any loud frame, which would itself be worth seeing.
+        guard let origin = capture?.firstSpeechAt ?? audioStart else { return }
         let now = Date()
-        let elapsed = now.timeIntervalSince(audioStart)
+        let elapsed = now.timeIntervalSince(origin)
 
         if metrics.firstPartialLatency == nil {
             metrics.firstPartialLatency = elapsed
+            if let tap = audioStart, let speech = capture?.firstSpeechAt {
+                metrics.leadInSilence = speech.timeIntervalSince(tap)
+            }
         }
         if text != partialText {
             lastTextChange = now
@@ -167,10 +198,10 @@ final class SpikeViewModel: ObservableObject {
 
     private func handleEou(_ text: String) async {
         guard case .recording = phase else { return }
-        guard let audioStart else { return }
+        guard let origin = capture?.firstSpeechAt ?? audioStart else { return }
         let now = Date()
         eouFired = true
-        metrics.eouFiredAt = now.timeIntervalSince(audioStart)
+        metrics.eouFiredAt = now.timeIntervalSince(origin)
         if let lastTextChange {
             metrics.eouTrailingSilence = now.timeIntervalSince(lastTextChange)
         }

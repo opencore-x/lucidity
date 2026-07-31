@@ -89,6 +89,27 @@ actor EouEngine {
         _ = try await manager.process(audioBuffer: buffer)
     }
 
+    /// Run one throwaway second of audio through the model so the CoreML graph is built and its
+    /// buffers allocated BEFORE the measured run.
+    ///
+    /// Same lesson Kokoro taught us: the first `forward()` pays a one-time graph-build cost that
+    /// otherwise lands squarely inside the first utterance and gets misread as the model being
+    /// slow. Discarded, then `reset()` so none of it reaches the real transcript.
+    func warmUp() async {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000),
+              let channel = buffer.floatChannelData?[0]
+        else { return }
+        buffer.frameLength = 16_000
+        // A quiet tone rather than digital silence — silence risks being short-circuited
+        // somewhere in the pipeline, which would warm nothing.
+        for i in 0..<16_000 {
+            channel[i] = 0.05 * sinf(2 * .pi * 220 * Float(i) / 16_000)
+        }
+        _ = try? await manager.process(audioBuffer: buffer)
+        await manager.reset()
+    }
+
     func finish() async throws -> String {
         try await manager.finish()
     }
@@ -127,6 +148,21 @@ actor TdtEngine {
         let result = try await manager.transcribe(buffer, decoderState: &state)
         decoderState = state
         return result.text
+    }
+
+    /// Same graph-build warm-up as the streaming engine, on a throwaway second of tone.
+    func warmUp() async {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000),
+              let channel = buffer.floatChannelData?[0]
+        else { return }
+        buffer.frameLength = 16_000
+        for i in 0..<16_000 {
+            channel[i] = 0.05 * sinf(2 * .pi * 220 * Float(i) / 16_000)
+        }
+        var throwaway = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
+        _ = try? await manager.transcribe(buffer, decoderState: &throwaway)
+        await manager.reset()
     }
 
     func cleanup() async {
