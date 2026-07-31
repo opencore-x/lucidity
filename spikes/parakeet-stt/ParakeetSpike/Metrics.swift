@@ -18,7 +18,41 @@ enum TextNormalizer {
         }
         return String(stripped)
             .split(separator: " ", omittingEmptySubsequences: true)
-            .map(String.init)
+            .flatMap { token -> [String] in
+                // A model that writes "3001" where the script says "three thousand and one" heard
+                // it perfectly — scoring that as an error would swing WER by over a percent on a
+                // 64-word passage, which is the same order as the differences between engines.
+                // Expanding digits (and dropping the connective "and") on BOTH sides makes the
+                // two spellings compare equal.
+                if token.allSatisfy(\.isNumber), let value = Int(token) {
+                    return numberToWords(value)
+                }
+                return token == "and" ? [] : [String(token)]
+            }
+    }
+
+    /// English words for a non-negative integer, enough for the numbers dictation actually
+    /// produces (ports, quantities, years). Deliberately not a general-purpose library.
+    static func numberToWords(_ value: Int) -> [String] {
+        guard value >= 0 else { return ["minus"] + numberToWords(-value) }
+        let ones = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+                    "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
+                    "seventeen", "eighteen", "nineteen"]
+        let tens = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+
+        if value < 20 { return [ones[value]] }
+        if value < 100 {
+            let rest = value % 10
+            return rest == 0 ? [tens[value / 10]] : [tens[value / 10], ones[rest]]
+        }
+        for (limit, name) in [(1_000_000_000, "billion"), (1_000_000, "million"), (1_000, "thousand"), (100, "hundred")] {
+            if value >= limit {
+                let head = numberToWords(value / limit) + [name]
+                let rest = value % limit
+                return rest == 0 ? head : head + numberToWords(rest)
+            }
+        }
+        return [String(value)]
     }
 
     /// Classic Levenshtein over word tokens (substitution/insertion/deletion all cost 1),
