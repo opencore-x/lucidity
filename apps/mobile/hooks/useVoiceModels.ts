@@ -3,7 +3,12 @@ import { Alert } from 'react-native';
 import type { VoiceModel } from '@/lib/voice/types';
 import { DEFAULT_CATALOG, fetchCatalog } from '@/lib/voice/catalog';
 import { installedIds, removeModel, startDownload, type DownloadController } from '@/lib/voice/modelStore';
-import { installParakeet, isParakeetInstalled, removeParakeet } from '@/lib/voice/parakeetModel';
+import {
+  installParakeet,
+  isParakeetInstallError,
+  isParakeetInstalled,
+  removeParakeet,
+} from '@/lib/voice/parakeetModel';
 import { PARAKEET_MODEL_ID } from '@/lib/voice/stt';
 import { useEnvStore } from '@/stores/envStore';
 
@@ -78,12 +83,49 @@ export function useVoiceModels(): VoiceModelsState {
       // no URL for `startDownload` to pull and no cancel handle to hand back. Kick it off and let
       // its progress events drive the same UI.
       if (model.id === PARAKEET_MODEL_ID) {
-        installParakeet((f) => setProgress((p) => ({ ...p, [model.id]: f })))
-          .then(() => setInstalled((s) => new Set(s).add(model.id)))
-          .catch((e) => {
-            Alert.alert('Download failed', e instanceof Error ? e.message : 'Download failed');
-          })
-          .finally(() => clearProgress(model.id));
+        // Declared as a local function rather than calling `download` again, so the repair path
+        // can recurse without a useCallback referencing itself (which the React Compiler rejects).
+        const attempt = (): void => {
+          installParakeet((f) => setProgress((p) => ({ ...p, [model.id]: f })))
+            .then(() => setInstalled((s) => new Set(s).add(model.id)))
+            .catch((e) => {
+              // "Download failed" was wrong for the case that actually happens: the bytes arrive,
+              // and CoreML then refuses to load them. Worse, it implied a retry — which could not
+              // work, because FluidAudio skips any file already on disk. Say which half broke, and
+              // only offer the repair when deleting the files can genuinely change the outcome.
+              if (isParakeetInstallError(e) && e.repairable) {
+                Alert.alert(
+                  'Speech model is incomplete',
+                  `${e.message}\n\nDelete it and download again?`,
+                  [
+                    { text: 'Not now', style: 'cancel' },
+                    {
+                      text: 'Delete & retry',
+                      style: 'destructive',
+                      onPress: () => {
+                        void removeParakeet().then(() => {
+                          setInstalled((s) => {
+                            const next = new Set(s);
+                            next.delete(model.id);
+                            return next;
+                          });
+                          attempt();
+                        });
+                      },
+                    },
+                  ]
+                );
+                return;
+              }
+              if (isParakeetInstallError(e)) {
+                Alert.alert("This device can't run the speech model", e.message);
+                return;
+              }
+              Alert.alert('Download failed', e instanceof Error ? e.message : 'Download failed');
+            })
+            .finally(() => clearProgress(model.id));
+        };
+        attempt();
         return;
       }
 
