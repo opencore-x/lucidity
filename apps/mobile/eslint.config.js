@@ -5,7 +5,9 @@ const expoConfig = require('eslint-config-expo/flat');
 module.exports = defineConfig([
   expoConfig,
   {
-    ignores: ['dist/*'],
+    // `vendor/` is verbatim third-party source (see its README) — linting it only produces
+    // findings we can't act on without forking the copy we deliberately keep re-syncable.
+    ignores: ['dist/*', 'vendor/*'],
   },
   {
     // eslint-config-expo@56 ships the new eslint-plugin-react-hooks rules at ERROR. Four of them

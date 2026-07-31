@@ -5,6 +5,7 @@ import { Stack, useFocusEffect, useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image, Menu, Section, Button, ControlGroup, Text as UIText } from '@expo/ui/swift-ui';
 import { resizable, frame, disabled } from '@/lib/ui/modifiers';
+import { ChatBeam } from '@/components/native/ChatBeam';
 import { ChatGlow } from '@/components/native/ChatGlow';
 import { useEnvStore } from '@/stores/envStore';
 import { RepoWheel } from '@/components/native/RepoWheel';
@@ -753,8 +754,11 @@ export default function CodeScreen() {
           ),
         }}
       />
-      {/* Ambient Aurora glow behind the coding transcript, while Lucid is thinking. */}
+      {/* Ambient Aurora glow behind the coding transcript, while Lucid is thinking, plus a
+          traveling beam skimming the bottom edge under the composer. Two layers on purpose:
+          the wash reads as mood, the line reads as a pulse. */}
       <ChatGlow thinking={sending} scheme={scheme} />
+      <ChatBeam thinking={sending} scheme={scheme} />
       {!wheelVisible ? (
         // No outer paddingTop: the surface fills to the top so its scroll extends UNDER the
         // transparent header; `topInset` clears the first row (see ChatSurface). The scroll view
