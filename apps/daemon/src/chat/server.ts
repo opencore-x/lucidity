@@ -9,6 +9,7 @@ import {
   buildChatSystemPrompt,
   buildChatToolsNote,
   createApiClient,
+  loadJournalContext,
   type AgentExecutor,
   type ExecutorRunInput,
 } from '@lucidity/runtime';
@@ -166,6 +167,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
       const notes = loadNotesContext(config);
       let name = '';
       let context: string | undefined;
+      let journal: string | undefined;
       try {
         const api = createApiClient({
           apiUrl: config.apiUrl,
@@ -176,6 +178,10 @@ export function createChatServer(deps: ChatServerDeps): Server {
           api.request<User>('/api/users/me'),
         ]);
         name = user.name ?? '';
+        // The journal read is keyed on the message, so a question about the sauna project
+        // pulls the days that mention it rather than only the last three. Failure here is
+        // deliberately non-fatal — a chat turn without journal memory is worse, not broken.
+        journal = (await loadJournalContext(api, { query: message }))?.text;
         if (tasks.length)
           context = `Today/overdue tasks: ${tasks
             .map((t) => t.title)
@@ -197,6 +203,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
         user: { name },
         memory,
         notes,
+        journal,
         persona,
         context,
         tools,

@@ -27,6 +27,15 @@ export type {
   ResolvedObservation,
   ResolveResult,
 } from './prompts/extraction.js';
+export { buildJournalDigest } from './journal/digest.js';
+export type {
+  BuildJournalDigestInput,
+  JournalDigest,
+  DigestDay,
+  DigestSegment,
+} from './journal/digest.js';
+export { loadJournalContext } from './journal/context.js';
+export type { LoadJournalContextOptions } from './journal/context.js';
 export { buildWeeklyReviewPrompt } from './prompts/weeklyReview.js';
 export type {
   BuildWeeklyReviewPromptInput,

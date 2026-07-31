@@ -64,6 +64,7 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
       user: { name: input.user.name },
       memory: input.memory,
       notes: input.notes,
+      journal: input.journal,
       context: input.context,
       tools: buildChatToolsNote(
         input.user.name,
