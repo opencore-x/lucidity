@@ -1,0 +1,30 @@
+import { NativeModule, requireNativeModule } from 'expo';
+
+import type {
+  ParakeetPrepareOptions,
+  ParakeetStartOptions,
+  ParakeetSttEvents,
+} from './src/ParakeetStt.types';
+
+declare class ParakeetSttModule extends NativeModule<ParakeetSttEvents> {
+  /** True once the models are downloaded AND loaded into CoreML. */
+  readonly isReady: boolean;
+  /** True while the mic is open. */
+  readonly isRecording: boolean;
+
+  /** Download (first run) and load the models. Safe to call repeatedly; resolves immediately
+   *  once ready. Emits `onDownloadProgress` during the initial fetch. */
+  prepare(options?: ParakeetPrepareOptions): Promise<void>;
+  /** Open the mic and start streaming. Partials arrive via `onPartial`. */
+  start(options?: ParakeetStartOptions): Promise<void>;
+  /** Close the mic and commit — `onFinal` fires with the transcript. */
+  stop(): Promise<void>;
+  /** Close the mic and discard (barge-in / cancel). No `onFinal`. */
+  abort(): Promise<void>;
+  /** Unload the models and free memory. */
+  dispose(): Promise<void>;
+}
+
+export default requireNativeModule<ParakeetSttModule>('ParakeetStt');
+
+export * from './src/ParakeetStt.types';

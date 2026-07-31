@@ -3,6 +3,8 @@ import { Alert } from 'react-native';
 import type { VoiceModel } from '@/lib/voice/types';
 import { DEFAULT_CATALOG, fetchCatalog } from '@/lib/voice/catalog';
 import { installedIds, removeModel, startDownload, type DownloadController } from '@/lib/voice/modelStore';
+import { installParakeet, isParakeetInstalled, removeParakeet } from '@/lib/voice/parakeetModel';
+import { PARAKEET_MODEL_ID } from '@/lib/voice/stt';
 import { useEnvStore } from '@/stores/envStore';
 
 export interface VoiceModelsState {
@@ -42,7 +44,17 @@ export function useVoiceModels(): VoiceModelsState {
 
   React.useEffect(() => {
     let alive = true;
-    void installedIds(catalog.map((m) => m.id)).then((s) => alive && setInstalled(s));
+    // Parakeet's bytes live in FluidAudio's own cache rather than `modelStore`'s directory, so its
+    // install state is answered separately — see lib/voice/parakeetModel.ts.
+    const fileBacked = catalog.map((m) => m.id).filter((id) => id !== PARAKEET_MODEL_ID);
+    void Promise.all([installedIds(fileBacked), isParakeetInstalled()]).then(
+      ([ids, parakeetReady]) => {
+        if (!alive) return;
+        const next = new Set(ids);
+        if (parakeetReady) next.add(PARAKEET_MODEL_ID);
+        setInstalled(next);
+      }
+    );
     return () => {
       alive = false;
     };
@@ -61,6 +73,20 @@ export function useVoiceModels(): VoiceModelsState {
     (model: VoiceModel) => {
       if (controllers.current[model.id]) return; // already downloading
       setProgress((p) => ({ ...p, [model.id]: 0 }));
+
+      // Parakeet downloads itself: FluidAudio fetches and verifies the CoreML bundles, so there's
+      // no URL for `startDownload` to pull and no cancel handle to hand back. Kick it off and let
+      // its progress events drive the same UI.
+      if (model.id === PARAKEET_MODEL_ID) {
+        installParakeet((f) => setProgress((p) => ({ ...p, [model.id]: f })))
+          .then(() => setInstalled((s) => new Set(s).add(model.id)))
+          .catch((e) => {
+            Alert.alert('Download failed', e instanceof Error ? e.message : 'Download failed');
+          })
+          .finally(() => clearProgress(model.id));
+        return;
+      }
+
       const ctrl = startDownload(model, (f) => setProgress((p) => ({ ...p, [model.id]: f })));
       controllers.current[model.id] = ctrl;
       ctrl.promise
@@ -88,7 +114,8 @@ export function useVoiceModels(): VoiceModelsState {
 
   const remove = React.useCallback(
     (id: string) => {
-      void removeModel(id).then(() => {
+      const forget = id === PARAKEET_MODEL_ID ? removeParakeet() : removeModel(id);
+      void forget.then(() => {
         setInstalled((s) => {
           const next = new Set(s);
           next.delete(id);

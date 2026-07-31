@@ -1,0 +1,145 @@
+import type { SttEngine, SttStartOptions } from '../types';
+
+/**
+ * On-device streaming STT via Parakeet Unified 0.6B, running on the Apple Neural Engine through
+ * FluidAudio (Apache-2.0). Replaces the `whisper.rn` engine.
+ *
+ * Measured on an iPhone 14 Pro during the #351 spike (`spikes/parakeet-stt/`): ~430 ms to the
+ * first partial, ~300 ms cadence after that, **zero retractions** across 200+ partials, and a
+ * 4 MB memory delta. Whisper's chunked model could not stream like this — it transcribed on
+ * stop — so the composer's live `partial` finally reflects speech as it happens rather than
+ * after it.
+ *
+ * TWO BEHAVIOURAL DIFFERENCES FROM WhisperStt, both deliberate:
+ *
+ * 1. **The turn can end itself.** Silence endpointing commits the utterance without a second
+ *    tap. `useVoiceInput` already treats an engine-fired `onFinal` as authoritative and resets
+ *    its state machine, so this needs no hook change — but it does mean the native side MUST
+ *    close the mic when it endpoints, because nothing will call `stop()` for us.
+ * 2. **`contextualStrings` is ignored.** Whisper accepted an `initial_prompt` to bias toward our
+ *    jargon; the Unified model has no equivalent, and FluidAudio's custom-vocabulary rescoring is
+ *    architecturally tied to its sliding-window TDT path, not to any streaming manager. Our
+ *    vocabulary therefore rides on the model's raw accuracy for now — see the task for the
+ *    two-stage design that would fix it.
+ *
+ * The native module is imported LAZILY. `requireNativeModule` throws when the binary hasn't been
+ * rebuilt with the module linked in, and an app that crashes on import is much worse than one
+ * that reports "voice unavailable" and falls back to Apple's recognizer.
+ */
+
+type NativeParakeet = typeof import('@/modules/parakeet-stt').default;
+/** Derived rather than imported from `expo-modules-core`, which isn't a direct dependency here. */
+type EventSubscription = ReturnType<NativeParakeet['addListener']>;
+
+/** Silence that ends a turn. Long enough to survive a mid-sentence pause for thought, short
+ *  enough that the reply doesn't feel like it's waiting for permission. Matches the ~2 s the
+ *  spike measured as comfortable with the EOU model. */
+const ENDPOINT_SILENCE_MS = 1500;
+
+export class ParakeetStt implements SttEngine {
+  readonly id = 'parakeet-unified';
+  readonly label = 'Parakeet (on-device)';
+  readonly supportsPartials = true;
+
+  private native: NativeParakeet | null = null;
+  private subscriptions: EventSubscription[] = [];
+  private opts: SttStartOptions | null = null;
+  private committed = false;
+
+  private async load(): Promise<NativeParakeet | null> {
+    if (this.native) return this.native;
+    try {
+      const mod = await import('@/modules/parakeet-stt');
+      this.native = mod.default;
+      return this.native;
+    } catch {
+      return null; // not linked into this binary
+    }
+  }
+
+  async isAvailable(): Promise<boolean> {
+    return (await this.load()) !== null;
+  }
+
+  /** Reuse the grant expo-speech-recognition already requests — its config plugin owns
+   *  NSMicrophoneUsageDescription and the OS permission is the same one. */
+  async requestPermissions(): Promise<boolean> {
+    try {
+      const { ExpoSpeechRecognitionModule } = await import('expo-speech-recognition');
+      const res = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
+      return !!res.granted;
+    } catch {
+      return false;
+    }
+  }
+
+  async start(opts: SttStartOptions): Promise<void> {
+    const native = await this.load();
+    if (!native) throw new Error('Parakeet voice needs a native rebuild.');
+
+    this.opts = opts;
+    this.committed = false;
+    this.clearSubscriptions();
+
+    this.subscriptions.push(
+      native.addListener('onPartial', ({ text }) => {
+        if (text) opts.onPartial?.(text);
+      }),
+      native.addListener('onFinal', ({ text }) => {
+        // Fires both for an explicit stop() and for silence endpointing. Guarded because the
+        // engine committing and the user tapping can race, and a double commit would send the
+        // same utterance to Lucid twice.
+        if (this.committed) return;
+        this.committed = true;
+        opts.onFinal(text ?? '');
+      }),
+      native.addListener('onError', ({ message }) => {
+        opts.onError?.(message);
+      })
+    );
+
+    // Downloads on first use (~500 MB) and loads into CoreML; a no-op once warm.
+    await native.prepare();
+    await native.start({ silenceMs: ENDPOINT_SILENCE_MS });
+  }
+
+  /** End the capture and commit — the user's second mic tap. */
+  async stop(): Promise<void> {
+    const native = await this.load();
+    try {
+      await native?.stop();
+    } catch {
+      // already stopped
+    }
+    this.clearSubscriptions();
+  }
+
+  /** End the capture WITHOUT committing (barge-in / voice mode off). */
+  async abort(): Promise<void> {
+    const native = await this.load();
+    this.committed = true; // suppress a final that's already in flight
+    try {
+      await native?.abort();
+    } catch {
+      // already stopped
+    }
+    this.clearSubscriptions();
+  }
+
+  /** Release the models when voice mode closes. */
+  async dispose(): Promise<void> {
+    await this.abort();
+    const native = await this.load();
+    try {
+      await native?.dispose();
+    } catch {
+      // already released
+    }
+  }
+
+  private clearSubscriptions(): void {
+    for (const sub of this.subscriptions) sub.remove();
+    this.subscriptions = [];
+    this.opts = null;
+  }
+}

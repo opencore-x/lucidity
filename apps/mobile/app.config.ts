@@ -106,6 +106,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // expo-notifications) so a free/personal Apple team can sign device builds.
     // Local task reminders still work; remove once on a paid Apple team.
     './plugins/withFreeTeamSigning',
+    // Pins the FluidAudio pod to a git tag — CocoaPods trunk is eight minor versions stale and
+    // has no streaming ASR at all. See the plugin for why this can't live in the podspec.
+    './plugins/withFluidAudioPod',
   ],
   experiments: {
     typedRoutes: true,
