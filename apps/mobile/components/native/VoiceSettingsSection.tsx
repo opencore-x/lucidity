@@ -19,6 +19,7 @@ import {
   font,
   frame,
   buttonStyle,
+  progressViewStyle,
 } from '@/lib/ui/modifiers';
 import { useEnvStore } from '@/stores/envStore';
 import { useVoiceModels } from '@/hooks/useVoiceModels';
@@ -29,6 +30,34 @@ import type { VoiceModel } from '@/lib/voice/types';
 
 const MUTED = '#8E8E93';
 const RED = '#FF3B30';
+
+/** Encoder + decoder + vocab, rounded down. Only used to give the percentage a denominator. */
+const TOTAL_MB = 580;
+
+/**
+ * Whether the fetch has finished and CoreML is now compiling.
+ *
+ * There is no callback for this: FluidAudio reports bytes while downloading and goes silent for
+ * the compile and warm-up that follow, which on a 580 MB model is a long, completely still bar —
+ * indistinguishable from a hang, and the reason the first device test read as "stuck at 15%".
+ * The Parakeet spike drew the same line by timestamping the last progress callback
+ * (`SpikeViewModel.lastDownloadFinishedAt`); this is that heuristic, in React.
+ *
+ * A cached model fires no callbacks at all, so this correctly shows "Preparing…" for the whole
+ * load rather than a bar pinned at zero.
+ */
+function useCompilePhase(progress: number | undefined): boolean {
+  // Records the progress value we last went quiet at, rather than a boolean. Deriving the flag by
+  // comparing against the current value means state is only ever set from the timer — setting it
+  // synchronously in the effect body instead would cascade renders on every progress tick.
+  const [quietAt, setQuietAt] = React.useState<number | null>(null);
+  React.useEffect(() => {
+    if (progress === undefined) return;
+    const timer = setTimeout(() => setQuietAt(progress), 1500);
+    return () => clearTimeout(timer);
+  }, [progress]);
+  return progress !== undefined && quietAt === progress;
+}
 
 const TALK_FOOTER =
   'Dictate instead of typing: tap the mic, speak, then tap again when you’re done and it sends.';
@@ -130,15 +159,23 @@ function WhisperModelRow({
   accent: string;
 }) {
   const downloading = progress !== undefined;
+  const compiling = useCompilePhase(progress);
   const detail = installed
     ? 'Downloaded · on-device'
-    : downloading
-      ? `Downloading… ${Math.round((progress ?? 0) * 100)}%`
-      : 'Not downloaded';
+    : compiling
+      ? 'Preparing for this device…'
+      : downloading
+        ? `Downloading… ${Math.round((progress ?? 0) * 100)}% of ${TOTAL_MB} MB`
+        : 'Not downloaded';
 
   const trailing = downloading ? (
     <HStack spacing={8}>
-      <ProgressView />
+      {/* Determinate while bytes are arriving, indeterminate once they stop — a bar frozen at
+          15% for the length of a CoreML compile is what made this read as a hang. */}
+      <ProgressView
+        value={compiling ? undefined : progress}
+        modifiers={[progressViewStyle('linear'), frame({ width: 90 })]}
+      />
       <Button onPress={onCancel}>
         <Text modifiers={[foregroundStyle(RED), font({ size: 14 })]}>Cancel</Text>
       </Button>
