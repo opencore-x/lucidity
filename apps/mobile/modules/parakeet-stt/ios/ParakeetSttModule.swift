@@ -9,6 +9,36 @@ struct StartOptions: Record {
     @Field var silenceMs: Int = 1500
 }
 
+/// A model-load failure, carried across the bridge in a form JS can actually read.
+///
+/// `Exception(name:description:code:)` looks like the way to send a message and is a trap: the
+/// string JS receives is built from `reason`, an `open var` that the convenience initializer never
+/// touches and whose base implementation returns the literal `"undefined reason"`. The
+/// `description` argument is stored and then shadowed. So a message naming the bytes on disk and
+/// the underlying CoreML error reached the phone as `ERR_MODEL_UNUSABLE: undefined reason` —
+/// deleting the only diagnostics this failure has, in the one situation with nothing else to go
+/// on. Overriding `reason` in a subclass is the only way through.
+final class ModelLoadException: Exception, @unchecked Sendable {
+    private let detail: String
+    private let identifier: String
+
+    init(
+        code: String,
+        detail: String,
+        file: String = #fileID,
+        line: UInt = #line,
+        function: String = #function
+    ) {
+        self.identifier = code
+        self.detail = detail
+        super.init(file: file, line: line, function: function)
+        name = code
+    }
+
+    override var reason: String { detail }
+    override var code: String { identifier }
+}
+
 /// Expo bridge over {@link ParakeetRecognizer}.
 ///
 /// Kept deliberately thin: everything interesting lives in the recognizer, and this file only
@@ -46,11 +76,10 @@ public class ParakeetSttModule: Module {
                 // Expo flattens a thrown Swift error to a message string, which would lose the
                 // one bit the UI needs: whether re-downloading can help. Carry it in the code so
                 // JS can decide between offering a repair and admitting defeat.
-                let code = error.isRecoverableByRedownload ? "ERR_MODEL_INCOMPLETE" : "ERR_MODEL_UNUSABLE"
-                throw Exception(
-                    name: code,
-                    description: error.errorDescription ?? "The speech model could not be loaded.",
-                    code: code
+                throw ModelLoadException(
+                    code: error.isRecoverableByRedownload
+                        ? "ERR_MODEL_INCOMPLETE" : "ERR_MODEL_UNUSABLE",
+                    detail: error.errorDescription ?? "The speech model could not be loaded."
                 )
             }
         }
