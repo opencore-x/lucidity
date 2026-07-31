@@ -5,7 +5,7 @@
  * the chat UI knowing which one is live. See .claude/voice-chat-notes.md for the why.
  */
 
-/** Speech-to-text engine. `id` is stable ('apple', 'whisper-small', …) and used as the
+/** Speech-to-text engine. `id` is stable ('apple', 'parakeet-unified', …) and used as the
  *  persisted selection key. An engine that isn't installed/available reports
  *  `isAvailable() → false` rather than throwing on import, so a missing native module
  *  degrades to "voice unavailable" instead of a crash. */

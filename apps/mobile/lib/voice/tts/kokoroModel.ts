@@ -5,8 +5,9 @@ import * as FileSystem from 'expo-file-system/legacy';
  *
  * react-native-executorch stores every downloaded model/voice/phonemizer asset under
  * `${documentDirectory}react-native-executorch/` (the fetcher's `RNEDirectory`). Kokoro is the
- * only executorch model this app uses (Whisper STT rides on whisper.rn, stored elsewhere), so
- * removing that whole directory reclaims the ~300 MB. Pure JS via expo-file-system — no native
+ * only executorch model this app uses (Parakeet STT rides on FluidAudio, which caches its CoreML
+ * bundles under Application Support instead), so removing that whole directory reclaims the
+ * ~300 MB. Pure JS via expo-file-system — no native
  * executorch import, and safe to run after the engine is unmounted (a loaded in-RAM context is
  * unaffected; re-enabling re-downloads because executorch keys on file existence).
  */
