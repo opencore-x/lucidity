@@ -24,12 +24,20 @@ import Foundation
 /// a noisy room can't hold the turn open the way it could with the old RMS threshold, because
 /// room tone doesn't produce tokens — but unlike the EOU head it cannot flicker.
 ///
-/// The head is deliberately NOT the authority, which is worth understanding before "simplifying"
-/// this back. `eouDetected` is set only on a chunk where the decoder emits the EOU *token*; a
-/// chunk that emits blank instead sends `StreamingEouAsrManager` down its `else` branch, which
-/// resets `eouFirstDetectedAt` to nil. So its debounce needs that many CONSECUTIVE EOU emissions
-/// — 4 at its 1280 ms default, 13 at a 4 s one. One blank in a long silence restarts the count,
-/// so a long debounce there doesn't mean "waits longer", it means "may never fire at all".
+/// The head is currently unused — we don't even register its callback — which is worth
+/// understanding before "simplifying" back to it. `eouDetected` is set only on a chunk where the
+/// decoder emits the EOU *token*; a chunk that emits blank instead sends
+/// `StreamingEouAsrManager` down its `else` branch, which resets `eouFirstDetectedAt` to nil. So
+/// its debounce needs that many CONSECUTIVE EOU emissions — 4 at its 1280 ms default, 13 at a 4 s
+/// one. One blank in a long silence restarts the count, so a long debounce there doesn't mean
+/// "waits longer", it means "may never fire at all".
+///
+/// That leaves an honest loose end: the head was the original reason to pick EOU 120M over the
+/// bigger Parakeets, and we now ignore it. The model still earns its place on the things that
+/// actually decided it — it is 120M rather than 600M, it streams with near-zero retraction, and
+/// unlike int8 Unified 0.6B it *runs on an A16 at all*. The head stays available if a future
+/// endpointing scheme wants a semantic "that was a complete thought" signal to combine with the
+/// pause, which is the one thing a gap timer genuinely can't tell you.
 ///
 /// **`eouDetected` LATCHES.** Only `reset()` clears it, so a second turn on a reused manager
 /// reports end-of-utterance instantly and prepends the previous turn's transcript onto this one.
@@ -227,8 +235,6 @@ final class ParakeetRecognizer {
     /// and this is always current, where the EOU head's transcript goes stale the moment you
     /// resume talking after it has latched.
     private var lastPartial = ""
-    /// The model agreeing that the utterance ended. Recorded for diagnosis; not the trigger.
-    private var eouFired = false
     private var finished = false
 
     private var onPartial: ((String) -> Void)?
@@ -342,7 +348,6 @@ final class ParakeetRecognizer {
         pauseLimit = Double(pauseMs) / 1000
         lastWordAt = nil
         lastPartial = ""
-        eouFired = false
         finished = false
         lock.unlock()
 
@@ -359,15 +364,10 @@ final class ParakeetRecognizer {
             self.lock.unlock()
             self.onPartial?(text)
         }
-        // Record the model's verdict; do NOT commit from in here. This fires from inside the
-        // manager's actor during `process`, and committing calls back into that same actor
-        // (`finish`, `reset`), which would deadlock on the actor we're waiting on.
-        await manager.setEouCallback { [weak self] _ in
-            guard let self else { return }
-            self.lock.lock()
-            self.eouFired = true
-            self.lock.unlock()
-        }
+        // No `setEouCallback`: nothing reads the head's verdict, so registering for it was
+        // theatre. If you ever want it back, note it fires from INSIDE the manager's actor
+        // during `process` — record a flag there and act on it from the consume loop, because
+        // committing from the callback re-enters the actor you're waiting on.
 
         try configureSession()
 
