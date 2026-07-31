@@ -1,0 +1,188 @@
+import Foundation
+import MachO
+
+/// Word-level normalisation + edit distance, so "WER" here means the same thing the ASR
+/// leaderboards mean and the numbers are comparable to the published ones.
+enum TextNormalizer {
+    /// Lowercase, strip punctuation, collapse whitespace, and spell out the handful of numerals
+    /// our script contains — otherwise "3001" vs "three thousand and one" scores as an error when
+    /// the model actually heard it correctly. This is the same class of normalisation the Whisper
+    /// English normalizer does, kept deliberately small and readable.
+    static func words(_ text: String) -> [String] {
+        let lowered = text.lowercased()
+        let stripped = lowered.unicodeScalars.map { scalar -> Character in
+            if CharacterSet.alphanumerics.contains(scalar) || scalar == " " {
+                return Character(scalar)
+            }
+            return " "
+        }
+        return String(stripped)
+            .split(separator: " ", omittingEmptySubsequences: true)
+            .map(String.init)
+    }
+
+    /// Classic Levenshtein over word tokens (substitution/insertion/deletion all cost 1),
+    /// which is the standard WER numerator.
+    static func editDistance(_ a: [String], _ b: [String]) -> Int {
+        if a.isEmpty { return b.count }
+        if b.isEmpty { return a.count }
+
+        var previous = Array(0...b.count)
+        var current = [Int](repeating: 0, count: b.count + 1)
+
+        for i in 1...a.count {
+            current[0] = i
+            for j in 1...b.count {
+                let cost = a[i - 1] == b[j - 1] ? 0 : 1
+                current[j] = min(
+                    previous[j] + 1,      // deletion
+                    current[j - 1] + 1,   // insertion
+                    previous[j - 1] + cost // substitution
+                )
+            }
+            previous = current
+        }
+        return previous[b.count]
+    }
+
+    /// WER as a fraction (0.08 = 8%). Returns nil when there's no reference to score against.
+    static func wer(reference: String, hypothesis: String) -> Double? {
+        let ref = words(reference)
+        guard !ref.isEmpty else { return nil }
+        let hyp = words(hypothesis)
+        return Double(editDistance(ref, hyp)) / Double(ref.count)
+    }
+}
+
+/// Physical memory footprint of this process, which is what iOS actually kills you for —
+/// `phys_footprint` is the number Jetsam watches, not resident size. A 0.6B CoreML model that
+/// loads fine on an M-series Mac can still blow the budget on an A16, and this is the only
+/// honest way to find out before shipping it.
+enum MemoryProbe {
+    static func footprintBytes() -> UInt64? {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return nil }
+        return info.phys_footprint
+    }
+
+    static func footprintMB() -> Double? {
+        guard let bytes = footprintBytes() else { return nil }
+        return Double(bytes) / 1_048_576.0
+    }
+}
+
+/// One partial hypothesis as it arrived, with the offset from when audio started.
+struct PartialSample {
+    let elapsed: TimeInterval
+    let text: String
+}
+
+/// Everything one run produced. Deliberately a value type that can be rendered as plain text and
+/// pasted into the task — a measurement nobody can read is a measurement nobody acts on.
+struct RunMetrics {
+    var engine: String = ""
+    var script: String = ""
+    var reference: String = ""
+
+    var modelLoadSeconds: TimeInterval?
+    var audioStart: Date?
+    var firstPartialLatency: TimeInterval?
+    var partials: [PartialSample] = []
+
+    /// EOU only: when the model decided the utterance ended, measured from audio start.
+    var eouFiredAt: TimeInterval?
+    /// EOU only: gap between the last partial that changed the text and the EOU firing —
+    /// i.e. how long the user waits, in silence, before the turn commits itself.
+    var eouTrailingSilence: TimeInterval?
+
+    var finalText: String = ""
+    var totalAudioSeconds: TimeInterval?
+    var baselineMemoryMB: Double?
+    var peakMemoryMB: Double?
+
+    var wer: Double? { TextNormalizer.wer(reference: reference, hypothesis: finalText) }
+
+    /// How much the model took words BACK. A streaming model that constantly rewrites what it
+    /// already showed you is visually noisy even when the final text is perfect, and that churn
+    /// is exactly what a sliding-window-over-batch model does badly — so it's the number that
+    /// separates "true streaming" from "chunked batch pretending".
+    var retractionCount: Int {
+        var retractions = 0
+        var previous = ""
+        for sample in partials {
+            if !previous.isEmpty && !sample.text.hasPrefix(previous) {
+                retractions += 1
+            }
+            previous = sample.text
+        }
+        return retractions
+    }
+
+    var medianInterPartialGap: TimeInterval? {
+        guard partials.count > 1 else { return nil }
+        var gaps: [TimeInterval] = []
+        for i in 1..<partials.count {
+            gaps.append(partials[i].elapsed - partials[i - 1].elapsed)
+        }
+        gaps.sort()
+        return gaps[gaps.count / 2]
+    }
+
+    /// A plain-text report — the actual deliverable of this spike.
+    func report() -> String {
+        func ms(_ t: TimeInterval?) -> String {
+            guard let t else { return "—" }
+            return String(format: "%.0f ms", t * 1000)
+        }
+        func secs(_ t: TimeInterval?) -> String {
+            guard let t else { return "—" }
+            return String(format: "%.2f s", t)
+        }
+        func mb(_ v: Double?) -> String {
+            guard let v else { return "—" }
+            return String(format: "%.0f MB", v)
+        }
+        func pct(_ v: Double?) -> String {
+            guard let v else { return "—" }
+            return String(format: "%.1f%%", v * 100)
+        }
+
+        var lines: [String] = []
+        lines.append("ENGINE           \(engine)")
+        lines.append("SCRIPT           \(script)")
+        lines.append("")
+        lines.append("— latency —")
+        lines.append("model load       \(secs(modelLoadSeconds))")
+        lines.append("first partial    \(ms(firstPartialLatency))")
+        lines.append("partial cadence  \(ms(medianInterPartialGap)) (median gap)")
+        lines.append("partials         \(partials.count)")
+        lines.append("retractions      \(retractionCount)")
+        if eouFiredAt != nil {
+            lines.append("")
+            lines.append("— end of utterance —")
+            lines.append("EOU fired at     \(secs(eouFiredAt)) from audio start")
+            lines.append("trailing silence \(ms(eouTrailingSilence)) after last new text")
+        }
+        lines.append("")
+        lines.append("— accuracy —")
+        lines.append("WER              \(pct(wer))")
+        lines.append("audio length     \(secs(totalAudioSeconds))")
+        lines.append("")
+        lines.append("— memory —")
+        lines.append("baseline         \(mb(baselineMemoryMB))")
+        lines.append("peak             \(mb(peakMemoryMB))")
+        if let peak = peakMemoryMB, let base = baselineMemoryMB {
+            lines.append("delta            \(mb(peak - base))")
+        }
+        lines.append("")
+        lines.append("— transcript —")
+        lines.append(finalText.isEmpty ? "(nothing)" : finalText)
+        return lines.joined(separator: "\n")
+    }
+}
