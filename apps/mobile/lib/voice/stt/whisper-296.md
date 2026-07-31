@@ -1,6 +1,13 @@
 # #296 — whisper.rn on-device STT engine (integration guide)
 
-Status: **back on `whisper.rn@0.5.5` + `transcribeRealtime` (#135).** The `0.6.0` upgrade dropped
+> **SUPERSEDED — HISTORICAL ONLY. `whisper.rn` is not in this app.** On-device STT is Parakeet
+> EOU 120M via FluidAudio (#351); `whisperStt.ts`, `whisper-rn.d.ts` and the dependency are all
+> deleted. Everything below describes an engine that no longer exists — including the
+> press-and-hold UX, since the mic is a tap toggle and turns now end on the model's own output.
+> Kept for the reasoning (why `0.6.0` was rejected, how the ggml catalog worked), not as a guide.
+> The live design notes are in `modules/parakeet-stt/ios/ParakeetRecognizer.swift`.
+
+Status *when this was written*: **back on `whisper.rn@0.5.5` + `transcribeRealtime` (#135).** The `0.6.0` upgrade dropped
 `transcribeRealtime` for a `RealtimeTranscriber` whose slicer OOM'd before it ever transcribed, so
 `whisperStt.ts` was rewritten onto the simple `transcribeRealtime` engine below. End-of-turn is now
 **press-and-hold** (release → `stop()`), so there's no silence-timer auto-stop to be flaky — see
