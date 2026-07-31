@@ -302,6 +302,17 @@ UTC, and it reads as a data bug rather than a serialisation one. Format in SQL i
 `to_char(min(...), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`. Plain column selects are unaffected —
 this is only aggregates and raw fragments.
 
+**A helper called from a Reanimated worklet red-screens unless it says `'worklet'` itself —
+and a library written for Reanimated 3 will be missing them.** Symptom is
+`[Worklets] Tried to synchronously call a Remote Function. Called "<name>" on the UI Runtime`,
+thrown from inside `useDerivedValue`, pointing at a file you didn't write. It is not a version
+mismatch and not a build problem: worklets 0.10 (our Reanimated 4) refuses the cross-runtime
+call that 3.x tolerated, so any dependency whose peer range says `>=3.0.0` may compile, install,
+typecheck and lint perfectly and then die on first render. `vendor/border-beam-native` had
+exactly one such helper (`padTo`) out of a dozen that were correctly annotated — see its README
+for the patch. When vendoring animation code, grep the worklet bodies for every function they
+call before believing a green typecheck.
+
 **Adding a row to the tab bar's overflow menu white-screens the app.** `MENU_ITEMS` in
 `components/tabbar/MenuPanel.tsx` looks like plain data, but a *third* thing is sized to
 it: one hand-declared `useSharedValue` per row, with the open/close stagger unrolled at

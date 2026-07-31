@@ -3,6 +3,7 @@ import { Alert, Linking, Pressable, Text, View } from 'react-native';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ChatBeam } from '@/components/native/ChatBeam';
 import { ChatGlow } from '@/components/native/ChatGlow';
 import {
   ConnectionToast,
@@ -162,8 +163,10 @@ export default function WorkerScreen() {
             ) : null,
         }}
       />
-      {/* Ambient Aurora glow behind the transcript while the worker is thinking. */}
+      {/* Ambient Aurora glow behind the transcript while the worker is thinking, plus the
+          traveling beam along the bottom edge. */}
       <ChatGlow thinking={sending} scheme={scheme} />
+      <ChatBeam thinking={sending} scheme={scheme} />
       <View style={{ flex: 1 }}>
         <ChatSurface
           composerRole="code"
