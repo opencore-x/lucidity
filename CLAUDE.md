@@ -363,6 +363,30 @@ calling `closeMenu`, and `toggleMenu` decided open-vs-closed by reading `menuPro
 both re-opened. Keep a separate shared value for where the animation is *heading* and never
 branch on the animated one; that one is for drawing only.
 
+**A config plugin's `require` is NOT covered by the CLI's own dependencies — and the failure
+surfaces as an unrelated pod's build script dying.** `plugins/withFreeTeamSigning.js` has always
+done `require('@expo/config-plugins')` while `@lucidity/mobile` never declared it; under pnpm it
+happened to resolve from a hoisted copy. Removing an unrelated dependency (`whisper.rn`) re-linked
+the store, the hoisted copy vanished, and the next build failed in **`EXConstants`** with
+`PhaseScriptExecution ... Generate app.config for prebuilt Constants.manifest`. Nothing in that
+message names the plugin, and `npx expo config` still succeeds from the shell — only the build
+script's require stack is strict. The real error (`Cannot find module '@expo/config-plugins'`,
+`code: 'INVALID_PLUGIN_IMPORT'`) is buried ~95k lines into the xcodebuild log. Any package a file
+in `plugins/` requires must be an explicit devDependency, or an unrelated `pnpm remove` will break
+the iOS build months later.
+
+**A pod that depends on an arm64-only pod must repeat its arch settings — CocoaPods does not
+inherit them.** FluidAudio ships arm64 only and sets `EXCLUDED_ARCHS[sdk=iphonesimulator*]`; our
+`ParakeetStt.podspec` didn't, so it tried to build an x86_64 simulator slice and failed with
+`could not find module 'FluidAudio' for target 'x86_64-apple-ios-simulator'; found:
+arm64-apple-ios-simulator`. That reads like a broken import, not an architecture mismatch. Device
+builds are arm64 and never see it, so it only bites in the simulator — and `-destination
+'generic/platform=iOS Simulator'` builds every arch, so CI hits it while a local run on a booted
+arm64 sim may not. Mirror `ARCHS`/`EXCLUDED_ARCHS` into the dependent pod's `pod_target_xcconfig`.
+Related: `pod install` now warns that FluidAudio and react-native-executorch disagree on
+`EXCLUDED_ARCHS[sdk=iphonesimulator*]`, so the app target never gets a merged value — it relies on
+`ARCHS[sdk=iphonesimulator*] = arm64` instead. Intel Macs cannot run this app in the simulator.
+
 **A docs page and a HuggingFace repo both outlive the support they describe — check
 `node_modules`.** Two separate sessions wrote a whole build spec around running Moonshine on
 `react-native-executorch`, on the strength of the docs site plus the still-live
