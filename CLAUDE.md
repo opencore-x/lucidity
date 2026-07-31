@@ -362,3 +362,19 @@ calling `closeMenu`, and `toggleMenu` decided open-vs-closed by reading `menuPro
 **spring in flight** — two toggles landing inside one animation both saw the stale value and
 both re-opened. Keep a separate shared value for where the animation is *heading* and never
 branch on the animated one; that one is for drawing only.
+
+**A docs page and a HuggingFace repo both outlive the support they describe — check
+`node_modules`.** Two separate sessions wrote a whole build spec around running Moonshine on
+`react-native-executorch`, on the strength of the docs site plus the still-live
+`software-mansion/react-native-executorch-moonshine-tiny` HF repo. Moonshine was removed from
+that library in Sept 2025 (upstream PR #574, "in favor of Whisper"); the HF weights are an
+orphan that now fails at runtime with `Forward pass failed during encoding, error code: 16`.
+The package tells the truth in seconds: `models.speech_to_text` lists six Whisper entries,
+`SpeechToTextModelName` is a closed union, and `SpeechToTextModule` calls
+`global.loadSpeechToText('whisper', ...)` with the architecture hardcoded — the native
+`SpeechToText.cpp` throws `"Invalid model name"` on anything else, and ships only a `whisper/`
+directory. Generalise it: before planning against a model or backend, grep the installed
+package for the name and read the type union, because a vendor deletes support long before
+they delete the artifacts that advertise it. (The destination survived — Moonshine itself is
+alive and MIT at `moonshine-ai/moonshine` — but it needs our own native module, which is a
+completely different piece of work than the one that was spec'd.)
