@@ -3,6 +3,12 @@ import CoreML
 import FluidAudio
 import Foundation
 
+// This module is also published standalone at github.com/opencore-x/expo-parakeet-stt (MIT), where
+// the traps below are written up for people hitting them cold. The two copies are the same code
+// with the app-specific comments scrubbed — if you change behaviour here, port it, or say in the
+// public README that it has diverged. A stale copy of something people are building on is worse
+// than no copy.
+
 /// Live microphone → Parakeet EOU 120M streaming transcription, with model-driven turn ending.
 ///
 /// **This is the model the spike measured on this phone.** The spike (deleted after it had

@@ -2,7 +2,7 @@ Pod::Spec.new do |s|
   s.name           = 'ParakeetStt'
   s.version        = '1.0.0'
   s.summary        = 'On-device streaming speech-to-text (Parakeet via FluidAudio)'
-  s.description    = 'Wraps FluidAudio\'s Parakeet Unified streaming ASR + Silero VAD as an Expo module.'
+  s.description    = 'Wraps FluidAudio\'s Parakeet EOU 120M streaming ASR as an Expo module.'
   s.author         = ''
   s.homepage       = 'https://lucidity.my'
   s.platforms      = { :ios => '17.0' }
