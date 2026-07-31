@@ -33,9 +33,11 @@ type NativeParakeet = typeof import('@/modules/parakeet-stt').default;
 /** Derived rather than imported from `expo-modules-core`, which isn't a direct dependency here. */
 type EventSubscription = ReturnType<NativeParakeet['addListener']>;
 
-/** The model's own end-of-utterance head decides when the turn is over; the debounce that gates
- *  it is fixed natively at 1280 ms (FluidAudio's default, and what the spike measured as
- *  comfortable). Nothing to configure per turn — we only choose whether to honour it. */
+/** How long a gap in *decoded speech* ends the turn. Measured on the model's own output rather
+ *  than on loudness, so a noisy room can't hold it open. Four seconds is deliberately roomy: it
+ *  survives stopping to think mid-thought, which the 1280 ms the model's EOU head defaults to
+ *  did not. */
+const PAUSE_MS = 4000;
 const ENDPOINTING = true;
 
 export class ParakeetStt implements SttEngine {
@@ -102,7 +104,7 @@ export class ParakeetStt implements SttEngine {
 
     // Downloads on first use (~430 MB) and loads into CoreML; a no-op once warm.
     await native.prepare();
-    await native.start({ endpointing: ENDPOINTING });
+    await native.start({ endpointing: ENDPOINTING, pauseMs: PAUSE_MS });
   }
 
   /** End the capture and commit — the user's second mic tap. */

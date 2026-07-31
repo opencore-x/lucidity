@@ -9,10 +9,12 @@ export interface ParakeetPrepareOptions {
 }
 
 export interface ParakeetStartOptions {
-  /** Whether the model may end the turn itself. `false` leaves it open until `stop()` — plain
-   *  tap-to-stop. Defaults to `true`. The debounce is fixed at prepare time, so there is no
-   *  duration to pass here. */
+  /** Whether the turn may end itself. `false` leaves it open until `stop()` — plain tap-to-stop.
+   *  Defaults to `true`. */
   endpointing?: boolean;
+  /** How long the model must decode no new words before the turn commits. Defaults to 4000.
+   *  Measured on decoded speech, not loudness, so silence in a noisy room still counts. */
+  pauseMs?: number;
 }
 
 export interface ParakeetPartialEvent {

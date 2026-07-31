@@ -33,9 +33,12 @@ export interface VoiceInput {
 }
 
 // Absolute ceiling on one capture so the mic can never run away (a session left open, a phone
-// pocketed mid-dictation). The second tap normally ends a turn long before this. Generous, because
-// tap-to-start/tap-to-stop invites longer hands-free dictation than the old press-and-hold did.
-const MAX_MS = 120000;
+// pocketed mid-dictation). A dead-man's switch, not a budget: the second tap, or the engine's own
+// four-second pause, ends a turn long before this. Raised from two minutes because a longer pause
+// means captures legitimately run longer — you can now stop and think without being cut off, so
+// the ceiling has to sit well clear of any real utterance. Journal capture rolls over at the cap
+// into a fresh segment rather than stopping (`rollOverAtCap`), so raising it doesn't lose work.
+const MAX_MS = 240000;
 
 // How long we'll wait for `engine.stop()` to unwind before committing anyway. Whisper's teardown
 // (abort the in-flight inference slice, restore the audio session) is normally about a second.

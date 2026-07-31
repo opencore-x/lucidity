@@ -19,10 +19,17 @@ import Foundation
 /// errors. So the tap does nothing but hand a copy downstream, and a separate task feeds the
 /// model.
 ///
-/// **Endpointing is the model's, not ours.** EOU 120M has an end-of-utterance head that decides
-/// when you've stopped talking, debounced by sustained silence. That head is the entire reason
-/// this model was chosen over the larger ones — every 0.6B streaming Parakeet lacks it and has to
-/// be endpointed by hand off an RMS threshold, which is a worse version of the same thing.
+/// **A turn ends on a gap in decoded WORDS, not on loudness and not on the EOU head.** We wait
+/// for `pauseMs` in which the model decoded nothing new. That is still a model signal — a fan or
+/// a noisy room can't hold the turn open the way it could with the old RMS threshold, because
+/// room tone doesn't produce tokens — but unlike the EOU head it cannot flicker.
+///
+/// The head is deliberately NOT the authority, which is worth understanding before "simplifying"
+/// this back. `eouDetected` is set only on a chunk where the decoder emits the EOU *token*; a
+/// chunk that emits blank instead sends `StreamingEouAsrManager` down its `else` branch, which
+/// resets `eouFirstDetectedAt` to nil. So its debounce needs that many CONSECUTIVE EOU emissions
+/// — 4 at its 1280 ms default, 13 at a 4 s one. One blank in a long silence restarts the count,
+/// so a long debounce there doesn't mean "waits longer", it means "may never fire at all".
 ///
 /// **`eouDetected` LATCHES.** Only `reset()` clears it, so a second turn on a reused manager
 /// reports end-of-utterance instantly and prepends the previous turn's transcript onto this one.
@@ -106,10 +113,10 @@ final class ParakeetRecognizer {
         }
     }
 
-    /// Silence the model must see before it commits the turn. FluidAudio's default and the value
-    /// the spike measured as comfortable — long enough to survive a pause for thought, short
-    /// enough that the reply doesn't feel like it's waiting for permission. Baked into the
-    /// manager at construction, so changing it means rebuilding the manager, not a per-turn flag.
+    /// Left at FluidAudio's default. The EOU head no longer decides when a turn ends — see the
+    /// type comment — so this only governs how quickly `eouDetected` latches, which we read as
+    /// corroboration and never as the trigger. Raising it would not lengthen the pause; it would
+    /// just make the head's own signal rarer.
     private static let eouDebounceMs = 1280
 
     /// Where FluidAudio keeps our CoreML bundles. Passed to `loadModels(to:)` EXPLICITLY rather
@@ -212,8 +219,16 @@ final class ParakeetRecognizer {
 
     private let lock = NSLock()
     private var endpointingEnabled = true
+    private var pauseLimit: TimeInterval = 4
+    /// When the model last decoded a new word. `nil` until the first one, which is what keeps a
+    /// turn open indefinitely if you tap the mic and say nothing — there is no utterance to end.
+    private var lastWordAt: Date?
+    /// The running transcript, kept as the commit fallback: `finish()` occasionally returns empty,
+    /// and this is always current, where the EOU head's transcript goes stale the moment you
+    /// resume talking after it has latched.
+    private var lastPartial = ""
+    /// The model agreeing that the utterance ended. Recorded for diagnosis; not the trigger.
     private var eouFired = false
-    private var eouTranscript = ""
     private var finished = false
 
     private var onPartial: ((String) -> Void)?
@@ -310,6 +325,7 @@ final class ParakeetRecognizer {
 
     func start(
         endpointing: Bool,
+        pauseMs: Int,
         onPartial: @escaping (String) -> Void,
         onFinal: @escaping (String, Bool) -> Void,
         onError: @escaping (String) -> Void
@@ -323,26 +339,33 @@ final class ParakeetRecognizer {
 
         lock.lock()
         endpointingEnabled = endpointing
+        pauseLimit = Double(pauseMs) / 1000
+        lastWordAt = nil
+        lastPartial = ""
         eouFired = false
-        eouTranscript = ""
         finished = false
         lock.unlock()
 
         // Not defensive — `eouDetected` latches, and the accumulated token ids persist, so
         // without this a second turn ends instantly and repeats the first turn's words.
         await manager.reset()
+        // FluidAudio only invokes this when a chunk actually decoded new tokens, so every call is
+        // new speech — which is what makes it the clock the pause is measured against.
         await manager.setPartialCallback { [weak self] text in
             guard let self, !text.isEmpty else { return }
+            self.lock.lock()
+            self.lastWordAt = Date()
+            self.lastPartial = text
+            self.lock.unlock()
             self.onPartial?(text)
         }
         // Record the model's verdict; do NOT commit from in here. This fires from inside the
         // manager's actor during `process`, and committing calls back into that same actor
-        // (`finish`, `reset`). The consume loop picks the flag up once `process` has returned.
-        await manager.setEouCallback { [weak self] text in
+        // (`finish`, `reset`), which would deadlock on the actor we're waiting on.
+        await manager.setEouCallback { [weak self] _ in
             guard let self else { return }
             self.lock.lock()
             self.eouFired = true
-            self.eouTranscript = text
             self.lock.unlock()
         }
 
@@ -380,17 +403,25 @@ final class ParakeetRecognizer {
                 } catch {
                     self.onError?(error.localizedDescription)
                 }
-                await self.commitIfEndOfUtterance()
+                await self.commitIfPauseElapsed()
             }
         }
     }
 
-    /// Commit the turn once the model says the user has stopped talking. Checked from the
-    /// consumer task rather than the EOU callback so it can never re-enter the manager's actor
-    /// while inference is mid-flight.
-    private func commitIfEndOfUtterance() async {
+    /// Commit the turn once the model has decoded nothing new for `pauseLimit`. Checked from the
+    /// consumer task rather than a timer or the EOU callback, so it can never fire while
+    /// inference is mid-flight or re-enter the manager's actor.
+    private func commitIfPauseElapsed() async {
         lock.lock()
-        let shouldEnd = endpointingEnabled && eouFired && !finished
+        // A nil `lastWordAt` means nothing has been said yet, so there is no utterance to end and
+        // the turn stays open until you tap — written as a binding rather than `?? 0` so that
+        // stays true even if someone sets the pause to zero.
+        let shouldEnd: Bool
+        if let lastWordAt, endpointingEnabled, !finished {
+            shouldEnd = Date().timeIntervalSince(lastWordAt) >= pauseLimit
+        } else {
+            shouldEnd = false
+        }
         if shouldEnd { finished = true }
         lock.unlock()
 
@@ -425,7 +456,7 @@ final class ParakeetRecognizer {
             text = (try? await manager.finish()) ?? ""
             if text.isEmpty {
                 lock.lock()
-                text = eouTranscript
+                text = lastPartial
                 lock.unlock()
             }
             await manager.reset()

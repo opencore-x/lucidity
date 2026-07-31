@@ -5,10 +5,10 @@ struct PrepareOptions: Record {
 }
 
 struct StartOptions: Record {
-    /// Whether the model may end the turn itself. False leaves it open until `stop()` — plain
-    /// tap-to-stop. There is no duration knob here: the debounce is baked into the manager at
-    /// construction, so it belongs to `prepare`, not to a single turn.
+    /// Whether the turn may end itself. False leaves it open until `stop()` — plain tap-to-stop.
     @Field var endpointing: Bool = true
+    /// How long the model must decode nothing new before the turn commits.
+    @Field var pauseMs: Int = 4000
 }
 
 /// A model-load failure, carried across the bridge in a form JS can actually read.
@@ -96,6 +96,7 @@ public class ParakeetSttModule: Module {
         AsyncFunction("start") { (options: StartOptions?) in
             try await self.recognizer.start(
                 endpointing: options?.endpointing ?? true,
+                pauseMs: options?.pauseMs ?? 4000,
                 onPartial: { [weak self] text in
                     self?.sendEvent("onPartial", ["text": text])
                 },
