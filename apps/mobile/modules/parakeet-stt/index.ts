@@ -11,6 +11,8 @@ declare class ParakeetSttModule extends NativeModule<ParakeetSttEvents> {
   readonly isReady: boolean;
   /** True while the mic is open. */
   readonly isRecording: boolean;
+  /** True when the ANE rejected the int8 encoder and it loaded on CPU instead (slower). */
+  readonly loadedOnCpuOnly: boolean;
 
   /** Download (first run) and load the models. Safe to call repeatedly; resolves immediately
    *  once ready. Emits `onDownloadProgress` during the initial fetch. */
