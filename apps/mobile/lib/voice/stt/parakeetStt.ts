@@ -4,7 +4,8 @@ import type { SttEngine, SttStartOptions } from '../types';
  * On-device streaming STT via Parakeet EOU 120M, running through FluidAudio (Apache-2.0).
  * Replaces the `whisper.rn` engine.
  *
- * Measured on an iPhone 14 Pro during the #351 spike (`spikes/parakeet-stt/`): ~430 ms to the
+ * Measured on an iPhone 14 Pro during the #351 spike (deleted once it had served its purpose;
+ * `git checkout 49398e7 -- spikes/parakeet-stt` brings it back): ~430 ms to the
  * first partial, ~300 ms cadence after that, **zero retractions** across 200+ partials, and a
  * 4 MB memory delta. Whisper's chunked model could not stream like this — it transcribed on
  * stop — so the composer's live `partial` finally reflects speech as it happens rather than
