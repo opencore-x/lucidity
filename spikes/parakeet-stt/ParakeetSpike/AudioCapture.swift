@@ -17,9 +17,21 @@ final class AudioCapture {
     private let engine = AVAudioEngine()
     private var continuation: AsyncStream<AVAudioPCMBuffer>.Continuation?
     private(set) var capturedSeconds: TimeInterval = 0
-    /// Set when the very first buffer lands — the honest t0 for latency, since pressing the
-    /// button also pays for session activation and model warm-up.
+    /// When the first buffer landed — i.e. roughly when Start was tapped.
     private(set) var firstBufferAt: Date?
+    /// When the user actually started TALKING.
+    ///
+    /// This, not `firstBufferAt`, is t0 for latency. Measuring from the tap folds the pause
+    /// before someone begins reading into the model's score: two runs of the same engine
+    /// reported 3536 ms and 2228 ms purely because of how long the reader hesitated, while the
+    /// steady-state cadence was ~300 ms in both. A streaming model correctly emits nothing
+    /// during silence, so charging it for that silence measures the human, not the model.
+    private(set) var firstSpeechAt: Date?
+
+    /// RMS above which a buffer counts as speech rather than room tone. Generous — this only has
+    /// to beat silence, and being late by one 23 ms buffer is far cheaper than triggering on a
+    /// fan and starting the clock early.
+    private let speechRmsThreshold: Float = 0.02
 
     private let lock = NSLock()
 
@@ -28,6 +40,7 @@ final class AudioCapture {
 
         capturedSeconds = 0
         firstBufferAt = nil
+        firstSpeechAt = nil
 
         let input = engine.inputNode
         let format = input.inputFormat(forBus: 0)
@@ -41,8 +54,11 @@ final class AudioCapture {
 
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             guard let self else { return }
+            let loud = buffer.rms() > self.speechRmsThreshold
             self.lock.lock()
-            if self.firstBufferAt == nil { self.firstBufferAt = Date() }
+            let now = Date()
+            if self.firstBufferAt == nil { self.firstBufferAt = now }
+            if self.firstSpeechAt == nil && loud { self.firstSpeechAt = now }
             self.capturedSeconds += Double(buffer.frameLength) / format.sampleRate
             self.lock.unlock()
             // Copy: the tap reuses its buffer, so handing the original downstream would let it be
@@ -97,6 +113,17 @@ final class AudioCapture {
 }
 
 extension AVAudioPCMBuffer {
+    /// Root-mean-square amplitude across the first channel — a cheap speech-vs-silence signal.
+    func rms() -> Float {
+        guard let channel = floatChannelData?[0], frameLength > 0 else { return 0 }
+        var sum: Float = 0
+        for i in 0..<Int(frameLength) {
+            let sample = channel[i]
+            sum += sample * sample
+        }
+        return (sum / Float(frameLength)).squareRoot()
+    }
+
     /// A detached copy of this buffer's frames. Needed because a tap's buffer is recycled.
     func deepCopy() -> AVAudioPCMBuffer? {
         guard let copy = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameLength) else { return nil }

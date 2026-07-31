@@ -55,28 +55,48 @@ enum TextNormalizer {
         return [String(value)]
     }
 
-    /// Classic Levenshtein over word tokens (substitution/insertion/deletion all cost 1),
-    /// which is the standard WER numerator.
+    /// Levenshtein over word tokens, extended so that splitting or merging a compound costs
+    /// NOTHING.
+    ///
+    /// Plain Levenshtein scores `standup` → `stand up` as two errors (a substitution plus an
+    /// insertion) and `tomorrow` → `to morrow` as two more. On a 34-word passage those four
+    /// phantom errors alone read as 12% WER, which is how a run that misheard exactly one word
+    /// reported 14.7%. The model heard the audio correctly; it just tokenised the compound
+    /// differently, and penalising that measures orthography rather than recognition.
+    ///
+    /// So we allow two extra zero-cost moves: one reference word matching two hypothesis words
+    /// joined, and two reference words joined matching one hypothesis word. Everything else
+    /// scores as usual.
     static func editDistance(_ a: [String], _ b: [String]) -> Int {
         if a.isEmpty { return b.count }
         if b.isEmpty { return a.count }
 
-        var previous = Array(0...b.count)
-        var current = [Int](repeating: 0, count: b.count + 1)
+        // Full matrix rather than two rolling rows — the merge moves need to reach back two
+        // positions in both dimensions.
+        var d = [[Int]](repeating: [Int](repeating: 0, count: b.count + 1), count: a.count + 1)
+        for i in 0...a.count { d[i][0] = i }
+        for j in 0...b.count { d[0][j] = j }
 
         for i in 1...a.count {
-            current[0] = i
             for j in 1...b.count {
                 let cost = a[i - 1] == b[j - 1] ? 0 : 1
-                current[j] = min(
-                    previous[j] + 1,      // deletion
-                    current[j - 1] + 1,   // insertion
-                    previous[j - 1] + cost // substitution
+                var best = min(
+                    d[i - 1][j] + 1,        // deletion
+                    d[i][j - 1] + 1,        // insertion
+                    d[i - 1][j - 1] + cost  // substitution
                 )
+                // One reference word == two hypothesis words joined ("standup" ≡ "stand up").
+                if j >= 2, a[i - 1] == b[j - 2] + b[j - 1] {
+                    best = min(best, d[i - 1][j - 2])
+                }
+                // Two reference words joined == one hypothesis word ("stand up" ≡ "standup").
+                if i >= 2, a[i - 2] + a[i - 1] == b[j - 1] {
+                    best = min(best, d[i - 2][j - 1])
+                }
+                d[i][j] = best
             }
-            previous = current
         }
-        return previous[b.count]
+        return d[a.count][b.count]
     }
 
     /// WER as a fraction (0.08 = 8%). Returns nil when there's no reference to score against.
@@ -124,8 +144,17 @@ struct RunMetrics {
     var script: String = ""
     var reference: String = ""
 
+    /// Time spent fetching the model from Hugging Face. Only non-nil on the run that actually
+    /// downloaded it — kept separate from `modelLoadSeconds` because a first run reported "176 s
+    /// model load" that was almost entirely a 427 MB download, which says nothing about cold-start
+    /// cost on a device that already has the model.
+    var modelDownloadSeconds: TimeInterval?
+    /// Compiling and loading the model into CoreML, excluding any download.
     var modelLoadSeconds: TimeInterval?
     var audioStart: Date?
+    /// How long the reader waited after tapping Start before speaking. Reported so it's visible
+    /// that it has been EXCLUDED from `firstPartialLatency` rather than hidden inside it.
+    var leadInSilence: TimeInterval?
     var firstPartialLatency: TimeInterval?
     var partials: [PartialSample] = []
 
@@ -192,8 +221,12 @@ struct RunMetrics {
         lines.append("SCRIPT           \(script)")
         lines.append("")
         lines.append("— latency —")
+        if let download = modelDownloadSeconds {
+            lines.append("model download   \(secs(download)) (first run only)")
+        }
         lines.append("model load       \(secs(modelLoadSeconds))")
-        lines.append("first partial    \(ms(firstPartialLatency))")
+        lines.append("first partial    \(ms(firstPartialLatency)) (from speech, not from tap)")
+        lines.append("lead-in silence  \(ms(leadInSilence)) (excluded above)")
         lines.append("partial cadence  \(ms(medianInterPartialGap)) (median gap)")
         lines.append("partials         \(partials.count)")
         lines.append("retractions      \(retractionCount)")
