@@ -45,9 +45,12 @@ enum EngineChoice: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Rough download footprint, so whoever runs this knows what they're committing to on cellular.
+    /// Download footprint, measured rather than guessed. Roughly half of what comes down is the
+    /// uncompiled `.mlpackage` alongside the `.mlmodelc` that actually gets loaded — so the bytes
+    /// on the wire are about double the model's real weight, and a shipping integration should
+    /// prune the duplicates.
     var approximateDownload: String {
-        isStreaming ? "~425 MB" : "~220 MB"
+        isStreaming ? "~427 MB (≈214 MB used)" : "~220 MB (≈110 MB used)"
     }
 }
 

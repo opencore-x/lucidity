@@ -50,11 +50,17 @@ Valid engine args: `eou160`, `eou320`, `eou1280`, `tdtCtc110m`.
 
 ## What to do, in order
 
-Models download once (~425 MB for EOU, ~220 MB for TDT-CTC-110M) and are cached under the app's
-Application Support directory — `Library/Application Support/FluidAudio/Models/`. Two things about
-that first download: it is slow (several minutes, and noticeably slower on a simulator), and the
-reported percentage is **not** linear in bytes — it sat at 39% with 315 MB already on disk. Don't
-read a stall into it; check the directory size if you want the truth.
+Models download once and are cached under `Library/Application Support/FluidAudio/Models/`.
+
+Measured for EOU 320 ms: **427 MB downloaded, but only ~214 MB of it is load-bearing.** FluidAudio
+fetches both the compiled `.mlmodelc` (213 MB — the thing CoreML actually loads) and the
+uncompiled `.mlpackage` (214 MB — never touched at runtime). Worth knowing for two reasons: the
+real model is *less than half* the size of our current whisper-small (466 MB), not comparable to
+it as I first assumed; and a shipping integration should prune the duplicate rather than carry it.
+
+The first download is also slow (several minutes, worse on a simulator) and the reported
+percentage is **not** linear in bytes — it read 48% with 420 of 427 MB already on disk. Don't read
+a stall into it; check the directory size if you want the truth.
 
 1. **EOU 320 ms + Jargon.** Load, Start, read the passage aloud, then **stop talking and don't
    touch the phone.** The model should end the turn by itself. This is the headline measurement.
