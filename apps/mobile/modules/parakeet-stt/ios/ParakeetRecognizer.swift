@@ -5,7 +5,8 @@ import Foundation
 
 /// Live microphone → Parakeet EOU 120M streaming transcription, with model-driven turn ending.
 ///
-/// **This is the model the spike measured on this phone.** `spikes/parakeet-stt/` ran exactly
+/// **This is the model the spike measured on this phone.** The spike (deleted after it had
+/// served its purpose — `git checkout 49398e7 -- spikes/parakeet-stt`) ran exactly
 /// this manager, at this chunk size, on FluidAudio v0.15.5, on an A16 — and it worked. An earlier
 /// integration shipped Parakeet *Unified 0.6B* instead, which the spike never touched: five times
 /// the parameters and an int8 encoder that will not build a CoreML execution plan on an A16 at
