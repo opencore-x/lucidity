@@ -1,26 +1,28 @@
 import type { SttEngine, SttStartOptions } from '../types';
 
 /**
- * On-device streaming STT via Parakeet Unified 0.6B, running on the Apple Neural Engine through
- * FluidAudio (Apache-2.0). Replaces the `whisper.rn` engine.
+ * On-device streaming STT via Parakeet EOU 120M, running through FluidAudio (Apache-2.0).
+ * Replaces the `whisper.rn` engine.
  *
  * Measured on an iPhone 14 Pro during the #351 spike (`spikes/parakeet-stt/`): ~430 ms to the
  * first partial, ~300 ms cadence after that, **zero retractions** across 200+ partials, and a
  * 4 MB memory delta. Whisper's chunked model could not stream like this — it transcribed on
  * stop — so the composer's live `partial` finally reflects speech as it happens rather than
- * after it.
+ * after it. Those numbers are this model on this phone, not a published figure or a bigger
+ * Parakeet: an earlier integration shipped Unified 0.6B, which the spike never ran and which
+ * turned out not to load on an A16 at all.
  *
  * TWO BEHAVIOURAL DIFFERENCES FROM WhisperStt, both deliberate:
  *
- * 1. **The turn can end itself.** Silence endpointing commits the utterance without a second
- *    tap. `useVoiceInput` already treats an engine-fired `onFinal` as authoritative and resets
- *    its state machine, so this needs no hook change — but it does mean the native side MUST
- *    close the mic when it endpoints, because nothing will call `stop()` for us.
+ * 1. **The turn can end itself.** The model's end-of-utterance head commits the utterance
+ *    without a second tap. `useVoiceInput` already treats an engine-fired `onFinal` as
+ *    authoritative and resets its state machine, so this needs no hook change — but it does mean
+ *    the native side MUST close the mic when it endpoints, because nothing calls `stop()` for us.
  * 2. **`contextualStrings` is ignored.** Whisper accepted an `initial_prompt` to bias toward our
- *    jargon; the Unified model has no equivalent, and FluidAudio's custom-vocabulary rescoring is
- *    architecturally tied to its sliding-window TDT path, not to any streaming manager. Our
- *    vocabulary therefore rides on the model's raw accuracy for now — see the task for the
- *    two-stage design that would fix it.
+ *    jargon; the streaming Parakeets have no equivalent, and FluidAudio's custom-vocabulary
+ *    rescoring is architecturally tied to its sliding-window TDT path, not to any streaming
+ *    manager. Our vocabulary therefore rides on the model's raw accuracy for now — see the task
+ *    for the two-stage design that would fix it.
  *
  * The native module is imported LAZILY. `requireNativeModule` throws when the binary hasn't been
  * rebuilt with the module linked in, and an app that crashes on import is much worse than one
@@ -31,10 +33,10 @@ type NativeParakeet = typeof import('@/modules/parakeet-stt').default;
 /** Derived rather than imported from `expo-modules-core`, which isn't a direct dependency here. */
 type EventSubscription = ReturnType<NativeParakeet['addListener']>;
 
-/** Silence that ends a turn. Long enough to survive a mid-sentence pause for thought, short
- *  enough that the reply doesn't feel like it's waiting for permission. Matches the ~2 s the
- *  spike measured as comfortable with the EOU model. */
-const ENDPOINT_SILENCE_MS = 1500;
+/** The model's own end-of-utterance head decides when the turn is over; the debounce that gates
+ *  it is fixed natively at 1280 ms (FluidAudio's default, and what the spike measured as
+ *  comfortable). Nothing to configure per turn — we only choose whether to honour it. */
+const ENDPOINTING = true;
 
 export class ParakeetStt implements SttEngine {
   readonly id = 'parakeet-unified';
@@ -98,9 +100,9 @@ export class ParakeetStt implements SttEngine {
       })
     );
 
-    // Downloads on first use (~1.2 GB) and loads into CoreML; a no-op once warm.
+    // Downloads on first use (~430 MB) and loads into CoreML; a no-op once warm.
     await native.prepare();
-    await native.start({ silenceMs: ENDPOINT_SILENCE_MS });
+    await native.start({ endpointing: ENDPOINTING });
   }
 
   /** End the capture and commit — the user's second mic tap. */
