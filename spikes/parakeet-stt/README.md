@@ -51,7 +51,10 @@ Valid engine args: `eou160`, `eou320`, `eou1280`, `tdtCtc110m`.
 ## What to do, in order
 
 Models download once (~425 MB for EOU, ~220 MB for TDT-CTC-110M) and are cached under the app's
-Application Support directory.
+Application Support directory — `Library/Application Support/FluidAudio/Models/`. Two things about
+that first download: it is slow (several minutes, and noticeably slower on a simulator), and the
+reported percentage is **not** linear in bytes — it sat at 39% with 315 MB already on disk. Don't
+read a stall into it; check the directory size if you want the truth.
 
 1. **EOU 320 ms + Jargon.** Load, Start, read the passage aloud, then **stop talking and don't
    touch the phone.** The model should end the turn by itself. This is the headline measurement.
