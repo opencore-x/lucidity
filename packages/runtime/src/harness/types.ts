@@ -23,6 +23,8 @@ export interface AskInput {
   memory?: string;
   /** Bounded recent-notes digest from the vault. */
   notes?: string;
+  /** Bounded digest of recent journal days — see BuildChatSystemPromptInput.journal. */
+  journal?: string;
   /** Extra session context, e.g. a snapshot of today's tasks. */
   context?: string;
   model?: string;
