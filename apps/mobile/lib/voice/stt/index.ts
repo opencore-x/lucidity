@@ -13,12 +13,16 @@ const parakeet = new ParakeetStt();
 
 /** The persisted selection value for the on-device engine. Kept as a string (rather than a
  *  boolean "advanced" flag) because `sttModelId` is already persisted that way and because a
- *  second tier — see the two-stage design on #351 — would slot in beside it. */
+ *  second tier — see the two-stage design on #351 — would slot in beside it.
+ *
+ *  The value still says "unified" after the engine moved to Parakeet EOU 120M, on purpose: this
+ *  is a KEY, already written to every user's storage. Renaming it would silently resolve their
+ *  saved selection to Apple's recognizer, which looks like voice quietly breaking. */
 export const PARAKEET_MODEL_ID = 'parakeet-unified';
 
 /**
  * Resolve the active STT engine for a saved selection. `null`/unknown → Apple's on-device
- * recognizer (the free "Basic" tier); {@link PARAKEET_MODEL_ID} → Parakeet Unified 0.6B.
+ * recognizer (the free "Basic" tier); {@link PARAKEET_MODEL_ID} → Parakeet EOU 120M.
  *
  * Legacy `whisper-*` ids are deliberately NOT honoured. `whisper.rn` is gone, and its ggml
  * weights are a format Parakeet cannot read, so an old persisted selection resolves to Apple

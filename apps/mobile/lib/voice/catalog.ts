@@ -16,12 +16,13 @@ const MANIFEST_URL = 'https://models.lucidity.my/stt/catalog.json';
 export const DEFAULT_CATALOG: VoiceModel[] = [
   {
     id: PARAKEET_MODEL_ID,
-    label: 'High accuracy — 1.2 GB',
-    // The fp16 streaming encoder for the chosen latency tier (~1.18 GB) plus the decoder (14 MB),
-    // joint (3.5 MB) and vocab. Only ONE tier's encoder is fetched, not all four. This was 610 MB
-    // on the int8 encoder, which is half the size for the same accuracy and would still be the
-    // obvious choice — except it will not load on an A16 at all (see ParakeetRecognizer).
-    sizeBytes: 1_200_000_000,
+    label: 'High accuracy — 450 MB',
+    // Parakeet EOU 120M, one chunk tier's bundle. FluidAudio's download filter admits any `.bin`
+    // under the tier directory, which drags in the uncompiled `.mlpackage` beside the `.mlmodelc`
+    // CoreML actually loads — so ~450 MB crosses the wire and about half of it is deleted right
+    // after the load (see `pruneUncompiledDuplicates`). This is the number to show the user, since
+    // it's what they wait for.
+    sizeBytes: 450_000_000,
     url: '',
     sha256: '',
     qualityTier: 'high',

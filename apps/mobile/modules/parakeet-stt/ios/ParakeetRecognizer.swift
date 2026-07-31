@@ -3,22 +3,30 @@ import CoreML
 import FluidAudio
 import Foundation
 
-/// Live microphone → Parakeet Unified 0.6B streaming transcription, with silence endpointing.
+/// Live microphone → Parakeet EOU 120M streaming transcription, with model-driven turn ending.
 ///
-/// Two design notes that are easy to get wrong later:
+/// **This is the model the spike measured on this phone.** `spikes/parakeet-stt/` ran exactly
+/// this manager, at this chunk size, on FluidAudio v0.15.5, on an A16 — and it worked. An earlier
+/// integration shipped Parakeet *Unified 0.6B* instead, which the spike never touched: five times
+/// the parameters and an int8 encoder that will not build a CoreML execution plan on an A16 at
+/// all, on the ANE or the CPU. Same library, same phone, same Swift; only the model differed.
+/// If you are tempted to move to a bigger Parakeet, measure it on the device first.
+///
+/// Three design notes that are easy to get wrong later:
 ///
 /// **Inference never runs on the audio thread.** The tap callback is real-time; blocking it
 /// glitches capture and, on a loaded device, drops buffers that then look like recognition
-/// errors. So the tap does nothing but measure loudness and hand a copy downstream, and a
-/// separate task feeds the model.
+/// errors. So the tap does nothing but hand a copy downstream, and a separate task feeds the
+/// model.
 ///
-/// **Endpointing is RMS-based, not model-based.** The Unified model has no end-of-utterance
-/// head — that exists only on Parakeet EOU 120M, whose decoder emits the signal directly. Rather
-/// than carry a second ASR model (or a VAD model) purely to end turns, we time continuous
-/// silence after speech has started. This is only viable because Parakeet, unlike Whisper, does
-/// not hallucinate words into silence — that hallucination is precisely what made the old
-/// Whisper auto-stop unusable and forced tap-to-stop. If this proves fragile in noisy rooms,
-/// Silero VAD via FluidAudio's `VadManager` is the upgrade, not a rewrite.
+/// **Endpointing is the model's, not ours.** EOU 120M has an end-of-utterance head that decides
+/// when you've stopped talking, debounced by sustained silence. That head is the entire reason
+/// this model was chosen over the larger ones — every 0.6B streaming Parakeet lacks it and has to
+/// be endpointed by hand off an RMS threshold, which is a worse version of the same thing.
+///
+/// **`eouDetected` LATCHES.** Only `reset()` clears it, so a second turn on a reused manager
+/// reports end-of-utterance instantly and prepends the previous turn's transcript onto this one.
+/// `start()` resets for exactly this reason — that call is load-bearing, not defensive.
 final class ParakeetRecognizer {
     enum RecognizerError: LocalizedError {
         case notPrepared
@@ -57,58 +65,115 @@ final class ParakeetRecognizer {
         }
     }
 
-    /// Which encoder export to fetch and load.
+    /// Streaming chunk size — how much audio the encoder consumes per step, and therefore how
+    /// often words can appear. `320ms` is the default because it is what the spike measured and
+    /// recommended: FluidAudio publishes ~5.7% WER for it against ~8-9% for 160 ms, and 1280 ms
+    /// buys little accuracy for a very visible delay.
     ///
-    /// **fp16, despite costing twice the download**, because int8 does not run on an A16: the
-    /// iPhone 14 Pro fails to build an execution plan for it on the Neural Engine *and* on the
-    /// CPU, so there is no configuration where the cheaper export works there. FluidAudio already
-    /// documents the third failure (int8 on the GPU aborts MPSGraph's MLIR pass), which leaves
-    /// fp16 as the only export that is safe across compute units. int8's own selling point is
-    /// size, not speed — FluidAudio measures identical WER and identical ANE latency for the two —
-    /// so this trades ~590 MB of disk for a model that loads at all, and gives up nothing else.
-    private static let encoderPrecision: UnifiedEncoderPrecision = .fp16
+    /// Each is a separately exported encoder with its NeMo streaming config baked in, so they are
+    /// distinct downloads — not a runtime switch.
+    enum Tier: String {
+        case ms160 = "160ms"
+        case ms320 = "320ms"
+        case ms1280 = "1280ms"
 
-    /// Where FluidAudio keeps this repo's CoreML bundles. Mirrors `ModelHub`'s own layout —
-    /// deliberately NOT `ModelHub.clearAllCaches()`, which would also delete Kokoro's TTS voices.
+        var chunkSize: StreamingChunkSize {
+            switch self {
+            case .ms160: return .ms160
+            case .ms320: return .ms320
+            case .ms1280: return .ms1280
+            }
+        }
+
+        var repo: Repo {
+            switch self {
+            case .ms160: return .parakeetEou160
+            case .ms320: return .parakeetEou320
+            case .ms1280: return .parakeetEou1280
+            }
+        }
+
+        /// Size of this tier's `streaming_encoder.mlmodelc/weights/weight.bin` in the HuggingFace
+        /// repo (`FluidInference/parakeet-realtime-eou-120m-coreml`). Used only to tell a
+        /// truncated download apart from a complete-but-unloadable one — they need opposite
+        /// advice and nothing else on disk distinguishes them.
+        var expectedEncoderWeightsBytes: Int64 {
+            switch self {
+            case .ms160: return 212_691_776
+            case .ms320: return 212_865_856
+            case .ms1280: return 213_179_200
+            }
+        }
+    }
+
+    /// Silence the model must see before it commits the turn. FluidAudio's default and the value
+    /// the spike measured as comfortable — long enough to survive a pause for thought, short
+    /// enough that the reply doesn't feel like it's waiting for permission. Baked into the
+    /// manager at construction, so changing it means rebuilding the manager, not a per-turn flag.
+    private static let eouDebounceMs = 1280
+
+    /// Where FluidAudio keeps our CoreML bundles. Passed to `loadModels(to:)` EXPLICITLY rather
+    /// than letting it default: its own default root appends `parakeet-eou-streaming` and then
+    /// appends `Repo.folderName`, which already begins with `parakeet-eou-streaming`, so the
+    /// models land in a doubled path. Harmless to FluidAudio (download and load compose it the
+    /// same way) but it would make every path we compute here wrong. Naming the root keeps one
+    /// definition and keeps these bundles beside the rest of the app's, NOT in a private corner —
+    /// deliberately not `ModelHub.clearAllCaches()`, which would also delete Kokoro's TTS voices.
     static var modelsDirectory: URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent("FluidAudio/Models")
     }
 
-    /// Ask FluidAudio for the bundle name rather than composing it here. The two must agree or the
-    /// size check below reads a path that doesn't exist, reports "missing", and offers a repair
-    /// that cannot help — which is exactly what a hand-written `_int8` suffix did the moment the
-    /// precision changed, since fp16 bundles carry no suffix at all.
+    private func modelDirectory(for tier: Tier) -> URL? {
+        Self.modelsDirectory?.appendingPathComponent(tier.repo.folderName)
+    }
+
     private func encoderWeightsSize(tier: Tier) -> Int64? {
-        guard let dir = Self.modelsDirectory else { return nil }
-        let bundle = ModelNames.ParakeetUnified.streamingEncoderFile(
-            precision: Self.encoderPrecision, contextSuffix: tier.config.contextSuffix)
+        guard let dir = modelDirectory(for: tier) else { return nil }
         let path = dir
-            .appendingPathComponent(Repo.parakeetUnified.folderName)
-            .appendingPathComponent(bundle)
+            .appendingPathComponent(ModelNames.ParakeetEOU.encoderFile)
             .appendingPathComponent("weights/weight.bin")
         let attrs = try? FileManager.default.attributesOfItem(atPath: path.path)
         return (attrs?[.size] as? NSNumber)?.int64Value
     }
 
-    /// Delete streaming encoder bundles we are not going to load.
+    /// Delete bundles this build will never load again.
     ///
-    /// FluidAudio's cache only ever grows: it fetches what's missing and never removes what's
-    /// obsolete. So changing precision or latency tier strands the previous encoder on disk
-    /// permanently — ~590 MB for an abandoned int8 bundle, ~1.18 GB for an fp16 one — counted by
-    /// nothing the Settings screen shows and invisible until the phone runs out of space. Every
-    /// device that tried the int8 build has one of these. Runs immediately before the load, so
-    /// the bundle being written by an in-flight download is never a candidate.
-    private func pruneStaleEncoders(keeping tier: Tier) {
-        guard let dir = Self.modelsDirectory?
-            .appendingPathComponent(Repo.parakeetUnified.folderName)
-        else { return }
-        let keep = ModelNames.ParakeetUnified.streamingEncoderFile(
-            precision: Self.encoderPrecision, contextSuffix: tier.config.contextSuffix)
-        let entries = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        for name in entries
-        where name.hasPrefix("parakeet_unified_encoder_streaming_") && name != keep {
-            try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
+    /// Two kinds. **Other chunk tiers**, because each is a separate ~430 MB download and
+    /// FluidAudio's cache only ever grows — it fetches what's missing and never removes what's
+    /// obsolete, so switching tiers strands the old one permanently. And **Parakeet Unified
+    /// 0.6B**, the model this integration used to ship: any phone that tried it is holding a
+    /// 590 MB encoder that will now never be opened. Neither is counted by anything the Settings
+    /// screen shows, so both are invisible until the phone runs out of space.
+    ///
+    /// Runs immediately before the load, so a bundle being written by an in-flight download is
+    /// never a candidate.
+    private func pruneUnusedModels(keeping tier: Tier) {
+        guard let root = Self.modelsDirectory else { return }
+        let fm = FileManager.default
+
+        for other in [Tier.ms160, .ms320, .ms1280] where other != tier {
+            try? fm.removeItem(at: root.appendingPathComponent(other.repo.folderName))
+        }
+        try? fm.removeItem(at: root.appendingPathComponent(Repo.parakeetUnified.folderName))
+    }
+
+    /// Delete the `.mlpackage` bundles sitting beside the `.mlmodelc` ones.
+    ///
+    /// FluidAudio's download filter admits any `.bin` under the tier directory as "metadata",
+    /// which sweeps in `streaming_encoder.mlpackage/.../weight.bin` — the *uncompiled* model.
+    /// CoreML never opens it: `loadModels(from:)` names `.mlmodelc` explicitly. So roughly half
+    /// of a ~430 MB download is dead on arrival, which is what the spike found and told us to fix
+    /// here. Safe to delete because the cache check only looks for the `.mlmodelc` bundles and
+    /// `vocab.json`, so removing these cannot trigger a re-download.
+    ///
+    /// After the load, not before — if the load fails, the bytes stay put for diagnosis.
+    private func pruneUncompiledDuplicates(tier: Tier) {
+        guard let dir = modelDirectory(for: tier) else { return }
+        let fm = FileManager.default
+        let entries = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+        for name in entries where name.hasSuffix(".mlpackage") {
+            try? fm.removeItem(at: dir.appendingPathComponent(name))
         }
     }
 
@@ -121,59 +186,19 @@ final class ParakeetRecognizer {
         return "\(ns.domain) \(ns.code): \(ns.localizedDescription)"
     }
 
-    /// Delete this repo's bundles so the next `prepare()` refetches them. Necessary because
-    /// FluidAudio's cache check is existence-only (`ModelCache.missingModels` calls `fileExists`
-    /// and nothing else), so a half-written file is treated as present and never re-downloaded —
-    /// leaving the model permanently unloadable with no way out from inside the app.
+    /// Delete this tier's bundles so the next `prepare()` refetches them. Necessary because
+    /// FluidAudio's cache check is existence-only (it calls `fileExists` on the `.mlmodelc`
+    /// directories and nothing else), so a half-written file is treated as present and never
+    /// re-downloaded — leaving the model permanently unloadable with no way out from inside the
+    /// app. Clears every tier, since the user is asking to forget the model, not one export.
     func clearModelCache() {
-        if let dir = Self.modelsDirectory {
-            ModelHub.clearCache(for: .parakeetUnified, directory: dir)
+        guard let dir = Self.modelsDirectory else { return }
+        for tier in [Tier.ms160, .ms320, .ms1280] {
+            ModelHub.clearCache(for: tier.repo, directory: dir)
         }
     }
 
-    /// Latency/accuracy tiers of the Unified encoder, expressed as the encoder's context window.
-    /// 1120 ms is the default because it measured the best streaming word error rate of the four
-    /// (2.25%), not because it's the middle one — 320 ms is both less accurate AND far more
-    /// expensive, since it re-encodes a ~6 s window every 160 ms.
-    enum Tier: String {
-        case ms320 = "320ms"
-        case ms640 = "640ms"
-        case ms1120 = "1120ms"
-        case ms2080 = "2080ms"
-
-        var config: UnifiedConfig {
-            switch self {
-            case .ms320: return UnifiedConfig(leftFrames: 70, chunkFrames: 2, rightFrames: 2)
-            case .ms640: return UnifiedConfig(leftFrames: 70, chunkFrames: 7, rightFrames: 1)
-            case .ms1120: return UnifiedConfig(leftFrames: 70, chunkFrames: 7, rightFrames: 7)
-            case .ms2080: return UnifiedConfig(leftFrames: 70, chunkFrames: 13, rightFrames: 13)
-            }
-        }
-
-        /// Size of this tier's encoder `weights/weight.bin` in the HuggingFace repo
-        /// (`FluidInference/parakeet-unified-en-0.6b-coreml`). Each [L,C,R] tier is a separately
-        /// converted bundle, so the sizes differ — by under 0.2%, which is why an earlier single
-        /// constant went unnoticed, and also why only a genuinely truncated file trips the check.
-        func expectedEncoderWeightsBytes(precision: UnifiedEncoderPrecision) -> Int64 {
-            switch (self, precision) {
-            case (.ms320, .int8): return 589_486_784
-            case (.ms320, .fp16): return 1_175_592_256
-            case (.ms640, .int8): return 589_683_392
-            case (.ms640, .fp16): return 1_175_985_472
-            case (.ms1120, .int8): return 589_979_840
-            case (.ms1120, .fp16): return 1_176_575_296
-            case (.ms2080, .int8): return 590_571_264
-            case (.ms2080, .fp16): return 1_177_754_944
-            }
-        }
-    }
-
-    // The CONCRETE actor, deliberately not the `any StreamingAsrManager` existential that
-    // `StreamingModelVariant.createManager()` hands back. Behind the protocol only the no-arg
-    // `loadModels()` is visible, which means no progress handler — and this model is a ~590 MB
-    // download, so a silent multi-minute wait on first use is not an option. The existential also
-    // pins a raw `MLModelConfiguration` instead of the ANE-oriented default.
-    private var manager: StreamingUnifiedAsrManager?
+    private var manager: StreamingEouAsrManager?
     private var loadedTier: Tier?
 
     /// True when the Neural Engine rejected the encoder and we fell back to CPU. Surfaced to JS so
@@ -186,18 +211,14 @@ final class ParakeetRecognizer {
     private var consumeTask: Task<Void, Never>?
 
     private let lock = NSLock()
-    private var heardSpeech = false
-    private var lastLoudAt: Date?
-    private var silenceLimit: TimeInterval = 0
+    private var endpointingEnabled = true
+    private var eouFired = false
+    private var eouTranscript = ""
     private var finished = false
 
     private var onPartial: ((String) -> Void)?
     private var onFinal: ((String, Bool) -> Void)?
     private var onError: ((String) -> Void)?
-
-    /// Speech-vs-room-tone threshold. Generous on purpose: triggering late by a buffer costs
-    /// nothing, while triggering on a fan would keep the turn open forever.
-    private let speechRms: Float = 0.02
 
     var isReady: Bool { manager != nil }
     var isRecording: Bool {
@@ -214,42 +235,43 @@ final class ParakeetRecognizer {
         let progressHandler: ProgressHandler = { progress in
             onProgress(progress.fractionCompleted)
         }
+        guard let root = Self.modelsDirectory else { throw RecognizerError.notPrepared }
 
-        pruneStaleEncoders(keeping: tier)
+        pruneUnusedModels(keeping: tier)
 
-        var mgr = StreamingUnifiedAsrManager(
-            config: tier.config, encoderPrecision: Self.encoderPrecision)
+        var mgr = StreamingEouAsrManager(
+            chunkSize: tier.chunkSize, eouDebounceMs: Self.eouDebounceMs)
         do {
-            try await mgr.loadModels(to: nil, configuration: nil, progressHandler: progressHandler)
+            // `configuration: nil` keeps the manager's own default, which is what the spike ran
+            // and measured. Do not "improve" it to `.cpuAndNeuralEngine` without re-measuring —
+            // this model's numbers came from the default.
+            try await mgr.loadModels(to: root, configuration: nil, progressHandler: progressHandler)
         } catch {
-            // FluidAudio's default configuration is `.cpuAndNeuralEngine`, so a failure here means
-            // the Neural Engine refused the encoder — it surfaces as CoreML -14, "Failed to build
-            // the model execution plan", which reads like a corrupt download even when the bytes
-            // are complete. Retrying on CPU is nearly free: the files are already on disk, so this
-            // re-compiles rather than re-fetches. Slower, but a working mic beats a fast unusable
-            // one. (For int8 this fallback is known to be futile on A16 — both paths fail — which
-            // is why the precision above is fp16. Keep the retry: it costs one compile and covers
-            // the devices where only the ANE is the problem.)
+            // Retrying on CPU is nearly free: the files are already on disk, so this re-compiles
+            // rather than re-fetches. Slower, but a working mic beats a fast unusable one. This
+            // path has never been needed for EOU 120M — it is the safety net that the previous
+            // 0.6B model needed and never got any use out of.
             let cpuOnly = MLModelConfiguration()
             cpuOnly.computeUnits = .cpuOnly
-            mgr = StreamingUnifiedAsrManager(
-                config: tier.config, encoderPrecision: Self.encoderPrecision)
+            mgr = StreamingEouAsrManager(
+                chunkSize: tier.chunkSize, eouDebounceMs: Self.eouDebounceMs)
             do {
                 try await mgr.loadModels(
-                    to: nil, configuration: cpuOnly, progressHandler: progressHandler)
+                    to: root, configuration: cpuOnly, progressHandler: progressHandler)
                 loadedOnCpuOnly = true
             } catch let fallbackError {
                 // Both paths failed. Distinguish a short file (refetching helps) from a complete
                 // one that still won't compile (it never will) — the UI offers different advice.
                 throw RecognizerError.modelUnreadable(
                     onDisk: encoderWeightsSize(tier: tier),
-                    expected: tier.expectedEncoderWeightsBytes(precision: Self.encoderPrecision),
+                    expected: tier.expectedEncoderWeightsBytes,
                     underlying: describe(fallbackError)
                 )
             }
         }
         manager = mgr
         loadedTier = tier
+        pruneUncompiledDuplicates(tier: tier)
 
         // Build the CoreML graph now rather than inside the user's first sentence. Without this
         // the opening seconds of the first utterance are measurably worse — the spike saw
@@ -258,19 +280,19 @@ final class ParakeetRecognizer {
         onProgress(1.0)
     }
 
-    private func warmUp(_ mgr: StreamingUnifiedAsrManager) async {
+    private func warmUp(_ mgr: StreamingEouAsrManager) async {
         guard let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000),
               let channel = buffer.floatChannelData?[0]
         else { return }
         buffer.frameLength = 16_000
+        // A quiet tone rather than digital silence — silence risks being short-circuited
+        // somewhere in the pipeline, which would warm nothing.
         for i in 0..<16_000 {
             channel[i] = 0.05 * sinf(2 * .pi * 220 * Float(i) / 16_000)
         }
-        try? await mgr.appendAudio(buffer)
-        try? await mgr.processBufferedAudio()
-        _ = try? await mgr.finish()
-        try? await mgr.reset()
+        _ = try? await mgr.process(audioBuffer: buffer)
+        await mgr.reset()
     }
 
     private func cleanupManager() async {
@@ -287,7 +309,7 @@ final class ParakeetRecognizer {
     // MARK: - Capture
 
     func start(
-        silenceMs: Int,
+        endpointing: Bool,
         onPartial: @escaping (String) -> Void,
         onFinal: @escaping (String, Bool) -> Void,
         onError: @escaping (String) -> Void
@@ -300,16 +322,28 @@ final class ParakeetRecognizer {
         self.onError = onError
 
         lock.lock()
-        heardSpeech = false
-        lastLoudAt = nil
+        endpointingEnabled = endpointing
+        eouFired = false
+        eouTranscript = ""
         finished = false
-        silenceLimit = silenceMs > 0 ? Double(silenceMs) / 1000 : 0
         lock.unlock()
 
-        try await manager.reset()
-        await manager.setPartialTranscriptCallback { [weak self] text in
+        // Not defensive — `eouDetected` latches, and the accumulated token ids persist, so
+        // without this a second turn ends instantly and repeats the first turn's words.
+        await manager.reset()
+        await manager.setPartialCallback { [weak self] text in
             guard let self, !text.isEmpty else { return }
             self.onPartial?(text)
+        }
+        // Record the model's verdict; do NOT commit from in here. This fires from inside the
+        // manager's actor during `process`, and committing calls back into that same actor
+        // (`finish`, `reset`). The consume loop picks the flag up once `process` has returned.
+        await manager.setEouCallback { [weak self] text in
+            guard let self else { return }
+            self.lock.lock()
+            self.eouFired = true
+            self.eouTranscript = text
+            self.lock.unlock()
         }
 
         try configureSession()
@@ -326,7 +360,6 @@ final class ParakeetRecognizer {
 
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             guard let self else { return }
-            self.noteLoudness(of: buffer)
             // The tap recycles its buffer, so anything handed downstream must be a copy or it
             // gets overwritten mid-inference — which surfaces as randomly corrupted transcripts.
             if let copy = buffer.deepCopy() {
@@ -341,34 +374,23 @@ final class ParakeetRecognizer {
             for await buffer in stream {
                 guard let self, let manager = self.manager else { return }
                 do {
-                    try await manager.appendAudio(buffer)
-                    try await manager.processBufferedAudio()
+                    // Always returns an empty string — the text arrives via the partial callback
+                    // and `finish()`. Easy to misread as the model producing nothing.
+                    _ = try await manager.process(audioBuffer: buffer)
                 } catch {
                     self.onError?(error.localizedDescription)
                 }
-                await self.endpointIfSilent()
+                await self.commitIfEndOfUtterance()
             }
         }
     }
 
-    /// Track whether the user is currently making noise, so the consumer task can decide when
-    /// they've stopped. Runs on the audio thread — kept to an RMS sum and a lock.
-    private func noteLoudness(of buffer: AVAudioPCMBuffer) {
-        let loud = buffer.rms() > speechRms
-        guard loud else { return }
+    /// Commit the turn once the model says the user has stopped talking. Checked from the
+    /// consumer task rather than the EOU callback so it can never re-enter the manager's actor
+    /// while inference is mid-flight.
+    private func commitIfEndOfUtterance() async {
         lock.lock()
-        heardSpeech = true
-        lastLoudAt = Date()
-        lock.unlock()
-    }
-
-    /// Commit the turn once speech has been followed by `silenceLimit` of quiet. Checked from the
-    /// consumer task rather than a timer so it can never fire while inference is mid-flight.
-    private func endpointIfSilent() async {
-        lock.lock()
-        let armed = silenceLimit > 0 && heardSpeech && !finished
-        let quietFor = lastLoudAt.map { Date().timeIntervalSince($0) } ?? 0
-        let shouldEnd = armed && quietFor >= silenceLimit
+        let shouldEnd = endpointingEnabled && eouFired && !finished
         if shouldEnd { finished = true }
         lock.unlock()
 
@@ -392,7 +414,7 @@ final class ParakeetRecognizer {
         finished = true
         lock.unlock()
         teardownAudio()
-        try? await manager?.reset()
+        await manager?.reset()
         clearCallbacks()
     }
 
@@ -401,8 +423,12 @@ final class ParakeetRecognizer {
         var text = ""
         if let manager {
             text = (try? await manager.finish()) ?? ""
-            if text.isEmpty { text = await manager.getPartialTranscript() }
-            try? await manager.reset()
+            if text.isEmpty {
+                lock.lock()
+                text = eouTranscript
+                lock.unlock()
+            }
+            await manager.reset()
         }
         let handler = onFinal
         clearCallbacks()
@@ -446,17 +472,6 @@ final class ParakeetRecognizer {
 }
 
 extension AVAudioPCMBuffer {
-    /// Root-mean-square amplitude of the first channel — a cheap speech-vs-silence signal.
-    func rms() -> Float {
-        guard let channel = floatChannelData?[0], frameLength > 0 else { return 0 }
-        var sum: Float = 0
-        for i in 0..<Int(frameLength) {
-            let sample = channel[i]
-            sum += sample * sample
-        }
-        return (sum / Float(frameLength)).squareRoot()
-    }
-
     /// A detached copy — a tap's buffer is reused by CoreAudio the moment the callback returns.
     func deepCopy() -> AVAudioPCMBuffer? {
         guard let copy = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameLength) else { return nil }

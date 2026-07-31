@@ -7,11 +7,11 @@ const path = require('path');
  *
  * WHY THIS EXISTS — and why it can't be a plain `s.dependency` in the module's podspec:
  * trunk's newest FluidAudio is **0.7.8**, which predates every streaming manager we depend on.
- * `StreamingUnifiedAsrManager` (Parakeet Unified 0.6B, our transcriber) and
- * `StreamingEouAsrManager` both landed after it — verified by diffing the file trees at v0.7.8
- * and v0.15.5. Depend on trunk and the build fails with "cannot find StreamingUnifiedAsrManager
- * in scope", which reads like our code is wrong rather than the dependency being eight minor
- * versions stale. A podspec cannot pin a dependency to a git source; only a Podfile can.
+ * `StreamingEouAsrManager` (Parakeet EOU 120M, our transcriber) landed after it — verified by
+ * diffing the file trees at v0.7.8 and v0.15.5. Depend on trunk and the build fails with "cannot
+ * find StreamingEouAsrManager in scope", which reads like our code is wrong rather than the
+ * dependency being eight minor versions stale. A podspec cannot pin a dependency to a git
+ * source; only a Podfile can.
  *
  * Two quirks of the upstream podspec worth knowing before you touch the version below:
  *  - It self-reports `spec.version = "0.12.2"` even on the v0.15.5 tag (they forgot to bump it),

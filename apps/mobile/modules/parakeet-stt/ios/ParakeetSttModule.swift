@@ -1,12 +1,14 @@
 import ExpoModulesCore
 
 struct PrepareOptions: Record {
-    @Field var tier: String = "1120ms"
+    @Field var tier: String = "320ms"
 }
 
 struct StartOptions: Record {
-    /// Silence that auto-commits the turn. 0 disables endpointing (plain tap-to-stop).
-    @Field var silenceMs: Int = 1500
+    /// Whether the model may end the turn itself. False leaves it open until `stop()` — plain
+    /// tap-to-stop. There is no duration knob here: the debounce is baked into the manager at
+    /// construction, so it belongs to `prepare`, not to a single turn.
+    @Field var endpointing: Bool = true
 }
 
 /// A model-load failure, carried across the bridge in a form JS can actually read.
@@ -67,7 +69,7 @@ public class ParakeetSttModule: Module {
         }
 
         AsyncFunction("prepare") { (options: PrepareOptions?) in
-            let tier = ParakeetRecognizer.Tier(rawValue: options?.tier ?? "1120ms") ?? .ms1120
+            let tier = ParakeetRecognizer.Tier(rawValue: options?.tier ?? "320ms") ?? .ms320
             do {
                 try await self.recognizer.prepare(tier: tier) { [weak self] progress in
                     self?.sendEvent("onDownloadProgress", ["progress": progress])
@@ -93,7 +95,7 @@ public class ParakeetSttModule: Module {
 
         AsyncFunction("start") { (options: StartOptions?) in
             try await self.recognizer.start(
-                silenceMs: options?.silenceMs ?? 1500,
+                endpointing: options?.endpointing ?? true,
                 onPartial: { [weak self] text in
                     self?.sendEvent("onPartial", ["text": text])
                 },

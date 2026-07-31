@@ -1,16 +1,18 @@
-/** Latency/accuracy tiers of the Parakeet Unified streaming encoder. Larger chunks buy accuracy
- *  and throughput at the cost of how soon words appear. */
-export type ParakeetChunkTier = '320ms' | '640ms' | '1120ms' | '2080ms';
+/** Streaming chunk size of the Parakeet EOU encoder — how much audio it consumes per step, and
+ *  so how soon words appear. Each is a separate ~430 MB download, not a runtime switch. */
+export type ParakeetChunkTier = '160ms' | '320ms' | '1280ms';
 
 export interface ParakeetPrepareOptions {
-  /** Defaults to `1120ms` — the tier with the best measured streaming WER (2.25%). */
+  /** Defaults to `320ms`, the tier the spike measured and recommended (~5.7% WER against
+   *  ~8-9% for 160ms; 1280ms buys little for a very visible delay). */
   tier?: ParakeetChunkTier;
 }
 
 export interface ParakeetStartOptions {
-  /** Auto-commit the turn after this much continuous silence. `0` disables endpointing, leaving
-   *  the turn open until `stop()` — i.e. plain tap-to-stop. */
-  silenceMs?: number;
+  /** Whether the model may end the turn itself. `false` leaves it open until `stop()` — plain
+   *  tap-to-stop. Defaults to `true`. The debounce is fixed at prepare time, so there is no
+   *  duration to pass here. */
+  endpointing?: boolean;
 }
 
 export interface ParakeetPartialEvent {
@@ -19,8 +21,8 @@ export interface ParakeetPartialEvent {
 
 export interface ParakeetFinalEvent {
   text: string;
-  /** True when the utterance was committed by silence detection rather than an explicit
-   *  `stop()` — i.e. the model ended the turn on its own. */
+  /** True when the model's end-of-utterance head committed the turn rather than an explicit
+   *  `stop()` — i.e. it decided you had finished talking. */
   endpointed: boolean;
 }
 
