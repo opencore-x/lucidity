@@ -33,14 +33,95 @@ import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
 import { useColorScheme } from '@/hooks/useColorScheme';
 
 const EMPTY_MESSAGES: never[] = [];
+const EMPTY_LINES: never[] = [];
 /** How tall the frosted band is. Deep enough to swallow the tab bar and the row of content just
  *  above it, which is what the waveform was previously drawing over. */
 const SCRIM_HEIGHT = 560;
 /** Gap under the controls row. The scrim hides the tab bar, so the dock only has to clear the
  *  home indicator rather than the bar. */
 const DOCK_GAP = 12;
-/** How many spoken lines stay on screen before the oldest scrolls off. */
+/** How many caption lines stay on screen before the oldest scrolls off. */
 const CAPTION_LINES = 3;
+/** Roughly how many characters fit on one caption line at size 16 in the band's width. Only used
+ *  to group the live transcript; deliberately an underestimate — see {@link transcriptLines}. */
+const CAPTION_CHARS_PER_LINE = 34;
+
+/**
+ * Group the live transcript into caption lines, oldest first, keeping only the last few.
+ *
+ * Packed by hand rather than handed to the text wrapper for two reasons. The opacity ramp in
+ * {@link CaptionLines} only means something if each line is a time-ordered group of words, which
+ * is exactly what packing gives us and what wrapping a single blob would not. And only the last
+ * line is allowed to wrap — the ones above it are `lineLimit(1)`, so a line that overshoots gets
+ * ellipsised, which would swallow words you just said. Hence the conservative width: too narrow
+ * costs a little whitespace, too wide costs text.
+ */
+function transcriptLines(partial: string): string[] {
+  const words = partial.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let line = '';
+  for (const word of words) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && next.length > CAPTION_CHARS_PER_LINE) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = next;
+    }
+  }
+  if (line) lines.push(line);
+  return lines.slice(-CAPTION_LINES);
+}
+
+/**
+ * The caption band above the waveform.
+ *
+ * Shared by both directions of the conversation: Lucid's sentences as they're spoken, and your
+ * own words as they're transcribed. Same treatment either way — oldest at the top and dimmed,
+ * newest at the bottom at full strength — because in both cases the bottom line is what is
+ * happening right now and the one your eye should land on.
+ */
+function CaptionLines({
+  lines,
+  scheme,
+  live = false,
+}: {
+  lines: string[];
+  scheme: 'light' | 'dark';
+  live?: boolean;
+}) {
+  return (
+    <Host style={styles.status} colorScheme={scheme}>
+      <VStack spacing={2} modifiers={[padding({ horizontal: 28 })]}>
+        {lines.map((line, i) => (
+          <Text
+            // A spoken line is a finished sentence, so keying on its text remounts the row as the
+            // stack shifts up — that's what gives it the written-in feel. A live line is rewritten
+            // on every partial, several times a second, and the same key would remount it just as
+            // often and flicker; index keys let SwiftUI update the text in place instead.
+            key={live ? `live-${i}` : `${i}-${line.slice(0, 24)}`}
+            modifiers={[
+              font({ size: 16 }),
+              // Older lines recede as they're pushed up, so the newest — the one being spoken or
+              // heard right now — is always the one your eye lands on.
+              opacity(i === lines.length - 1 ? 1 : 0.35 + i * 0.15),
+              foregroundStyle({ type: 'hierarchical', style: 'primary' }),
+              // The newest line is the live one, so let it wrap rather than swallowing the end in
+              // an ellipsis. Older lines stay single so the stack keeps a predictable height.
+              lineLimit(i === lines.length - 1 ? 2 : 1),
+              truncationMode('tail'),
+              multilineTextAlignment('center'),
+              // Keyed on the line's position, which shifts as each new line pushes the stack up —
+              // that's the change worth animating. (`animation` takes a number/bool, not the text.)
+              animation(Animation.easeOut({ duration: 0.28 }), i),
+            ]}>
+            {line}
+          </Text>
+        ))}
+      </VStack>
+    </Host>
+  );
+}
 /** How long a turn may sit "thinking" before we nudge about the model. A voice conversation on a
  *  fast model rarely reaches this; when it does, the user is almost certainly on a heavy coding
  *  model that doesn't belong in a spoken back-and-forth. */
@@ -180,6 +261,12 @@ export function VoiceOverlay() {
   }, [voice.recording]);
 
   const speakingNow = spoken.length > 0 && (speak.speaking || !!speak.utterance);
+
+  // Your own words, live, in the same band Lucid's replies use. Held through `stopping` as well as
+  // `recording` so the text doesn't blink out the instant you stop talking — `partial` clears
+  // itself once the turn commits, which is the right moment for the band to go quiet.
+  const heard =
+    voice.recording || voice.stopping ? transcriptLines(voice.partial) : EMPTY_LINES;
   // Before any audio starts there's nothing to caption, so the line reports the stage instead.
   // Crucially this covers `preparing` too: the reply has finished streaming but Kokoro is still
   // synthesising, which used to show nothing at all — several silent seconds reading as a stall.
@@ -269,37 +356,15 @@ export function VoiceOverlay() {
         {/* Explicit width, not `matchContents`: a content-sized Host collapses the waveform's
             `frame(maxWidth: Infinity)` to its intrinsic width, which left the bars bunched
             mid-screen instead of spanning the row. */}
-        {/* The band above the waveform: the spoken lines while Lucid talks (paced by the voice),
-            or the slow-turn model nudge, or nothing. Its height is reserved even when empty so the
-            waveform holds still between states rather than hopping up and down. */}
+        {/* The band above the waveform: Lucid's spoken lines while it talks (paced by the voice),
+            your own words while you talk, the slow-turn model nudge, or nothing. Its height is
+            reserved even when empty so the waveform holds still between states rather than
+            hopping up and down. Speaking is checked first because the two can briefly overlap on
+            barge-in, and what Lucid is saying is the thing you're about to interrupt. */}
         {speakingNow ? (
-          <Host style={styles.status} colorScheme={scheme}>
-            <VStack spacing={2} modifiers={[padding({ horizontal: 28 })]}>
-              {spoken.map((line, i) => (
-                <Text
-                  key={`${i}-${line.slice(0, 24)}`}
-                  modifiers={[
-                    font({ size: 16 }),
-                    // Older lines recede as they're pushed up, so the newest — the one being
-                    // spoken right now — is always the one your eye lands on.
-                    opacity(i === spoken.length - 1 ? 1 : 0.35 + i * 0.15),
-                    foregroundStyle({ type: 'hierarchical', style: 'primary' }),
-                    // The newest line is the one being spoken and the one you're reading, so
-                    // let it wrap rather than swallowing the end in an ellipsis. Older lines
-                    // stay single so the stack keeps a predictable height.
-                    lineLimit(i === spoken.length - 1 ? 2 : 1),
-                    truncationMode('tail'),
-                    multilineTextAlignment('center'),
-                    // Keyed on the line's position, which shifts as each new line pushes the
-                    // stack up — that's the change worth animating. (`animation` takes a
-                    // number/bool, not the text.)
-                    animation(Animation.easeOut({ duration: 0.28 }), i),
-                  ]}>
-                  {line}
-                </Text>
-              ))}
-            </VStack>
-          </Host>
+          <CaptionLines lines={spoken} scheme={scheme} />
+        ) : heard.length > 0 ? (
+          <CaptionLines lines={heard} scheme={scheme} live />
         ) : showSwitchNudge || showFastHint ? (
           <Host style={styles.status} colorScheme={scheme}>
             <VStack spacing={2} modifiers={[padding({ horizontal: 28 })]}>
