@@ -427,3 +427,57 @@ than total loss of the payload. Fix is a real subclass overriding `reason` (and 
 want it independent of the class name):
 `final class Foo: Exception, @unchecked Sendable { override var reason: String { detail } }`.
 `expo-modules-core/ios/Core/Exceptions/Exception.swift` is 60 lines and settles it.
+
+**The phone's real crash reports are pullable over the network — you do NOT need Xcode's GUI, a
+Sentry, or the phone in your hand.** This is the first thing to reach for when the app "just
+vanishes", and two sessions' worth of guessing was spent not knowing it existed. With the device
+paired (`xcrun devicectl list devices`):
+
+    xcrun devicectl device info files --device <UDID> --domain-type systemCrashLogs
+    xcrun devicectl device copy from --device <UDID> --domain-type systemCrashLogs \
+      --source Lucidity-<ts>.ips --destination /tmp/x.ips
+
+`.ips` files are JSON after the first line, so `tail -n +2 f.ips | jq '.exception, .termination'`
+and `jq '.faultingThread as $t | .threads[$t].frames[]'` give the faulting stack directly. The
+same `copy from` with `--domain-type appDataContainer --domain-identifier com.lucidity.app` pulls
+the app's Documents — which is how you get `lucid-flight-recorder.json` and `lucid-sessions.json`
+off the phone without touching the UI. Note `log stream --device` is GONE on modern macOS (iOS 17+
+moved to CoreDevice), so don't waste time on it. Also note the crash logs are named for the
+process (`Lucidity-*.ips`), while an out-of-memory kill is a *separate* `JetsamEvent-*.ips` — if
+you only see the latter, you're chasing memory, not a bug.
+
+**"The app crashes on the Code chat screen after a message" was NOT our code — it is
+`react-native-worklets` 0.10.0, and 0.10.1 fixes it.** Symptom: the app disappears intermittently,
+most often right after sending, with nothing in the flight recorder but a turn stuck at
+`streaming` and no terminal state. The crash is a use-after-free in the `scheduleOnRN` /
+`runOnJS` delivery path — the JS function backing a remote function is released before the
+scheduled task calls it. Faulting frame is
+`worklets::JSIWorkletsModuleProxy::toOptimizedObject(...)::$_23`, on the
+`com.facebook.react.runtime.JavaScript` thread. In Release it is `EXC_BAD_ACCESS` /
+`KERN_INVALID_ADDRESS at 0x11`; in Debug the same bug aborts earlier in
+`jsi::Value::getObject` — so **the two signal types are one bug, don't chase them separately**.
+Upstream is software-mansion/react-native-reanimated#9751 (fixed) and #9776 (dup). It is *not*
+Bundle-Mode-specific, despite every early report saying so. We landed on 0.10.0 in the SDK 57
+upgrade (`bdad17b`, 2026-07-29) and the first crash carrying this signature is dated 2026-07-30 —
+so date the pin before assuming an older crash is the same bug. To check which side of the fix a
+checkout is on, grep `Common/cpp/worklets/SharedItems/SerializableRemoteFunction.cpp`: the broken
+0.10.0 looks the function up in a `__remoteFunctionRegistry` whose entry is deleted
+asynchronously, while 0.10.1+ reverts to holding it directly (`return jsi::Value(rt, *function_)`,
+the same shape 0.8.3 had). Reanimated 4.5.0 peers
+`react-native-worklets: 0.10.x`, so bumping worklets alone to `0.10.1` is a drop-in — no
+Reanimated change required. Related trap: 4.5.0 also invoked `withTiming`/`withSpring` completion
+callbacks **twice** (once `finished: true`, then `false`), fixed in Reanimated 4.5.1 — so a
+`runOnJS` inside a completion callback fired twice and made this crash easier to hit.
+
+**The flight recorder cannot see a crash, and reads as a network fault when one happens.** It is
+a *delivery* recorder: it answers "did the prompt reach the Mac and did the reply come back", and
+`apps/daemon/src/room/incidents.ts` has no crash class, so a turn the app died during gets filed
+as `inbound-loss` or `pending` — blaming the socket for a segfault. Two structural reasons it
+can't do better: the save is debounced 800ms (`apps/mobile/lib/flightRecorderStore.ts`) and there
+is no crash-time flush, and every incident-shipping path needs the JS thread alive and the socket
+up. There is also **no** global JS error handler anywhere (`ErrorUtils.setGlobalHandler` appears
+zero times; `"main"` is `expo-router/entry`, so there is no pre-React file to install one in) and
+the only React error boundary is expo-router's default at `apps/mobile/app/_layout.tsx` — no
+per-screen boundary, and it persists nothing. So: **a turn stranded at `streaming` with no
+terminal transition and no relaunch `pull` is the app having died, not the network.** That
+absence is the only crash signal the ledger carries today.
