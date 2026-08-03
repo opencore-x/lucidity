@@ -54,6 +54,11 @@ export class ParakeetStt implements SttEngine {
    *  is not what keeps the app alive — it stops a second tap re-running `prepare()` (a ~430 MB
    *  download when cold) and tearing down the listeners the first start is still wiring up. */
   private starting: Promise<void> | null = null;
+  /** The in-flight (or settled) model load. Shared with `start()` so a tap landing mid-prewarm
+   *  waits on the load already running instead of kicking off a second one. Held even on failure,
+   *  so `start()` re-runs `prepare()` itself and surfaces the error properly rather than
+   *  inheriting a swallowed one. */
+  private warming: Promise<boolean> | null = null;
 
   private async load(): Promise<NativeParakeet | null> {
     if (this.native) return this.native;
@@ -115,9 +120,33 @@ export class ParakeetStt implements SttEngine {
       })
     );
 
-    // Downloads on first use (~430 MB) and loads into CoreML; a no-op once warm.
-    await native.prepare();
+    // Downloads on first use (~430 MB) and loads into CoreML; a no-op once warm. If a prewarm is
+    // already running this waits on it rather than starting a second load. On a prewarm failure
+    // we deliberately fall through to `prepare()` again so the error surfaces here, where the
+    // caller has UI for it, instead of being swallowed by the background warm.
+    if (!(await this.prewarm())) await native.prepare();
     await native.start({ endpointing: ENDPOINTING, pauseMs: PAUSE_MS });
+  }
+
+  /** Load the model ahead of the first tap. See `SttEngine.prewarm`. */
+  async prewarm(): Promise<boolean> {
+    if (!this.warming) {
+      this.warming = (async () => {
+        const native = await this.load();
+        if (!native) return false;
+        const t0 = Date.now();
+        try {
+          await native.prepare();
+          if (__DEV__) console.log(`[voice] parakeet prewarm ${Date.now() - t0}ms`);
+          return true;
+        } catch (e) {
+          // Never throws: `start()` retries and owns the error reporting.
+          if (__DEV__) console.warn('[voice] parakeet prewarm failed:', e);
+          return false;
+        }
+      })();
+    }
+    return this.warming;
   }
 
   /** End the capture and commit — the user's second mic tap. */
