@@ -20,6 +20,7 @@ import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useSpeakReply } from '@/hooks/useSpeakReply';
 import { stopAloud } from '@/lib/voice/tts/speaker';
 import { useEnvStore } from '@/stores/envStore';
+import { useRegisterChatStop } from '@/stores/chatStopStore';
 import { COLORS } from '@/lib/theme';
 import { layout } from '@/lib/layout';
 
@@ -102,6 +103,9 @@ export default function WorkerScreen() {
       return () => setFocused(false);
     }, [])
   );
+  // Same deal as the board: while this worker streams and this screen is focused, the tab bar's
+  // capsule becomes its stop button.
+  useRegisterChatStop(sending && focused, () => fleet.stopWorker(workerId));
   const speakNextRef = React.useRef(false);
   const speak = useSpeakReply({ messages, shouldSpeakRef: speakNextRef });
   const voiceInput = useVoiceInput({

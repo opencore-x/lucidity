@@ -1151,15 +1151,20 @@ function SilenceFab({ scheme, voiceOpen }: { scheme: 'dark' | 'light'; voiceOpen
 /**
  * Cut a streaming reply short — red, because it's the one destructive control in the column.
  *
- * Bottom of the interrupt column, below silence: it's the more urgent of the two and belongs
- * nearest the thumb. It was briefly centred between the columns, which looked wrong for a real
- * reason — `SilenceFab` renders nothing outside a voice session, so in text mode the left column
- * has no width and "centred between the columns" sits well left of the screen's centre.
+ * **This is now the keyboard-up fallback, not the primary stop.** Stop lives on the tab bar's Lucid
+ * capsule (`stores/chatStopStore.ts`), which is out of the transcript entirely — as a fab it sat in
+ * the left thumb arc directly over the scroll surface, so swiping back through history cancelled
+ * turns by accident. That is the same failure mode as the centred version this replaced, one column
+ * to the left: a stray tap killing a turn is what got the centred one moved during #317 testing.
  *
- * The composer's send button can't share this job any more: `disabled` is what turned send into
- * Stop, and it also blocks submit — so send-as-Stop would mean nothing could ever be queued. Hence
- * a dedicated control, on the far side of the screen from where your thumb lands after sending.
- * A stray tap on the centred version is what cancelled a turn during #317 testing.
+ * It can't go away completely, though. The tab bar is an RN view pinned to `bottom: 0` with no
+ * keyboard avoidance, so the keys cover it — while the keyboard is up the capsule is unreachable
+ * and this column, which rides above the keys, is the only place a stop can live. Hence
+ * `canStop={sending && keyboardUp}`: exactly the window where the bar can't be touched. Nothing
+ * moves mid-turn from the user's side, because the keyboard going up or down is their own doing.
+ *
+ * The composer's send button can't share this job: `disabled` is what turned send into Stop, and it
+ * also blocks submit — so send-as-Stop would mean nothing could ever be queued.
  */
 function StopReplyFab({
   scheme,
@@ -1803,8 +1808,10 @@ export function ChatSurface({
                   the thumb's spot, and each of the three unmounts when it has nothing to do — so
                   whatever IS live sits nearest the thumb. */}
                 <JumpToNewestFab scheme={scheme} endInView={endInView} onPress={scrollToBottom} />
-                {/* Below the rest, so the most urgent control is nearest the thumb. */}
-                <StopReplyFab scheme={scheme} canStop={sending} onStop={onStop} />
+                {/* Below the rest, so the most urgent control is nearest the thumb. Only while the
+                  keyboard is up — the tab bar carries stop the rest of the time; see the fab's
+                  own note. */}
+                <StopReplyFab scheme={scheme} canStop={sending && keyboardUp} onStop={onStop} />
               </VStack>
               <Spacer />
               <VStack
