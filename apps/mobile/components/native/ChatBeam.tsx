@@ -7,7 +7,7 @@ import { BorderBeam } from '@/vendor/border-beam-native';
 /** How much room the beam gets above the screen's bottom edge. The line itself is drawn
  *  ON the box's bottom edge and its bloom rises inside the box, so anything taller than the
  *  tallest bloom gradient (~92pt, breathing) is headroom; anything shorter clips the glow. */
-const BEAM_HEIGHT = 190;
+const BEAM_HEIGHT = 200;
 
 /** A traveling beam along the very bottom edge of a Lucid chat, while Lucid is thinking.
  *
