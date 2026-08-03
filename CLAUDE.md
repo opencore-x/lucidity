@@ -208,7 +208,12 @@ your Metro log shows no bundle requests at all while the app is plainly running.
 deep link (`lucidity://expo-development-client/?url=…`) does **not** override it on a build without
 expo-dev-launcher. What does work is the RN launch argument:
 `xcrun simctl launch <udid> com.lucidity.app -RCT_jsLocation 127.0.0.1:8082`. Confirm by watching
-your own Metro log for the bundle before trusting a single screenshot. Related: a fresh checkout
+your own Metro log for the bundle before trusting a single screenshot. Note `expo run:ios` itself
+re-points you at :8081 the moment it finishes — it auto-opens
+`com.lucidity.app://expo-development-client/?url=http%3A%2F%2F<lan-ip>%3A8081` regardless of what
+you're running, so after every build you have to terminate and relaunch with `-RCT_jsLocation`. And
+you can't head that off with `expo run:ios --port 8082`: `--port` and `--no-bundler` are mutually
+exclusive, and `--no-bundler` is what you want anyway when Metro is already up. Related: a fresh checkout
 needs `pnpm --filter @lucidity/shared --filter @lucidity/db build` before Metro can resolve
 `@lucidity/shared` — `pnpm install` alone leaves `dist/` missing and the bundle fails.
 
@@ -245,7 +250,21 @@ gives element frames, which is how the y=66-behind-the-header bug was actually f
 `idb ui tap` takes **point** coordinates (402×874 on an iPhone 17 Pro) while screenshots are
 **pixels** (1206×2622) — divide by the 3× scale or every tap silently lands off-screen and
 looks like a dead button. `idb` also needs `idb_companion --udid <udid>` running, or taps
-no-op with no error.
+no-op with no error. The `ios-simulator` MCP wraps the same CLI, so if `idb` itself isn't
+installed its `ui_*` tools fail with `spawn idb ENOENT`; `python3 -m pip install --user fb-idb`
+puts it in `~/Library/Python/3.9/bin`, which is not on PATH.
+
+**But `LucidTabBar` is invisible to that tree — it has no accessibility elements at all.** Every
+control in it (the capsule, all five pill slots) is a bare `Animated.View`/`View` carrying
+`accessibilityRole` + `accessibilityLabel` but no `accessible`, and RN only promotes a View to an
+a11y element when `accessible` is set. So `idb ui describe-all` on a tab screen returns the nav bar,
+the SwiftUI fabs and the composer, and simply omits the entire bar — which reads as "the bar didn't
+render" rather than "the bar isn't exposed". Verify it by **pixel** instead: crop the capsule
+(centre ≈ point 358,824 on an iPhone 17 Pro → px 1074,2472) and sample the colour —
+`ffmpeg -i shot.png -vf "crop=20:20:1064:2462,scale=1:1" -f rawvideo -pix_fmt rgb24 - | xxd -p`
+prints one hex triple, which is an exact assertion (`ff3b30` = the stop state, `c1c1c1` = the Lucid
+mark) rather than an eyeball. Taps still work fine — hit-testing doesn't need a11y. This is also a
+real VoiceOver gap, not just a testing one.
 
 **A shell `EXPO_PUBLIC_*` override does NOT beat the root `.env` under `expo start`.**
 `EXPO_PUBLIC_API_URL=http://host:3099 pnpm dev:mobile` looks like it works — Metro starts,
