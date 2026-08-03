@@ -9,6 +9,7 @@ import { LucidAccessory } from '@/components/native/LucidAccessory';
 import { VoiceOverlay } from '@/components/native/voice/VoiceOverlay';
 import { TranscriptSheet } from '@/components/native/voice/TranscriptSheet';
 import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
+import { useChatStopStore } from '@/stores/chatStopStore';
 import { useEnvStore } from '@/stores/envStore';
 
 /**
@@ -40,6 +41,8 @@ function TabShell() {
   const realInsets = useSafeAreaInsets();
   const openVoice = useVoiceOverlayStore((s) => s.openVoice);
   const voiceMode = useEnvStore((s) => s.voiceMode);
+  // Published by whichever chat screen is focused with a reply in flight; null the rest of the time.
+  const stopChat = useChatStopStore((s) => s.onStop);
   const { sessions, viewing, needsAttention } = useLucid();
 
   // The accessory's visibility was the parent's job under NativeTabs and still is: it shows only
@@ -84,8 +87,14 @@ function TabShell() {
               // the capsule is structural now — anything that hides it per-route or per-state
               // resizes the row next to it. The overlay's scrim already covers the bar, and
               // Code's composer is a different control for a different session.
+              //
+              // It does change JOB, though: while a chat reply streams the capsule becomes that
+              // turn's stop button. Voice is genuinely redundant there (a streaming screen has its
+              // own composer mic) and a reachable interrupt is not, so for those seconds the slot
+              // is worth more as stop. The bar renders the capsule for either reason.
               showLucid={voiceMode}
               onLucidPress={openVoice}
+              stopAction={stopChat}
               accessory={showAccessory ? <LucidAccessory /> : null}
             />
           )}>

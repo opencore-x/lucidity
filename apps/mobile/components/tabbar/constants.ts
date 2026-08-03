@@ -205,6 +205,8 @@ export const COLORS = {
   glassGradientTop: 'rgba(255, 255, 255, 0.11)',
   glassGradientBottom: 'rgba(255, 255, 255, 0.05)',
   accentBlue: '#3B82F6',
+  /** systemRed, matching the stop fab this replaced in the chat's fab column. */
+  stopRed: '#FF3B30',
   iconDefault: 'rgba(255, 255, 255, 0.9)',
   iconActive: 'rgba(255, 255, 255, 0.9)',
   borderGradientBright: 'rgba(255, 255, 255, 0.15)',

@@ -36,6 +36,7 @@ import { PrListSheet } from '@/components/native/PrIndicator';
 import { FleetBoard, type LeadNote } from '@/components/native/FleetBoard';
 import { clampTitle, decideRoute } from '@/hooks/fleetLead';
 import { useFleetAttentionStore } from '@/stores/fleetAttentionStore';
+import { useRegisterChatStop } from '@/stores/chatStopStore';
 import { useFleetState } from '@/hooks/useFleetContext';
 import type { WorkerLane } from '@/hooks/useFleet';
 import { useGitHubMarkUri, MARK_SIZE } from '@/components/native/GitHubMark';
@@ -712,6 +713,13 @@ export default function CodeScreen() {
       return () => setViewing(null);
     }, [setViewing, activeRepo])
   );
+
+  // Hand this turn's interrupt to the tab bar, which wears it in place of the Lucid mark for as
+  // long as the reply runs. Focus-gated: a worker screen pushed on top leaves this board mounted
+  // and possibly still streaming, and only one screen can own the capsule.
+  useRegisterChatStop(sending && focused, () => {
+    if (activeRepo) stop(activeRepo);
+  });
 
   return (
     <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>

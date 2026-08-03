@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -19,6 +19,7 @@ import {
   Mic,
   NotebookText,
   Search,
+  Square,
   Sun,
   Terminal,
   type LucideIcon,
@@ -113,6 +114,9 @@ const OVERFLOW_ICONS: Partial<Record<string, LucideIcon>> = {
 
 const LUCID_HALF = LUCID_BUTTON_SIZE / 2;
 const GLOW_SIZE = 120;
+/** A shade under a tab glyph: it's a solid fill rather than a stroke, so matching ICON_SIZE would
+ *  read heavier than everything around it. */
+const STOP_GLYPH_SIZE = ICON_SIZE - 4;
 
 export function LucidTabBar({
   state,
@@ -120,11 +124,18 @@ export function LucidTabBar({
   insets,
   showLucid,
   onLucidPress,
+  stopAction,
   accessory,
 }: Pick<BottomTabBarProps, 'state' | 'navigation'> & {
   insets: { bottom: number };
   showLucid: boolean;
   onLucidPress: () => void;
+  /**
+   * Cut the focused chat's streaming reply short. Non-null → the capsule becomes a red stop button
+   * for as long as the turn runs, and reverts to the Lucid mark when it settles (see
+   * `stores/chatStopStore.ts` for why the bar owns this).
+   */
+  stopAction?: (() => void) | null;
   accessory?: ReactNode;
 }) {
   const menuProgress = useSharedValue(0);
@@ -239,7 +250,31 @@ export function LucidTabBar({
   });
 
   const gestures = usePillGestures(setActiveTab, menuTarget, toggleMenu);
-  const lucid = useLucidButtonGestures(onLucidPress);
+
+  // The capsule wears two jobs. Read the current one through a ref so the identity handed to the
+  // gesture hook never changes: it memoizes on that callback, and rebuilding the gesture mid-turn
+  // would drop a touch already in flight (the very touch that's trying to stop the reply).
+  const stopping = stopAction != null;
+  const stopRef = useRef(stopAction);
+  useEffect(() => {
+    stopRef.current = stopAction;
+  }, [stopAction]);
+  const onCapsulePress = useCallback(() => {
+    const stop = stopRef.current;
+    if (stop) stop();
+    else onLucidPress();
+  }, [onLucidPress]);
+  const lucid = useLucidButtonGestures(onCapsulePress);
+
+  // Cross-fade rather than swap: the glyph changes under a thumb that may already be resting there,
+  // and an instant flip reads as the Lucid button having done something strange. Slow enough to
+  // register as a state change, quick enough not to feel like a transition you're waiting on.
+  const stopProgress = useSharedValue(0);
+  useEffect(() => {
+    stopProgress.set(withTiming(stopping ? 1 : 0, { duration: 200 }));
+  }, [stopping, stopProgress]);
+  const markStyle = useAnimatedStyle(() => ({ opacity: 1 - stopProgress.get() }));
+  const stopStyle = useAnimatedStyle(() => ({ opacity: stopProgress.get() }));
 
   // The pill's 0ms long-press latches a hovered slot the instant you touch down — including a
   // touch that lands on a menu row (the row's own tap is cancelled by that long-press, so it never
@@ -262,7 +297,12 @@ export function LucidTabBar({
   // iOS 26 does this for a real UITabBar; ours is a sibling view of every scene, so the travel is
   // computed rather than granted — the whole stack (accessory, pill, Lucid capsule) plus the bottom
   // padding it floats on, and a little slack so the glass edge clears instead of parking flush.
-  const hidden = useTabBarStore((s) => s.hidden);
+  //
+  // Overridden while the capsule is holding stop: the bar minimizes on scroll, and scrolling back
+  // through the transcript is exactly what you do while a reply streams — which would slide the
+  // interrupt off-screen at the one moment it's the control you want. Pinned, not exempted from
+  // the store, so the scroll surface needs to know nothing about this.
+  const hidden = useTabBarStore((s) => s.hidden) && !stopping;
   const hideProgress = useSharedValue(0);
   const barTravel =
     (accessory ? ACCESSORY_HEIGHT + TAB_BAR_GAP : 0) +
@@ -343,19 +383,32 @@ export function LucidTabBar({
           panGesture={gestures.panGesture}
         />
 
-        {showLucid ? (
+        {/* Shown for stop even with voice off — otherwise the one build that most needs a reachable
+            interrupt (no capsule, no composer mic) would have none. Nothing reflows either way:
+            PILL_WIDTH is a constant that already reserves the capsule's slot, so an absent capsule
+            leaves a gap rather than widening the pill. */}
+        {showLucid || stopping ? (
           <GestureDetector gesture={lucid.gesture}>
             <Animated.View
               accessibilityRole="button"
-              accessibilityLabel="Ask Lucid"
+              accessibilityLabel={stopping ? 'Stop reply' : 'Ask Lucid'}
               style={lucid.style}>
               <GlassMaterial borderRadius={LUCID_HALF} style={styles.lucid}>
                 <View style={styles.lucidInner}>
-                  <LucidMark
-                    size={ICON_SIZE}
-                    color={COLORS.iconDefault}
-                    strokeWidth={ICON_STROKE_WIDTH}
-                  />
+                  {/* Stacked and cross-faded rather than branched, so neither glyph shifts as the
+                      other arrives — both are centred in the same box. */}
+                  <Animated.View style={[styles.glyph, markStyle]} pointerEvents="none">
+                    <LucidMark
+                      size={ICON_SIZE}
+                      color={COLORS.iconDefault}
+                      strokeWidth={ICON_STROKE_WIDTH}
+                    />
+                  </Animated.View>
+                  {/* Both layers are inert: the capsule is a single target owned by the
+                      GestureDetector above, and an opacity-0 layer still occupies its box. */}
+                  <Animated.View style={[styles.glyph, stopStyle]} pointerEvents="none">
+                    <Square size={STOP_GLYPH_SIZE} color={COLORS.stopRed} fill={COLORS.stopRed} />
+                  </Animated.View>
                 </View>
               </GlassMaterial>
               <GlowOverlay
@@ -620,6 +673,15 @@ const styles = StyleSheet.create({
   },
   lucidInner: {
     flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  glyph: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },
