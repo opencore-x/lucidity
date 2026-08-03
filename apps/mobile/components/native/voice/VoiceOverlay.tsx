@@ -21,6 +21,7 @@ import {
 import { claudeModelLabel } from '@lucidity/shared';
 import { RecordingWaveform, VOICE_BOX } from '../LucidComposer';
 import { BottomGlow, type GlowState } from './BottomGlow';
+import { ChatBeam } from '../ChatBeam';
 import { VoiceScrim } from './VoiceScrim';
 import { ACCENT, MUTED, useThinkingWord } from '../lucidChat';
 import { useLucid } from '@/hooks/useLucidAsk';
@@ -349,7 +350,13 @@ export function VoiceOverlay() {
       {/* Frost first, then glow: a BlurView only blurs what's rendered BEHIND it, so this order
           softens the app underneath while leaving the glow and waveform crisp on top. */}
       <VoiceScrim height={SCRIM_HEIGHT} scheme={scheme} />
+      {/* Both, deliberately, and in this order: `BottomGlow` is the soft diffuse band that carries
+          all four states, while the beam is a hard travelling line on the very bottom edge that
+          only appears while Lucid is thinking. Same pairing the Code tab uses for ChatGlow +
+          ChatBeam. Skia mounts directly here because this is a plain RN Modal — inside a SwiftUI
+          `Host` it would need RNHostView. */}
       <BottomGlow state={state} />
+      <ChatBeam thinking={state === 'thinking'} scheme={scheme} />
       <View
         pointerEvents="box-none"
         style={[styles.dock, { paddingBottom: insets.bottom + DOCK_GAP }]}>
