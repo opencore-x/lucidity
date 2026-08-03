@@ -7,7 +7,7 @@ import { BorderBeam } from '@/vendor/border-beam-native';
 /** How much room the beam gets above the screen's bottom edge. The line itself is drawn
  *  ON the box's bottom edge and its bloom rises inside the box, so anything taller than the
  *  tallest bloom gradient (~92pt, breathing) is headroom; anything shorter clips the glow. */
-const BEAM_HEIGHT = 160;
+const BEAM_HEIGHT = 190;
 
 /** A traveling beam along the very bottom edge of a Lucid chat, while Lucid is thinking.
  *
@@ -47,12 +47,32 @@ export function ChatBeam({ thinking, scheme }: { thinking: boolean; scheme: 'dar
   }, []);
 
   if (!mounted) return null;
+  // Tuning knobs, so nobody has to read the vendored library again. What actually works on
+  // `size="line"`:
+  //   strength      0-1 overall opacity of the whole effect
+  //   brightness    multiplier; falls back to the spec's 1.3
+  //   saturation    multiplier on top of the theme preset (line: 1.2 dark / 1.95 light)
+  //   duration      seconds per sweep, default 3.1 for line — lower is faster
+  //   colorVariant  'colorful' | 'mono' | 'ocean' | 'sunset'  ('mono' forces staticColors)
+  //   staticColors  kills the hue drift
+  //   hueRange      degrees, but the line clamps it to 13 (`lineHueRangeCap`)
+  //   BEAM_HEIGHT   above — the only vertical-coverage control there is
+  //
+  // Two traps. `tuning` typechecks and is a NO-OP here: only the pulse family reads it
+  // (`LineBeam.tsx` never mentions it), so glowBoost/strokeOpacity etc. silently do nothing.
+  // And horizontal coverage is not a prop — the left-to-right sweep and its mid-screen swell are
+  // keyframes baked into `beam-spec.json` (`line.keyframes.travel`, x 0.06→0.94, w 0.5→1.5→0.5);
+  // changing the extent means editing the vendored spec.
+  //
+  // Worth knowing before judging brightness: the line's LIGHT preset is far fainter than dark —
+  // strokeOpacity 0.16 vs 1.14, bloom 0.30 vs 0.80. Check dark mode before concluding it's broken.
   return (
     <BorderBeam
       size="line"
       colorVariant="ocean"
       theme={scheme}
-      strength={0.7}
+      strength={1}
+      saturation={1.4}
       borderRadius={0}
       active={active}
       onDeactivate={handleDeactivate}
