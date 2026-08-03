@@ -50,6 +50,10 @@ export class ParakeetStt implements SttEngine {
   private subscriptions: EventSubscription[] = [];
   private opts: SttStartOptions | null = null;
   private committed = false;
+  /** A start already in flight. The native side refuses a concurrent capture on its own, so this
+   *  is not what keeps the app alive — it stops a second tap re-running `prepare()` (a ~430 MB
+   *  download when cold) and tearing down the listeners the first start is still wiring up. */
+  private starting: Promise<void> | null = null;
 
   private async load(): Promise<NativeParakeet | null> {
     if (this.native) return this.native;
@@ -79,6 +83,14 @@ export class ParakeetStt implements SttEngine {
   }
 
   async start(opts: SttStartOptions): Promise<void> {
+    if (this.starting) return this.starting;
+    this.starting = this.runStart(opts).finally(() => {
+      this.starting = null;
+    });
+    return this.starting;
+  }
+
+  private async runStart(opts: SttStartOptions): Promise<void> {
     const native = await this.load();
     if (!native) throw new Error('Parakeet voice needs a native rebuild.');
 
