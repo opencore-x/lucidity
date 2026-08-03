@@ -26,6 +26,16 @@ export interface SttEngine {
   stop(): Promise<void>;
   /** Cancel without committing anything (barge-in / discard). */
   abort(): Promise<void>;
+  /** Load whatever `start()` would otherwise load on the critical path, ahead of the first tap.
+   *  Optional — Apple's recognizer holds nothing, so it doesn't implement this.
+   *
+   *  Worth being precise about what this buys: the mic tap is only installed once `start()` has
+   *  finished loading the model, and audio spoken before that isn't buffered — it is never
+   *  captured at all. On a cold process that silently swallowed the front of the first utterance.
+   *  Must be idempotent and must never throw: a failed prewarm isn't worth surfacing, because
+   *  `start()` will hit the same failure and report it with the UI that exists for it.
+   *  Resolves true when the engine is loaded and a `start()` will not have to load anything. */
+  prewarm?(): Promise<boolean>;
   /** Release any heavy resources (e.g. a loaded Whisper model context, hundreds of MB) when
    *  the engine is no longer needed. Optional — the Apple engine holds nothing to free. */
   dispose?(): Promise<void>;

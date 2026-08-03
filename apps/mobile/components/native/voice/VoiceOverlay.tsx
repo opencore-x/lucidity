@@ -282,9 +282,12 @@ export function VoiceOverlay() {
   // `preparing` belongs with thinking, not idle. Without it the glow faded out in the window
   // between the reply landing and the audio starting — the one moment the user most needs to see
   // that something is still happening.
+  // `opening` reads as 'thinking' rather than 'listening': the mic isn't open yet, and nothing said
+  // during it is captured, so showing the listening state would invite you to start talking into a
+  // dead mic. The caption below names it properly.
   const state: GlowState = voice.recording
     ? 'listening'
-    : sending || voice.stopping || speak.preparing
+    : voice.opening || sending || voice.stopping || speak.preparing
       ? 'thinking'
       : speak.speaking
         ? 'speaking'
@@ -292,8 +295,9 @@ export function VoiceOverlay() {
 
   // The single instruction line under the waveform, telling you what a tap does right now. The
   // waveform is a bare tap target with no chrome, so this is the only thing naming the gesture.
-  const caption =
-    state === 'idle'
+  const caption = voice.opening
+    ? 'Getting ready…'
+    : state === 'idle'
       ? 'Tap to speak'
       : state === 'listening'
         ? 'Listening… tap to send'

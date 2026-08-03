@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { InteractionManager } from 'react-native';
 import { resolveSttEngine } from '@/lib/voice/stt';
 import { LUCID_VOCAB } from '@/lib/voice/vocab';
 import { useEnvStore } from '@/stores/envStore';
@@ -7,8 +8,11 @@ import type { SttEngine } from '@/lib/voice/types';
 export interface VoiceInput {
   /** null until we've checked engine availability, then whether STT is usable on this device. */
   supported: boolean | null;
-  /** Actively capturing. */
+  /** Actively capturing — the mic tap is installed and speech is being heard. */
   recording: boolean;
+  /** Tapped, but the mic isn't open yet (model load, session config). Nothing said during this
+   *  is captured, so surface it as "getting ready" rather than as listening. */
+  opening: boolean;
   /** Stop tapped, transcript not committed yet. `engine.stop()` has to unwind a native transcribe
    *  job (~1s on Whisper), so this is the window where the capture is over but the text hasn't
    *  arrived — the composer shows it as "Transcribing…" rather than a frozen waveform. */
@@ -84,6 +88,10 @@ export function useVoiceInput(opts: {
 
   const [supported, setSupported] = React.useState<boolean | null>(null);
   const [recording, setRecording] = React.useState(false);
+  /** The gap between the opening tap and the mic tap actually being installed — model load,
+   *  session config, teardown settle. Distinct from `recording` because nothing you say during it
+   *  is heard; the UI owes you "getting ready", not a waveform. */
+  const [opening, setOpening] = React.useState(false);
   const [stopping, setStopping] = React.useState(false);
   const [open, setOpen] = React.useState(false);
   const [partial, setPartial] = React.useState('');
@@ -97,6 +105,10 @@ export function useVoiceInput(opts: {
   // Mirrors `stopping` for the synchronous checks in toggle() — a tap during the teardown window
   // must be ignored, and React state won't have landed yet.
   const stoppingRef = React.useRef(false);
+  /** Whether a capture has been opened in this process. The 120ms teardown settle only buys
+   *  anything when there is a previous native session to unwind, so the very first capture skips
+   *  it — that is 120ms straight off the front of the first thing you say. */
+  const openedOnceRef = React.useRef(false);
   const committedRef = React.useRef(false);
   const lastPartialRef = React.useRef('');
   const maxTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -108,6 +120,19 @@ export function useVoiceInput(opts: {
   // Read by the cap timer, which outlives the render that armed it.
   const rollOverRef = React.useRef(rollOverAtCap);
   rollOverRef.current = rollOverAtCap;
+
+  // Load the model before the first tap rather than during it. `VoiceOverlay` mounts this hook
+  // app-wide, so in practice this runs shortly after launch — which is the whole point: the cost
+  // is real either way, and the only question is whether it lands on idle time or on the front of
+  // your first sentence. Deferred behind `runAfterInteractions` so it can't stretch launch, and
+  // gated on `enabled` so a user with voice off never pays the memory for a model they won't use.
+  React.useEffect(() => {
+    if (!enabled || supported !== true || !engine.prewarm) return;
+    const task = InteractionManager.runAfterInteractions(() => {
+      void engine.prewarm?.();
+    });
+    return () => task.cancel();
+  }, [enabled, supported, engine]);
 
   React.useEffect(() => {
     let alive = true;
@@ -146,6 +171,7 @@ export function useVoiceInput(opts: {
     recordingRef.current = false;
     stoppingRef.current = false;
     setRecording(false);
+    setOpening(false);
     setStopping(false);
     setPartial('');
     clearTimers();
@@ -188,16 +214,22 @@ export function useVoiceInput(opts: {
 
     committedRef.current = false;
     lastPartialRef.current = '';
+    // `recordingRef` claims the capture immediately (toggle() and the re-checks after each await
+    // below read it, and a second tap must not open a second mic). The *visible* `recording` flag
+    // deliberately does NOT flip here — see below.
     recordingRef.current = true;
-    setRecording(true);
+    setOpening(true);
     setPartial('');
     onStartRef.current?.(); // barge-in: silence Lucid before we listen
     try {
       // Tear down any lingering session first — a prior capture (or one left running before a JS
       // reload) keeps the native recognizer/context alive, and starting again throws
       // "already capturing". A short settle lets the native teardown finish before we re-open.
+      // Only paid when there was actually something to tear down: on the common path (no prior
+      // capture this session) it is 120ms of the user's first word for no reason.
       await engine.abort();
-      await new Promise((r) => setTimeout(r, 120));
+      if (openedOnceRef.current) await new Promise((r) => setTimeout(r, 120));
+      openedOnceRef.current = true;
       if (!activeRef.current) {
         // Released during teardown → don't open the mic at all.
         finish();
@@ -224,6 +256,15 @@ export function useVoiceInput(opts: {
           if (__DEV__) console.warn('[voice] capture error (ignored):', m);
         },
       });
+      // Only now is the mic tap actually installed. Flipping `recording` at the top of this
+      // function (which is what it used to do) told the user we were listening while the model
+      // was still loading — and audio spoken before the tap exists is not buffered, it is never
+      // captured at all, so the front of the first utterance simply vanished. The optimistic flip
+      // is right for *stopping* (see endCapture: the UI must not wait on engine.stop()), but on
+      // the way in it is a lie. `openedOnceRef`/prewarm keep this window short; honesty covers
+      // the rest.
+      setOpening(false);
+      setRecording(true);
       maxTimer.current = setTimeout(() => {
         // Read before commit(): commit → finish() clears activeRef, so afterwards there's
         // no way to tell a live session from one the user had already closed.
@@ -353,6 +394,7 @@ export function useVoiceInput(opts: {
   return {
     supported,
     recording,
+    opening,
     stopping,
     open,
     partial,
