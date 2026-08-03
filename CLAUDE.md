@@ -444,7 +444,37 @@ the app's Documents — which is how you get `lucid-flight-recorder.json` and `l
 off the phone without touching the UI. Note `log stream --device` is GONE on modern macOS (iOS 17+
 moved to CoreDevice), so don't waste time on it. Also note the crash logs are named for the
 process (`Lucidity-*.ips`), while an out-of-memory kill is a *separate* `JetsamEvent-*.ips` — if
-you only see the latter, you're chasing memory, not a bug.
+you only see the latter, you're chasing memory, not a bug. **The device must be UNLOCKED**, or the
+developer disk image won't mount and everything above dies with `CoreDeviceError 12040` — which
+also fails an `expo run:ios --device` at "Planning build" with `Timed out waiting for all
+destinations`, reading like a broken pairing or a bad UDID rather than a locked phone. Two builds
+were lost to that. `xcrun devicectl device info lockState` settles it: `passcodeRequired: true`
+means locked, and the field really does flip. Running crash triage is tracked in #260.
+
+**Read the faulting THREAD NAME before the symbols — it splits the crash classes faster.**
+`com.facebook.react.runtime.JavaScript` is JS/worklets, `com.apple.root.user-initiated-qos.cooperative`
+is Swift concurrency (so: our native modules). Two crashes that both live in
+`JSIWorkletsModuleProxy::toOptimizedObject` are still not the same bug — `$_23` + a
+`jsi::Value::getObject` assert is the 0.10.0 use-after-free above, while `$_12` + `getString` is a
+**JS/native version mismatch**: pods built against one worklets/Reanimated and the JS bundle
+built from another. That one crashes on *every* launch rather than intermittently, which is the
+tell. It is not a code bug — it's `node_modules` never reinstalled after a version bump landed, so
+check `ios/Podfile.lock` against the installed `node_modules` versions before debugging anything.
+`pnpm install` in the checkout you're building from is the whole fix.
+
+**A guard placed before an `await` is not a guard.** `ParakeetRecognizer.start()` checked
+`isRecording` and then hit two suspension points (`manager.reset()`, `setPartialCallback`) before
+assigning the `continuation` that `isRecording` actually reads — and the class is a `final class`,
+not an actor, so nothing serialised it. Two overlapping starts therefore both cleared the check and
+both called `installTap(onBus: 0)`. AVFAudio raises an **ObjC `NSException`** on the second tap of a
+bus, and Swift cannot catch that: it goes straight to `std::terminate`, so the process is gone with
+no JS error, nothing in the flight recorder, and a faulting thread nowhere near the JS runtime. It
+needs a mic tap to land inside the window, so it presents as "voice crashes sometimes". Claim the
+capture under the lock *before* the first `await`, and clear it under that same lock in teardown —
+an unlocked write races the very flag the claim depends on. Generalise: in any `async` Swift, state
+read for a mutual-exclusion decision must be claimed atomically before the first suspension point,
+not merely tested. Fixed in `b7b6da5`; the same fix still needs porting to the public
+`expo-parakeet-stt` (#381).
 
 **"The app crashes on the Code chat screen after a message" was NOT our code — it is
 `react-native-worklets` 0.10.0, and 0.10.1 fixes it.** Symptom: the app disappears intermittently,
