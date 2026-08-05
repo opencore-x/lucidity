@@ -23,6 +23,7 @@
   },
   "devDependencies": {
     "@repo/typescript-config": "workspace:*",
+    "@types/node": "^20.11.17",
     "tsx": "^4.21.0",
     "typescript": "^5.8.3"
   }

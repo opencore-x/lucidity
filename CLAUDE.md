@@ -344,6 +344,20 @@ Read from there too — a handoff you can't find in the worktree you're in is pr
 in the main checkout. And prefer the Lucidity task/milestone comment for anything a single
 task owns: that is the copy which survived this incident intact, while the doc did not.
 
+**Turbo's cache is ALREADY shared across every worktree, and it is the ABSENCE of `cacheDir`
+that does it.** Turborepo detects a linked worktree and redirects the cache to the *main*
+worktree's `.turbo/cache`, so a task built in one Conductor workspace is a cache hit in the
+next — a fresh worktree's `pnpm check-types` can come back `FULL TURBO` in ~280ms having built
+nothing. Setting an explicit `cacheDir` in `turbo.json` **disables** that and gives every
+worktree its own cache, so the obvious-looking "let's configure where the cache lives"
+optimisation silently makes every new worktree slower and nothing reports it. The tell that
+sharing is live: the replayed logs name a *different* workspace than the one you're standing in
+(`@lucidity/notes:build: ... /lucidity/skopje/packages/notes`). It only holds while the hashes
+match — `build` declares `inputs: ["$TURBO_DEFAULT$", ".env*"]`, so a root `.env` that drifts
+between worktrees busts every entry, and `.env` is gitignored so nothing keeps them in step for
+you. Related: a fresh worktree still needs `pnpm install` (~14s, the pnpm store is global and
+hardlinked) before any of this is reachable.
+
 **In React Native, `color: undefined` on `<Text>` is flat BLACK, not the adaptive label
 colour.** So `color: mine ? '#fff' : undefined` gave dark-on-dark chat bubbles that were
 unreadable in dark mode — and perfect in light mode, which is why it shipped. Name a colour
