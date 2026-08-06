@@ -28,10 +28,19 @@ export {
 
 /**
  * Project IDs the user may act on, for `mode`:
- *   read  → owned ∪ all memberships ∪ public projects
+ *   read  → owned ∪ all memberships
  *   write → owned ∪ memberships with 'edit' access
  *
  * Used to scope list/collection queries (e.g. `inArray(projects.id, ids)`).
+ *
+ * Public projects are deliberately NOT included. `visibility: 'public'` means
+ * "anyone with the link may read it" — reachable by id through
+ * `assertProjectAccess`, and served unauthenticated by routes/public.ts. It does
+ * not mean "enumerable". This function only ever feeds enumeration (lists,
+ * search, aggregates, link validation), so folding public in here put every
+ * public project in the database into every user's /projects, /tasks, /today,
+ * /week, /milestones and /search — turning `?q=` into a cross-tenant grep over
+ * strangers' task titles, descriptions and comment bodies.
  */
 export async function accessibleProjectIds(
   userId: string,
@@ -51,14 +60,6 @@ export async function accessibleProjectIds(
     .where(eq(projectMembers.userId, userId));
   for (const m of memberships) {
     if (mode === 'read' || m.access === 'edit') ids.add(m.projectId);
-  }
-
-  if (mode === 'read') {
-    const publicProjects = await db
-      .select({ id: projects.id })
-      .from(projects)
-      .where(eq(projects.visibility, 'public'));
-    for (const row of publicProjects) ids.add(row.id);
   }
 
   return [...ids];
@@ -167,6 +168,35 @@ export async function assertProjectOwner(
     throw forbiddenError('Only the project owner can do this');
   }
   return project;
+}
+
+/**
+ * Assert that `userId` is the owner of, or a member of, `projectId` — i.e. that
+ * they actually belong to the project, rather than merely being able to read it.
+ *
+ * This sits between `assertProjectAccess(…, 'read')` and `assertProjectOwner`,
+ * and exists because read access is too weak a gate for anything describing the
+ * people on a project: `visibility: 'public'` grants read to *every* signed-in
+ * user, so gating a membership roster on read exposes the roster to strangers.
+ */
+export async function assertProjectMembership(
+  userId: string,
+  projectId: string,
+): Promise<void> {
+  const [project] = await db
+    .select({ userId: projects.userId })
+    .from(projects)
+    .where(eq(projects.id, projectId));
+
+  if (!project) throw notFoundError('Project not found');
+  if (project.userId === userId) return;
+
+  const [membership] = await db
+    .select({ access: projectMembers.access })
+    .from(projectMembers)
+    .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, userId)));
+
+  if (!membership) throw forbiddenError();
 }
 
 /**
