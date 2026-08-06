@@ -26,7 +26,7 @@ import {
 } from '@lucidity/shared';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
-import { accessibleProjectIds } from '../lib/authz.js';
+import { accessibleProjectIds, taskAccessCondition } from '../lib/authz.js';
 import {
   isCaptureTimeSane,
   isLocalDateConsistent,
@@ -514,9 +514,17 @@ async function checkLinksBelongToUser(
     const owned = await db
       .select({ id: tasks.id })
       .from(tasks)
-      .where(and(eq(tasks.userId, userId), inArray(tasks.id, taskIds)));
+      // Anything you can read, matching the project check above. Owner-only here
+      // meant a shared project was linkable but a task inside it wasn't, and the
+      // error said "not yours to link", which was actively misleading.
+      .where(
+        and(
+          taskAccessCondition(userId, await accessibleProjectIds(userId, 'read')),
+          inArray(tasks.id, taskIds),
+        ),
+      );
     const missing = taskIds.find((id) => !owned.some((t) => t.id === id));
-    if (missing) return `Task ${missing} is not yours to link`;
+    if (missing) return `Task ${missing} is not one you can reach`;
   }
 
   const personIds = distinct('personUserId');

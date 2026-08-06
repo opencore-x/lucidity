@@ -19,6 +19,7 @@ import {
 } from '@lucidity/shared';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
+import { accessibleProjectIds, resolveProjectAccessLevels } from '../lib/authz.js';
 import { consumeRateLimit, rateLimitRetryAfter } from '../lib/rateLimit.js';
 
 const router = new Hono();
@@ -159,45 +160,32 @@ router.get('/by-handle/:handle/shared-projects', async (c) => {
   // qualify, which turns a section about overlap into a second project list.
   if (other.id === caller.id) return c.json([]);
 
-  const theirMemberships = db
-    .select({ projectId: projectMembers.projectId })
-    .from(projectMembers)
-    .where(eq(projectMembers.userId, other.id));
+  // Intersect what each side can reach, rather than hand-rolling owner-union-member.
+  // The old join predated organizations and would have silently omitted every
+  // project shared through one — and duplicating the seam's logic is exactly how
+  // it drifts. Computing the other person's set is safe because the result is
+  // intersected with the caller's, so nothing surfaces that they couldn't see.
+  const [mine, theirs] = await Promise.all([
+    accessibleProjectIds(caller.id, 'read'),
+    accessibleProjectIds(other.id, 'read'),
+  ]);
+  const theirSet = new Set(theirs);
+  const sharedIds = mine.filter((id) => theirSet.has(id));
+  if (sharedIds.length === 0) return c.json([]);
 
   const rows = await db
-    .select({
-      id: projects.id,
-      name: projects.name,
-      color: projects.color,
-      ownerId: projects.userId,
-      memberAccess: projectMembers.access,
-    })
+    .select()
     .from(projects)
-    // Joined on the caller's membership only, so `memberAccess` is unambiguously
-    // theirs; the other side is an existence filter and needs no columns.
-    .leftJoin(
-      projectMembers,
-      and(
-        eq(projectMembers.projectId, projects.id),
-        eq(projectMembers.userId, caller.id),
-      ),
-    )
-    .where(
-      and(
-        eq(projects.isArchived, false),
-        or(eq(projects.userId, caller.id), isNotNull(projectMembers.id)),
-        or(eq(projects.userId, other.id), inArray(projects.id, theirMemberships)),
-      ),
-    )
+    .where(and(eq(projects.isArchived, false), inArray(projects.id, sharedIds)))
     .orderBy(projects.name);
+
+  const levels = await resolveProjectAccessLevels(caller.id, rows);
 
   const shared: SharedProject[] = rows.map((r) => ({
     id: r.id,
     name: r.name,
     color: r.color,
-    access: (r.ownerId === caller.id
-      ? 'owner'
-      : (r.memberAccess ?? 'view')) as ProjectAccess,
+    access: (levels.get(r.id) ?? 'view') as ProjectAccess,
   }));
 
   return c.json(shared);

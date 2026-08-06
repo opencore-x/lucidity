@@ -21,7 +21,7 @@ import {
 } from '@lucidity/shared';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
-import { accessibleProjectIds } from '../lib/authz.js';
+import { accessibleProjectIds, taskAccessCondition } from '../lib/authz.js';
 
 const router = new Hono();
 
@@ -306,8 +306,14 @@ async function checkLinkTarget(
   const [own] = await db
     .select({ id: tasks.id })
     .from(tasks)
-    .where(and(eq(tasks.id, targetId), eq(tasks.userId, userId)));
-  return own ? null : 'That task is not yours to link';
+    // Readable, not owned — same reasoning as the project branch above.
+    .where(
+      and(
+        eq(tasks.id, targetId),
+        taskAccessCondition(userId, await accessibleProjectIds(userId, 'read')),
+      ),
+    );
+  return own ? null : 'That task is not one you can reach';
 }
 
 export default router;
