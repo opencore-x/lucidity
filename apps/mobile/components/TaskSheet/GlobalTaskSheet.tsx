@@ -59,6 +59,7 @@ import {
   useCreateTask,
 } from '@/hooks/useTasks';
 import { useProjects } from '@/hooks/useProjects';
+import { useAssignees } from '@/hooks/useAssignees';
 import { useMilestones } from '@/hooks/useMilestones';
 import { useUndoableDeleteTask } from '@/hooks/useUndoableDeleteTask';
 import { useComments, useCreateComment, useUndoableDeleteComment } from '@/hooks/useComments';
@@ -144,6 +145,9 @@ type MenuOption = { value: string; label: string };
  * `frame(maxWidth: Infinity, alignment: 'trailing')` + `lineLimit(1)` +
  * `truncationMode('tail')` makes a long name truncate with an ellipsis instead.
  */
+/** Menu selection sentinel for "nobody", since MenuRow speaks in strings. */
+const UNASSIGNED = '__unassigned__';
+
 function MenuRow({
   icon,
   label,
@@ -704,6 +708,11 @@ function TaskSheetLevel({ depth }: { depth: number }) {
     [stackTask, allTasks]
   );
 
+  // After `task` above, not before — `.find` runs immediately, so reading `task`
+  // any earlier is a TDZ crash that typecheck can't see through the closure.
+  const taskProject = allProjects.find((p) => p.id === task?.projectId);
+  const assignees = useAssignees(taskProject);
+
   const { data: milestones = [] } = useMilestones(task?.projectId ?? null);
 
   // View-access projects are read-only: gate every edit affordance in the sheet.
@@ -1065,6 +1074,29 @@ function TaskSheetLevel({ depth }: { depth: number }) {
                   }
                 }}
               />
+
+              {/* Who is DOING this, which `userId` never said — that's whoever
+                  typed it in, and it can't be changed. Only offered on a project
+                  task: an Inbox task is private, so you are the only possible
+                  assignee and a picker would be noise. */}
+              {task.projectId ? (
+                <MenuRow
+                  icon="person"
+                  label="Assignee"
+                  value={
+                    assignees.find((a) => a.id === task.assigneeId)?.name ?? 'Anyone'
+                  }
+                  selection={task.assigneeId ?? UNASSIGNED}
+                  options={[
+                    { value: UNASSIGNED, label: 'Anyone' },
+                    ...assignees.map((a) => ({ value: a.id, label: a.name })),
+                  ]}
+                  onSelect={(value) => {
+                    const assigneeId = value === UNASSIGNED ? null : value;
+                    if (assigneeId !== task.assigneeId) handleUpdateField({ assigneeId });
+                  }}
+                />
+              ) : null}
 
               {task.projectId ? (
                 <MenuRow
