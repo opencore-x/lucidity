@@ -151,6 +151,11 @@ export default function OrgProfileScreen() {
                     <UIText>{p.name}</UIText>
                     <ProjectVisibilityChip visibility={p.visibility} />
                     <Spacer />
+                    {p.openTasks > 0 ? (
+                      <UIText modifiers={[font({ size: 15 }), foregroundStyle(MUTED)]}>
+                        {String(p.openTasks)}
+                      </UIText>
+                    ) : null}
                     <Image systemName="chevron.right" size={13} color={MUTED} />
                   </HStack>
                 </Button>

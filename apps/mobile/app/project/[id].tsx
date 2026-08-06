@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { View, ActivityIndicator, useWindowDimensions } from 'react-native';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   Host,
   ZStack,
@@ -21,6 +21,9 @@ import {
   font,
   glassEffect,
   scrollDismissesKeyboard,
+  onTapGesture,
+  contentShape,
+  shapes,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
@@ -29,6 +32,8 @@ import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { Text } from '@/components/ui/text';
 import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
+import { Monogram } from '@/components/native/Monogram';
+import { useOrganizations } from '@/hooks/useOrganizations';
 import { SwipeableTaskRow } from '@/components/native/SwipeableTaskRow';
 import { TaskComposer } from '@/components/native/TaskComposer';
 import { SegmentTab } from '@/components/native/SegmentTab';
@@ -56,6 +61,11 @@ export default function ProjectScreen() {
   const isInbox = id === INBOX_PROJECT_ID;
   const { data: fetchedProject, isLoading: fetchedProjectLoading } = useProject(isInbox ? '' : id);
   const project = isInbox ? INBOX_PROJECT : fetchedProject;
+  const router = useRouter();
+  const { data: orgs = [] } = useOrganizations();
+  const org = project?.organizationId
+    ? orgs.find((o) => o.id === project.organizationId)
+    : undefined;
   const projectLoading = isInbox ? false : fetchedProjectLoading;
 
   const { data: allTasks = [], isLoading: tasksLoading, refetch: refetchTasks } = useTasks();
@@ -204,6 +214,26 @@ export default function ProjectScreen() {
                 scrollDismissesKeyboard('interactively'),
               ]}>
               <VStack spacing={8} alignment="leading" modifiers={[listRowSeparator('hidden')]}>
+                {/* Whose project this is. Tappable, because the natural next
+                    question after "this belongs to OpenCore" is "what else does?" */}
+                {org ? (
+                  <HStack
+                    spacing={6}
+                    modifiers={[
+                      contentShape(shapes.rectangle()),
+                      onTapGesture(() => router.push(`/org/${org.handle}`)),
+                    ]}>
+                    <Monogram
+                      name={org.name}
+                      handle={org.handle}
+                      avatarUrl={org.avatarUrl}
+                      size={16}
+                    />
+                    <UIText modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 13 })]}>
+                      {org.name}
+                    </UIText>
+                  </HStack>
+                ) : null}
                 {project.description ? (
                   <UIText modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 13 })]}>
                     {project.description}
