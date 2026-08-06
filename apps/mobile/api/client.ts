@@ -43,12 +43,43 @@ export async function apiFetch(endpoint: string, options: RequestInit = {}): Pro
   });
 }
 
+/**
+ * Pull something a person can read out of a failed response.
+ *
+ * The API answers `{ error, code }` — the message is under `error`, not
+ * `message`, and reading the wrong key is why every failure in the app showed
+ * "API Error: 403" while the server was busy saying "Make someone else an owner
+ * first". A generic status code is the least useful thing we could show, given
+ * the useful thing arrived in the same payload.
+ *
+ * Validation failures are the exception: those put a Zod flatten object under
+ * `error` rather than a string, so the first field error is the readable part.
+ */
+function errorMessage(body: unknown, status: number): string {
+  const b = body as { error?: unknown; message?: unknown } | null;
+
+  if (typeof b?.error === 'string') return b.error;
+  if (typeof b?.message === 'string') return b.message;
+
+  const flat = b?.error as
+    | { formErrors?: string[]; fieldErrors?: Record<string, string[]> }
+    | undefined;
+  const fromForm = flat?.formErrors?.find(Boolean);
+  if (fromForm) return fromForm;
+  const fromField = Object.values(flat?.fieldErrors ?? {})
+    .flat()
+    .find(Boolean);
+  if (fromField) return fromField;
+
+  return `API Error: ${status}`;
+}
+
 export async function apiClient<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const response = await apiFetch(endpoint, options);
 
   if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    throw new Error(error.message || `API Error: ${response.status}`);
+    const body = await response.json().catch(() => ({}));
+    throw new Error(errorMessage(body, response.status));
   }
 
   // Handle 204 No Content
