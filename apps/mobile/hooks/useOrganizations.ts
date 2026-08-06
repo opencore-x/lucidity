@@ -1,0 +1,185 @@
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { organizationsApi } from '@/api/organizations';
+import type {
+  CreateOrganization,
+  InviteOrganizationMember,
+  OrgRole,
+} from '@lucidity/shared';
+
+/**
+ * Organization data for the client.
+ *
+ * Note there is deliberately no "active organization" here. Lucidity is
+ * GitHub-shaped rather than Slack-shaped: an org is a namespace a project lives
+ * in, not a mode the app is in, so Today and Week stay cross-org and nothing
+ * here holds a current-workspace value. If a scope filter lands later it belongs
+ * in view state, not in this layer.
+ */
+
+const orgsKey = ['organizations'] as const;
+const orgKey = (id: string) => ['organizations', id] as const;
+const membersKey = (id: string) => ['organizations', id, 'members'] as const;
+const requestsKey = (id: string) => ['organizations', id, 'requests'] as const;
+const domainsKey = (id: string) => ['organizations', id, 'domains'] as const;
+
+/** The orgs you belong to. Empty for almost everyone, which is the point — the
+ *  UI must render exactly as it does today when this is `[]`. */
+export function useOrganizations() {
+  return useQuery({ queryKey: orgsKey, queryFn: organizationsApi.list });
+}
+
+export function useOrganization(id: string | undefined) {
+  return useQuery({
+    queryKey: orgKey(id ?? ''),
+    queryFn: () => organizationsApi.get(id!),
+    enabled: !!id,
+  });
+}
+
+export function useCreateOrganization() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreateOrganization) => organizationsApi.create(data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: orgsKey });
+      // A new org changes which projects you can see.
+      queryClient.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+}
+
+/** Orgs your email domain can join. Drives the post-signup screen. */
+export function useDiscoverableOrganizations() {
+  return useQuery({
+    queryKey: ['organizations', 'discover'],
+    queryFn: organizationsApi.discover,
+  });
+}
+
+export function useInvitePreview(token: string | undefined) {
+  return useQuery({
+    queryKey: ['organizations', 'invite', token ?? ''],
+    queryFn: () => organizationsApi.previewInvite(token!),
+    enabled: !!token,
+    retry: false,
+  });
+}
+
+/** Joining changes project visibility everywhere, so this invalidates broadly. */
+function useJoinInvalidation() {
+  const queryClient = useQueryClient();
+  return () => {
+    queryClient.invalidateQueries({ queryKey: orgsKey });
+    queryClient.invalidateQueries({ queryKey: ['projects'] });
+    queryClient.invalidateQueries({ queryKey: ['tasks'] });
+  };
+}
+
+export function useJoinByLink() {
+  const invalidate = useJoinInvalidation();
+  return useMutation({
+    mutationFn: (token: string) => organizationsApi.join(token),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRequestToJoin() {
+  const invalidate = useJoinInvalidation();
+  return useMutation({
+    mutationFn: (id: string) => organizationsApi.requestToJoin(id),
+    onSuccess: invalidate,
+  });
+}
+
+export function useOrganizationMembers(id: string | undefined) {
+  return useQuery({
+    queryKey: membersKey(id ?? ''),
+    queryFn: () => organizationsApi.members(id!),
+    enabled: !!id,
+  });
+}
+
+export function useInviteToOrganization(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: InviteOrganizationMember) => organizationsApi.invite(id, data),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: membersKey(id) }),
+  });
+}
+
+export function useSetOrganizationRole(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ userId, role }: { userId: string; role: OrgRole }) =>
+      organizationsApi.setRole(id, userId, role),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: membersKey(id) }),
+  });
+}
+
+export function useRemoveOrganizationMember(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (userId: string) => organizationsApi.removeMember(id, userId),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: membersKey(id) }),
+  });
+}
+
+/** How much work is about to move, for the suspend dialog. */
+export function useMemberWorkload(id: string, userId: string | undefined) {
+  return useQuery({
+    queryKey: ['organizations', id, 'workload', userId ?? ''],
+    queryFn: () => organizationsApi.workload(id, userId!),
+    enabled: !!userId,
+  });
+}
+
+export function useSuspendMember(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ userId, reassignTo }: { userId: string; reassignTo: string | null }) =>
+      organizationsApi.suspend(id, userId, reassignTo),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: membersKey(id) });
+      // Reassignment moves tasks, so the boards are stale too.
+      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+    },
+  });
+}
+
+export function useMembershipRequests(id: string | undefined) {
+  return useQuery({
+    queryKey: requestsKey(id ?? ''),
+    queryFn: () => organizationsApi.requests(id!),
+    enabled: !!id,
+  });
+}
+
+export function useDecideMembershipRequest(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ userId, approve }: { userId: string; approve: boolean }) =>
+      approve
+        ? organizationsApi.approveRequest(id, userId)
+        : organizationsApi.declineRequest(id, userId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: requestsKey(id) });
+      queryClient.invalidateQueries({ queryKey: membersKey(id) });
+    },
+  });
+}
+
+export function useOrganizationDomains(id: string | undefined) {
+  return useQuery({
+    queryKey: domainsKey(id ?? ''),
+    queryFn: () => organizationsApi.domains(id!),
+    enabled: !!id,
+  });
+}
+
+export function useResetInviteLink(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => organizationsApi.resetInviteLink(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: orgKey(id) }),
+  });
+}
