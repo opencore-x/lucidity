@@ -4,6 +4,24 @@ import { db } from '../lib/db.js';
 import { timeSessions, tasks, eq, and, isNull, sql } from '@lucidity/db';
 import { UpdateTimeSessionSchema } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
+import { assertTaskAccess } from '../lib/authz.js';
+
+/**
+ * Load a task and check the caller may act on it.
+ *
+ * This router used to hand-roll `eq(tasks.userId, user.id)` on every handler —
+ * owner-only authentication rather than authorization, which is exactly the
+ * pattern authz.ts was written to replace. The effect was that a colleague could
+ * not start a timer on, or see time logged against, any task in a shared project
+ * they hadn't personally created, so a shared project could never produce a team
+ * timesheet.
+ */
+async function loadTask(userId: string, taskId: string, mode: 'read' | 'write') {
+  const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId));
+  if (!task) return null;
+  await assertTaskAccess(userId, task, mode);
+  return task;
+}
 
 const router = new Hono();
 
@@ -27,23 +45,24 @@ router.post('/:taskId/timer/start', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const device = body.device || null;
 
-  // Verify task belongs to user
-  const [task] = await db
-    .select()
-    .from(tasks)
-    .where(and(eq(tasks.id, taskId), eq(tasks.userId, user.id)));
-
+  const task = await loadTask(user.id, taskId, 'write');
   if (!task) return c.json({ error: 'Task not found' }, 404);
 
-  // If there's already an active timer on this task, return it
-  if (task.activeTimerStartedAt) {
-    const [existing] = await db
-      .select()
-      .from(timeSessions)
-      .where(and(eq(timeSessions.taskId, taskId), isNull(timeSessions.endedAt)));
-
-    if (existing) return c.json(existing);
-  }
+  // Already timing this task? Hand back the same session rather than starting a
+  // second one. Scoped to the caller: on a shared task two people may each be
+  // running their own timer, and returning a colleague's session would let one
+  // person stop the other's clock.
+  const [existing] = await db
+    .select()
+    .from(timeSessions)
+    .where(
+      and(
+        eq(timeSessions.taskId, taskId),
+        eq(timeSessions.userId, user.id),
+        isNull(timeSessions.endedAt),
+      ),
+    );
+  if (existing) return c.json(existing);
 
   // Stop any other active timer for this user first
   await stopActiveSession(user.id);
@@ -69,17 +88,8 @@ router.post('/:taskId/timer/stop', async (c) => {
   const user = await getCurrentUser(c);
   const taskId = c.req.param('taskId');
 
-  // Verify task belongs to user
-  const [task] = await db
-    .select()
-    .from(tasks)
-    .where(and(eq(tasks.id, taskId), eq(tasks.userId, user.id)));
-
+  const task = await loadTask(user.id, taskId, 'write');
   if (!task) return c.json({ error: 'Task not found' }, 404);
-
-  if (!task.activeTimerStartedAt) {
-    return c.json({ error: 'No active timer on this task' }, 400);
-  }
 
   const session = await stopActiveSession(user.id, taskId);
   if (!session) return c.json({ error: 'No active session found' }, 400);
@@ -92,14 +102,11 @@ router.get('/:taskId/time-sessions', async (c) => {
   const user = await getCurrentUser(c);
   const taskId = c.req.param('taskId');
 
-  // Verify task belongs to user
-  const [task] = await db
-    .select()
-    .from(tasks)
-    .where(and(eq(tasks.id, taskId), eq(tasks.userId, user.id)));
-
+  const task = await loadTask(user.id, taskId, 'read');
   if (!task) return c.json({ error: 'Task not found' }, 404);
 
+  // Everyone's sessions on this task, not just the caller's — that is the point
+  // of a shared timesheet.
   const sessions = await db
     .select()
     .from(timeSessions)
@@ -175,21 +182,22 @@ router.get('/:taskId/time-total', async (c) => {
   const user = await getCurrentUser(c);
   const taskId = c.req.param('taskId');
 
-  const [task] = await db
-    .select()
-    .from(tasks)
-    .where(and(eq(tasks.id, taskId), eq(tasks.userId, user.id)));
-
+  const task = await loadTask(user.id, taskId, 'read');
   if (!task) return c.json({ error: 'Task not found' }, 404);
 
-  // Recursive CTE to sum elapsed seconds across task and all descendants
+  // Recursive CTE to sum elapsed seconds across task and all descendants.
+  //
+  // No tenant predicate: the root is authorized above, and a subtree lives in
+  // the same project as its root, so descendants inherit that decision. It used
+  // to carry `user_id = <caller>` in both the anchor and the recursive member,
+  // which meant a rollup silently skipped any subtask a colleague had created —
+  // a wrong total rather than an error, which is the worse failure.
   const queryResult = await db.execute(sql`
     WITH RECURSIVE descendants AS (
-      SELECT id FROM tasks WHERE id = ${taskId} AND user_id = ${user.id}
+      SELECT id FROM tasks WHERE id = ${taskId}
       UNION ALL
       SELECT t.id FROM tasks t
       JOIN descendants d ON t.parent_task_id = d.id
-      WHERE t.user_id = ${user.id}
     )
     SELECT COALESCE(SUM(total_elapsed_seconds), 0)::int AS total
     FROM tasks
