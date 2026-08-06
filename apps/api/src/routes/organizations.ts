@@ -7,9 +7,13 @@ import {
   organizationMembers,
   organizationDomains,
   membershipRequests,
+  projects,
+  tasks,
   users,
   eq,
+  ne,
   and,
+  inArray,
   isNull,
   isNotNull,
   sql,
@@ -680,6 +684,123 @@ router.delete('/:id/domains/:domainId', async (c) => {
     );
 
   return c.body(null, 204);
+});
+
+/** Open tasks in this org assigned to someone — what the suspend dialog needs. */
+async function openWorkloadIn(organizationId: string, userId: string) {
+  return db
+    .select({ id: tasks.id, title: tasks.title })
+    .from(tasks)
+    .innerJoin(projects, eq(tasks.projectId, projects.id))
+    .where(
+      and(
+        eq(projects.organizationId, organizationId),
+        eq(tasks.assigneeId, userId),
+        ne(tasks.status, 'completed'),
+      ),
+    );
+}
+
+// GET /api/organizations/:id/members/:userId/workload
+router.get('/:id/members/:userId/workload', async (c) => {
+  const user = await getCurrentUser(c);
+  const id = c.req.param('id');
+  await assertOrgRole(user.id, id, 'admin');
+
+  const open = await openWorkloadIn(id, c.req.param('userId'));
+  return c.json({ openTasks: open.length, tasks: open.slice(0, 20) });
+});
+
+// POST /api/organizations/:id/members/:userId/suspend { reassignTo? }
+//
+// Suspend, never delete: attribution survives, the decision is reversible, and
+// they drop off the seat count. Both Slack and Linear stop here and leave the
+// person's open work assigned to a deactivated account forever — Linear's own
+// docs say there's no way to hide them and no bulk reassign. So this takes the
+// extra step and hands the work over in the same call.
+//
+// Note it does NOT touch their API key, and shouldn't: a `luc_` key is
+// account-wide, not org-scoped, and someone leaving one company shouldn't lose
+// their personal Lucidity. It doesn't need revoking either — org access is
+// derived from membership rather than carried by the token, so suspending the
+// membership cuts off the API-key path and the Clerk path at the same time.
+router.post('/:id/members/:userId/suspend', async (c) => {
+  const user = await getCurrentUser(c);
+  const id = c.req.param('id');
+  const targetId = c.req.param('userId');
+  const actorRole = await assertOrgRole(user.id, id, 'admin');
+
+  const body = await c.req.json().catch(() => ({}));
+  const reassignTo: string | null = body.reassignTo ?? null;
+
+  const [target] = await db
+    .select({ role: organizationMembers.role })
+    .from(organizationMembers)
+    .where(
+      and(
+        eq(organizationMembers.organizationId, id),
+        eq(organizationMembers.userId, targetId),
+      ),
+    );
+  if (!target) throw notFoundError('Not a member of this organization');
+  if (target.role === 'owner' && actorRole !== 'owner') {
+    throw forbiddenError('Only an owner can suspend an owner');
+  }
+  await assertNotLastOwner(id, targetId);
+
+  if (reassignTo) {
+    const recipient = await orgRoleFor(reassignTo, id);
+    if (recipient === null || recipient === 'guest') {
+      throw forbiddenError('Reassign to someone in the organization');
+    }
+  }
+
+  const open = await openWorkloadIn(id, targetId);
+  if (open.length > 0) {
+    await db
+      .update(tasks)
+      .set({ assigneeId: reassignTo })
+      .where(
+        inArray(
+          tasks.id,
+          open.map((t) => t.id),
+        ),
+      );
+  }
+
+  const [member] = await db
+    .update(organizationMembers)
+    .set({ suspendedAt: new Date() })
+    .where(
+      and(
+        eq(organizationMembers.organizationId, id),
+        eq(organizationMembers.userId, targetId),
+      ),
+    )
+    .returning();
+
+  return c.json({ ...member, reassigned: open.length });
+});
+
+// POST /api/organizations/:id/members/:userId/unsuspend
+router.post('/:id/members/:userId/unsuspend', async (c) => {
+  const user = await getCurrentUser(c);
+  const id = c.req.param('id');
+  await assertOrgRole(user.id, id, 'admin');
+
+  const [member] = await db
+    .update(organizationMembers)
+    .set({ suspendedAt: null })
+    .where(
+      and(
+        eq(organizationMembers.organizationId, id),
+        eq(organizationMembers.userId, c.req.param('userId')),
+      ),
+    )
+    .returning();
+
+  if (!member) throw notFoundError('Not a member of this organization');
+  return c.json(member);
 });
 
 // POST /api/organizations/:id/leave
