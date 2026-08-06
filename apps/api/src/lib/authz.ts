@@ -1,20 +1,75 @@
-import { projects, projectMembers, tasks, eq, and, or, isNull, inArray, sql } from '@lucidity/db';
+import {
+  projects,
+  projectMembers,
+  organizationMembers,
+  tasks,
+  eq,
+  and,
+  or,
+  isNull,
+  inArray,
+  sql,
+} from '@lucidity/db';
 import type { SQL } from '@lucidity/db';
 import { db } from './db.js';
 import { forbiddenError, notFoundError } from './errors.js';
 import {
   decideProjectAccess,
+  decideProjectOwnerAccess,
   type AccessMode,
   type MemberAccess,
+  type OrgRole,
 } from './authz-policy.js';
 
 export {
   decideProjectAccess,
+  decideProjectOwnerAccess,
   type AccessMode,
   type MemberAccess,
+  type OrgRole,
   type ProjectVisibility,
   type ProjectAccessContext,
 } from './authz-policy.js';
+
+/**
+ * The user's role in each org they belong to, keyed by organization id.
+ *
+ * Suspended members are omitted entirely, so every caller gets the "no longer
+ * has access" answer without having to remember to check a date. That is the
+ * whole of offboarding as far as authorization is concerned.
+ */
+async function orgRolesFor(userId: string): Promise<Map<string, OrgRole>> {
+  const rows = await db
+    .select({ organizationId: organizationMembers.organizationId, role: organizationMembers.role })
+    .from(organizationMembers)
+    .where(
+      and(eq(organizationMembers.userId, userId), isNull(organizationMembers.suspendedAt)),
+    );
+  return new Map(rows.map((r) => [r.organizationId, r.role]));
+}
+
+/**
+ * The caller's role in the org owning `organizationId`, or null when the project
+ * is personal or they are not a member. Single-project counterpart to
+ * {@link orgRolesFor}.
+ */
+async function orgRoleFor(
+  userId: string,
+  organizationId: string | null,
+): Promise<OrgRole | null> {
+  if (!organizationId) return null;
+  const [row] = await db
+    .select({ role: organizationMembers.role })
+    .from(organizationMembers)
+    .where(
+      and(
+        eq(organizationMembers.organizationId, organizationId),
+        eq(organizationMembers.userId, userId),
+        isNull(organizationMembers.suspendedAt),
+      ),
+    );
+  return row?.role ?? null;
+}
 
 /**
  * Central authorization seam for project-scoped access.
@@ -62,6 +117,22 @@ export async function accessibleProjectIds(
     if (mode === 'read' || m.access === 'edit') ids.add(m.projectId);
   }
 
+  // Everything owned by an org the user belongs to. Guests are excluded: they
+  // reach an org project only through the explicit membership handled above,
+  // which is what stops them enumerating the rest of the org's work.
+  const orgRoles = await orgRolesFor(userId);
+  const grantingOrgIds = [...orgRoles.entries()]
+    .filter(([, role]) => role !== 'guest')
+    .map(([orgId]) => orgId);
+
+  if (grantingOrgIds.length > 0) {
+    const orgProjects = await db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(inArray(projects.organizationId, grantingOrgIds));
+    for (const row of orgProjects) ids.add(row.id);
+  }
+
   return [...ids];
 }
 
@@ -76,7 +147,11 @@ export async function assertProjectAccess(
   mode: AccessMode,
 ): Promise<void> {
   const [project] = await db
-    .select({ userId: projects.userId, visibility: projects.visibility })
+    .select({
+      userId: projects.userId,
+      visibility: projects.visibility,
+      organizationId: projects.organizationId,
+    })
     .from(projects)
     .where(eq(projects.id, projectId));
 
@@ -95,10 +170,13 @@ export async function assertProjectAccess(
     memberAccess = membership?.access ?? null;
   }
 
+  const orgRole = isOwner ? null : await orgRoleFor(userId, project.organizationId);
+
   const allowed = decideProjectAccess(mode, {
     isOwner,
     memberAccess,
     visibility: project.visibility,
+    orgRole,
   });
 
   if (!allowed) throw forbiddenError();
@@ -119,28 +197,46 @@ export type ProjectAccessLevel = 'owner' | 'edit' | 'view';
  */
 export async function resolveProjectAccessLevels(
   userId: string,
-  projectRows: { id: string; userId: string }[],
+  projectRows: { id: string; userId: string; organizationId?: string | null }[],
 ): Promise<Map<string, ProjectAccessLevel>> {
   const levels = new Map<string, ProjectAccessLevel>();
-  const nonOwned: string[] = [];
+  const nonOwned: typeof projectRows = [];
   for (const p of projectRows) {
     if (p.userId === userId) levels.set(p.id, 'owner');
-    else nonOwned.push(p.id);
+    else nonOwned.push(p);
   }
 
   if (nonOwned.length > 0) {
+    const nonOwnedIds = nonOwned.map((p) => p.id);
     const memberships = await db
       .select({ projectId: projectMembers.projectId, access: projectMembers.access })
       .from(projectMembers)
       .where(
         and(
           eq(projectMembers.userId, userId),
-          inArray(projectMembers.projectId, nonOwned),
+          inArray(projectMembers.projectId, nonOwnedIds),
         ),
       );
     const byId = new Map(memberships.map((m) => [m.projectId, m.access]));
-    for (const id of nonOwned) {
-      levels.set(id, (byId.get(id) as ProjectAccessLevel | undefined) ?? 'view');
+
+    // Only pay for the org lookup if one of these projects actually sits in an org.
+    const anyOrg = nonOwned.some((p) => p.organizationId);
+    const orgRoles = anyOrg ? await orgRolesFor(userId) : new Map<string, OrgRole>();
+
+    for (const p of nonOwned) {
+      const orgRole = p.organizationId ? (orgRoles.get(p.organizationId) ?? null) : null;
+      // An org admin/owner administers the project, so they see it as 'owner' —
+      // that is what gates the delete and visibility affordances client-side.
+      if (decideProjectOwnerAccess({ isOwner: false, orgRole })) {
+        levels.set(p.id, 'owner');
+        continue;
+      }
+      // A plain org member can edit even without an explicit project membership.
+      if (orgRole !== null && orgRole !== 'guest') {
+        levels.set(p.id, 'edit');
+        continue;
+      }
+      levels.set(p.id, (byId.get(p.id) as ProjectAccessLevel | undefined) ?? 'view');
     }
   }
 
@@ -159,13 +255,25 @@ export async function assertProjectOwner(
   projectId: string,
 ): Promise<{ userId: string; visibility: string }> {
   const [project] = await db
-    .select({ userId: projects.userId, visibility: projects.visibility })
+    .select({
+      userId: projects.userId,
+      visibility: projects.visibility,
+      organizationId: projects.organizationId,
+    })
     .from(projects)
     .where(eq(projects.id, projectId));
 
   if (!project) throw notFoundError('Project not found');
-  if (project.userId !== userId) {
-    throw forbiddenError('Only the project owner can do this');
+
+  const isOwner = project.userId === userId;
+  const orgRole = isOwner ? null : await orgRoleFor(userId, project.organizationId);
+
+  if (!decideProjectOwnerAccess({ isOwner, orgRole })) {
+    throw forbiddenError(
+      project.organizationId
+        ? 'Only the project owner or an organization admin can do this'
+        : 'Only the project owner can do this',
+    );
   }
   return project;
 }
@@ -195,7 +303,7 @@ export async function assertAssignable(
   }
 
   const [project] = await db
-    .select({ userId: projects.userId })
+    .select({ userId: projects.userId, organizationId: projects.organizationId })
     .from(projects)
     .where(eq(projects.id, projectId));
 
@@ -207,9 +315,14 @@ export async function assertAssignable(
     .from(projectMembers)
     .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, assigneeId)));
 
-  if (!membership) {
-    throw forbiddenError('That person does not have access to this project');
-  }
+  if (membership) return;
+
+  // Anyone in the owning org (bar guests) can be handed work in it without
+  // needing an explicit per-project row.
+  const orgRole = await orgRoleFor(assigneeId, project.organizationId);
+  if (orgRole !== null && orgRole !== 'guest') return;
+
+  throw forbiddenError('That person does not have access to this project');
 }
 
 /**
@@ -226,7 +339,7 @@ export async function assertProjectMembership(
   projectId: string,
 ): Promise<void> {
   const [project] = await db
-    .select({ userId: projects.userId })
+    .select({ userId: projects.userId, organizationId: projects.organizationId })
     .from(projects)
     .where(eq(projects.id, projectId));
 
@@ -238,7 +351,13 @@ export async function assertProjectMembership(
     .from(projectMembers)
     .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, userId)));
 
-  if (!membership) throw forbiddenError();
+  if (membership) return;
+
+  // Belonging to the owning org is belonging to the project, guests aside.
+  const orgRole = await orgRoleFor(userId, project.organizationId);
+  if (orgRole !== null && orgRole !== 'guest') return;
+
+  throw forbiddenError();
 }
 
 /**
