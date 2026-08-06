@@ -6,6 +6,7 @@ export * from './comments.js';
 export * from './apiKeys.js';
 export * from './timeSessions.js';
 export * from './projectMembers.js';
+export * from './organizations.js';
 export * from './connections.js';
 export * from './conversations.js';
 export * from './journal.js';

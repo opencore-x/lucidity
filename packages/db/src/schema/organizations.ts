@@ -1,0 +1,137 @@
+import {
+  pgTable,
+  pgEnum,
+  uuid,
+  varchar,
+  timestamp,
+  jsonb,
+  unique,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+
+import { users } from './users.js';
+
+/**
+ * The organization layer. Deliberately shaped like GitHub rather than like Slack
+ * or Linear: an org is a *namespace a project can live in*, not a mode the app is
+ * in. `projects.organizationId` is nullable and NULL means personal, so every
+ * existing project keeps working untouched and there is nothing to backfill —
+ * the same trick migration 0009 used with `visibility DEFAULT 'private'`.
+ *
+ * What must NEVER gain an organization column: the journal tables, the
+ * conversation/DM tables, connections, proposals, apiKeys, and Inbox tasks
+ * (projectId IS NULL). Those are personal forever. A company adopting Lucidity
+ * gets its projects administered; it does not get its employees' diaries. That
+ * is a schema fact, not a policy promise, and it should stay one.
+ */
+
+/**
+ * Four rungs, no RBAC — the same consumer-style call the project view/edit picker
+ * already made. `guest` is the contractor: scoped to explicit projects, and must
+ * not be able to *discover* the org's other projects, only be denied them.
+ */
+export const orgRoleEnum = pgEnum('org_role', ['owner', 'admin', 'member', 'guest']);
+
+/** Whether a domain match joins immediately or lands in the approval queue. */
+export const orgEnrollmentModeEnum = pgEnum('org_enrollment_mode', ['auto_join', 'request']);
+
+export const organizations = pgTable(
+  'organizations',
+  {
+    id: uuid('id').primaryKey(),
+    name: varchar('name', { length: 255 }).notNull(),
+    // Namespace, as in github.com/<slug>. Stored canonical (lowercased).
+    slug: varchar('slug', { length: 60 }).notNull(),
+    avatarUrl: varchar('avatar_url'),
+    createdBy: uuid('created_by')
+      .references(() => users.id)
+      .notNull(),
+    // The single reusable join link. Rotated by a reset button rather than
+    // expiring — Linear's model, and it is one column. This is the route that
+    // works for people whose email domain we can't match, which at Neucleosoft
+    // is a good chunk of them.
+    inviteToken: varchar('invite_token', { length: 64 }).notNull().unique(),
+    // Capability -> minimum role, e.g. { "invitations": "member" }. A map rather
+    // than a column per capability, so gating something new is a data change.
+    settings: jsonb('settings').notNull().default({}),
+    createdAt: timestamp('created_at').defaultNow(),
+    updatedAt: timestamp('updated_at').defaultNow(),
+  },
+  (table) => [
+    // Case-insensitive, for the same impersonation reason users.handle is.
+    uniqueIndex('organizations_slug_lower_unique').on(sql`lower(${table.slug})`),
+  ],
+);
+
+export const organizationMembers = pgTable(
+  'organization_members',
+  {
+    id: uuid('id').primaryKey(),
+    organizationId: uuid('organization_id')
+      .references(() => organizations.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: uuid('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    role: orgRoleEnum('role').default('member').notNull(),
+    invitedBy: uuid('invited_by').references(() => users.id),
+    // Offboarding suspends rather than deletes, so attribution survives and the
+    // decision is reversible. Suspended members drop off the seat count.
+    suspendedAt: timestamp('suspended_at'),
+    createdAt: timestamp('created_at').defaultNow(),
+  },
+  (table) => [
+    unique('organization_members_org_user_unique').on(table.organizationId, table.userId),
+  ],
+);
+
+export const organizationDomains = pgTable(
+  'organization_domains',
+  {
+    id: uuid('id').primaryKey(),
+    organizationId: uuid('organization_id')
+      .references(() => organizations.id, { onDelete: 'cascade' })
+      .notNull(),
+    domain: varchar('domain', { length: 253 }).notNull(),
+    // Verified by emailing a code to an address at the domain, not by DNS. DNS
+    // claiming is a defensive enterprise feature (blocking shadow IT, gating
+    // external collaboration) rather than a growth one — deferred until asked.
+    verifiedAt: timestamp('verified_at'),
+    enrollmentMode: orgEnrollmentModeEnum('enrollment_mode').default('request').notNull(),
+    createdAt: timestamp('created_at').defaultNow(),
+  },
+  (table) => [
+    // Per-org, not global: two orgs may both list a domain, and the signup
+    // discovery screen shows both. Global uniqueness is what domain *claiming*
+    // would buy, and that is deliberately not built.
+    unique('organization_domains_org_domain_unique').on(table.organizationId, table.domain),
+  ],
+);
+
+/**
+ * Someone who followed a join link, or matched a domain set to 'request', and is
+ * waiting on an admin. There is no status column on purpose: accepting creates
+ * the membership and deletes the request, declining deletes it. Same call
+ * `connections` made, and it keeps "pending" from being a state that can drift
+ * out of sync with the membership table.
+ */
+export const membershipRequests = pgTable(
+  'membership_requests',
+  {
+    id: uuid('id').primaryKey(),
+    organizationId: uuid('organization_id')
+      .references(() => organizations.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: uuid('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    // 'link' | 'domain' — how they got here, so an admin can tell a colleague
+    // who used the invite link from a stranger who guessed a domain.
+    source: varchar('source', { length: 16 }).notNull(),
+    createdAt: timestamp('created_at').defaultNow(),
+  },
+  (table) => [
+    unique('membership_requests_org_user_unique').on(table.organizationId, table.userId),
+  ],
+);
