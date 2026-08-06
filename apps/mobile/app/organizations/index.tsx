@@ -151,7 +151,20 @@ export default function OrganizationsScreen() {
           text: 'Create',
           onPress: (name?: string) => {
             const trimmed = name?.trim();
-            if (trimmed) createOrg.mutate({ name: trimmed });
+            if (!trimmed) return;
+            // Surface the failure. A silent mutation leaves the list looking
+            // exactly like "you have no organizations", which is the same trap
+            // as rendering a failed fetch as an empty state.
+            createOrg.mutate(
+              { name: trimmed },
+              {
+                onError: (e: unknown) =>
+                  Alert.alert(
+                    'Could not create it',
+                    (e as Error)?.message ?? 'Something went wrong'
+                  ),
+              }
+            );
           },
         },
       ],
