@@ -171,6 +171,70 @@ export function isReservedHandle(handle: string): boolean {
   return (HANDLE_RESERVED as readonly string[]).includes(handle);
 }
 
+// Organization roles. Four rungs, not RBAC — the same consumer-style call the
+// project view/edit picker made. Ordered strongest-first, and `ORG_ROLE_RANK`
+// below is what makes the capability→minimum-role map comparable.
+//
+//   owner  — billing, deleting the org, transferring ownership. Cannot be the
+//            last one removed.
+//   admin  — people, domains, imports. Everything except the owner-only list.
+//   member — the default. Creates projects, invites if settings allow.
+//   guest  — a contractor: scoped to explicit projects, and must not be able to
+//            DISCOVER the org's other projects, only be denied them.
+export const ORG_ROLE_VALUES = ['owner', 'admin', 'member', 'guest'] as const;
+
+/** Higher outranks lower. Used to evaluate the capability→minimum-role map. */
+export const ORG_ROLE_RANK: Record<(typeof ORG_ROLE_VALUES)[number], number> = {
+  owner: 40,
+  admin: 30,
+  member: 20,
+  guest: 10,
+};
+
+// Whether an email-domain match joins immediately or waits for an admin.
+// 'request' is the default deliberately: a domain is verified by emailing a code
+// to someone at it, which proves affiliation rather than ownership.
+export const ORG_ENROLLMENT_MODE_VALUES = ['auto_join', 'request'] as const;
+
+// Org slugs are a namespace at the same level as @handles (lucidity.my/<slug>),
+// so they carry the same route-collision and impersonation risks and get the
+// same treatment: canonical lowercase, a reserved list, a case-insensitive
+// unique index in the DB.
+export const ORG_SLUG_MIN_LENGTH = 2;
+export const ORG_SLUG_MAX_LENGTH = 60;
+
+// Hyphens rather than underscores, matching what people expect of a company URL.
+// No leading/trailing hyphen and no doubles, so 'neucleosoft' and '-neuc--soft-'
+// can't both exist and read as the same thing.
+export const ORG_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/**
+ * Reserved org slugs. Shares the handle list — an org named @support is exactly
+ * the impersonation surface a user named @support would be — plus the words that
+ * would collide with a top-level route.
+ */
+export const ORG_SLUG_RESERVED = [...HANDLE_RESERVED, 'org', 'orgs', 'new', 'join'] as const;
+
+/** Canonical form of an org slug: trims, lowercases, spaces and underscores to
+ *  hyphens, drops anything else, collapses runs. Deriving a slug from a company
+ *  name goes through here, so "Neucleosoft LLP" becomes 'neucleosoft-llp'. */
+export function normalizeOrgSlug(input: string): string {
+  return input
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-')
+    .replace(/[^a-z0-9-]/g, '')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, ORG_SLUG_MAX_LENGTH)
+    .replace(/-$/, '');
+}
+
+/** Whether an org slug is reserved. Expects an already-normalised slug. */
+export function isReservedOrgSlug(slug: string): boolean {
+  return (ORG_SLUG_RESERVED as readonly string[]).includes(slug);
+}
+
 // A single DM's ceiling. Generous for chat, bounded so a message can't be used as
 // blob storage. Enforced in the schema so both the composer and the API agree.
 export const MESSAGE_MAX_LENGTH = 4000;

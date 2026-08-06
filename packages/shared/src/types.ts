@@ -4,6 +4,8 @@ import {
   PROJECT_VISIBILITY_VALUES,
   MEMBER_ACCESS_VALUES,
   PROJECT_ACCESS_VALUES,
+  ORG_ROLE_VALUES,
+  ORG_ENROLLMENT_MODE_VALUES,
   SENDER_KINDS,
   CONNECTION_STATUS_VALUES,
   HARNESS_REQUEST_KINDS,
@@ -96,6 +98,19 @@ import {
 } from './schemas/projectMember.js';
 
 import {
+  OrganizationSchema,
+  CreateOrganizationSchema,
+  UpdateOrganizationSchema,
+  OrganizationMemberWithUserSchema,
+  InviteOrganizationMemberSchema,
+  UpdateOrganizationMemberSchema,
+  OrganizationDomainSchema,
+  CreateOrganizationDomainSchema,
+  MembershipRequestWithUserSchema,
+  OrganizationPreviewSchema,
+} from './schemas/organization.js';
+
+import {
   HarnessImageSchema,
   AskRequestSchema,
   BriefingRequestSchema,
@@ -173,6 +188,20 @@ export type InviteProjectMember = z.input<typeof InviteProjectMemberSchema>;
 export type ProjectVisibility = (typeof PROJECT_VISIBILITY_VALUES)[number];
 export type MemberAccess = (typeof MEMBER_ACCESS_VALUES)[number];
 export type ProjectAccess = (typeof PROJECT_ACCESS_VALUES)[number];
+
+export type Organization = z.infer<typeof OrganizationSchema>;
+export type CreateOrganization = z.input<typeof CreateOrganizationSchema>;
+export type UpdateOrganization = z.infer<typeof UpdateOrganizationSchema>;
+export type OrganizationMemberWithUser = z.infer<typeof OrganizationMemberWithUserSchema>;
+export type InviteOrganizationMember = z.input<typeof InviteOrganizationMemberSchema>;
+export type UpdateOrganizationMember = z.infer<typeof UpdateOrganizationMemberSchema>;
+export type OrganizationDomain = z.infer<typeof OrganizationDomainSchema>;
+export type CreateOrganizationDomain = z.input<typeof CreateOrganizationDomainSchema>;
+export type MembershipRequestWithUser = z.infer<typeof MembershipRequestWithUserSchema>;
+export type OrganizationPreview = z.infer<typeof OrganizationPreviewSchema>;
+
+export type OrgRole = (typeof ORG_ROLE_VALUES)[number];
+export type OrgEnrollmentMode = (typeof ORG_ENROLLMENT_MODE_VALUES)[number];
 
 // Social (M4). Handle-bearing inputs use z.input because HandleSchema *transforms*
 // (normalises case, strips '@'), so the caller's type is a plain string while the

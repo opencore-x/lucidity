@@ -42,6 +42,15 @@ export {
   LINK_AUTO_ACCEPT_CONFIDENCE,
   TRANSCRIPT_MAX_LENGTH,
   isValidLocalDate,
+  ORG_ROLE_VALUES,
+  ORG_ROLE_RANK,
+  ORG_ENROLLMENT_MODE_VALUES,
+  ORG_SLUG_MIN_LENGTH,
+  ORG_SLUG_MAX_LENGTH,
+  ORG_SLUG_PATTERN,
+  ORG_SLUG_RESERVED,
+  normalizeOrgSlug,
+  isReservedOrgSlug,
 } from './constants.js';
 export type {
   AgentMode,
@@ -156,6 +165,19 @@ export {
 } from './schemas/projectMember.js';
 
 export {
+  OrganizationSchema,
+  CreateOrganizationSchema,
+  UpdateOrganizationSchema,
+  OrganizationMemberWithUserSchema,
+  InviteOrganizationMemberSchema,
+  UpdateOrganizationMemberSchema,
+  OrganizationDomainSchema,
+  CreateOrganizationDomainSchema,
+  MembershipRequestWithUserSchema,
+  OrganizationPreviewSchema,
+} from './schemas/organization.js';
+
+export {
   AskRequestSchema,
   BriefingRequestSchema,
   JournalRequestSchema,
@@ -224,6 +246,18 @@ export type {
   CreateProjectMember,
   UpdateProjectMember,
   ProjectMemberWithUser,
+  Organization,
+  CreateOrganization,
+  UpdateOrganization,
+  OrganizationMemberWithUser,
+  InviteOrganizationMember,
+  UpdateOrganizationMember,
+  OrganizationDomain,
+  CreateOrganizationDomain,
+  MembershipRequestWithUser,
+  OrganizationPreview,
+  OrgRole,
+  OrgEnrollmentMode,
   InviteProjectMember,
   ProjectVisibility,
   MemberAccess,
