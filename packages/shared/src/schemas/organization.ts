@@ -3,37 +3,38 @@ import {
   ORG_ROLE_VALUES,
   ORG_ENROLLMENT_MODE_VALUES,
   ORG_CAPABILITY_VALUES,
-  ORG_SLUG_PATTERN,
-  ORG_SLUG_MIN_LENGTH,
-  ORG_SLUG_MAX_LENGTH,
-  normalizeOrgSlug,
-  isReservedOrgSlug,
+  ORG_HANDLE_PATTERN,
+  ORG_HANDLE_MIN_LENGTH,
+  ORG_HANDLE_MAX_LENGTH,
+  normalizeOrgHandle,
+  isReservedOrgHandle,
 } from '../constants.js';
 
 /**
  * What the client sends to create an org. Two fields, and the second is
  * optional — Linear's create call takes only a name and a URL key, and derives
  * the team name and issue-key prefix rather than asking. Ask for the company
- * name, derive the slug, let them edit it after.
+ * name, derive the handle, let them edit it after.
  */
 export const CreateOrganizationSchema = z.object({
   name: z.string().min(1).max(255),
-  slug: z
+  handle: z
     .string()
-    .max(ORG_SLUG_MAX_LENGTH)
-    .transform(normalizeOrgSlug)
-    .refine((s) => s.length >= ORG_SLUG_MIN_LENGTH && ORG_SLUG_PATTERN.test(s), {
-      message: `Use ${ORG_SLUG_MIN_LENGTH}-${ORG_SLUG_MAX_LENGTH} letters, numbers or hyphens`,
+    .max(ORG_HANDLE_MAX_LENGTH)
+    .transform(normalizeOrgHandle)
+    .refine((s) => s.length >= ORG_HANDLE_MIN_LENGTH && ORG_HANDLE_PATTERN.test(s), {
+      message: `Use ${ORG_HANDLE_MIN_LENGTH}-${ORG_HANDLE_MAX_LENGTH} letters, numbers or hyphens`,
     })
-    .refine((s) => !isReservedOrgSlug(s), { message: 'That name is reserved' })
+    .refine((s) => !isReservedOrgHandle(s), { message: 'That name is reserved' })
     .optional(),
 });
 
 export const OrganizationSchema = z.object({
   id: z.uuidv7(),
   name: z.string(),
-  slug: z.string(),
+  handle: z.string(),
   avatarUrl: z.string().nullable(),
+  description: z.string().nullable(),
   createdBy: z.uuidv7(),
   createdAt: z.coerce.date(),
   updatedAt: z.coerce.date(),
@@ -50,6 +51,61 @@ export const OrganizationSchema = z.object({
 export const UpdateOrganizationSchema = z.object({
   name: z.string().min(1).max(255).optional(),
   avatarUrl: z.string().nullable().optional(),
+  description: z.string().max(200).nullable().optional(),
+  /** Renaming the handle moves the org's URL, so it goes through the same
+   *  validation and the same one-namespace check as claiming it did. */
+  handle: z
+    .string()
+    .max(ORG_HANDLE_MAX_LENGTH)
+    .transform(normalizeOrgHandle)
+    .refine((s) => s.length >= ORG_HANDLE_MIN_LENGTH && ORG_HANDLE_PATTERN.test(s), {
+      message: `Use ${ORG_HANDLE_MIN_LENGTH}-${ORG_HANDLE_MAX_LENGTH} letters, numbers or hyphens`,
+    })
+    .refine((s) => !isReservedOrgHandle(s), { message: 'That name is reserved' })
+    .optional(),
+});
+
+/**
+ * An organization's public profile — the GitHub-shaped page. What it contains
+ * depends on the viewer: a member sees every project, everyone else sees only
+ * the public ones. The org's existence isn't a secret; its work is.
+ */
+export const OrganizationProfileSchema = z.object({
+  id: z.uuidv7(),
+  name: z.string(),
+  handle: z.string(),
+  avatarUrl: z.string().nullable(),
+  description: z.string().nullable(),
+  createdAt: z.coerce.date(),
+  viewerRole: z.enum(ORG_ROLE_VALUES).nullable(),
+  memberCount: z.number(),
+  members: z.array(
+    z.object({
+      userId: z.uuidv7(),
+      role: z.enum(ORG_ROLE_VALUES),
+      name: z.string(),
+      handle: z.string().nullable(),
+      avatarUrl: z.string().nullable(),
+    }),
+  ),
+  projects: z.array(
+    z.object({
+      id: z.uuidv7(),
+      name: z.string(),
+      color: z.string().nullable(),
+      description: z.string().nullable(),
+      visibility: z.enum(['private', 'shared', 'public']),
+    }),
+  ),
+});
+
+/** One org on someone's profile — "part of". */
+export const UserOrganizationSchema = z.object({
+  id: z.uuidv7(),
+  name: z.string(),
+  handle: z.string(),
+  avatarUrl: z.string().nullable(),
+  role: z.enum(ORG_ROLE_VALUES),
 });
 
 /**
@@ -126,7 +182,7 @@ export const MembershipRequestWithUserSchema = z.object({
 export const OrganizationPreviewSchema = z.object({
   id: z.uuidv7(),
   name: z.string(),
-  slug: z.string(),
+  handle: z.string(),
   avatarUrl: z.string().nullable(),
   memberCount: z.number(),
   /** How this person would get in if they asked right now. */

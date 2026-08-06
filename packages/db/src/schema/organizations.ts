@@ -41,9 +41,15 @@ export const organizations = pgTable(
   {
     id: uuid('id').primaryKey(),
     name: varchar('name', { length: 255 }).notNull(),
-    // Namespace, as in github.com/<slug>. Stored canonical (lowercased).
-    slug: varchar('slug', { length: 60 }).notNull(),
+    // The public identifier, as in lucidity.my/<handle>. Stored canonical
+    // (lowercased) and unique across BOTH this table and users.handle — one URL
+    // namespace, so an org and a person can never claim the same name. The
+    // cross-table half of that is enforced in the API, since a UNIQUE index
+    // can't span two tables.
+    handle: varchar('handle', { length: 60 }).notNull(),
     avatarUrl: varchar('avatar_url'),
+    /** A line about the org, shown on its profile. Not a mission statement. */
+    description: varchar('description', { length: 200 }),
     createdBy: uuid('created_by')
       .references(() => users.id)
       .notNull(),
@@ -60,7 +66,7 @@ export const organizations = pgTable(
   },
   (table) => [
     // Case-insensitive, for the same impersonation reason users.handle is.
-    uniqueIndex('organizations_slug_lower_unique').on(sql`lower(${table.slug})`),
+    uniqueIndex('organizations_handle_lower_unique').on(sql`lower(${table.handle})`),
   ],
 );
 

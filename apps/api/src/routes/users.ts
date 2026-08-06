@@ -9,6 +9,10 @@ import {
   sql,
   inArray,
   isNotNull,
+  organizations,
+  organizationMembers,
+  ne,
+  isNull,
 } from '@lucidity/db';
 import {
   HandleSchema,
@@ -19,6 +23,7 @@ import {
 } from '@lucidity/shared';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
+import { handleTaken } from './organizations.js';
 import { accessibleProjectIds, resolveProjectAccessLevels } from '../lib/authz.js';
 import { consumeRateLimit, rateLimitRetryAfter } from '../lib/rateLimit.js';
 
@@ -89,9 +94,16 @@ router.get('/handle-available', async (c) => {
     .from(users)
     .where(handleMatches(handle));
 
+  // Organizations share this namespace, so a name one holds is not available —
+  // otherwise the picker says "available" and the claim then 409s.
+  const [orgHolder] = await db
+    .select({ id: organizations.id })
+    .from(organizations)
+    .where(sql`lower(${organizations.handle}) = ${handle}`);
+
   // Your own handle reads as available, so the rename picker doesn't tell you your
   // current handle is taken by you.
-  const available = !existing || existing.id === user.id;
+  const available = (!existing || existing.id === user.id) && !orgHolder;
   return c.json({ available, handle });
 });
 
@@ -128,6 +140,48 @@ router.get('/by-handle/:handle', async (c) => {
 
   if (!found) return c.json({ error: 'User not found' }, 404);
   return c.json(found);
+});
+
+/**
+ * GET /api/users/by-handle/:handle/organizations — which orgs they're in.
+ *
+ * Public, because org membership is part of who someone is here (same call
+ * GitHub makes). Suspended memberships are omitted, and so are guests: a
+ * contractor scoped to one project isn't "part of" the company, and listing them
+ * would leak the engagement.
+ */
+router.get('/by-handle/:handle/organizations', async (c) => {
+  await getCurrentUser(c);
+
+  const parsed = HandleSchema.safeParse(c.req.param('handle'));
+  if (!parsed.success) return c.json({ error: 'User not found' }, 404);
+
+  const [other] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(handleMatches(parsed.data));
+  if (!other) return c.json({ error: 'User not found' }, 404);
+
+  const rows = await db
+    .select({
+      id: organizations.id,
+      name: organizations.name,
+      handle: organizations.handle,
+      avatarUrl: organizations.avatarUrl,
+      role: organizationMembers.role,
+    })
+    .from(organizationMembers)
+    .innerJoin(organizations, eq(organizationMembers.organizationId, organizations.id))
+    .where(
+      and(
+        eq(organizationMembers.userId, other.id),
+        isNull(organizationMembers.suspendedAt),
+        ne(organizationMembers.role, 'guest'),
+      ),
+    )
+    .orderBy(organizations.name);
+
+  return c.json(rows);
 });
 
 // GET /api/users/by-handle/:handle/shared-projects
@@ -240,6 +294,13 @@ router.patch('/me/handle', async (c) => {
 
   const handle = parsed.data.handle;
   if (user.handle === handle) return c.json(user);
+
+  // One namespace with organizations — lucidity.my/<handle> has to resolve to
+  // exactly one thing. The unique index only covers this table, so the org half
+  // is checked here (and the mirror lives in routes/organizations.ts).
+  if (await handleTaken(handle)) {
+    return c.json({ error: 'That handle is taken' }, 409);
+  }
 
   try {
     const [updated] = await db

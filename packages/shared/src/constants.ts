@@ -196,29 +196,33 @@ export const ORG_ROLE_RANK: Record<(typeof ORG_ROLE_VALUES)[number], number> = {
 // to someone at it, which proves affiliation rather than ownership.
 export const ORG_ENROLLMENT_MODE_VALUES = ['auto_join', 'request'] as const;
 
-// Org slugs are a namespace at the same level as @handles (lucidity.my/<slug>),
-// so they carry the same route-collision and impersonation risks and get the
-// same treatment: canonical lowercase, a reserved list, a case-insensitive
-// unique index in the DB.
-export const ORG_SLUG_MIN_LENGTH = 2;
-export const ORG_SLUG_MAX_LENGTH = 60;
+// An org's handle sits in the SAME namespace as a user's — lucidity.my/<handle>
+// resolves to either a person or an organization, so the two can never collide.
+// Same treatment as user handles: canonical lowercase, a reserved list, a
+// case-insensitive unique index. The cross-table check lives in the API, since
+// no single index can span users and organizations.
+//
+// Hyphens rather than underscores, because that's what company names look like
+// — and since the charsets differ, 'open-core' can never shadow a user handle.
+export const ORG_HANDLE_MIN_LENGTH = 2;
+export const ORG_HANDLE_MAX_LENGTH = 60;
 
 // Hyphens rather than underscores, matching what people expect of a company URL.
 // No leading/trailing hyphen and no doubles, so 'neucleosoft' and '-neuc--soft-'
 // can't both exist and read as the same thing.
-export const ORG_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const ORG_HANDLE_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**
- * Reserved org slugs. Shares the handle list — an org named @support is exactly
+ * Reserved org handles. Shares the handle list — an org named @support is exactly
  * the impersonation surface a user named @support would be — plus the words that
  * would collide with a top-level route.
  */
-export const ORG_SLUG_RESERVED = [...HANDLE_RESERVED, 'org', 'orgs', 'new', 'join'] as const;
+export const ORG_HANDLE_RESERVED = [...HANDLE_RESERVED, 'org', 'orgs', 'new', 'join'] as const;
 
-/** Canonical form of an org slug: trims, lowercases, spaces and underscores to
- *  hyphens, drops anything else, collapses runs. Deriving a slug from a company
+/** Canonical form of an org handle: trims, lowercases, spaces and underscores to
+ *  hyphens, drops anything else, collapses runs. Deriving a handle from a company
  *  name goes through here, so "Neucleosoft LLP" becomes 'neucleosoft-llp'. */
-export function normalizeOrgSlug(input: string): string {
+export function normalizeOrgHandle(input: string): string {
   return input
     .trim()
     .toLowerCase()
@@ -226,13 +230,13 @@ export function normalizeOrgSlug(input: string): string {
     .replace(/[^a-z0-9-]/g, '')
     .replace(/-+/g, '-')
     .replace(/^-|-$/g, '')
-    .slice(0, ORG_SLUG_MAX_LENGTH)
+    .slice(0, ORG_HANDLE_MAX_LENGTH)
     .replace(/-$/, '');
 }
 
-/** Whether an org slug is reserved. Expects an already-normalised slug. */
-export function isReservedOrgSlug(slug: string): boolean {
-  return (ORG_SLUG_RESERVED as readonly string[]).includes(slug);
+/** Whether an org handle is reserved. Expects an already-normalised handle. */
+export function isReservedOrgHandle(handle: string): boolean {
+  return (ORG_HANDLE_RESERVED as readonly string[]).includes(handle);
 }
 
 /**

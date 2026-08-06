@@ -42,6 +42,8 @@ import {
 } from '@/hooks/useConnections';
 import { useOpenConversation } from '@/hooks/useConversations';
 import { Monogram } from '@/components/native/Monogram';
+import { OrgRoleChip } from '@/components/native/OrgChips';
+import { useUserOrganizations } from '@/hooks/useOrganizations';
 import type { ConnectionWithUser, ProjectAccess } from '@lucidity/shared';
 
 const MUTED = '#8E8E93';
@@ -157,6 +159,7 @@ export default function ProfileScreen() {
   const openConversation = useOpenConversation();
 
   const person = lookup.data;
+  const { data: orgs = [] } = useUserOrganizations(person?.handle ?? undefined);
 
   // Pulled out of the memo so its deps are plain arrays. Referencing `accepted.data`
   // only inside a `typeof` annotation still counts as reading `accepted`, which the
@@ -345,6 +348,29 @@ export default function ProfileScreen() {
                       ) : null}
                     </VStack>
                   </Section>
+
+                  {orgs.length > 0 ? (
+                    <Section title="Organizations">
+                      {orgs.map((o) => (
+                        <Button
+                          key={o.id}
+                          onPress={() => router.push(`/org/${o.handle}`)}
+                          modifiers={[buttonStyle('plain')]}>
+                          <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
+                            <Monogram
+                              name={o.name}
+                              handle={o.handle}
+                              avatarUrl={o.avatarUrl}
+                              size={28}
+                            />
+                            <UIText>{o.name}</UIText>
+                            <Spacer />
+                            <OrgRoleChip role={o.role} />
+                          </HStack>
+                        </Button>
+                      ))}
+                    </Section>
+                  ) : null}
 
                   {action ? (
                     <Section>
