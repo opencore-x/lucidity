@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Alert } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   Host,
@@ -28,9 +29,10 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import { Monogram } from '@/components/native/Monogram';
 import { OrgRoleChip, ProjectVisibilityChip } from '@/components/native/OrgChips';
-import { useOrganizationProfile } from '@/hooks/useOrganizations';
+import { useOrganizationProfile, useLeaveOrganization } from '@/hooks/useOrganizations';
 
 const MUTED = '#8E8E93';
+const DESTRUCTIVE = '#FF3B30';
 
 /**
  * An organization's page, at /org/<handle> — the GitHub-shaped one.
@@ -50,12 +52,39 @@ export default function OrgProfileScreen() {
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
 
   const { data: org, isLoading, refetch } = useOrganizationProfile(handle);
+  const leave = useLeaveOrganization();
 
   const onRefresh = React.useCallback(async () => {
     await refetch();
   }, [refetch]);
 
   const isAdmin = org?.viewerRole === 'owner' || org?.viewerRole === 'admin';
+
+  /**
+   * Leaving is a real exit, so it asks first and says what it costs. The server
+   * refuses the last owner — surfaced rather than swallowed, since "nothing
+   * happened" is the worst possible answer to tapping this.
+   */
+  const handleLeave = React.useCallback(() => {
+    if (!org) return;
+    Alert.alert(
+      `Leave ${org.name}?`,
+      'You lose access to its projects. Anything you created stays, and your own inbox, journal and notes are untouched.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Leave',
+          style: 'destructive',
+          onPress: () =>
+            leave.mutate(org.id, {
+              onSuccess: () => router.back(),
+              onError: (e: unknown) =>
+                Alert.alert('Could not leave', (e as Error)?.message ?? 'Try again'),
+            }),
+        },
+      ]
+    );
+  }, [org, leave, router]);
 
   if (!org) {
     return (
@@ -188,6 +217,25 @@ export default function OrgProfileScreen() {
               </UIText>
             ) : null}
           </Section>
+
+          {org.viewerRole ? (
+            <Section>
+              <Button onPress={handleLeave} modifiers={[buttonStyle('plain')]}>
+                <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
+                  <Image
+                    systemName="rectangle.portrait.and.arrow.right"
+                    size={17}
+                    color={DESTRUCTIVE}
+                    modifiers={[frame({ width: 26, alignment: 'center' })]}
+                  />
+                  <UIText modifiers={[foregroundStyle(DESTRUCTIVE)]}>
+                    Leave organization
+                  </UIText>
+                  <Spacer />
+                </HStack>
+              </Button>
+            </Section>
+          ) : null}
 
           {isAdmin ? (
             <Section>

@@ -14,6 +14,8 @@ import {
   HStack,
   Image,
   Text as UIText,
+  Button,
+  Spacer,
 } from '@expo/ui/swift-ui';
 import { useCollapsingTitle } from '@/lib/collapsingTitle';
 import {
@@ -28,6 +30,7 @@ import {
   lineLimit,
   scrollDismissesKeyboard,
   padding,
+  buttonStyle,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
@@ -39,6 +42,9 @@ import { TaskComposer } from '@/components/native/TaskComposer';
 import { ListBottomInset } from '@/components/native/ListBottomInset';
 import { useTasks, useCreateTask } from '@/hooks/useTasks';
 import { useProjects } from '@/hooks/useProjects';
+import { useOrganizations } from '@/hooks/useOrganizations';
+import { Monogram } from '@/components/native/Monogram';
+import { OrgRoleChip } from '@/components/native/OrgChips';
 import type { Task, Project } from '@lucidity/shared';
 
 const MUTED_GRAY = '#8E8E93';
@@ -92,6 +98,7 @@ export default function SearchScreen() {
   const createTask = useCreateTask();
 
   const projects = React.useMemo(() => allProjects.filter((p) => !p.isArchived), [allProjects]);
+  const { data: orgs = [] } = useOrganizations();
   const isLoading = tasksLoading || projectsLoading;
 
   // `query` holds the *committed* (debounced) search text used for filtering.
@@ -123,6 +130,21 @@ export default function SearchScreen() {
           (task.taskNumber != null && String(task.taskNumber).includes(q)))
     );
   }, [tasks, query]);
+
+  /**
+   * Organizations you belong to, matched on name or handle.
+   *
+   * Only yours — searching shouldn't be a way to enumerate every org on
+   * Lucidity. Someone looking for one they're not in has its handle, and
+   * /org/<handle> is the route for that.
+   */
+  const filteredOrgs = React.useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    return orgs.filter(
+      (o) => o.name.toLowerCase().includes(q) || o.handle.toLowerCase().includes(q)
+    );
+  }, [orgs, query]);
 
   const filteredProjects = React.useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -202,7 +224,11 @@ export default function SearchScreen() {
   }
 
   const hasQuery = query.trim().length > 0;
-  const noResults = hasQuery && filteredTasks.length === 0 && filteredProjects.length === 0;
+  const noResults =
+    hasQuery &&
+    filteredTasks.length === 0 &&
+    filteredProjects.length === 0 &&
+    filteredOrgs.length === 0;
 
   return (
     <>
@@ -227,6 +253,31 @@ export default function SearchScreen() {
               ]}>
               {hasQuery ? (
                 <>
+                  {filteredOrgs.length > 0 ? (
+                    <Section title={`Organizations (${filteredOrgs.length})`}>
+                      {filteredOrgs.map((org) => (
+                        <Button
+                          key={org.id}
+                          onPress={() => router.push(`/org/${org.handle}`)}
+                          modifiers={[buttonStyle('plain')]}>
+                          <HStack
+                            spacing={12}
+                            modifiers={[contentShape(shapes.rectangle())]}>
+                            <Monogram
+                              name={org.name}
+                              handle={org.handle}
+                              avatarUrl={org.avatarUrl}
+                              size={28}
+                            />
+                            <UIText>{org.name}</UIText>
+                            <Spacer />
+                            {org.viewerRole ? <OrgRoleChip role={org.viewerRole} /> : null}
+                          </HStack>
+                        </Button>
+                      ))}
+                    </Section>
+                  ) : null}
+
                   {filteredProjects.length > 0 ? (
                     <Section title={`Projects (${filteredProjects.length})`}>
                       {filteredProjects.map((project) => (

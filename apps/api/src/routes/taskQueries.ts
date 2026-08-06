@@ -1,6 +1,17 @@
 import { Hono } from 'hono';
 import { db } from '../lib/db.js';
-import { tasks, projects, comments, eq, and, inArray, isNull, sql } from '@lucidity/db';
+import {
+  tasks,
+  projects,
+  comments,
+  organizations,
+  organizationMembers,
+  eq,
+  and,
+  inArray,
+  isNull,
+  sql,
+} from '@lucidity/db';
 import { getCurrentUser } from '../lib/auth.js';
 import { withAssignees } from '../lib/assignees.js';
 import {
@@ -201,7 +212,7 @@ searchRouter.get('/search', async (c) => {
   const q = c.req.query('q')?.trim();
 
   if (!q) {
-    return c.json({ tasks: [], projects: [] });
+    return c.json({ tasks: [], projects: [], organizations: [] });
   }
 
   const pattern = `%${q}%`;
@@ -211,7 +222,7 @@ searchRouter.get('/search', async (c) => {
   const projectScope =
     accessibleIds.length > 0 ? inArray(projects.id, accessibleIds) : sql`false`;
 
-  const [titleDescTasks, commentMatches, matchedProjects] = await Promise.all([
+  const [titleDescTasks, commentMatches, matchedProjects, matchedOrgs] = await Promise.all([
     db
       .select()
       .from(tasks)
@@ -236,6 +247,28 @@ searchRouter.get('/search', async (c) => {
       .where(and(projectScope, sql`${projects.name} ILIKE ${pattern}`))
       .orderBy(sql`${projects.createdAt} DESC`)
       .limit(20),
+    // Organizations you belong to. Scoped to yours rather than searching every
+    // org in the database — a name search shouldn't be a way to enumerate who
+    // else uses Lucidity. Someone looking for an org they're NOT in has its
+    // handle, and /org/<handle> is the route for that.
+    db
+      .select({
+        id: organizations.id,
+        name: organizations.name,
+        handle: organizations.handle,
+        avatarUrl: organizations.avatarUrl,
+        role: organizationMembers.role,
+      })
+      .from(organizationMembers)
+      .innerJoin(organizations, eq(organizationMembers.organizationId, organizations.id))
+      .where(
+        and(
+          eq(organizationMembers.userId, user.id),
+          isNull(organizationMembers.suspendedAt),
+          sql`(${organizations.name} ILIKE ${pattern} OR ${organizations.handle} ILIKE ${pattern})`,
+        ),
+      )
+      .limit(10),
   ]);
 
   const ql = q.toLowerCase();
@@ -257,7 +290,11 @@ searchRouter.get('/search', async (c) => {
     });
   }
 
-  return c.json({ tasks: [...byId.values()], projects: matchedProjects });
+  return c.json({
+    tasks: [...byId.values()],
+    projects: matchedProjects,
+    organizations: matchedOrgs,
+  });
 });
 
 export { taskQueryRouter, searchRouter };

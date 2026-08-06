@@ -166,6 +166,26 @@ export function useSuspendMember(id: string) {
   });
 }
 
+/**
+ * Leave an organization.
+ *
+ * The server refuses if you're its last owner, since an org with nobody able to
+ * administer it is unrecoverable. Invalidates broadly because leaving changes
+ * which projects and tasks you can see, not just which orgs you're in.
+ */
+export function useLeaveOrganization() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => organizationsApi.leave(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: orgsKey });
+      queryClient.invalidateQueries({ queryKey: ['organizations', 'profile'] });
+      queryClient.invalidateQueries({ queryKey: ['projects'] });
+      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+    },
+  });
+}
+
 export function useMembershipRequests(id: string | undefined) {
   return useQuery({
     queryKey: requestsKey(id ?? ''),
