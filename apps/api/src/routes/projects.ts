@@ -116,7 +116,10 @@ router.delete('/:id', async (c) => {
   const user = await getCurrentUser(c);
   const id = c.req.param('id');
 
-  await assertProjectAccess(user.id, id, 'write');
+  // Owner-only, matching /visibility. 'write' would have let any `edit` member
+  // permanently destroy the owner's project and every task in it, including
+  // tasks they never authored.
+  await assertProjectOwner(user.id, id);
 
   // Deleting the project removes all its tasks regardless of author.
   await db.delete(tasks).where(eq(tasks.projectId, id));

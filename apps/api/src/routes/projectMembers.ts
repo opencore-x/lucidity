@@ -9,7 +9,7 @@ import {
   classifyInvitee,
 } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
-import { assertProjectAccess, assertProjectOwner } from '../lib/authz.js';
+import { assertProjectMembership, assertProjectOwner } from '../lib/authz.js';
 
 const router = new Hono();
 
@@ -21,11 +21,14 @@ const UpdateAccessSchema = z.object({
   access: z.enum(MEMBER_ACCESS_VALUES),
 });
 
-// GET /api/projects/:id/members — anyone with read access sees the roster.
+// GET /api/projects/:id/members — the roster is for people ON the project.
+// Gating this on read access would have leaked it (and every member's email) to
+// every signed-in user for any project set to `visibility: 'public'`, which is
+// the same guard rail users.ts:98 already draws around email.
 router.get('/:id/members', async (c) => {
   const user = await getCurrentUser(c);
   const projectId = c.req.param('id');
-  await assertProjectAccess(user.id, projectId, 'read');
+  await assertProjectMembership(user.id, projectId);
 
   const members = await db
     .select({
@@ -34,7 +37,6 @@ router.get('/:id/members', async (c) => {
       invitedBy: projectMembers.invitedBy,
       createdAt: projectMembers.createdAt,
       name: users.name,
-      email: users.email,
       avatarUrl: users.avatarUrl,
       handle: users.handle,
     })
