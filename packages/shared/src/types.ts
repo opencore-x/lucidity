@@ -202,6 +202,7 @@ export type OrganizationPreview = z.infer<typeof OrganizationPreviewSchema>;
 
 export type OrgRole = (typeof ORG_ROLE_VALUES)[number];
 export type OrgEnrollmentMode = (typeof ORG_ENROLLMENT_MODE_VALUES)[number];
+export type { OrgCapability } from './constants.js';
 
 // Social (M4). Handle-bearing inputs use z.input because HandleSchema *transforms*
 // (normalises case, strips '@'), so the caller's type is a plain string while the

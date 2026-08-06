@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   ORG_ROLE_VALUES,
   ORG_ENROLLMENT_MODE_VALUES,
+  ORG_CAPABILITY_VALUES,
   ORG_SLUG_PATTERN,
   ORG_SLUG_MIN_LENGTH,
   ORG_SLUG_MAX_LENGTH,
@@ -50,6 +51,20 @@ export const UpdateOrganizationSchema = z.object({
   name: z.string().min(1).max(255).optional(),
   avatarUrl: z.string().nullable().optional(),
 });
+
+/**
+ * The capability→minimum-role map, plus how the shared join link behaves.
+ * Every key optional: a PATCH merges rather than replaces, so an older client
+ * can't reset a capability it doesn't know how to render.
+ */
+export const UpdateOrganizationSettingsSchema = z
+  .object({
+    linkJoinMode: z.enum(ORG_ENROLLMENT_MODE_VALUES).optional(),
+    ...Object.fromEntries(
+      ORG_CAPABILITY_VALUES.map((k) => [k, z.enum(ORG_ROLE_VALUES).optional()]),
+    ),
+  })
+  .strict();
 
 /** A member enriched with the joined user identity. No email — see projectMember.ts. */
 export const OrganizationMemberWithUserSchema = z.object({

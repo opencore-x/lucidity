@@ -21,6 +21,7 @@ import {
 import {
   CreateOrganizationSchema,
   UpdateOrganizationSchema,
+  UpdateOrganizationSettingsSchema,
   InviteOrganizationMemberSchema,
   UpdateOrganizationMemberSchema,
   classifyInvitee,
@@ -28,6 +29,9 @@ import {
   normalizeOrgSlug,
   isReservedOrgSlug,
   ORG_SLUG_MAX_LENGTH,
+  ORG_CAPABILITY_DEFAULTS,
+  orgCapabilityAllows,
+  type OrgCapability,
   type OrgRole,
 } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
@@ -79,6 +83,26 @@ async function reserveSlug(desired: string): Promise<string> {
   }
   // 50 collisions on one name is not a real user, it's a script.
   throw forbiddenError('Could not find a free name, try a different one');
+}
+
+/**
+ * Gate on the org's capability map rather than a hardcoded role, so an admin can
+ * open a capability up (or lock it down) without a deploy.
+ */
+async function assertCapability(
+  userId: string,
+  organizationId: string,
+  capability: OrgCapability,
+): Promise<OrgRole> {
+  const role = await assertOrgRole(userId, organizationId, 'guest');
+  const [org] = await db
+    .select({ settings: organizations.settings })
+    .from(organizations)
+    .where(eq(organizations.id, organizationId));
+  if (!orgCapabilityAllows(org?.settings, capability, role)) {
+    throw forbiddenError('You do not have permission to do that');
+  }
+  return role;
 }
 
 /** A bearer credential for joining, so it wants real entropy, not a uuid. */
@@ -340,7 +364,7 @@ router.get('/:id', async (c) => {
 router.patch('/:id', async (c) => {
   const user = await getCurrentUser(c);
   const id = c.req.param('id');
-  await assertOrgRole(user.id, id, 'admin');
+  await assertCapability(user.id, id, 'orgSettings');
 
   const parsed = UpdateOrganizationSchema.safeParse(await c.req.json());
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
@@ -358,7 +382,7 @@ router.patch('/:id', async (c) => {
 router.post('/:id/invite-link/reset', async (c) => {
   const user = await getCurrentUser(c);
   const id = c.req.param('id');
-  await assertOrgRole(user.id, id, 'admin');
+  await assertCapability(user.id, id, 'inviteLink');
 
   const [org] = await db
     .update(organizations)
@@ -399,7 +423,7 @@ router.get('/:id/members', async (c) => {
 router.post('/:id/members', async (c) => {
   const user = await getCurrentUser(c);
   const id = c.req.param('id');
-  await assertOrgRole(user.id, id, 'admin');
+  await assertCapability(user.id, id, 'invitations');
 
   const parsed = InviteOrganizationMemberSchema.safeParse(await c.req.json());
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
@@ -645,7 +669,7 @@ router.get('/:id/domains', async (c) => {
 router.post('/:id/domains', async (c) => {
   const user = await getCurrentUser(c);
   const id = c.req.param('id');
-  await assertOrgRole(user.id, id, 'admin');
+  await assertCapability(user.id, id, 'domainManagement');
 
   const parsed = CreateOrganizationDomainSchema.safeParse(await c.req.json());
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
@@ -801,6 +825,52 @@ router.post('/:id/members/:userId/unsuspend', async (c) => {
 
   if (!member) throw notFoundError('Not a member of this organization');
   return c.json(member);
+});
+
+// GET /api/organizations/:id/settings — the capability map, with defaults filled in.
+router.get('/:id/settings', async (c) => {
+  const user = await getCurrentUser(c);
+  const id = c.req.param('id');
+  await assertOrgRole(user.id, id, 'guest');
+
+  const [org] = await db
+    .select({ settings: organizations.settings })
+    .from(organizations)
+    .where(eq(organizations.id, id));
+  const stored = (org?.settings ?? {}) as Record<string, unknown>;
+
+  return c.json({
+    ...ORG_CAPABILITY_DEFAULTS,
+    ...stored,
+    linkJoinMode: stored.linkJoinMode ?? 'request',
+  });
+});
+
+// PATCH /api/organizations/:id/settings
+router.patch('/:id/settings', async (c) => {
+  const user = await getCurrentUser(c);
+  const id = c.req.param('id');
+  await assertCapability(user.id, id, 'orgSettings');
+
+  const parsed = UpdateOrganizationSettingsSchema.safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+  const [org] = await db
+    .select({ settings: organizations.settings })
+    .from(organizations)
+    .where(eq(organizations.id, id));
+
+  // Merge rather than replace, so a client that knows about fewer capabilities
+  // than the server can't silently reset the ones it doesn't render.
+  const merged = { ...((org?.settings ?? {}) as object), ...parsed.data };
+
+  const [updated] = await db
+    .update(organizations)
+    .set({ settings: merged, updatedAt: new Date() })
+    .where(eq(organizations.id, id))
+    .returning({ settings: organizations.settings });
+
+  return c.json(updated?.settings ?? merged);
 });
 
 // POST /api/organizations/:id/leave

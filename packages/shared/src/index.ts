@@ -51,6 +51,9 @@ export {
   ORG_SLUG_RESERVED,
   normalizeOrgSlug,
   isReservedOrgSlug,
+  ORG_CAPABILITY_DEFAULTS,
+  ORG_CAPABILITY_VALUES,
+  orgCapabilityAllows,
 } from './constants.js';
 export type {
   AgentMode,
@@ -168,6 +171,7 @@ export {
   OrganizationSchema,
   CreateOrganizationSchema,
   UpdateOrganizationSchema,
+  UpdateOrganizationSettingsSchema,
   OrganizationMemberWithUserSchema,
   InviteOrganizationMemberSchema,
   UpdateOrganizationMemberSchema,
@@ -258,6 +262,7 @@ export type {
   OrganizationPreview,
   OrgRole,
   OrgEnrollmentMode,
+  OrgCapability,
   InviteProjectMember,
   ProjectVisibility,
   MemberAccess,
