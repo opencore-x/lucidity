@@ -320,6 +320,28 @@ router.get('/by-handle/:handle', async (c) => {
     )
     .orderBy(projects.name);
 
+  // Open task counts, so a project row says something. One grouped query rather
+  // than one per project — an org with thirty projects shouldn't cost thirty
+  // round trips on a page that's mostly a header.
+  const counts = new Map<string, number>();
+  if (visibleProjects.length > 0) {
+    const rows = await db
+      .select({ projectId: tasks.projectId, open: sql<number>`count(*)::int` })
+      .from(tasks)
+      .where(
+        and(
+          inArray(
+            tasks.projectId,
+            visibleProjects.map((p) => p.id),
+          ),
+          ne(tasks.status, 'completed'),
+          isNull(tasks.parentTaskId),
+        ),
+      )
+      .groupBy(tasks.projectId);
+    for (const r of rows) if (r.projectId) counts.set(r.projectId, r.open);
+  }
+
   const people = await db
     .select({
       userId: organizationMembers.userId,
@@ -348,7 +370,7 @@ router.get('/by-handle/:handle', async (c) => {
     memberCount: people.length,
     // Capped: a profile header wants a handful of faces, not a directory.
     members: people.slice(0, 12),
-    projects: visibleProjects,
+    projects: visibleProjects.map((p) => ({ ...p, openTasks: counts.get(p.id) ?? 0 })),
   });
 });
 

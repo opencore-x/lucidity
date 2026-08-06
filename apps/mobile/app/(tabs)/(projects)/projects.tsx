@@ -240,6 +240,14 @@ export default function ProjectsScreen() {
               ]}>
               {sections.map((section) => (
                 <Section key={section.key} title={section.title}>
+                  {/* A section header with nothing under it reads as broken rather
+                      than empty, and an org you've just made or just joined is
+                      exactly when you'd see one. */}
+                  {section.rows.length === 0 ? (
+                    <Text modifiers={[foregroundStyle(MUTED_GRAY)]}>
+                      No projects here yet
+                    </Text>
+                  ) : null}
                   {section.rows.map((r) => {
                     const isInbox = r.project.id === INBOX_PROJECT_ID;
                     const open = () => router.push(`/project/${r.project.id}`);

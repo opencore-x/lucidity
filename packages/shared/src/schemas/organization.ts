@@ -95,6 +95,8 @@ export const OrganizationProfileSchema = z.object({
       color: z.string().nullable(),
       description: z.string().nullable(),
       visibility: z.enum(['private', 'shared', 'public']),
+      /** Open root tasks — what the row is actually asking about. */
+      openTasks: z.number(),
     }),
   ),
 });
