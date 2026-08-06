@@ -77,6 +77,7 @@ export {
   TaskSchema,
   CreateTaskSchema,
   UpdateTaskSchema,
+  AssigneeIdentitySchema,
 } from './schemas/task.js';
 
 export {
