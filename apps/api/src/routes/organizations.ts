@@ -5,13 +5,13 @@ import { db } from '../lib/db.js';
 import {
   organizations,
   organizationMembers,
-  projects,
+  organizationDomains,
+  membershipRequests,
   users,
   eq,
   and,
-  or,
-  inArray,
   isNull,
+  isNotNull,
   sql,
 } from '@lucidity/db';
 import {
@@ -20,6 +20,7 @@ import {
   InviteOrganizationMemberSchema,
   UpdateOrganizationMemberSchema,
   classifyInvitee,
+  CreateOrganizationDomainSchema,
   normalizeOrgSlug,
   isReservedOrgSlug,
   ORG_SLUG_MAX_LENGTH,
@@ -30,6 +31,30 @@ import { assertOrgRole, orgRoleFor } from '../lib/authz.js';
 import { forbiddenError, notFoundError } from '../lib/errors.js';
 
 const router = new Hono();
+
+/**
+ * Domains nobody may claim, because doing so would hand an org every user on
+ * that provider. Not exhaustive and doesn't need to be — the real guard is that
+ * a domain only counts once verified.
+ */
+const FREE_EMAIL_DOMAINS = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'outlook.com',
+  'hotmail.com',
+  'live.com',
+  'yahoo.com',
+  'yahoo.co.in',
+  'icloud.com',
+  'me.com',
+  'proton.me',
+  'protonmail.com',
+  'aol.com',
+  'gmx.com',
+  'mail.com',
+  'zoho.com',
+  'rediffmail.com',
+]);
 
 /**
  * Pick a free slug near `desired`. Collisions get -2, -3, … rather than an error,
@@ -110,6 +135,183 @@ router.get('/', async (c) => {
     );
 
   return c.json(rows);
+});
+
+/** Members counted for display — suspended people aren't in the room any more. */
+async function memberCount(organizationId: string): Promise<number> {
+  const [{ count }] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(organizationMembers)
+    .where(
+      and(
+        eq(organizationMembers.organizationId, organizationId),
+        isNull(organizationMembers.suspendedAt),
+      ),
+    );
+  return count;
+}
+
+/**
+ * Put someone into an org, or into the queue, depending on how that route is
+ * configured. Returns what actually happened so the client can say either
+ * "you're in" or "we've asked".
+ */
+async function joinOrRequest(
+  organizationId: string,
+  userId: string,
+  mode: 'auto_join' | 'request',
+  source: 'link' | 'domain',
+): Promise<{ status: 'joined' | 'requested' | 'already_member' }> {
+  const existing = await orgRoleFor(userId, organizationId);
+  if (existing) return { status: 'already_member' };
+
+  if (mode === 'auto_join') {
+    await db
+      .insert(organizationMembers)
+      .values({ id: uuidv7(), organizationId, userId, role: 'member' })
+      .onConflictDoNothing();
+    return { status: 'joined' };
+  }
+
+  await db
+    .insert(membershipRequests)
+    .values({ id: uuidv7(), organizationId, userId, source })
+    .onConflictDoNothing();
+  return { status: 'requested' };
+}
+
+// GET /api/organizations/discover — orgs whose verified domain matches my email.
+//
+// This is the screen that makes onboarding self-serve: sign up with a work
+// address and the place you belong is already on screen. Registered before /:id
+// so 'discover' isn't parsed as an id.
+router.get('/discover', async (c) => {
+  const user = await getCurrentUser(c);
+  const domain = user.email.split('@')[1]?.toLowerCase();
+  if (!domain) return c.json([]);
+
+  const rows = await db
+    .select({
+      id: organizations.id,
+      name: organizations.name,
+      slug: organizations.slug,
+      avatarUrl: organizations.avatarUrl,
+      enrollmentMode: organizationDomains.enrollmentMode,
+    })
+    .from(organizationDomains)
+    .innerJoin(organizations, eq(organizationDomains.organizationId, organizations.id))
+    .where(
+      and(
+        eq(organizationDomains.domain, domain),
+        isNotNull(organizationDomains.verifiedAt),
+      ),
+    );
+
+  const previews = [];
+  for (const row of rows) {
+    // Don't offer somewhere they're already in.
+    if (await orgRoleFor(user.id, row.id)) continue;
+    const [pending] = await db
+      .select({ id: membershipRequests.id })
+      .from(membershipRequests)
+      .where(
+        and(
+          eq(membershipRequests.organizationId, row.id),
+          eq(membershipRequests.userId, user.id),
+        ),
+      );
+    previews.push({
+      id: row.id,
+      name: row.name,
+      slug: row.slug,
+      avatarUrl: row.avatarUrl,
+      memberCount: await memberCount(row.id),
+      joinMode: row.enrollmentMode,
+      requestPending: Boolean(pending),
+    });
+  }
+
+  return c.json(previews);
+});
+
+// GET /api/organizations/join/:token — what a join link leads to, before you commit.
+router.get('/join/:token', async (c) => {
+  const user = await getCurrentUser(c);
+  const token = c.req.param('token');
+
+  const [org] = await db
+    .select()
+    .from(organizations)
+    .where(eq(organizations.inviteToken, token));
+  if (!org) throw notFoundError('That invite link is no longer valid');
+
+  const settings = (org.settings ?? {}) as Record<string, unknown>;
+  const mode = settings.linkJoinMode === 'auto_join' ? 'auto_join' : 'request';
+  const [pending] = await db
+    .select({ id: membershipRequests.id })
+    .from(membershipRequests)
+    .where(
+      and(
+        eq(membershipRequests.organizationId, org.id),
+        eq(membershipRequests.userId, user.id),
+      ),
+    );
+
+  return c.json({
+    id: org.id,
+    name: org.name,
+    slug: org.slug,
+    avatarUrl: org.avatarUrl,
+    memberCount: await memberCount(org.id),
+    joinMode: (await orgRoleFor(user.id, org.id)) ? 'invite_only' : mode,
+    requestPending: Boolean(pending),
+  });
+});
+
+// POST /api/organizations/join/:token — take the link.
+//
+// The route that works for everyone. Domain matching only reaches people whose
+// email is on the company's domain, and plenty of a small company's staff use a
+// personal address, so the link is what actually gets a team onboarded.
+router.post('/join/:token', async (c) => {
+  const user = await getCurrentUser(c);
+  const token = c.req.param('token');
+
+  const [org] = await db
+    .select()
+    .from(organizations)
+    .where(eq(organizations.inviteToken, token));
+  if (!org) throw notFoundError('That invite link is no longer valid');
+
+  const settings = (org.settings ?? {}) as Record<string, unknown>;
+  const mode = settings.linkJoinMode === 'auto_join' ? 'auto_join' : 'request';
+  const result = await joinOrRequest(org.id, user.id, mode, 'link');
+
+  return c.json({ ...result, organizationId: org.id, name: org.name });
+});
+
+// POST /api/organizations/:id/request — ask to join one found via /discover.
+router.post('/:id/request', async (c) => {
+  const user = await getCurrentUser(c);
+  const id = c.req.param('id');
+  const domain = user.email.split('@')[1]?.toLowerCase();
+
+  // Only reachable for an org that has verified this person's domain. Without
+  // that check the endpoint would be a way to knock on any org's door by id.
+  const [match] = await db
+    .select({ enrollmentMode: organizationDomains.enrollmentMode })
+    .from(organizationDomains)
+    .where(
+      and(
+        eq(organizationDomains.organizationId, id),
+        eq(organizationDomains.domain, domain ?? ''),
+        isNotNull(organizationDomains.verifiedAt),
+      ),
+    );
+  if (!match) throw notFoundError('Organization not found');
+
+  const result = await joinOrRequest(id, user.id, match.enrollmentMode, 'domain');
+  return c.json(result);
 });
 
 // GET /api/organizations/:id
@@ -331,6 +533,149 @@ router.delete('/:id/members/:userId', async (c) => {
       and(
         eq(organizationMembers.organizationId, id),
         eq(organizationMembers.userId, targetId),
+      ),
+    );
+
+  return c.body(null, 204);
+});
+
+// GET /api/organizations/:id/requests — who is waiting, with enough identity to decide.
+router.get('/:id/requests', async (c) => {
+  const user = await getCurrentUser(c);
+  const id = c.req.param('id');
+  await assertOrgRole(user.id, id, 'admin');
+
+  const rows = await db
+    .select({
+      id: membershipRequests.id,
+      organizationId: membershipRequests.organizationId,
+      userId: membershipRequests.userId,
+      source: membershipRequests.source,
+      createdAt: membershipRequests.createdAt,
+      name: users.name,
+      avatarUrl: users.avatarUrl,
+      handle: users.handle,
+    })
+    .from(membershipRequests)
+    .innerJoin(users, eq(membershipRequests.userId, users.id))
+    .where(eq(membershipRequests.organizationId, id));
+
+  return c.json(rows);
+});
+
+// POST /api/organizations/:id/requests/:userId/approve
+router.post('/:id/requests/:userId/approve', async (c) => {
+  const user = await getCurrentUser(c);
+  const id = c.req.param('id');
+  const targetId = c.req.param('userId');
+  await assertOrgRole(user.id, id, 'admin');
+
+  const [request] = await db
+    .select({ id: membershipRequests.id })
+    .from(membershipRequests)
+    .where(
+      and(
+        eq(membershipRequests.organizationId, id),
+        eq(membershipRequests.userId, targetId),
+      ),
+    );
+  if (!request) throw notFoundError('No pending request');
+
+  const [member] = await db
+    .insert(organizationMembers)
+    .values({
+      id: uuidv7(),
+      organizationId: id,
+      userId: targetId,
+      role: 'member',
+      invitedBy: user.id,
+    })
+    .onConflictDoNothing()
+    .returning();
+
+  // Approving consumes the request — that's why there is no status column.
+  await db.delete(membershipRequests).where(eq(membershipRequests.id, request.id));
+
+  return c.json(member ?? { alreadyMember: true }, 201);
+});
+
+// DELETE /api/organizations/:id/requests/:userId — decline, leaving no record.
+router.delete('/:id/requests/:userId', async (c) => {
+  const user = await getCurrentUser(c);
+  const id = c.req.param('id');
+  const targetId = c.req.param('userId');
+  await assertOrgRole(user.id, id, 'admin');
+
+  await db
+    .delete(membershipRequests)
+    .where(
+      and(
+        eq(membershipRequests.organizationId, id),
+        eq(membershipRequests.userId, targetId),
+      ),
+    );
+
+  return c.body(null, 204);
+});
+
+// GET /api/organizations/:id/domains
+router.get('/:id/domains', async (c) => {
+  const user = await getCurrentUser(c);
+  const id = c.req.param('id');
+  await assertOrgRole(user.id, id, 'admin');
+
+  const rows = await db
+    .select()
+    .from(organizationDomains)
+    .where(eq(organizationDomains.organizationId, id));
+  return c.json(rows);
+});
+
+// POST /api/organizations/:id/domains { domain, enrollmentMode }
+//
+// Verified by affiliation, not ownership: the admin must already hold a verified
+// address on the domain. Emailing a code to an arbitrary address on it is the
+// next step and needs an email provider, which this repo doesn't have yet. DNS
+// claiming is deliberately not built — it's a defensive enterprise feature
+// (blocking shadow IT) rather than something that helps anyone get onboarded.
+router.post('/:id/domains', async (c) => {
+  const user = await getCurrentUser(c);
+  const id = c.req.param('id');
+  await assertOrgRole(user.id, id, 'admin');
+
+  const parsed = CreateOrganizationDomainSchema.safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+  const { domain, enrollmentMode } = parsed.data;
+  if (FREE_EMAIL_DOMAINS.has(domain)) {
+    return c.json({ error: 'That is a public email provider, not a company domain' }, 400);
+  }
+
+  const ownDomain = user.email.split('@')[1]?.toLowerCase();
+  const verifiedAt = ownDomain === domain ? new Date() : null;
+
+  const [row] = await db
+    .insert(organizationDomains)
+    .values({ id: uuidv7(), organizationId: id, domain, enrollmentMode, verifiedAt })
+    .onConflictDoNothing()
+    .returning();
+
+  if (!row) return c.json({ error: 'Already added' }, 409);
+  return c.json(row, 201);
+});
+
+// DELETE /api/organizations/:id/domains/:domainId
+router.delete('/:id/domains/:domainId', async (c) => {
+  const user = await getCurrentUser(c);
+  const id = c.req.param('id');
+  await assertOrgRole(user.id, id, 'admin');
+
+  await db
+    .delete(organizationDomains)
+    .where(
+      and(
+        eq(organizationDomains.organizationId, id),
+        eq(organizationDomains.id, c.req.param('domainId')),
       ),
     );
 
