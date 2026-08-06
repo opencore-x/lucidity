@@ -25,6 +25,7 @@ import {
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import { Monogram } from '@/components/native/Monogram';
+import { OrgRoleChip } from '@/components/native/OrgChips';
 import {
   useOrganizations,
   useDiscoverableOrganizations,
@@ -34,13 +35,6 @@ import {
 import type { Organization, OrganizationPreview } from '@lucidity/shared';
 
 const MUTED = '#8E8E93';
-
-const ROLE_LABEL: Record<string, string> = {
-  owner: 'Owner',
-  admin: 'Admin',
-  member: 'Member',
-  guest: 'Guest',
-};
 
 function OrgRow({
   org,
@@ -56,16 +50,15 @@ function OrgRow({
       {/* contentShape or only the text and avatar are live — a Spacer's gap is
           dead to touch in a plain Button, which is most of the row. */}
       <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
-        <Monogram name={org.name} handle={org.slug} avatarUrl={org.avatarUrl} size={28} />
+        <Monogram name={org.name} handle={org.handle} avatarUrl={org.avatarUrl} size={28} />
         <VStack alignment="leading" spacing={1}>
           <Text>{org.name}</Text>
-          {org.viewerRole ? (
-            <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED)]}>
-              {ROLE_LABEL[org.viewerRole] ?? org.viewerRole}
-            </Text>
-          ) : null}
+          <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED)]}>
+            {`@${org.handle}`}
+          </Text>
         </VStack>
         <Spacer />
+        {org.viewerRole ? <OrgRoleChip role={org.viewerRole} /> : null}
         <Image systemName="chevron.right" size={13} color={chevron} />
       </HStack>
     </Button>
@@ -95,7 +88,7 @@ function DiscoverRow({
     <HStack spacing={12}>
       <Monogram
         name={preview.name}
-        handle={preview.slug}
+        handle={preview.handle}
         avatarUrl={preview.avatarUrl}
         size={28}
       />
@@ -139,7 +132,7 @@ export default function OrganizationsScreen() {
     await Promise.all([refetchOrgs(), refetchDiscover()]);
   }, [refetchOrgs, refetchDiscover]);
 
-  // One question. The slug is derived from the name server-side and can be
+  // One question. The handle is derived from the name server-side and can be
   // edited after — asking for both up front is the step Linear removed.
   const handleCreate = React.useCallback(() => {
     Alert.prompt(
@@ -197,7 +190,7 @@ export default function OrganizationsScreen() {
                   key={org.id}
                   org={org}
                   chevron={chevron}
-                  onPress={() => router.push(`/organizations/${org.id}`)}
+                  onPress={() => router.push(`/org/${org.handle}`)}
                 />
               ))}
             </Section>

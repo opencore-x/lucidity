@@ -31,6 +31,7 @@ import {
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { Monogram } from '@/components/native/Monogram';
+import { EditableField } from '@/components/native/EditableField';
 import {
   useOrganization,
   useOrganizationMembers,
@@ -40,9 +41,10 @@ import {
   useSetOrganizationRole,
   useSuspendMember,
   useResetInviteLink,
+  useUpdateOrganization,
 } from '@/hooks/useOrganizations';
 import { useMyUserId } from '@/hooks/useMe';
-import { ORG_ROLE_VALUES, type OrgRole } from '@lucidity/shared';
+import { ORG_ROLE_VALUES, type OrgRole, type UpdateOrganization } from '@lucidity/shared';
 
 const MUTED = '#8E8E93';
 
@@ -78,8 +80,20 @@ export default function OrganizationScreen() {
   const setRole = useSetOrganizationRole(id);
   const suspend = useSuspendMember(id);
   const resetLink = useResetInviteLink(id);
+  const updateOrg = useUpdateOrganization(id);
 
   const [identifier, setIdentifier] = React.useState('');
+
+  // Every identity field goes through here so a rejected handle (taken, reserved,
+  // malformed) says so rather than silently reverting the field.
+  const commitUpdate = React.useCallback(
+    (data: UpdateOrganization) =>
+      updateOrg.mutate(data, {
+        onError: (e: unknown) =>
+          Alert.alert('Could not save', (e as Error)?.message ?? 'Try again'),
+      }),
+    [updateOrg]
+  );
 
   const isAdmin = org?.viewerRole === 'owner' || org?.viewerRole === 'admin';
 
@@ -152,6 +166,56 @@ export default function OrganizationScreen() {
       <Stack.Screen options={{ title: org.name }} />
       <Host style={{ flex: 1 }} colorScheme={scheme}>
         <List modifiers={[listStyle('insetGrouped'), refreshable(onRefresh)]}>
+          {isAdmin ? (
+            <Section
+              title="Identity"
+              footer={
+                <Text>
+                  The handle is the organization&apos;s address — lucidity.my/
+                  {org.handle} — and shares one namespace with people&apos;s handles, so
+                  no two can be the same.
+                </Text>
+              }>
+              <EditableField
+                key={`name-${org.name}`}
+                value={org.name}
+                placeholder="Name"
+                onCommit={(name) => {
+                  const t = name.trim();
+                  if (t && t !== org.name) commitUpdate({ name: t });
+                }}
+              />
+              <EditableField
+                key={`handle-${org.handle}`}
+                value={org.handle}
+                placeholder="handle"
+                onCommit={(handle) => {
+                  const t = handle.trim().replace(/^@+/, '');
+                  if (t && t !== org.handle) commitUpdate({ handle: t });
+                }}
+              />
+              <EditableField
+                key={`desc-${org.description ?? ''}`}
+                value={org.description ?? ''}
+                allowEmpty
+                multiline
+                placeholder="What is this organization?"
+                onCommit={(description) =>
+                  commitUpdate({ description: description.trim() || null })
+                }
+              />
+              <EditableField
+                key={`avatar-${org.avatarUrl ?? ''}`}
+                value={org.avatarUrl ?? ''}
+                allowEmpty
+                placeholder="Logo image URL"
+                onCommit={(avatarUrl) =>
+                  commitUpdate({ avatarUrl: avatarUrl.trim() || null })
+                }
+              />
+            </Section>
+          ) : null}
+
           {isAdmin && requests.length > 0 ? (
             <Section
               title={`Waiting to join (${requests.length})`}

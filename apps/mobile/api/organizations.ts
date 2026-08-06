@@ -9,6 +9,8 @@ import type {
   CreateOrganizationDomain,
   MembershipRequestWithUser,
   OrganizationPreview,
+  OrganizationProfile,
+  UserOrganization,
   OrgRole,
 } from '@lucidity/shared';
 
@@ -22,6 +24,14 @@ export const organizationsApi = {
   list: () => apiClient<Organization[]>('/api/organizations'),
 
   get: (id: string) => apiClient<Organization>(`/api/organizations/${id}`),
+
+  /** The public profile, by handle — what /org/<handle> renders. */
+  profile: (handle: string) =>
+    apiClient<OrganizationProfile>(`/api/organizations/by-handle/${handle}`),
+
+  /** Which orgs a person belongs to, for their profile. */
+  forUser: (userHandle: string) =>
+    apiClient<UserOrganization[]>(`/api/users/by-handle/${userHandle}/organizations`),
 
   create: (data: CreateOrganization) =>
     apiClient<Organization>('/api/organizations', {

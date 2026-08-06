@@ -26,9 +26,9 @@ import {
   UpdateOrganizationMemberSchema,
   classifyInvitee,
   CreateOrganizationDomainSchema,
-  normalizeOrgSlug,
-  isReservedOrgSlug,
-  ORG_SLUG_MAX_LENGTH,
+  normalizeOrgHandle,
+  isReservedOrgHandle,
+  ORG_HANDLE_MAX_LENGTH,
   ORG_CAPABILITY_DEFAULTS,
   orgCapabilityAllows,
   type OrgCapability,
@@ -65,21 +65,39 @@ const FREE_EMAIL_DOMAINS = new Set([
 ]);
 
 /**
- * Pick a free slug near `desired`. Collisions get -2, -3, … rather than an error,
- * because the slug is derived from the company name and a second "Acme" should
- * not be a dead end in a signup flow.
+ * Is this handle already taken, by an organization OR by a person?
+ *
+ * One namespace: lucidity.my/<handle> has to resolve to exactly one thing, so an
+ * org can't claim a name a user holds and vice versa. No single UNIQUE index can
+ * span two tables, so this check is the enforcement and it has to be used by
+ * both sides — see users.ts for the mirror.
  */
-async function reserveSlug(desired: string): Promise<string> {
+export async function handleTaken(candidate: string): Promise<boolean> {
+  const [org] = await db
+    .select({ id: organizations.id })
+    .from(organizations)
+    .where(sql`lower(${organizations.handle}) = ${candidate}`);
+  if (org) return true;
+
+  const [user] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(sql`lower(${users.handle}) = ${candidate}`);
+  return Boolean(user);
+}
+
+/**
+ * Pick a free handle near `desired`. Collisions get -2, -3, … rather than an
+ * error, because the handle is derived from the company name and a second "Acme"
+ * should not be a dead end in a signup flow.
+ */
+async function reserveHandle(desired: string): Promise<string> {
   const base = desired || 'org';
   for (let n = 1; n < 50; n++) {
     const candidate =
-      n === 1 ? base : `${base.slice(0, ORG_SLUG_MAX_LENGTH - 4)}-${n}`;
-    if (isReservedOrgSlug(candidate)) continue;
-    const [taken] = await db
-      .select({ id: organizations.id })
-      .from(organizations)
-      .where(sql`lower(${organizations.slug}) = ${candidate}`);
-    if (!taken) return candidate;
+      n === 1 ? base : `${base.slice(0, ORG_HANDLE_MAX_LENGTH - 4)}-${n}`;
+    if (isReservedOrgHandle(candidate)) continue;
+    if (!(await handleTaken(candidate))) return candidate;
   }
   // 50 collisions on one name is not a real user, it's a script.
   throw forbiddenError('Could not find a free name, try a different one');
@@ -110,14 +128,14 @@ function newInviteToken(): string {
   return randomBytes(24).toString('base64url');
 }
 
-// POST /api/organizations { name, slug? }
+// POST /api/organizations { name, handle? }
 router.post('/', async (c) => {
   const user = await getCurrentUser(c);
   const parsed = CreateOrganizationSchema.safeParse(await c.req.json());
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
   // Derive from the name when not given — the create form asks one question.
-  const slug = await reserveSlug(parsed.data.slug ?? normalizeOrgSlug(parsed.data.name));
+  const handle = await reserveHandle(parsed.data.handle ?? normalizeOrgHandle(parsed.data.name));
 
   const id = uuidv7();
   const [org] = await db
@@ -125,7 +143,7 @@ router.post('/', async (c) => {
     .values({
       id,
       name: parsed.data.name,
-      slug,
+      handle,
       createdBy: user.id,
       inviteToken: newInviteToken(),
     })
@@ -149,7 +167,7 @@ router.get('/', async (c) => {
     .select({
       id: organizations.id,
       name: organizations.name,
-      slug: organizations.slug,
+      handle: organizations.handle,
       avatarUrl: organizations.avatarUrl,
       createdBy: organizations.createdBy,
       createdAt: organizations.createdAt,
@@ -222,7 +240,7 @@ router.get('/discover', async (c) => {
     .select({
       id: organizations.id,
       name: organizations.name,
-      slug: organizations.slug,
+      handle: organizations.handle,
       avatarUrl: organizations.avatarUrl,
       enrollmentMode: organizationDomains.enrollmentMode,
     })
@@ -251,7 +269,7 @@ router.get('/discover', async (c) => {
     previews.push({
       id: row.id,
       name: row.name,
-      slug: row.slug,
+      handle: row.handle,
       avatarUrl: row.avatarUrl,
       memberCount: await memberCount(row.id),
       joinMode: row.enrollmentMode,
@@ -260,6 +278,78 @@ router.get('/discover', async (c) => {
   }
 
   return c.json(previews);
+});
+
+/**
+ * GET /api/organizations/by-handle/:handle — the org's profile.
+ *
+ * The GitHub-shaped page: who they are, how many people, and what they're
+ * working on. Readable by anyone signed in, because a handle is a public
+ * identifier — but what it SHOWS depends on whether you're in it. A member sees
+ * every project; everyone else sees only the public ones, which is usually none.
+ * That way an org's existence isn't a secret while its work still is.
+ */
+router.get('/by-handle/:handle', async (c) => {
+  const user = await getCurrentUser(c);
+  const handle = normalizeOrgHandle(c.req.param('handle'));
+
+  const [org] = await db
+    .select()
+    .from(organizations)
+    .where(sql`lower(${organizations.handle}) = ${handle}`);
+  if (!org) throw notFoundError('Organization not found');
+
+  const viewerRole = await orgRoleFor(user.id, org.id);
+  const isMember = viewerRole !== null && viewerRole !== 'guest';
+
+  const visibleProjects = await db
+    .select({
+      id: projects.id,
+      name: projects.name,
+      color: projects.color,
+      description: projects.description,
+      visibility: projects.visibility,
+    })
+    .from(projects)
+    .where(
+      and(
+        eq(projects.organizationId, org.id),
+        eq(projects.isArchived, false),
+        ...(isMember ? [] : [eq(projects.visibility, 'public')]),
+      ),
+    )
+    .orderBy(projects.name);
+
+  const people = await db
+    .select({
+      userId: organizationMembers.userId,
+      role: organizationMembers.role,
+      name: users.name,
+      handle: users.handle,
+      avatarUrl: users.avatarUrl,
+    })
+    .from(organizationMembers)
+    .innerJoin(users, eq(organizationMembers.userId, users.id))
+    .where(
+      and(
+        eq(organizationMembers.organizationId, org.id),
+        isNull(organizationMembers.suspendedAt),
+      ),
+    );
+
+  return c.json({
+    id: org.id,
+    name: org.name,
+    handle: org.handle,
+    avatarUrl: org.avatarUrl,
+    description: org.description,
+    createdAt: org.createdAt,
+    viewerRole,
+    memberCount: people.length,
+    // Capped: a profile header wants a handful of faces, not a directory.
+    members: people.slice(0, 12),
+    projects: visibleProjects,
+  });
 });
 
 // GET /api/organizations/join/:token — what a join link leads to, before you commit.
@@ -288,7 +378,7 @@ router.get('/join/:token', async (c) => {
   return c.json({
     id: org.id,
     name: org.name,
-    slug: org.slug,
+    handle: org.handle,
     avatarUrl: org.avatarUrl,
     memberCount: await memberCount(org.id),
     joinMode: (await orgRoleFor(user.id, org.id)) ? 'invite_only' : mode,
@@ -368,6 +458,21 @@ router.patch('/:id', async (c) => {
 
   const parsed = UpdateOrganizationSchema.safeParse(await c.req.json());
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+
+  // Renaming the handle moves the org's URL into a namespace it shares with
+  // people, so it needs the same check claiming one did. Skipped when the handle
+  // is unchanged, or an org could never save any other field.
+  if (parsed.data.handle) {
+    const [current] = await db
+      .select({ handle: organizations.handle })
+      .from(organizations)
+      .where(eq(organizations.id, id));
+    if (current && current.handle !== parsed.data.handle) {
+      if (await handleTaken(parsed.data.handle)) {
+        return c.json({ error: 'That handle is taken' }, 409);
+      }
+    }
+  }
 
   const [org] = await db
     .update(organizations)

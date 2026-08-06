@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { organizationsApi } from '@/api/organizations';
 import type {
   CreateOrganization,
+  UpdateOrganization,
   InviteOrganizationMember,
   OrgRole,
 } from '@lucidity/shared';
@@ -33,6 +34,25 @@ export function useOrganization(id: string | undefined) {
     queryKey: orgKey(id ?? ''),
     queryFn: () => organizationsApi.get(id!),
     enabled: !!id,
+  });
+}
+
+/** The public org page. Keyed on handle, since that's what the route carries. */
+export function useOrganizationProfile(handle: string | undefined) {
+  return useQuery({
+    queryKey: ['organizations', 'profile', handle ?? ''],
+    queryFn: () => organizationsApi.profile(handle!),
+    enabled: !!handle,
+    retry: false,
+  });
+}
+
+/** Which orgs someone belongs to — the chips on their profile. */
+export function useUserOrganizations(userHandle: string | undefined) {
+  return useQuery({
+    queryKey: ['organizations', 'forUser', userHandle ?? ''],
+    queryFn: () => organizationsApi.forUser(userHandle!),
+    enabled: !!userHandle,
   });
 }
 
@@ -173,6 +193,19 @@ export function useOrganizationDomains(id: string | undefined) {
     queryKey: domainsKey(id ?? ''),
     queryFn: () => organizationsApi.domains(id!),
     enabled: !!id,
+  });
+}
+
+/** Name, handle, description, avatar. */
+export function useUpdateOrganization(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: UpdateOrganization) => organizationsApi.update(id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['organizations'] });
+      // The handle is the profile's cache key, so a rename has to clear it.
+      queryClient.invalidateQueries({ queryKey: ['organizations', 'profile'] });
+    },
   });
 }
 

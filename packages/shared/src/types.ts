@@ -108,6 +108,8 @@ import {
   CreateOrganizationDomainSchema,
   MembershipRequestWithUserSchema,
   OrganizationPreviewSchema,
+  OrganizationProfileSchema,
+  UserOrganizationSchema,
 } from './schemas/organization.js';
 
 import {
@@ -199,6 +201,8 @@ export type OrganizationDomain = z.infer<typeof OrganizationDomainSchema>;
 export type CreateOrganizationDomain = z.input<typeof CreateOrganizationDomainSchema>;
 export type MembershipRequestWithUser = z.infer<typeof MembershipRequestWithUserSchema>;
 export type OrganizationPreview = z.infer<typeof OrganizationPreviewSchema>;
+export type OrganizationProfile = z.infer<typeof OrganizationProfileSchema>;
+export type UserOrganization = z.infer<typeof UserOrganizationSchema>;
 
 export type OrgRole = (typeof ORG_ROLE_VALUES)[number];
 export type OrgEnrollmentMode = (typeof ORG_ENROLLMENT_MODE_VALUES)[number];
