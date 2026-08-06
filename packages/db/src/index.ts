@@ -1,6 +1,12 @@
-import { drizzle } from 'drizzle-orm/neon-http';
+import { drizzle, type NeonHttpDatabase } from 'drizzle-orm/neon-http';
 import { neon } from '@neondatabase/serverless';
+import { createRequire } from 'node:module';
 import * as schema from './schema/index.js';
+
+// This package is ESM ("type": "module"), so a bare `require` is undefined at
+// runtime even though @types/node makes it typecheck. createRequire is how you
+// get a synchronous, conditional load out of ESM.
+const nodeRequire = createRequire(import.meta.url);
 
 export * from './schema/tasks.js';
 export * from './schema/users.js';
@@ -20,7 +26,33 @@ export * from './schema/proposals.js';
 export { eq, and, or, desc, asc, isNull, isNotNull, inArray, sql } from 'drizzle-orm';
 export type { SQL } from 'drizzle-orm';
 
-export function createDb(databaseUrl: string) {
+/**
+ * Neon in production, plain Postgres anywhere else.
+ *
+ * The neon-http driver speaks Neon's HTTP API, so it cannot talk to a local
+ * Postgres at all — which is the reason this repo has never had a route-level
+ * test. Branching on the host keeps production byte-identical (the prod URL is a
+ * *.neon.tech pooler endpoint and takes the first path) while letting a test or
+ * a local dev run point DATABASE_URL at localhost and get a working `db`.
+ *
+ * `pg` is a devDependency on purpose: the branch below only reaches it for a
+ * non-Neon URL, which never happens in a deployed environment.
+ */
+// The return type is pinned to the Neon one deliberately. Letting TypeScript
+// infer a union of the two driver types collapses row inference at every call
+// site in the API — `db.select()` starts yielding `any`, and ~40 implicit-any
+// errors appear in files nobody touched. The query-builder surface we use is
+// identical across the two drivers; only the transport differs, so the cast is
+// honest and it keeps every caller typed exactly as it was before.
+export function createDb(databaseUrl: string): NeonHttpDatabase<typeof schema> {
+  if (!databaseUrl.includes('neon.tech')) {
+    // Loaded lazily so production never reaches for `pg`, a devDependency.
+    const { drizzle: drizzleNode } = nodeRequire('drizzle-orm/node-postgres');
+    const { Pool } = nodeRequire('pg');
+    return drizzleNode(new Pool({ connectionString: databaseUrl }), {
+      schema,
+    }) as unknown as NeonHttpDatabase<typeof schema>;
+  }
   const client = neon(databaseUrl);
   return drizzle(client, { schema });
 }

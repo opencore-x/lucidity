@@ -11,6 +11,7 @@ import {
   sql,
 } from '@lucidity/db';
 import type { SQL } from '@lucidity/db';
+import { ORG_ROLE_RANK } from '@lucidity/shared';
 import { db } from './db.js';
 import { forbiddenError, notFoundError } from './errors.js';
 import {
@@ -53,7 +54,7 @@ async function orgRolesFor(userId: string): Promise<Map<string, OrgRole>> {
  * is personal or they are not a member. Single-project counterpart to
  * {@link orgRolesFor}.
  */
-async function orgRoleFor(
+export async function orgRoleFor(
   userId: string,
   organizationId: string | null,
 ): Promise<OrgRole | null> {
@@ -80,6 +81,29 @@ async function orgRoleFor(
  * The actual allow/deny rule lives in the pure `decideProjectAccess` policy;
  * everything here just loads the context from the database.
  */
+
+/**
+ * Assert the caller holds at least `minRole` in `organizationId`.
+ *
+ * Ranked rather than exact so callers read as a threshold ("admin or above"),
+ * which is the same shape the capability→minimum-role settings map will use.
+ * Returns the caller's actual role so handlers don't re-query it.
+ *
+ * 404 rather than 403 for a non-member: an org someone isn't in shouldn't be
+ * confirmed to exist by probing its id.
+ */
+export async function assertOrgRole(
+  userId: string,
+  organizationId: string,
+  minRole: OrgRole,
+): Promise<OrgRole> {
+  const role = await orgRoleFor(userId, organizationId);
+  if (role === null) throw notFoundError('Organization not found');
+  if (ORG_ROLE_RANK[role] < ORG_ROLE_RANK[minRole]) {
+    throw forbiddenError(`This needs ${minRole} access`);
+  }
+  return role;
+}
 
 /**
  * Project IDs the user may act on, for `mode`:

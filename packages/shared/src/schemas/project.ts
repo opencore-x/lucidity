@@ -12,12 +12,17 @@ export const CreateProjectSchema = z.object({
   description: z.string().optional(),
   isArchived: z.boolean().default(false),
   aiReviewDepth: z.enum(AI_REVIEW_DEPTH_VALUES).default('light'),
+  // Which namespace the project lives in. Omitted or null means personal, which
+  // is what every project was before organizations existed. Setting it on an
+  // update MOVES the project — see the API, which treats that as a handover.
+  organizationId: z.uuidv7().nullable().optional(),
 });
 
 // Full project schema (database representation)
 export const ProjectSchema = CreateProjectSchema.extend({
   id: z.uuidv7(),
   userId: z.uuidv7(),
+  organizationId: z.uuidv7().nullable(),
   color: z.string().length(7).nullable(),
   description: z.string().nullable(),
   aiReviewDepth: z.enum(AI_REVIEW_DEPTH_VALUES),

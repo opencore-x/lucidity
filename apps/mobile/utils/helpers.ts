@@ -9,6 +9,9 @@ export const INBOX_PROJECT_ID = '__inbox__';
 export const INBOX_PROJECT: Project = {
   id: INBOX_PROJECT_ID,
   userId: '',
+  // The virtual Inbox is personal by definition — it's tasks with no project at
+  // all, which is the one thing an org can never reach into.
+  organizationId: null,
   name: 'Inbox',
   color: null,
   description: null,

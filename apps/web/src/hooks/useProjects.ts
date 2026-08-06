@@ -38,6 +38,7 @@ export function useCreateProject() {
       const optimisticProject: Project = {
         id: `temp-${Date.now()}`,
         userId: 'temp-user',
+        organizationId: null,
         name: newProject.name,
         color: newProject.color ?? null,
         description: newProject.description ?? null,
