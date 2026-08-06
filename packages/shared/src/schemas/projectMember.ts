@@ -28,16 +28,19 @@ export const UpdateProjectMemberSchema = z.object({
 });
 
 // A member enriched with the joined user identity — the shape the member-roster
-// endpoints return for client display (avatar + name/email next to the access).
+// endpoints return for client display (avatar + name next to the access).
+//
+// Deliberately NO email. A roster is shown to everyone on the project, and on a
+// public project that was everyone signed in; a collaborator's address is more
+// than the roster needs in either case. users.ts:98 draws the same line.
 export const ProjectMemberWithUserSchema = z.object({
   userId: z.uuidv7(),
   access: z.enum(MEMBER_ACCESS_VALUES),
   invitedBy: z.uuidv7().nullable(),
   createdAt: z.coerce.date(),
   name: z.string(),
-  email: z.string(),
   avatarUrl: z.string().nullable(),
-  /** Null for a member who hasn't claimed one; the roster falls back to email. */
+  /** Null for a member who hasn't claimed one; the roster then shows name only. */
   handle: z.string().nullable(),
 });
 

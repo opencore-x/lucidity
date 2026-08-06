@@ -116,7 +116,6 @@ router.post('/:id/members', async (c) => {
     {
       ...member,
       name: invitee.name,
-      email: invitee.email,
       avatarUrl: invitee.avatarUrl,
       handle: invitee.handle,
     },
