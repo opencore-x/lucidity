@@ -48,4 +48,4 @@ jobs:
       # somebody finds which test blocks. Everything else — 328 tests across six
       # packages — now does. Tracked, with what's known so far, rather than left
       # as a mystery comment.
-      - run: pnpm exec turbo run test --filter='!@lucidity/daemon'
+      - run: pnpm exec turbo run test --filter=@lucidity/daemon
