@@ -171,6 +171,48 @@ export async function assertProjectOwner(
 }
 
 /**
+ * Assert that `assigneeId` may be given a task sitting in `projectId`.
+ *
+ * An Inbox task (projectId null) is private to `creatorId`, so they are the only
+ * person who can be assigned it. Otherwise the assignee must belong to the
+ * project — owner or member.
+ *
+ * Note this deliberately does NOT accept `visibility: 'public'`. Public makes a
+ * project readable by anyone signed in; letting that also make anyone
+ * *assignable* would turn every public project into a way to put items in a
+ * stranger's Today.
+ */
+export async function assertAssignable(
+  assigneeId: string,
+  projectId: string | null,
+  creatorId: string,
+): Promise<void> {
+  if (!projectId) {
+    if (assigneeId !== creatorId) {
+      throw forbiddenError('An Inbox task can only be assigned to its owner');
+    }
+    return;
+  }
+
+  const [project] = await db
+    .select({ userId: projects.userId })
+    .from(projects)
+    .where(eq(projects.id, projectId));
+
+  if (!project) throw notFoundError('Project not found');
+  if (project.userId === assigneeId) return;
+
+  const [membership] = await db
+    .select({ access: projectMembers.access })
+    .from(projectMembers)
+    .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, assigneeId)));
+
+  if (!membership) {
+    throw forbiddenError('That person does not have access to this project');
+  }
+}
+
+/**
  * Assert that `userId` is the owner of, or a member of, `projectId` — i.e. that
  * they actually belong to the project, rather than merely being able to read it.
  *

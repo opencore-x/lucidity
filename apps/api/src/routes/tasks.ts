@@ -19,6 +19,7 @@ import { CreateTaskSchema, UpdateTaskSchema } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
 import {
   accessibleProjectIds,
+  assertAssignable,
   assertProjectAccess,
   assertTaskAccess,
   taskAccessCondition,
@@ -223,6 +224,10 @@ router.post('/', async (c) => {
     await assertProjectAccess(user.id, parsed.data.projectId, 'write');
   }
 
+  if (parsed.data.assigneeId) {
+    await assertAssignable(parsed.data.assigneeId, parsed.data.projectId ?? null, user.id);
+  }
+
   let taskNumber: number | null = null;
   if (parsed.data.projectId) {
     // Numbering is per-project (the unique constraint is on projectId+taskNumber),
@@ -251,13 +256,22 @@ router.patch('/reorder', async (c) => {
     return c.json({ error: 'taskIds must be an array' }, 400);
   }
 
+  // Scope to what the user may WRITE, not to what they authored. Keying this on
+  // tasks.userId meant an `edit` member reordering a shared board silently
+  // updated zero rows for every card a colleague had created, and still got a
+  // 200 back. `updated` can still come back short of taskIds.length if the
+  // client sends something out of scope — the client should treat that as a
+  // failed reorder and refetch.
+  const writableProjectIds = await accessibleProjectIds(user.id, 'write');
+  const writableTasks = taskAccessCondition(user.id, writableProjectIds);
+
   // Update position for each task based on array index
   const updates = await Promise.all(
     taskIds.map((id, index) =>
       db
         .update(tasks)
         .set({ position: index })
-        .where(and(eq(tasks.id, id), eq(tasks.userId, user.id)))
+        .where(and(eq(tasks.id, id), writableTasks))
         .returning(),
     ),
   );
@@ -326,6 +340,18 @@ router.patch('/:id', async (c) => {
     } else {
       updateData.taskNumber = null;
     }
+  }
+
+  // Validate the assignee against where the task will END UP, since this same
+  // request may be moving it to another project. Runs after the destination's
+  // write check above, so we never probe membership of a project the caller
+  // can't already write to.
+  if (parsed.data.assigneeId) {
+    const effectiveProjectId =
+      parsed.data.projectId !== undefined
+        ? parsed.data.projectId
+        : existingTask.projectId;
+    await assertAssignable(parsed.data.assigneeId, effectiveProjectId, existingTask.userId);
   }
 
   const [updated] = await db

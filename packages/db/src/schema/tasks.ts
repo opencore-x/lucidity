@@ -29,6 +29,9 @@ export const tasks = pgTable('tasks', {
   projectId: uuid('project_id').references(() => projects.id),
   milestoneId: uuid('milestone_id').references(() => milestones.id, { onDelete: 'set null' }),
   parentTaskId: uuid('parent_task_id').references((): AnyPgColumn => tasks.id),
+  // Who is doing the task. `userId` above stays the immutable creator/author and
+  // remains the access gate for Inbox tasks; this is the reassignable one.
+  assigneeId: uuid('assignee_id').references(() => users.id, { onDelete: 'set null' }),
   title: varchar('title', { length: 500 }).notNull(),
   description: text('description'),
   status: statusEnum('status').default('pending'),
