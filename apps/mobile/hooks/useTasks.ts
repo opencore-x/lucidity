@@ -77,6 +77,7 @@ export function useCreateTask() {
         projectId: newTask.projectId ?? null,
         milestoneId: newTask.milestoneId ?? null,
         parentTaskId: newTask.parentTaskId ?? null,
+        assigneeId: newTask.assigneeId ?? null,
         description: newTask.description ?? null,
         status: newTask.status ?? 'pending',
         priority: newTask.priority ?? 500,

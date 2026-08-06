@@ -16,6 +16,10 @@ export const CreateTaskSchema = z.object({
   projectId: z.uuidv7().nullable().optional(),
   milestoneId: z.uuidv7().nullable().optional(),
   parentTaskId: z.uuidv7().optional(),
+  // Who is DOING this, as opposed to `userId`, who typed it in. Distinct on
+  // purpose: userId is immutable creator attribution, assigneeId is reassignable
+  // and may be anyone who can already see the task's project.
+  assigneeId: z.uuidv7().nullable().optional(),
   description: z.string().optional(),
   status: z.enum(TASK_STATUS_VALUES).default('pending'),
   priority: z.number().min(PRIORITY_MIN).max(PRIORITY_MAX).default(500),
@@ -33,6 +37,7 @@ export const TaskSchema = CreateTaskSchema.extend({
   projectId: z.uuidv7().nullable(),
   milestoneId: z.uuidv7().nullable(),
   parentTaskId: z.uuidv7().nullable(),
+  assigneeId: z.uuidv7().nullable(),
   description: z.string().nullable(),
   status: z.enum(TASK_STATUS_VALUES),
   priority: z.number().min(PRIORITY_MIN).max(PRIORITY_MAX),
@@ -60,6 +65,7 @@ export const UpdateTaskSchema = CreateTaskSchema.omit({ id: true })
   projectId: z.uuidv7().nullable().optional(),
   milestoneId: z.uuidv7().nullable().optional(),
   parentTaskId: z.uuidv7().nullable().optional(),
+  assigneeId: z.uuidv7().nullable().optional(),
   description: z.string().nullable().optional(),
   status: z.enum(TASK_STATUS_VALUES).optional(),
   priority: z.number().min(PRIORITY_MIN).max(PRIORITY_MAX).optional(),
