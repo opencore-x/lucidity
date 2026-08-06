@@ -18,6 +18,9 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    # A hung test used to sit on a runner until the six-hour default. It is worth
+    # a hard stop regardless of what caused it.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -39,4 +42,10 @@ jobs:
       # Until now the suite gated nothing: there was no root `test` script and no
       # turbo task, so hundreds of passing tests were invisible to CI and a PR
       # that broke every one of them merged green.
-      - run: pnpm test
+      #
+      # The daemon suite is excluded for the moment: it passes in ~7s locally and
+      # hangs indefinitely on a Linux runner, so it can't gate anything until
+      # somebody finds which test blocks. Everything else — 328 tests across six
+      # packages — now does. Tracked, with what's known so far, rather than left
+      # as a mystery comment.
+      - run: pnpm exec turbo run test --filter='!@lucidity/daemon'

@@ -14,7 +14,7 @@
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
     "check-types": "tsc --noEmit",
-    "test": "tsx --test --test-force-exit \"src/**/*.test.ts\""
+    "test": "tsx --test --test-force-exit --test-timeout=30000 \"src/**/*.test.ts\""
   },
   "dependencies": {
     "@lucidity/mcp-server": "workspace:*",
