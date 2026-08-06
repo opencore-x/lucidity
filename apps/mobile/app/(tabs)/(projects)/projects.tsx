@@ -36,6 +36,7 @@ import { COLORS } from '@/lib/theme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { useTasks } from '@/hooks/useTasks';
 import { useProjects, useCreateProject, useDeleteProject } from '@/hooks/useProjects';
+import { useOrganizations } from '@/hooks/useOrganizations';
 import { useProjectSheetStore } from '@/stores/projectSheetStore';
 import { groupTasksByProject, INBOX_PROJECT_ID } from '@/utils/helpers';
 import type { Project } from '@lucidity/shared';
@@ -104,6 +105,7 @@ export default function ProjectsScreen() {
     isLoading: projectsLoading,
     refetch: refetchProjects,
   } = useProjects();
+  const { data: orgs = [] } = useOrganizations();
   const createProject = useCreateProject();
   const deleteProject = useDeleteProject();
   const openProjectSheet = useProjectSheetStore((s) => s.openSheet);
@@ -126,6 +128,42 @@ export default function ProjectsScreen() {
       completed: projectTasks.filter((t) => t.status === 'completed').length,
     }));
   }, [tasks, projects]);
+
+  /**
+   * One section per owner: your own projects, then each organization you belong to.
+   *
+   * When you're in no organization — which is almost everyone, and stays the
+   * default — this collapses to a single untitled section, i.e. exactly the
+   * screen that existed before. That's the point: the org layer has to be
+   * invisible until you're actually in one.
+   *
+   * A section header is the qualifier here, which is why rows carry no
+   * "Neucleosoft / " prefix. Today and Week are flat and do need one.
+   */
+  const sections = React.useMemo(() => {
+    if (orgs.length === 0) return [{ key: 'all', title: undefined, rows }];
+
+    const byOrg = new Map<string, ProjectRowData[]>();
+    const personal: ProjectRowData[] = [];
+    for (const r of rows) {
+      const orgId = r.project.organizationId;
+      if (!orgId) {
+        personal.push(r);
+        continue;
+      }
+      const bucket = byOrg.get(orgId);
+      if (bucket) bucket.push(r);
+      else byOrg.set(orgId, [r]);
+    }
+
+    const out: { key: string; title?: string; rows: ProjectRowData[] }[] = [
+      { key: 'personal', title: 'Personal', rows: personal },
+    ];
+    for (const org of orgs) {
+      out.push({ key: org.id, title: org.name, rows: byOrg.get(org.id) ?? [] });
+    }
+    return out;
+  }, [rows, orgs]);
 
   const onRefresh = React.useCallback(async () => {
     await Promise.all([refetchTasks(), refetchProjects()]);
@@ -200,39 +238,41 @@ export default function ProjectsScreen() {
                 refreshable(onRefresh),
                 scrollDismissesKeyboard('interactively'),
               ]}>
-              <Section>
-                {rows.map((r) => {
-                const isInbox = r.project.id === INBOX_PROJECT_ID;
-                const open = () => router.push(`/project/${r.project.id}`);
+              {sections.map((section) => (
+                <Section key={section.key} title={section.title}>
+                  {section.rows.map((r) => {
+                    const isInbox = r.project.id === INBOX_PROJECT_ID;
+                    const open = () => router.push(`/project/${r.project.id}`);
 
-                // Inbox can't be edited or deleted — render it without swipe actions.
-                if (isInbox) {
-                  return <ProjectRow key={r.project.id} row={r} onPress={open} />;
-                }
+                    // Inbox can't be edited or deleted — render it without swipe actions.
+                    if (isInbox) {
+                      return <ProjectRow key={r.project.id} row={r} onPress={open} />;
+                    }
 
-                return (
-                  <SwipeActions key={r.project.id}>
-                    <ProjectRow row={r} onPress={open} />
-                    {/* Both actions on the trailing edge: Delete at the edge, Edit
-                      (yellow) just before it. */}
-                    <SwipeActions.Actions edge="trailing" allowsFullSwipe={false}>
-                      <Button
-                        label="Delete"
-                        systemImage="trash"
-                        role="destructive"
-                        onPress={() => handleDeleteProject(r)}
-                      />
-                      <Button
-                        label="Edit"
-                        systemImage="pencil"
-                        onPress={() => openProjectSheet(r.project)}
-                        modifiers={[tint(EDIT_YELLOW)]}
-                      />
-                    </SwipeActions.Actions>
-                  </SwipeActions>
-                );
-                })}
-              </Section>
+                    return (
+                      <SwipeActions key={r.project.id}>
+                        <ProjectRow row={r} onPress={open} />
+                        {/* Both actions on the trailing edge: Delete at the edge, Edit
+                          (yellow) just before it. */}
+                        <SwipeActions.Actions edge="trailing" allowsFullSwipe={false}>
+                          <Button
+                            label="Delete"
+                            systemImage="trash"
+                            role="destructive"
+                            onPress={() => handleDeleteProject(r)}
+                          />
+                          <Button
+                            label="Edit"
+                            systemImage="pencil"
+                            onPress={() => openProjectSheet(r.project)}
+                            modifiers={[tint(EDIT_YELLOW)]}
+                          />
+                        </SwipeActions.Actions>
+                      </SwipeActions>
+                    );
+                  })}
+                </Section>
+              ))}
               <ListBottomInset />
             </List>
             {composing ? (

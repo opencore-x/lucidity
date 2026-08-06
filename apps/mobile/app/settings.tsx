@@ -210,6 +210,16 @@ export default function SettingsScreen() {
           />
         </Section>
 
+        <Section title="Collaboration">
+          <NavRow
+            systemImage="building.2.fill"
+            label="Organizations"
+            accent={accent}
+            chevron={chevron}
+            onPress={() => router.push('/organizations')}
+          />
+        </Section>
+
         <Section title="Access" footer={<Text>{API_KEY_FOOTER}</Text>}>
           <NavRow
             systemImage="key.fill"
