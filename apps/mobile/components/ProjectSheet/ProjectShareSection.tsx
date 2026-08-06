@@ -158,12 +158,15 @@ export function ProjectShareSection({ project }: { project: Project }) {
             />
             <VStack alignment="leading" spacing={1}>
               <Text>{m.name}</Text>
-              {/* Prefer the handle: it's how you'd address or invite them elsewhere, and
-                  showing a collaborator's email to every other member is more than the
-                  roster needs. Falls back to email for anyone without a handle yet. */}
-              <Text modifiers={[font({ size: 13 }), foregroundStyle(SECONDARY)]}>
-                {m.handle ? `@${m.handle}` : m.email}
-              </Text>
+              {/* Handle only. It's how you'd address or invite them elsewhere, and the
+                  roster no longer carries email — showing a collaborator's address to
+                  every other member is more than this needs. Anyone who hasn't claimed
+                  a handle just shows as their name. */}
+              {m.handle ? (
+                <Text modifiers={[font({ size: 13 }), foregroundStyle(SECONDARY)]}>
+                  {`@${m.handle}`}
+                </Text>
+              ) : null}
             </VStack>
             <Spacer />
             <Picker
