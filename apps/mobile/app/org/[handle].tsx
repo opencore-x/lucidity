@@ -29,6 +29,7 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import { Monogram } from '@/components/native/Monogram';
 import { OrgRoleChip, ProjectVisibilityChip } from '@/components/native/OrgChips';
+import { useCreateProject } from '@/hooks/useProjects';
 import { useOrganizationProfile, useLeaveOrganization } from '@/hooks/useOrganizations';
 
 const MUTED = '#8E8E93';
@@ -52,6 +53,40 @@ export default function OrgProfileScreen() {
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
 
   const { data: org, isLoading, refetch } = useOrganizationProfile(handle);
+  const accent = scheme === 'dark' ? '#0A84FF' : '#007AFF';
+  const createProject = useCreateProject();
+
+  // A guest is scoped to the projects they've been added to, so they don't get
+  // to start new ones. Everyone else in the org does.
+  const canCreate =
+    org?.viewerRole === 'owner' || org?.viewerRole === 'admin' || org?.viewerRole === 'member';
+
+  const handleNewProject = React.useCallback(() => {
+    if (!org) return;
+    Alert.prompt(
+      `New project in ${org.name}`,
+      'Everyone in the organization will be able to see it.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Create',
+          onPress: (name?: string) => {
+            const trimmed = name?.trim();
+            if (!trimmed) return;
+            createProject.mutate(
+              { name: trimmed, isArchived: false, organizationId: org.id },
+              {
+                onSuccess: () => refetch(),
+                onError: (e: unknown) =>
+                  Alert.alert('Could not create it', (e as Error)?.message ?? 'Try again'),
+              },
+            );
+          },
+        },
+      ],
+      'plain-text',
+    );
+  }, [org, createProject, refetch]);
   const leave = useLeaveOrganization();
 
   const onRefresh = React.useCallback(async () => {
@@ -190,6 +225,19 @@ export default function OrgProfileScreen() {
                 </Button>
               ))
             )}
+
+            {/* Creating straight into the org, rather than making one personally
+                and then moving it. Members and above only — a guest works on
+                projects they've been added to, they don't start new ones. */}
+            {canCreate ? (
+              <Button onPress={handleNewProject} modifiers={[buttonStyle('plain')]}>
+                <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
+                  <Image systemName="plus.circle.fill" size={13} color={accent} />
+                  <UIText modifiers={[foregroundStyle(accent)]}>New project</UIText>
+                  <Spacer />
+                </HStack>
+              </Button>
+            ) : null}
           </Section>
 
           <Section title="People">
