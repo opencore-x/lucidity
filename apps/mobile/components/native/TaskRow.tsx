@@ -17,6 +17,8 @@ import {
   tint,
 } from '@/lib/ui/modifiers';
 import { formatRelativeTime } from '@/utils/helpers';
+import { useProjects } from '@/hooks/useProjects';
+import { useOrganizations } from '@/hooks/useOrganizations';
 import type { Task } from '@lucidity/shared';
 
 const MUTED_GRAY = '#8E8E93';
@@ -39,6 +41,42 @@ const CHIP_MODS = [
   padding({ horizontal: 8, vertical: 3 }),
   glassEffect({ glass: { variant: 'regular' }, shape: 'capsule' }),
 ];
+
+/**
+ * Where a task lives, for the lists that mix projects together.
+ *
+ * Today, Week and Search are flat — before this they showed a task's number,
+ * status and due date but never which project it came from, so "Ship the landing
+ * page" gave you no way to tell opensociety from Chores. On a project screen the
+ * whole list is one project and this would just be noise, hence the opt-in.
+ *
+ * The organisation is a monogram rather than its name: on a phone the name would
+ * eat the row, and the point is only to distinguish "this is work" from "this is
+ * mine" at a glance. Nothing renders for a personal project, so anyone not in an
+ * org sees exactly the chip they'd have seen anyway.
+ */
+function ProjectChip({ task }: { task: Task }) {
+  const { data: projects = [] } = useProjects();
+  const { data: orgs = [] } = useOrganizations();
+
+  const project = projects.find((p) => p.id === task.projectId);
+  if (!project) return null;
+  const org = project.organizationId
+    ? orgs.find((o) => o.id === project.organizationId)
+    : undefined;
+
+  return (
+    <HStack spacing={4} modifiers={CHIP_MODS}>
+      {org ? (
+        <Monogram name={org.name} handle={org.handle} avatarUrl={org.avatarUrl} size={12} />
+      ) : null}
+      <Image systemName="circle.fill" size={7} color={project.color ?? MUTED_GRAY} />
+      <Text modifiers={[foregroundStyle(MUTED_GRAY), font({ size: META_FONT })]}>
+        {project.name}
+      </Text>
+    </HStack>
+  );
+}
 
 type DueInfo = { label: string; color: string } | null;
 
@@ -84,12 +122,15 @@ export function TaskRow({
   progress,
   onToggle,
   onOpen,
+  showProject = false,
 }: {
   task: Task;
   progress: { completed: number; total: number } | null;
   // Omitted in read-only (view-access) lists: no long-press "done" action.
   onToggle?: () => void;
   onOpen: () => void;
+  /** Show which project (and org) this came from. For flat, mixed lists only. */
+  showProject?: boolean;
 }) {
   const completed = task.status === 'completed';
   const myUserId = useMyUserId();
@@ -100,6 +141,9 @@ export function TaskRow({
   // then recurring / progress / reminder / due for active tasks, or the completed-at time
   // for done ones.
   const meta: React.ReactNode[] = [];
+  if (showProject && task.projectId) {
+    meta.push(<ProjectChip key="project" task={task} />);
+  }
   if (task.taskNumber != null) {
     meta.push(
       <HStack key="num" modifiers={CHIP_MODS}>

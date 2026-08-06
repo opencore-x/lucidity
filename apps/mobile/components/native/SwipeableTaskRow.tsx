@@ -41,9 +41,12 @@ function isDueToday(dueDate: Task['dueDate']): boolean {
 export function SwipeableTaskRow({
   task,
   readOnly = false,
+  showProject = false,
 }: {
   task: Task;
   readOnly?: boolean;
+  /** Forwarded to TaskRow — see there for why it's opt-in. */
+  showProject?: boolean;
 }) {
   const toggleTask = useToggleTask();
   const updateTask = useUpdateTask();
@@ -66,7 +69,14 @@ export function SwipeableTaskRow({
   // Read-only (view access): no swipe actions, no toggle — the row still opens the
   // sheet (which is itself read-only) so a viewer can read the task and its subtasks.
   if (readOnly) {
-    return <TaskRow task={task} progress={progress} onOpen={() => openSheet(task)} />;
+    return (
+      <TaskRow
+        task={task}
+        progress={progress}
+        showProject={showProject}
+        onOpen={() => openSheet(task)}
+      />
+    );
   }
 
   return (
@@ -74,6 +84,7 @@ export function SwipeableTaskRow({
       <TaskRow
         task={task}
         progress={progress}
+        showProject={showProject}
         onToggle={() => toggleTask.mutate(task.id)}
         onOpen={() => openSheet(task)}
       />
