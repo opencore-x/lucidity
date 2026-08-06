@@ -1,5 +1,7 @@
 import * as React from 'react';
 import { HStack, VStack, Image, Text, ProgressView, Button, ContextMenu } from '@expo/ui/swift-ui';
+import { Monogram } from '@/components/native/Monogram';
+import { useMyUserId } from '@/hooks/useMe';
 import {
   contentShape,
   shapes,
@@ -90,6 +92,7 @@ export function TaskRow({
   onOpen: () => void;
 }) {
   const completed = task.status === 'completed';
+  const myUserId = useMyUserId();
   const due = completed ? null : getDueInfo(task.dueDate);
   const reminderColor = completed ? null : getReminderColor(task.reminderAt);
 
@@ -125,6 +128,25 @@ export function TaskRow({
         <Image systemName="circle.fill" size={5} color={statusMeta.color} />
         <Text modifiers={[foregroundStyle(statusMeta.color), font({ size: META_FONT })]}>
           {statusMeta.label}
+        </Text>
+      </HStack>
+    );
+  }
+
+  // Who's doing it — but only when that's someone else. Your own tasks don't need
+  // your own face on them, and this way a row looks exactly as it always has for
+  // anyone not sharing anything, which is almost everyone.
+  if (task.assignee && task.assignee.id !== myUserId) {
+    meta.push(
+      <HStack key="assignee" spacing={4} modifiers={CHIP_MODS}>
+        <Monogram
+          name={task.assignee.name}
+          handle={task.assignee.handle}
+          avatarUrl={task.assignee.avatarUrl}
+          size={14}
+        />
+        <Text modifiers={[foregroundStyle(MUTED_GRAY), font({ size: META_FONT })]}>
+          {task.assignee.name.split(' ')[0] ?? task.assignee.name}
         </Text>
       </HStack>
     );

@@ -17,6 +17,7 @@ import { db } from '../lib/db.js';
 import { tasks, eq, and, asc, desc, isNull, sql } from '@lucidity/db';
 import { CreateTaskSchema, UpdateTaskSchema } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
+import { withAssignees } from '../lib/assignees.js';
 import {
   accessibleProjectIds,
   assertAssignable,
@@ -195,7 +196,7 @@ router.get('/', async (c) => {
   const total = Number(countResult[0]?.count ?? 0);
 
   return c.json({
-    tasks: allTasks,
+    tasks: await withAssignees(allTasks),
     total,
     hasMore: offset + allTasks.length < total,
   });

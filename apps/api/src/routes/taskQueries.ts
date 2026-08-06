@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { db } from '../lib/db.js';
 import { tasks, projects, comments, eq, and, inArray, isNull, sql } from '@lucidity/db';
 import { getCurrentUser } from '../lib/auth.js';
+import { withAssignees } from '../lib/assignees.js';
 import {
   accessibleProjectIds,
   assertTaskAccess,
@@ -33,7 +34,7 @@ taskQueryRouter.get('/today', async (c) => {
     )
     .orderBy(sql`${tasks.dueDate} ASC NULLS LAST`);
 
-  return c.json(result);
+  return c.json(await withAssignees(result));
 });
 
 // GET /api/tasks/week — Non-completed root tasks due this week (Mon–Sun)
@@ -59,7 +60,7 @@ taskQueryRouter.get('/week', async (c) => {
     )
     .orderBy(sql`${tasks.dueDate} ASC NULLS LAST`);
 
-  return c.json(result);
+  return c.json(await withAssignees(result));
 });
 
 // GET /api/tasks/stats — Aggregate task counts by status

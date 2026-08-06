@@ -30,6 +30,18 @@ export const CreateTaskSchema = z.object({
   recurringFrequency: z.enum(RECURRING_FREQUENCY_VALUES).nullable().optional(),
 });
 
+/**
+ * The assignee's public identity, attached by list endpoints so a row can show
+ * who is doing something without a second request. Optional because it isn't a
+ * stored column and the clients' optimistic rows don't build one.
+ */
+export const AssigneeIdentitySchema = z.object({
+  id: z.uuidv7(),
+  name: z.string(),
+  handle: z.string().nullable(),
+  avatarUrl: z.string().nullable(),
+});
+
 // Full task schema (database representation)
 export const TaskSchema = CreateTaskSchema.extend({
   id: z.uuidv7(),
@@ -38,6 +50,7 @@ export const TaskSchema = CreateTaskSchema.extend({
   milestoneId: z.uuidv7().nullable(),
   parentTaskId: z.uuidv7().nullable(),
   assigneeId: z.uuidv7().nullable(),
+  assignee: AssigneeIdentitySchema.nullable().optional(),
   description: z.string().nullable(),
   status: z.enum(TASK_STATUS_VALUES),
   priority: z.number().min(PRIORITY_MIN).max(PRIORITY_MAX),
