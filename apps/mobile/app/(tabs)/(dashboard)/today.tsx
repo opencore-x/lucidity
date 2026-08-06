@@ -94,7 +94,7 @@ export default function TodayScreen() {
   );
 
   const renderRow = React.useCallback(
-    (task: Task) => <SwipeableTaskRow key={task.id} task={task} />,
+    (task: Task) => <SwipeableTaskRow key={task.id} task={task} showProject />,
     []
   );
 

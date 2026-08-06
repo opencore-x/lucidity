@@ -186,7 +186,7 @@ export default function SearchScreen() {
     [handleCreateTask]
   );
 
-  const renderTaskRow = (task: Task) => <SwipeableTaskRow key={task.id} task={task} />;
+  const renderTaskRow = (task: Task) => <SwipeableTaskRow key={task.id} task={task} showProject />;
 
   if (isLoading) {
     return (
