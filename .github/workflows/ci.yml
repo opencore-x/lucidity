@@ -21,6 +21,27 @@ jobs:
     # A hung test used to sit on a runner until the six-hour default. It is worth
     # a hard stop regardless of what caused it.
     timeout-minutes: 15
+
+    # A throwaway Postgres for the route-level authorization tests. They can't
+    # run against Neon (the neon-http driver speaks Neon's HTTP API and nothing
+    # else), and they're the only tests that prove the ~40 route handlers
+    # actually call the authorization seam rather than merely that the seam is
+    # correct. Without a database they skip rather than fail.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: lucidity_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     steps:
       - uses: actions/checkout@v4
 
@@ -49,3 +70,5 @@ jobs:
       # packages — now does. Tracked, with what's known so far, rather than left
       # as a mystery comment.
       - run: pnpm exec turbo run test --filter='!@lucidity/daemon'
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/lucidity_test
