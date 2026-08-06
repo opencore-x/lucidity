@@ -11,6 +11,7 @@ import { uuidv7 } from 'uuidv7';
 import { getCurrentUser } from '../lib/auth.js';
 import {
   accessibleProjectIds,
+  assertOrgRole,
   assertProjectAccess,
   assertProjectOwner,
   resolveProjectAccessLevels,
@@ -55,6 +56,12 @@ router.post('/', async (c) => {
 
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
+  // Creating inside an org requires belonging to it. Guests are excluded: they
+  // work on projects they've been added to, they don't start new ones.
+  if (parsed.data.organizationId) {
+    await assertOrgRole(user.id, parsed.data.organizationId, 'member');
+  }
+
   const id = uuidv7();
 
   const [newProject] = await db
@@ -76,6 +83,22 @@ router.patch('/:id', async (c) => {
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
   await assertProjectAccess(user.id, id, 'write');
+
+  // Moving a project between namespaces is a handover, not an edit: it changes
+  // who administers it and, on the way into an org, who can see it. So it needs
+  // owner-level rights on the project AND membership of the destination.
+  if (parsed.data.organizationId !== undefined) {
+    const [current] = await db
+      .select({ organizationId: projects.organizationId })
+      .from(projects)
+      .where(eq(projects.id, id));
+    if (current && current.organizationId !== parsed.data.organizationId) {
+      await assertProjectOwner(user.id, id);
+      if (parsed.data.organizationId) {
+        await assertOrgRole(user.id, parsed.data.organizationId, 'member');
+      }
+    }
+  }
 
   const [updatedProject] = await db
     .update(projects)
