@@ -1,0 +1,121 @@
+import { z } from 'zod';
+import {
+  ORG_ROLE_VALUES,
+  ORG_ENROLLMENT_MODE_VALUES,
+  ORG_SLUG_PATTERN,
+  ORG_SLUG_MIN_LENGTH,
+  ORG_SLUG_MAX_LENGTH,
+  normalizeOrgSlug,
+  isReservedOrgSlug,
+} from '../constants.js';
+
+/**
+ * What the client sends to create an org. Two fields, and the second is
+ * optional — Linear's create call takes only a name and a URL key, and derives
+ * the team name and issue-key prefix rather than asking. Ask for the company
+ * name, derive the slug, let them edit it after.
+ */
+export const CreateOrganizationSchema = z.object({
+  name: z.string().min(1).max(255),
+  slug: z
+    .string()
+    .max(ORG_SLUG_MAX_LENGTH)
+    .transform(normalizeOrgSlug)
+    .refine((s) => s.length >= ORG_SLUG_MIN_LENGTH && ORG_SLUG_PATTERN.test(s), {
+      message: `Use ${ORG_SLUG_MIN_LENGTH}-${ORG_SLUG_MAX_LENGTH} letters, numbers or hyphens`,
+    })
+    .refine((s) => !isReservedOrgSlug(s), { message: 'That name is reserved' })
+    .optional(),
+});
+
+export const OrganizationSchema = z.object({
+  id: z.uuidv7(),
+  name: z.string(),
+  slug: z.string(),
+  avatarUrl: z.string().nullable(),
+  createdBy: z.uuidv7(),
+  createdAt: z.coerce.date(),
+  updatedAt: z.coerce.date(),
+  /**
+   * The caller's role in this org, resolved per-request rather than stored —
+   * same shape as ProjectSchema.userAccess. Absent on rows returned to someone
+   * who isn't a member (there aren't any such rows today, but don't rely on it).
+   */
+  viewerRole: z.enum(ORG_ROLE_VALUES).optional(),
+  /** Only ever sent to an admin — it is a bearer credential for joining. */
+  inviteToken: z.string().optional(),
+});
+
+export const UpdateOrganizationSchema = z.object({
+  name: z.string().min(1).max(255).optional(),
+  avatarUrl: z.string().nullable().optional(),
+});
+
+/** A member enriched with the joined user identity. No email — see projectMember.ts. */
+export const OrganizationMemberWithUserSchema = z.object({
+  userId: z.uuidv7(),
+  role: z.enum(ORG_ROLE_VALUES),
+  invitedBy: z.uuidv7().nullable(),
+  suspendedAt: z.coerce.date().nullable(),
+  createdAt: z.coerce.date(),
+  name: z.string(),
+  avatarUrl: z.string().nullable(),
+  handle: z.string().nullable(),
+});
+
+/** Same one-field-takes-either shape as project invites, for the same reason. */
+export const InviteOrganizationMemberSchema = z.object({
+  identifier: z.string().min(1),
+  role: z.enum(ORG_ROLE_VALUES).default('member'),
+});
+
+export const UpdateOrganizationMemberSchema = z.object({
+  role: z.enum(ORG_ROLE_VALUES),
+});
+
+export const OrganizationDomainSchema = z.object({
+  id: z.uuidv7(),
+  organizationId: z.uuidv7(),
+  domain: z.string(),
+  verifiedAt: z.coerce.date().nullable(),
+  enrollmentMode: z.enum(ORG_ENROLLMENT_MODE_VALUES),
+  createdAt: z.coerce.date(),
+});
+
+export const CreateOrganizationDomainSchema = z.object({
+  domain: z
+    .string()
+    .min(3)
+    .max(253)
+    .transform((d) => d.trim().toLowerCase().replace(/^@/, '')),
+  enrollmentMode: z.enum(ORG_ENROLLMENT_MODE_VALUES).default('request'),
+});
+
+/** Someone waiting on an admin, with enough identity to decide. */
+export const MembershipRequestWithUserSchema = z.object({
+  id: z.uuidv7(),
+  organizationId: z.uuidv7(),
+  userId: z.uuidv7(),
+  source: z.string(),
+  createdAt: z.coerce.date(),
+  name: z.string(),
+  avatarUrl: z.string().nullable(),
+  handle: z.string().nullable(),
+});
+
+/**
+ * What an org looks like to someone who is NOT in it yet — the signup discovery
+ * screen and the join-link landing page. Deliberately thin: enough to recognise
+ * the place and decide, and nothing about who is in it beyond a count.
+ */
+export const OrganizationPreviewSchema = z.object({
+  id: z.uuidv7(),
+  name: z.string(),
+  slug: z.string(),
+  avatarUrl: z.string().nullable(),
+  memberCount: z.number(),
+  /** How this person would get in if they asked right now. */
+  joinMode: z.enum(['auto_join', 'request', 'invite_only']),
+  /** Set when they've already asked and are waiting. */
+  requestPending: z.boolean(),
+});
