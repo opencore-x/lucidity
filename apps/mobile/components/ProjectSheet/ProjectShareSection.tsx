@@ -45,6 +45,20 @@ const VISIBILITY_FOOTER: Record<ProjectVisibility, string> = {
 };
 
 /**
+ * The same three states, said correctly for a project an organization owns.
+ *
+ * "Private" stops meaning "only you" the moment a project has an org: everyone
+ * in that org can already see it, and the invite list is for people outside it.
+ * Two footers on one sheet contradicting each other is worse than either being
+ * slightly vague, so this pair has to move together.
+ */
+const ORG_VISIBILITY_FOOTER: Record<ProjectVisibility, string> = {
+  private: 'Everyone in the organization can see this project.',
+  shared: 'Everyone in the organization, plus anyone you invite.',
+  public: 'Anyone with the link can view this project.',
+};
+
+/**
  * Owner-only sharing controls folded into the project editor (task #230): a
  * visibility picker, an invite-by-email row, and the member roster with a
  * per-member view/edit picker and remove. Collaborators never see this — the
@@ -108,7 +122,13 @@ export function ProjectShareSection({ project }: { project: Project }) {
 
   return (
     <>
-      <Section title="Sharing" footer={<Text>{VISIBILITY_FOOTER[visibility]}</Text>}>
+      <Section
+        title="Sharing"
+        footer={
+          <Text>
+            {(project.organizationId ? ORG_VISIBILITY_FOOTER : VISIBILITY_FOOTER)[visibility]}
+          </Text>
+        }>
         <Picker
           selection={visibility}
           onSelectionChange={(v) => setVisibility.mutate(v as ProjectVisibility)}
@@ -131,7 +151,13 @@ export function ProjectShareSection({ project }: { project: Project }) {
 
       <Section
         title="People"
-        footer={<Text>Invite an existing Lucidity user by their email.</Text>}>
+        footer={
+          <Text>
+            {project.organizationId
+              ? 'For people outside the organization — everyone inside it already has access.'
+              : 'Invite an existing Lucidity user by their @handle or email.'}
+          </Text>
+        }>
         <Picker
           selection={inviteAccess}
           onSelectionChange={(v) => setInviteAccess(v as MemberAccess)}

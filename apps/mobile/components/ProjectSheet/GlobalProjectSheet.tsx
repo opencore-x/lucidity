@@ -14,6 +14,7 @@ import {
   Section,
   Grid,
   ColorPicker,
+  Picker,
 } from '@expo/ui/swift-ui';
 import {
   frame,
@@ -31,6 +32,8 @@ import {
   contentShape,
   shapes,
   labelsHidden,
+  pickerStyle,
+  tag,
 } from '@/lib/ui/modifiers';
 import { Alert } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -40,6 +43,10 @@ import { useUpdateProject, useDeleteProject } from '@/hooks/useProjects';
 import { useTasks } from '@/hooks/useTasks';
 import { EditableField } from '@/components/native/EditableField';
 import { ProjectShareSection } from '@/components/ProjectSheet/ProjectShareSection';
+import { useOrganizations } from '@/hooks/useOrganizations';
+
+/** Picker tag for the personal namespace, since Picker selections are strings. */
+const PERSONAL = '__personal__';
 import type { Project, UpdateProject } from '@lucidity/shared';
 
 const ICON_BLUE = '#0A84FF';
@@ -111,6 +118,7 @@ export function GlobalProjectSheet() {
 
   const isPresented = useProjectSheetStore((s) => s.isPresented);
   const project = useProjectSheetStore((s) => s.project);
+  const { data: orgs = [] } = useOrganizations();
   const closeSheet = useProjectSheetStore((s) => s.closeSheet);
   const onDismissed = useProjectSheetStore((s) => s.onDismissed);
   const setProject = useProjectSheetStore((s) => s.updateProject);
@@ -295,6 +303,49 @@ export function GlobalProjectSheet() {
                     />
                   </HStack>
                 </Section>
+
+                {/* Which namespace it lives in. Only shown once you're in an
+                    organization — for everyone else there is exactly one place a
+                    project can be, and a picker with one option is noise.
+                    Moving is a handover: the org's admins can then administer it,
+                    and it stays there if you leave. */}
+                {project.userAccess === 'owner' && orgs.length > 0 ? (
+                  <Section
+                    footer={
+                      <Text>
+                        {project.organizationId
+                          ? 'Everyone in the organization can see and work on this.'
+                          : 'Only you and anyone you share it with can see this.'}
+                      </Text>
+                    }>
+                    <HStack spacing={8}>
+                      <Image
+                        systemName="building.2"
+                        size={ICON_SIZE}
+                        color={ICON_BLUE}
+                        modifiers={[frame({ width: ICON_COL })]}
+                      />
+                      <Text>Owner</Text>
+                      <Spacer />
+                      <Picker
+                        selection={project.organizationId ?? PERSONAL}
+                        onSelectionChange={(v) => {
+                          const organizationId = v === PERSONAL ? null : (v as string);
+                          if (organizationId !== project.organizationId) {
+                            handleUpdateField({ organizationId });
+                          }
+                        }}
+                        modifiers={[pickerStyle('menu')]}>
+                        <Text modifiers={[tag(PERSONAL)]}>Personal</Text>
+                        {orgs.map((o) => (
+                          <Text key={o.id} modifiers={[tag(o.id)]}>
+                            {o.name}
+                          </Text>
+                        ))}
+                      </Picker>
+                    </HStack>
+                  </Section>
+                ) : null}
 
                 {/* Sharing — owner-only (visibility + invite + member roster) */}
                 {project.userAccess === 'owner' ? (
