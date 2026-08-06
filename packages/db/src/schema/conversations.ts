@@ -1,3 +1,12 @@
+/**
+ * PERSONAL FOREVER. Direct messages between two people.
+ *
+ * This table must never gain an `organization_id`, and nothing here may be
+ * exposed through an org-scoped endpoint. A company adopting Lucidity gets its
+ * projects administered; it does not get its people's private data, and that is
+ * worth being a schema fact rather than a policy promise. See
+ * schema/organizations.ts for the full list and the reasoning.
+ */
 import {
   pgTable,
   pgEnum,

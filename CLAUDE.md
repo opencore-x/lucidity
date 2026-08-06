@@ -139,6 +139,31 @@ reader would find by opening the file. Lead with the *symptom*, then the cause, 
 — whoever reads this arrives with a symptom, not a diagnosis. And say plainly when an
 earlier session got it wrong; that admission is the part that stops the next one repeating it.
 
+**`packages/db` has TWO barrels, and consumers import the one you didn't edit.** A new
+schema file added to `src/schema/index.ts` typechecks fine inside the package and then fails
+in `apps/api` with `Module '"@lucidity/db"' has no exported member 'organizationMembers'` —
+because `src/index.ts` keeps its own hand-written list of `export *` lines and that is what
+the package's `exports` map points at. Add every new schema file to both. Related: these
+packages compile to `dist/`, so a stale build produces the identical error message for a
+completely different reason — run `pnpm --filter @lucidity/db build` before believing it.
+
+**Widening a shared Zod schema breaks the optimistic-update objects in three apps at
+once.** Adding one required field to `TaskSchema`/`ProjectSchema` compiles everywhere except
+`hooks/useTasks.ts`, `hooks/useProjects.ts` and `utils/helpers.ts` in *each* of `apps/mobile`
+and `apps/web`, which hand-build a full literal for the optimistic row (`userId: 'temp-user'`,
+and web's `INBOX_PROJECT`). The error names the missing property but points at the client,
+not at the schema you changed. Grep `temp-user` and `INBOX_PROJECT` after any schema
+widening.
+
+**A driver branch in `createDb` silently collapses drizzle's row inference everywhere.**
+Returning either a neon-http or a node-postgres drizzle instance makes TypeScript infer the
+union, `db.select()` starts yielding `any`, and ~40 `implicitly has an 'any' type` errors
+appear in `connections.ts`, `conversations.ts` and friends — files you never touched, which
+reads as an unrelated regression. Pin the return type to `NeonHttpDatabase<typeof schema>`
+and cast the other branch. Also note `packages/db` is `"type": "module"`, so a bare `require`
+for the conditional load typechecks (via `@types/node`) and is `undefined` at runtime — use
+`createRequire(import.meta.url)`.
+
 **The Lucid room ALWAYS dials `api.lucidity.my` — never the build's API host.** The Mac's
 daemon dials prod unconditionally, so if the phone's room socket follows the build instead,
 the two land in different rooms and Lucid goes "Your computer is offline". `roomFollowsEnv`
