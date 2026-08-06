@@ -35,3 +35,8 @@ jobs:
       - run: pnpm check-types
 
       - run: pnpm lint
+
+      # Until now the suite gated nothing: there was no root `test` script and no
+      # turbo task, so hundreds of passing tests were invisible to CI and a PR
+      # that broke every one of them merged green.
+      - run: pnpm test
