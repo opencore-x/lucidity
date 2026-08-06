@@ -12,7 +12,7 @@
     "clean": "rm -rf .expo node_modules",
     "check-types": "tsc --noEmit",
     "lint": "expo lint",
-    "test": "tsx --test lib/flightRecorder.test.ts lib/roomClient.test.ts lib/journalQueue.test.ts lib/localDate.test.ts lib/journalDates.test.ts hooks/fleetLead.test.ts"
+    "test": "tsx --test \"lib/**/*.test.ts\" \"hooks/**/*.test.ts\""
   },
   "dependencies": {
     "@clerk/clerk-expo": "^2.19.20",
@@ -89,6 +89,7 @@
     "eslint": "^9.39.3",
     "eslint-config-expo": "~57.0.0",
     "prettier": "^3.6.2",
+    "tsx": "^4.23.9",
     "typescript": "~5.9.2"
   },
   "expo": {
