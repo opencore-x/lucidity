@@ -235,6 +235,61 @@ export function isReservedOrgSlug(slug: string): boolean {
   return (ORG_SLUG_RESERVED as readonly string[]).includes(slug);
 }
 
+/**
+ * What an org can gate, and the weakest role allowed to do it by default.
+ *
+ * A map of capability → minimum role rather than a boolean per capability, which
+ * is the shape Linear converged on after deprecating `allowMembersToInvite`,
+ * `restrictTeamCreationToAdmins` and friends into one settings object. Gating
+ * something new becomes a data change instead of a schema change, and it avoids
+ * the usual drift into a dozen half-remembered flags.
+ *
+ * Defaults lean permissive for the things that grow a workspace and strict for
+ * the things that reshape it. Slack gives ordinary members the ability to invite
+ * on purpose — expansion depends on members inviting members, and locking that
+ * to admins by default is how a workspace stops spreading.
+ */
+export const ORG_CAPABILITY_DEFAULTS = {
+  /** Add someone to the org directly. */
+  invitations: 'admin',
+  /** Create a project inside the org. */
+  projectCreation: 'member',
+  /** Add or remove a verified email domain. */
+  domainManagement: 'admin',
+  /** Change the org name, avatar, and these settings. */
+  orgSettings: 'admin',
+  /** Rotate the shared join link. */
+  inviteLink: 'admin',
+} as const;
+
+export type OrgCapability = keyof typeof ORG_CAPABILITY_DEFAULTS;
+
+export const ORG_CAPABILITY_VALUES = Object.keys(
+  ORG_CAPABILITY_DEFAULTS,
+) as OrgCapability[];
+
+/**
+ * Does `role` clear the bar for `capability` in this org?
+ *
+ * `settings` is the org's raw jsonb. An unset or unrecognised value falls back
+ * to the default rather than failing open — a typo'd settings blob should make
+ * the app stricter, never looser.
+ */
+export function orgCapabilityAllows(
+  settings: unknown,
+  capability: OrgCapability,
+  role: (typeof ORG_ROLE_VALUES)[number] | null,
+): boolean {
+  if (role === null) return false;
+  const configured = (settings as Record<string, unknown> | null)?.[capability];
+  const required =
+    typeof configured === 'string' &&
+    (ORG_ROLE_VALUES as readonly string[]).includes(configured)
+      ? (configured as (typeof ORG_ROLE_VALUES)[number])
+      : ORG_CAPABILITY_DEFAULTS[capability];
+  return ORG_ROLE_RANK[role] >= ORG_ROLE_RANK[required];
+}
+
 // A single DM's ceiling. Generous for chat, bounded so a message can't be used as
 // blob storage. Enforced in the schema so both the composer and the API agree.
 export const MESSAGE_MAX_LENGTH = 4000;
