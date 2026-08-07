@@ -234,6 +234,58 @@ export function normalizeOrgHandle(input: string): string {
     .replace(/-$/, '');
 }
 
+// A project's key is the human-quotable half of a task's identifier: PROC-142.
+// `tasks.taskNumber` has always been per-project, so the number existed — there
+// was just nothing to say it out loud with. People quote these aloud and
+// write them on paper, so short and unambiguous beats expressive.
+export const PROJECT_KEY_MIN_LENGTH = 2;
+export const PROJECT_KEY_MAX_LENGTH = 6;
+
+/** Uppercase letters and digits, starting with a letter. No hyphens — the
+ *  hyphen is the separator in PROC-142 and allowing it inside would make the
+ *  identifier ambiguous to parse and to read aloud. */
+export const PROJECT_KEY_PATTERN = /^[A-Z][A-Z0-9]{1,5}$/;
+
+/**
+ * Derive a key from a project name, the way Linear derives a team key rather
+ * than asking for one.
+ *
+ * Initials for a multi-word name, the leading letters otherwise:
+ *   "Open Passport Photo" -> OPP
+ *   "Procurement"         -> PROC
+ *   "opensociety"         -> OPEN
+ *
+ * Returns '' when there's nothing usable (an emoji-only name, say); the caller
+ * decides what to do rather than getting a nonsense key.
+ */
+export function deriveProjectKey(name: string): string {
+  const words = name
+    .replace(/[^A-Za-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return '';
+
+  const candidate =
+    words.length > 1
+      ? words.map((w) => w[0]!).join('')
+      : words[0]!.slice(0, 4);
+
+  const key = candidate.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, PROJECT_KEY_MAX_LENGTH);
+  // Must start with a letter, and two characters is the floor.
+  if (!/^[A-Z]/.test(key)) return '';
+  return key.length >= PROJECT_KEY_MIN_LENGTH ? key : '';
+}
+
+/** The identifier a person actually says: PROC-142. Null when either half is
+ *  missing — an Inbox task has no project, so it has no key and no number. */
+export function taskIdentifier(
+  projectKey: string | null | undefined,
+  taskNumber: number | null | undefined,
+): string | null {
+  if (!projectKey || taskNumber == null) return null;
+  return `${projectKey}-${taskNumber}`;
+}
+
 /** Whether an org handle is reserved. Expects an already-normalised handle. */
 export function isReservedOrgHandle(handle: string): boolean {
   return (ORG_HANDLE_RESERVED as readonly string[]).includes(handle);

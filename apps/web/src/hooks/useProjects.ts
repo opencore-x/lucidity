@@ -39,6 +39,8 @@ export function useCreateProject() {
         id: `temp-${Date.now()}`,
         userId: 'temp-user',
         organizationId: null,
+        // Server-derived from the name; unknown until the row comes back.
+        key: null,
         name: newProject.name,
         color: newProject.color ?? null,
         description: newProject.description ?? null,
