@@ -141,7 +141,7 @@ export default function ProjectsScreen() {
    * invisible until you're actually in one.
    *
    * A section header is the qualifier here, which is why rows carry no
-   * "Neucleosoft / " prefix. Today and Week are flat and do need one.
+   * "Neucleosoft / " prefix. Today is flat and does need one.
    */
   const sections = React.useMemo(() => {
     if (orgs.length === 0) return [{ key: 'all', title: undefined, rows }];

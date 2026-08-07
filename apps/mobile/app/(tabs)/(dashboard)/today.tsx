@@ -10,6 +10,8 @@ import {
   foregroundStyle,
   padding,
   listRowInsets,
+  listRowBackground,
+  listRowSeparator,
   scrollDismissesKeyboard,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -46,39 +48,57 @@ export default function TodayScreen() {
   const { isLoading: projectsLoading, refetch: refetchProjects } = useProjects();
   const createTask = useCreateTask();
   const [composing, setComposing] = React.useState(false);
+  // A horizon, not a second screen. "This week" is the same list read further
+  // ahead, so it's a filter here rather than a Week tab competing for a nav slot
+  // the bar hasn't got — and Projects is already hidden behind the chevron.
+  const [horizon, setHorizon] = React.useState<'today' | 'week'>('today');
 
   const isLoading = tasksLoading || projectsLoading;
 
-  const todayTasks = React.useMemo(() => {
+  const { overdueTasks, dueTodayTasks, laterTasks } = React.useMemo(() => {
     const now = new Date();
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const todayEnd = new Date(todayStart);
     todayEnd.setDate(todayEnd.getDate() + 1);
+    // Seven days from the start of today, so "this week" is a rolling window
+    // rather than one that shrinks to nothing by Friday.
+    const weekEnd = new Date(todayStart);
+    weekEnd.setDate(weekEnd.getDate() + 7);
 
-    return tasks.filter((task) => {
-      if (task.parentTaskId) return false;
-      if (task.status === 'completed') return false;
-      if (!task.dueDate) return false;
-      return new Date(task.dueDate) < todayEnd;
-    });
-  }, [tasks]);
-
-  const { overdueTasks, dueTodayTasks } = React.useMemo(() => {
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const horizonEnd = horizon === 'week' ? weekEnd : todayEnd;
 
     const overdue: Task[] = [];
     const today: Task[] = [];
-    todayTasks.forEach((task) => {
-      if (new Date(task.dueDate!) < todayStart) overdue.push(task);
-      else today.push(task);
-    });
-    return { overdueTasks: overdue, dueTodayTasks: today };
-  }, [todayTasks]);
+    const later: Task[] = [];
+
+    for (const task of tasks) {
+      if (task.parentTaskId) continue;
+      if (task.status === 'completed') continue;
+      // Undated tasks live in Inbox and stay there. "Today" means due today; a
+      // task with no date isn't due, so it isn't here.
+      if (!task.dueDate) continue;
+      const due = new Date(task.dueDate);
+      if (due >= horizonEnd) continue;
+      if (due < todayStart) overdue.push(task);
+      else if (due < todayEnd) today.push(task);
+      else later.push(task);
+    }
+
+    later.sort((a, b) => new Date(a.dueDate!).getTime() - new Date(b.dueDate!).getTime());
+    return { overdueTasks: overdue, dueTodayTasks: today, laterTasks: later };
+  }, [tasks, horizon]);
+
+  const todayTasks = React.useMemo(
+    () => [...overdueTasks, ...dueTodayTasks, ...laterTasks],
+    [overdueTasks, dueTodayTasks, laterTasks],
+  );
 
   const onRefresh = React.useCallback(async () => {
     await Promise.all([refetchTasks(), refetchProjects()]);
   }, [refetchTasks, refetchProjects]);
+
+  const selectToday = React.useCallback(() => setHorizon('today'), []);
+  const selectWeek = React.useCallback(() => setHorizon('week'), []);
 
   const handleCreateTask = React.useCallback(() => setComposing(true), []);
   const handleSubmitTask = React.useCallback(
@@ -136,6 +156,32 @@ export default function TodayScreen() {
                 refreshable(onRefresh),
                 scrollDismissesKeyboard('interactively'),
               ]}>
+              {/* Pills, not a segmented Picker: a segmented control takes focus on
+                  appear and SwiftUI scrolls it into view, which collapses the native
+                  large title before the screen has been touched — you arrive already
+                  scrolled. Pills also match the section headers below. */}
+              <Section
+                modifiers={[
+                  listRowInsets({ top: 12, leading: 0, bottom: 0, trailing: 0 }),
+                  listRowBackground('#00000000'),
+                  listRowSeparator('hidden'),
+                ]}>
+                <HStack spacing={8} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+                  <PillButton
+                    label="Today"
+                    color={horizon === 'today' ? COLORS[scheme].foreground : MUTED_GRAY}
+                    weight={horizon === 'today' ? 'semibold' : 'regular'}
+                    onPress={selectToday}
+                  />
+                  <PillButton
+                    label="This week"
+                    color={horizon === 'week' ? COLORS[scheme].foreground : MUTED_GRAY}
+                    weight={horizon === 'week' ? 'semibold' : 'regular'}
+                    onPress={selectWeek}
+                  />
+                </HStack>
+              </Section>
+
               {/* Check the failure BEFORE the empty case. Otherwise a dropped
                   request renders as "All caught up", which is the app telling
                   someone their work is done when the server never answered. */}
@@ -148,7 +194,9 @@ export default function TodayScreen() {
                     frame({ maxWidth: Infinity, alignment: 'center' }),
                     padding({ vertical: 56 }),
                   ]}>
-                  🎉 All caught up — nothing due today.
+                  {horizon === 'week'
+                    ? '🎉 All caught up — nothing due this week.'
+                    : '🎉 All caught up — nothing due today.'}
                 </UIText>
               ) : (
                 <>
@@ -194,6 +242,26 @@ export default function TodayScreen() {
                         </HStack>
                       }>
                       {overdueTasks.map(renderRow)}
+                    </Section>
+                  ) : null}
+
+                  {laterTasks.length > 0 ? (
+                    <Section
+                      header={
+                        <HStack
+                          modifiers={[
+                            frame({ maxWidth: Infinity, alignment: 'leading' }),
+                            listRowInsets({ top: 0, leading: 0, bottom: 6, trailing: 0 }),
+                          ]}>
+                          <PillButton
+                            label="Later this week"
+                            count={laterTasks.length}
+                            color={MUTED_GRAY}
+                            weight="semibold"
+                          />
+                        </HStack>
+                      }>
+                      {laterTasks.map(renderRow)}
                     </Section>
                   ) : null}
                 </>

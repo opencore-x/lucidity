@@ -12,7 +12,7 @@ import type {
  *
  * Note there is deliberately no "active organization" here. Lucidity is
  * GitHub-shaped rather than Slack-shaped: an org is a namespace a project lives
- * in, not a mode the app is in, so Today and Week stay cross-org and nothing
+ * in, not a mode the app is in, so Today stays cross-org and nothing
  * here holds a current-workspace value. If a scope filter lands later it belongs
  * in view state, not in this layer.
  */
