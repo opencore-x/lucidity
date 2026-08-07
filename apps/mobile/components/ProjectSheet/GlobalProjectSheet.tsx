@@ -47,7 +47,7 @@ import { ProjectShareSection } from '@/components/ProjectSheet/ProjectShareSecti
 import { useOrganizations } from '@/hooks/useOrganizations';
 
 import type { Project, UpdateProject } from '@lucidity/shared';
-import { PROJECT_KEY_PATTERN } from '@lucidity/shared';
+import { PROJECT_KEY_PATTERN, deriveProjectKey } from '@lucidity/shared';
 
 /** Picker tag for the personal namespace, since Picker selections are strings. */
 const PERSONAL = '__personal__';
@@ -177,23 +177,11 @@ export function GlobalProjectSheet() {
   }, []);
   const handleFieldBlur = React.useCallback(() => setIsEditingText(false), []);
 
-  // A key the server will reject (wrong shape, or already used here) has to say so
-  // — silently reverting to the old value reads as the field being broken. Both
-  // checks live here rather than only on the server so the common case answers
-  // instantly; the server still enforces both.
-  const handleCommitKey = React.useCallback(
-    (text: string) => {
+  // A key the server rejects has to say so — silently reverting to the old value
+  // reads as the field being broken.
+  const commitKey = React.useCallback(
+    (next: string) => {
       if (!project) return;
-      const next = text.trim().toUpperCase();
-      if (!next || next === project.key) return;
-      if (!PROJECT_KEY_PATTERN.test(next)) {
-        Alert.alert(
-          'That key won’t work',
-          'A key is 2 to 6 letters or digits and starts with a letter — LUCI, PROC, K32C.'
-        );
-        setProject({ ...project });
-        return;
-      }
       setProject({ ...project, key: next } as Project);
       updateProject.mutate(
         { id: project.id, data: { key: next } },
@@ -207,6 +195,55 @@ export function GlobalProjectSheet() {
       );
     },
     [project, updateProject, setProject]
+  );
+
+  // The shape check lives here as well as on the server so the common typo answers
+  // instantly; the server still enforces it.
+  const handleCommitKey = React.useCallback(
+    (text: string) => {
+      if (!project) return;
+      const next = text.trim().toUpperCase();
+      if (!next || next === project.key) return;
+      if (!PROJECT_KEY_PATTERN.test(next)) {
+        Alert.alert(
+          'That key won’t work',
+          'A key is 2 to 6 letters or digits and starts with a letter — LUCI, PROC, K32C.'
+        );
+        setProject({ ...project });
+        return;
+      }
+      commitKey(next);
+    },
+    [project, commitKey, setProject]
+  );
+
+  // Polaroid becomes Rewind and POLA stops meaning anything to whoever reads it
+  // next. Offer the rename instead of doing it: the key is the part people have
+  // already quoted elsewhere, so it's their call, not a side effect of editing a
+  // label. Only offered while the key is still the one derived from the old name
+  // — a hand-picked key was a decision, and re-asking on every rename is nagging.
+  const handleCommitName = React.useCallback(
+    (text: string) => {
+      if (!project) return;
+      const next = text.trim();
+      if (!next || next === project.name) return;
+      handleUpdateField({ name: next });
+
+      if (project.userAccess !== 'owner' || !project.key) return;
+      if (project.key !== deriveProjectKey(project.name)) return;
+      const suggested = deriveProjectKey(next);
+      if (!suggested || suggested === project.key) return;
+
+      Alert.alert(
+        `Rename ${project.key} to ${suggested}?`,
+        `Tasks would read ${suggested}-1, ${suggested}-2, and so on. The numbers stay where they are, and ${project.key} keeps working for anything already written down.`,
+        [
+          { text: `Keep ${project.key}`, style: 'cancel' },
+          { text: `Use ${suggested}`, onPress: () => commitKey(suggested) },
+        ]
+      );
+    },
+    [project, handleUpdateField, commitKey]
   );
 
   const selectedColor = (project?.color ?? '').toUpperCase();
@@ -265,7 +302,7 @@ export function GlobalProjectSheet() {
               <EditableField
                 key={`pname-${project.id}`}
                 value={project.name}
-                onCommit={(t) => handleUpdateField({ name: t })}
+                onCommit={handleCommitName}
                 onFocusEnter={handleFieldFocus}
                 onFocusLeave={handleFieldBlur}
                 modifiers={[
@@ -366,7 +403,7 @@ export function GlobalProjectSheet() {
                       <Text>Key</Text>
                       <Spacer />
                       <EditableField
-                        key={`pkey-${project.id}`}
+                        key={`pkey-${project.id}-${project.key}`}
                         value={project.key}
                         onCommit={handleCommitKey}
                         onFocusEnter={handleFieldFocus}
