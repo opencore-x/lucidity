@@ -159,6 +159,63 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
     });
   });
 
+  describe('project keys', () => {
+    test('renaming the key retires the old one and keeps the numbers', async () => {
+      const p = (await alice('POST', '/api/projects', { name: 'Polaroid' })).body;
+      assert.equal(p.key, 'POLA');
+
+      const t = await alice('POST', '/api/tasks', { title: 'develop', projectId: p.id });
+      assert.equal(t.body.taskNumber, 1);
+
+      const renamed = await alice('PATCH', `/api/projects/${p.id}`, {
+        name: 'Rewind',
+        key: 'REWI',
+      });
+      assert.equal(renamed.status, 200);
+      assert.equal(renamed.body.key, 'REWI');
+      assert.deepEqual(renamed.body.previousKeys, ['POLA']);
+
+      // A key change is a rename, not a renumber: POLA-1 and REWI-1 are one task.
+      const after = await alice('GET', `/api/tasks/${t.body.id}`);
+      assert.equal(after.body.taskNumber, 1);
+    });
+
+    test('a retired key stays reserved, so an old identifier can never mean two things', async () => {
+      const p = (await alice('POST', '/api/projects', { name: 'Zenith' })).body;
+      assert.equal(p.key, 'ZENI');
+      await alice('PATCH', `/api/projects/${p.id}`, { key: 'ZNTH' });
+
+      // Another project may not adopt ZENI — ZENI-4 is already written down.
+      const other = (await alice('POST', '/api/projects', { name: 'Second one' })).body;
+      const stolen = await alice('PATCH', `/api/projects/${other.id}`, { key: 'ZENI' });
+      assert.equal(stolen.status, 409);
+
+      // And a fresh project whose name derives to ZENI gets ZENI2 instead.
+      const derived = (await alice('POST', '/api/projects', { name: 'Zenith' })).body;
+      assert.notEqual(derived.key, 'ZENI');
+    });
+
+    test('a key is lowercased in, uppercased out', async () => {
+      const p = (await alice('POST', '/api/projects', { name: 'Casing Test' })).body;
+      const res = await alice('PATCH', `/api/projects/${p.id}`, { key: 'cast' });
+      assert.equal(res.status, 200);
+      assert.equal(res.body.key, 'CAST');
+    });
+
+    test('an edit-member cannot change the key', async () => {
+      const p = (await alice('POST', '/api/projects', { name: 'Shared Keys' })).body;
+      await alice('POST', `/api/projects/${p.id}/members`, {
+        identifier: '@bob',
+        access: 'edit',
+      });
+
+      // Bob can edit the project's name — that is what edit access is for.
+      assert.equal((await bob('PATCH', `/api/projects/${p.id}`, { name: 'Renamed' })).status, 200);
+      // But not the identifier everyone else has already written down.
+      assert.equal((await bob('PATCH', `/api/projects/${p.id}`, { key: 'BOBK' })).status, 403);
+    });
+  });
+
   describe('organizations', () => {
     let orgId: string;
     let orgProjectId: string;

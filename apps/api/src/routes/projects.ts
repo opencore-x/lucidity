@@ -27,6 +27,33 @@ const VisibilitySchema = z.object({
 const router = new Hono();
 
 /**
+ * Is `key` already spoken for in this namespace — either as some project's
+ * current key, or as one it used to answer to?
+ *
+ * Retired keys count. Once POLA-12 exists anywhere, handing POLA to a second
+ * project makes POLA-12 mean two things, and an identifier people quote out
+ * loud can't be ambiguous. `exceptProjectId` lets a project keep its own
+ * history (re-adopting a key you previously retired is fine).
+ */
+async function keyTaken(
+  key: string,
+  namespaceId: string,
+  exceptProjectId?: string,
+): Promise<boolean> {
+  const [taken] = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(
+      and(
+        sql`coalesce(${projects.organizationId}, ${projects.userId}) = ${namespaceId}`,
+        sql`(upper(${projects.key}) = ${key} or ${projects.previousKeys} @> ${JSON.stringify([key])}::jsonb)`,
+        ...(exceptProjectId ? [sql`${projects.id} <> ${exceptProjectId}`] : []),
+      ),
+    );
+  return !!taken;
+}
+
+/**
  * Pick a free key for a project in `namespaceId` (its org, or its owner).
  *
  * Derived from the name rather than asked for, the way Linear derives a team
@@ -48,16 +75,7 @@ async function reserveProjectKey(
     const candidate =
       n === 1 ? base : `${base.slice(0, PROJECT_KEY_MAX_LENGTH - String(n).length)}${n}`;
     if (!PROJECT_KEY_PATTERN.test(candidate)) continue;
-    const [taken] = await db
-      .select({ id: projects.id })
-      .from(projects)
-      .where(
-        and(
-          sql`coalesce(${projects.organizationId}, ${projects.userId}) = ${namespaceId}`,
-          sql`upper(${projects.key}) = ${candidate}`,
-        ),
-      );
-    if (!taken) return candidate;
+    if (!(await keyTaken(candidate, namespaceId))) return candidate;
   }
   return null;
 }
@@ -145,9 +163,51 @@ router.patch('/:id', async (c) => {
     }
   }
 
+  const updateData: Record<string, unknown> = { ...parsed.data };
+
+  // Changing the key retires the old one rather than dropping it. Every
+  // identifier already handed out under it stays resolvable, and the retired key
+  // stays reserved in the namespace so it can never come to mean a second
+  // project. Changing the key is a rename, not a renumber — task numbers are
+  // untouched, so POLA-12 and REWI-12 are the same row.
+  if (parsed.data.key !== undefined) {
+    const [current] = await db
+      .select({
+        key: projects.key,
+        previousKeys: projects.previousKeys,
+        organizationId: projects.organizationId,
+        userId: projects.userId,
+      })
+      .from(projects)
+      .where(eq(projects.id, id));
+    if (!current) return c.json({ error: 'Project not found' }, 404);
+
+    const next = parsed.data.key;
+    if (next !== current.key) {
+      // Owner-only, for the same reason visibility is: an edit-member changing
+      // the key rewrites an identifier everyone else has already written down.
+      await assertProjectOwner(user.id, id);
+      if (next) {
+        const namespaceId = current.organizationId ?? current.userId;
+        if (await keyTaken(next, namespaceId, id)) {
+          return c.json(
+            { error: `${next} is already used by another project here`, code: 'KEY_TAKEN' },
+            409,
+          );
+        }
+      }
+      if (current.key) {
+        const retired = current.previousKeys ?? [];
+        updateData.previousKeys = retired.includes(current.key)
+          ? retired
+          : [...retired, current.key];
+      }
+    }
+  }
+
   const [updatedProject] = await db
     .update(projects)
-    .set(parsed.data)
+    .set(updateData)
     .where(eq(projects.id, id))
     .returning();
 

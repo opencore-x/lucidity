@@ -10,6 +10,7 @@ export const INBOX_PROJECT: Project = {
   organizationId: null,
   // The virtual Inbox has no project row, so no key and no task numbers.
   key: null,
+  previousKeys: [],
   name: 'Inbox',
   color: null,
   description: null,

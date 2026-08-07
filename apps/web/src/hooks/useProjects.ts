@@ -41,6 +41,7 @@ export function useCreateProject() {
         organizationId: null,
         // Server-derived from the name; unknown until the row comes back.
         key: null,
+        previousKeys: [],
         name: newProject.name,
         color: newProject.color ?? null,
         description: newProject.description ?? null,
