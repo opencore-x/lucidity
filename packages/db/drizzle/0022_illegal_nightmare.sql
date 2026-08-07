@@ -1,0 +1,2 @@
+ALTER TABLE "projects" ADD COLUMN "key" varchar(6);--> statement-breakpoint
+CREATE UNIQUE INDEX "projects_namespace_key_unique" ON "projects" USING btree (coalesce("organization_id", "user_id"),upper("key")) WHERE "projects"."key" is not null;

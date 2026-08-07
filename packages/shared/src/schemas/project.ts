@@ -23,6 +23,8 @@ export const ProjectSchema = CreateProjectSchema.extend({
   id: z.uuidv7(),
   userId: z.uuidv7(),
   organizationId: z.uuidv7().nullable(),
+  /** Short quotable prefix — the PROC in PROC-142. Null on older projects. */
+  key: z.string().nullable(),
   color: z.string().length(7).nullable(),
   description: z.string().nullable(),
   aiReviewDepth: z.enum(AI_REVIEW_DEPTH_VALUES),

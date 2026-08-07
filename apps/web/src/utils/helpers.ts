@@ -8,6 +8,8 @@ export const INBOX_PROJECT: Project = {
   // The virtual Inbox is personal by definition — it's tasks with no project at
   // all, which is the one thing an org can never reach into.
   organizationId: null,
+  // The virtual Inbox has no project row, so no key and no task numbers.
+  key: null,
   name: 'Inbox',
   color: null,
   description: null,

@@ -5,7 +5,9 @@ import {
   uuid,
   varchar,
   timestamp,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 
 import { users } from './users.js';
 import { organizations } from './organizations.js';
@@ -24,6 +26,10 @@ export const projects = pgTable('projects', {
   // userId demotes to creator attribution (see authz.ts).
   organizationId: uuid('organization_id').references(() => organizations.id),
   name: varchar('name', { length: 255 }).notNull(),
+  // The human-quotable half of a task identifier: PROC-142. Nullable because
+  // every existing project predates it and Inbox has none — a task with no key
+  // just shows its bare number, as it always did.
+  key: varchar('key', { length: 6 }),
   color: varchar('color', { length: 7 }),
   description: varchar('description'),
   isArchived: boolean('is_archived').default(false),
@@ -31,4 +37,13 @@ export const projects = pgTable('projects', {
   visibility: projectVisibilityEnum('visibility').default('private').notNull(),
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),
-});
+}, (table) => [
+  // Unique within the namespace that owns the project: the organization when
+  // there is one, otherwise the person. COALESCE works because both columns are
+  // uuid and user_id is NOT NULL, so it always resolves to something. Partial
+  // (WHERE key IS NOT NULL) so the many existing keyless projects don't collide
+  // with each other on NULL.
+  uniqueIndex('projects_namespace_key_unique')
+    .on(sql`coalesce(${table.organizationId}, ${table.userId})`, sql`upper(${table.key})`)
+    .where(sql`${table.key} is not null`),
+]);

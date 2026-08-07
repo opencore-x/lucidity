@@ -1,11 +1,14 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { db } from '../lib/db.js';
-import { eq, inArray, projects, tasks } from '@lucidity/db';
+import { eq, and, sql, inArray, projects, tasks } from '@lucidity/db';
 import {
   CreateProjectSchema,
   UpdateProjectSchema,
   PROJECT_VISIBILITY_VALUES,
+  deriveProjectKey,
+  PROJECT_KEY_PATTERN,
+  PROJECT_KEY_MAX_LENGTH,
 } from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
 import { getCurrentUser } from '../lib/auth.js';
@@ -22,6 +25,42 @@ const VisibilitySchema = z.object({
 });
 
 const router = new Hono();
+
+/**
+ * Pick a free key for a project in `namespaceId` (its org, or its owner).
+ *
+ * Derived from the name rather than asked for, the way Linear derives a team
+ * key. Collisions get a trailing digit — PROC, PROC2, PROC3 — because a second
+ * "Procurement" shouldn't be a dead end, and a key nobody can remember is worse
+ * than one with a number on it.
+ *
+ * Returns null when the name yields nothing usable (an emoji-only name, say).
+ * A keyless project just shows bare task numbers, exactly as before.
+ */
+async function reserveProjectKey(
+  name: string,
+  namespaceId: string,
+): Promise<string | null> {
+  const base = deriveProjectKey(name);
+  if (!base) return null;
+
+  for (let n = 1; n < 100; n++) {
+    const candidate =
+      n === 1 ? base : `${base.slice(0, PROJECT_KEY_MAX_LENGTH - String(n).length)}${n}`;
+    if (!PROJECT_KEY_PATTERN.test(candidate)) continue;
+    const [taken] = await db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(
+        and(
+          sql`coalesce(${projects.organizationId}, ${projects.userId}) = ${namespaceId}`,
+          sql`upper(${projects.key}) = ${candidate}`,
+        ),
+      );
+    if (!taken) return candidate;
+  }
+  return null;
+}
 
 router.get('/', async (c) => {
   const user = await getCurrentUser(c);
@@ -64,9 +103,15 @@ router.post('/', async (c) => {
 
   const id = uuidv7();
 
+  // The namespace that owns it decides where the key must be unique.
+  const key = await reserveProjectKey(
+    parsed.data.name,
+    parsed.data.organizationId ?? user.id,
+  );
+
   const [newProject] = await db
     .insert(projects)
-    .values({ ...parsed.data, id, userId: user.id })
+    .values({ ...parsed.data, id, userId: user.id, key })
     .returning();
 
   // The creator is always the owner.
