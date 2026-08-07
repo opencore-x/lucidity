@@ -113,7 +113,7 @@ function DiscoverRow({
  *
  * Reached from Settings rather than the tab bar. There is deliberately no
  * workspace switcher anywhere in the app — an org is a namespace a project lives
- * in, not a mode you're in, so Today and Week stay cross-org and this screen is
+ * in, not a mode you're in, so Today stays cross-org and this screen is
  * about membership rather than context.
  */
 export default function OrganizationsScreen() {
