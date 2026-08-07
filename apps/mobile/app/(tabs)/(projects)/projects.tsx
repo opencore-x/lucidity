@@ -2,6 +2,7 @@ import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { TaskComposer } from '@/components/native/TaskComposer';
 import { ListBottomInset } from '@/components/native/ListBottomInset';
+import { LoadFailed } from '@/components/native/LoadFailed';
 import * as React from 'react';
 import { View, ActivityIndicator, Alert, useWindowDimensions } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
@@ -103,6 +104,8 @@ export default function ProjectsScreen() {
   const {
     data: allProjects = [],
     isLoading: projectsLoading,
+    isError: projectsFailed,
+    error: projectsError,
     refetch: refetchProjects,
   } = useProjects();
   const { data: orgs = [] } = useOrganizations();
@@ -238,6 +241,14 @@ export default function ProjectsScreen() {
                 refreshable(onRefresh),
                 scrollDismissesKeyboard('interactively'),
               ]}>
+              {/* Before the sections, not after — a failed fetch would otherwise
+                  render as a lone Inbox row and read as "you have no projects". */}
+              {projectsFailed ? (
+                <Section>
+                  <LoadFailed what="your projects" error={projectsError} />
+                </Section>
+              ) : null}
+
               {sections.map((section) => (
                 <Section key={section.key} title={section.title}>
                   {/* A section header with nothing under it reads as broken rather

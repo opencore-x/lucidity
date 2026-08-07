@@ -21,6 +21,7 @@ import { SwipeableTaskRow } from '@/components/native/SwipeableTaskRow';
 import { TaskComposer } from '@/components/native/TaskComposer';
 import { PillButton } from '@/components/native/PillButton';
 import { ListBottomInset } from '@/components/native/ListBottomInset';
+import { LoadFailed } from '@/components/native/LoadFailed';
 import { useTasks, useCreateTask } from '@/hooks/useTasks';
 import { useProjects } from '@/hooks/useProjects';
 import type { Task } from '@lucidity/shared';
@@ -35,7 +36,13 @@ export default function TodayScreen() {
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const { scrollModifier, headerTitle } = useCollapsingTitle('Today');
 
-  const { data: tasks = [], isLoading: tasksLoading, refetch: refetchTasks } = useTasks();
+  const {
+    data: tasks = [],
+    isLoading: tasksLoading,
+    isError: tasksFailed,
+    error: tasksError,
+    refetch: refetchTasks,
+  } = useTasks();
   const { isLoading: projectsLoading, refetch: refetchProjects } = useProjects();
   const createTask = useCreateTask();
   const [composing, setComposing] = React.useState(false);
@@ -129,7 +136,12 @@ export default function TodayScreen() {
                 refreshable(onRefresh),
                 scrollDismissesKeyboard('interactively'),
               ]}>
-              {todayTasks.length === 0 ? (
+              {/* Check the failure BEFORE the empty case. Otherwise a dropped
+                  request renders as "All caught up", which is the app telling
+                  someone their work is done when the server never answered. */}
+              {tasksFailed ? (
+                <LoadFailed what="your tasks" error={tasksError} />
+              ) : todayTasks.length === 0 ? (
                 <UIText
                   modifiers={[
                     foregroundStyle(MUTED_GRAY),
