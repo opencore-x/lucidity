@@ -35,6 +35,7 @@ import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { Monogram } from '@/components/native/Monogram';
 import { useOrganizations } from '@/hooks/useOrganizations';
 import { SwipeableTaskRow } from '@/components/native/SwipeableTaskRow';
+import { LoadFailed } from '@/components/native/LoadFailed';
 import { TaskComposer } from '@/components/native/TaskComposer';
 import { SegmentTab } from '@/components/native/SegmentTab';
 import { LARGE_TITLE_SCREEN_OPTIONS } from '@/lib/headerConfig';
@@ -68,7 +69,13 @@ export default function ProjectScreen() {
     : undefined;
   const projectLoading = isInbox ? false : fetchedProjectLoading;
 
-  const { data: allTasks = [], isLoading: tasksLoading, refetch: refetchTasks } = useTasks();
+  const {
+    data: allTasks = [],
+    isLoading: tasksLoading,
+    isError: tasksFailed,
+    error: tasksError,
+    refetch: refetchTasks,
+  } = useTasks();
   const { refetch: refetchProjects } = useProjects();
   const createTask = useCreateTask();
   const reorderTasks = useReorderTasks();
@@ -275,8 +282,22 @@ export default function ProjectScreen() {
                 </HStack>
               </VStack>
 
-              {selectedTab === 'active' ? (
-                // Drag-reorder is an edit affordance. A `List.ForEach` stays draggable
+              {/* A dropped request must not render as an empty project. */}
+              {tasksFailed ? (
+                <LoadFailed what="these tasks" error={tasksError} />
+              ) : selectedTab === 'active' ? (
+                localTasks.length === 0 ? (
+                  // A brand new project used to render nothing at all here — no
+                  // rows and no words, which reads as broken rather than empty.
+                  <UIText
+                    modifiers={[
+                      foregroundStyle(MUTED_GRAY),
+                      frame({ maxWidth: Infinity, alignment: 'center' }),
+                      padding({ vertical: 40 }),
+                    ]}>
+                    {readOnly ? 'No tasks yet.' : 'No tasks yet — tap + to add one.'}
+                  </UIText>
+                ) : // Drag-reorder is an edit affordance. A `List.ForEach` stays draggable
                 // even with no onMove handler (it just can't persist), so in read-only
                 // we render a plain map with no ForEach — exactly like the completed
                 // list, which has no drag.
