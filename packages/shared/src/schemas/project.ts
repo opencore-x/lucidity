@@ -3,6 +3,7 @@ import {
   AI_REVIEW_DEPTH_VALUES,
   PROJECT_VISIBILITY_VALUES,
   PROJECT_ACCESS_VALUES,
+  PROJECT_KEY_PATTERN,
 } from '../constants.js';
 
 // What client sends when creating a project
@@ -25,6 +26,8 @@ export const ProjectSchema = CreateProjectSchema.extend({
   organizationId: z.uuidv7().nullable(),
   /** Short quotable prefix — the PROC in PROC-142. Null on older projects. */
   key: z.string().nullable(),
+  /** Keys this project used to answer to, oldest first. Appended on a key change. */
+  previousKeys: z.array(z.string()).default([]),
   color: z.string().length(7).nullable(),
   description: z.string().nullable(),
   aiReviewDepth: z.enum(AI_REVIEW_DEPTH_VALUES),
@@ -36,8 +39,22 @@ export const ProjectSchema = CreateProjectSchema.extend({
   updatedAt: z.coerce.date(),
 });
 
-// Partial schema for updates
-export const UpdateProjectSchema = CreateProjectSchema.partial();
+// Partial schema for updates.
+//
+// `key` is here and not on CreateProjectSchema on purpose: it's derived from the
+// name on create (nobody should have to invent one to start a project) but
+// editable afterwards, because the name it was derived from will change and
+// POLA for a project called Rewind reads as a mistake. Uppercased on the way in
+// so "rewi" and "REWI" are the same key.
+export const UpdateProjectSchema = CreateProjectSchema.partial().extend({
+  key: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(PROJECT_KEY_PATTERN, 'A key is 2-6 letters or digits, starting with a letter')
+    .nullable()
+    .optional(),
+});
 
 // One row of the "Shared with you" section on someone's profile: a project both the
 // viewer and the profiled user can reach.

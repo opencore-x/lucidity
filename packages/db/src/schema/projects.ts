@@ -6,6 +6,7 @@ import {
   varchar,
   timestamp,
   integer,
+  jsonb,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
@@ -31,6 +32,14 @@ export const projects = pgTable('projects', {
   // every existing project predates it and Inbox has none — a task with no key
   // just shows its bare number, as it always did.
   key: varchar('key', { length: 6 }),
+  // Keys this project used to answer to, oldest first. A rename is the whole
+  // reason: Polaroid became Rewind, and POLA-12 is written down in commits and
+  // messages that nobody is going to go back and edit. So the key is editable
+  // and the old one is kept rather than dropped — REWI-12 is the same task
+  // POLA-12 always was. Retired keys stay reserved in the namespace forever
+  // (see reserveProjectKey), because a key that could be handed to a second
+  // project would make POLA-12 ambiguous, which is worse than it 404ing.
+  previousKeys: jsonb('previous_keys').$type<string[]>().notNull().default([]),
   // The next number to hand out, incremented atomically on allocation. NOT
   // derived from MAX(task_number), which reused a number whenever the highest
   // task moved away or was deleted — so two different tasks could both have been

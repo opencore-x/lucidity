@@ -169,6 +169,13 @@
       "when": 1786100514246,
       "tag": "0023_harsh_shiva",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1786103200363,
+      "tag": "0024_broken_blue_marvel",
+      "breakpoints": true
     }
   ]
 }

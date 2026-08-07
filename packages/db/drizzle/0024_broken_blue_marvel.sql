@@ -1,0 +1,1 @@
+ALTER TABLE "projects" ADD COLUMN "previous_keys" jsonb DEFAULT '[]'::jsonb NOT NULL;

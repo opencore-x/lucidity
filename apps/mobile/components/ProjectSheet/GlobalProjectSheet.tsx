@@ -34,6 +34,7 @@ import {
   labelsHidden,
   pickerStyle,
   tag,
+  multilineTextAlignment,
 } from '@/lib/ui/modifiers';
 import { Alert } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -45,15 +46,19 @@ import { EditableField } from '@/components/native/EditableField';
 import { ProjectShareSection } from '@/components/ProjectSheet/ProjectShareSection';
 import { useOrganizations } from '@/hooks/useOrganizations';
 
+import type { Project, UpdateProject } from '@lucidity/shared';
+import { PROJECT_KEY_PATTERN } from '@lucidity/shared';
+
 /** Picker tag for the personal namespace, since Picker selections are strings. */
 const PERSONAL = '__personal__';
-import type { Project, UpdateProject } from '@lucidity/shared';
 
 const ICON_BLUE = '#0A84FF';
 const ICON_SIZE = 22;
 const ICON_COL = 30;
 // iOS system red for the destructive delete action.
 const DESTRUCTIVE_RED = '#FF3B30';
+// Secondary label grey, for a value sitting on the trailing edge of a row.
+const MUTED_LABEL = '#8E8E93';
 
 // The same 12 swatches the old @gorhom ProjectSheet offered (uppercase #RRGGBB so
 // they compare cleanly against the stored color).
@@ -171,6 +176,38 @@ export function GlobalProjectSheet() {
     setIsEditingText(true);
   }, []);
   const handleFieldBlur = React.useCallback(() => setIsEditingText(false), []);
+
+  // A key the server will reject (wrong shape, or already used here) has to say so
+  // — silently reverting to the old value reads as the field being broken. Both
+  // checks live here rather than only on the server so the common case answers
+  // instantly; the server still enforces both.
+  const handleCommitKey = React.useCallback(
+    (text: string) => {
+      if (!project) return;
+      const next = text.trim().toUpperCase();
+      if (!next || next === project.key) return;
+      if (!PROJECT_KEY_PATTERN.test(next)) {
+        Alert.alert(
+          'That key won’t work',
+          'A key is 2 to 6 letters or digits and starts with a letter — LUCI, PROC, K32C.'
+        );
+        setProject({ ...project });
+        return;
+      }
+      setProject({ ...project, key: next } as Project);
+      updateProject.mutate(
+        { id: project.id, data: { key: next } },
+        {
+          onSuccess: (updated) => setProject(updated),
+          onError: (err: Error) => {
+            setProject({ ...project });
+            Alert.alert('That key is taken', err.message);
+          },
+        }
+      );
+    },
+    [project, updateProject, setProject]
+  );
 
   const selectedColor = (project?.color ?? '').toUpperCase();
 
@@ -303,6 +340,46 @@ export function GlobalProjectSheet() {
                     />
                   </HStack>
                 </Section>
+
+                {/* The key. Owner-only and separate from the name on purpose: the
+                    name is a label and changes freely, the key is an identifier
+                    people have already written into commits and messages. Renaming
+                    it keeps the old one working (the server retires it rather than
+                    dropping it) and never renumbers the tasks — POLA-12 and REWI-12
+                    are the same task. */}
+                {project.userAccess === 'owner' && project.key ? (
+                  <Section
+                    footer={
+                      <Text>
+                        {project.previousKeys?.length
+                          ? `Tasks are ${project.key}-1, ${project.key}-2, and so on. Also answers to ${project.previousKeys.join(', ')}.`
+                          : `Tasks are ${project.key}-1, ${project.key}-2, and so on.`}
+                      </Text>
+                    }>
+                    <HStack spacing={8}>
+                      <Image
+                        systemName="number"
+                        size={ICON_SIZE}
+                        color={ICON_BLUE}
+                        modifiers={[frame({ width: ICON_COL })]}
+                      />
+                      <Text>Key</Text>
+                      <Spacer />
+                      <EditableField
+                        key={`pkey-${project.id}`}
+                        value={project.key}
+                        onCommit={handleCommitKey}
+                        onFocusEnter={handleFieldFocus}
+                        onFocusLeave={handleFieldBlur}
+                        modifiers={[
+                          textFieldStyle('plain'),
+                          multilineTextAlignment('trailing'),
+                          foregroundStyle(MUTED_LABEL),
+                        ]}
+                      />
+                    </HStack>
+                  </Section>
+                ) : null}
 
                 {/* Which namespace it lives in. Only shown once you're in an
                     organization — for everyone else there is exactly one place a
