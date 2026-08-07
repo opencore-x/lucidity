@@ -1,3 +1,4 @@
+import * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -14,17 +15,15 @@ import {
   ChevronsUpDown,
   Flag,
   FolderKanban,
-  LayoutGrid,
-  MessagesSquare,
   Mic,
   NotebookText,
-  Search,
   Square,
   Sun,
-  Terminal,
   type LucideIcon,
 } from 'lucide-react-native';
 import { usePathname } from 'expo-router';
+import { useTabSlots } from '@/hooks/useTabSlots';
+import { BASE_MENU_ITEMS } from './MenuPanel';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useTabBarStore } from '@/stores/tabBarStore';
 import GlassMaterial from './GlassMaterial';
@@ -36,11 +35,10 @@ import {
   COLORS,
   ICON_SIZE,
   ICON_STROKE_WIDTH,
-  CIRCLE_INDEX,
   LUCID_BUTTON_SIZE,
   MENU_BORDER_RADIUS,
   MENU_DRAG_THRESHOLD,
-  MENU_HEIGHT,
+  menuHeight,
   PILL_BORDER_RADIUS,
   PILL_HEIGHT,
   PILL_WIDTH,
@@ -50,10 +48,8 @@ import {
   TAB_BAR_BOTTOM_PADDING,
   TAB_BAR_GAP,
   TAB_BAR_HORIZONTAL_PADDING,
-  SLOT_COUNT,
-  SLOT_ROUTES,
-  SLOT_STARTS,
   TABS_START,
+  type SlotGeometry,
   ACCESSORY_HEIGHT,
   BACKDROP_HEIGHT,
   BAR_SAFE_AREA_OVERLAP,
@@ -77,18 +73,16 @@ import {
  * `react-native-keyboard-controller`, and our Search is a destination rather than an input.
  */
 
-/** Index-for-index with `SLOT_ROUTES` in constants.ts, which owns the order and the geometry. */
-const TABS: PillTab[] = [
-  { icon: LayoutGrid, label: 'Dash' },
-  { icon: Terminal, label: 'Code' },
-  { icon: MessagesSquare, label: 'Chat' },
-  { icon: Search, label: 'Search' },
-  // The circle. Not a route — toggles the menu. A double chevron rather than `⋯` (which said
-  // "more of something" without saying where from, leaving the drag-up gesture with no affordance)
-  // and rather than a single one, which had to be animated to stop lying about the direction. The
-  // pair states both at rest: up expands, down collapses. Same glyph Linear uses for this.
-  { icon: ChevronsUpDown, label: 'More' },
-];
+/**
+ * The chevron circle. Not a route — toggles the menu. A double chevron rather than `⋯` (which said
+ * "more of something" without saying where from, leaving the drag-up gesture with no affordance)
+ * and rather than a single one, which had to be animated to stop lying about the direction. The
+ * pair states both at rest: up expands, down collapses. Same glyph Linear uses for this.
+ *
+ * The destination slots ahead of it come from `useTabSlots`, so the bar is whatever the person left
+ * switched on rather than a fixed five.
+ */
+const CIRCLE_TAB: PillTab = { icon: ChevronsUpDown, label: 'More' };
 
 /**
  * Menu destinations that have no tab of their own, keyed by their pathname.
@@ -150,15 +144,41 @@ export function LucidTabBar({
   const pathname = usePathname();
   // undefined on any path that isn't a menu-only destination — OVERFLOW_ICONS is Partial, so the
   // lookup's type admits the miss and the truthiness check below is honest.
-  const overflowIcon = OVERFLOW_ICONS[pathname];
+  const staticOverflowIcon = OVERFLOW_ICONS[pathname];
+
+  // Which slots are on the bar, and the geometry that follows from how many there are. Everything
+  // downstream — glow seeding, drag hit-testing, the icons' collapse — reads this rather than a
+  // module constant, because turning Code off has to re-space the row.
+  const { destinations, slotRoutes, geometry, hidden: hiddenTabs } = useTabSlots();
+  const { circleIndex, centerXs: slotCenterXs } = geometry;
+  const tabs = React.useMemo<PillTab[]>(
+    () => [...destinations.map((d) => ({ icon: d.icon, label: d.label })), CIRCLE_TAB],
+    [destinations]
+  );
+
+  // A destination whose slot is switched off is menu-only for as long as it stays off, so the
+  // circle wears its icon the same way it does for Notes or Journal. Without this the bar shows a
+  // bare chevron while you stand on Code and stops saying where you are.
+  // The panel is as tall as its list, and the list grows by one for every tab slot switched off.
+  const expandedHeight = menuHeight(BASE_MENU_ITEMS.length + hiddenTabs.length);
 
   const activeName = state.routes[state.index]?.name;
+  // A destination whose slot is switched off is menu-only for as long as it stays off, so the
+  // circle wears its icon the same way it does for Notes or Journal. Matched on the focused route
+  // name rather than the pathname: a tab group's segment is stripped from the URL, so standing on
+  // Code reads as `/` and a path match would never fire.
+  const overflowIcon =
+    staticOverflowIcon ?? hiddenTabs.find((d) => d.route === activeName)?.icon;
   // On a menu-only destination the circle is the active slot (it wears that route's icon); Dash
   // de-lights because you're past it, not on it. Otherwise the active slot is whichever owns the
   // focused top-level route.
-  const activeTab = overflowIcon
-    ? CIRCLE_INDEX
-    : Math.max(0, SLOT_ROUTES.indexOf(activeName ?? ''));
+  // A tab that's been switched off still focuses its route when you reach it from the menu, and
+  // then owns no slot — so the circle takes the highlight, exactly as it does for a menu-only
+  // destination. Without this the bar would light Dash while you stood on Code.
+  const activeTab =
+    overflowIcon || (activeName && !slotRoutes.includes(activeName))
+      ? circleIndex
+      : Math.max(0, slotRoutes.indexOf(activeName ?? ''));
 
   const toggleMenu = useCallback(() => {
     // Read the *target*, never `menuProgress` — that's a spring in flight, so two toggles landing
@@ -178,10 +198,12 @@ export function LucidTabBar({
     setIsMenuOpen(false);
   }, [menuProgress, menuTarget]);
 
-  const setActiveTab = useCallback(
-    (index: number) => {
-      const name = SLOT_ROUTES[index];
-      const route = name ? state.routes.find((r) => r.name === name) : undefined;
+  // By route NAME rather than href, because a tab group's segment is stripped from the URL —
+  // `(code)/index.tsx` and `(search)/index.tsx` are both `/`, so there is no path that means "the
+  // Code tab". A menu row for a switched-off tab has to switch tabs, not navigate.
+  const goToTabRoute = useCallback(
+    (name: string) => {
+      const route = state.routes.find((r) => r.name === name);
       if (!route) return;
       // Unconditional: a tab committed by the pill's pan (rather than a slot tap) used to leave
       // `isMenuOpen` true, so the screen-tall dismiss backdrop stayed mounted over the screen it
@@ -214,6 +236,14 @@ export function LucidTabBar({
     [navigation, state.routes, state.index, closeMenu]
   );
 
+  const setActiveTab = useCallback(
+    (index: number) => {
+      const name = slotRoutes[index];
+      if (name) goToTabRoute(name);
+    },
+    [slotRoutes, goToTabRoute]
+  );
+
   // Android's back gesture should dismiss the menu before it unwinds navigation — an open
   // overlay that a back press ignores reads as the app being stuck. Returning true swallows the
   // event so it doesn't also pop a screen. No-op on iOS, where BackHandler never fires.
@@ -233,7 +263,7 @@ export function LucidTabBar({
     if (mp > 0.01) {
       return {
         width: PILL_WIDTH,
-        height: interpolate(mp, [0, 0.1, 1], [PILL_HEIGHT, PILL_HEIGHT, MENU_HEIGHT]),
+        height: interpolate(mp, [0, 0.1, 1], [PILL_HEIGHT, PILL_HEIGHT, expandedHeight]),
         marginRight: TAB_BAR_GAP,
         borderRadius: interpolate(mp, [0, 0.8], [PILL_BORDER_RADIUS, MENU_BORDER_RADIUS], 'clamp'),
         // Do not retune piecemeal — the four points are what make it read as a squeeze.
@@ -249,7 +279,7 @@ export function LucidTabBar({
     };
   });
 
-  const gestures = usePillGestures(setActiveTab, menuTarget, toggleMenu);
+  const gestures = usePillGestures(setActiveTab, menuTarget, toggleMenu, geometry);
 
   // The capsule wears two jobs. Read the current one through a ref so the identity handed to the
   // gesture hook never changes: it memoizes on that callback, and rebuilding the gesture mid-turn
@@ -366,10 +396,14 @@ export function LucidTabBar({
       ) : null}
       <View style={styles.row} pointerEvents="box-none">
         <TabBarPill
-          tabs={TABS}
+          tabs={tabs}
+          circleIndex={circleIndex}
+          slotCenterXs={slotCenterXs}
+          onSelectHiddenTab={goToTabRoute}
+          triggerReservedWidth={geometry.triggerReservedWidth}
           activeTab={activeTab}
           overflowIcon={overflowIcon}
-          onTabPress={(index) => (index === CIRCLE_INDEX ? toggleMenu() : setActiveTab(index))}
+          onTabPress={(index) => (index === circleIndex ? toggleMenu() : setActiveTab(index))}
           onMenuNavigate={closeMenu}
           menuProgress={menuProgress}
           pillAnimatedStyle={pillAnimatedStyle}
@@ -430,8 +464,12 @@ export function LucidTabBar({
 function usePillGestures(
   setActiveTab: (index: number) => void,
   menuTarget: ReturnType<typeof useSharedValue<number>>,
-  toggleMenu: () => void
+  toggleMenu: () => void,
+  // Both come from the visible-slot geometry rather than a constant, so the drag hit-tests the row
+  // that's actually on screen. Turning a slot off re-spaces the others and this has to follow.
+  geometry: SlotGeometry
 ) {
+  const { circleIndex, slotCount, starts: slotStarts } = geometry;
   const pillPressed = useSharedValue(0);
   const overflowX = useSharedValue(0);
   const overflowY = useSharedValue(0);
@@ -456,11 +494,11 @@ function usePillGestures(
   const detectAnyTab = useCallback((x: number) => {
     'worklet';
     if (x < TABS_START || x > PILL_WIDTH) return -1;
-    for (let i = SLOT_COUNT - 1; i >= 0; i--) {
-      if (x >= SLOT_STARTS[i]) return i;
+    for (let i = slotCount - 1; i >= 0; i--) {
+      if (x >= slotStarts[i]) return i;
     }
     return -1;
-  }, []);
+  }, [slotCount, slotStarts]);
 
   const panGesture = useMemo(() => {
     // 0ms long press catches the pressed state before the pan clears its minimum distance. Safe
@@ -549,13 +587,13 @@ function usePillGestures(
           return;
         }
 
-        if (commitTab >= 0 && commitTab !== CIRCLE_INDEX) {
+        if (commitTab >= 0 && commitTab !== circleIndex) {
           pendingTab.set(commitTab);
           scheduleOnRN(applyPendingTab);
           scheduleOnRN(selectionTick);
         } else {
           hoveredTab.set(-1);
-          if (commitTab === CIRCLE_INDEX) {
+          if (commitTab === circleIndex) {
             scheduleOnRN(toggleMenu);
             scheduleOnRN(selectionTick);
           }
@@ -577,6 +615,7 @@ function usePillGestures(
     toggleMenu,
     pendingTab,
     applyPendingTab,
+    circleIndex,
   ]);
 
   return {

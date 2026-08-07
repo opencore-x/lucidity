@@ -270,6 +270,14 @@ then dereferences (`person.handle`) — reported as `Compilation Skipped: Existi
 could not be preserved`, an *error*. Hoist to a plain binding first. `pnpm check-types` is
 clean through all of these, so run `pnpm lint` before committing mobile work.
 
+**`idb ui tap` does NOT flip a SwiftUI `Toggle` — swipe it instead.** The tap is accepted,
+nothing happens, and the switch's `AXValue` reads `1` whatever state it's in, so both the
+screenshot and the accessibility tree say "still on" and it looks like `onIsOnChange` was
+never wired up. `idb ui swipe <x> <y> <x+30> <y>` across the switch flips it every time.
+Cost an hour of chasing a controlled-component bug that didn't exist. Assert on the pixel,
+not `AXValue`: crop the switch and sample it (`6da37b`-ish green is on, `78787a` grey is
+off) with the `ffmpeg … scale=1:1 … rawvideo` recipe below.
+
 **Verify UI by reading the accessibility tree, not just screenshots.** `idb ui describe-all`
 gives element frames, which is how the y=66-behind-the-header bug was actually found.
 `idb ui tap` takes **point** coordinates (402×874 on an iPhone 17 Pro) while screenshots are
@@ -357,15 +365,18 @@ exactly one such helper (`padTo`) out of a dozen that were correctly annotated �
 for the patch. When vendoring animation code, grep the worklet bodies for every function they
 call before believing a green typecheck.
 
-**Adding a row to the tab bar's overflow menu white-screens the app.** `MENU_ITEMS` in
-`components/tabbar/MenuPanel.tsx` looks like plain data, but a *third* thing is sized to
-it: one hand-declared `useSharedValue` per row, with the open/close stagger unrolled at
-hardcoded indices. A fifth item renders `undefined.get()` and takes down the entire app
-with a red screen pointing at an animation file, nowhere near the line you edited.
-Typecheck and lint are both clean. The file's own comment warns about keeping `MENU_ITEMS`
-and `LucidTabBar`'s `OVERFLOW_ICONS` in step and doesn't mention the shared values at all —
-the cascade is a loop now, but add the `useSharedValue` too. Hooks can't be called in a
-loop over the list, so this can't be fully automatic.
+**The tab bar's overflow menu is sized by THREE things, and two of them are silent when
+they drift.** `MENU_ITEMS` in `components/tabbar/MenuPanel.tsx` looks like plain data, but
+each row also needs a hand-declared `useSharedValue` (hooks can't be called in a loop, so
+this can't be automatic), and the panel's height comes from a separate arithmetic in
+`constants.ts`. Miss the shared value and the row renders `undefined.get()`, taking down the
+whole app with a red screen pointing at an animation file nowhere near the line you edited.
+Miss the height and there's *no error at all* — the row draws outside the glass panel,
+underneath the bar, and reads as a rendering bug. `MENU_ITEM_COUNT` had already drifted to 4
+against 5 real rows before anyone noticed. Both are now runtime: the shared values are
+over-provisioned to `MAX_MENU_ITEMS` with a `__DEV__` warning, and `menuHeight(n)` is a
+function. Still keep `MENU_ITEMS` and `LucidTabBar`'s `OVERFLOW_ICONS` in step (drift there
+only costs a missing morph, never a crash).
 
 **A rejected write can still leave a row behind.** Anything that find-or-creates a parent
 *before* validating the child leaks empty parents: a journal POST rejected with 409 had

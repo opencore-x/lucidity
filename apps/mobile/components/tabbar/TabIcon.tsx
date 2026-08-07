@@ -20,9 +20,7 @@ import {
   PILL_BORDER_RADIUS,
   PILL_HEIGHT,
   PILL_WIDTH,
-  SLOT_CENTER_XS,
   TRIGGER_CHEVRON_SIZE,
-  TRIGGER_RESERVED_WIDTH,
 } from './constants';
 
 /**
@@ -51,6 +49,10 @@ interface TabIconProps {
   onPress: (index: number) => void;
   menuProgress: SharedValue<number>;
   isCircle: boolean;
+  /** This slot's centre x — the glow seeds here and the icon collapses toward the pill centre from
+   *  here. A prop rather than a constant lookup because the row re-spaces when a slot is hidden. */
+  centerX: number;
+  triggerWidth: number;
   pillPressed: SharedValue<number>;
   touchX: SharedValue<number>;
   touchY: SharedValue<number>;
@@ -67,6 +69,8 @@ export default function TabIcon({
   onPress,
   menuProgress,
   isCircle,
+  centerX,
+  triggerWidth,
   pillPressed,
   touchX,
   touchY,
@@ -86,7 +90,7 @@ export default function TabIcon({
     () =>
       Gesture.Tap()
         .onBegin(() => {
-          touchX.set(SLOT_CENTER_XS[index]);
+          touchX.set(centerX);
           touchY.set(PILL_HEIGHT / 2);
           pillPressed.set(withTiming(1, { duration: 80 }));
           cancelAnimation(glowProgress);
@@ -108,7 +112,7 @@ export default function TabIcon({
         }),
     [
       handlePress,
-      index,
+      centerX,
       isCircle,
       circlePressed,
       glowProgress,
@@ -124,7 +128,7 @@ export default function TabIcon({
   const iconAnimatedStyle = useAnimatedStyle(() => {
     const mp = menuProgress.get();
     if (mp > 0.01) {
-      const toCenter = PILL_WIDTH / 2 - SLOT_CENTER_XS[index];
+      const toCenter = PILL_WIDTH / 2 - centerX;
       return {
         opacity: interpolate(mp, [0.15, 0.5], [1, 0], 'clamp'),
         transform: [
@@ -153,7 +157,10 @@ export default function TabIcon({
         accessibilityRole={isCircle ? 'button' : 'tab'}
         accessibilityLabel={label}
         accessibilityState={isCircle ? undefined : { selected: isActive }}
-        style={[isCircle ? styles.triggerSlot : styles.container, iconAnimatedStyle]}>
+        style={[
+          isCircle ? [styles.triggerSlot, { width: triggerWidth }] : styles.container,
+          iconAnimatedStyle,
+        ]}>
         {isCircle ? (
           // The slot reserves a fixed width (triggerSlot) whatever it shows, so the destination tabs
           // never reflow. The visible shape sits inside it — a circle for the lone chevron, a capsule
@@ -206,7 +213,6 @@ const styles = StyleSheet.create({
   // Fixed footprint the trigger always occupies, so the tabs beside it never reflow as it changes
   // between the lone chevron and the icon-plus-chevron. The visible shape is centred inside it.
   triggerSlot: {
-    width: TRIGGER_RESERVED_WIDTH,
     height: CIRCLE_SIZE,
     alignItems: 'center',
     justifyContent: 'center',
