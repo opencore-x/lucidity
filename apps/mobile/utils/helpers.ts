@@ -3,6 +3,16 @@ import type { Task, Project } from '@lucidity/shared';
 /**
  * Virtual Inbox project for tasks without a projectId
  * This is not stored in the database - it's a UI-only grouping
+ *
+ * DECIDED 2026-08-07, after weighing the alternative: keep it virtual. Making
+ * Inbox a real per-user project would let `tasks.project_id` be NOT NULL and
+ * delete every `?? INBOX` branch, but it would also hand every quick capture a
+ * personal key and number — and the whole point of quick capture is that you
+ * type a title and move on. Those numbers would then be thrown away on the very
+ * first move (a move allocates fresh in the destination), so we'd be minting
+ * identifiers whose only destiny is a tombstone. Inbox is a staging area, not a
+ * project; the null models that honestly. Sorting it out is a job for the daily
+ * triage agent, not for the schema.
  */
 export const INBOX_PROJECT_ID = '__inbox__';
 
