@@ -78,6 +78,8 @@ export function useCreateTask() {
         milestoneId: newTask.milestoneId ?? null,
         parentTaskId: newTask.parentTaskId ?? null,
         assigneeId: newTask.assigneeId ?? null,
+        // Only a move creates these, so a brand new task has none.
+        previousIdentifiers: [],
         description: newTask.description ?? null,
         status: newTask.status ?? 'pending',
         priority: newTask.priority ?? 500,

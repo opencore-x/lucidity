@@ -14,8 +14,8 @@ import {
   getDaysInMonth,
 } from 'date-fns';
 import { db } from '../lib/db.js';
-import { tasks, eq, and, asc, desc, isNull, sql } from '@lucidity/db';
-import { CreateTaskSchema, UpdateTaskSchema } from '@lucidity/shared';
+import { tasks, projects, eq, and, asc, desc, isNull, sql } from '@lucidity/db';
+import { CreateTaskSchema, UpdateTaskSchema, taskIdentifier } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
 import { withAssignees } from '../lib/assignees.js';
 import {
@@ -104,6 +104,29 @@ function calculateNextDueDate(anchorDate: Date, frequency: string): Date {
 }
 
 const router = new Hono();
+
+/**
+ * Take the next task number for a project, atomically.
+ *
+ * A single UPDATE ... RETURNING, so two concurrent creates can't be handed the
+ * same number. The old MAX(task_number)+1 could: both reads saw the same max,
+ * both wrote, one hit the unique constraint and 500'd. It also reused a number
+ * whenever the highest task moved away or was deleted, so two different tasks
+ * could each have been PROJ-5 — which is exactly the guarantee an identifier
+ * people quote out loud has to keep.
+ *
+ * Monotonic, so a hole stays a hole. Same as GitHub issue numbers.
+ */
+async function allocateTaskNumber(projectId: string): Promise<number> {
+  const [row] = await db
+    .update(projects)
+    .set({ nextTaskNumber: sql`${projects.nextTaskNumber} + 1` })
+    .where(eq(projects.id, projectId))
+    .returning({ next: projects.nextTaskNumber });
+  // RETURNING gives the value AFTER the increment, so the allocated one is
+  // whatever it was before.
+  return (row?.next ?? 2) - 1;
+}
 
 router.get('/', async (c) => {
   const user = await getCurrentUser(c);
@@ -231,13 +254,7 @@ router.post('/', async (c) => {
 
   let taskNumber: number | null = null;
   if (parsed.data.projectId) {
-    // Numbering is per-project (the unique constraint is on projectId+taskNumber),
-    // so the MAX must span all members' tasks, not just the current user's.
-    const [result] = await db
-      .select({ max: sql<number>`COALESCE(MAX(${tasks.taskNumber}), 0) + 1` })
-      .from(tasks)
-      .where(eq(tasks.projectId, parsed.data.projectId));
-    taskNumber = result.max;
+    taskNumber = await allocateTaskNumber(parsed.data.projectId);
   }
 
   const [newTask] = await db
@@ -332,14 +349,27 @@ router.patch('/:id', async (c) => {
     if (parsed.data.projectId) {
       // Moving a task into a project requires write access to the destination.
       await assertProjectAccess(user.id, parsed.data.projectId, 'write');
-      // Per-project numbering: span all members' tasks (see POST handler).
-      const [result] = await db
-        .select({ max: sql<number>`COALESCE(MAX(${tasks.taskNumber}), 0) + 1` })
-        .from(tasks)
-        .where(eq(tasks.projectId, parsed.data.projectId));
-      updateData.taskNumber = result.max;
+      updateData.taskNumber = await allocateTaskNumber(parsed.data.projectId);
     } else {
       updateData.taskNumber = null;
+    }
+
+    // Keep whatever it used to answer to. A move allocates a fresh number in the
+    // destination, so the old identifier is gone the instant this writes — and
+    // it can't be reconstructed afterwards. Resolving these back to the task is
+    // a later, mostly-web concern; recording them can't wait for it.
+    if (existingTask.projectId && existingTask.taskNumber != null) {
+      const [from] = await db
+        .select({ key: projects.key })
+        .from(projects)
+        .where(eq(projects.id, existingTask.projectId));
+      const old = taskIdentifier(from?.key, existingTask.taskNumber);
+      if (old) {
+        updateData.previousIdentifiers = [
+          ...(existingTask.previousIdentifiers ?? []),
+          old,
+        ];
+      }
     }
   }
 
