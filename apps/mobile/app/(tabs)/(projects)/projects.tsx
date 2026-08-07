@@ -37,7 +37,9 @@ import { COLORS } from '@/lib/theme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { useTasks } from '@/hooks/useTasks';
 import { useProjects, useCreateProject, useDeleteProject } from '@/hooks/useProjects';
-import { useOrganizations } from '@/hooks/useOrganizations';
+import { useOrganizations, useDiscoverableOrganizations } from '@/hooks/useOrganizations';
+import { DiscoverOrgRow, useJoinDiscoverable } from '@/components/native/DiscoverOrg';
+import { useOrgDiscoveryStore } from '@/stores/orgDiscoveryStore';
 import { useProjectSheetStore } from '@/stores/projectSheetStore';
 import { groupTasksByProject, INBOX_PROJECT_ID } from '@/utils/helpers';
 import type { Project } from '@lucidity/shared';
@@ -109,6 +111,10 @@ export default function ProjectsScreen() {
     refetch: refetchProjects,
   } = useProjects();
   const { data: orgs = [] } = useOrganizations();
+  const { data: discoverable = [] } = useDiscoverableOrganizations();
+  const { join, pending: joinPending } = useJoinDiscoverable();
+  const dismissedOrgIds = useOrgDiscoveryStore((s) => s.dismissedOrgIds);
+  const dismissOrg = useOrgDiscoveryStore((s) => s.dismiss);
   const createProject = useCreateProject();
   const deleteProject = useDeleteProject();
   const openProjectSheet = useProjectSheetStore((s) => s.openSheet);
@@ -144,14 +150,26 @@ export default function ProjectsScreen() {
    * "Neucleosoft / " prefix. Today is flat and does need one.
    */
   const sections = React.useMemo(() => {
+    // A guest reaches named projects, not the organization — `/organizations/:id`
+    // 404s for them and `decideProjectAccess` refuses org-wide access. Giving them
+    // a section headed with the org's name says "here is Neucleosoft, browse it",
+    // which is a promise the server won't keep, so their projects go under
+    // "Shared with you" and the org itself isn't advertised.
+    const browsable = orgs.filter((o) => o.viewerRole !== 'guest');
     if (orgs.length === 0) return [{ key: 'all', title: undefined, rows }];
 
+    const browsableIds = new Set(browsable.map((o) => o.id));
     const byOrg = new Map<string, ProjectRowData[]>();
     const personal: ProjectRowData[] = [];
+    const guested: ProjectRowData[] = [];
     for (const r of rows) {
       const orgId = r.project.organizationId;
       if (!orgId) {
         personal.push(r);
+        continue;
+      }
+      if (!browsableIds.has(orgId)) {
+        guested.push(r);
         continue;
       }
       const bucket = byOrg.get(orgId);
@@ -162,11 +180,31 @@ export default function ProjectsScreen() {
     const out: { key: string; title?: string; rows: ProjectRowData[] }[] = [
       { key: 'personal', title: 'Personal', rows: personal },
     ];
-    for (const org of orgs) {
+    for (const org of browsable) {
       out.push({ key: org.id, title: org.name, rows: byOrg.get(org.id) ?? [] });
+    }
+    // Only when there's something in it — an empty "Shared with you" is an
+    // invitation to wonder what's missing.
+    if (guested.length > 0) {
+      out.push({ key: 'guest', title: 'Shared with you', rows: guested });
     }
     return out;
   }, [rows, orgs]);
+
+  /**
+   * Your company is already on Lucidity and you'd never know. Settings →
+   * Organizations is four taps deep and nobody goes looking for a thing they
+   * don't know exists — which is exactly the case for anyone who had an account
+   * before their org did. So it comes to them, once, on the screen the org would
+   * change.
+   *
+   * Dismissal is per-org and persisted. Settings still lists them afterwards, so
+   * waving it away costs nothing.
+   */
+  const offers = React.useMemo(
+    () => discoverable.filter((o) => !dismissedOrgIds.includes(o.id)),
+    [discoverable, dismissedOrgIds]
+  );
 
   const onRefresh = React.useCallback(async () => {
     await Promise.all([refetchTasks(), refetchProjects()]);
@@ -246,6 +284,31 @@ export default function ProjectsScreen() {
               {projectsFailed ? (
                 <Section>
                   <LoadFailed what="your projects" error={projectsError} />
+                </Section>
+              ) : null}
+
+              {offers.length > 0 ? (
+                <Section
+                  title={offers.length === 1 ? 'Your team is here' : 'Your teams are here'}
+                  footer={
+                    <Text>
+                      {offers.length === 1
+                        ? `${offers[0]!.name} matches the domain on your email address.`
+                        : 'These match the domain on your email address.'}
+                    </Text>
+                  }>
+                  {offers.map((o) => (
+                    <DiscoverOrgRow
+                      key={o.id}
+                      preview={o}
+                      pending={joinPending}
+                      onJoin={() => join(o)}
+                    />
+                  ))}
+                  <Button
+                    label="Not now"
+                    onPress={() => offers.forEach((o) => dismissOrg(o.id))}
+                  />
                 </Section>
               ) : null}
 

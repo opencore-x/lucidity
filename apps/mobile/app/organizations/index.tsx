@@ -26,13 +26,13 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import { Monogram } from '@/components/native/Monogram';
 import { OrgRoleChip } from '@/components/native/OrgChips';
+import { DiscoverOrgRow, useJoinDiscoverable } from '@/components/native/DiscoverOrg';
 import {
   useOrganizations,
   useDiscoverableOrganizations,
   useCreateOrganization,
-  useRequestToJoin,
 } from '@/hooks/useOrganizations';
-import type { Organization, OrganizationPreview } from '@lucidity/shared';
+import type { Organization } from '@lucidity/shared';
 
 const MUTED = '#8E8E93';
 
@@ -66,49 +66,6 @@ function OrgRow({
 }
 
 /**
- * One org you could join but aren't in — your email domain matches a verified
- * one. This is Linear's `availableOrganizations`, and it's the thing that makes
- * onboarding self-serve: sign up with a work address and the place you belong is
- * already on screen, with a member count so you can tell it's the real one.
- *
- * Anyone on a personal address sees nothing here and joins by link instead,
- * which at a company like Neucleosoft is a good share of people.
- */
-function DiscoverRow({
-  preview,
-  onJoin,
-  pending,
-}: {
-  preview: OrganizationPreview;
-  onJoin: () => void;
-  pending: boolean;
-}) {
-  const label = preview.joinMode === 'auto_join' ? 'Join' : 'Ask to join';
-  return (
-    <HStack spacing={12}>
-      <Monogram
-        name={preview.name}
-        handle={preview.handle}
-        avatarUrl={preview.avatarUrl}
-        size={28}
-      />
-      <VStack alignment="leading" spacing={1}>
-        <Text>{preview.name}</Text>
-        <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED)]}>
-          {`${preview.memberCount} ${preview.memberCount === 1 ? 'member' : 'members'}`}
-        </Text>
-      </VStack>
-      <Spacer />
-      {preview.requestPending ? (
-        <Text modifiers={[font({ size: 15 }), foregroundStyle(MUTED)]}>Requested</Text>
-      ) : (
-        <Button label={label} onPress={onJoin} />
-      )}
-    </HStack>
-  );
-}
-
-/**
  * Organizations you belong to, and any your email domain says you could.
  *
  * Reached from Settings rather than the tab bar. There is deliberately no
@@ -126,7 +83,7 @@ export default function OrganizationsScreen() {
   const { data: discoverable = [], refetch: refetchDiscover } =
     useDiscoverableOrganizations();
   const createOrg = useCreateOrganization();
-  const requestToJoin = useRequestToJoin();
+  const { join, pending: joinPending } = useJoinDiscoverable();
 
   const onRefresh = React.useCallback(async () => {
     await Promise.all([refetchOrgs(), refetchDiscover()]);
@@ -165,19 +122,6 @@ export default function OrganizationsScreen() {
     );
   }, [createOrg]);
 
-  const handleJoin = React.useCallback(
-    (preview: OrganizationPreview) => {
-      requestToJoin.mutate(preview.id, {
-        onSuccess: (result) => {
-          if (result.status === 'requested') {
-            Alert.alert('Asked to join', `An admin at ${preview.name} has to approve it.`);
-          }
-        },
-      });
-    },
-    [requestToJoin]
-  );
-
   return (
     <>
       <Stack.Screen options={{ title: 'Organizations' }} />
@@ -206,11 +150,11 @@ export default function OrganizationsScreen() {
                 </Text>
               }>
               {discoverable.map((p) => (
-                <DiscoverRow
+                <DiscoverOrgRow
                   key={p.id}
                   preview={p}
-                  pending={requestToJoin.isPending}
-                  onJoin={() => handleJoin(p)}
+                  pending={joinPending}
+                  onJoin={() => join(p)}
                 />
               ))}
             </Section>
