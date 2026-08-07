@@ -56,6 +56,8 @@ export const TaskSchema = CreateTaskSchema.extend({
   priority: z.number().min(PRIORITY_MIN).max(PRIORITY_MAX),
   position: z.number().nullable(),
   taskNumber: z.number().nullable(),
+  /** Identifiers this task used to answer to, oldest first. Appended on a move. */
+  previousIdentifiers: z.array(z.string()).default([]),
   completedAt: z.coerce.date().nullable(),
   dueDate: z.coerce.date().nullable(),
   reminderAt: z.coerce.date().nullable(),

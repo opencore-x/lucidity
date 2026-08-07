@@ -5,6 +5,7 @@ import {
   text,
   integer,
   timestamp,
+  jsonb,
   pgEnum,
   unique,
   type AnyPgColumn,
@@ -38,6 +39,12 @@ export const tasks = pgTable('tasks', {
   priority: integer('priority').notNull().default(500),
   position: integer('position'),
   taskNumber: integer('task_number'),
+  // Identifiers this task used to answer to, oldest first. Appended when it
+  // moves projects, because moving allocates a fresh number in the destination
+  // and the old one would otherwise be lost the moment it changes — you can't
+  // reconstruct it later. Resolving these back to the task is a separate,
+  // mostly-web concern; recording them is not, so it happens now.
+  previousIdentifiers: jsonb('previous_identifiers').$type<string[]>().notNull().default([]),
   dueDate: timestamp('due_date'),
   reminderAt: timestamp('reminder_at'),
   completedAt: timestamp('completed_at'),

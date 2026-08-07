@@ -5,6 +5,7 @@ import {
   uuid,
   varchar,
   timestamp,
+  integer,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
@@ -30,6 +31,13 @@ export const projects = pgTable('projects', {
   // every existing project predates it and Inbox has none — a task with no key
   // just shows its bare number, as it always did.
   key: varchar('key', { length: 6 }),
+  // The next number to hand out, incremented atomically on allocation. NOT
+  // derived from MAX(task_number), which reused a number whenever the highest
+  // task moved away or was deleted — so two different tasks could both have been
+  // PROJ-5. It also raced: two concurrent creates both read the same MAX.
+  // Monotonic means a hole stays a hole, which is what GitHub does and what an
+  // identifier people quote out loud has to guarantee.
+  nextTaskNumber: integer('next_task_number').notNull().default(1),
   color: varchar('color', { length: 7 }),
   description: varchar('description'),
   isArchived: boolean('is_archived').default(false),

@@ -109,6 +109,56 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
     assert.equal((await alice('DELETE', `/api/projects/${projectId}`)).status, 204);
   });
 
+  describe('task numbering', () => {
+    test('a number is never reused, even when the highest task leaves', async () => {
+      const a = (await alice('POST', '/api/projects', { name: 'Numbering Alpha' })).body;
+      const b = (await alice('POST', '/api/projects', { name: 'Numbering Beta' })).body;
+
+      const first = await alice('POST', '/api/tasks', { title: 'one', projectId: a.id });
+      const second = await alice('POST', '/api/tasks', { title: 'two', projectId: a.id });
+      assert.equal(first.body.taskNumber, 1);
+      assert.equal(second.body.taskNumber, 2);
+
+      // Move the HIGHEST-numbered task away. Under MAX(task_number)+1 this freed
+      // 2 for the next task, so two different tasks would both have been A-2.
+      const moved = await alice('PATCH', `/api/tasks/${second.body.id}`, { projectId: b.id });
+      assert.equal(moved.status, 200);
+
+      const third = await alice('POST', '/api/tasks', { title: 'three', projectId: a.id });
+      assert.equal(third.body.taskNumber, 3, 'the vacated number must stay vacated');
+    });
+
+    test('a moved task remembers what it used to be called', async () => {
+      const from = (await alice('POST', '/api/projects', { name: 'Origin Place' })).body;
+      const to = (await alice('POST', '/api/projects', { name: 'Destination Place' })).body;
+      assert.ok(from.key, 'a project should get a key');
+
+      const t = await alice('POST', '/api/tasks', { title: 'wanderer', projectId: from.id });
+      const wasCalled = `${from.key}-${t.body.taskNumber}`;
+
+      const moved = await alice('PATCH', `/api/tasks/${t.body.id}`, { projectId: to.id });
+      assert.equal(moved.status, 200);
+      assert.notEqual(moved.body.taskNumber, null);
+      assert.deepEqual(
+        moved.body.previousIdentifiers,
+        [wasCalled],
+        'the old identifier is unreconstructable once the number changes, so it must be kept',
+      );
+    });
+
+    test('concurrent creates never collide on a number', async () => {
+      const p = (await alice('POST', '/api/projects', { name: 'Race Project' })).body;
+      const results = await Promise.all(
+        Array.from({ length: 8 }, (_, i) =>
+          alice('POST', '/api/tasks', { title: `racer ${i}`, projectId: p.id }),
+        ),
+      );
+      assert.equal(results.every((r) => r.status === 201), true, 'no create should fail');
+      const numbers = results.map((r) => r.body.taskNumber).sort((x, y) => x - y);
+      assert.deepEqual(numbers, [1, 2, 3, 4, 5, 6, 7, 8]);
+    });
+  });
+
   describe('organizations', () => {
     let orgId: string;
     let orgProjectId: string;
