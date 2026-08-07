@@ -70,9 +70,6 @@ export const MENU_WIDTH = TOTAL_WIDTH;
 export const MENU_BORDER_RADIUS = 38;
 export const MENU_ITEM_HEIGHT = 48;
 
-/** Must match MENU_ITEMS.length in MenuPanel.tsx — the stagger declares one shared value per row
- *  (hooks can't be called in a loop), so adding a destination means editing both. */
-export const MENU_ITEM_COUNT = 4;
 /** Header row plus its bottom padding. */
 const MENU_HEADER_BLOCK = 46;
 /** Divider plus its bottom padding. */
@@ -84,17 +81,22 @@ const MENU_V_PADDING = 32;
 const MENU_BOTTOM_GAP = 100;
 
 /**
- * Sized to its contents rather than the reference's flat 420.
+ * How tall the pill expands to, sized to its contents rather than the reference's flat 420.
  *
- * The reference carries seven rows; ours carries four, and a fixed 420 leaves the panel mostly
- * empty air above the last item — which reads as a rendering bug rather than as space.
+ * A function of the row count, because the count is now a runtime value: switching a tab slot off
+ * adds a row here. It used to be a constant derived from a hand-maintained MENU_ITEM_COUNT, which
+ * had already drifted to 4 against 5 real rows — the panel was drawing a row shorter than its list
+ * and the last one sat outside the glass, which reads as a rendering bug rather than a stale number.
  */
-export const MENU_HEIGHT =
-  MENU_HEADER_BLOCK +
-  MENU_DIVIDER_BLOCK +
-  MENU_ITEM_HEIGHT * MENU_ITEM_COUNT +
-  MENU_V_PADDING +
-  MENU_BOTTOM_GAP;
+export function menuHeight(itemCount: number): number {
+  return (
+    MENU_HEADER_BLOCK +
+    MENU_DIVIDER_BLOCK +
+    MENU_ITEM_HEIGHT * itemCount +
+    MENU_V_PADDING +
+    MENU_BOTTOM_GAP
+  );
+}
 
 // --- Tab zones ---
 
@@ -122,54 +124,71 @@ export const SLOT_ROUTES: readonly (string | null)[] = [
   null,
 ];
 
-export const SLOT_COUNT = SLOT_ROUTES.length;
-export const CIRCLE_INDEX = SLOT_ROUTES.indexOf(null);
-/** Every slot that is a destination — i.e. all of them but the circle. */
-export const TAB_COUNT = SLOT_COUNT - 1;
 export const CIRCLE_SIZE = PILL_HEIGHT - 8;
 
 /** The small chevron the trigger wears beside a destination icon when it stands in for a menu-only
  *  route — smaller than a tab glyph so the icon leads and the chevron reads as a "this expands"
  *  hint (Linear does the same on its dropdown tab). */
 export const TRIGGER_CHEVRON_SIZE = 16;
-/**
- * The trigger slot's fixed width — deliberately equal to a destination tab's zone, so all five
- * slots space evenly and the lone chevron doesn't sit in a wider gap than the tab icons do. Making
- * "trigger width == tab-zone width" hold is just an even split of the row into SLOT_COUNT slots.
- *
- * Reserved in both trigger states (chevron circle / icon-plus-chevron capsule), so the footprint
- * never changes and the tabs don't reflow as you move on and off a menu-only route. The slot
- * geometry below builds on this width, so drag hit-testing and glow seeding stay exact.
- */
-export const TRIGGER_RESERVED_WIDTH = (PILL_WIDTH - 2 * ICON_PADDING) / SLOT_COUNT;
 
 export const TABS_START = ICON_PADDING;
-/** Destination slots flex and share what the fixed-width trigger leaves; the same split the
- *  flexbox row in TabBarPill arrives at, which is what keeps these zones over their icons. */
-export const TAB_ZONE_WIDTH = (PILL_WIDTH - 2 * ICON_PADDING - TRIGGER_RESERVED_WIDTH) / TAB_COUNT;
-
 export const MENU_DRAG_THRESHOLD = -50;
 
-const SLOT_WIDTHS = SLOT_ROUTES.map((route) =>
-  route === null ? TRIGGER_RESERVED_WIDTH : TAB_ZONE_WIDTH
-);
+export type SlotGeometry = {
+  slotCount: number;
+  circleIndex: number;
+  /** Every slot that is a destination — i.e. all of them but the circle. */
+  tabCount: number;
+  /**
+   * The trigger slot's fixed width — deliberately equal to a destination tab's zone, so the slots
+   * space evenly and the lone chevron doesn't sit in a wider gap than the tab icons do. Making
+   * "trigger width == tab-zone width" hold is just an even split of the row into `slotCount` slots.
+   *
+   * Reserved in both trigger states (chevron circle / icon-plus-chevron capsule), so the footprint
+   * never changes and the tabs don't reflow as you move on and off a menu-only route.
+   */
+  triggerReservedWidth: number;
+  /** Destination slots flex and share what the fixed-width trigger leaves; the same split the
+   *  flexbox row in TabBarPill arrives at, which is what keeps these zones over their icons. */
+  tabZoneWidth: number;
+  /** Left edge of each slot. Hit-testing walks these backwards, so the last slot absorbs the
+   *  trailing padding — nothing inside the pill is dead to a drag. */
+  starts: readonly number[];
+  /** Centre x of each slot: where a tap's glow is seeded, and what the icons collapse away from
+   *  when the pill morphs into the panel. */
+  centerXs: readonly number[];
+};
 
-const SLOT_GEOMETRY = SLOT_WIDTHS.reduce(
-  (acc, width) => {
-    acc.starts.push(acc.x);
-    acc.centers.push(acc.x + width / 2);
-    acc.x += width;
-    return acc;
-  },
-  { x: TABS_START, starts: [] as number[], centers: [] as number[] }
-);
+/**
+ * Slot geometry for whichever slots are actually on the bar.
+ *
+ * A function rather than a set of module constants because the bar is no longer a fixed five:
+ * someone who doesn't code turns Code off and the remaining slots have to re-space, re-seed their
+ * glows and re-hit-test the drag. All of that falls out of `routes.length`, so it only had to stop
+ * being computed once at module load.
+ *
+ * Pure and cheap — memoize at the call site rather than caching here.
+ */
+export function computeSlotGeometry(routes: readonly (string | null)[]): SlotGeometry {
+  const slotCount = routes.length;
+  const circleIndex = routes.indexOf(null);
+  const tabCount = slotCount - (circleIndex === -1 ? 0 : 1);
+  const triggerReservedWidth = (PILL_WIDTH - 2 * ICON_PADDING) / slotCount;
+  const tabZoneWidth =
+    tabCount > 0 ? (PILL_WIDTH - 2 * ICON_PADDING - triggerReservedWidth) / tabCount : 0;
 
-/** Left edge of each slot. Hit-testing walks these backwards, so the last slot absorbs the
- *  trailing padding — nothing inside the pill is dead to a drag. */
-export const SLOT_STARTS: readonly number[] = SLOT_GEOMETRY.starts;
-/** Centre x of each slot: where a tap's glow is seeded, and what the icons collapse away from
- *  when the pill morphs into the panel. */
-export const SLOT_CENTER_XS: readonly number[] = SLOT_GEOMETRY.centers;
+  const starts: number[] = [];
+  const centerXs: number[] = [];
+  let x = TABS_START;
+  for (const route of routes) {
+    const width = route === null ? triggerReservedWidth : tabZoneWidth;
+    starts.push(x);
+    centerXs.push(x + width / 2);
+    x += width;
+  }
+
+  return { slotCount, circleIndex, tabCount, triggerReservedWidth, tabZoneWidth, starts, centerXs };
+}
 
 /**
  * Vertical space the bar occupies above the safe-area inset.

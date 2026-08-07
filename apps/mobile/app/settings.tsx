@@ -11,6 +11,7 @@ import {
   HStack,
   VStack,
   Spacer,
+  Toggle,
 } from '@expo/ui/swift-ui';
 import {
   padding,
@@ -27,6 +28,8 @@ import {
 } from '@/lib/ui/modifiers';
 import { LARGE_TITLE_CONTENT_GAP } from '@/lib/headerConfig';
 import { useColorScheme } from '@/hooks/useColorScheme';
+import { TAB_DESTINATIONS } from '@/hooks/useTabSlots';
+import { useNavPrefsStore } from '@/stores/navPrefsStore';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { useRouter } from 'expo-router';
 import { useEnvStore } from '@/stores/envStore';
@@ -132,6 +135,8 @@ function AccountRow({
  * screen stays simple and internally consistent.
  */
 export default function SettingsScreen() {
+  const hiddenTabRoutes = useNavPrefsStore((s) => s.hiddenTabRoutes);
+  const toggleTab = useNavPrefsStore((s) => s.toggleTab);
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const router = useRouter();
@@ -208,6 +213,28 @@ export default function SettingsScreen() {
             chevron={chevron}
             onPress={() => router.push('/lucid-daemon')}
           />
+        </Section>
+
+        {/* Not everyone here is a developer. Someone who only files purchase requests has a
+            quarter of their tab bar pointing at a terminal, so the bar is theirs to set. Turning a
+            slot off moves it into the overflow menu rather than removing it, which is why this is
+            phrased as where a thing lives rather than whether you have it. */}
+        <Section
+          title="Tab bar"
+          footer={
+            <Text>
+              Whatever you turn off still has a row in the menu behind the chevron, so nothing goes
+              missing.
+            </Text>
+          }>
+          {TAB_DESTINATIONS.filter((d) => !d.required).map((d) => (
+            <Toggle
+              key={d.route}
+              label={d.label}
+              isOn={!hiddenTabRoutes.includes(d.route)}
+              onIsOnChange={() => toggleTab(d.route)}
+            />
+          ))}
         </Section>
 
         <Section title="Collaboration">

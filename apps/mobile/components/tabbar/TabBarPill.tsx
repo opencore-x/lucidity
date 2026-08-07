@@ -13,7 +13,6 @@ import Animated, {
 } from 'react-native-reanimated';
 import { type LucideIcon } from 'lucide-react-native';
 import {
-  CIRCLE_INDEX,
   ICON_PADDING,
   MENU_BORDER_RADIUS,
   PILL_BORDER_RADIUS,
@@ -40,6 +39,12 @@ const GLOW_SIZE = 200;
 export type PillTab = { icon: LucideIcon; label: string };
 
 interface TabBarPillProps {
+  circleIndex: number;
+  /** Switch to a tab whose slot is turned off — by route name, since a tab group has no path. */
+  onSelectHiddenTab: (route: string) => void;
+  /** Centre x of each slot — where a tap seeds its glow. */
+  slotCenterXs: readonly number[];
+  triggerReservedWidth: number;
   tabs: PillTab[];
   activeTab: number;
   // When set, the chevron circle wears this instead — the icon of the menu-only destination you're
@@ -64,6 +69,10 @@ interface TabBarPillProps {
 
 export default function TabBarPill({
   tabs,
+  circleIndex,
+  onSelectHiddenTab,
+  slotCenterXs,
+  triggerReservedWidth,
   activeTab,
   overflowIcon,
   onTabPress,
@@ -112,14 +121,16 @@ export default function TabBarPill({
                   // On a menu-only route the circle wears this destination icon beside its chevron
                   // and widens into a capsule. Undefined for every other slot, and for the circle
                   // whenever you're on a real tab (then it's just the chevron).
-                  overflowIcon={index === CIRCLE_INDEX ? overflowIcon : undefined}
+                  overflowIcon={index === circleIndex ? overflowIcon : undefined}
                   label={tab.label}
                   // The circle can now be the active slot (activeTab === CIRCLE_INDEX) — it takes
                   // the highlight while you're parked on a menu-only destination.
                   isActive={activeTab === index}
                   onPress={onTabPress}
                   menuProgress={menuProgress}
-                  isCircle={index === CIRCLE_INDEX}
+                  isCircle={index === circleIndex}
+                  centerX={slotCenterXs[index] ?? 0}
+                  triggerWidth={triggerReservedWidth}
                   pillPressed={pillPressed}
                   touchX={touchX}
                   touchY={touchY}
@@ -128,7 +139,11 @@ export default function TabBarPill({
                 />
               ))}
             </View>
-            <MenuPanel menuProgress={menuProgress} onNavigate={onMenuNavigate} />
+            <MenuPanel
+              menuProgress={menuProgress}
+              onNavigate={onMenuNavigate}
+              onSelectHiddenTab={onSelectHiddenTab}
+            />
           </GlassMaterial>
           <GlowOverlay
             size={GLOW_SIZE}

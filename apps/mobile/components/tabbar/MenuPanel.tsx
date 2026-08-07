@@ -22,6 +22,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { usePathname, useRouter } from 'expo-router';
 import { MENU_ITEM_HEIGHT, COLORS } from './constants';
+import { useTabSlots } from '@/hooks/useTabSlots';
 
 /**
  * The panel the pill morphs into (GH #96). Ported from the reference, with our destinations.
@@ -32,14 +33,23 @@ import { MENU_ITEM_HEIGHT, COLORS } from './constants';
  * way in from anywhere else. This list is the superset — the squircle row is "tasks grouped by"
  * and so drops Notes, which lives here only.
  *
- * The reference staggers a fixed seven items with seven separately-declared shared values,
- * because hooks can't be called in a loop. Ours does the same for three — if this list grows,
- * add a shared value here rather than reaching for a map.
+ * The list is no longer fixed: any tab slot switched off in Settings gets a row here, which is what
+ * makes turning Code off a preference rather than a removal. Hooks still can't be called in a loop,
+ * so the shared values below are over-provisioned to MAX_MENU_ITEMS and asserted against — a row
+ * without a value renders `undefined.get()` and white-screens the whole app.
  */
 
-type MenuItemData = { icon: LucideIcon; label: string; href: string };
+type MenuItemData = {
+  icon: LucideIcon;
+  label: string;
+  /** Absent on a hidden-tab row, which has no path to navigate to. */
+  href?: string;
+  /** Set only on rows for a switched-off tab: pressing switches tabs by route name instead of
+   *  navigating to `href`, because a tab group's segment is stripped from the URL. */
+  tabRoute?: string;
+};
 
-const MENU_ITEMS: MenuItemData[] = [
+export const BASE_MENU_ITEMS: MenuItemData[] = [
   { icon: Sun, label: 'Today', href: '/today' },
   // Projects is menu-only since Chat took its tab slot, so this row is now the ONLY way to
   // reach it. It was already here, which is why removing the tab orphaned nothing.
@@ -49,11 +59,15 @@ const MENU_ITEMS: MenuItemData[] = [
   { icon: Mic, label: 'Journal', href: '/journal' },
 ];
 
-// The stagger below needs one SharedValue per row, and hooks can't be called in a loop over
-// a runtime-length list — so the count is pinned here and asserted against the shared values
-// created in MenuPanel. Adding a row without adding a value renders `undefined.get()` and
-// white-screens the whole app.
-const ITEM_COUNT = MENU_ITEMS.length;
+/**
+ * Ceiling on rows, and therefore on the shared values declared in MenuPanel.
+ *
+ * Five base rows plus every hideable tab slot (Code, Chat, Search — Dash can't be hidden). Sized
+ * with headroom on purpose: the cost of a spare `useSharedValue` is nothing, and the cost of one
+ * too few is a white screen with a stack trace pointing at an animation file nowhere near the list
+ * you edited.
+ */
+const MAX_MENU_ITEMS = 10;
 
 const STAGGER_IN_MS = 40;
 const STAGGER_OUT_MS = 10;
@@ -69,7 +83,7 @@ const MenuItem = React.memo(function MenuItem({
   item: MenuItemData;
   itemProgress: SharedValue<number>;
   isActive: boolean;
-  onPress: (href: string) => void;
+  onPress: (href: string | undefined, tabRoute?: string) => void;
 }) {
   const Icon = item.icon;
 
@@ -93,9 +107,9 @@ const MenuItem = React.memo(function MenuItem({
   const tap = React.useMemo(
     () =>
       Gesture.Tap().onFinalize(() => {
-        scheduleOnRN(onPress, item.href);
+        scheduleOnRN(onPress, item.href, item.tabRoute);
       }),
-    [onPress, item.href]
+    [onPress, item.href, item.tabRoute]
   );
 
   return (
@@ -115,9 +129,11 @@ const MenuItem = React.memo(function MenuItem({
 export default function MenuPanel({
   menuProgress,
   onNavigate,
+  onSelectHiddenTab,
 }: {
   menuProgress: SharedValue<number>;
   onNavigate: () => void;
+  onSelectHiddenTab: (route: string) => void;
 }) {
   const router = useRouter();
   // The row for the page you're on gets the same selected background the tabs give the active
@@ -125,34 +141,58 @@ export default function MenuPanel({
   // the menu-only destinations.
   const pathname = usePathname();
   const headerProgress = useSharedValue(0);
+  // MAX_MENU_ITEMS of these, declared longhand because hooks can't be called in a loop. Spares are
+  // free; a shortfall is a white screen.
   const item0 = useSharedValue(0);
   const item1 = useSharedValue(0);
   const item2 = useSharedValue(0);
   const item3 = useSharedValue(0);
   const item4 = useSharedValue(0);
+  const item5 = useSharedValue(0);
+  const item6 = useSharedValue(0);
+  const item7 = useSharedValue(0);
+  const item8 = useSharedValue(0);
+  const item9 = useSharedValue(0);
   const itemProgresses = React.useMemo(
-    () => [item0, item1, item2, item3, item4],
-    [item0, item1, item2, item3, item4]
+    () => [item0, item1, item2, item3, item4, item5, item6, item7, item8, item9],
+    [item0, item1, item2, item3, item4, item5, item6, item7, item8, item9]
   );
-  if (__DEV__ && itemProgresses.length < ITEM_COUNT) {
+
+  // A row for every destination whose tab slot is switched off, so hiding one moves it here rather
+  // than removing it. Appended after the base rows: the fixed list is the one people have learned
+  // the position of, and a row appearing in the middle of it would move the others.
+  const { hidden } = useTabSlots();
+  const menuItems = React.useMemo<MenuItemData[]>(
+    () => [
+      ...BASE_MENU_ITEMS,
+      ...hidden.map((d) => ({ icon: d.icon, label: d.label, tabRoute: d.route })),
+    ],
+    [hidden]
+  );
+  const itemCount = Math.min(menuItems.length, MAX_MENU_ITEMS);
+  if (__DEV__ && menuItems.length > MAX_MENU_ITEMS) {
     console.warn(
-      `[MenuPanel] ${ITEM_COUNT} menu items but ${itemProgresses.length} progress values — ` +
-        'add a useSharedValue for the new row.'
+      `[MenuPanel] ${menuItems.length} menu items but only ${MAX_MENU_ITEMS} progress values — ` +
+        'raise MAX_MENU_ITEMS and add the useSharedValue calls, or the extra rows never animate in.'
     );
   }
   const wasOpen = useSharedValue(false);
 
   const go = React.useCallback(
-    (href: string) => {
+    (href: string | undefined, tabRoute?: string) => {
       onNavigate();
+      if (tabRoute) {
+        onSelectHiddenTab(tabRoute);
+        return;
+      }
       // A menu is a set of destinations, not a drill-down, so `push` was wrong twice over: the row
       // for the screen you're already on pushed a second copy of it, and hopping Today → Notes →
       // Today stacked three deep. Either way back needed as many presses as you'd made hops, which
       // reads as the button being dead. `navigate` pops to an existing entry instead.
-      if (pathname === href) return;
+      if (!href || pathname === href) return;
       router.navigate(href as Parameters<typeof router.navigate>[0]);
     },
-    [onNavigate, router, pathname]
+    [onNavigate, router, pathname, onSelectHiddenTab]
   );
 
   // Watches the parent's progress rather than taking an `open` prop, so the cascade starts as the
@@ -168,7 +208,7 @@ export default function MenuPanel({
         headerProgress.set(withTiming(1, { duration: ITEM_IN_DURATION }));
         // Looped rather than unrolled so the cascade tracks MENU_ITEMS instead of needing
         // a hand-written line per row.
-        for (let i = 0; i < ITEM_COUNT; i++) {
+        for (let i = 0; i < itemCount; i++) {
           itemProgresses[i]?.set(
             withDelay((i + 1) * STAGGER_IN_MS, withTiming(1, { duration: ITEM_IN_DURATION }))
           );
@@ -176,16 +216,19 @@ export default function MenuPanel({
       } else if (!goingUp && current < 0.95 && wasOpen.get()) {
         wasOpen.set(false);
         // Reverse order on the way out — bottom item leaves first.
-        for (let i = 0; i < ITEM_COUNT; i++) {
-          itemProgresses[ITEM_COUNT - 1 - i]?.set(
+        for (let i = 0; i < itemCount; i++) {
+          itemProgresses[itemCount - 1 - i]?.set(
             withDelay(i * STAGGER_OUT_MS, withTiming(0, { duration: ITEM_OUT_DURATION }))
           );
         }
         headerProgress.set(
-          withDelay(ITEM_COUNT * STAGGER_OUT_MS, withTiming(0, { duration: ITEM_OUT_DURATION }))
+          withDelay(itemCount * STAGGER_OUT_MS, withTiming(0, { duration: ITEM_OUT_DURATION }))
         );
       }
-    }
+    },
+    // itemCount is a render value now — switching a tab off adds a row, and without this the
+    // stagger would keep animating the count from the render that first mounted the panel.
+    [itemCount]
   );
 
   // onFinalize for the same reason the rows use it — the pill's LongPress cancels this Tap rather
@@ -193,7 +236,7 @@ export default function MenuPanel({
   const settingsTap = React.useMemo(
     () =>
       Gesture.Tap().onFinalize(() => {
-        scheduleOnRN(go, '/settings');
+        scheduleOnRN(go, '/settings', undefined);
       }),
     [go]
   );
@@ -229,7 +272,7 @@ export default function MenuPanel({
       <Animated.View style={[styles.dividerContainer, headerStyle]}>
         <View style={styles.divider} />
       </Animated.View>
-      {MENU_ITEMS.map((item, index) => (
+      {menuItems.slice(0, MAX_MENU_ITEMS).map((item, index) => (
         <MenuItem
           key={item.label}
           item={item}
