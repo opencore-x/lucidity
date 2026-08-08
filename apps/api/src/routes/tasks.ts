@@ -18,6 +18,7 @@ import { tasks, projects, eq, and, asc, desc, isNull, sql } from '@lucidity/db';
 import { CreateTaskSchema, UpdateTaskSchema, taskIdentifier } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
 import { allocateTaskNumber } from '../lib/taskNumbers.js';
+import { notify } from '../lib/notify.js';
 import { withAssignees } from '../lib/assignees.js';
 import {
   accessibleProjectIds,
@@ -368,6 +369,31 @@ router.patch('/:id', async (c) => {
     .set(updateData)
     .where(eq(tasks.id, id))
     .returning();
+
+  // Being put on something is the one change you can't find out about by looking
+  // at your own screens. Only on an actual change of hands — re-saving a task
+  // that was already yours is not news.
+  if (
+    parsed.data.assigneeId &&
+    parsed.data.assigneeId !== existingTask.assigneeId &&
+    updated
+  ) {
+    const [assignedProject] = updated.projectId
+      ? await db
+          .select({ key: projects.key })
+          .from(projects)
+          .where(eq(projects.id, updated.projectId))
+      : [];
+    const label = taskIdentifier(assignedProject?.key, updated.taskNumber);
+    await notify({
+      userId: parsed.data.assigneeId,
+      kind: 'assigned',
+      summary: label ? `${label} — ${updated.title}` : updated.title,
+      targetType: 'task',
+      targetId: updated.id,
+      actorId: user.id,
+    });
+  }
 
   // Propagate dueDate to all descendants if it changed
   if (parsed.data.dueDate !== undefined) {

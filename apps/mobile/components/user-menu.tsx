@@ -1,11 +1,12 @@
 import * as React from 'react';
 import { Host, Menu, Section, Button, Image, Text, ZStack } from '@expo/ui/swift-ui';
-import { frame, glassEffect, resizable, clipShape } from '@/lib/ui/modifiers';
+import { frame, glassEffect, resizable, clipShape, padding } from '@/lib/ui/modifiers';
 import { useAuth, useUser } from '@clerk/clerk-expo';
 import { useRouter } from 'expo-router';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useRemoteImageUri } from '@/hooks/useRemoteImageUri';
 import { useMe } from '@/hooks/useMe';
+import { useUnreadCount } from '@/hooks/useNotifications';
 
 const AVATAR_SIZE = 36;
 
@@ -49,11 +50,17 @@ export function UserMenu() {
   // belong on the profile, which is one tap away.
   const myHandle = useMe().data?.handle ?? null;
 
+  // The unread count rides the avatar, which is on every screen's header. There is
+  // no tab slot to spare and no push yet (#405), so this is the only place a number
+  // can appear that people will actually pass by.
+  const unread = useUnreadCount().data ?? 0;
+
   const onToggleTheme = () => setColorScheme(dark ? 'light' : 'dark');
   const onProfile = () => {
     if (myHandle) router.push(`/profile/${myHandle}`);
   };
   const onSettings = () => router.push('/settings');
+  const onActivity = () => router.push('/notifications');
   const onSignOut = () => {
     void signOut();
   };
@@ -77,9 +84,30 @@ export function UserMenu() {
     </ZStack>
   );
 
+  // A dot, not a number. The count is on the row inside the menu; out here the only
+  // question is whether there is anything at all, and a two-digit badge on a 36pt
+  // avatar is unreadable anyway.
+  const trigger =
+    unread > 0 ? (
+      <ZStack alignment="topTrailing">
+        {avatarLabel}
+        {/* Inset rather than hung off the corner: the Host sizes to its contents,
+            so anything past the avatar's bounds gets clipped and the dot reads as
+            a wedge with a bite out of it. */}
+        <Image
+          systemName="circle.fill"
+          size={10}
+          color="#FF3B30"
+          modifiers={[frame({ width: 10, height: 10 }), padding({ top: 2, trailing: 2 })]}
+        />
+      </ZStack>
+    ) : (
+      avatarLabel
+    );
+
   return (
     <Host matchContents colorScheme={dark ? 'dark' : 'light'}>
-      <Menu label={avatarLabel}>
+      <Menu label={trigger}>
         <Section>
           {myHandle ? (
             <Button
@@ -88,6 +116,11 @@ export function UserMenu() {
               onPress={onProfile}
             />
           ) : null}
+          <Button
+            label={unread > 0 ? `Activity (${unread})` : 'Activity'}
+            systemImage="bell"
+            onPress={onActivity}
+          />
           <Button
             label={dark ? 'Light Mode' : 'Dark Mode'}
             systemImage={dark ? 'sun.max.fill' : 'moon.fill'}

@@ -203,6 +203,14 @@ export {
 } from './schemas/request.js';
 
 export {
+  NOTIFICATION_KINDS,
+  NOTIFICATION_TARGETS,
+  NotificationSchema,
+  NotificationActorSchema,
+  UnreadCountSchema,
+} from './schemas/notification.js';
+
+export {
   AskRequestSchema,
   BriefingRequestSchema,
   JournalRequestSchema,
@@ -291,6 +299,9 @@ export type {
   CreateRequest,
   UpdateRequest,
   RequestWithTask,
+  Notification,
+  NotificationKind,
+  NotificationTarget,
   InviteProjectMember,
   ProjectVisibility,
   MemberAccess,

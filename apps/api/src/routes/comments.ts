@@ -1,11 +1,12 @@
 import { Hono } from 'hono';
 import { uuidv7 } from 'uuidv7';
 import { db } from '../lib/db.js';
-import { comments, tasks, users, eq, and, sql } from '@lucidity/db';
-import { CreateCommentSchema, UpdateCommentSchema } from '@lucidity/shared';
+import { comments, tasks, users, projects, eq, and, sql } from '@lucidity/db';
+import { CreateCommentSchema, UpdateCommentSchema, taskIdentifier } from '@lucidity/shared';
 import { getCurrentUser, callerUsedApiKey } from '../lib/auth.js';
 import { deriveAuthorKind, sourceForAuthorKind } from '../lib/attribution.js';
 import { assertTaskAccess } from '../lib/authz.js';
+import { notifyAll } from '../lib/notify.js';
 
 const router = new Hono();
 
@@ -79,6 +80,27 @@ router.post('/:taskId/comments', async (c) => {
     .insert(comments)
     .values({ id, taskId, userId: user.id, content: parsed.data.content, source, authorKind })
     .returning();
+
+  // The people this concerns: whoever raised it and whoever is doing it. `notify`
+  // drops the actor's own row, so commenting on your own task tells nobody.
+  //
+  // This is the event procurement actually needs — "still waiting on the vendor"
+  // or "this is urgent now" has to reach the buyer, and today it reaches nobody
+  // unless they happen to open the ticket.
+  const [commentProject] = task.projectId
+    ? await db
+        .select({ key: projects.key })
+        .from(projects)
+        .where(eq(projects.id, task.projectId))
+    : [];
+  const label = taskIdentifier(commentProject?.key, task.taskNumber);
+  await notifyAll([task.userId, task.assigneeId].filter((v): v is string => !!v), {
+    kind: 'commented',
+    summary: `${user.name} on ${label ?? task.title}: ${parsed.data.content.slice(0, 80)}`,
+    targetType: 'task',
+    targetId: task.id,
+    actorId: user.id,
+  });
 
   // Echo the author's identity so the new comment renders it immediately.
   return c.json(

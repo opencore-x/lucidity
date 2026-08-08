@@ -17,6 +17,7 @@ import {
   CreateTaskSchema,
   UpdateTaskSchema,
 } from './schemas/task.js';
+import { NotificationSchema } from './schemas/notification.js';
 import {
   RequestSchema,
   CreateRequestSchema,
@@ -320,3 +321,7 @@ export type Request = z.infer<typeof RequestSchema>;
 export type CreateRequest = z.infer<typeof CreateRequestSchema>;
 export type UpdateRequest = z.infer<typeof UpdateRequestSchema>;
 export type RequestWithTask = z.infer<typeof RequestWithTaskSchema>;
+
+export type Notification = z.infer<typeof NotificationSchema>;
+export type NotificationKind = Notification['kind'];
+export type NotificationTarget = Notification['targetType'];
