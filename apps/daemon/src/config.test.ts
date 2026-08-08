@@ -341,7 +341,14 @@ test('patchNeedsRestart: live fields never force a restart; boot-wired fields do
     assert.equal(patchNeedsRestart(cfg, { briefingTime: '08:00' }), false);
     // Changed boot-wired field → restart.
     assert.equal(patchNeedsRestart(cfg, { briefingTime: '09:00' }), true);
-    assert.equal(patchNeedsRestart(cfg, { delivery: 'stdout' }), true);
+    // `delivery` has no value in this config, and its DEFAULT is platform-dependent:
+    // 'macos' on darwin, 'stdout' everywhere else. So a hardcoded 'stdout' here is a
+    // change on a Mac and a no-op on a Linux runner — which is why this passed
+    // locally and failed in CI. Ask the config what it resolved to and patch to the
+    // other one, which pins both directions instead of one.
+    const otherDelivery = cfg.delivery === 'macos' ? 'stdout' : 'macos';
+    assert.equal(patchNeedsRestart(cfg, { delivery: cfg.delivery }), false);
+    assert.equal(patchNeedsRestart(cfg, { delivery: otherDelivery }), true);
     assert.equal(
       patchNeedsRestart(cfg, { capabilities: { tasks: true } }),
       true,
