@@ -17,6 +17,7 @@ import { db } from '../lib/db.js';
 import { tasks, projects, eq, and, asc, desc, isNull, sql } from '@lucidity/db';
 import { CreateTaskSchema, UpdateTaskSchema, taskIdentifier } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
+import { allocateTaskNumber } from '../lib/taskNumbers.js';
 import { withAssignees } from '../lib/assignees.js';
 import {
   accessibleProjectIds,
@@ -104,29 +105,6 @@ function calculateNextDueDate(anchorDate: Date, frequency: string): Date {
 }
 
 const router = new Hono();
-
-/**
- * Take the next task number for a project, atomically.
- *
- * A single UPDATE ... RETURNING, so two concurrent creates can't be handed the
- * same number. The old MAX(task_number)+1 could: both reads saw the same max,
- * both wrote, one hit the unique constraint and 500'd. It also reused a number
- * whenever the highest task moved away or was deleted, so two different tasks
- * could each have been PROJ-5 — which is exactly the guarantee an identifier
- * people quote out loud has to keep.
- *
- * Monotonic, so a hole stays a hole. Same as GitHub issue numbers.
- */
-async function allocateTaskNumber(projectId: string): Promise<number> {
-  const [row] = await db
-    .update(projects)
-    .set({ nextTaskNumber: sql`${projects.nextTaskNumber} + 1` })
-    .where(eq(projects.id, projectId))
-    .returning({ next: projects.nextTaskNumber });
-  // RETURNING gives the value AFTER the increment, so the allocated one is
-  // whatever it was before.
-  return (row?.next ?? 2) - 1;
-}
 
 router.get('/', async (c) => {
   const user = await getCurrentUser(c);

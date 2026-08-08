@@ -81,23 +81,36 @@ const MIGRATIONS_DIR = join(
 export async function resetDatabase(db: {
   execute: (q: string) => Promise<unknown>;
 }): Promise<void> {
-  const applied = (await db.execute(
-    `select to_regclass('public.organizations') is not null as present`,
-  )) as { rows: { present: boolean }[] };
+  // Track what has run rather than probing for one table from one migration. The
+  // old guard was `to_regclass('public.organizations')`, which meant that once the
+  // database existed no LATER migration ever applied — so adding a table left the
+  // test schema silently stale, and it surfaced as the TRUNCATE below failing on a
+  // table you had just written, which reads as a typo rather than as "migrations
+  // did not run".
+  await db.execute(
+    `create table if not exists _applied_migrations (
+       file text primary key,
+       applied_at timestamptz not null default now()
+     )`,
+  );
+  const done = (await db.execute(`select file from _applied_migrations`)) as {
+    rows: { file: string }[];
+  };
+  const already = new Set(done.rows.map((r) => r.file));
 
-  if (!applied.rows[0]?.present) {
-    for (const file of readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort()) {
-      const sql = readFileSync(join(MIGRATIONS_DIR, file), 'utf8').replaceAll(
-        '--> statement-breakpoint',
-        '',
-      );
-      await db.execute(sql);
-    }
+  for (const file of readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort()) {
+    if (already.has(file)) continue;
+    const sql = readFileSync(join(MIGRATIONS_DIR, file), 'utf8').replaceAll(
+      '--> statement-breakpoint',
+      '',
+    );
+    await db.execute(sql);
+    await db.execute(`insert into _applied_migrations (file) values ('${file}')`);
   }
 
   await db.execute(`
     TRUNCATE TABLE
-      membership_requests, organization_domains, organization_members, organizations,
+      requests, membership_requests, organization_domains, organization_members, organizations,
       time_sessions, comments, tasks, milestones, project_members, projects,
       api_keys, users
     RESTART IDENTITY CASCADE

@@ -18,6 +18,12 @@ import {
   UpdateTaskSchema,
 } from './schemas/task.js';
 import {
+  RequestSchema,
+  CreateRequestSchema,
+  UpdateRequestSchema,
+  RequestWithTaskSchema,
+} from './schemas/request.js';
+import {
   UserSchema,
   CreateUserSchema,
   UpdateUserSchema,
@@ -308,3 +314,9 @@ export type AttentionBoard = z.infer<typeof AttentionBoardSchema>;
 export type AttentionBoardEntry = z.infer<typeof AttentionBoardEntrySchema>;
 export type AttentionRequest = z.infer<typeof AttentionRequestSchema>;
 export type AttentionResponse = z.infer<typeof AttentionResponseSchema>;
+
+export type RequestKind = z.infer<typeof RequestSchema>['kind'];
+export type Request = z.infer<typeof RequestSchema>;
+export type CreateRequest = z.infer<typeof CreateRequestSchema>;
+export type UpdateRequest = z.infer<typeof UpdateRequestSchema>;
+export type RequestWithTask = z.infer<typeof RequestWithTaskSchema>;
