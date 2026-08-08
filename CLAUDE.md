@@ -183,6 +183,17 @@ separate sessions concluded remote avatars were unsupported because the types sa
 about URLs. Also note a `uiImage` PNG loads in ORIGINAL rendering mode, so `color` /
 `foregroundStyle` are no-ops on it (they only tint template SF Symbols).
 
+**An `@expo/ui` component mounted in a React Native tree red-screens the whole app.**
+"A SwiftUI view "TextView" (tag: N) is being mounted inside a standard UIView. Double check
+that in JSX you have wrapped your component with `<Host>`" — thrown from
+`SwiftUIVirtualViewObjCDev didMoveToSuperview`, which names no file of yours. The trap is
+that shared components don't advertise which world they belong to: `components/native/Monogram`
+is SwiftUI, so dropping an avatar into a `FlatList` row takes the app down. Wrapping each one
+in its own `Host` "works" and means a SwiftUI host per list row; the RN twin
+(`components/native/RNMonogram`) is the actual answer, sharing `colorFor`/`initialsFor` so a
+person stays the same colour on both kinds of screen. Worst part of the timing: an empty list
+renders fine, so this only appears once there is one row of real data.
+
 **A translucent header will hide the top of a scroll view.** With `LARGE_TITLE_SCREEN_OPTIONS`,
 a `FlatList` that lays content out from the top puts its first row at roughly `y=66` —
 behind the nav bar, invisible, and indistinguishable from "no data". Symptom: the list looks
