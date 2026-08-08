@@ -13,11 +13,13 @@ import {
   uuid,
   timestamp,
   text,
+  varchar,
   unique,
   index,
 } from 'drizzle-orm/pg-core';
 
 import { users } from './users.js';
+import { organizations } from './organizations.js';
 
 export const senderKindEnum = pgEnum('sender_kind', ['human', 'agent']);
 
@@ -29,8 +31,30 @@ export const senderKindEnum = pgEnum('sender_kind', ['human', 'agent']);
  * that shape makes group threads a migration instead of just more rows, and it makes
  * "find the DM between these two" a query with two orderings to worry about.
  */
+/**
+ * A DM has no name and no owner; a standup thread has both. `kind` is what tells
+ * them apart, and it's what keeps "list my DMs" from returning the standup.
+ */
+export const conversationKindEnum = pgEnum('conversation_kind', ['dm', 'standup']);
+
 export const conversations = pgTable('conversations', {
   id: uuid('id').primaryKey(),
+  kind: conversationKindEnum('kind').notNull().default('dm'),
+  /**
+   * Null for a DM, whose name is whoever you're talking to. Set for a standup,
+   * which is a place rather than a person.
+   */
+  title: varchar('title', { length: 120 }),
+  /**
+   * The org a standup belongs to. Null for a DM, and it must STAY null for one —
+   * a direct message between two people is not the company's, even when both
+   * happen to work there. The rule the whole schema turns on (see
+   * schema/organizations.ts) is that a company gets its projects administered,
+   * not its people's conversations.
+   */
+  organizationId: uuid('organization_id').references(() => organizations.id, {
+    onDelete: 'cascade',
+  }),
   createdAt: timestamp('created_at').defaultNow(),
 });
 

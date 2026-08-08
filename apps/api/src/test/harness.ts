@@ -110,7 +110,8 @@ export async function resetDatabase(db: {
 
   await db.execute(`
     TRUNCATE TABLE
-      notifications, requests, membership_requests, organization_domains, organization_members, organizations,
+      notifications, requests, message_receipts, messages,
+      conversation_participants, conversations, membership_requests, organization_domains, organization_members, organizations,
       time_sessions, comments, tasks, milestones, project_members, projects,
       api_keys, users
     RESTART IDENTITY CASCADE
