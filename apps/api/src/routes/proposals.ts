@@ -18,10 +18,14 @@ import {
   RejectProposalSchema,
   TaskProposalPayloadSchema,
   LinkProposalPayloadSchema,
+  MoveProposalPayloadSchema,
+  PROPOSAL_MIN_CONFIDENCE,
+  taskIdentifier,
 } from '@lucidity/shared';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
 import { accessibleProjectIds, taskAccessCondition } from '../lib/authz.js';
+import { allocateTaskNumber } from '../lib/taskNumbers.js';
 
 const router = new Hono();
 
@@ -117,6 +121,18 @@ router.post('/', async (c) => {
   const shapeError = checkPayloadMatchesKind(kind, payload);
   if (shapeError) return c.json({ error: shapeError }, 400);
 
+  // A filing guess below the floor isn't offered at all — the task stays in Inbox,
+  // where it was sitting harmlessly anyway. Enforced here rather than left to the
+  // job that proposes, so it's a fact about the queue instead of a convention one
+  // caller can forget. A run of bad guesses teaches people to stop reading the
+  // queue, which loses the good ones too.
+  if (kind === 'move' && confidence < PROPOSAL_MIN_CONFIDENCE) {
+    return c.json(
+      { error: `A move needs at least ${PROPOSAL_MIN_CONFIDENCE} confidence to be worth asking about` },
+      400,
+    );
+  }
+
   if (observationId) {
     const [own] = await db
       .select({ id: journalObservations.id })
@@ -198,6 +214,46 @@ router.post('/:id/accept', async (c) => {
       })
       .returning({ id: tasks.id });
     resultId = created?.id ?? null;
+  } else if (proposal.kind === 'move') {
+    const move = MoveProposalPayloadSchema.parse(payload);
+
+    // Both ends have to be yours, and checked separately: the task by ownership,
+    // the destination by write access, since a shared project you can edit is a
+    // legitimate destination and one you can only read is not.
+    const [task] = await db
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.id, move.taskId), eq(tasks.userId, user.id)));
+    if (!task) return c.json({ error: 'That task is not yours to move' }, 400);
+
+    const writable = new Set(await accessibleProjectIds(user.id, 'write'));
+    if (!writable.has(move.projectId)) {
+      return c.json({ error: 'That project is not yours to move it into' }, 400);
+    }
+
+    // Moving renumbers, and the old identifier would be lost the moment it changes,
+    // so it's recorded here exactly as the tasks router records it. The common case
+    // for this kind is an Inbox task, which has neither a project nor a number and
+    // so has nothing to record — the lookup only runs when it came from somewhere.
+    const previous = task.previousIdentifiers ?? [];
+    let oldIdentifier: string | null = null;
+    if (task.projectId && task.taskNumber != null) {
+      const [fromProject] = await db
+        .select({ key: projects.key })
+        .from(projects)
+        .where(eq(projects.id, task.projectId));
+      oldIdentifier = taskIdentifier(fromProject?.key, task.taskNumber);
+    }
+
+    await db
+      .update(tasks)
+      .set({
+        projectId: move.projectId,
+        taskNumber: await allocateTaskNumber(move.projectId),
+        previousIdentifiers: oldIdentifier ? [...previous, oldIdentifier] : previous,
+      })
+      .where(eq(tasks.id, move.taskId));
+    resultId = move.taskId;
   } else {
     const link = LinkProposalPayloadSchema.parse(payload);
     if (!proposal.observationId) {
@@ -288,7 +344,12 @@ router.post('/:id/reject', async (c) => {
  * accepted it, at which point it fails in the one place a failure is most expensive.
  */
 function checkPayloadMatchesKind(kind: string, payload: unknown): string | null {
-  const schema = kind === 'task' ? TaskProposalPayloadSchema : LinkProposalPayloadSchema;
+  const schema =
+    kind === 'task'
+      ? TaskProposalPayloadSchema
+      : kind === 'move'
+        ? MoveProposalPayloadSchema
+        : LinkProposalPayloadSchema;
   const result = schema.safeParse(payload);
   return result.success ? null : `payload does not match a ${kind} proposal`;
 }

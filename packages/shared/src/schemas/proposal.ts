@@ -27,9 +27,28 @@ export const LinkProposalPayloadSchema = z.object({
   targetName: z.string().max(200),
 });
 
+/**
+ * A task sitting in Inbox that looks like it belongs to a project.
+ *
+ * Inbox silts up because filing is exactly the work you skipped when you typed the
+ * thing. Accepting moves it — which renumbers it, so the old identifier is recorded
+ * the same way any other move records it.
+ *
+ * `projectName` is carried so the row reads "→ Polaroid" rather than a uuid, and
+ * `reason` is the sentence that justifies the guess. Both exist because a proposal
+ * you can't judge at a glance is one you'll accept on faith or ignore.
+ */
+export const MoveProposalPayloadSchema = z.object({
+  taskId: z.uuidv7(),
+  projectId: z.uuidv7(),
+  projectName: z.string().max(200),
+  reason: z.string().max(300).optional(),
+});
+
 export const ProposalPayloadSchema = z.union([
   TaskProposalPayloadSchema,
   LinkProposalPayloadSchema,
+  MoveProposalPayloadSchema,
 ]);
 
 export const ProposalSchema = z.object({

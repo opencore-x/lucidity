@@ -543,7 +543,20 @@ export const EXTRACTOR_VERSION = '1';
 
 // One queue for everything Lucid infers. Kinds get added here rather than growing a second
 // queue — habits (M2 #61) will land as a third kind, not a parallel list.
-export const PROPOSAL_KINDS = ['task', 'link'] as const;
+export const PROPOSAL_KINDS = ['task', 'link', 'move'] as const;
+
+/**
+ * How sure a filing guess has to be before it's worth showing.
+ *
+ * A wrong proposal costs more than a missing one: the queue only works if saying
+ * yes is usually right, and a run of bad guesses teaches people to stop reading
+ * it — which loses the good ones too. Below this the task simply stays in Inbox,
+ * where it was already sitting harmlessly.
+ *
+ * 0.7 is a starting point, not a measurement. `rejectionReason` is retained
+ * precisely so this can be set against real decisions later.
+ */
+export const PROPOSAL_MIN_CONFIDENCE = 0.7;
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 
 export const PROPOSAL_STATUSES = ['pending', 'accepted', 'rejected'] as const;

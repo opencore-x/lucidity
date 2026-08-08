@@ -31,8 +31,9 @@ import { journalObservations } from './journal.js';
  *
  *   task — something you said you'd do, offered as a task to create
  *   link — an observation that appears to be about a project or task you already have
+ *   move — a task sitting in Inbox that looks like it belongs to one of your projects
  */
-export const proposalKindEnum = pgEnum('proposal_kind', ['task', 'link']);
+export const proposalKindEnum = pgEnum('proposal_kind', ['task', 'link', 'move']);
 
 export const proposalStatusEnum = pgEnum('proposal_status', [
   'pending',
