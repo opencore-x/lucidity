@@ -25,7 +25,7 @@ export * from './schema/journal.js';
 export * from './schema/proposals.js';
 
 // Re-export drizzle-orm helpers
-export { eq, ne, and, or, desc, asc, isNull, isNotNull, inArray, sql } from 'drizzle-orm';
+export { eq, ne, and, or, desc, asc, lt, gt, lte, gte, isNull, isNotNull, inArray, sql } from 'drizzle-orm';
 export type { SQL } from 'drizzle-orm';
 
 /**

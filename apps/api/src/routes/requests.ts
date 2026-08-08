@@ -5,9 +5,13 @@ import {
   requests,
   tasks,
   projects,
+  organizationMembers,
   eq,
   and,
   desc,
+  inArray,
+  isNull,
+  lt,
 } from '@lucidity/db';
 import {
   CreateRequestSchema,
@@ -20,10 +24,19 @@ import { getCurrentUser } from '../lib/auth.js';
 import { assertOrgRole, orgRoleFor, assertAssignable } from '../lib/authz.js';
 import { allocateTaskNumber } from '../lib/taskNumbers.js';
 import { withAssignees } from '../lib/assignees.js';
-import { notify } from '../lib/notify.js';
+import { notify, notifyAll } from '../lib/notify.js';
 import { badRequestError, forbiddenError, notFoundError } from '../lib/errors.js';
 
 const router = new Hono();
+
+/**
+ * How long a request may sit untouched before it counts as stalled.
+ *
+ * A week, because procurement moves on human timescales — a vendor takes days to
+ * answer and nagging on day two is noise. Overridable per sweep so this can be
+ * tuned against real behaviour rather than argued about now.
+ */
+const STALE_AFTER_DAYS = 7;
 
 /**
  * The org's Procurement project, made on first use.
@@ -111,6 +124,96 @@ router.get('/', async (c) => {
       forProjectName: r.forProjectName,
     })),
   );
+});
+
+/**
+ * POST /api/requests/sweep-stale — nag about anything that has stopped moving.
+ *
+ * The complaint this whole feature exists for is that things vanish once they're
+ * raised and nobody chases them. Everything else here is a hook on a write; this
+ * is the one that has to notice an ABSENCE, so it can't be triggered by the thing
+ * it's watching for.
+ *
+ * Scoped to the caller's own organizations rather than sweeping globally, so a
+ * scheduler running as one person can't reach into an org they don't belong to.
+ * The daemon calls it daily.
+ *
+ * Idempotent: `staleNotifiedAt` means each stalled request nags once, and any
+ * movement clears it so a ticket that goes quiet again nags again. A sweep that
+ * fires every day forever is how a feed teaches people to ignore it.
+ */
+router.post('/sweep-stale', async (c) => {
+  const user = await getCurrentUser(c);
+  const days = Number(c.req.query('days') ?? STALE_AFTER_DAYS);
+  const cutoff = new Date(Date.now() - days * 86400_000);
+
+  const memberships = await db
+    .select({ organizationId: organizationMembers.organizationId, role: organizationMembers.role })
+    .from(organizationMembers)
+    .where(
+      and(eq(organizationMembers.userId, user.id), isNull(organizationMembers.suspendedAt)),
+    );
+  const orgIds = memberships
+    .filter((m) => m.role !== 'guest')
+    .map((m) => m.organizationId);
+  if (orgIds.length === 0) return c.json({ swept: 0 });
+
+  const stalled = await db
+    .select({ request: requests, task: tasks })
+    .from(requests)
+    .innerJoin(tasks, eq(tasks.id, requests.taskId))
+    .where(
+      and(
+        inArray(requests.organizationId, orgIds),
+        isNull(requests.staleNotifiedAt),
+        // Only things still in flight. A received or parked request isn't stalled,
+        // it's finished with.
+        inArray(tasks.status, ['pending', 'in_progress', 'blocked']),
+        lt(requests.updatedAt, cutoff),
+      ),
+    );
+
+  let swept = 0;
+  for (const row of stalled) {
+    const label = taskIdentifier(PROCUREMENT_PROJECT_KEY, row.task.taskNumber) ?? row.task.title;
+    const summary = `${label} hasn't moved in ${days} days — ${row.task.title}`;
+
+    if (row.task.assigneeId) {
+      await notify({
+        userId: row.task.assigneeId,
+        kind: 'stale',
+        summary,
+        targetType: 'request',
+        targetId: row.request.id,
+        actorId: null,
+      });
+    } else {
+      // Nobody holds it, so it goes to whoever owns the queue. An unassigned
+      // request nagging nobody is exactly the hole this is filling.
+      const admins = await db
+        .select({ userId: organizationMembers.userId })
+        .from(organizationMembers)
+        .where(
+          and(
+            eq(organizationMembers.organizationId, row.request.organizationId),
+            isNull(organizationMembers.suspendedAt),
+            inArray(organizationMembers.role, ['owner', 'admin']),
+          ),
+        );
+      await notifyAll(
+        admins.map((a) => a.userId),
+        { kind: 'stale', summary: `${summary} (nobody has taken it)`, targetType: 'request', targetId: row.request.id, actorId: null },
+      );
+    }
+
+    await db
+      .update(requests)
+      .set({ staleNotifiedAt: new Date() })
+      .where(eq(requests.id, row.request.id));
+    swept++;
+  }
+
+  return c.json({ swept });
 });
 
 /** POST /api/requests — what the card sends. */
@@ -282,6 +385,10 @@ router.patch('/:id', async (c) => {
   if (input.forProjectId !== undefined) requestUpdate['forProjectId'] = input.forProjectId;
   if (input.notes !== undefined) requestUpdate['notes'] = input.notes;
   if (input.isPrivate !== undefined) requestUpdate['isPrivate'] = input.isPrivate;
+  // Any movement at all resets the nag clock, so a ticket that goes quiet again is
+  // allowed to nag again. What's being measured is stalling, not age.
+  if (Object.keys(taskUpdate).length > 0) requestUpdate['staleNotifiedAt'] = null;
+
   if (Object.keys(requestUpdate).length > 0) {
     requestUpdate['updatedAt'] = new Date();
     await db.update(requests).set(requestUpdate).where(eq(requests.id, row.request.id));

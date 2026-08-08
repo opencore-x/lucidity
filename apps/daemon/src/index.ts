@@ -40,6 +40,7 @@ import { cloneRepo } from './coding/cloneRepo.js';
 import { listAllowlist } from './coding/discover.js';
 import { resolveRepo } from './coding/repos.js';
 import { watchBranches } from './coding/branchWatch.js';
+import { sweepStaleRequests } from './sweepStale.js';
 
 const KNOWN_JOBS = ['briefing', 'weekly-review', 'extraction'] as const;
 
@@ -221,6 +222,13 @@ async function main(): Promise<void> {
   const turnLogs = new TurnLogStore();
   turnLogs.prune();
   scheduler.scheduleDaily('03:30', () => turnLogs.prune(), {
+    timezone: config.timezone,
+  });
+
+  // Nag about procurement requests that have stopped moving. Just after the
+  // briefing rather than overnight, so the nudge lands when someone is at a desk
+  // and can act on it — a 3am notification is one you scroll past at 9.
+  scheduler.scheduleDaily('09:30', () => void sweepStaleRequests(config.apiKey), {
     timezone: config.timezone,
   });
 

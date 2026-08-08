@@ -675,6 +675,47 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
         assert.equal(res.status, 400);
       });
 
+      test('the sweep nags once about a stalled request, then stops', async () => {
+        const res = await bob('POST', '/api/requests', {
+          organizationId: orgId,
+          title: 'Forgotten cable',
+        });
+        const id = res.body.id;
+
+        // Touch it so `updatedAt` carries an application-clock timestamp. Straight
+        // from the insert it's Postgres `now()`, which can land microseconds either
+        // side of the Node clock the cutoff is built from — and then a days=0 sweep
+        // is a coin flip rather than a test.
+        await bob('PATCH', `/api/requests/${id}`, { notes: 'still waiting' });
+
+        // Nothing is a week old, so a default sweep leaves it alone.
+        assert.equal((await alice('POST', '/api/requests/sweep-stale', {})).body.swept, 0);
+
+        // days=0 makes everything already-touched stalled, which is how this is
+        // testable without waiting a week or faking a clock.
+        const first = await alice('POST', '/api/requests/sweep-stale?days=0', {});
+        assert.ok(first.body.swept >= 1);
+
+        // Unassigned, so it went to the org's owners — Alice is one.
+        const feed = await alice('GET', '/api/notifications');
+        const nag = feed.body.find(
+          (n: { targetId: string; kind: string }) => n.targetId === id && n.kind === 'stale',
+        );
+        assert.ok(nag, 'expected a stale notification');
+        assert.match(String(nag.summary), /nobody has taken it/);
+
+        // Running it again nags nobody: a sweep that fires every day forever is
+        // how a feed teaches people to ignore it.
+        const before = feed.body.length;
+        await alice('POST', '/api/requests/sweep-stale?days=0', {});
+        assert.equal((await alice('GET', '/api/notifications')).body.length, before);
+
+        // But movement resets the clock, so going quiet again is allowed to nag.
+        await alice('PATCH', `/api/requests/${id}`, { status: 'in_progress' });
+        const again = await alice('POST', '/api/requests/sweep-stale?days=0', {});
+        assert.ok(again.body.swept >= 1);
+      });
+
       test('deleting takes the task with it', async () => {
         const res = await bob('POST', '/api/requests', {
           organizationId: orgId,

@@ -1,0 +1,1 @@
+ALTER TABLE "requests" ADD COLUMN "stale_notified_at" timestamp;
