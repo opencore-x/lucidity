@@ -9,22 +9,59 @@ if (!API_KEY) {
   process.exit(1);
 }
 
+/**
+ * Statuses worth trying again.
+ *
+ * Every deploy of the API is a window where any tool call dies — this client dials
+ * api.lucidity.my, and Render restarts it on every push to main. A bare 500 is in
+ * here too: it's what a request caught mid-restart returns, and the cost of one
+ * extra attempt on a genuine server bug is a second.
+ *
+ * Nothing in the 4xx range. A 400 or a 409 is the caller's problem, and retrying it
+ * only delays the message that would have told them so.
+ */
+const RETRYABLE = new Set([500, 502, 503, 504]);
+const MAX_ATTEMPTS = 3;
+const BACKOFF_MS = [400, 1200];
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 export async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {},
 ): Promise<T> {
   const url = `${API_URL}${endpoint}`;
 
-  const response = await fetch(url, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${API_KEY}`,
-      ...options.headers,
-    },
-  });
+  let lastStatus = 0;
+  let lastMessage = '';
 
-  if (!response.ok) {
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        ...options,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${API_KEY}`,
+          ...options.headers,
+        },
+      });
+    } catch (e) {
+      // A dropped connection mid-restart looks like this rather than like a 502.
+      lastStatus = 0;
+      lastMessage = e instanceof Error ? e.message : String(e);
+      if (attempt < MAX_ATTEMPTS - 1) {
+        await sleep(BACKOFF_MS[attempt] ?? 1200);
+        continue;
+      }
+      break;
+    }
+
+    if (response.ok) {
+      if (response.status === 204) return undefined as T;
+      return response.json() as Promise<T>;
+    }
+
     const body = await response.text().catch(() => '');
     let message: string;
     try {
@@ -33,12 +70,22 @@ export async function apiRequest<T>(
     } catch {
       message = body || `HTTP ${response.status}`;
     }
-    throw new Error(`API error (${response.status}): ${message}`);
+
+    if (!RETRYABLE.has(response.status)) {
+      throw new Error(`API error (${response.status}): ${message}`);
+    }
+
+    lastStatus = response.status;
+    lastMessage = message;
+    if (attempt < MAX_ATTEMPTS - 1) await sleep(BACKOFF_MS[attempt] ?? 1200);
   }
 
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  return response.json() as Promise<T>;
+  // Say what this most likely is. "Internal Server Error" after three tries sends
+  // people off editing the payload, which is exactly the wrong move — that cost
+  // twenty minutes the day this was written.
+  throw new Error(
+    `API error (${lastStatus || 'network'}): ${lastMessage} — the Lucidity API did not ` +
+      `answer after ${MAX_ATTEMPTS} attempts. It may be restarting after a deploy; ` +
+      `try again in a moment.`,
+  );
 }
