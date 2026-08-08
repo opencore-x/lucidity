@@ -16,8 +16,14 @@ interface NavPrefsState {
    * them keeps a row in the overflow menu and a switch in Settings, so this is
    * a preference about the five slots rather than a way to remove a feature.
    *
-   * Empty by default: a fresh install looks exactly like it always has, and the
-   * bar only changes for someone who asked it to.
+   * Code is off by default, because most people are not here to drive a terminal —
+   * assume non-developer until #411 can actually ask. Only affects a FRESH install:
+   * persist restores whatever is already stored, so anyone who has run the app keeps
+   * the bar they have.
+   *
+   * The cost of the default is discoverability, and it is real — a developer now has
+   * to find the switch in Settings with nothing pointing them at it. That's the half
+   * #411 is for.
    */
   hiddenTabRoutes: string[];
   toggleTab: (route: string) => void;
@@ -27,7 +33,7 @@ interface NavPrefsState {
 export const useNavPrefsStore = create<NavPrefsState>()(
   persist(
     (set, get) => ({
-      hiddenTabRoutes: [],
+      hiddenTabRoutes: ['(code)'],
       toggleTab: (route) =>
         set((s) => ({
           hiddenTabRoutes: s.hiddenTabRoutes.includes(route)
