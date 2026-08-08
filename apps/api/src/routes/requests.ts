@@ -20,6 +20,7 @@ import { getCurrentUser } from '../lib/auth.js';
 import { assertOrgRole, orgRoleFor, assertAssignable } from '../lib/authz.js';
 import { allocateTaskNumber } from '../lib/taskNumbers.js';
 import { withAssignees } from '../lib/assignees.js';
+import { notify } from '../lib/notify.js';
 import { badRequestError, forbiddenError, notFoundError } from '../lib/errors.js';
 
 const router = new Hono();
@@ -173,6 +174,17 @@ router.post('/', async (c) => {
     })
     .returning();
 
+  if (input.assigneeId) {
+    await notify({
+      userId: input.assigneeId,
+      kind: 'assigned',
+      summary: `${taskIdentifier(PROCUREMENT_PROJECT_KEY, taskNumber)} — ${input.title}`,
+      targetType: 'request',
+      targetId: request!.id,
+      actorId: user.id,
+    });
+  }
+
   return c.json(
     {
       ...request!,
@@ -281,6 +293,19 @@ router.patch('/:id', async (c) => {
     .innerJoin(tasks, eq(tasks.id, requests.taskId))
     .leftJoin(projects, eq(projects.id, requests.forProjectId))
     .where(eq(requests.id, row.request.id));
+
+  // Only on an actual change of hands. Taking one yourself tells nobody, which is
+  // what `notify` does with the actor's own row anyway.
+  if (input.assigneeId && input.assigneeId !== row.task.assigneeId) {
+    await notify({
+      userId: input.assigneeId,
+      kind: 'assigned',
+      summary: `${taskIdentifier(PROCUREMENT_PROJECT_KEY, updated!.task.taskNumber)} — ${updated!.task.title}`,
+      targetType: 'request',
+      targetId: row.request.id,
+      actorId: user.id,
+    });
+  }
 
   const [task] = await withAssignees([updated!.task]);
   return c.json({

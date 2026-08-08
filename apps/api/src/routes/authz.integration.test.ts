@@ -159,6 +159,87 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
     });
   });
 
+  describe('the activity feed', () => {
+    test('being assigned tells you; assigning yourself does not', async () => {
+      const project = await alice('POST', '/api/projects', { name: 'Handover' });
+      await alice('POST', `/api/projects/${project.body.id}/members`, {
+        identifier: '@bob',
+        access: 'edit',
+      });
+      const task = await alice('POST', '/api/tasks', {
+        title: 'Chase the invoice',
+        projectId: project.body.id,
+      });
+
+      const before = await bob('GET', '/api/notifications');
+      const beforeCount = before.body.length;
+
+      await alice('PATCH', `/api/tasks/${task.body.id}`, { assigneeId: BOB.id });
+      const after = await bob('GET', '/api/notifications');
+      assert.equal(after.body.length, beforeCount + 1);
+      assert.equal(after.body[0].kind, 'assigned');
+      assert.equal(after.body[0].targetId, task.body.id);
+      assert.equal(after.body[0].actor.handle, ALICE.handle);
+
+      // Alice hears nothing about her own action.
+      const alices = await alice('GET', '/api/notifications');
+      assert.equal(alices.body.some((n: { targetId: string }) => n.targetId === task.body.id), false);
+
+      // Re-saving the same assignee is not news.
+      await alice('PATCH', `/api/tasks/${task.body.id}`, { assigneeId: BOB.id });
+      const again = await bob('GET', '/api/notifications');
+      assert.equal(again.body.length, beforeCount + 1);
+    });
+
+    test('a comment reaches the owner and the assignee, not the author', async () => {
+      const project = await alice('POST', '/api/projects', { name: 'Threaded' });
+      await alice('POST', `/api/projects/${project.body.id}/members`, {
+        identifier: '@bob',
+        access: 'edit',
+      });
+      const task = await alice('POST', '/api/tasks', {
+        title: 'Needs a decision',
+        projectId: project.body.id,
+      });
+
+      const bobBefore = (await bob('GET', '/api/notifications')).body.length;
+      const aliceBefore = (await alice('GET', '/api/notifications')).body.length;
+
+      await bob('POST', `/api/tasks/${task.body.id}/comments`, { content: 'Still waiting' });
+
+      // Alice owns it, so she hears. Bob wrote it, so he does not.
+      const alices = await alice('GET', '/api/notifications');
+      assert.equal(alices.body.length, aliceBefore + 1);
+      assert.equal(alices.body[0].kind, 'commented');
+      assert.match(String(alices.body[0].summary), /Still waiting/);
+      assert.equal((await bob('GET', '/api/notifications')).body.length, bobBefore);
+    });
+
+    test('the feed is yours alone, and reading only moves forward', async () => {
+      const unreadBefore = await alice('GET', '/api/notifications/unread');
+      assert.ok(unreadBefore.body.unread >= 0);
+
+      const marked = await alice('PATCH', '/api/notifications/read', {});
+      assert.equal(marked.status, 200);
+      assert.equal(marked.body.unread, 0);
+
+      const all = await alice('GET', '/api/notifications');
+      const first = all.body[0];
+      if (first) {
+        const readAt = first.readAt;
+        assert.ok(readAt, 'expected it to be read');
+        // Marking again must not rewrite when it was first seen.
+        await alice('PATCH', '/api/notifications/read', {});
+        const after = await alice('GET', '/api/notifications');
+        assert.equal(after.body[0].readAt, readAt);
+
+        // And nobody else can touch it.
+        assert.equal((await bob('DELETE', `/api/notifications/${first.id}`)).status, 404);
+        assert.equal((await alice('DELETE', `/api/notifications/${first.id}`)).status, 204);
+      }
+    });
+  });
+
   describe('inbox triage proposals', () => {
     test('accepting a move files the Inbox task and gives it a number', async () => {
       const project = await alice('POST', '/api/projects', { name: 'Filing Cabinet' });
