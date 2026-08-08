@@ -22,6 +22,7 @@ import conversationRouter from './routes/conversations.js';
 import journalRouter from './routes/journal.js';
 import proposalRouter from './routes/proposals.js';
 import organizationRouter from './routes/organizations.js';
+import requestRouter from './routes/requests.js';
 
 /**
  * Build the app without starting a server.
@@ -69,6 +70,7 @@ export function createApp() {
   app.route('/api/conversations', conversationRouter);
   app.route('/api/journal', journalRouter);
   app.route('/api/proposals', proposalRouter);
+  app.route('/api/requests', requestRouter);
   app.route('/api/organizations', organizationRouter);
   app.route('/api/projects', projectMemberRouter); // :id/members/* before /:id
   app.route('/api/projects', projectRouter);

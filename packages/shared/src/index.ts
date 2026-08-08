@@ -190,6 +190,17 @@ export {
 } from './schemas/organization.js';
 
 export {
+  REQUEST_KIND_VALUES,
+  REQUEST_STATUS_LABELS,
+  PROCUREMENT_PROJECT_KEY,
+  PROCUREMENT_PROJECT_NAME,
+  RequestSchema,
+  CreateRequestSchema,
+  UpdateRequestSchema,
+  RequestWithTaskSchema,
+} from './schemas/request.js';
+
+export {
   AskRequestSchema,
   BriefingRequestSchema,
   JournalRequestSchema,
@@ -273,6 +284,11 @@ export type {
   OrgRole,
   OrgEnrollmentMode,
   OrgCapability,
+  RequestKind,
+  Request,
+  CreateRequest,
+  UpdateRequest,
+  RequestWithTask,
   InviteProjectMember,
   ProjectVisibility,
   MemberAccess,

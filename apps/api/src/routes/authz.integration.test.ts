@@ -353,6 +353,112 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
       assert.equal(taken.status, 409);
     });
 
+    /**
+     * By the time these run Alice is the owner, Bob is a plain member and Carol is
+     * a guest with one explicit project — set up by the tests above, and exactly
+     * the three roles procurement has to tell apart.
+     */
+    describe('procurement requests', () => {
+      test('the first request makes the Procurement project, and PROC-1', async () => {
+        const res = await bob('POST', '/api/requests', {
+          organizationId: orgId,
+          title: 'LED bulb',
+          quantity: 4,
+          forProjectId: orgProjectId,
+        });
+        assert.equal(res.status, 201);
+        assert.equal(res.body.identifier, 'PROC-1');
+        assert.equal(res.body.quantity, 4);
+        // Unassigned on purpose — it lands in the queue rather than nowhere.
+        assert.equal(res.body.task.assigneeId, null);
+
+        const second = await alice('POST', '/api/requests', {
+          organizationId: orgId,
+          title: 'Extension lead',
+        });
+        assert.equal(second.body.identifier, 'PROC-2');
+      });
+
+      test('the org sees it by default; a guest does not', async () => {
+        const mine = await alice('GET', `/api/requests?organizationId=${orgId}`);
+        assert.equal(mine.status, 200);
+        assert.equal(mine.body.length, 2);
+        // Org-visible by default is the whole point: Alice never touched Bob's.
+        assert.equal(
+          mine.body.some((r: { task: { title: string } }) => r.task.title === 'LED bulb'),
+          true,
+        );
+
+        // A guest reaches named projects, not the organization, and procurement is
+        // an org-wide surface — so it is refused rather than filtered to empty.
+        assert.equal((await carol('GET', `/api/requests?organizationId=${orgId}`)).status, 403);
+      });
+
+      test('a private request is hidden from the rest of the org', async () => {
+        const res = await alice('POST', '/api/requests', {
+          organizationId: orgId,
+          title: 'Noise-cancelling headphones',
+          isPrivate: true,
+        });
+        assert.equal(res.status, 201);
+        const id = res.body.id;
+
+        // Alice raised it. Bob is a plain member and is not on that list.
+        assert.equal((await alice('GET', `/api/requests/${id}`)).status, 200);
+        assert.equal((await bob('GET', `/api/requests/${id}`)).status, 404);
+        const list = await bob('GET', `/api/requests?organizationId=${orgId}`);
+        assert.equal(list.body.some((r: { id: string }) => r.id === id), false);
+
+        // Assigning it to Bob is what lets him see it — a ticket nobody can reach
+        // is a ticket nobody can fill.
+        assert.equal(
+          (await alice('PATCH', `/api/requests/${id}`, { assigneeId: BOB.id })).status,
+          200,
+        );
+        assert.equal((await bob('GET', `/api/requests/${id}`)).status, 200);
+      });
+
+      test('only the requester or an admin can rewrite what was asked for', async () => {
+        const res = await alice('POST', '/api/requests', {
+          organizationId: orgId,
+          title: 'Label printer',
+        });
+        const id = res.body.id;
+
+        // Bob is a plain member: he can move it along, but not change what it says.
+        const take = await bob('PATCH', `/api/requests/${id}`, { status: 'in_progress' });
+        assert.equal(take.status, 200);
+        assert.equal(take.body.task.status, 'in_progress');
+
+        assert.equal((await bob('PATCH', `/api/requests/${id}`, { title: 'Nope' })).status, 403);
+        assert.equal(
+          (await alice('PATCH', `/api/requests/${id}`, { title: 'Label printer XL' })).status,
+          200,
+        );
+      });
+
+      test('a request cannot point at a project outside the org', async () => {
+        const outside = await carol('POST', '/api/projects', { name: 'Carol private' });
+        const res = await bob('POST', '/api/requests', {
+          organizationId: orgId,
+          title: 'Something',
+          forProjectId: outside.body.id,
+        });
+        assert.equal(res.status, 400);
+      });
+
+      test('deleting takes the task with it', async () => {
+        const res = await bob('POST', '/api/requests', {
+          organizationId: orgId,
+          title: 'Temporary',
+        });
+        const taskId = res.body.taskId;
+        // Bob raised it; a plain member who didn't cannot cancel someone's order.
+        assert.equal((await bob('DELETE', `/api/requests/${res.body.id}`)).status, 204);
+        assert.equal((await bob('GET', `/api/tasks/${taskId}`)).status, 404);
+      });
+    });
+
     test('a shared project reports time for everyone, not just the author', async () => {
       // Fresh again — Carol holds a view membership on orgProjectId by now.
       const p = await alice('POST', '/api/projects', {

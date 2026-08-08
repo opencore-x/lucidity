@@ -17,6 +17,7 @@ export * from './schema/apiKeys.js';
 export * from './schema/timeSessions.js';
 export * from './schema/projectMembers.js';
 export * from './schema/organizations.js';
+export * from './schema/requests.js';
 export * from './schema/connections.js';
 export * from './schema/conversations.js';
 export * from './schema/journal.js';
