@@ -240,6 +240,24 @@ export default function OrgProfileScreen() {
             ) : null}
           </Section>
 
+          {/* Members and above only: procurement is an org-wide surface and a guest
+              reaches named projects, not the organization. The server refuses them
+              outright, so offering the row would be a promise it won't keep. */}
+          {org.viewerRole && org.viewerRole !== 'guest' ? (
+            <Section>
+              <Button
+                onPress={() => router.push(`/procurement/${org.id}`)}
+                modifiers={[buttonStyle('plain')]}>
+                <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
+                  <Image systemName="shippingbox.fill" size={15} color={accent} />
+                  <UIText>Procurement</UIText>
+                  <Spacer />
+                  <Image systemName="chevron.right" size={13} color={MUTED} />
+                </HStack>
+              </Button>
+            </Section>
+          ) : null}
+
           <Section title="People">
             {org.members.map((m) => (
               <Button
