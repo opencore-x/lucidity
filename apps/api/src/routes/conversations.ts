@@ -40,11 +40,20 @@ const router = new Hono();
 const MESSAGE_PAGE_SIZE = 50;
 
 /** Conversation ids the caller participates in. */
+/**
+ * DMs only. A standup thread is also a conversation the person participates in,
+ * but this list renders "the other participant" per row and a standup has no
+ * single other — it would show up as a nameless thread with someone arbitrary's
+ * face on it.
+ */
 async function myConversationIds(userId: string): Promise<string[]> {
   const rows = await db
     .select({ id: conversationParticipants.conversationId })
     .from(conversationParticipants)
-    .where(eq(conversationParticipants.userId, userId));
+    .innerJoin(conversations, eq(conversations.id, conversationParticipants.conversationId))
+    .where(
+      and(eq(conversationParticipants.userId, userId), eq(conversations.kind, 'dm')),
+    );
   return rows.map((r) => r.id);
 }
 

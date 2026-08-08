@@ -24,6 +24,7 @@ import proposalRouter from './routes/proposals.js';
 import organizationRouter from './routes/organizations.js';
 import requestRouter from './routes/requests.js';
 import notificationRouter from './routes/notifications.js';
+import standupRouter from './routes/standup.js';
 
 /**
  * Build the app without starting a server.
@@ -73,6 +74,7 @@ export function createApp() {
   app.route('/api/proposals', proposalRouter);
   app.route('/api/requests', requestRouter);
   app.route('/api/notifications', notificationRouter);
+  app.route('/api/standup', standupRouter);
   app.route('/api/organizations', organizationRouter);
   app.route('/api/projects', projectMemberRouter); // :id/members/* before /:id
   app.route('/api/projects', projectRouter);

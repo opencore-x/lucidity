@@ -728,6 +728,72 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
       });
     });
 
+    describe('the standup thread', () => {
+      test('one thread per org, everyone in it, and a guest is not', async () => {
+        const first = await alice('GET', `/api/standup?organizationId=${orgId}`);
+        assert.equal(first.status, 200);
+        assert.equal(first.body.messages.length, 0);
+
+        // Find-or-create: asking twice does not make two threads.
+        const second = await bob('GET', `/api/standup?organizationId=${orgId}`);
+        assert.equal(second.body.conversationId, first.body.conversationId);
+
+        // Carol is a guest — she reaches named projects, not the organization.
+        assert.equal((await carol('GET', `/api/standup?organizationId=${orgId}`)).status, 403);
+      });
+
+      test('posting shows up for everyone else in the org', async () => {
+        const posted = await bob('POST', '/api/standup', {
+          organizationId: orgId,
+          content: 'Yesterday: chased the vendor. Today: the K32C wiring.',
+        });
+        assert.equal(posted.status, 201);
+        // Lucid drafts, the person posts — the row is always authored by a human.
+        assert.equal(posted.body.senderKind, 'human');
+
+        const seen = await alice('GET', `/api/standup?organizationId=${orgId}`);
+        assert.equal(seen.body.messages.length, 1);
+        assert.equal(seen.body.messages[0].content, posted.body.content);
+        assert.equal(seen.body.messages[0].authorHandle, BOB.handle);
+
+        assert.equal(
+          (await bob('POST', '/api/standup', { organizationId: orgId, content: '   ' })).status,
+          400,
+        );
+      });
+
+      test('the standup does not appear in anyone list of DMs', async () => {
+        const dms = await alice('GET', '/api/conversations');
+        const standupId = (await alice('GET', `/api/standup?organizationId=${orgId}`)).body
+          .conversationId;
+        assert.equal(dms.body.some((d: { id: string }) => d.id === standupId), false);
+      });
+
+      test('the draft is only ever your own work', async () => {
+        const task = await alice('POST', '/api/tasks', {
+          title: 'Wire the panel',
+          projectId: orgProjectId,
+          assigneeId: BOB.id,
+          status: 'in_progress',
+        });
+        assert.equal(task.status, 201);
+
+        const bobs = await bob('GET', `/api/standup/draft?organizationId=${orgId}`);
+        assert.equal(bobs.status, 200);
+        assert.equal(
+          bobs.body.inProgress.some((t: { id: string }) => t.id === task.body.id),
+          true,
+        );
+
+        // Alice created it but it is Bob's to do, so it is not in her draft.
+        const alices = await alice('GET', `/api/standup/draft?organizationId=${orgId}`);
+        assert.equal(
+          alices.body.inProgress.some((t: { id: string }) => t.id === task.body.id),
+          false,
+        );
+      });
+    });
+
     test('a shared project reports time for everyone, not just the author', async () => {
       // Fresh again — Carol holds a view membership on orgProjectId by now.
       const p = await alice('POST', '/api/projects', {
