@@ -13,10 +13,29 @@ import { join } from 'node:path';
  * doesn't hard-code a relative depth.
  */
 
-const repoRoot = execFileSync('git', ['rev-parse', '--show-toplevel'])
-  .toString()
-  .trim();
-const HOOK = join(repoRoot, '.claude', 'hooks', 'incident-digest.sh');
+/**
+ * Resolved rather than hard-coded as a relative depth — but at module scope, so a
+ * failure here takes the whole FILE down with an unhandled error rather than
+ * failing one test. That is worth guarding: this runs anywhere the repo might not
+ * be a normal checkout (a container mount, a sandbox, a shallow clone), and
+ * "Command failed: git rev-parse" pointing at line 16 reads as a broken test file
+ * rather than as "there is no git here".
+ */
+function findRepoRoot(): string | null {
+  try {
+    return execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .toString()
+      .trim();
+  } catch {
+    return null;
+  }
+}
+
+const repoRoot = findRepoRoot();
+const HOOK = repoRoot ? join(repoRoot, '.claude', 'hooks', 'incident-digest.sh') : '';
+const skip = repoRoot ? false : 'needs a git checkout to locate the hook script';
 
 function runHook(home: string): string {
   // The hook exits 0 and prints its digest to stdout; run it with HOME pointed at our sandbox.
@@ -31,12 +50,12 @@ function sandbox(): string {
   return home;
 }
 
-test('the hook is a silent no-op when there are no incidents', () => {
+test('the hook is a silent no-op when there are no incidents', { skip }, () => {
   const home = sandbox();
   assert.equal(runHook(home).trim(), '');
 });
 
-test('the hook greets a new bundle with its summary', () => {
+test('the hook greets a new bundle with its summary', { skip }, () => {
   const home = sandbox();
   const dir = join(home, '.lucidity', 'incidents');
   mkdirSync(dir, { recursive: true });
@@ -52,7 +71,7 @@ test('the hook greets a new bundle with its summary', () => {
   assert.match(out, /outbound-loss: abc123/);
 });
 
-test('a bundle already seen (older than the digest marker) is not re-announced', () => {
+test('a bundle already seen (older than the digest marker) is not re-announced', { skip }, () => {
   const home = sandbox();
   const dir = join(home, '.lucidity', 'incidents');
   mkdirSync(dir, { recursive: true });

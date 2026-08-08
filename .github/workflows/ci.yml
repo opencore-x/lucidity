@@ -64,11 +64,10 @@ jobs:
       # turbo task, so hundreds of passing tests were invisible to CI and a PR
       # that broke every one of them merged green.
       #
-      # The daemon suite is excluded for the moment: it passes in ~7s locally and
-      # hangs indefinitely on a Linux runner, so it can't gate anything until
-      # somebody finds which test blocks. Everything else — 328 tests across six
-      # packages — now does. Tracked, with what's known so far, rather than left
-      # as a mystery comment.
-      - run: pnpm exec turbo run test --filter='!@lucidity/daemon'
+      # The daemon suite is back in (#399). It used to hang here forever while
+      # passing in ~7s locally: one test called mkdirSync on a path under /proc,
+      # which fails instantly on macOS because there is no /proc and BLOCKS on
+      # Linux. Every package's suite now gates PRs.
+      - run: pnpm exec turbo run test
         env:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/lucidity_test

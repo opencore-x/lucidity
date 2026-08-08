@@ -1,6 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { IncidentTurn } from '@lucidity/shared';
@@ -368,9 +368,23 @@ test('writeIncidentBundle writes a sortable file and round-trips', () => {
 });
 
 test('writeIncidentBundle never throws on an unwritable dir', () => {
+  // A directory whose parent is a regular FILE. mkdir fails ENOTDIR here on every
+  // platform, immediately.
+  //
+  // This used to be '/proc/nonexistent/incidents', which only works because macOS
+  // has no /proc. On Linux `mkdirSync(..., { recursive: true })` under procfs does
+  // not fail — it BLOCKS, forever. That single call is what hung the whole daemon
+  // suite on CI runners: 213 tests that pass in ~7s locally, and a step that sat
+  // until it was cancelled. --test-force-exit didn't help because the hang is
+  // inside a test rather than after the run.
+  const base = mkdtempSync(join(tmpdir(), 'lucid-unwritable-'));
+  after(() => rmSync(base, { recursive: true, force: true }));
+  const notADir = join(base, 'file');
+  writeFileSync(notADir, 'x');
+
   const path = writeIncidentBundle(
     {} as IncidentBundle,
-    '/proc/nonexistent/incidents',
+    join(notADir, 'incidents'),
     () => 1,
   );
   assert.equal(path, null);
