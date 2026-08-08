@@ -109,6 +109,10 @@ function TabShell() {
           <Tabs.Screen name="(chat)" />
           <Tabs.Screen name="(code)" />
           <Tabs.Screen name="(search)" />
+          {/* Only slotted on the bar for someone actually in an organization, but
+              registered unconditionally: the navigator's route list can't depend on a
+              query, and a screen with no slot simply has no button. */}
+          <Tabs.Screen name="(team)" />
         </Tabs>
       </SafeAreaInsetsContext.Provider>
       <VoiceOverlay />
