@@ -74,6 +74,15 @@ export const requests = pgTable('requests', {
   isPrivate: boolean('is_private').notNull().default(false),
   /** Free text for whatever the fields didn't capture — a link, a part number. */
   notes: varchar('notes', { length: 2000 }),
+  /**
+   * When the sweep last nagged about this one.
+   *
+   * Without it a daily sweep nags every day forever, which is how a feed teaches
+   * people to ignore it. Cleared whenever the request actually moves, so a ticket
+   * that goes quiet again is allowed to nag again — the point is stalling, not
+   * age.
+   */
+  staleNotifiedAt: timestamp('stale_notified_at'),
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),
 }, (table) => [
