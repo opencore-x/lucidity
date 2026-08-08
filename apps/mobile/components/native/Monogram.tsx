@@ -42,8 +42,13 @@ const PALETTE = [
 ] as const;
 
 /** Stable colour for a key. A tiny FNV-style hash — it only has to be deterministic and
- *  reasonably spread, not cryptographic. */
-function colorFor(key: string): string {
+ *  reasonably spread, not cryptographic.
+ *
+ *  Exported so the plain-React-Native twin (`RNMonogram`) gives the same person the
+ *  same colour. A SwiftUI view outside a `<Host>` red-screens the app, so any screen
+ *  built from RN views needs the twin rather than this component — and two different
+ *  palettes would undo the whole point of a monogram being recognisable. */
+export function colorFor(key: string): string {
   let h = 0;
   for (let i = 0; i < key.length; i += 1) {
     h = (h * 31 + key.charCodeAt(i)) | 0;

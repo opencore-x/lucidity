@@ -255,6 +255,16 @@ export default function OrgProfileScreen() {
                   <Image systemName="chevron.right" size={13} color={MUTED} />
                 </HStack>
               </Button>
+              <Button
+                onPress={() => router.push(`/standups/${org.id}`)}
+                modifiers={[buttonStyle('plain')]}>
+                <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
+                  <Image systemName="person.2.fill" size={15} color={accent} />
+                  <UIText>Standups</UIText>
+                  <Spacer />
+                  <Image systemName="chevron.right" size={13} color={MUTED} />
+                </HStack>
+              </Button>
             </Section>
           ) : null}
 
