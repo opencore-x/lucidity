@@ -75,6 +75,7 @@ import {
   formatRelativeTime,
 } from '@/utils/helpers';
 import type { Task, UpdateTask, Comment } from '@lucidity/shared';
+import { taskIdentifier } from '@lucidity/shared';
 
 // Match the tinted, larger SF Symbols that Picker rows render automatically.
 const ICON_BLUE = '#0A84FF';
@@ -984,11 +985,28 @@ function TaskSheetLevel({ depth }: { depth: number }) {
                   foregroundStyle(MENU_VALUE_GRAY),
                   font({ size: 15, weight: 'regular' }),
                 ]}>
-                {`  #${task.taskNumber}`}
+                {/* PROC-142 when the project has a key, bare #142 when it doesn't —
+                    the same string the row shows and the one people quote. */}
+                {`  ${taskIdentifier(taskProject?.key, task.taskNumber) ?? `#${task.taskNumber}`}`}
               </Text>
             ) : null}
           </Text>
         )
+      ) : null}
+
+      {/* What this task used to be called, when a move renumbered it. Someone who
+          wrote OPEN-11 in a commit six months ago should be able to see that this
+          is that task — the rename is only obvious from the side that did it. */}
+      {task && task.previousIdentifiers?.length ? (
+        <Text
+          modifiers={[
+            foregroundStyle(MENU_VALUE_GRAY),
+            font({ size: 13 }),
+            frame({ maxWidth: Infinity, alignment: 'leading' }),
+            padding({ leading: 16, trailing: 16, top: 2, bottom: 0 }),
+          ]}>
+          {`Was ${task.previousIdentifiers.join(', ')}`}
+        </Text>
       ) : null}
 
       {/* List + bottom-floating bars share a ZStack so the in-sheet composer and undo

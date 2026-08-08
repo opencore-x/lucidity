@@ -159,6 +159,61 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
     });
   });
 
+  describe('resolving an identifier', () => {
+    test('a retired identifier still finds the task it belongs to', async () => {
+      const from = await alice('POST', '/api/projects', { name: 'Openbook' });
+      const to = await alice('POST', '/api/projects', { name: 'Landing Pad' });
+      const task = await alice('POST', '/api/tasks', {
+        title: 'Moves house',
+        projectId: from.body.id,
+      });
+      const oldIdentifier = `${from.body.key}-${task.body.taskNumber}`;
+
+      // Live: the identifier resolves and is not a redirect.
+      const before = await alice('GET', `/api/tasks/by-identifier/${oldIdentifier}`);
+      assert.equal(before.status, 200);
+      assert.equal(before.body.task.id, task.body.id);
+      assert.equal(before.body.redirected, false);
+
+      await alice('PATCH', `/api/tasks/${task.body.id}`, { projectId: to.body.id });
+
+      // Retired: still finds it, and says the name they used is not the one now.
+      const after = await alice('GET', `/api/tasks/by-identifier/${oldIdentifier}`);
+      assert.equal(after.status, 200);
+      assert.equal(after.body.task.id, task.body.id);
+      assert.equal(after.body.redirected, true);
+      assert.notEqual(after.body.identifier, oldIdentifier);
+    });
+
+    test('an identifier is scoped to what you can reach, and rubbish is a 400', async () => {
+      const p = await alice('POST', '/api/projects', { name: 'Sealed' });
+      const t = await alice('POST', '/api/tasks', { title: 'Private', projectId: p.body.id });
+      const identifier = `${p.body.key}-${t.body.taskNumber}`;
+
+      assert.equal((await alice('GET', `/api/tasks/by-identifier/${identifier}`)).status, 200);
+      // Carol can't see the project, so the identifier means nothing to her — 404
+      // rather than 403, or the response confirms the task exists.
+      assert.equal((await carol('GET', `/api/tasks/by-identifier/${identifier}`)).status, 404);
+
+      assert.equal((await alice('GET', '/api/tasks/by-identifier/not-an-id')).status, 400);
+      assert.equal((await alice('GET', '/api/tasks/by-identifier/ZZZZ-9999')).status, 404);
+    });
+
+    test('a key rename keeps old identifiers resolving, since the numbers stay', async () => {
+      const p = await alice('POST', '/api/projects', { name: 'Polaroid Two' });
+      const t = await alice('POST', '/api/tasks', { title: 'Shoot', projectId: p.body.id });
+      const before = `${p.body.key}-${t.body.taskNumber}`;
+
+      await alice('PATCH', `/api/projects/${p.body.id}`, { key: 'REWND' });
+
+      const res = await alice('GET', `/api/tasks/by-identifier/${before}`);
+      assert.equal(res.status, 200);
+      assert.equal(res.body.task.id, t.body.id);
+      assert.equal(res.body.identifier, `REWND-${t.body.taskNumber}`);
+      assert.equal(res.body.redirected, true);
+    });
+  });
+
   describe('project keys', () => {
     test('renaming the key retires the old one and keeps the numbers', async () => {
       const p = (await alice('POST', '/api/projects', { name: 'Polaroid' })).body;

@@ -13,6 +13,7 @@ import {
   sql,
 } from '@lucidity/db';
 import { getCurrentUser } from '../lib/auth.js';
+import { taskIdentifier } from '@lucidity/shared';
 import { withAssignees } from '../lib/assignees.js';
 import {
   accessibleProjectIds,
@@ -23,6 +24,81 @@ import {
 import { startOfDay, endOfDay, startOfWeek, endOfWeek } from 'date-fns';
 
 const taskQueryRouter = new Hono();
+
+/**
+ * GET /api/tasks/by-identifier/:identifier — resolve PROC-142 (or OPEN-11) to a task.
+ *
+ * The other half of the tombstone. Moving a task allocates a fresh number in the
+ * destination and records the old identifier, so someone who wrote OPEN-11 in a
+ * commit message six months ago should land on the task rather than a 404 — and
+ * the response says which name they used, so a client can redirect to the current
+ * one rather than pretending the old URL is still the address.
+ *
+ * Current identifiers win over retired ones. A retired key stays reserved forever
+ * (see reserveProjectKey), so the two can't collide — but if a project were ever
+ * renamed back onto its own old key, the live task is the one you meant.
+ */
+taskQueryRouter.get('/by-identifier/:identifier', async (c) => {
+  const user = await getCurrentUser(c);
+  const raw = c.req.param('identifier').trim().toUpperCase();
+
+  const match = /^([A-Z][A-Z0-9]{1,5})-(\d+)$/.exec(raw);
+  if (!match) return c.json({ error: 'Not a task identifier', code: 'BAD_IDENTIFIER' }, 400);
+  const [, key, numberText] = match;
+  const taskNumber = Number(numberText);
+
+  const ids = await accessibleProjectIds(user.id, 'read');
+  if (ids.length === 0) return c.json({ error: 'Task not found' }, 404);
+
+  // The live identifier: a project answering to this key now, holding that number.
+  // `previousKeys` is checked too, so POLA-12 still resolves after POLA became REWI
+  // — that rename keeps the numbers, so only the key moved.
+  const [live] = await db
+    .select({ task: tasks, key: projects.key })
+    .from(tasks)
+    .innerJoin(projects, eq(projects.id, tasks.projectId))
+    .where(
+      and(
+        inArray(tasks.projectId, ids),
+        eq(tasks.taskNumber, taskNumber),
+        sql`(upper(${projects.key}) = ${key} or ${projects.previousKeys} ? ${key})`,
+      ),
+    );
+
+  if (live) {
+    const [withPerson] = await withAssignees([live.task]);
+    return c.json({
+      task: withPerson ?? live.task,
+      identifier: taskIdentifier(live.key, live.task.taskNumber),
+      matchedOn: raw,
+      /** True when they used a name this task has since stopped answering to. */
+      redirected: taskIdentifier(live.key, live.task.taskNumber) !== raw,
+    });
+  }
+
+  // Nothing live, so look for a task that used to be called this. Containment on
+  // the jsonb array rather than a scan: `previous_identifiers` holds whole strings.
+  const [moved] = await db
+    .select({ task: tasks, key: projects.key })
+    .from(tasks)
+    .leftJoin(projects, eq(projects.id, tasks.projectId))
+    .where(
+      and(
+        taskAccessCondition(user.id, ids),
+        sql`${tasks.previousIdentifiers} @> ${JSON.stringify([raw])}::jsonb`,
+      ),
+    );
+
+  if (!moved) return c.json({ error: 'Task not found' }, 404);
+
+  const [withPerson] = await withAssignees([moved.task]);
+  return c.json({
+    task: withPerson ?? moved.task,
+    identifier: taskIdentifier(moved.key, moved.task.taskNumber),
+    matchedOn: raw,
+    redirected: true,
+  });
+});
 
 // GET /api/tasks/today — Non-completed root tasks due today or overdue
 taskQueryRouter.get('/today', async (c) => {
