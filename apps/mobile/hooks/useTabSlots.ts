@@ -1,5 +1,13 @@
 import * as React from 'react';
-import { LayoutGrid, Terminal, MessagesSquare, Search, type LucideIcon } from 'lucide-react-native';
+import {
+  LayoutGrid,
+  Terminal,
+  MessagesSquare,
+  Search,
+  Users,
+  type LucideIcon,
+} from 'lucide-react-native';
+import { useOrganizations } from '@/hooks/useOrganizations';
 import { computeSlotGeometry, type SlotGeometry } from '@/components/tabbar/constants';
 import { useNavPrefsStore } from '@/stores/navPrefsStore';
 
@@ -19,6 +27,12 @@ export type TabDestination = {
   icon: LucideIcon;
   /** Can't be turned off. Somewhere has to stay reachable when everything else is hidden. */
   required?: boolean;
+  /**
+   * Only offered to people it means something to. Team is nothing to the person in
+   * no organization, which is almost everybody — a slot that leads to "you are not
+   * in an organization" is worse than no slot.
+   */
+  needsOrg?: boolean;
 };
 
 export const TAB_DESTINATIONS: readonly TabDestination[] = [
@@ -26,6 +40,10 @@ export const TAB_DESTINATIONS: readonly TabDestination[] = [
   { route: '(code)', label: 'Code', icon: Terminal },
   { route: '(chat)', label: 'Chat', icon: MessagesSquare },
   { route: '(search)', label: 'Search', icon: Search },
+  // Procurement and standups used to live four taps down, under Settings →
+  // Organizations → the org. Nobody discovers a daily surface in settings, so the
+  // things a team does every morning get a slot on the bar instead.
+  { route: '(team)', label: 'Team', icon: Users, needsOrg: true },
 ];
 
 export type TabSlots = {
@@ -36,6 +54,11 @@ export type TabSlots = {
   geometry: SlotGeometry;
   /** Destinations turned off, so the overflow menu can carry a row for each. */
   hidden: readonly TabDestination[];
+  /**
+   * Everything that applies to this person, on or off — what Settings lists. A
+   * switch for a destination they can't reach is a switch that does nothing.
+   */
+  applicable: readonly TabDestination[];
 };
 
 /**
@@ -47,15 +70,27 @@ export type TabSlots = {
  */
 export function useTabSlots(): TabSlots {
   const hiddenRoutes = useNavPrefsStore((s) => s.hiddenTabRoutes);
+  const { data: orgs = [] } = useOrganizations();
+  const inOrg = orgs.length > 0;
 
   return React.useMemo(() => {
-    const destinations = TAB_DESTINATIONS.filter(
+    // An org-only destination isn't hidden for someone with no org, it doesn't
+    // apply — so it gets no bar slot AND no overflow row, rather than a menu entry
+    // that leads nowhere.
+    const applicable = TAB_DESTINATIONS.filter((d) => !d.needsOrg || inOrg);
+    const destinations = applicable.filter(
       (d) => d.required || !hiddenRoutes.includes(d.route)
     );
-    const hidden = TAB_DESTINATIONS.filter(
+    const hidden = applicable.filter(
       (d) => !d.required && hiddenRoutes.includes(d.route)
     );
     const slotRoutes = [...destinations.map((d) => d.route), null];
-    return { destinations, slotRoutes, geometry: computeSlotGeometry(slotRoutes), hidden };
-  }, [hiddenRoutes]);
+    return {
+      destinations,
+      slotRoutes,
+      geometry: computeSlotGeometry(slotRoutes),
+      hidden,
+      applicable,
+    };
+  }, [hiddenRoutes, inOrg]);
 }

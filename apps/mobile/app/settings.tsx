@@ -28,7 +28,7 @@ import {
 } from '@/lib/ui/modifiers';
 import { LARGE_TITLE_CONTENT_GAP } from '@/lib/headerConfig';
 import { useColorScheme } from '@/hooks/useColorScheme';
-import { TAB_DESTINATIONS } from '@/hooks/useTabSlots';
+import { useTabSlots } from '@/hooks/useTabSlots';
 import { useNavPrefsStore } from '@/stores/navPrefsStore';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { useRouter } from 'expo-router';
@@ -136,6 +136,7 @@ function AccountRow({
  */
 export default function SettingsScreen() {
   const hiddenTabRoutes = useNavPrefsStore((s) => s.hiddenTabRoutes);
+  const { applicable: tabDestinations } = useTabSlots();
   const toggleTab = useNavPrefsStore((s) => s.toggleTab);
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
@@ -227,7 +228,7 @@ export default function SettingsScreen() {
               missing.
             </Text>
           }>
-          {TAB_DESTINATIONS.filter((d) => !d.required).map((d) => (
+          {tabDestinations.filter((d) => !d.required).map((d) => (
             <Toggle
               key={d.route}
               label={d.label}

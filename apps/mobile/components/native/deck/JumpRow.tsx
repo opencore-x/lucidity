@@ -23,7 +23,7 @@ export const JUMP_ROW_HEIGHT = SQUIRCLE_SIZE + 8;
 
 type SFSymbol = React.ComponentProps<typeof Image>['systemName'];
 
-type Destination = { id: string; label: string; icon: SFSymbol; href: string };
+export type Destination = { id: string; label: string; icon: SFSymbol; href: string };
 
 /**
  * The three ways to group your tasks (#320).

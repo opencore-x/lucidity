@@ -12,7 +12,8 @@ import { UserMenu } from '@/components/user-menu';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Deck, preferredDeckHeight } from '@/components/native/deck/Deck';
 import { useVisibleDeckPages } from '@/components/native/deck/registry';
-import { JumpRow, CAPTURE_DESTINATIONS } from '@/components/native/deck/JumpRow';
+import { JumpRow, CAPTURE_DESTINATIONS, type Destination } from '@/components/native/deck/JumpRow';
+import { useOrganizations } from '@/hooks/useOrganizations';
 import { PILL_HEIGHT, TAB_BAR_BOTTOM_PADDING } from '@/components/tabbar/constants';
 import { useAttentionFetch } from '@/hooks/useAttention';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -40,6 +41,32 @@ const CONTENT_GAP = 18;
  * Separate hosts keep each one's gestures its own problem.
  */
 export default function DashboardScreen() {
+  const { data: myOrgs = [] } = useOrganizations();
+  const firstOrg = myOrgs[0];
+  // Straight to the surfaces rather than to the org page — one tap, not two. The
+  // Team tab is where "the whole org" lives; these are the two things people
+  // actually open.
+  const teamDestinations = React.useMemo<Destination[]>(
+    () =>
+      firstOrg
+        ? [
+            {
+              id: 'procurement',
+              label: 'Requests',
+              icon: 'shippingbox.fill',
+              href: `/procurement/${firstOrg.id}`,
+            },
+            {
+              id: 'standups',
+              label: 'Standups',
+              icon: 'person.2.fill',
+              href: `/standups/${firstOrg.id}`,
+            },
+          ]
+        : [],
+    [firstOrg],
+  );
+
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const { width: windowWidth } = useWindowDimensions();
@@ -146,6 +173,30 @@ export default function DashboardScreen() {
           {/* Its own row rather than a fourth squircle above: that row is "tasks grouped by",
               and a journal entry isn't a grouping of tasks. */}
           <JumpRow scheme={scheme} inset={H_INSET} destinations={CAPTURE_DESTINATIONS} />
+
+          {/* The team's daily surfaces, on the screen you land on.
+              Procurement and standups used to be four taps down under Settings →
+              Organizations, and nobody goes hunting in settings for the thing they
+              do every morning — a feature nobody can find is a feature nobody has.
+              The Team tab is the one-tap route from anywhere; this is the one you
+              meet without looking for it. Absent entirely for the person in no
+              organization, which is almost everybody. */}
+          {teamDestinations.length > 0 ? (
+            <>
+              <Text
+                style={[
+                  styles.heading,
+                  {
+                    color: COLORS[scheme].foreground,
+                    marginHorizontal: H_INSET,
+                    marginLeft: H_INSET + 5,
+                  },
+                ]}>
+                {firstOrg?.name ?? 'Your team'}
+              </Text>
+              <JumpRow scheme={scheme} inset={H_INSET} destinations={teamDestinations} />
+            </>
+          ) : null}
         </ScrollView>
       </View>
     </>
