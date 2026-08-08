@@ -20,6 +20,7 @@ import {
 
 import { users } from './users.js';
 import { organizations } from './organizations.js';
+import { projects } from './projects.js';
 
 export const senderKindEnum = pgEnum('sender_kind', ['human', 'agent']);
 
@@ -42,7 +43,8 @@ export const conversations = pgTable('conversations', {
   kind: conversationKindEnum('kind').notNull().default('dm'),
   /**
    * Null for a DM, whose name is whoever you're talking to. Set for a standup,
-   * which is a place rather than a person.
+   * which is a place rather than a person — and there are several per org, one
+   * per team, named for what that team is doing.
    */
   title: varchar('title', { length: 120 }),
   /**
@@ -140,5 +142,37 @@ export const messageReceipts = pgTable(
     ),
     // Unread badge per user: "my receipts where readAt is null".
     index('message_receipts_user_idx').on(table.userId),
+  ],
+);
+
+/**
+ * Which projects a standup covers.
+ *
+ * A standup is a TEAM's, not a company's. Neucleosoft has several teams on
+ * several projects and they do not all want to read each other's updates — a
+ * single org-wide thread is the version of this that everybody mutes in a week.
+ *
+ * Projects are what defines the team, because that is the grouping that already
+ * exists and is already maintained. Nobody has to keep a second list of who is on
+ * what.
+ */
+export const standupProjects = pgTable(
+  'standup_projects',
+  {
+    id: uuid('id').primaryKey(),
+    conversationId: uuid('conversation_id')
+      .references(() => conversations.id, { onDelete: 'cascade' })
+      .notNull(),
+    projectId: uuid('project_id')
+      .references(() => projects.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow(),
+  },
+  (table) => [
+    unique('standup_projects_conversation_project_unique').on(
+      table.conversationId,
+      table.projectId,
+    ),
+    index('standup_projects_project_idx').on(table.projectId),
   ],
 );
