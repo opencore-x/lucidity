@@ -37,6 +37,7 @@ export {
   OBSERVATION_LABEL_MAX_LENGTH,
   EXTRACTOR_VERSION,
   PROPOSAL_KINDS,
+  PROPOSAL_MIN_CONFIDENCE,
   PROPOSAL_STATUSES,
   PROPOSAL_LINK_TARGETS,
   LINK_AUTO_ACCEPT_CONFIDENCE,
@@ -135,6 +136,7 @@ export {
   RejectProposalSchema,
   TaskProposalPayloadSchema,
   LinkProposalPayloadSchema,
+  MoveProposalPayloadSchema,
   ProposalPayloadSchema,
 } from './schemas/proposal.js';
 

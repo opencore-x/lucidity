@@ -159,6 +159,98 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
     });
   });
 
+  describe('inbox triage proposals', () => {
+    test('accepting a move files the Inbox task and gives it a number', async () => {
+      const project = await alice('POST', '/api/projects', { name: 'Filing Cabinet' });
+      const captured = await alice('POST', '/api/tasks', { title: 'Ring the plumber' });
+      assert.equal(captured.body.projectId, null);
+      assert.equal(captured.body.taskNumber, null);
+
+      const proposal = await alice('POST', '/api/proposals', {
+        kind: 'move',
+        summary: 'Ring the plumber → Filing Cabinet',
+        confidence: 0.9,
+        source: 'inbox-triage',
+        payload: {
+          taskId: captured.body.id,
+          projectId: project.body.id,
+          projectName: project.body.name,
+          reason: 'Mentions the same plumber as two tasks already there',
+        },
+      });
+      assert.equal(proposal.status, 201);
+
+      const accepted = await alice('POST', `/api/proposals/${proposal.body.id}/accept`, {});
+      assert.equal(accepted.status, 200);
+      assert.equal(accepted.body.status, 'accepted');
+      assert.equal(accepted.body.resultId, captured.body.id);
+
+      const moved = await alice('GET', `/api/tasks/${captured.body.id}`);
+      assert.equal(moved.body.projectId, project.body.id);
+      assert.equal(moved.body.taskNumber, 1);
+      // Nothing to remember: it had no identifier before.
+      assert.deepEqual(moved.body.previousIdentifiers, []);
+    });
+
+    test('a guess below the confidence floor is not worth asking about', async () => {
+      const project = await alice('POST', '/api/projects', { name: 'Maybe' });
+      const captured = await alice('POST', '/api/tasks', { title: 'Vague thought' });
+      const res = await alice('POST', '/api/proposals', {
+        kind: 'move',
+        summary: 'Vague thought → Maybe',
+        confidence: 0.4,
+        source: 'inbox-triage',
+        payload: {
+          taskId: captured.body.id,
+          projectId: project.body.id,
+          projectName: 'Maybe',
+        },
+      });
+      assert.equal(res.status, 400);
+    });
+
+    test('a move cannot file someone else task, or into a project you only read', async () => {
+      const bobsTask = await bob('POST', '/api/tasks', { title: 'Bob thing' });
+      const alicesProject = await alice('POST', '/api/projects', { name: 'Alice only' });
+
+      const stealing = await alice('POST', '/api/proposals', {
+        kind: 'move',
+        summary: 'x',
+        confidence: 0.95,
+        source: 'inbox-triage',
+        payload: {
+          taskId: bobsTask.body.id,
+          projectId: alicesProject.body.id,
+          projectName: 'Alice only',
+        },
+      });
+      // Creating is fine — a proposal is only a suggestion. Accepting is where it
+      // has to be refused, because that is the step that would move the row.
+      assert.equal(stealing.status, 201);
+      const res = await alice('POST', `/api/proposals/${stealing.body.id}/accept`, {});
+      assert.equal(res.status, 400);
+
+      // And a project Alice can only read is not a destination.
+      await alice('POST', `/api/projects/${alicesProject.body.id}/members`, {
+        identifier: '@bob',
+        access: 'view',
+      });
+      const bobsCapture = await bob('POST', '/api/tasks', { title: 'Bob capture' });
+      const intoReadOnly = await bob('POST', '/api/proposals', {
+        kind: 'move',
+        summary: 'y',
+        confidence: 0.95,
+        source: 'inbox-triage',
+        payload: {
+          taskId: bobsCapture.body.id,
+          projectId: alicesProject.body.id,
+          projectName: 'Alice only',
+        },
+      });
+      assert.equal((await bob('POST', `/api/proposals/${intoReadOnly.body.id}/accept`, {})).status, 400);
+    });
+  });
+
   describe('resolving an identifier', () => {
     test('a retired identifier still finds the task it belongs to', async () => {
       const from = await alice('POST', '/api/projects', { name: 'Openbook' });
