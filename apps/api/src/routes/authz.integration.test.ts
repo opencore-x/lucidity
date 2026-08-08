@@ -728,48 +728,74 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
       });
     });
 
-    describe('the standup thread', () => {
-      test('one thread per org, everyone in it, and a guest is not', async () => {
-        const first = await alice('GET', `/api/standup?organizationId=${orgId}`);
-        assert.equal(first.status, 200);
-        assert.equal(first.body.messages.length, 0);
+    describe('standups', () => {
+      let standupId: string;
 
-        // Find-or-create: asking twice does not make two threads.
-        const second = await bob('GET', `/api/standup?organizationId=${orgId}`);
-        assert.equal(second.body.conversationId, first.body.conversationId);
+      test('a standup covers projects, and only its people can see it', async () => {
+        // Bob is an org member but holds nothing on this project, so he is not
+        // seeded in — a team standup that quietly includes the whole company is
+        // the version everybody mutes.
+        const created = await alice('POST', '/api/standup', {
+          organizationId: orgId,
+          title: 'K32C daily',
+          projectIds: [orgProjectId],
+        });
+        assert.equal(created.status, 201);
+        standupId = created.body.id;
 
-        // Carol is a guest — she reaches named projects, not the organization.
-        assert.equal((await carol('GET', `/api/standup?organizationId=${orgId}`)).status, 403);
+        const mine = await alice('GET', `/api/standup?organizationId=${orgId}`);
+        assert.equal(mine.body.length, 1);
+        assert.equal(mine.body[0].title, 'K32C daily');
+        assert.equal(mine.body[0].projects[0].id, orgProjectId);
+
+        // Not in it, so it does not exist as far as he is concerned.
+        assert.equal((await bob('GET', `/api/standup?organizationId=${orgId}`)).body.length, 0);
+        assert.equal((await bob('GET', `/api/standup/${standupId}`)).status, 404);
       });
 
-      test('posting shows up for everyone else in the org', async () => {
-        const posted = await bob('POST', '/api/standup', {
-          organizationId: orgId,
-          content: 'Yesterday: chased the vendor. Today: the K32C wiring.',
-        });
-        assert.equal(posted.status, 201);
-        // Lucid drafts, the person posts — the row is always authored by a human.
-        assert.equal(posted.body.senderKind, 'human');
-
-        const seen = await alice('GET', `/api/standup?organizationId=${orgId}`);
-        assert.equal(seen.body.messages.length, 1);
-        assert.equal(seen.body.messages[0].content, posted.body.content);
-        assert.equal(seen.body.messages[0].authorHandle, BOB.handle);
-
+      test('a plain member cannot start one, and it needs a project', async () => {
         assert.equal(
-          (await bob('POST', '/api/standup', { organizationId: orgId, content: '   ' })).status,
+          (await bob('POST', '/api/standup', {
+            organizationId: orgId,
+            title: 'Shadow standup',
+            projectIds: [orgProjectId],
+          })).status,
+          403,
+        );
+        assert.equal(
+          (await alice('POST', '/api/standup', {
+            organizationId: orgId,
+            title: 'Nobody in it',
+            projectIds: [],
+          })).status,
           400,
         );
       });
 
-      test('the standup does not appear in anyone list of DMs', async () => {
-        const dms = await alice('GET', '/api/conversations');
-        const standupId = (await alice('GET', `/api/standup?organizationId=${orgId}`)).body
-          .conversationId;
-        assert.equal(dms.body.some((d: { id: string }) => d.id === standupId), false);
+      test('posting shows up for the team, and the author is always a person', async () => {
+        const posted = await alice('POST', `/api/standup/${standupId}/messages`, {
+          content: 'Yesterday: chased the vendor. Today: the K32C wiring.',
+        });
+        assert.equal(posted.status, 201);
+        // Lucid drafts, the person posts.
+        assert.equal(posted.body.senderKind, 'human');
+
+        const seen = await alice('GET', `/api/standup/${standupId}`);
+        assert.equal(seen.body.messages.length, 1);
+        assert.equal(seen.body.messages[0].authorHandle, ALICE.handle);
+
+        assert.equal(
+          (await alice('POST', `/api/standup/${standupId}/messages`, { content: '  ' })).status,
+          400,
+        );
+        // An outsider cannot post into it either.
+        assert.equal(
+          (await bob('POST', `/api/standup/${standupId}/messages`, { content: 'hello' })).status,
+          404,
+        );
       });
 
-      test('the draft is only ever your own work', async () => {
+      test('sync pulls in whoever has since been given work on it', async () => {
         const task = await alice('POST', '/api/tasks', {
           title: 'Wire the panel',
           projectId: orgProjectId,
@@ -778,19 +804,29 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
         });
         assert.equal(task.status, 201);
 
-        const bobs = await bob('GET', `/api/standup/draft?organizationId=${orgId}`);
-        assert.equal(bobs.status, 200);
+        const synced = await alice('POST', `/api/standup/${standupId}/sync`, {});
+        assert.equal(synced.status, 200);
+        assert.equal(synced.body.added, 1);
+
+        // Now he can see it, and it is scoped to this team's work.
+        assert.equal((await bob('GET', `/api/standup?organizationId=${orgId}`)).body.length, 1);
+        const bobsDraft = await bob('GET', `/api/standup/${standupId}/draft`);
         assert.equal(
-          bobs.body.inProgress.some((t: { id: string }) => t.id === task.body.id),
+          bobsDraft.body.inProgress.some((t: { id: string }) => t.id === task.body.id),
           true,
         );
 
-        // Alice created it but it is Bob's to do, so it is not in her draft.
-        const alices = await alice('GET', `/api/standup/draft?organizationId=${orgId}`);
+        // Alice created that task but it is Bob's to do, so it is not her update.
+        const alicesDraft = await alice('GET', `/api/standup/${standupId}/draft`);
         assert.equal(
-          alices.body.inProgress.some((t: { id: string }) => t.id === task.body.id),
+          alicesDraft.body.inProgress.some((t: { id: string }) => t.id === task.body.id),
           false,
         );
+      });
+
+      test('a standup never shows up in anyone list of DMs', async () => {
+        const dms = await alice('GET', '/api/conversations');
+        assert.equal(dms.body.some((d: { id: string }) => d.id === standupId), false);
       });
     });
 

@@ -211,6 +211,13 @@
       "when": 1786199922516,
       "tag": "0029_mysterious_the_spike",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1786216502094,
+      "tag": "0030_light_supernaut",
+      "breakpoints": true
     }
   ]
 }
