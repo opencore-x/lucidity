@@ -11,6 +11,8 @@ import { TranscriptSheet } from '@/components/native/voice/TranscriptSheet';
 import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
 import { useChatStopStore } from '@/stores/chatStopStore';
 import { useEnvStore } from '@/stores/envStore';
+import { useNavPrefsStore } from '@/stores/navPrefsStore';
+import { Redirect } from 'expo-router';
 
 /**
  * The tab shell.
@@ -24,6 +26,18 @@ import { useEnvStore } from '@/stores/envStore';
  * `expo-router` itself but is deprecated there.
  */
 export default function TabLayout() {
+  const hasOnboarded = useNavPrefsStore((s) => s.hasOnboarded);
+
+  // The one-time welcome, redirected to from HERE rather than from the root layout.
+  // The root returns before its `Stack` renders, so a redirect there points at a
+  // route that doesn't exist yet and lands on a blank screen — this sits inside the
+  // navigator, where `/welcome` is real.
+  //
+  // On the tabs rather than on a screen deeper in, because the tabs are what you land
+  // on and this has to be unavoidable: it asks the questions that only make sense
+  // once. Code defaults off, so without it a developer never learns the switch exists.
+  if (!hasOnboarded) return <Redirect href="/welcome" />;
+
   return (
     <LucidProvider>
       <TabShell />
