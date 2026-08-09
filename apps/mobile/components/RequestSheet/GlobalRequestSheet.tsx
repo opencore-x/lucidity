@@ -38,6 +38,8 @@ import {
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { EditableField } from '@/components/native/EditableField';
 import { useRequestSheetStore } from '@/stores/requestSheetStore';
+import { useVoiceInput } from '@/hooks/useVoiceInput';
+import { parseRequest } from '@/lib/procurement/parseRequest';
 import { useCreateRequest, useUpdateRequest } from '@/hooks/useRequests';
 import { useProjects } from '@/hooks/useProjects';
 import { REQUEST_STATUS_LABELS } from '@lucidity/shared';
@@ -121,6 +123,48 @@ export function GlobalRequestSheet() {
   const parsedQuantity = quantity.trim() ? Number(quantity.trim()) : null;
   const quantityValid =
     parsedQuantity === null || (Number.isInteger(parsedQuantity) && parsedQuantity > 0);
+
+  /**
+   * Dictation fills the card rather than one field.
+   *
+   * "4 LED bulbs for K32C by Friday" sets quantity, project and needed-by as well as
+   * what's being asked for — `parseRequest` does that locally, so it works with the
+   * daemon asleep and on a phone with no signal to spare.
+   *
+   * Only merged into EMPTY fields. Someone who typed a quantity and then dictated the
+   * rest has said something deliberate, and overwriting it would make the mic feel
+   * like it undoes your work.
+   */
+  const applySpoken = React.useCallback(
+    (spoken: string) => {
+      const parsed = parseRequest(
+        spoken,
+        orgProjects.map((p) => ({ id: p.id, name: p.name, key: p.key })),
+      );
+      if (parsed.title) setTitle((t) => (t.trim() ? `${t} ${parsed.title}` : parsed.title));
+      if (parsed.quantity != null) setQuantity((q) => (q.trim() ? q : String(parsed.quantity)));
+      if (parsed.forProjectId) {
+        setForProjectId((cur) => (cur === NO_PROJECT ? parsed.forProjectId! : cur));
+      }
+      if (parsed.neededBy) setNeededBy((cur) => cur ?? parsed.neededBy);
+    },
+    [orgProjects],
+  );
+
+  const voice = useVoiceInput({
+    enabled: isPresented && !existing,
+    onFinal: applySpoken,
+  });
+
+  // `opening` and `stopping` count as busy: the mic isn't capturing during either,
+  // and a button that looks idle while the engine is still tearing down invites a
+  // second tap that starts a capture nobody asked for.
+  const listening = voice.recording || voice.opening || voice.stopping;
+
+  const toggleDictation = React.useCallback(() => {
+    if (voice.open) voice.toggle();
+    else voice.openSession();
+  }, [voice]);
 
   const handleSend = React.useCallback(() => {
     if (!organizationId || !trimmedTitle) return;
@@ -209,6 +253,19 @@ export function GlobalRequestSheet() {
                 {existing ? (existing.identifier ?? 'Request') : 'New request'}
               </Text>
               <Spacer />
+              {/* Say the whole request instead of filling five fields with a keyboard
+                  in a warehouse. What it hears lands in the fields, visibly, and
+                  nothing is created until Send — the card IS the confirmation step,
+                  which is what makes a ~20% jargon error rate survivable here. */}
+              {!existing ? (
+                <Button onPress={toggleDictation} modifiers={circleGlass}>
+                  <Image
+                    systemName={listening ? 'waveform' : 'mic.fill'}
+                    size={17}
+                    color={listening ? '#FF3B30' : undefined}
+                  />
+                </Button>
+              ) : null}
               <Button onPress={close} modifiers={circleGlass}>
                 <Image systemName="xmark" size={18} />
               </Button>
