@@ -7,6 +7,7 @@ import {
   organizationMembers,
   organizationDomains,
   membershipRequests,
+  invitations,
   projects,
   tasks,
   users,
@@ -16,6 +17,7 @@ import {
   inArray,
   isNull,
   isNotNull,
+  desc,
   sql,
 } from '@lucidity/db';
 import {
@@ -24,6 +26,7 @@ import {
   UpdateOrganizationSettingsSchema,
   InviteOrganizationMemberSchema,
   UpdateOrganizationMemberSchema,
+  CreateInvitationSchema,
   classifyInvitee,
   CreateOrganizationDomainSchema,
   normalizeOrgHandle,
@@ -37,7 +40,8 @@ import {
 import { getCurrentUser } from '../lib/auth.js';
 import { assertOrgRole, orgRoleFor } from '../lib/authz.js';
 import { forbiddenError, notFoundError } from '../lib/errors.js';
-import { emailConfigured } from '../lib/email.js';
+import { emailConfigured, sendEmail, APP_URL } from '../lib/email.js';
+import { consumeRateLimit } from '../lib/rateLimit.js';
 
 const router = new Hono();
 
@@ -373,6 +377,219 @@ router.get('/by-handle/:handle', async (c) => {
     members: people.slice(0, 12),
     projects: visibleProjects.map((p) => ({ ...p, openTasks: counts.get(p.id) ?? 0 })),
   });
+});
+
+/**
+ * Invitations, for people who do not have an account yet.
+ *
+ * Distinct from the reusable join link above, which is a single URL anybody can use.
+ * An invitation names one address, carries a role, expires, and can be revoked —
+ * which is what you want for "add Priya as an admin" rather than "here is our link".
+ */
+
+/** Slack's expiry. Long enough to survive a holiday, short enough that a mailbox
+ *  leaked last year is not a way in. */
+const INVITE_TTL_DAYS = 30;
+
+/**
+ * Rate limits on sending. The endpoint puts mail from OUR domain into an address
+ * the caller types, so it is an address-enumeration tool and a reputation risk
+ * wearing a feature's clothes. Per inviter and per org, because one admin spraying
+ * and one org spraying from several accounts are different failures.
+ */
+const INVITES_PER_INVITER_PER_DAY = 20;
+const INVITES_PER_ORG_PER_DAY = 50;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// POST /api/organizations/:id/invitations — invite an email that has no account yet.
+router.post('/:id/invitations', async (c) => {
+  const user = await getCurrentUser(c);
+  const organizationId = c.req.param('id');
+  await assertOrgRole(user.id, organizationId, 'admin');
+
+  const body = await c.req.json().catch(() => ({}));
+  const parsed = CreateInvitationSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+  const email = parsed.data.email.trim().toLowerCase();
+
+  // Already here? Say so first. It's true whether or not email is configured, and
+  // "they are already a member" is a more useful answer than "email is not set up"
+  // when both are. It also means a repeated mistake doesn't burn rate-limit budget.
+  const [existingUser] = await db.select().from(users).where(eq(users.email, email));
+  if (existingUser) {
+    const role = await orgRoleFor(existingUser.id, organizationId);
+    if (role) return c.json({ error: 'They are already in this organization' }, 409);
+  }
+
+  if (!emailConfigured()) {
+    return c.json(
+      { error: 'Email is not set up on this server', code: 'EMAIL_NOT_CONFIGURED' },
+      503,
+    );
+  }
+
+  if (
+    !consumeRateLimit(`invite:user:${user.id}`, INVITES_PER_INVITER_PER_DAY, DAY_MS) ||
+    !consumeRateLimit(`invite:org:${organizationId}`, INVITES_PER_ORG_PER_DAY, DAY_MS)
+  ) {
+    return c.json({ error: 'Too many invitations today', code: 'RATE_LIMITED' }, 429);
+  }
+
+  // One live invitation per address. Re-inviting replaces rather than stacks, so a
+  // second nudge doesn't leave two valid tokens for one person.
+  await db
+    .update(invitations)
+    .set({ revokedAt: new Date() })
+    .where(
+      and(
+        eq(invitations.organizationId, organizationId),
+        eq(invitations.email, email),
+        isNull(invitations.acceptedAt),
+        isNull(invitations.revokedAt),
+      ),
+    );
+
+  const token = newInviteToken();
+  const [invitation] = await db
+    .insert(invitations)
+    .values({
+      id: uuidv7(),
+      organizationId,
+      email,
+      role: parsed.data.role ?? 'member',
+      token,
+      expiresAt: new Date(Date.now() + INVITE_TTL_DAYS * DAY_MS),
+      invitedBy: user.id,
+    })
+    .returning();
+
+  const [org] = await db
+    .select({ name: organizations.name })
+    .from(organizations)
+    .where(eq(organizations.id, organizationId));
+
+  const link = `${APP_URL}/invite/${token}`;
+  const sent = await sendEmail({
+    to: email,
+    subject: `${user.name} invited you to ${org?.name ?? 'an organization'} on Lucidity`,
+    text:
+      `${user.name} added you to ${org?.name ?? 'their organization'} on Lucidity.\n\n` +
+      `${link}\n\n` +
+      `The link works for ${INVITE_TTL_DAYS} days. If you weren't expecting this, ignore it — ` +
+      `nothing happens until you open it.`,
+  });
+
+  // The row stays either way. A send that failed is worth retrying against the same
+  // invitation rather than minting a second token for the same person.
+  return c.json(
+    {
+      ...invitation!,
+      // Never echo the token to the inviter. They send it by mail; handing it back
+      // would let an admin read a link addressed to somebody else.
+      token: undefined,
+      emailSent: sent.ok,
+      emailError: sent.ok ? undefined : ('message' in sent ? sent.message : sent.reason),
+    },
+    201,
+  );
+});
+
+// GET /api/organizations/:id/invitations — the ones still outstanding.
+router.get('/:id/invitations', async (c) => {
+  const user = await getCurrentUser(c);
+  const organizationId = c.req.param('id');
+  await assertOrgRole(user.id, organizationId, 'admin');
+
+  const rows = await db
+    .select({
+      id: invitations.id,
+      email: invitations.email,
+      role: invitations.role,
+      expiresAt: invitations.expiresAt,
+      acceptedAt: invitations.acceptedAt,
+      createdAt: invitations.createdAt,
+      invitedByName: users.name,
+    })
+    .from(invitations)
+    .leftJoin(users, eq(users.id, invitations.invitedBy))
+    .where(
+      and(eq(invitations.organizationId, organizationId), isNull(invitations.revokedAt)),
+    )
+    .orderBy(desc(invitations.id));
+
+  return c.json(rows);
+});
+
+/**
+ * DELETE /api/organizations/invitations/:id — revoke.
+ *
+ * An archive rather than a hard delete: "who invited this person, and when" should
+ * survive somebody changing their mind.
+ */
+router.delete('/invitations/:id', async (c) => {
+  const user = await getCurrentUser(c);
+  const [invitation] = await db
+    .select()
+    .from(invitations)
+    .where(eq(invitations.id, c.req.param('id')));
+  if (!invitation) throw notFoundError('Invitation not found');
+
+  await assertOrgRole(user.id, invitation.organizationId, 'admin');
+  await db
+    .update(invitations)
+    .set({ revokedAt: new Date() })
+    .where(eq(invitations.id, invitation.id));
+
+  return c.body(null, 204);
+});
+
+/**
+ * POST /api/organizations/invitations/:token/accept — take it.
+ *
+ * Authenticated: by now they have signed up, which is what the emailed link walked
+ * them through. The invitation is not tied to the account that accepts it — someone
+ * invited at work@ may well sign up with a personal address, and refusing that would
+ * fail the exact case invitations exist for.
+ */
+router.post('/invitations/:token/accept', async (c) => {
+  const user = await getCurrentUser(c);
+  const [invitation] = await db
+    .select()
+    .from(invitations)
+    .where(eq(invitations.token, c.req.param('token')));
+
+  if (!invitation || invitation.revokedAt) throw notFoundError('Invitation not found');
+  if (invitation.acceptedAt) {
+    return c.json({ error: 'That invitation has already been used' }, 409);
+  }
+  if (invitation.expiresAt.getTime() < Date.now()) {
+    return c.json({ error: 'That invitation has expired' }, 410);
+  }
+
+  const existing = await orgRoleFor(user.id, invitation.organizationId);
+  if (!existing) {
+    await db.insert(organizationMembers).values({
+      id: uuidv7(),
+      organizationId: invitation.organizationId,
+      userId: user.id,
+      role: invitation.role,
+      invitedBy: invitation.invitedBy,
+    });
+  }
+
+  // Settle the invitation last. If the membership insert threw, it stays pending and
+  // the link still works — the reverse would burn the token with nothing to show.
+  await db
+    .update(invitations)
+    .set({ acceptedAt: new Date(), acceptedBy: user.id })
+    .where(eq(invitations.id, invitation.id));
+
+  const [org] = await db
+    .select({ id: organizations.id, name: organizations.name, handle: organizations.handle })
+    .from(organizations)
+    .where(eq(organizations.id, invitation.organizationId));
+
+  return c.json({ organization: org, role: invitation.role });
 });
 
 // GET /api/organizations/join/:token — what a join link leads to, before you commit.

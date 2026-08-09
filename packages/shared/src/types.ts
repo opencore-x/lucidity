@@ -19,6 +19,11 @@ import {
 } from './schemas/task.js';
 import { NotificationSchema } from './schemas/notification.js';
 import {
+  CreateInvitationSchema,
+  InvitationSchema,
+  InvitationPreviewSchema,
+} from './schemas/organization.js';
+import {
   RequestSchema,
   CreateRequestSchema,
   UpdateRequestSchema,
@@ -325,3 +330,7 @@ export type RequestWithTask = z.infer<typeof RequestWithTaskSchema>;
 export type Notification = z.infer<typeof NotificationSchema>;
 export type NotificationKind = Notification['kind'];
 export type NotificationTarget = Notification['targetType'];
+
+export type CreateInvitation = z.infer<typeof CreateInvitationSchema>;
+export type Invitation = z.infer<typeof InvitationSchema>;
+export type InvitationPreview = z.infer<typeof InvitationPreviewSchema>;

@@ -110,7 +110,7 @@ export async function resetDatabase(db: {
 
   await db.execute(`
     TRUNCATE TABLE
-      notifications, requests, message_receipts, messages, standup_projects,
+      notifications, invitations, requests, message_receipts, messages, standup_projects,
       conversation_participants, conversations, membership_requests, organization_domains, organization_members, organizations,
       time_sessions, comments, tasks, milestones, project_members, projects,
       api_keys, users

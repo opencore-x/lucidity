@@ -7,6 +7,7 @@ import {
   jsonb,
   unique,
   uniqueIndex,
+  index,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
@@ -139,5 +140,64 @@ export const membershipRequests = pgTable(
   },
   (table) => [
     unique('membership_requests_org_user_unique').on(table.organizationId, table.userId),
+  ],
+);
+
+/**
+ * An invitation to someone who does not have a Lucidity account yet.
+ *
+ * The gap this closes: `POST /:id/members` needs a user row to point at, so
+ * inviting a colleague by email 404'd with "No user with that email" — an org could
+ * only add people who had already signed up on their own, which is backwards. At
+ * Neucleosoft it's also unworkable, since not everyone has a company address and
+ * the domain-match path can't reach a personal one.
+ *
+ * Separate from `organizationMembers` rather than a status column on it, because a
+ * membership row means access and an invitation means none. One table where half
+ * the rows are "not really a member" is how an authz query eventually forgets to
+ * filter and hands someone a project.
+ */
+export const invitations = pgTable(
+  'invitations',
+  {
+    id: uuid('id').primaryKey(),
+    organizationId: uuid('organization_id')
+      .references(() => organizations.id, { onDelete: 'cascade' })
+      .notNull(),
+    /** Lowercased at the API. Who it was sent to, which may never become a user. */
+    email: varchar('email', { length: 320 }).notNull(),
+    role: orgRoleEnum('role').notNull().default('member'),
+    /** URL-safe secret. The whole address of the invite, so it has to be unguessable. */
+    token: varchar('token', { length: 64 }).notNull().unique(),
+    /**
+     * 30 days, matching Slack. Linear uses 90; a month is long enough that nobody
+     * misses it over a holiday and short enough that a leaked mailbox from last year
+     * isn't a way in.
+     */
+    expiresAt: timestamp('expires_at').notNull(),
+    invitedBy: uuid('invited_by')
+      .references(() => users.id, { onDelete: 'set null' }),
+    /** Set on accept, along with the membership it produced. */
+    acceptedAt: timestamp('accepted_at'),
+    acceptedBy: uuid('accepted_by').references(() => users.id, { onDelete: 'set null' }),
+    /**
+     * Revoked rather than deleted, so "who invited this person and when" survives
+     * someone changing their mind. An archive, not a tombstone.
+     */
+    revokedAt: timestamp('revoked_at'),
+    /**
+     * Work waiting for them on first login — Linear's invite-and-assign, which is the
+     * best activation mechanic in either product. Transfers onto the membership when
+     * they accept. Empty today; the column exists so adding it later isn't a
+     * migration under live invitations.
+     */
+    metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp('created_at').defaultNow(),
+  },
+  (table) => [
+    // "This org's outstanding invitations", which is the screen it exists for.
+    index('invitations_organization_idx').on(table.organizationId),
+    // Answering "have I already been invited here" on a second invite attempt.
+    index('invitations_email_idx').on(table.email),
   ],
 );

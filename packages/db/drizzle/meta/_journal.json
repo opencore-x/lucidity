@@ -218,6 +218,13 @@
       "when": 1786216502094,
       "tag": "0030_light_supernaut",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1786304283407,
+      "tag": "0031_freezing_hardball",
+      "breakpoints": true
     }
   ]
 }
