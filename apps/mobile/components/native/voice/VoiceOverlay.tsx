@@ -26,6 +26,11 @@ import { VoiceScrim } from './VoiceScrim';
 import { ACCENT, MUTED, useThinkingWord } from '../lucidChat';
 import { useLucid } from '@/hooks/useLucidAsk';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
+import { detectRequestIntent } from '@/lib/procurement/detectRequestIntent';
+import { parseRequest } from '@/lib/procurement/parseRequest';
+import { useRequestSheetStore } from '@/stores/requestSheetStore';
+import { useOrganizations } from '@/hooks/useOrganizations';
+import { useProjects } from '@/hooks/useProjects';
 import { useSpeakReply } from '@/hooks/useSpeakReply';
 import { stopAloud } from '@/lib/voice/tts/speaker';
 import { useEnvStore } from '@/stores/envStore';
@@ -154,17 +159,61 @@ export function VoiceOverlay() {
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
 
   const voiceMode = useEnvStore((s) => s.voiceMode);
+
+  // Only for someone in an organization — there is nowhere for a procurement ticket
+  // to go otherwise, so the shortcut simply doesn't exist and everything stays a
+  // chat turn.
+  const { data: myOrgs = [] } = useOrganizations();
+  const firstOrg = myOrgs[0];
+  const { data: allProjects = [] } = useProjects();
+  const orgProjects = React.useMemo(
+    () => allProjects.filter((p) => p.organizationId === firstOrg?.id && !p.isArchived),
+    [allProjects, firstOrg?.id],
+  );
+  const openRequest = useRequestSheetStore((s) => s.openNew);
   const speakNextRef = React.useRef(false);
   const speak = useSpeakReply({ messages, shouldSpeakRef: speakNextRef });
 
   // Same wiring the Ask screen used, moved wholesale: a spoken turn flags its reply to be spoken
   // back, and starting to talk again silences whatever Lucid is currently saying.
-  const voice = useVoiceInput({
-    enabled: voiceMode,
-    onFinal: (t) => {
+  /**
+   * "Raise a ticket for 4 LED bulbs for K32C" opens the procurement card prefilled
+   * rather than becoming a chat turn.
+   *
+   * Decided locally, before anything is sent, so the card appears in the second you
+   * stop talking rather than after a round trip to the Mac — and so it works with
+   * the daemon asleep. Lucid still never creates anything: the card is the same
+   * visible, editable form the + button opens, and Send is still a deliberate tap.
+   *
+   * Detection is deliberately narrow. A false positive hijacks something you meant
+   * to say to Lucid and puts a form in front of you, which is worse than a miss.
+   */
+  const handleFinal = React.useCallback(
+    (t: string) => {
+      const intent = firstOrg ? detectRequestIntent(t) : null;
+      if (intent) {
+        const parsed = parseRequest(
+          intent.remainder,
+          orgProjects.map((p) => ({ id: p.id, name: p.name, key: p.key })),
+        );
+        closeVoice();
+        openRequest(firstOrg!.id, {
+          title: parsed.title,
+          quantity: parsed.quantity,
+          forProjectId: parsed.forProjectId,
+          neededBy: parsed.neededBy,
+        });
+        return;
+      }
       speakNextRef.current = true;
       ask(t, { spoken: true });
     },
+    [firstOrg, orgProjects, closeVoice, openRequest, ask],
+  );
+
+  const voice = useVoiceInput({
+    enabled: voiceMode,
+    onFinal: handleFinal,
     onRecordingStart: () => {
       speak.stop(); // barge-in: silence an auto-spoken reply…
       void stopAloud(); // …and a manual long-press "Speak" too
