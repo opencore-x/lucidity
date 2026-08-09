@@ -12,6 +12,9 @@ import type {
   OrganizationProfile,
   UserOrganization,
   OrgRole,
+  CreateInvitation,
+  Invitation,
+  InvitationPreview,
 } from '@lucidity/shared';
 
 type JoinResult = {
@@ -57,6 +60,31 @@ export const organizationsApi = {
 
   join: (token: string) =>
     apiClient<JoinResult>(`/api/organizations/join/${token}`, { method: 'POST' }),
+
+  /**
+   * What an emailed invitation leads to. Unauthenticated — the recipient is by
+   * definition someone who might not have an account, which is the whole reason
+   * invitations exist separately from the reusable join link above.
+   */
+  previewInvitation: (token: string) =>
+    apiClient<InvitationPreview>(`/api/public/invitations/${token}`),
+
+  acceptInvitation: (token: string) =>
+    apiClient<{ organization: Organization; role: OrgRole }>(
+      `/api/organizations/invitations/${token}/accept`,
+      { method: 'POST' },
+    ),
+
+  invitations: (id: string) => apiClient<Invitation[]>(`/api/organizations/${id}/invitations`),
+
+  sendInvitation: (id: string, data: CreateInvitation) =>
+    apiClient<Invitation & { emailSent: boolean; emailError?: string }>(
+      `/api/organizations/${id}/invitations`,
+      { method: 'POST', body: JSON.stringify(data) },
+    ),
+
+  revokeInvitation: (invitationId: string) =>
+    apiClient<void>(`/api/organizations/invitations/${invitationId}`, { method: 'DELETE' }),
 
   requestToJoin: (id: string) =>
     apiClient<JoinResult>(`/api/organizations/${id}/request`, { method: 'POST' }),

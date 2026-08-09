@@ -22,8 +22,14 @@ const FROM = process.env['RESEND_FROM'] ?? 'Lucidity <invites@lucidity.my>';
  * Cannot be inferred from the request: the invite email is the one thing a
  * recipient sees BEFORE they have the app, so a link built from a local API host
  * is a link to nowhere. Explicit, or it silently ships localhost.
+ *
+ * Defaults to the API's own host rather than the apex, because the API is what
+ * serves `/invite/:token` (see `routes/inviteLanding.ts`) and the apex has nothing
+ * behind it. Point this at `https://lucidity.my` once that host serves the page and
+ * carries an `apple-app-site-association` — at which point the same URL becomes a
+ * universal link and opens the app without the hop.
  */
-export const APP_URL = process.env['APP_URL'] ?? 'https://lucidity.my';
+export const APP_URL = process.env['APP_URL'] ?? 'https://api.lucidity.my';
 
 export type SendResult =
   | { ok: true; id: string }

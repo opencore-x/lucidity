@@ -146,7 +146,12 @@ function Routes() {
           />
         </Stack.Protected>
 
-        {/* Screens outside the guards are accessible to everyone (e.g. not found) */}
+        {/* Screens outside the guards are accessible to everyone (e.g. not found).
+            The invitation screen HAS to be one of them: its whole reason to exist is
+            that the person opening it may not have an account yet, and putting it
+            behind the signed-in guard would make the link say "sign in to find out
+            what you were invited to". */}
+        <Stack.Screen name="invite/[token]" options={{ title: 'Invitation' }} />
       </Stack>
 
       {/* Single global native sheets (replace per-screen mounts) */}

@@ -17,6 +17,7 @@ import commentRouter from './routes/comments.js';
 import timeSessionRouter from './routes/timeSessions.js';
 import { taskQueryRouter, searchRouter } from './routes/taskQueries.js';
 import publicRouter from './routes/public.js';
+import inviteLandingRouter from './routes/inviteLanding.js';
 import connectionRouter from './routes/connections.js';
 import conversationRouter from './routes/conversations.js';
 import journalRouter from './routes/journal.js';
@@ -61,6 +62,10 @@ export function createApp() {
 
 // Unauthenticated read-only access to public projects (anyone with the link).
   app.route('/api/public', publicRouter);
+
+  // HTML, not JSON — the destination of an invitation email, which is opened by a
+  // browser. Sits outside /api because it's a page, and it's the URL we print in mail.
+  app.route('/invite', inviteLandingRouter);
 
   app.route('/api/auth/api-key', apiKeyRouter);
   app.route('/api/tasks', commentRouter); // :taskId/comments/* must be before /:id

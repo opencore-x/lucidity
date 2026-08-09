@@ -631,6 +631,122 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
         assert.deepEqual(mine.body, []);
         assert.equal((await bob('GET', `/api/organizations/${orgId}/invitations`)).status, 403);
       });
+
+      /**
+       * The whole path an invited person walks, which no test could reach before:
+       * the send route needs RESEND_API_KEY and the harness deliberately has none.
+       * Writing the row directly is the only way to exercise the half that matters
+       * to the recipient — preview, landing page, accept — without a mail account.
+       */
+      describe('what the recipient sees', () => {
+        // Its own org, so "Carol is not in it yet" is true regardless of what the
+        // rest of the suite has done to the shared one — accepting is only
+        // observable as a change, and a test that starts already-a-member proves
+        // nothing.
+        let inviteOrgId: string;
+
+        before(async () => {
+          const created = await alice('POST', '/api/organizations', {
+            name: 'Invite Harness',
+            handle: 'invite-harness',
+          });
+          assert.equal(created.status, 201);
+          inviteOrgId = created.body.id;
+        });
+
+        const seed = async (opts: { token: string; expiresIn?: number }) => {
+          const { db } = await import('../lib/db.js');
+          const expires = new Date(Date.now() + (opts.expiresIn ?? 30 * 86400_000));
+          await (db as unknown as { execute: (q: string) => Promise<unknown> }).execute(
+            `insert into invitations (id, organization_id, email, role, token, expires_at, invited_by)
+             values (gen_random_uuid(), '${inviteOrgId}', 'priya@neucleosoft.com', 'member',
+                     '${opts.token}', '${expires.toISOString()}', '${ALICE.id}')`,
+          );
+        };
+
+        test('a logged-out visitor is told who invited them and to what', async () => {
+          await seed({ token: 'tok_preview_0000000000000000' });
+          const { createApp } = await import('../app.js');
+          const { app } = createApp();
+
+          const res = await app.request('/api/public/invitations/tok_preview_0000000000000000');
+          assert.equal(res.status, 200);
+          const body = (await res.json()) as {
+            status: string;
+            email: string;
+            role: string;
+            invitedBy: string;
+            organization: { name: string };
+          };
+          assert.equal(body.status, 'pending');
+          assert.equal(body.email, 'priya@neucleosoft.com');
+          assert.equal(body.role, 'member');
+          // The name is the point — "someone invited you" reads as phishing.
+          assert.equal(body.invitedBy, ALICE.name);
+          assert.ok(body.organization.name);
+        });
+
+        test('an expired token previews as expired rather than vanishing', async () => {
+          await seed({ token: 'tok_expired_0000000000000000', expiresIn: -1000 });
+          const { createApp } = await import('../app.js');
+          const { app } = createApp();
+          const res = await app.request('/api/public/invitations/tok_expired_0000000000000000');
+          assert.equal(res.status, 200);
+          assert.equal(((await res.json()) as { status: string }).status, 'expired');
+
+          // And accepting it is a 410, so the screen can say so specifically.
+          assert.equal(
+            (await carol('POST', '/api/organizations/invitations/tok_expired_0000000000000000/accept', {}))
+              .status,
+            410,
+          );
+        });
+
+        test('accepting puts you in the org, and the token cannot be used twice', async () => {
+          await seed({ token: 'tok_accept_00000000000000000' });
+
+          // Carol is the outsider. 404 rather than 403 — an org she isn't in doesn't
+          // admit to existing (`assertOrgRole`), which is also why the invitation
+          // preview has to be a separate unauthenticated route.
+          assert.equal((await carol('GET', `/api/organizations/${inviteOrgId}/members`)).status, 404);
+
+          const res = await carol(
+            'POST',
+            '/api/organizations/invitations/tok_accept_00000000000000000/accept',
+            {},
+          );
+          assert.equal(res.status, 200);
+          assert.equal(res.body.role, 'member');
+          // The screen routes to /org/<handle> on success, so the handle has to be here.
+          assert.ok(res.body.organization.handle);
+
+          assert.equal((await carol('GET', `/api/organizations/${inviteOrgId}/members`)).status, 200);
+
+          const again = await carol(
+            'POST',
+            '/api/organizations/invitations/tok_accept_00000000000000000/accept',
+            {},
+          );
+          assert.equal(again.status, 409);
+        });
+
+        test('the emailed link renders a page that hands off to the app', async () => {
+          await seed({ token: 'tok_landing_0000000000000000' });
+          const { createApp } = await import('../app.js');
+          const { app } = createApp();
+
+          const res = await app.request('/invite/tok_landing_0000000000000000');
+          assert.equal(res.status, 200);
+          assert.match(res.headers.get('content-type') ?? '', /text\/html/);
+          const html = await res.text();
+          assert.match(html, /lucidity:\/\/invite\/tok_landing_0000000000000000/);
+          assert.match(html, new RegExp(ALICE.name));
+
+          // Same 404-for-everything rule as the JSON preview, so a browser is not a
+          // way to probe which tokens exist.
+          assert.equal((await app.request('/invite/not-a-real-token')).status, 404);
+        });
+      });
     });
 
     test('a handle is one namespace across people and organizations', async () => {

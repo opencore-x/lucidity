@@ -1,7 +1,7 @@
 import { SocialConnections } from '@/components/social-connections';
 import { AuthScreen, PrimaryButton, AuthError } from '@/components/native/AuthForm';
 import { useSignIn } from '@clerk/clerk-expo';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as React from 'react';
 import {
   Section,
@@ -32,7 +32,9 @@ const MUTED_GRAY = '#8E8E93';
 export function SignInForm() {
   const router = useRouter();
   const { signIn, setActive, isLoaded } = useSignIn();
-  const [email, setEmail] = React.useState('');
+  // Prefilled when we already know the address — arriving from an invitation, say.
+  const { email: invitedEmail } = useLocalSearchParams<{ email?: string }>();
+  const [email, setEmail] = React.useState(invitedEmail ?? '');
   const [password, setPassword] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
 

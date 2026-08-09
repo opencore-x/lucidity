@@ -12,6 +12,7 @@ import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
 import { useChatStopStore } from '@/stores/chatStopStore';
 import { useEnvStore } from '@/stores/envStore';
 import { useNavPrefsStore } from '@/stores/navPrefsStore';
+import { usePendingInviteStore } from '@/stores/pendingInviteStore';
 import { Redirect } from 'expo-router';
 
 /**
@@ -27,6 +28,17 @@ import { Redirect } from 'expo-router';
  */
 export default function TabLayout() {
   const hasOnboarded = useNavPrefsStore((s) => s.hasOnboarded);
+  const pendingInvite = usePendingInviteStore((s) => s.token);
+
+  // Back to the invitation somebody opened while signed out. Signing in doesn't
+  // navigate — Clerk flips `isSignedIn` and the root `Stack.Protected` rebuilds the
+  // tree, so /invite is gone by the time there's an account to accept with. This is
+  // the return leg; `pendingInviteStore` holds the token across it.
+  //
+  // Ahead of the welcome because it's the reason they installed the app. Onboarding
+  // isn't skipped, just deferred — `hasOnboarded` is still false, so it fires the
+  // next time anything lands on the tabs.
+  if (pendingInvite) return <Redirect href={`/invite/${pendingInvite}`} />;
 
   // The one-time welcome, redirected to from HERE rather than from the root layout.
   // The root returns before its `Stack` renders, so a redirect there points at a
