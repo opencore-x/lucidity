@@ -5,6 +5,7 @@ import type {
   UpdateOrganization,
   InviteOrganizationMember,
   OrgRole,
+  CreateInvitation,
 } from '@lucidity/shared';
 
 /**
@@ -22,6 +23,7 @@ const orgKey = (id: string) => ['organizations', id] as const;
 const membersKey = (id: string) => ['organizations', id, 'members'] as const;
 const requestsKey = (id: string) => ['organizations', id, 'requests'] as const;
 const domainsKey = (id: string) => ['organizations', id, 'domains'] as const;
+const invitationsKey = (id: string) => ['organizations', id, 'invitations'] as const;
 
 /** The orgs you belong to. Empty for almost everyone, which is the point — the
  *  UI must render exactly as it does today when this is `[]`. */
@@ -93,6 +95,55 @@ function useJoinInvalidation() {
     queryClient.invalidateQueries({ queryKey: ['projects'] });
     queryClient.invalidateQueries({ queryKey: ['tasks'] });
   };
+}
+
+/**
+ * The emailed invitation, read without an account.
+ *
+ * `retry: false` because the only failure that matters here is 404 — an unknown,
+ * revoked or already-consumed token — and retrying it three times just makes the
+ * "this link has expired" screen take two seconds longer to say so.
+ */
+export function useInvitationPreview(token: string | undefined) {
+  return useQuery({
+    queryKey: ['invitations', token ?? ''],
+    queryFn: () => organizationsApi.previewInvitation(token!),
+    enabled: !!token,
+    retry: false,
+  });
+}
+
+export function useAcceptInvitation() {
+  const invalidate = useJoinInvalidation();
+  return useMutation({
+    mutationFn: (token: string) => organizationsApi.acceptInvitation(token),
+    onSuccess: invalidate,
+  });
+}
+
+/** Outstanding invitations for an org's admin screen. */
+export function useInvitations(id: string | undefined) {
+  return useQuery({
+    queryKey: invitationsKey(id ?? ''),
+    queryFn: () => organizationsApi.invitations(id!),
+    enabled: !!id,
+  });
+}
+
+export function useSendInvitation(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreateInvitation) => organizationsApi.sendInvitation(id, data),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: invitationsKey(id) }),
+  });
+}
+
+export function useRevokeInvitation(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (invitationId: string) => organizationsApi.revokeInvitation(invitationId),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: invitationsKey(id) }),
+  });
 }
 
 export function useJoinByLink() {

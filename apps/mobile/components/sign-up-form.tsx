@@ -1,7 +1,7 @@
 import { SocialConnections } from '@/components/social-connections';
 import { AuthScreen, PrimaryButton, AuthError } from '@/components/native/AuthForm';
 import { useSignUp } from '@clerk/clerk-expo';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as React from 'react';
 import {
   Section,
@@ -32,7 +32,9 @@ export function SignUpForm() {
   const router = useRouter();
   const { signUp, isLoaded } = useSignUp();
   const [name, setName] = React.useState('');
-  const [email, setEmail] = React.useState('');
+  // Prefilled when we already know the address — arriving from an invitation, say.
+  const { email: invitedEmail } = useLocalSearchParams<{ email?: string }>();
+  const [email, setEmail] = React.useState(invitedEmail ?? '');
   const [password, setPassword] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
 
