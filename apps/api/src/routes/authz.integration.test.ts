@@ -583,6 +583,56 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
       assert.equal(byHandle.status, 404);
     });
 
+    describe('invitations', () => {
+      test('inviting a stranger needs email configured, and says so', async () => {
+        // The harness sets no RESEND_API_KEY, so this is the real not-configured
+        // path. 503 rather than 404: "no user with that email" reads as "they do
+        // not exist" when it means "we cannot reach them yet".
+        const res = await alice('POST', `/api/organizations/${orgId}/invitations`, {
+          email: 'priya@neucleosoft.com',
+        });
+        assert.equal(res.status, 503);
+        assert.equal(res.body.code, 'EMAIL_NOT_CONFIGURED');
+      });
+
+      test('only an admin can invite', async () => {
+        const res = await bob('POST', `/api/organizations/${orgId}/invitations`, {
+          email: 'someone@example.com',
+        });
+        assert.equal(res.status, 403);
+      });
+
+      test('an unknown token is a 404 to a logged-out visitor', async () => {
+        // The preview is deliberately unauthenticated — the recipient has no
+        // account yet, which is the whole situation invitations exist for.
+        const { createApp } = await import('../app.js');
+        const { app } = createApp();
+        const res = await app.request('/api/public/invitations/not-a-real-token');
+        assert.equal(res.status, 404);
+      });
+
+      test('accepting a token that does not exist is a 404, not a 500', async () => {
+        const res = await bob('POST', '/api/organizations/invitations/nope/accept', {});
+        assert.equal(res.status, 404);
+      });
+
+      test('inviting someone already in the org is refused', async () => {
+        // Bob is already a member, so mail to him would lead to "you are a member".
+        const res = await alice('POST', `/api/organizations/${orgId}/invitations`, {
+          email: BOB.email,
+        });
+        // Caught before the email check, so it is the 409 rather than the 503.
+        assert.equal(res.status, 409);
+      });
+
+      test('the outstanding list is admin-only and starts empty', async () => {
+        const mine = await alice('GET', `/api/organizations/${orgId}/invitations`);
+        assert.equal(mine.status, 200);
+        assert.deepEqual(mine.body, []);
+        assert.equal((await bob('GET', `/api/organizations/${orgId}/invitations`)).status, 403);
+      });
+    });
+
     test('a handle is one namespace across people and organizations', async () => {
       // An org cannot take a name a person holds.
       const clash = await alice('PATCH', `/api/organizations/${orgId}`, { handle: 'bob' });

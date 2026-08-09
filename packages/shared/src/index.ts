@@ -189,6 +189,9 @@ export {
   OrganizationPreviewSchema,
   OrganizationProfileSchema,
   UserOrganizationSchema,
+  CreateInvitationSchema,
+  InvitationSchema,
+  InvitationPreviewSchema,
 } from './schemas/organization.js';
 
 export {
@@ -294,6 +297,9 @@ export type {
   OrgRole,
   OrgEnrollmentMode,
   OrgCapability,
+  CreateInvitation,
+  Invitation,
+  InvitationPreview,
   RequestKind,
   Request,
   CreateRequest,

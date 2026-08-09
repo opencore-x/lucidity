@@ -192,3 +192,43 @@ export const OrganizationPreviewSchema = z.object({
   /** Set when they've already asked and are waiting. */
   requestPending: z.boolean(),
 });
+
+/**
+ * Inviting an address that has no Lucidity account yet.
+ *
+ * Guest is offered because a contractor is exactly the person you invite by email —
+ * they were never going to sign up on their own and then tell you their handle.
+ */
+export const CreateInvitationSchema = z.object({
+  email: z.string().email().max(320),
+  role: z.enum(ORG_ROLE_VALUES).default('member'),
+});
+
+/** What an org admin sees in the outstanding list. Never carries the token. */
+export const InvitationSchema = z.object({
+  id: z.uuidv7(),
+  email: z.string(),
+  role: z.enum(ORG_ROLE_VALUES),
+  expiresAt: z.coerce.date(),
+  acceptedAt: z.coerce.date().nullable(),
+  createdAt: z.coerce.date(),
+  invitedByName: z.string().nullable(),
+});
+
+/**
+ * What the LOGGED-OUT invite page renders. Deliberately says who invited you and
+ * where to — "Ankit invited you to Neucleosoft" is the difference between a link
+ * someone opens and one they assume is phishing.
+ */
+export const InvitationPreviewSchema = z.object({
+  status: z.enum(['pending', 'accepted', 'expired']),
+  email: z.string(),
+  role: z.enum(ORG_ROLE_VALUES),
+  expiresAt: z.coerce.date(),
+  organization: z.object({
+    name: z.string(),
+    handle: z.string(),
+    avatarUrl: z.string().nullable(),
+  }),
+  invitedBy: z.string().nullable(),
+});
