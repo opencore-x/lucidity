@@ -422,6 +422,16 @@ after. Note `frame({ maxWidth: Infinity })` does NOT do this — a frame is layo
 testing. Also: `disabled` is a **modifier**, not a Button prop (`<Button disabled>` is a
 type error, and would have been a no-op).
 
+**`Stack.Protected` decides whether a route EXISTS, not which one you land on — and a
+`<Redirect>` in the ROOT layout points at nothing.** Both fail the same way: a blank screen
+with no error. Gating a first-run screen with `<Stack.Protected guard={!hasOnboarded}>` makes
+it reachable and never shows it, because expo-router still picks the initial route the usual
+way. The obvious fix — returning `<Redirect href="/welcome" />` early from the root layout —
+is worse: that `return` happens *before* the layout's `<Stack>` renders, so the route it names
+does not exist yet and you land on black. The redirect has to live inside the navigator, i.e.
+in the layout of the group you're redirecting *away* from (`app/(tabs)/_layout.tsx`), where
+the sibling route is real.
+
 **A static route segment silently shadows its dynamic sibling.** `/profile/[handle]` means
 `app/profile/edit.tsx` makes `@edit` unreachable forever — the static file wins. That's why
 `HANDLE_RESERVED` in `packages/shared/src/constants.ts` exists and why it lists route words
