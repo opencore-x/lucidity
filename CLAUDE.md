@@ -432,6 +432,23 @@ does not exist yet and you land on black. The redirect has to live inside the na
 in the layout of the group you're redirecting *away* from (`app/(tabs)/_layout.tsx`), where
 the sibling route is real.
 
+**Signing in does not NAVIGATE, so any screen you were on when you signed in is gone.**
+Clerk flips `isSignedIn`, the root layout's `Stack.Protected` rebuilds the tree, and whatever
+you were looking at is simply no longer a route — there is no transition to hook and nothing
+in the router to go "back" to. It reads as a bug in the screen you left. Anything that has to
+survive that (an invite token, a shared link, a deferred action) has to be parked outside the
+navigator and picked up on the other side; `stores/pendingInviteStore.ts` is the worked
+example, and the pickup belongs in `app/(tabs)/_layout.tsx` next to the onboarding redirect
+for the reason above it. Same applies doubly to sign-UP, which leaves the app entirely for an
+email code, so the state must be persisted rather than merely in memory.
+
+**Typed routes reject a template literal, even a correct one.** ``router.push(`/(auth)/${mode}`)``
+fails `check-types` with a wall of 200-odd literal union members, because expo-router's
+generated `Href` is a union of exact strings and a template type is not assignable to it. It
+reads as "this route doesn't exist" when the route is fine. Use the object form —
+`router.push({ pathname: '/(auth)/sign-in', params })` — and branch on the pathname rather
+than interpolating it.
+
 **A static route segment silently shadows its dynamic sibling.** `/profile/[handle]` means
 `app/profile/edit.tsx` makes `@edit` unreachable forever — the static file wins. That's why
 `HANDLE_RESERVED` in `packages/shared/src/constants.ts` exists and why it lists route words
