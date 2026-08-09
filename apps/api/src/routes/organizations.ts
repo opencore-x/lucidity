@@ -37,6 +37,7 @@ import {
 import { getCurrentUser } from '../lib/auth.js';
 import { assertOrgRole, orgRoleFor } from '../lib/authz.js';
 import { forbiddenError, notFoundError } from '../lib/errors.js';
+import { emailConfigured } from '../lib/email.js';
 
 const router = new Hono();
 
@@ -567,6 +568,21 @@ router.post('/:id/members', async (c) => {
       : await db.select().from(users).where(eq(users.email, classified.email));
 
   if (!invitee) {
+    // An email for someone who hasn't signed up is the case org invites exist for
+    // (#391), and it needs a send. Say which of the two things is missing rather
+    // than "no user with that email", which reads as "they don't exist" when it
+    // actually means "we can't reach them yet".
+    if (classified.kind === 'email' && !emailConfigured()) {
+      return c.json(
+        {
+          error:
+            'Inviting someone without an account needs email, which is not set up yet. ' +
+            'They can join with the invite link in the meantime.',
+          code: 'EMAIL_NOT_CONFIGURED',
+        },
+        503,
+      );
+    }
     return c.json(
       {
         error:

@@ -565,6 +565,24 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
       assert.equal((await bob('GET', `/api/projects/${orgProjectId}`)).status, 200);
     });
 
+    test('inviting a stranger by email says email is not set up, not that they do not exist', async () => {
+      // The gap org invites exist for (#391): a colleague who has not signed up.
+      // Without RESEND_API_KEY this has to say which of the two things is missing —
+      // "no user with that email" reads as "they don't exist" when it means "we
+      // can't reach them yet". The harness sets no key, so this is the real path.
+      const res = await alice('POST', `/api/organizations/${orgId}/members`, {
+        identifier: 'someone@neucleosoft.com',
+      });
+      assert.equal(res.status, 503);
+      assert.equal(res.body.code, 'EMAIL_NOT_CONFIGURED');
+
+      // A handle that doesn't exist is still a plain 404 — nothing to send there.
+      const byHandle = await alice('POST', `/api/organizations/${orgId}/members`, {
+        identifier: '@nobodyatall',
+      });
+      assert.equal(byHandle.status, 404);
+    });
+
     test('a handle is one namespace across people and organizations', async () => {
       // An org cannot take a name a person holds.
       const clash = await alice('PATCH', `/api/organizations/${orgId}`, { handle: 'bob' });
