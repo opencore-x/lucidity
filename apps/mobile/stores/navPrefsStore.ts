@@ -28,6 +28,18 @@ interface NavPrefsState {
   hiddenTabRoutes: string[];
   toggleTab: (route: string) => void;
   isHidden: (route: string) => boolean;
+
+  /**
+   * Whether the one-time welcome has been through.
+   *
+   * Per DEVICE rather than per account, deliberately: what it sets is per-device
+   * (which tabs are on the bar, whether notifications are allowed), so a flag that
+   * lived on the user row would mean a second phone silently inherits choices made
+   * on the first and never gets asked. The cost is being asked again after a
+   * reinstall, which is the right way round — the questions are about this phone.
+   */
+  hasOnboarded: boolean;
+  completeOnboarding: () => void;
 }
 
 export const useNavPrefsStore = create<NavPrefsState>()(
@@ -41,6 +53,8 @@ export const useNavPrefsStore = create<NavPrefsState>()(
             : [...s.hiddenTabRoutes, route],
         })),
       isHidden: (route) => get().hiddenTabRoutes.includes(route),
+      hasOnboarded: false,
+      completeOnboarding: () => set({ hasOnboarded: true }),
     }),
     {
       name: 'lucidity-nav-prefs',

@@ -106,6 +106,10 @@ function Routes() {
 
         {/* Screens only shown when the user IS signed in */}
         <Stack.Protected guard={isSignedIn}>
+          {/* The one-time welcome. Registered here and REDIRECTED to below —
+              `Stack.Protected` decides whether a route exists, not which one you land
+              on, so gating alone left it reachable and never shown. */}
+          <Stack.Screen name="welcome" options={{ headerShown: false }} />
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="project/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="milestone/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
