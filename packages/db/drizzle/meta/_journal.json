@@ -225,6 +225,13 @@
       "when": 1786304283407,
       "tag": "0031_freezing_hardball",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1786334651806,
+      "tag": "0032_minor_ken_ellis",
+      "breakpoints": true
     }
   ]
 }

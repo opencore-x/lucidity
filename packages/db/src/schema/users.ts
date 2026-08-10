@@ -30,6 +30,15 @@ export const users = pgTable(
     updatedAt: timestamp('updated_at').defaultNow(),
   },
   (table) => [
+    // One Lucidity user per Clerk account. Until this existed the only thing stopping
+    // two rows for one person was `email` being unique — which held by coincidence,
+    // caught the collision on the wrong column, and would have stopped holding the
+    // moment anything created a user without an address. `getCurrentUser` races itself
+    // on first launch (four concurrent requests, all missing the same lookup), so this
+    // is the constraint its `onConflictDoNothing` is actually aiming at.
+    //
+    // Postgres skips NULLs here too, so the users who predate Clerk are unaffected.
+    uniqueIndex('users_clerk_id_unique').on(table.clerkId),
     // Case-insensitive uniqueness, so @Ankit cannot be claimed alongside @ankit.
     // A plain `.unique()` would compare byte-for-byte and let both exist, which is
     // an impersonation hole rather than a cosmetic bug — hence lower(handle).

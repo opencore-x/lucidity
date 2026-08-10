@@ -3,7 +3,7 @@ import { getAuth } from '@hono/clerk-auth';
 import { users, eq } from '@lucidity/db';
 import { db } from './db.js';
 import { uuidv7 } from 'uuidv7';
-import { unauthorizedError } from './errors.js';
+import { unauthorizedError, createError } from './errors.js';
 import { getUserByApiKey } from './apiKeyAuth.js';
 
 /**
@@ -79,8 +79,20 @@ export async function getCurrentUser(c: Context) {
     throw new Error('User email not found in Clerk');
   }
 
-  // Create user with Clerk data
-  const [newUser] = await db
+  /**
+   * Create the row — but assume we are not the only request doing it.
+   *
+   * The app opens by firing `/users/me`, `/tasks`, `/projects` and `/organizations`
+   * at once, so on a genuinely new account all four reach the select above, all four
+   * miss, and all four try to insert. A plain insert means one wins and the rest die
+   * on a unique violation, which the client renders as a failed fetch on the very
+   * first screen a new person sees. Whoever just accepted an invitation is the most
+   * likely person to meet it: their account is seconds old.
+   *
+   * `onConflictDoNothing` makes losing the race free — no row, no throw — and the
+   * re-select below picks up the winner's.
+   */
+  const [created] = await db
     .insert(users)
     .values({
       id: uuidv7(),
@@ -91,7 +103,28 @@ export async function getCurrentUser(c: Context) {
         : 'User',
       avatarUrl: clerkUser.imageUrl ?? null,
     })
+    .onConflictDoNothing()
     .returning();
 
-  return newUser;
+  if (created) return created;
+
+  // Lost the race: a sibling request created this same Clerk user microseconds ago.
+  const [raced] = await db.select().from(users).where(eq(users.clerkId, auth.userId));
+  if (raced) return raced;
+
+  /**
+   * Not a race. The conflict was on `email`, and it belongs to a row with a different
+   * clerk_id — a second Clerk account claiming an address Lucidity already knows.
+   *
+   * Deliberately refused rather than adopted. Handing the existing account to whoever
+   * signs up with its address next is an account takeover, and Clerk will happily
+   * issue an id for an address someone else verified first. It reads as a lockout to
+   * the person hitting it, which is the correct direction to fail; the alternative
+   * fails silently in the other one.
+   */
+  throw createError(
+    'EMAIL_ALREADY_LINKED',
+    `${email} already belongs to another Lucidity account. Sign in with the account that owns it, or use a different address.`,
+    409,
+  );
 }

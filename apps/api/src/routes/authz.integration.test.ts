@@ -36,6 +36,130 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
     carol = as(app, CAROL);
   });
 
+  /**
+   * First-launch identity, which the API-key harness can't reach through HTTP —
+   * `as()` authenticates with a `luc_` key and the seeded users have no clerk_id, so
+   * the just-in-time branch of `getCurrentUser` is only exercisable at this level.
+   * Worth testing anyway: it is the first thing that runs for a brand-new account,
+   * and it was 500ing four ways at once.
+   */
+  describe('just-in-time user creation', () => {
+    const clerkId = 'user_racing_first_launch';
+    const email = 'racer@first-launch.test';
+
+    /**
+     * `getCurrentUser` behind a real request, with Clerk stubbed.
+     *
+     * The harness authenticates with `luc_` keys, so the just-in-time branch is
+     * unreachable through the normal helper — and testing the insert shape by hand
+     * would prove the mechanism without proving the handler uses it, which is the
+     * gap all three #264 leaks lived in. `getAuth(c)` is just `c.get('clerkAuth')()`,
+     * so setting that plus a stub client drives the actual function.
+     */
+    const callAsClerkUser = async (
+      id: string,
+      address: string,
+      /**
+       * Runs inside the stubbed Clerk call — i.e. after `getCurrentUser` has looked
+       * for the user and not found them, and before it inserts. That is exactly where
+       * the race window is in production (the Clerk round trip is the slow part), so
+       * creating the row from here reproduces "somebody else got there first"
+       * deterministically instead of hoping four `Promise.all` requests interleave.
+       */
+      duringClerkCall?: () => Promise<void>,
+    ) => {
+      const { Hono } = await import('hono');
+      const { getCurrentUser } = await import('../lib/auth.js');
+      const { isAppError } = await import('../lib/errors.js');
+
+      const app = new Hono();
+      app.get('/whoami', async (c) => {
+        c.set('clerkAuth' as never, (() => ({ userId: id })) as never);
+        c.set('clerk' as never, {
+          users: {
+            getUser: async () => {
+              await duringClerkCall?.();
+              return {
+                emailAddresses: [{ emailAddress: address }],
+                firstName: 'Racer',
+                lastName: null,
+                imageUrl: null,
+              };
+            },
+          },
+        } as never);
+        try {
+          const user = await getCurrentUser(c);
+          return c.json({ id: user!.id, email: user!.email, clerkId: user!.clerkId });
+        } catch (e) {
+          if (isAppError(e)) return c.json({ error: e.message, code: e.code }, e.statusCode);
+          throw e;
+        }
+      });
+
+      const res = await app.request('/whoami');
+      return { status: res.status, body: (await res.json()) as Record<string, string> };
+    };
+
+    test('losing the create race returns the winner row, not a 500', async () => {
+      // The app opens by firing /users/me, /tasks, /projects and /organizations at
+      // once. On a new account all four reach the lookup, all four miss, and all four
+      // insert — so before this, one won and the rest died on a unique violation,
+      // which the client renders as a failed fetch on the first screen a new person
+      // ever sees. Whoever just accepted an invitation is the likeliest to meet it.
+      const { db } = await import('../lib/db.js');
+      const { users, eq } = await import('@lucidity/db');
+      const { uuidv7 } = await import('uuidv7');
+
+      const winnerId = uuidv7();
+      const res = await callAsClerkUser(clerkId, email, async () => {
+        // The sibling request, landing while we're still talking to Clerk.
+        await db.insert(users).values({ id: winnerId, clerkId, email, name: 'Racer' });
+      });
+
+      assert.equal(res.status, 200, 'losing the race must be free, not a 500');
+      assert.equal(res.body['id'], winnerId, 'the loser must return the row that won');
+
+      const rows = await db.select().from(users).where(eq(users.clerkId, clerkId));
+      assert.equal(rows.length, 1, 'one Clerk account must never become two users');
+    });
+
+    test('four concurrent first launches all succeed, as one user', async () => {
+      // The end-to-end shape of the same thing. Whether these actually interleave
+      // depends on the pool, so the deterministic case above is the one that proves
+      // the branch — this one guards the whole path.
+      const results = await Promise.all(
+        Array.from({ length: 4 }, () => callAsClerkUser('user_four_at_once', 'four@at-once.test')),
+      );
+      assert.deepEqual(results.map((r) => r.status), [200, 200, 200, 200]);
+      assert.equal(new Set(results.map((r) => r.body['id'])).size, 1);
+    });
+
+    test('a second launch reuses the row rather than making another', async () => {
+      const again = await callAsClerkUser(clerkId, email);
+      assert.equal(again.status, 200);
+
+      const { db } = await import('../lib/db.js');
+      const { users, eq } = await import('@lucidity/db');
+      assert.equal((await db.select().from(users).where(eq(users.clerkId, clerkId))).length, 1);
+    });
+
+    test('a different Clerk account claiming a known address is refused, not adopted', async () => {
+      // Not a race — a second Clerk id for an address Lucidity already knows. It has
+      // to fail: handing the existing account to whoever signs up with its address
+      // next is an account takeover, and Clerk will issue an id for an address
+      // somebody else verified first.
+      const impostor = await callAsClerkUser('user_someone_else', email);
+      assert.equal(impostor.status, 409);
+      assert.equal(impostor.body['code'], 'EMAIL_ALREADY_LINKED');
+
+      const { db } = await import('../lib/db.js');
+      const { users, eq } = await import('@lucidity/db');
+      const [owner] = await db.select().from(users).where(eq(users.email, email));
+      assert.equal(owner!.clerkId, clerkId, 'the address must stay with its original account');
+    });
+  });
+
   test('an unauthenticated request is refused', async () => {
     const { createApp } = await import('../app.js');
     const { app } = createApp();
