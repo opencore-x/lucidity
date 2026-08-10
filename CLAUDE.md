@@ -147,6 +147,19 @@ the package's `exports` map points at. Add every new schema file to both. Relate
 packages compile to `dist/`, so a stale build produces the identical error message for a
 completely different reason — run `pnpm --filter @lucidity/db build` before believing it.
 
+**`db:migrate` failing on an object that ALREADY EXISTS means the journal drifted, not that
+the migration is wrong.** Symptom is `CREATE TYPE "public"."request_kind"` (or any create)
+dying with "already exists" while applying a migration from *months* ago — which reads as a
+corrupt migration file. The cause is that `drizzle.__drizzle_migrations` is behind the actual
+schema, so drizzle-kit starts replaying from the first unrecorded entry. That happens whenever
+someone applies migration SQL by hand against prod without writing the journal row, and it is
+silent until the next `db:migrate`. Diagnose by comparing, not guessing: the recorded hash is
+`sha256(<the .sql file's contents>)` and `created_at` is the `when` field from
+`drizzle/meta/_journal.json` (see `drizzle-orm/migrator.js`, 30 lines). Fix is to verify each
+unrecorded migration's objects really exist and then backfill its row — never to hand-apply the
+next one too, which is how the hole gets deeper. Prod was 25 recorded against 31 applied on
+2026-08-10.
+
 **Widening a shared Zod schema breaks the optimistic-update objects in three apps at
 once.** Adding one required field to `TaskSchema`/`ProjectSchema` compiles everywhere except
 `hooks/useTasks.ts`, `hooks/useProjects.ts` and `utils/helpers.ts` in *each* of `apps/mobile`
