@@ -518,6 +518,47 @@ Related: `pod install` now warns that FluidAudio and react-native-executorch dis
 `EXCLUDED_ARCHS[sdk=iphonesimulator*]`, so the app target never gets a merged value — it relies on
 `ARCHS[sdk=iphonesimulator*] = arm64` instead. Intel Macs cannot run this app in the simulator.
 
+**`ld: framework 'React' not found` means RN's PREBUILT artifact is half-installed, and the
+recovery has an order you cannot get wrong.** RN 0.86 links React Native core as a prebuilt
+`React.xcframework` downloaded per configuration. When that download is incomplete the state is
+self-perpetuating, and it presents as four different bugs in sequence — this cost six device
+builds on 2026-08-10.
+
+The trigger: `ios/Pods/ReactNativeCore-artifacts/` held only
+`reactnative-core-0.86.0-release.tar.gz`. There was no `-debug.tar.gz`, so the
+`[RNCore] Replace React Native Core` phase moved the Release framework's contents aside, failed
+to extract Debug, and left a `React.framework` holding `Headers/`, `Info.plist` and `Modules/`
+with **no binary**. Everything downstream follows from that:
+
+- The link fails with `framework 'React' not found` even though the directory is right there —
+  a framework without its binary is not a framework.
+- **`replace-rncore-version.js` will not repair it.** It skips when
+  `React-Core-prebuilt/.last_build_configuration` equals the configuration being built, *and*
+  skips when that file is **absent** on a Debug build ("no previous build detected, but Debug…
+  no need to replace"). So the broken tree survives any number of rebuilds, and `pod install`
+  doesn't touch it either.
+- Once the binary is restored the link succeeds and the app then dies **at launch** with
+  `DYLD, Library missing: Library not loaded: @rpath/React.framework/React`. That is a
+  *different* failure: `pod install` decides static-vs-dynamic by inspecting the xcframework, so
+  a run made while the binary was missing classified the pod static and omitted `React.framework`
+  from `Pods-Lucidity-frameworks.sh`. Nothing was copying it into the bundle.
+
+Recovery, in this order — out of order and CocoaPods bakes in the wrong answer:
+1. `curl -o ios/Pods/ReactNativeCore-artifacts/reactnative-core-<ver>-debug.tar.gz https://repo1.maven.org/maven2/com/facebook/react/react-native-artifacts/<ver>/react-native-artifacts-<ver>-reactnative-core-debug.tar.gz`
+2. `printf 'Release' > ios/Pods/React-Core-prebuilt/.last_build_configuration` — forces the swap
+   to actually run on the next Debug build. Deleting the marker does NOT work; see the guard above.
+3. Build once (or run the script phase) so the swap restores the binary. Verify:
+   `ls ios/Pods/React-Core-prebuilt/React.xcframework/ios-arm64/React.framework/React`
+4. **Then** `pod install`. Confirm with
+   `grep React.framework "ios/Pods/Target Support Files/Pods-Lucidity/Pods-Lucidity-frameworks.sh"` —
+   if it's absent the pod is still classified static and the app will build and crash at launch.
+5. Build. Check the bundle, not just the exit code:
+   `ls -la <DerivedData>/Build/Products/Debug-iphoneos/Lucidity.app/Frameworks/React.framework/React`
+
+Generalise: hermes-engine and ReactNativeDependencies use the identical mechanism, so check that
+each has BOTH tarballs before assuming the problem is React. And a green `** BUILD SUCCEEDED **`
+proves nothing here — the failure moved to launch, so assert on the embedded binary.
+
 **A docs page and a HuggingFace repo both outlive the support they describe — check
 `node_modules`.** Two separate sessions wrote a whole build spec around running Moonshine on
 `react-native-executorch`, on the strength of the docs site plus the still-live
