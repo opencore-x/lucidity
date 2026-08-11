@@ -739,3 +739,24 @@ nothing forever — and the layout returning `null` until it flips. `partialize`
 persisted set, or it comes back as `true` before it is true. Generalise: any store under
 `createJSONStorage(() => secureStorage)` has this window, and *deciding* anything from one — a
 redirect, a guard, a fetch key — has to wait for hydration rather than read a default and act.
+
+**A screen missing from the root `Stack` still WORKS — it just silently loses the shared header
+options, and the two symptoms don't look related.** expo-router registers a file-based route
+whether or not `app/_layout.tsx` declares a `<Stack.Screen>` for it, so nothing errors and
+navigation is fine; what the route loses is `LARGE_TITLE_SCREEN_OPTIONS`. That shows up as (a) the
+heading "missing" — the screen's own `title` is still set, but without `headerLargeTitle` it renders
+as a small inline label nobody reads as the page heading — and (b) a back button labelled with the
+*previous* route instead of a bare chevron, because `headerBackButtonDisplayMode: 'minimal'` is in
+that same shared object. So one omission is reported as two bugs ("Procurement has no heading" and
+"the back button says ‹ (tabs)"), and neither points at the layout file. It hides well because every
+such screen sets its own `title` inline via `<Stack.Screen options={{ title }} />` and therefore
+looks configured. The tell that it had already confused someone: `app/profile/edit/*` carried
+`headerLargeTitle: false` to switch off a large title it was never getting. Eleven routes were
+unregistered on 2026-08-12 (procurement, standups, standup, note, notifications, orbs-demo, org,
+both organizations screens, both profile/edit screens). Audit with a fixed-string match, not a plain
+grep — the route names contain `[...]`, which a bare `grep` reads as a character class and reports
+registered routes as missing:
+
+    for f in $(find app -name '*.tsx' -not -path 'app/(tabs)/*' -not -path 'app/(auth)/*' \
+      | sed 's|^app/||;s|\.tsx$||' | grep -v '^_layout\|^+'); do
+      grep -qF "name=\"$f\"" app/_layout.tsx || echo "UNREGISTERED: $f"; done
