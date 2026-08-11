@@ -559,6 +559,44 @@ Generalise: hermes-engine and ReactNativeDependencies use the identical mechanis
 each has BOTH tarballs before assuming the problem is React. And a green `** BUILD SUCCEEDED **`
 proves nothing here — the failure moved to launch, so assert on the embedded binary.
 
+The same missing tarball has a *mild* form, and it is worth telling them apart before doing any of
+the above. On 2026-08-12 the identical trigger (only `-release.tar.gz` present) failed as
+`tar: …/reactnative-core-0.86.0-debug.tar.gz: m: No such file or directory` followed by
+`tar extraction failed with exit code 1` — that garbled `m:` is just tar reporting a path that
+isn't there. `replace-rncore-version.js` extracts to a temp dir and verifies `module.modulemap`
+*before* it removes anything from `React-Core-prebuilt`, so the failure landed with the
+xcframework fully intact and recovery was step 1 alone — download, re-run the build, done. **Check
+which form you have before starting:** `ls React-Core-prebuilt/React.xcframework/ios-arm64/React.framework/React`.
+Binary present means you only need the download; binary missing is the destructive form and needs
+the full five steps.
+
+Two corrections to step 2 while you're here. `pod install` **does** touch this tree — `rncore.rb`
+installs the pod from the *debug* artifact by default (line ~144), so it re-extracts the Debug
+slice and deletes `.last_build_configuration` along the way. An absent marker is therefore not
+automatically the stuck state the guard describes: absent + on-disk slice already Debug is
+consistent, and the script skipping the swap is the right answer. Don't write the marker back
+without checking what's actually installed. Identify the slice by size rather than by inspecting
+symbols — `nm`/`otool` show no `__debug` sections in either configuration (dSYMs are separate and
+`@@download_dsyms` is off), so that test proves nothing. Compare bytes against the tarball instead:
+`tar -tvf ReactNativeCore-artifacts/reactnative-core-<ver>-debug.tar.gz | grep 'ios-arm64/React.framework/React$'`
+and match it to the installed file. On 0.86.0 the arm64 Debug binary is 68,403,656 bytes against
+Release's 12,014,192 — roughly 5.7x, so the sizes are never ambiguous.
+
+**`Build input file cannot be found` naming a `.pnpm/<pkg>@<old-version>_<hash>/` path means
+`Podfile.lock` is stale, and `expo run:ios` will NOT notice.** Bumping a native dependency in
+`package.json` changes its pnpm content-hash directory, so the path CocoaPods baked into the Pods
+project months ago no longer exists — Xcode then lists every source file in the pod as missing,
+which reads as a corrupt or half-installed package rather than a version bump. Hit on 2026-08-12
+after worklets went 0.10.0 → 0.10.3 (the crash fix): `Podfile.lock` still said `RNWorklets
+(0.10.0)` / `RNReanimated (4.5.0)` while `node_modules` had 0.10.3 / 4.5.3. The trap is that Expo
+only re-runs `pod install` when the **Podfile** changes, and a dependency bump doesn't touch it —
+`pnpm install` and `expo run:ios` both complete happily and the staleness is invisible until the
+compile step. Fix is `pod install` in `apps/mobile/ios`. Diagnose by comparing the two directly:
+`node -p "require('./apps/mobile/node_modules/<pkg>/package.json').version"` against
+`grep '<Pod> (' apps/mobile/ios/Podfile.lock`. Related but different failure: the same drift
+*after* a successful pod install shows up as a launch crash, not a build error — see the faulting
+thread gotcha above.
+
 **A docs page and a HuggingFace repo both outlive the support they describe — check
 `node_modules`.** Two separate sessions wrote a whole build spec around running Moonshine on
 `react-native-executorch`, on the strength of the docs site plus the still-live
