@@ -24,6 +24,8 @@
  * daemon running for hours with the phone away can't grow the buffer without end.
  */
 
+import type { DeviceConflict } from '@lucidity/shared';
+
 export type Role = 'phone' | 'daemon';
 
 /** The minimal socket surface the registry needs — satisfied by Hono's WSContext. */
@@ -38,6 +40,36 @@ interface RoomPeers {
   /** Human-friendly name of the daemon's machine (e.g. "Mac Mini"), for the phone's
    *  presence UI. Set when the daemon joins, cleared when it leaves. */
   daemonMachine?: string;
+  /** Which physical device holds each role, when it identified itself. This is the whole
+   *  basis for telling "my own stale socket is reconnecting" apart from "a second device
+   *  wants in" — see {@link RoomRegistry.join}. Absent for peers that send no id. */
+  devices?: Partial<Record<Role, string>>;
+}
+
+/** What a joining peer tells the relay about itself. */
+export interface JoinOptions {
+  /** Daemon only: friendly machine name for the phone's presence UI. */
+  machine?: string;
+  /** Stable per-install id. The phone sends one; the daemon doesn't. */
+  deviceId?: string;
+  /** "The human is on THIS device now" — take the room from whoever holds it. */
+  takeover?: boolean;
+}
+
+/** Close code for a peer turned away because another device holds the room. Distinct from
+ *  4409 (you held it and lost it) so the two read apart in the phone's diagnostics — but the
+ *  in-band {@link DeviceConflict} frame, not this, is what the client acts on. */
+export const CLOSE_OTHER_DEVICE = 4410;
+
+/** Tell a peer why it's about to be closed. Best-effort by definition: the socket we're
+ *  notifying is often the one that already went away, and a throw here must never take down
+ *  the join that triggered it. */
+function notify(socket: PeerSocket, outcome: DeviceConflict['outcome']): void {
+  try {
+    socket.send(JSON.stringify({ type: 'device_conflict', outcome } satisfies DeviceConflict));
+  } catch {
+    // the peer is already gone — the close below is a formality
+  }
 }
 
 /** What the phone needs to render a transparent connection state. */
@@ -152,18 +184,43 @@ export class RoomRegistry {
   }
 
   /**
-   * Register a peer for (userId, role). If a peer already holds that role (a
-   * stale connection from a prior session), it is closed and replaced —
-   * last-writer-wins, so a reconnecting phone/daemon cleanly takes over.
+   * Register a peer for (userId, role), and say whether it got the slot.
+   *
+   * A peer already holding the role is normally closed and replaced — last-writer-wins, so a
+   * reconnecting phone/daemon cleanly takes over its own stale socket. The exception is a
+   * genuinely DIFFERENT device (both sides carried a `deviceId` and they disagree): there the
+   * incumbent keeps the room and the newcomer is turned away with {@link CLOSE_OTHER_DEVICE},
+   * because two devices that each auto-reconnect evict each other about once a second forever
+   * (#221). `takeover` is the newcomer saying the human is HERE now — it restores
+   * last-writer-wins for that one dial, which is what the phone's "Use here" sends.
+   *
+   * A device id on only one side proves nothing (an older build, or the daemon, sends none), so
+   * that case stays last-writer-wins: better a rare storm than locking someone out of their own
+   * room. The loser is always told in-band before its socket closes; close codes alone don't
+   * survive the trip (the phone usually observes 1005).
    */
-  join(userId: string, role: Role, socket: PeerSocket, machine?: string): void {
+  join(userId: string, role: Role, socket: PeerSocket, opts: JoinOptions = {}): boolean {
     const r = this.room(userId);
     const existing = r[role];
     if (existing && existing !== socket) {
+      const incumbentDevice = r.devices?.[role];
+      const otherDevice =
+        !!opts.deviceId && !!incumbentDevice && opts.deviceId !== incumbentDevice;
+      if (otherDevice && !opts.takeover) {
+        notify(socket, 'rejected');
+        socket.close(CLOSE_OTHER_DEVICE, 'another device is connected');
+        return false;
+      }
+      // Only a real device swap is worth announcing. Replacing yourself is an ordinary
+      // reconnect, and that socket is one the client already detached.
+      if (otherDevice) notify(existing, 'evicted');
       existing.close(4409, 'replaced by a newer connection');
     }
     r[role] = socket;
-    if (role === 'daemon') r.daemonMachine = machine?.trim() || undefined;
+    if (opts.deviceId) (r.devices ??= {})[role] = opts.deviceId;
+    else delete r.devices?.[role];
+    if (role === 'daemon') r.daemonMachine = opts.machine?.trim() || undefined;
+    return true;
   }
 
   /**
@@ -177,6 +234,7 @@ export class RoomRegistry {
     if (!r) return;
     if (r[role] === socket) {
       delete r[role];
+      delete r.devices?.[role];
       if (role === 'daemon') delete r.daemonMachine;
     }
     if (!r.phone && !r.daemon) this.rooms.delete(userId);

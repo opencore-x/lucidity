@@ -41,6 +41,9 @@ export interface PrsResult {
 
 export type RoomStatus = 'idle' | 'connecting' | 'open' | 'closed';
 
+/** Why we gave up the room to another device — see {@link RoomClientOptions.onYield}. */
+export type DeviceYield = 'rejected' | 'evicted';
+
 /** One repo the daemon will code in. `branch` is what's checked out on the Mac right now
  *  (absent on a detached HEAD, or from a daemon predating #121); `allowInPlace` is that
  *  machine's standing answer to whether a turn may run in the checkout at all. */
@@ -86,7 +89,10 @@ export type RoomDiagKind =
   | 'session-reset'
   // A turn settled badly (cut off / memoryless) and the phone auto-filed an incident to the
   // Mac with no tap (#314 step 5). Throttled hard so it can never spam.
-  | 'auto-incident';
+  | 'auto-incident'
+  // Another device took (or already had) this user's one phone slot, so we parked instead of
+  // redialling — the storm-breaker for #221.
+  | 'yield';
 
 /** One connection-lifecycle event for the dev diagnostics panel. */
 export interface RoomDiagEvent {
@@ -128,6 +134,9 @@ export interface RoomSnapshot {
    *  reply) — the dropped-reply the socket-only status can't see, since the socket is fine and the
    *  Mac may well have finished the turn. Clears the moment a newer turn succeeds. */
   lastTurnDropped: boolean;
+  /** Parked because another device has the room (#221) — a deliberate not-connected that no
+   *  amount of waiting will heal, as against the reconnecting kind. */
+  yielded: DeviceYield | null;
   counters: Record<string, number>;
 }
 
@@ -240,6 +249,10 @@ export interface RoomClientOptions {
   onClose?: (code: number) => void;
   /** Daemon presence pushed by the server: is the Mac's daemon connected, and its name. */
   onPresence?: (daemonConnected: boolean, machine: string | null) => void;
+  /** Another device holds this user's single phone slot, so we've parked (#221). `rejected` =
+   *  someone was already here when we dialed; `evicted` = we had the room and a device asking to
+   *  take over replaced us. Either way we stop reconnecting until {@link LucidRoomClient.useHere}. */
+  onYield?: (outcome: DeviceYield) => void;
   /** Ms to wait for a first token before declaring the daemon unreachable. */
   firstTokenTimeoutMs?: number;
   /** Diagnostics tap (dev transparency panel) — fires on every connection lifecycle event. */
@@ -449,6 +462,15 @@ export class LucidRoomClient {
   // loop (the screen-off storm). Each dial claims an epoch; one superseded mid-await abandons
   // itself so only a single socket is ever in flight.
   private connectEpoch = 0;
+  // Parked because another device holds the room (#221). Distinct from `closedByUser` because
+  // `reconnect()` un-sets that one, and every automatic recovery path in here funnels through
+  // reconnect — a park that any of them could clear would just restart the eviction duel. Only
+  // an explicit `useHere()` (the toast's button, or the human sending a message) clears it.
+  private yielded: DeviceYield | null = null;
+  // Ask the relay to take the room from whoever holds it on the NEXT dial only. Set by
+  // `useHere()`, cleared once that socket opens, so a later automatic reconnect can't steal
+  // the room back from a device the human has since moved to.
+  private takeoverNext = false;
   // — Diagnostics / liveness (dev transparency + half-open detection) —
   private readonly diagLog: RoomDiagEvent[] = [];
   private readonly counters: Record<string, number> = {};
@@ -526,7 +548,9 @@ export class LucidRoomClient {
    *  was mid-stream when we froze is stranded recoverable first (see {@link strandInFlight}) so
    *  the recovery pull picks it up once we're back — instead of leaving it a dead spinner. */
   resumeForeground(): void {
-    if (this.closedByUser) return;
+    // A parked client stays parked: picking the phone up is not the same as asking for the
+    // room, and if both devices reclaimed on foreground they'd trade it back and forth.
+    if (this.closedByUser || this.yielded) return;
     this.diag('foreground');
     if (this.status !== 'open') {
       this.strandInFlight();
@@ -570,6 +594,7 @@ export class LucidRoomClient {
       pongsSeen: this.pongsSeen,
       longestInboundGapMs: this.longestInboundGapMs,
       lastTurnDropped: this.lastTurnDropped(),
+      yielded: this.yielded,
       counters: { ...this.counters },
     };
   }
@@ -734,7 +759,7 @@ export class LucidRoomClient {
   }
 
   async connect(): Promise<void> {
-    if (this.closedByUser || this.ws || this.connecting) return;
+    if (this.closedByUser || this.yielded || this.ws || this.connecting) return;
     this.connecting = true;
     // Claim this dial. If a reconnect() supersedes us while we await the token below, its
     // fresh connect() bumps the epoch past ours and we abandon rather than open a rival socket.
@@ -762,7 +787,7 @@ export class LucidRoomClient {
       ((url: string, options?: { headers?: Record<string, string> }) =>
         new (WebSocket as unknown as RNWebSocketCtor)(url, undefined, options));
     const ws = makeSocket(
-      this.opts.url,
+      this.takeoverNext ? `${this.opts.url}&takeover=1` : this.opts.url,
       token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
     );
     this.ws = ws;
@@ -774,6 +799,7 @@ export class LucidRoomClient {
     // exactly what turned one drop into a self-sustaining reconnect storm.
     ws.onopen = () => {
       if (this.ws !== ws) return;
+      this.takeoverNext = false; // the claim is spent; later reconnects dial as an ordinary peer
       this.attempt = 0;
       this.keepalivesSinceProof = 0;
       this.lastOpenAt = Date.now();
@@ -809,7 +835,9 @@ export class LucidRoomClient {
       this.pulling.clear();
       this.failAll('');
       if (typeof e?.code === 'number') this.opts.onClose?.(e.code);
-      if (this.closedByUser) {
+      // `yielded`: the close we were just told to expect — another device has the room, so
+      // redialling would only evict it and start the duel again.
+      if (this.closedByUser || this.yielded) {
         this.setStatus('closed');
         return;
       }
@@ -868,7 +896,7 @@ export class LucidRoomClient {
    *  network/server returns. A dropped connection must never become permanently dead —
    *  that was the "Can't reach Lucid" that stuck until a manual retry. */
   private scheduleReconnect(): void {
-    if (this.closedByUser || this.reconnectTimer) return;
+    if (this.closedByUser || this.yielded || this.reconnectTimer) return;
     // 'connecting' → passive spinner while we're still within the fast retries;
     // 'closed' → degraded (show Retry) once we've missed enough, but we keep trying.
     this.setStatus(this.attempt >= MAX_RECONNECT_ATTEMPTS ? 'closed' : 'connecting');
@@ -1068,7 +1096,10 @@ export class LucidRoomClient {
       transport = 'outbox';
       // A user send is a retry intent: reconnect if auto-reconnect gave up OR the socket
       // only looked open (dead-frozen); otherwise connect from a clean idle/closed state.
-      if (this.status === 'open' || this.status === 'closed') this.reconnect();
+      // Parked behind another device, typing and sending IS the human saying "here" — without
+      // this the message would sit in the outbox forever with nothing on screen to say why.
+      if (this.yielded) this.useHere();
+      else if (this.status === 'open' || this.status === 'closed') this.reconnect();
       else void this.connect();
     }
     // Ledger: record how the prompt actually left the phone (#314). The recorder ignores
@@ -1100,6 +1131,7 @@ export class LucidRoomClient {
    * socket's handlers so its late events can't clobber the new connection.
    */
   reconnect(): void {
+    if (this.yielded) return; // parked — only `useHere()` gets the room back
     this.closedByUser = false;
     this.attempt = 0;
     if (this.reconnectTimer) {
@@ -1122,6 +1154,19 @@ export class LucidRoomClient {
     this.connecting = false;
     this.status = 'idle';
     void this.connect();
+  }
+
+  /**
+   * "Use Lucid on THIS device." Clears the park and dials with a takeover claim, so the relay
+   * hands us the room even if another device is holding it — including a zombie socket it hasn't
+   * reaped yet, which is why the claim exists at all (without it the button would look dead for
+   * up to a heartbeat). The device that loses the room is told in-band and parks in turn, so the
+   * two swap once and settle rather than fighting.
+   */
+  useHere(): void {
+    this.yielded = null;
+    this.takeoverNext = true;
+    this.reconnect();
   }
 
   private handleMessage(raw: string): void {
@@ -1160,6 +1205,18 @@ export class LucidRoomClient {
       if (m) this.daemonMachine = m;
       this.diag('presence', `daemon=${connected}${m ? ` (${m})` : ''}`);
       this.opts.onPresence?.(connected, m);
+      return;
+    }
+
+    // Another device wants this user's one phone slot (#221). Park NOW rather than waiting for
+    // the close that follows: the close often arrives as a bare 1005 with no reason, and acting
+    // on the frame is what stops the two devices evicting each other about once a second.
+    if (msg.type === 'device_conflict') {
+      const outcome: DeviceYield = msg.outcome === 'evicted' ? 'evicted' : 'rejected';
+      this.yielded = outcome;
+      this.diag('yield', outcome);
+      this.setStatus('closed');
+      this.opts.onYield?.(outcome);
       return;
     }
 
@@ -1554,10 +1611,13 @@ export class LucidRoomClient {
   }
 }
 
-/** Build the room WebSocket URL from the REST API base (http→ws, https→wss). */
-export function roomWsUrl(apiUrl: string): string {
+/** Build the room WebSocket URL from the REST API base (http→ws, https→wss). `deviceId` is a
+ *  stable per-install id: it's how the relay tells this phone reconnecting (replace itself,
+ *  silently) from a second device wanting in (turned away, so the two can't evict each other
+ *  in a loop — #221). Omit it and the relay falls back to plain last-writer-wins. */
+export function roomWsUrl(apiUrl: string, deviceId?: string): string {
   const base = apiUrl.replace(/\/+$/, '').replace(/^http/, 'ws');
-  return `${base}/api/room?role=phone`;
+  return `${base}/api/room?role=phone${deviceId ? `&device=${encodeURIComponent(deviceId)}` : ''}`;
 }
 
 // The live room client, published by LucidProvider so screens mounted OUTSIDE the

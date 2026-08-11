@@ -34,15 +34,21 @@ after(() => {
   server?.close();
 });
 
-function connect(role: 'phone' | 'daemon', userId: string) {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/api/room?role=${role}&userId=${userId}`);
+function connect(
+  role: 'phone' | 'daemon',
+  userId: string,
+  device?: { id: string; takeover?: boolean },
+) {
+  const q = device ? `&device=${device.id}${device.takeover ? '&takeover=1' : ''}` : '';
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/api/room?role=${role}&userId=${userId}${q}`);
   const inbox: string[] = [];
   ws.on('message', (d) => inbox.push(d.toString()));
   const open = new Promise<void>((res, rej) => {
     ws.on('open', () => res());
     ws.on('error', rej);
   });
-  return { ws, inbox, open };
+  const closed = new Promise<number>((res) => ws.on('close', (code) => res(code)));
+  return { ws, inbox, open, closed };
 }
 
 function waitFor(cond: () => boolean, ms = 3000, label = '') {
@@ -121,6 +127,44 @@ test('replays a turn buffered while the phone was absent to a (re)joining phone,
   assert.equal(frames[2].type, 'done');
 
   phone.ws.close();
+  daemon.ws.close();
+});
+
+test('a second device is told and closed while the first keeps the room (#221)', async () => {
+  const daemon = connect('daemon', 'u4');
+  const phone = connect('phone', 'u4', { id: 'phone-1' });
+  await Promise.all([daemon.open, phone.open]);
+
+  // The simulator dials in behind the phone's back — it must park, not take over.
+  const sim = connect('phone', 'u4', { id: 'sim-2' });
+  await sim.open;
+  assert.equal(await sim.closed, 4410);
+  assert.deepEqual(JSON.parse(sim.inbox[0]!), { type: 'device_conflict', outcome: 'rejected' });
+
+  // The phone never noticed: still open, still bridged.
+  assert.equal(phone.ws.readyState, WebSocket.OPEN);
+  phone.ws.send('still-mine');
+  await waitFor(() => daemon.inbox.includes('still-mine'), 3000, 'phone still bridged');
+
+  // "Use here" on the simulator: now it claims the room and the phone is told why it lost it.
+  const simAgain = connect('phone', 'u4', { id: 'sim-2', takeover: true });
+  await simAgain.open;
+  // (the phone's inbox already holds presence frames from the daemon joining)
+  await waitFor(
+    () => phone.inbox.some((m) => m.includes('device_conflict')),
+    3000,
+    'phone told it was evicted',
+  );
+  assert.deepEqual(JSON.parse(phone.inbox.at(-1)!), {
+    type: 'device_conflict',
+    outcome: 'evicted',
+  });
+  assert.equal(await phone.closed, 4409);
+
+  simAgain.ws.send('mine-now');
+  await waitFor(() => daemon.inbox.includes('mine-now'), 3000, 'sim bridged after takeover');
+
+  simAgain.ws.close();
   daemon.ws.close();
 });
 

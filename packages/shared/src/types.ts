@@ -159,6 +159,7 @@ import {
   HarnessResponseSchema,
   HarnessStreamEventSchema,
   HarnessMessageSchema,
+  DeviceConflictSchema,
   AttentionBoardSchema,
   AttentionBoardEntrySchema,
   AttentionRequestSchema,
@@ -314,6 +315,9 @@ export type JournalResponse = z.infer<typeof JournalResponseSchema>;
 export type HarnessResponse = z.infer<typeof HarnessResponseSchema>;
 export type HarnessStreamEvent = z.infer<typeof HarnessStreamEventSchema>;
 export type HarnessMessage = z.infer<typeof HarnessMessageSchema>;
+
+// Server → phone: a second device wants this user's single phone slot (#221).
+export type DeviceConflict = z.infer<typeof DeviceConflictSchema>;
 
 // Daemon → phone attention board (#320) — unsolicited, no requestId, not part of a turn.
 export type AttentionBoard = z.infer<typeof AttentionBoardSchema>;

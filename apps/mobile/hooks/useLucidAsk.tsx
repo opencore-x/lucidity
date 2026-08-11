@@ -10,10 +10,12 @@ import {
   roomWsUrl,
   setSharedRoomClient,
   type RoomStatus,
+  type DeviceYield,
   type AskCallbacks,
   type RepoRow,
   type PrsResult,
 } from '@/lib/roomClient';
+import { getDeviceId } from '@/lib/deviceId';
 import { loadSessions, saveSessions } from '@/lib/sessionStore';
 import { fileFlightRecorderStore } from '@/lib/flightRecorderStore';
 import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
@@ -266,6 +268,9 @@ function useLucidAskState() {
   // `daemonConnected` resets whenever our own socket isn't open (we can't know then).
   const [daemonConnected, setDaemonConnected] = React.useState(false);
   const [machine, setMachine] = React.useState<string | null>(null);
+  // Parked because another device holds the room (#221). Not a failure and not something waiting
+  // will fix — the UI offers "Use here" and the socket stays down until it's tapped.
+  const [yielded, setYielded] = React.useState<DeviceYield | null>(null);
   const clientRef = React.useRef<LucidRoomClient | null>(null);
   const hydratedRef = React.useRef(false);
   // Live mirrors for the foreground listener (empty-deps effect, so it can't read reactive state
@@ -300,9 +305,27 @@ function useLucidAskState() {
   // the local API into a relay the phone isn't listening to. To exercise live chat, either
   // point the build's EXPO_PUBLIC_API_URL at prod or repoint the daemon at the local API —
   // both ends have to agree on one host.
-  const url = React.useMemo(() => roomWsUrl(PROD_API_URL), []);
+  //
+  // The device id is read from the keychain, so the URL is null for the first frame or two and
+  // the client below waits rather than dialing without one — an anonymous socket falls back to
+  // last-writer-wins on the relay, which is the two-device storm (#221) we're avoiding.
+  const [deviceId, setDeviceId] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    let alive = true;
+    void getDeviceId().then((id) => {
+      if (alive) setDeviceId(id);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const url = React.useMemo(
+    () => (deviceId ? roomWsUrl(PROD_API_URL, deviceId) : null),
+    [deviceId]
+  );
 
   React.useEffect(() => {
+    if (!url) return;
     const client = new LucidRoomClient({
       url,
       getToken: () => getTokenRef.current(),
@@ -310,8 +333,10 @@ function useLucidAskState() {
       onStatus: (s) => {
         setStatus(s);
         if (s !== 'open') setDaemonConnected(false); // stale once our socket drops
+        if (s === 'open') setYielded(null); // we hold the room again
       },
       onClose: setCloseCode,
+      onYield: setYielded,
       onPresence: (connected, m) => {
         setDaemonConnected(connected);
         if (m) setMachine(m); // remember the name across reconnects
@@ -923,9 +948,13 @@ function useLucidAskState() {
     [runTurn]
   );
 
+  // The connection toast's only action, on every state it offers one — so it always means "use
+  // Lucid on this device", and `useHere` covers both jobs: an ordinary redial, plus the takeover
+  // claim needed when another device (or its zombie socket) is holding the room.
   const reconnect = React.useCallback(() => {
     setCloseCode(null);
-    clientRef.current?.reconnect();
+    setYielded(null);
+    clientRef.current?.useHere();
   }, []);
 
   // Stop a session's in-flight turn (composer's stop button). `client.stop` aborts on the
@@ -1117,6 +1146,7 @@ function useLucidAskState() {
       sessions,
       status,
       closeCode,
+      yielded,
       daemonConnected,
       machine,
       repos,
@@ -1155,6 +1185,7 @@ function useLucidAskState() {
       sessions,
       status,
       closeCode,
+      yielded,
       daemonConnected,
       machine,
       repos,

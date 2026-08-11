@@ -11,6 +11,7 @@ import {
   type AskCallbacks,
   type RoomDiagEvent,
   type TurnRecord,
+  type DeviceYield,
 } from './roomClient';
 import type { FlightRecorderStore } from './flightRecorder';
 
@@ -63,12 +64,14 @@ async function makeClient(
     lostGraceMs?: number;
     onAttentionBoard?: (boards: { label?: string; text: string }[], writtenAt: string) => void;
     onReposPush?: (repos: unknown[]) => void;
+    onYield?: (outcome: DeviceYield) => void;
   } = {}
 ) {
   const sockets: FakeSocket[] = [];
+  const urls: string[] = [];
   const { store, box } = memStore();
   const client = new LucidRoomClient({
-    url: 'ws://test/api/room?role=phone',
+    url: 'ws://test/api/room?role=phone&device=this-one',
     getToken: async () => 'tok',
     recorderStore: store,
     firstTokenTimeoutMs: opts.firstTokenTimeoutMs,
@@ -76,14 +79,16 @@ async function makeClient(
     lostGraceMs: opts.lostGraceMs,
     onAttentionBoard: opts.onAttentionBoard,
     onReposPush: opts.onReposPush,
-    socketFactory: () => {
+    onYield: opts.onYield,
+    socketFactory: (url) => {
+      urls.push(url);
       const s = new FakeSocket();
       sockets.push(s);
       return s as unknown as WebSocket;
     },
   });
   await client.connect(); // awaits the token, then creates the first fake socket
-  return { client, sockets, box, socket: () => sockets[sockets.length - 1]! };
+  return { client, sockets, urls, box, socket: () => sockets[sockets.length - 1]! };
 }
 
 /** How many auto-filed incident frames the phone has put on the wire. */
@@ -514,5 +519,73 @@ test('an attention response resolves its pending request', async () => {
   assert.deepEqual(got, [
     { boards: [{ label: 'WORK', text: 'Ship it.' }], writtenAt: '2026-07-20T09:00:00.000Z' },
   ]);
+  client.close();
+});
+
+// ---- Two devices, one phone slot (#221) ------------------------------------
+// The storm this prevents: the relay closes whichever phone loses the room, and a client that
+// treats that like any other drop redials, evicting the other one, forever. So the assertion
+// that matters is the ABSENCE of a reconnect after the conflict frame.
+
+test('a device conflict parks the client instead of redialing', async () => {
+  const yields: DeviceYield[] = [];
+  const { client, socket, sockets } = await makeClient({ onYield: (o) => yields.push(o) });
+  socket().open();
+
+  socket().message({ type: 'device_conflict', outcome: 'rejected' });
+  assert.deepEqual(yields, ['rejected']);
+  assert.equal(client.getStatus(), 'closed');
+  assert.equal(client.snapshot().yielded, 'rejected');
+
+  // The close the relay sends right after — the one that used to start the duel.
+  socket().drop(1005);
+  assert.equal(client.getDiagLog().some((e: RoomDiagEvent) => e.kind === 'reconnect'), false);
+
+  // Nor does any of the automatic recovery machinery bring it back.
+  client.resumeForeground();
+  client.reconnect();
+  await tick();
+  assert.equal(sockets.length, 1);
+  client.close();
+});
+
+test('useHere reclaims the room with a takeover claim, once', async () => {
+  const { client, socket, sockets, urls } = await makeClient();
+  socket().open();
+  socket().message({ type: 'device_conflict', outcome: 'evicted' });
+  socket().drop(1005);
+
+  client.useHere();
+  await tick();
+  assert.equal(sockets.length, 2);
+  assert.match(urls[1]!, /takeover=1/);
+
+  sockets[1]!.open();
+  assert.equal(client.getStatus(), 'open');
+  assert.equal(client.snapshot().yielded, null);
+
+  // The claim is spent: an ordinary reconnect afterwards must not keep stealing the room.
+  client.reconnect();
+  await tick();
+  assert.equal(sockets.length, 3);
+  assert.doesNotMatch(urls[2]!, /takeover=1/);
+  client.close();
+});
+
+test('sending a message from a parked client claims the room', async () => {
+  const { client, socket, sockets, urls } = await makeClient();
+  socket().open();
+  socket().message({ type: 'device_conflict', outcome: 'rejected' });
+  socket().drop(1005);
+
+  // Typing and hitting send is the human saying "here" — otherwise the prompt would sit in the
+  // outbox with nothing on screen to explain why nothing happened.
+  const id = client.ask('are you there', NOOP);
+  await tick();
+  assert.equal(sockets.length, 2);
+  assert.match(urls[1]!, /takeover=1/);
+
+  sockets[1]!.open(); // the outbox flushes onto the reclaimed socket
+  assert.equal(JSON.parse(sockets[1]!.sent[0]!).id, id);
   client.close();
 });

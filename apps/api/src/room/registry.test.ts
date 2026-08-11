@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RoomRegistry, type PeerSocket } from './registry.js';
+import { RoomRegistry, CLOSE_OTHER_DEVICE, type PeerSocket } from './registry.js';
 
 /** A fake socket that records what it received and whether it was closed. */
 function fakeSocket() {
@@ -82,6 +82,83 @@ test('reconnect: a new same-role peer replaces and closes the old one', () => {
   assert.deepEqual(oldPhone.sent, []);
 });
 
+// ---- Two devices, one phone slot (#221) ------------------------------------
+// Without a device id nothing above changes (see the test right before this block): the daemon
+// sends none, and neither did any phone build before this shipped.
+
+test('a different device is turned away and the incumbent keeps the room', () => {
+  const reg = new RoomRegistry();
+  const phone = fakeSocket();
+  const sim = fakeSocket();
+  const daemon = fakeSocket();
+  reg.join('u1', 'daemon', daemon);
+  assert.equal(reg.join('u1', 'phone', phone, { deviceId: 'phone-1' }), true);
+  assert.equal(reg.join('u1', 'phone', sim, { deviceId: 'sim-2' }), false);
+
+  assert.equal(sim.closedWith(), CLOSE_OTHER_DEVICE);
+  assert.deepEqual(parse(sim.sent[0]!), { type: 'device_conflict', outcome: 'rejected' });
+  // The incumbent is untouched — not closed, not told anything, still the room's phone.
+  assert.equal(phone.closedWith(), undefined);
+  assert.equal(reg.peer('u1', 'phone'), phone);
+  reg.forward('u1', 'daemon', 'hello');
+  assert.deepEqual(phone.sent, ['hello']);
+});
+
+test('the same device reconnecting replaces itself silently', () => {
+  const reg = new RoomRegistry();
+  const before = fakeSocket();
+  const after = fakeSocket();
+  reg.join('u1', 'phone', before, { deviceId: 'phone-1' });
+  assert.equal(reg.join('u1', 'phone', after, { deviceId: 'phone-1' }), true);
+
+  assert.equal(before.closedWith(), 4409);
+  assert.deepEqual(before.sent, []); // an ordinary reconnect is not a conflict
+  assert.equal(reg.peer('u1', 'phone'), after);
+});
+
+test('takeover claims the room and tells the device that lost it', () => {
+  const reg = new RoomRegistry();
+  const phone = fakeSocket();
+  const sim = fakeSocket();
+  reg.join('u1', 'phone', phone, { deviceId: 'phone-1' });
+  assert.equal(reg.join('u1', 'phone', sim, { deviceId: 'sim-2', takeover: true }), true);
+
+  assert.deepEqual(parse(phone.sent[0]!), { type: 'device_conflict', outcome: 'evicted' });
+  assert.equal(phone.closedWith(), 4409);
+  assert.equal(reg.peer('u1', 'phone'), sim);
+  assert.deepEqual(sim.sent, []);
+});
+
+test('a device id on only one side stays last-writer-wins', () => {
+  const reg = new RoomRegistry();
+  const old = fakeSocket();
+  const fresh = fakeSocket();
+  reg.join('u1', 'phone', old); // an older build, no id
+  assert.equal(reg.join('u1', 'phone', fresh, { deviceId: 'phone-1' }), true);
+  assert.equal(old.closedWith(), 4409);
+  assert.equal(reg.peer('u1', 'phone'), fresh);
+});
+
+test('leaving forgets the device, so the next joiner is not turned away', () => {
+  const reg = new RoomRegistry();
+  const phone = fakeSocket();
+  const sim = fakeSocket();
+  reg.join('u1', 'phone', phone, { deviceId: 'phone-1' });
+  reg.leave('u1', 'phone', phone);
+  assert.equal(reg.join('u1', 'phone', sim, { deviceId: 'sim-2' }), true);
+  assert.equal(sim.closedWith(), undefined);
+});
+
+test('a notify that throws still lets the join finish', () => {
+  const reg = new RoomRegistry();
+  const dead = fakeSocket();
+  dead.send = () => {
+    throw new Error('socket is gone');
+  };
+  reg.join('u1', 'phone', dead, { deviceId: 'phone-1' });
+  assert.equal(reg.join('u1', 'phone', fakeSocket(), { deviceId: 'sim-2', takeover: true }), true);
+});
+
 test('leave from a superseded socket does not evict the live one', () => {
   const reg = new RoomRegistry();
   const oldPhone = fakeSocket();
@@ -123,7 +200,7 @@ test('presence reflects daemon connection + machine name', () => {
   assert.deepEqual(reg.presence('u1'), { daemonConnected: false, machine: null });
 
   const daemon = fakeSocket();
-  reg.join('u1', 'daemon', daemon, 'Mac Mini');
+  reg.join('u1', 'daemon', daemon, { machine: 'Mac Mini' });
   assert.deepEqual(reg.presence('u1'), { daemonConnected: true, machine: 'Mac Mini' });
 
   // Daemon leaves → offline again, machine cleared.
@@ -136,7 +213,7 @@ test('peer returns the counterpart socket for server-originated sends', () => {
   const phone = fakeSocket();
   const daemon = fakeSocket();
   reg.join('u1', 'phone', phone);
-  reg.join('u1', 'daemon', daemon, 'Mac Mini');
+  reg.join('u1', 'daemon', daemon, { machine: 'Mac Mini' });
   assert.equal(reg.peer('u1', 'phone'), phone);
   assert.equal(reg.peer('u1', 'daemon'), daemon);
   assert.equal(reg.peer('nobody', 'phone'), undefined);
@@ -145,7 +222,7 @@ test('peer returns the counterpart socket for server-originated sends', () => {
 test('a blank machine name is normalized to undefined (offline shows no name)', () => {
   const reg = new RoomRegistry();
   const daemon = fakeSocket();
-  reg.join('u1', 'daemon', daemon, '   ');
+  reg.join('u1', 'daemon', daemon, { machine: '   ' });
   assert.equal(reg.presence('u1').machine, null);
 });
 
