@@ -47,7 +47,15 @@ export function Deck({
   scheme: 'light' | 'dark';
 }) {
   return (
-    <Host style={{ width, height }} colorScheme={scheme}>
+    // `ignoreSafeArea` is load-bearing, and only during a scroll. A host's container safe area is
+    // its frame's overlap with the screen's, so it changes every frame the Deck spends crossing
+    // the nav bar — and SwiftUI answers each change with an animated relayout that the RN scroll
+    // view knows nothing about. The card then slides down out of its own frame, and since a host
+    // doesn't clip, it lands on the heading and the shortcut row below. Measured on the sim: the
+    // gap from the card's bottom edge to the first tile is a steady 147px and drops to 15px for
+    // ~6 frames on the way past the bar. The frame is the whole layout here; nothing in the Deck
+    // wants a safe area.
+    <Host style={{ width, height }} colorScheme={scheme} ignoreSafeArea="container">
       <TabView
         defaultSelection={pages[0]?.id}
         modifiers={[
