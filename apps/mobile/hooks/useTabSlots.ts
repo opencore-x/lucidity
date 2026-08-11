@@ -3,10 +3,10 @@ import {
   Flag,
   FolderKanban,
   LayoutGrid,
+  ListTodo,
   MessagesSquare,
   Mic,
   NotebookText,
-  Search,
   Sun,
   Terminal,
   Users,
@@ -101,7 +101,11 @@ export const TAB_DESTINATIONS: readonly TabDestination[] = [
     route: '(chat)',
     href: '/chat',
   },
-  { key: 'search', label: 'Search', icon: Search, sfSymbol: 'magnifyingglass', route: '(search)' },
+  // `key` stays 'search' even though nothing about this says search any more — it's what's
+  // persisted in `barSlots`, and a rename would drop the slot off the bar of everyone who
+  // already has one. The screen is the Tasks landing now (shortcuts, capture, recents);
+  // search is one of the things it does rather than the whole of it.
+  { key: 'search', label: 'Tasks', icon: ListTodo, sfSymbol: 'checklist', route: '(search)' },
   // Procurement and standups used to live four taps down, under Settings →
   // Organizations → the org. Nobody discovers a daily surface in settings, so the
   // things a team does every morning get a slot on the bar instead.
