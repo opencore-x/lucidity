@@ -145,6 +145,31 @@ function Routes() {
             name="api-key"
             options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'API Key' }}
           />
+
+          {/* A route that isn't declared here still WORKS — it just never gets the shared header
+              options, and the two symptoms don't look related. Without `headerLargeTitle` the
+              screen's own `title` renders as a small inline label, which reads as the heading
+              having gone missing; without `headerBackButtonDisplayMode: 'minimal'` the back button
+              falls back to labelling itself with the previous route, so it said "‹ (tabs)" from a
+              tab and "‹ Standups" from the standups list. Every one of these sets its own title
+              inline already, which is exactly why the omission was easy to miss — and why
+              `profile/edit/*` had to say `headerLargeTitle: false` to switch off something it was
+              never getting.
+
+              Titles stay on the screens rather than moving here: several are dynamic (a note's,
+              a standup thread's) and splitting the static ones off would leave no single place
+              that answers "what is this screen called". */}
+          <Stack.Screen name="note/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="notifications" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="orbs-demo" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="org/[handle]" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="organizations/index" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="organizations/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="procurement/[orgId]" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="standups/[orgId]" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="standup/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="profile/edit/index" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="profile/edit/handle" options={LARGE_TITLE_SCREEN_OPTIONS} />
         </Stack.Protected>
 
         {/* Screens outside the guards are accessible to everyone (e.g. not found).
