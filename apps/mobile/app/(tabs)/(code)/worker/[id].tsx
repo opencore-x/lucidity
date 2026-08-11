@@ -45,7 +45,7 @@ export default function WorkerScreen() {
   const headerHeight = insets.top + 44; // standard (non-large) iOS nav bar
   const voiceMode = useEnvStore((s) => s.voiceMode);
 
-  const { activeRepo, setViewing, status, daemonConnected, closeCode, machine, reconnect } =
+  const { activeRepo, setViewing, status, daemonConnected, closeCode, yielded, machine, reconnect } =
     useLucid();
   const fleet = useFleetState();
 
@@ -59,7 +59,7 @@ export default function WorkerScreen() {
   const messages = workerLane?.messages ?? EMPTY_MESSAGES;
   const sending = !!workerLane?.sending;
   const composerRef = React.useRef<LucidComposerHandle>(null);
-  const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode));
+  const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode, yielded));
 
   // A worker that has work on its branch but no PR can be delivered by hand — the case a spawn's
   // own delivery never covers because the run died and you steered it home instead. `prUrl` alone

@@ -122,6 +122,10 @@ export function createRoomHandler(
     // The daemon advertises its machine name (e.g. "Mac Mini") so the phone's
     // presence UI can name it. Read at the handshake, like `role`.
     const machine = c.req.query('machine');
+    // Which device this is, and whether it's claiming the room from another one (#221).
+    // The phone sends a stable per-install id; `takeover` is its "Use here" button.
+    const deviceId = c.req.query('device');
+    const takeover = c.req.query('takeover') === '1';
 
     // Captured so a late close from a superseded connection can't evict the live one.
     let joined: WSContext<NodeWebSocket> | null = null;
@@ -136,7 +140,10 @@ export function createRoomHandler(
           ws.close(4400, 'role query must be "phone" or "daemon"');
           return;
         }
-        registry.join(userId, role, ws, machine);
+        // Turned away because another device holds the room: `join` has already told it so
+        // and closed it, so it never becomes this room's peer — no replay, no presence, and
+        // nothing for the heartbeat to reap.
+        if (!registry.join(userId, role, ws, { machine, deviceId, takeover })) return;
         joined = ws;
         trackForHeartbeat(ws.raw);
         // Buffer replay (#88): a (re)joining phone first receives any frames from

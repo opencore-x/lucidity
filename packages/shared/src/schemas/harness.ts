@@ -468,6 +468,18 @@ export const RoomPresenceSchema = z.object({
   machine: z.string().nullable(),
 });
 
+// Server → phone: another device signed in as this user wants the same room, and the relay
+// pairs exactly one phone per user. `rejected` means this socket lost — someone else was already
+// here and keeps the room; `evicted` means it was holding the room and a device that asked to
+// take over has replaced it. Either way the socket is closed immediately afterwards, and the
+// phone parks instead of redialling: two devices that both auto-reconnect evict each other about
+// once a second, forever (#221). Sent in-band rather than left to the close code because the
+// phone usually observes 1005 — the socket dies before the server's reason lands.
+export const DeviceConflictSchema = z.object({
+  type: z.literal('device_conflict'),
+  outcome: z.enum(['rejected', 'evicted']),
+});
+
 // Daemon → phone attention board (#320): the short piece of prose Lucid writes for the
 // Dashboard's top card. Unsolicited — it is not a reply to anything the phone asked for, so it
 // carries no `requestId` and is not part of a turn. That's deliberate on two counts: the relay

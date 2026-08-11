@@ -60,9 +60,10 @@ function dotColor(snap: RoomSnapshot | null): string {
 
 /** The room's actually-dialed URL disagrees with the build's API host → the socket hasn't
  *  re-dialed yet (stale bundle, or pre-relaunch). Both should always be the same host now
- *  that the environment switch is gone. */
+ *  that the environment switch is gone. Compared by prefix: the live URL also carries this
+ *  install's `&device=` id (#221), which says nothing about which host we're on. */
 function roomMismatch(roomTarget: string, snap: RoomSnapshot | null): boolean {
-  return snap != null && roomWsUrl(roomTarget) !== snap.url;
+  return snap != null && !snap.url.startsWith(roomWsUrl(roomTarget));
 }
 
 /** The single-line answer to "is it OK right now?" — most opens of this sheet want just this.
@@ -74,6 +75,10 @@ function healthVerdict(
   liveStale: boolean
 ): { text: string; color: string } {
   if (!snap) return { text: 'No client yet', color: GRAY };
+  // Parked, not broken — the socket is down on purpose and no retry count is ticking, so the
+  // plain 'Closed' below would read as a fault and send someone hunting the network (#221).
+  if (snap.yielded)
+    return { text: 'Parked — another device has the room · Use here', color: AMBER };
   if (snap.status !== 'open')
     return {
       text: `${snap.status[0]!.toUpperCase()}${snap.status.slice(1)}${snap.attempt > 0 ? ` · retry #${snap.attempt}` : ''}`,
@@ -103,6 +108,7 @@ const CLOSE_LABELS: Record<number, string> = {
   4400: 'bad role',
   4401: 'unauthorized',
   4409: 'replaced by newer connection',
+  4410: 'another device is connected',
 };
 
 function closeLabel(code: number | null): string {
@@ -119,6 +125,7 @@ const KIND_COLOR: Partial<Record<RoomDiagKind, string>> = {
   keepalive: GRAY,
   presence: '#0A84FF',
   send: '#0A84FF',
+  yield: AMBER,
   close: RED,
   timeout: RED,
   lost: RED,
@@ -184,7 +191,7 @@ function buildDump(
   lines.push(`Lucid room diagnostics @ ${new Date(now).toISOString()}`);
   lines.push(`env: ${apiUrl}`);
   lines.push(
-    `room: ${snap.url}${roomWsUrl(roomTarget) !== snap.url ? '  ⚠︎ MISMATCH — socket not on the room target' : ''}`
+    `room: ${snap.url}${roomMismatch(roomTarget, snap) ? '  ⚠︎ MISMATCH — socket not on the room target' : ''}`
   );
   lines.push(
     `daemon: ${snap.daemonConnected ? 'online' + (snap.machine ? ' · ' + snap.machine : '') : 'offline (not in this room)'}`

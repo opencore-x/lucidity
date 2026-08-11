@@ -11,11 +11,26 @@ const DANGER = '#FF6B6B';
 // clear of the composer — a taller/stacked composer or the keyboard can't collide with it.
 const GAP = 8;
 
-export type ConnState = 'healthy' | 'connecting' | 'daemonOffline' | 'unauthorized' | 'unreachable';
+export type ConnState =
+  | 'healthy'
+  | 'connecting'
+  | 'daemonOffline'
+  | 'unauthorized'
+  | 'unreachable'
+  | 'otherDevice';
 
 /** Collapse the raw socket/presence signals into one status the UI can debounce + render. */
-export function connStateOf(status: string, daemonConnected: boolean, closeCode: number | null): ConnState {
+export function connStateOf(
+  status: string,
+  daemonConnected: boolean,
+  closeCode: number | null,
+  yielded?: string | null,
+): ConnState {
   if (status === 'open' && daemonConnected) return 'healthy'; // socket up AND daemon in the room
+  // Parked for another device (#221) — has to outrank everything below, or the moment before
+  // the socket actually closes reads as an ordinary 'connecting' and the toast says we're
+  // still trying. We aren't: nothing happens here until the human taps Use here.
+  if (yielded) return 'otherDevice';
   if (status === 'connecting') return 'connecting';
   if (status === 'open') return 'daemonOffline'; // our socket's up, but the Mac's daemon isn't
   if (closeCode === 4401) return 'unauthorized';
@@ -64,7 +79,14 @@ export function ConnectionToast({
   let label: string;
   let icon: React.ReactNode;
   let retry = false;
-  if (state === 'connecting') {
+  // The one state whose action isn't a retry: the connection is fine, it's just somewhere else.
+  // So the button says what it does instead of showing a refresh arrow.
+  let useHere = false;
+  if (state === 'otherDevice') {
+    label = 'Lucid is in use on another device';
+    icon = <Image systemName="iphone.and.arrow.forward" size={13} color={WARN} />;
+    useHere = true;
+  } else if (state === 'connecting') {
     label = `Connecting to ${machine ?? 'Lucid'}…`;
     icon = <ProgressView />;
   } else if (state === 'daemonOffline') {
@@ -92,6 +114,7 @@ export function ConnectionToast({
         <HStack spacing={6} modifiers={[padding({ horizontal: 12, vertical: 7 }), glassEffect({ glass: { variant: 'regular' }, shape: 'capsule' })]}>
           {icon}
           <UIText modifiers={[font({ size: 12 })]}>{label}</UIText>
+          {useHere ? <Button label="Use here" onPress={onReconnect} modifiers={[buttonStyle('borderless')]} /> : null}
           {retry ? <Button systemImage="arrow.clockwise" onPress={onReconnect} modifiers={[buttonStyle('borderless')]} /> : null}
         </HStack>
       </Host>

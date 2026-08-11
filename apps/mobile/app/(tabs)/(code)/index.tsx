@@ -304,6 +304,7 @@ export default function CodeScreen() {
     sessions,
     status,
     closeCode,
+    yielded,
     daemonConnected,
     machine,
     repos,
@@ -337,7 +338,7 @@ export default function CodeScreen() {
   const fleet = useFleetState();
   const messages = activeRepo != null ? (sessions[activeRepo] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
-  const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode));
+  const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode, yielded));
   const [diagOpen, setDiagOpen] = React.useState(false);
   // What the Lead did with the last board message (see `routeFromBoard`).
   const [lead, setLead] = React.useState<LeadNote | null>(null);
