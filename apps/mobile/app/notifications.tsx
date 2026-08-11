@@ -10,6 +10,7 @@ import {
   Spacer,
   Button,
   Image,
+  ContentUnavailableView,
   Text as UIText,
 } from '@expo/ui/swift-ui';
 import {
@@ -21,7 +22,6 @@ import {
   buttonStyle,
   contentShape,
   shapes,
-  padding,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
@@ -154,6 +154,27 @@ export default function NotificationsScreen() {
     );
   }
 
+  // Outside the List, not a row inside it. An insetGrouped Section draws a grey
+  // card whatever you put in it, so a one-line "nothing here" ended up as a big
+  // empty slab with grey text floating in it. ContentUnavailableView is what iOS
+  // uses for this everywhere else — symbol, title, sentence, centred on the bare
+  // background. The cost is no pull-to-refresh while empty; the feed refetches on
+  // arrival, and this is the least useful refresh in the app.
+  if (!isError && items.length === 0) {
+    return (
+      <>
+        <Stack.Screen options={{ title: 'Activity' }} />
+        <Host style={{ flex: 1 }} colorScheme={scheme}>
+          <ContentUnavailableView
+            title="Nothing yet"
+            systemImage="bell"
+            description="Anything assigned to you, or written on something you own, shows up here."
+          />
+        </Host>
+      </>
+    );
+  }
+
   return (
     <>
       <Stack.Screen options={{ title: 'Activity' }} />
@@ -174,21 +195,9 @@ export default function NotificationsScreen() {
             </Section>
           ) : (
             <Section>
-              {items.length === 0 ? (
-                <UIText
-                  modifiers={[
-                    foregroundStyle(MUTED),
-                    frame({ maxWidth: Infinity, alignment: 'center' }),
-                    padding({ vertical: 40 }),
-                  ]}>
-                  Nothing yet. Anything assigned to you, or written on something
-                  you own, shows up here.
-                </UIText>
-              ) : (
-                items.map((item) => (
-                  <NotificationRow key={item.id} item={item} onPress={() => handleOpen(item)} />
-                ))
-              )}
+              {items.map((item) => (
+                <NotificationRow key={item.id} item={item} onPress={() => handleOpen(item)} />
+              ))}
             </Section>
           )}
           <ListBottomInset />

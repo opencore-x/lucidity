@@ -7,8 +7,10 @@ import {
   RefreshControl,
   useWindowDimensions,
 } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { UserMenu } from '@/components/user-menu';
+import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
+import { useUnreadCount } from '@/hooks/useNotifications';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Deck, preferredDeckHeight } from '@/components/native/deck/Deck';
 import { useVisibleDeckPages } from '@/components/native/deck/registry';
@@ -107,11 +109,25 @@ export default function DashboardScreen() {
 
   const headerRight = React.useCallback(() => <UserMenu />, []);
 
+  // Activity was only reachable through the avatar menu, which is two taps and a
+  // guess — nobody opens an account menu looking for what happened. The landing
+  // screen has a free corner opposite the avatar, and the dot is the whole point:
+  // it's visible without opening anything. Still in the menu too, for every other
+  // screen. Its own pill rather than a badge on the avatar, so tapping it can't be
+  // mistaken for tapping "you".
+  const router = useRouter();
+  const unread = useUnreadCount().data ?? 0;
+  const openActivity = React.useCallback(() => router.push('/notifications'), [router]);
+  const headerLeft = React.useCallback(
+    () => <HeaderGlassButton systemImage="bell" onPress={openActivity} badge={unread > 0} />,
+    [openActivity, unread],
+  );
+
   return (
     <>
       {/* No title — the Deck is the headline. The bar stays (transparent) so the avatar has
           somewhere to live and the scroll inset is still applied. */}
-      <Stack.Screen options={{ title: '', headerLargeTitle: false, headerRight }} />
+      <Stack.Screen options={{ title: '', headerLargeTitle: false, headerLeft, headerRight }} />
       <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
