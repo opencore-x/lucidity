@@ -28,7 +28,18 @@ import { Redirect } from 'expo-router';
  */
 export default function TabLayout() {
   const hasOnboarded = useNavPrefsStore((s) => s.hasOnboarded);
+  const hasHydrated = useNavPrefsStore((s) => s.hasHydrated);
   const pendingInvite = usePendingInviteStore((s) => s.token);
+
+  // Nothing below may run on the store's DEFAULTS. `persist` reads SecureStore asynchronously, so
+  // for the first render or two `hasOnboarded` is false for everyone — including someone who
+  // onboarded months ago, who would be bounced into /welcome. That isn't merely a wrong screen:
+  // the welcome's "Do you write code?" toggle flips Code, so a stale redirect would take Code
+  // straight back OFF the bar of the person who just switched it on.
+  //
+  // Renders nothing rather than a spinner — this is a couple of frames under the splash screen,
+  // and a flash of loading UI would be more noticeable than the wait.
+  if (!hasHydrated) return null;
 
   // Back to the invitation somebody opened while signed out. Signing in doesn't
   // navigate — Clerk flips `isSignedIn` and the root `Stack.Protected` rebuilds the
