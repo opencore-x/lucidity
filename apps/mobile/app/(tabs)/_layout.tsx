@@ -30,16 +30,25 @@ export default function TabLayout() {
   const hasOnboarded = useNavPrefsStore((s) => s.hasOnboarded);
   const hasHydrated = useNavPrefsStore((s) => s.hasHydrated);
   const pendingInvite = usePendingInviteStore((s) => s.token);
+  const inviteHydrated = usePendingInviteStore((s) => s.hasHydrated);
 
-  // Nothing below may run on the store's DEFAULTS. `persist` reads SecureStore asynchronously, so
-  // for the first render or two `hasOnboarded` is false for everyone — including someone who
-  // onboarded months ago, who would be bounced into /welcome. That isn't merely a wrong screen:
-  // the welcome's "Do you write code?" toggle flips Code, so a stale redirect would take Code
-  // straight back OFF the bar of the person who just switched it on.
+  // Nothing below may run on either store's DEFAULTS. `persist` reads SecureStore asynchronously,
+  // so for the first render or two every field is still its initial value — and BOTH redirects
+  // below are decisions made from one. They fail in opposite directions, which is why they need
+  // the same guard:
+  //
+  //   hasOnboarded  defaults false, so someone who onboarded months ago gets bounced into
+  //                 /welcome — whose "Do you write code?" toggle then flips Code straight back
+  //                 OFF the bar of the person who just switched it on.
+  //   token         defaults null, so a pending invite is MISSED rather than acted on, and the
+  //                 person who followed an invite link lands on the tabs instead of the invitation.
+  //
+  // Waiting on both, not just the first: the onboarding guard alone happens to give the invite
+  // store a few frames to land, and relying on that is luck rather than design.
   //
   // Renders nothing rather than a spinner — this is a couple of frames under the splash screen,
   // and a flash of loading UI would be more noticeable than the wait.
-  if (!hasHydrated) return null;
+  if (!hasHydrated || !inviteHydrated) return null;
 
   // Back to the invitation somebody opened while signed out. Signing in doesn't
   // navigate — Clerk flips `isSignedIn` and the root `Stack.Protected` rebuilds the
