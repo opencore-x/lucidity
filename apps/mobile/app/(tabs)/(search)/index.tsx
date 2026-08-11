@@ -46,7 +46,9 @@ import { TaskComposer } from '@/components/native/TaskComposer';
 import { ListBottomInset } from '@/components/native/ListBottomInset';
 import {
   JumpRowContent,
+  squircleFootprint,
   SQUIRCLE_GAP,
+  SQUIRCLE_PADDING,
   SQUIRCLE_SIZE,
   type Destination,
 } from '@/components/native/deck/JumpRow';
@@ -69,7 +71,10 @@ const ICON_BLUE = '#0A84FF';
  * tiles overflow that width by ~20pt with nothing peeking to say the row scrolls, so the tiles
  * are sized down to fit instead.
  */
-const LIST_CARD_INSET = 18;
+const LIST_CARD_INSET = 16;
+
+/** How much of the next tile must show for the shortcut row to read as scrollable. */
+const PEEK = 16;
 
 // @expo/ui's SwiftUI List rebuilds its whole tree synchronously on the JS thread
 // (no virtualization). Cap rendered matches so a broad query ("task") can't freeze
@@ -210,10 +215,12 @@ export default function TasksScreen() {
   /**
    * The four task-shaped places, with the two counts that mean something.
    *
-   * Today's number is overdue plus due-today — the same arithmetic that screen does, so the
-   * tile can't disagree with what you find when you tap it. Inbox is undated *and* unfiled:
-   * a task with a due date is Today's problem, so counting it here would double-count the
-   * one thing the row is meant to make obvious.
+   * Each number is the arithmetic its own destination does, so a tile can't disagree with what
+   * you find when you tap it — Today is overdue plus due-today, Inbox is every open root task
+   * with no project. An undated task due today is therefore counted twice, which is fine and in
+   * fact true: it is both due and unfiled. Excluding it from Inbox to avoid that made the tile
+   * read 20 against the Inbox screen's own "Active 22", which is the mismatch that actually
+   * confuses people.
    */
   const destinations = React.useMemo<Destination[]>(() => {
     const todayStart = new Date();
@@ -225,11 +232,8 @@ export default function TasksScreen() {
     let inboxCount = 0;
     for (const t of tasks) {
       if (t.parentTaskId || t.status === 'completed') continue;
-      if (t.dueDate) {
-        if (new Date(t.dueDate) < todayEnd) dueCount += 1;
-      } else if (!t.projectId) {
-        inboxCount += 1;
-      }
+      if (t.dueDate && new Date(t.dueDate) < todayEnd) dueCount += 1;
+      if (!t.projectId) inboxCount += 1;
     }
 
     return [
@@ -246,12 +250,30 @@ export default function TasksScreen() {
     ];
   }, [tasks]);
 
-  // Never larger than the Dashboard's tile, so the two rows match wherever there's room; smaller
-  // only when the row would otherwise overflow the card, which on a phone it does at four tiles.
+  /**
+   * Shrunk just enough that the tile after the last fully-visible one peeks.
+   *
+   * Four Dashboard-sized tiles are 484pt against a ~370pt viewport, so they were never all going
+   * to fit and the row has to scroll. The trouble is where full size lands it: three tiles end
+   * 10pt short of the edge, the fourth peeks by nothing, and the row reads as "there are three
+   * shortcuts" rather than "there are more". So: take the fewest tiles that can be drawn at full
+   * size or under, then divide the viewport-minus-`PEEK` among them. On a phone that's three at
+   * 82pt with a 16pt sliver of Milestones showing.
+   */
   const tileSize = React.useMemo(() => {
     const rowWidth = windowWidth - LIST_CARD_INSET * 2;
-    const gaps = SQUIRCLE_GAP * (destinations.length - 1);
-    return Math.min(SQUIRCLE_SIZE, Math.floor((rowWidth - gaps) / destinations.length));
+    const fullPitch = squircleFootprint(SQUIRCLE_SIZE) + SQUIRCLE_GAP;
+    // Wide enough for the lot (iPad) — no peek to buy, and the row matches the Dashboard exactly.
+    if (destinations.length * fullPitch - SQUIRCLE_GAP <= rowWidth) return SQUIRCLE_SIZE;
+
+    // `ceil`, not `floor`: we want the smallest tile count whose share is *at most* full size.
+    // Flooring picks the count below that, which sizes the tiles up and gets clamped back to
+    // SQUIRCLE_SIZE — landing exactly on the no-peek layout this is here to avoid.
+    const visible = Math.min(
+      destinations.length - 1,
+      Math.max(1, Math.ceil((rowWidth - PEEK) / fullPitch))
+    );
+    return Math.floor((rowWidth - PEEK) / visible - SQUIRCLE_GAP - SQUIRCLE_PADDING * 2);
   }, [windowWidth, destinations.length]);
 
   // Native iOS search bar (UISearchController) rendered in the nav area via the Stack header.

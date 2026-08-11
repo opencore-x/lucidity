@@ -15,10 +15,24 @@ import {
 } from '@/lib/ui/modifiers';
 import { CARD_BG, CARD_FG, CARD_FG_MUTED } from './CardShell';
 
+/**
+ * The tile's INNER box, not its footprint.
+ *
+ * `padding` is applied after `frame` in the modifier chain below, and SwiftUI applies modifiers
+ * outside-in — so the drawn squircle is `SQUIRCLE_SIZE + SQUIRCLE_PADDING * 2` across, i.e. 112pt
+ * for the 88 named here. Anything doing width arithmetic against this constant is out by 24pt a
+ * tile, which is a whole tile over four of them.
+ */
 export const SQUIRCLE_SIZE = 88;
+export const SQUIRCLE_PADDING = 12;
 export const SQUIRCLE_RADIUS = 20;
 /** Gap between tiles. Exported so a caller sizing tiles to a known width can do the arithmetic. */
 export const SQUIRCLE_GAP = 12;
+
+/** What one tile actually occupies in the row. */
+export function squircleFootprint(size: number) {
+  return size + SQUIRCLE_PADDING * 2;
+}
 /** Same charcoal as the Deck cards — the shortcuts read as siblings of the board above them. */
 const TILE_BG = CARD_BG;
 const TILE_FG = CARD_FG;
@@ -165,7 +179,7 @@ function Squircle({
       spacing={0}
       modifiers={[
         frame({ width: size, height: size, alignment: 'topLeading' }),
-        padding({ all: 12 }),
+        padding({ all: SQUIRCLE_PADDING }),
         // Explicit rounded background rather than `glassEffect`. On device both glassEffect's own
         // `shape: 'roundedRectangle'` and a following `clipShape` rendered hard square corners —
         // whereas `background(color, shapes.roundedRectangle(...))` is what visibly rounds the

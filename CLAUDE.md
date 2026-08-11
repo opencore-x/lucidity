@@ -760,3 +760,22 @@ registered routes as missing:
     for f in $(find app -name '*.tsx' -not -path 'app/(tabs)/*' -not -path 'app/(auth)/*' \
       | sed 's|^app/||;s|\.tsx$||' | grep -v '^_layout\|^+'); do
       grep -qF "name=\"$f\"" app/_layout.tsx || echo "UNREGISTERED: $f"; done
+
+**A `headerSearchBarOptions` search bar VANISHES on iOS 26 unless you say `placement: 'stacked'`.**
+The default is `placement: 'automatic'`, which older iOS read as the classic bar under the large
+title. iOS 26 reads it as `integrated` and puts the field on the nav bar's TRAILING EDGE — where
+our screens already have a `headerRight` glass tray — so it collapses to nothing and the screen
+looks like it was never given a search bar at all. Reported as "the search bar is hidden behind the
+nav bar", which points at layout, insets or the `Host`, none of which are involved. Nothing warns:
+the prop is accepted, `navigationItem.searchController` is set, and the nav bar just quietly has no
+room. The Tasks screen carried this from the SDK 57 upgrade until 2026-08-12. Note react-native-
+screens forces `allowToolbarIntegration: false` when you pick `stacked` (it works around a UIKit
+bug that hides the bar on a root screen), so `stacked` is the whole fix — see
+`RNSScreenStackHeaderConfig.mm` ~line 606.
+
+**`padding` after `frame` means the constant naming the size is NOT the footprint.** SwiftUI applies
+modifiers outside-in, so `frame({width: 88}), padding({all: 12})` draws 112pt across. `SQUIRCLE_SIZE`
+is 88 and every JumpRow tile occupies 112 — arithmetic against the constant is out by 24pt a tile,
+which over four tiles is a whole tile's worth, and the symptom is a horizontal row that overflows
+"impossibly" when the numbers say it fits. `squircleFootprint()` exists so nobody has to remember.
+Generalise: before sizing anything against a `frame` constant, check what follows it in the chain.
