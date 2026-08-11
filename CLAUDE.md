@@ -721,3 +721,21 @@ the only React error boundary is expo-router's default at `apps/mobile/app/_layo
 per-screen boundary, and it persists nothing. So: **a turn stranded at `streaming` with no
 terminal transition and no relaunch `pull` is the app having died, not the network.** That
 absence is the only crash signal the ledger carries today.
+
+**A `persist`ed zustand store reads its DEFAULTS for the first render or two, and the screen that
+branches on one lands somewhere wrong.** SecureStore is async, so `persist` rehydrates *after* the
+first render — until then every field is its initial value. `hasOnboarded` in
+`stores/navPrefsStore.ts` is false for everyone during that window, and `(tabs)/_layout.tsx`
+redirected to `/welcome` on it, so people who onboarded months ago got the first-run screen again.
+Reported as "onboarding keeps coming back after a crash", which points at persistence having
+failed; nothing was wrong with the stored value, and reading it a few frames later showed it
+perfectly intact. It reads as *intermittent* because whether the redirect wins depends on how fast
+the keychain answers, so it shows up after a crash, a reload or a cold start on a busy device and
+never when you sit down to reproduce it. The damage isn't just the wrong screen: that screen's
+"Do you write code?" toggle *flips* the Code slot, so a stale bounce silently rewrote the tab bar
+of someone who had just changed it. Fix is a `hasHydrated` flag set from `onRehydrateStorage` —
+which must fire on **failure** as well as success, or a keychain error leaves the app rendering
+nothing forever — and the layout returning `null` until it flips. `partialize` it out of the
+persisted set, or it comes back as `true` before it is true. Generalise: any store under
+`createJSONStorage(() => secureStorage)` has this window, and *deciding* anything from one — a
+redirect, a guard, a fetch key — has to wait for hydration rather than read a default and act.
