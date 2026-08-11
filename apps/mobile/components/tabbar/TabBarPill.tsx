@@ -12,6 +12,7 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { type LucideIcon } from 'lucide-react-native';
+import { type TabDestination } from '@/hooks/useTabSlots';
 import {
   ICON_PADDING,
   MENU_BORDER_RADIUS,
@@ -40,8 +41,9 @@ export type PillTab = { icon: LucideIcon; label: string };
 
 interface TabBarPillProps {
   circleIndex: number;
-  /** Switch to a tab whose slot is turned off — by route name, since a tab group has no path. */
-  onSelectHiddenTab: (route: string) => void;
+  /** Go to a destination that isn't on the bar — the menu rows' only job. Owned by LucidTabBar so
+   *  a tab group and a plain path are navigated the same way here as they are from a slot. */
+  onSelectDestination: (d: TabDestination) => void;
   /** Centre x of each slot — where a tap seeds its glow. */
   slotCenterXs: readonly number[];
   triggerReservedWidth: number;
@@ -70,7 +72,7 @@ interface TabBarPillProps {
 export default function TabBarPill({
   tabs,
   circleIndex,
-  onSelectHiddenTab,
+  onSelectDestination,
   slotCenterXs,
   triggerReservedWidth,
   activeTab,
@@ -142,7 +144,7 @@ export default function TabBarPill({
             <MenuPanel
               menuProgress={menuProgress}
               onNavigate={onMenuNavigate}
-              onSelectHiddenTab={onSelectHiddenTab}
+              onSelectDestination={onSelectDestination}
             />
           </GlassMaterial>
           <GlowOverlay

@@ -1,12 +1,4 @@
-import {
-  Sun,
-  Flag,
-  FolderKanban,
-  Mic,
-  NotebookText,
-  Settings,
-  type LucideIcon,
-} from 'lucide-react-native';
+import { PanelBottom, Settings } from 'lucide-react-native';
 import * as React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -22,50 +14,36 @@ import Animated, {
 } from 'react-native-reanimated';
 import { usePathname, useRouter } from 'expo-router';
 import { MENU_ITEM_HEIGHT, COLORS } from './constants';
-import { useTabSlots } from '@/hooks/useTabSlots';
+import { useTabSlots, type TabDestination } from '@/hooks/useTabSlots';
 
 /**
  * The panel the pill morphs into (GH #96). Ported from the reference, with our destinations.
  *
- * Mostly routes inside the `(dashboard)` stack rather than tabs, so they're reached with a push
- * and keep a working back button — the same way the Dashboard squircles reach them. They're
- * deliberately duplicated: the squircles are the way in from the screen you land on, this is the
- * way in from anywhere else. This list is the superset — the squircle row is "tasks grouped by"
- * and so drops Notes, which lives here only.
+ * The list is not fixed and no longer has a fixed part: it is exactly the destinations that aren't
+ * on the bar, which is what makes every arrangement in the editor safe — taking Code off the bar
+ * puts it here, and putting Today on the bar takes it out of here. Nothing is ever unreachable and
+ * nothing is ever in both places.
  *
- * The list is no longer fixed: any tab slot switched off in Settings gets a row here, which is what
- * makes turning Code off a preference rather than a removal. Hooks still can't be called in a loop,
- * so the shared values below are over-provisioned to MAX_MENU_ITEMS and asserted against — a row
- * without a value renders `undefined.get()` and white-screens the whole app.
+ * Rows are pushed inside their stack rather than replacing it where they can be, so they keep a
+ * working back button — the same way the Dashboard squircles reach them. The two are deliberately
+ * duplicated: the squircles are the way in from the screen you land on, this is the way in from
+ * anywhere else.
+ *
+ * Hooks still can't be called in a loop, so the shared values below are over-provisioned to
+ * MAX_MENU_ITEMS and asserted against — a row without a value renders `undefined.get()` and
+ * white-screens the whole app.
  */
-
-type MenuItemData = {
-  icon: LucideIcon;
-  label: string;
-  /** Absent on a hidden-tab row, which has no path to navigate to. */
-  href?: string;
-  /** Set only on rows for a switched-off tab: pressing switches tabs by route name instead of
-   *  navigating to `href`, because a tab group's segment is stripped from the URL. */
-  tabRoute?: string;
-};
-
-export const BASE_MENU_ITEMS: MenuItemData[] = [
-  { icon: Sun, label: 'Today', href: '/today' },
-  // Projects is menu-only since Chat took its tab slot, so this row is now the ONLY way to
-  // reach it. It was already here, which is why removing the tab orphaned nothing.
-  { icon: FolderKanban, label: 'Projects', href: '/projects' },
-  { icon: Flag, label: 'Milestones', href: '/milestones' },
-  { icon: NotebookText, label: 'Notes', href: '/notes' },
-  { icon: Mic, label: 'Journal', href: '/journal' },
-];
 
 /**
  * Ceiling on rows, and therefore on the shared values declared in MenuPanel.
  *
- * Five base rows plus every hideable tab slot (Code, Chat, Search — Dash can't be hidden). Sized
- * with headroom on purpose: the cost of a spare `useSharedValue` is nothing, and the cost of one
- * too few is a white screen with a stack trace pointing at an animation file nowhere near the list
- * you edited.
+ * The real bound is the catalog minus the bar's minimum — ten destinations, at least two of which
+ * are always slotted, so eight is the most this can ever hold. Ten gives two spare: the cost of an
+ * unused `useSharedValue` is nothing, and the cost of one too few is a white screen with a stack
+ * trace pointing at an animation file nowhere near the list you edited.
+ *
+ * This number must equal the count of `useSharedValue` calls below — raising it alone is what makes
+ * the trap. Adding an eleventh destination to the catalog means adding a shared value here too.
  */
 const MAX_MENU_ITEMS = 10;
 
@@ -80,10 +58,10 @@ const MenuItem = React.memo(function MenuItem({
   isActive,
   onPress,
 }: {
-  item: MenuItemData;
+  item: TabDestination;
   itemProgress: SharedValue<number>;
   isActive: boolean;
-  onPress: (href: string | undefined, tabRoute?: string) => void;
+  onPress: (d: TabDestination) => void;
 }) {
   const Icon = item.icon;
 
@@ -107,9 +85,9 @@ const MenuItem = React.memo(function MenuItem({
   const tap = React.useMemo(
     () =>
       Gesture.Tap().onFinalize(() => {
-        scheduleOnRN(onPress, item.href, item.tabRoute);
+        scheduleOnRN(onPress, item);
       }),
-    [onPress, item.href, item.tabRoute]
+    [onPress, item]
   );
 
   return (
@@ -129,16 +107,15 @@ const MenuItem = React.memo(function MenuItem({
 export default function MenuPanel({
   menuProgress,
   onNavigate,
-  onSelectHiddenTab,
+  onSelectDestination,
 }: {
   menuProgress: SharedValue<number>;
   onNavigate: () => void;
-  onSelectHiddenTab: (route: string) => void;
+  onSelectDestination: (d: TabDestination) => void;
 }) {
-  const router = useRouter();
   // The row for the page you're on gets the same selected background the tabs give the active
-  // slot. Projects matches on its own tab's path too, so opening the menu there marks it just like
-  // the menu-only destinations.
+  // slot. Only ever matches a destination with a path of its own — the four that share the bare `/`
+  // are on the bar or nowhere, and a row for one of them is by definition a place you aren't.
   const pathname = usePathname();
   const headerProgress = useSharedValue(0);
   // MAX_MENU_ITEMS of these, declared longhand because hooks can't be called in a loop. Spares are
@@ -158,17 +135,9 @@ export default function MenuPanel({
     [item0, item1, item2, item3, item4, item5, item6, item7, item8, item9]
   );
 
-  // A row for every destination whose tab slot is switched off, so hiding one moves it here rather
-  // than removing it. Appended after the base rows: the fixed list is the one people have learned
-  // the position of, and a row appearing in the middle of it would move the others.
-  const { hidden } = useTabSlots();
-  const menuItems = React.useMemo<MenuItemData[]>(
-    () => [
-      ...BASE_MENU_ITEMS,
-      ...hidden.map((d) => ({ icon: d.icon, label: d.label, tabRoute: d.route })),
-    ],
-    [hidden]
-  );
+  // Exactly what isn't on the bar, in catalog order — so the menu is a stable list to scan and a
+  // row doesn't move because you reordered something else on the bar.
+  const { overflow: menuItems } = useTabSlots();
   const itemCount = Math.min(menuItems.length, MAX_MENU_ITEMS);
   if (__DEV__ && menuItems.length > MAX_MENU_ITEMS) {
     console.warn(
@@ -178,21 +147,15 @@ export default function MenuPanel({
   }
   const wasOpen = useSharedValue(false);
 
+  // Navigation itself belongs to LucidTabBar, which owns the tab navigator's state and so is the
+  // only place that can switch a tab group by name. This just closes the panel and hands the
+  // destination over, which is also what keeps a menu row and a slot behaving identically.
   const go = React.useCallback(
-    (href: string | undefined, tabRoute?: string) => {
+    (d: TabDestination) => {
       onNavigate();
-      if (tabRoute) {
-        onSelectHiddenTab(tabRoute);
-        return;
-      }
-      // A menu is a set of destinations, not a drill-down, so `push` was wrong twice over: the row
-      // for the screen you're already on pushed a second copy of it, and hopping Today → Notes →
-      // Today stacked three deep. Either way back needed as many presses as you'd made hops, which
-      // reads as the button being dead. `navigate` pops to an existing entry instead.
-      if (!href || pathname === href) return;
-      router.navigate(href as Parameters<typeof router.navigate>[0]);
+      onSelectDestination(d);
     },
-    [onNavigate, router, pathname, onSelectHiddenTab]
+    [onNavigate, onSelectDestination]
   );
 
   // Watches the parent's progress rather than taking an `open` prop, so the cascade starts as the
@@ -231,14 +194,29 @@ export default function MenuPanel({
     [itemCount]
   );
 
-  // onFinalize for the same reason the rows use it — the pill's LongPress cancels this Tap rather
-  // than letting it end.
+  // Neither of these is a destination in the catalog — they can't take a bar slot and can't be
+  // moved out of this panel — so they navigate on their own rather than through `go`.
+  const router = useRouter();
+  const goTo = React.useCallback(
+    (href: '/settings' | '/tab-bar') => {
+      onNavigate();
+      router.navigate(href);
+    },
+    [onNavigate, router]
+  );
+
+  // onFinalize for the same reason the rows use it — the pill's LongPress cancels these Taps rather
+  // than letting them end.
   const settingsTap = React.useMemo(
-    () =>
-      Gesture.Tap().onFinalize(() => {
-        scheduleOnRN(go, '/settings', undefined);
-      }),
-    [go]
+    () => Gesture.Tap().onFinalize(() => scheduleOnRN(goTo, '/settings')),
+    [goTo]
+  );
+  // The editor for this very panel, one tap from it. Buried in Settings it was three taps from the
+  // thing it changes, and the arrangement is most obviously wrong at the moment you're looking at
+  // the menu wondering why something you use daily is in here.
+  const tabBarTap = React.useMemo(
+    () => Gesture.Tap().onFinalize(() => scheduleOnRN(goTo, '/tab-bar')),
+    [goTo]
   );
 
   const containerStyle = useAnimatedStyle(() => {
@@ -263,18 +241,33 @@ export default function MenuPanel({
         {/* Deliberately not the Dashboard squircle row's heading — the same word on both surfaces
             reads as one duplicated thing rather than two ways in. */}
         <Text style={styles.headerName}>Menu</Text>
-        <GestureDetector gesture={settingsTap}>
-          <View style={styles.headerAction} accessibilityRole="link" accessibilityLabel="Settings">
-            <Settings size={20} color={COLORS.textPrimary} strokeWidth={2.5} />
-          </View>
-        </GestureDetector>
+        {/* Both actions share the trailing edge. The negative margins on each target overlap, so
+            the gap is set here rather than by the row's `space-between`. */}
+        <View style={styles.headerActions}>
+          <GestureDetector gesture={tabBarTap}>
+            <View
+              style={styles.headerAction}
+              accessibilityRole="link"
+              accessibilityLabel="Edit tab bar">
+              <PanelBottom size={20} color={COLORS.textPrimary} strokeWidth={2.5} />
+            </View>
+          </GestureDetector>
+          <GestureDetector gesture={settingsTap}>
+            <View
+              style={styles.headerAction}
+              accessibilityRole="link"
+              accessibilityLabel="Settings">
+              <Settings size={20} color={COLORS.textPrimary} strokeWidth={2.5} />
+            </View>
+          </GestureDetector>
+        </View>
       </Animated.View>
       <Animated.View style={[styles.dividerContainer, headerStyle]}>
         <View style={styles.divider} />
       </Animated.View>
       {menuItems.slice(0, MAX_MENU_ITEMS).map((item, index) => (
         <MenuItem
-          key={item.label}
+          key={item.key}
           item={item}
           itemProgress={itemProgresses[index]}
           isActive={pathname === item.href}
@@ -308,6 +301,13 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '600',
     color: COLORS.textPrimary,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    // The targets below carry -12 margins, which would otherwise pull the two glyphs into each
+    // other. 24 here is that 12 a side given back, so they sit a comfortable thumb apart.
+    gap: 24,
   },
   // Padded out beyond the glyph so the touch target clears 44pt without the icon looking large.
   headerAction: {

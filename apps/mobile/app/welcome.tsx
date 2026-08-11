@@ -32,7 +32,8 @@ import { useJoinDiscoverable } from '@/components/native/DiscoverOrg';
 import { requestNotificationPermissions } from '@/lib/notifications';
 
 const MUTED = '#8E8E93';
-const CODE_ROUTE = '(code)';
+/** `TabDestination.key`, not the route segment — what the bar persists is the destination. */
+const CODE_KEY = 'code';
 
 /**
  * The one screen between signing in and the app.
@@ -56,15 +57,15 @@ export default function WelcomeScreen() {
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const accent = scheme === 'dark' ? '#0A84FF' : '#007AFF';
 
-  const hiddenTabRoutes = useNavPrefsStore((s) => s.hiddenTabRoutes);
-  const toggleTab = useNavPrefsStore((s) => s.toggleTab);
+  const barSlots = useNavPrefsStore((s) => s.barSlots);
+  const toggleSlot = useNavPrefsStore((s) => s.toggleSlot);
   const completeOnboarding = useNavPrefsStore((s) => s.completeOnboarding);
 
   const { data: discoverable = [] } = useDiscoverableOrganizations();
   const { join, pending: joinPending } = useJoinDiscoverable();
 
   const [notificationsAsked, setNotificationsAsked] = React.useState(false);
-  const codeOn = !hiddenTabRoutes.includes(CODE_ROUTE);
+  const codeOn = barSlots.includes(CODE_KEY);
 
   const handleNotifications = React.useCallback(async () => {
     setNotificationsAsked(true);
@@ -74,7 +75,7 @@ export default function WelcomeScreen() {
       // was lost rather than nothing, so it isn't a button that silently did nothing.
       Alert.alert(
         'No notifications',
-        'You can still see everything under Activity. Turn them on later in iOS Settings if you change your mind.',
+        'You can still see everything under Activity. Turn them on later in iOS Settings if you change your mind.'
       );
     }
   }, []);
@@ -122,9 +123,7 @@ export default function WelcomeScreen() {
                   <VStack alignment="leading" spacing={1}>
                     <UIText>{preview.name}</UIText>
                     <UIText modifiers={[font({ size: 13 }), foregroundStyle(MUTED)]}>
-                      {`${preview.memberCount} ${
-                        preview.memberCount === 1 ? 'member' : 'members'
-                      }`}
+                      {`${preview.memberCount} ${preview.memberCount === 1 ? 'member' : 'members'}`}
                     </UIText>
                   </VStack>
                   <Spacer />
@@ -150,23 +149,19 @@ export default function WelcomeScreen() {
             title="Do you write code?"
             footer={
               <UIText>
-                Lucid can work in your repos on a Mac. Off just means it is not on the
-                tab bar — it stays in the menu behind the chevron either way.
+                Lucid can work in your repos on a Mac. Off just means it is not on the tab bar — it
+                stays in the menu behind the chevron either way.
               </UIText>
             }>
-            <Toggle
-              label="Show Code"
-              isOn={codeOn}
-              onIsOnChange={() => toggleTab(CODE_ROUTE)}
-            />
+            <Toggle label="Show Code" isOn={codeOn} onIsOnChange={() => toggleSlot(CODE_KEY)} />
           </Section>
 
           <Section
             title="Notifications"
             footer={
               <UIText>
-                For things assigned to you, and comments on what you own. Everything
-                shows up under Activity whether or not you allow these.
+                For things assigned to you, and comments on what you own. Everything shows up under
+                Activity whether or not you allow these.
               </UIText>
             }>
             <Button onPress={handleNotifications} modifiers={[buttonStyle('plain')]}>

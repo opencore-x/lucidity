@@ -11,7 +11,6 @@ import {
   HStack,
   VStack,
   Spacer,
-  Toggle,
 } from '@expo/ui/swift-ui';
 import {
   padding,
@@ -29,7 +28,6 @@ import {
 import { LARGE_TITLE_CONTENT_GAP } from '@/lib/headerConfig';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useTabSlots } from '@/hooks/useTabSlots';
-import { useNavPrefsStore } from '@/stores/navPrefsStore';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { useRouter } from 'expo-router';
 import { useEnvStore } from '@/stores/envStore';
@@ -53,12 +51,15 @@ const API_KEY_FOOTER =
 function NavRow({
   systemImage,
   label,
+  detail,
   accent,
   chevron,
   onPress,
 }: {
   systemImage: React.ComponentProps<typeof Image>['systemName'];
   label: string;
+  /** Secondary text before the chevron, the iOS "current value" idiom. */
+  detail?: string;
   accent: string;
   chevron: string;
   onPress: () => void;
@@ -74,6 +75,9 @@ function NavRow({
         />
         <Text>{label}</Text>
         <Spacer />
+        {detail ? (
+          <Text modifiers={[foregroundStyle(MUTED_GRAY), lineLimit(1)]}>{detail}</Text>
+        ) : null}
         <Image systemName="chevron.right" size={13} color={chevron} />
       </HStack>
     </Button>
@@ -109,15 +113,8 @@ function AccountRow({
       <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
         <Monogram name={name} handle={handle} avatarUrl={avatarUrl} size={54} />
         <VStack spacing={2} alignment="leading">
-          <Text modifiers={[font({ size: 19, weight: 'semibold' }), lineLimit(1)]}>
-            {name}
-          </Text>
-          <Text
-            modifiers={[
-              font({ size: 14 }),
-              foregroundStyle(MUTED_GRAY),
-              lineLimit(1),
-            ]}>
+          <Text modifiers={[font({ size: 19, weight: 'semibold' }), lineLimit(1)]}>{name}</Text>
+          <Text modifiers={[font({ size: 14 }), foregroundStyle(MUTED_GRAY), lineLimit(1)]}>
             {`@${handle}`}
           </Text>
         </VStack>
@@ -135,9 +132,10 @@ function AccountRow({
  * screen stays simple and internally consistent.
  */
 export default function SettingsScreen() {
-  const hiddenTabRoutes = useNavPrefsStore((s) => s.hiddenTabRoutes);
-  const { applicable: tabDestinations } = useTabSlots();
-  const toggleTab = useNavPrefsStore((s) => s.toggleTab);
+  // The row's own summary is the bar in its actual order — the one thing worth reading without
+  // opening the editor, and it doubles as confirmation that a change stuck.
+  const { destinations: barDestinations } = useTabSlots();
+  const barSummary = barDestinations.map((d) => d.label).join(', ');
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const router = useRouter();
@@ -178,9 +176,7 @@ export default function SettingsScreen() {
         ]}>
         {me?.handle ? (
           <Section
-            modifiers={[
-              listSectionMargins({ length: LARGE_TITLE_CONTENT_GAP, edges: 'top' }),
-            ]}>
+            modifiers={[listSectionMargins({ length: LARGE_TITLE_CONTENT_GAP, edges: 'top' })]}>
             <AccountRow
               name={me.name}
               handle={me.handle}
@@ -217,25 +213,27 @@ export default function SettingsScreen() {
         </Section>
 
         {/* Not everyone here is a developer. Someone who only files purchase requests has a
-            quarter of their tab bar pointing at a terminal, so the bar is theirs to set. Turning a
-            slot off moves it into the overflow menu rather than removing it, which is why this is
-            phrased as where a thing lives rather than whether you have it. */}
+            quarter of their tab bar pointing at a terminal, and someone who lives in Today has to
+            go through a menu to reach it — so the bar is theirs to arrange. A drill-in rather than
+            switches inline: it now carries an order and a live preview, which is more than a
+            settings group should try to hold.
+            The summary is the arrangement itself, which is the one thing worth seeing from here. */}
         <Section
-          title="Tab bar"
+          title="Appearance"
           footer={
             <Text>
-              Whatever you turn off still has a row in the menu behind the chevron, so nothing goes
-              missing.
+              Choose which destinations sit on the bar and in what order. Everything else stays in
+              the menu behind the chevron, so nothing goes missing.
             </Text>
           }>
-          {tabDestinations.filter((d) => !d.required).map((d) => (
-            <Toggle
-              key={d.route}
-              label={d.label}
-              isOn={!hiddenTabRoutes.includes(d.route)}
-              onIsOnChange={() => toggleTab(d.route)}
-            />
-          ))}
+          <NavRow
+            systemImage="rectangle.bottomthird.inset.filled"
+            label="Tab bar"
+            detail={barSummary}
+            accent={accent}
+            chevron={chevron}
+            onPress={() => router.push('/tab-bar')}
+          />
         </Section>
 
         <Section title="Collaboration">

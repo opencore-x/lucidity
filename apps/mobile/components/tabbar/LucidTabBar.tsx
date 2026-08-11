@@ -11,19 +11,9 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import {
-  ChevronsUpDown,
-  Flag,
-  FolderKanban,
-  Mic,
-  NotebookText,
-  Square,
-  Sun,
-  type LucideIcon,
-} from 'lucide-react-native';
-import { usePathname } from 'expo-router';
-import { useTabSlots } from '@/hooks/useTabSlots';
-import { BASE_MENU_ITEMS } from './MenuPanel';
+import { ChevronsUpDown, Square, type LucideIcon } from 'lucide-react-native';
+import { usePathname, useRouter } from 'expo-router';
+import { useTabSlots, type TabDestination } from '@/hooks/useTabSlots';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useTabBarStore } from '@/stores/tabBarStore';
 import GlassMaterial from './GlassMaterial';
@@ -85,26 +75,43 @@ import {
 const CIRCLE_TAB: PillTab = { icon: ChevronsUpDown, label: 'More' };
 
 /**
- * Menu destinations that have no tab of their own, keyed by their pathname.
+ * Which slot the bar should light, given where you're standing.
  *
- * Today, Milestones and Notes live inside the dashboard stack, so expo-router still counts the
- * Dashboard tab as active while you're parked on one — which would light Dash and leave no hint
- * you'd drilled past it. When the focused path is one of these, the chevron circle wears the
- * destination's icon instead and takes the highlight, so the bar always says where you are.
+ * Order matters and is the whole subtlety. A path is more specific than a route name — `/today`
+ * lives inside the `(dashboard)` stack, so standing on it leaves `(dashboard)` focused, and a
+ * name-first check would light Dash while you were plainly somewhere else. So: paths first, names
+ * only as the fallback for the four destinations that share the bare `/`.
  *
- * Projects belongs here now. It used to be deliberately absent because it had its own tab that
- * carried the cue by itself — Chat took that slot, so Projects became menu-only and without an
- * entry here its screen would light nothing at all and the bar would stop saying where you are.
- * Icons mirror MenuPanel's MENU_ITEMS; keep the two in step (the symptom of drift is only a
- * missing morph, never a crash).
+ * The circle is the answer whenever the destination you're on isn't on the bar — it wears that
+ * destination's icon and takes the highlight, so the bar always says where you are rather than
+ * lighting nothing (or, worse, lighting the tab you drilled out of).
  */
-const OVERFLOW_ICONS: Partial<Record<string, LucideIcon>> = {
-  '/today': Sun,
-  '/projects': FolderKanban,
-  '/milestones': Flag,
-  '/notes': NotebookText,
-  '/journal': Mic,
-};
+function resolveActiveSlot(
+  pathname: string,
+  activeName: string | undefined,
+  onBar: readonly TabDestination[],
+  offBar: readonly TabDestination[],
+  circleIndex: number
+): { activeTab: number; overflowIcon?: LucideIcon } {
+  const byPath = onBar.findIndex((d) => d.href === pathname);
+  if (byPath >= 0) return { activeTab: byPath };
+
+  const offBarByPath = offBar.find((d) => d.href === pathname);
+  if (offBarByPath) return { activeTab: circleIndex, overflowIcon: offBarByPath.icon };
+
+  // Only reached for the destinations whose path is bare `/`, where the route name is the one
+  // handle there is. Guarded on `!d.href` so a named-screen group (Chat, Projects) can't win here
+  // on a path that already failed to match it above.
+  if (activeName) {
+    const byName = onBar.findIndex((d) => d.route === activeName && !d.href);
+    if (byName >= 0) return { activeTab: byName };
+
+    const offBarByName = offBar.find((d) => d.route === activeName);
+    if (offBarByName) return { activeTab: circleIndex, overflowIcon: offBarByName.icon };
+  }
+
+  return { activeTab: circleIndex };
+}
 
 const LUCID_HALF = LUCID_BUTTON_SIZE / 2;
 const GLOW_SIZE = 120;
@@ -142,43 +149,29 @@ export function LucidTabBar({
   // Full focused path (`/notes`), not just the top-level tab name — the menu-only destinations are
   // pushed inside the dashboard stack, so the tab name alone can't tell them apart from Dash.
   const pathname = usePathname();
-  // undefined on any path that isn't a menu-only destination — OVERFLOW_ICONS is Partial, so the
-  // lookup's type admits the miss and the truthiness check below is honest.
-  const staticOverflowIcon = OVERFLOW_ICONS[pathname];
+  const router = useRouter();
 
   // Which slots are on the bar, and the geometry that follows from how many there are. Everything
   // downstream — glow seeding, drag hit-testing, the icons' collapse — reads this rather than a
-  // module constant, because turning Code off has to re-space the row.
-  const { destinations, slotRoutes, geometry, hidden: hiddenTabs } = useTabSlots();
+  // module constant, because the bar is whatever arrangement the person chose.
+  const { destinations, geometry, overflow } = useTabSlots();
   const { circleIndex, centerXs: slotCenterXs } = geometry;
   const tabs = React.useMemo<PillTab[]>(
     () => [...destinations.map((d) => ({ icon: d.icon, label: d.label })), CIRCLE_TAB],
     [destinations]
   );
 
-  // A destination whose slot is switched off is menu-only for as long as it stays off, so the
-  // circle wears its icon the same way it does for Notes or Journal. Without this the bar shows a
-  // bare chevron while you stand on Code and stops saying where you are.
-  // The panel is as tall as its list, and the list grows by one for every tab slot switched off.
-  const expandedHeight = menuHeight(BASE_MENU_ITEMS.length + hiddenTabs.length);
+  // The panel is as tall as its list, and the list is exactly what isn't on the bar.
+  const expandedHeight = menuHeight(overflow.length);
 
   const activeName = state.routes[state.index]?.name;
-  // A destination whose slot is switched off is menu-only for as long as it stays off, so the
-  // circle wears its icon the same way it does for Notes or Journal. Matched on the focused route
-  // name rather than the pathname: a tab group's segment is stripped from the URL, so standing on
-  // Code reads as `/` and a path match would never fire.
-  const overflowIcon =
-    staticOverflowIcon ?? hiddenTabs.find((d) => d.route === activeName)?.icon;
-  // On a menu-only destination the circle is the active slot (it wears that route's icon); Dash
-  // de-lights because you're past it, not on it. Otherwise the active slot is whichever owns the
-  // focused top-level route.
-  // A tab that's been switched off still focuses its route when you reach it from the menu, and
-  // then owns no slot — so the circle takes the highlight, exactly as it does for a menu-only
-  // destination. Without this the bar would light Dash while you stood on Code.
-  const activeTab =
-    overflowIcon || (activeName && !slotRoutes.includes(activeName))
-      ? circleIndex
-      : Math.max(0, slotRoutes.indexOf(activeName ?? ''));
+  const { activeTab, overflowIcon } = resolveActiveSlot(
+    pathname,
+    activeName,
+    destinations,
+    overflow,
+    circleIndex
+  );
 
   const toggleMenu = useCallback(() => {
     // Read the *target*, never `menuProgress` — that's a spring in flight, so two toggles landing
@@ -198,17 +191,29 @@ export function LucidTabBar({
     setIsMenuOpen(false);
   }, [menuProgress, menuTarget]);
 
-  // By route NAME rather than href, because a tab group's segment is stripped from the URL —
+  // One entry point for every way you can reach a destination — a slot tap, a drag committed on the
+  // pill, or a menu row — so the two kinds stay one concept at every call site.
+  //
+  // A tab group is switched by route NAME, because its segment is stripped from the URL:
   // `(code)/index.tsx` and `(search)/index.tsx` are both `/`, so there is no path that means "the
-  // Code tab". A menu row for a switched-off tab has to switch tabs, not navigate.
-  const goToTabRoute = useCallback(
-    (name: string) => {
-      const route = state.routes.find((r) => r.name === name);
-      if (!route) return;
-      // Unconditional: a tab committed by the pill's pan (rather than a slot tap) used to leave
-      // `isMenuOpen` true, so the screen-tall dismiss backdrop stayed mounted over the screen it
-      // had just navigated to and ate every touch — the app looked frozen but rendered fine.
+  // Code tab". Anything else has a real path and is navigated to.
+  const goToDestination = useCallback(
+    (d: TabDestination) => {
+      // Unconditional and first: a destination committed by the pill's pan (rather than a slot tap)
+      // used to leave `isMenuOpen` true, so the screen-tall dismiss backdrop stayed mounted over
+      // the screen it had just navigated to and ate every touch — the app looked frozen but
+      // rendered fine. Every early return below is a path that would have stranded it.
       closeMenu();
+
+      const route = d.route ? state.routes.find((r) => r.name === d.route) : undefined;
+      if (!route) {
+        // `navigate` rather than `push`: hopping Today → Notes → Today would otherwise stack three
+        // deep, so back needed as many presses as you'd made hops — which reads as a dead button.
+        if (!d.href || pathname === d.href) return;
+        router.navigate(d.href as Parameters<typeof router.navigate>[0]);
+        return;
+      }
+
       const event = navigation.emit({
         type: 'tabPress',
         target: route.key,
@@ -233,15 +238,15 @@ export function LucidTabBar({
       }
       navigation.navigate(route.name);
     },
-    [navigation, state.routes, state.index, closeMenu]
+    [navigation, state.routes, state.index, closeMenu, router, pathname]
   );
 
   const setActiveTab = useCallback(
     (index: number) => {
-      const name = slotRoutes[index];
-      if (name) goToTabRoute(name);
+      const d = destinations[index];
+      if (d) goToDestination(d);
     },
-    [slotRoutes, goToTabRoute]
+    [destinations, goToDestination]
   );
 
   // Android's back gesture should dismiss the menu before it unwinds navigation — an open
@@ -399,7 +404,7 @@ export function LucidTabBar({
           tabs={tabs}
           circleIndex={circleIndex}
           slotCenterXs={slotCenterXs}
-          onSelectHiddenTab={goToTabRoute}
+          onSelectDestination={goToDestination}
           triggerReservedWidth={geometry.triggerReservedWidth}
           activeTab={activeTab}
           overflowIcon={overflowIcon}
@@ -491,14 +496,17 @@ function usePillGestures(
   // Walked backwards rather than divided, because the slots are no longer a uniform grid: the
   // circle is narrower than a tab zone and sits in the middle of them, so there's no single
   // zone width to floor-divide by any more.
-  const detectAnyTab = useCallback((x: number) => {
-    'worklet';
-    if (x < TABS_START || x > PILL_WIDTH) return -1;
-    for (let i = slotCount - 1; i >= 0; i--) {
-      if (x >= slotStarts[i]) return i;
-    }
-    return -1;
-  }, [slotCount, slotStarts]);
+  const detectAnyTab = useCallback(
+    (x: number) => {
+      'worklet';
+      if (x < TABS_START || x > PILL_WIDTH) return -1;
+      for (let i = slotCount - 1; i >= 0; i--) {
+        if (x >= slotStarts[i]) return i;
+      }
+      return -1;
+    },
+    [slotCount, slotStarts]
+  );
 
   const panGesture = useMemo(() => {
     // 0ms long press catches the pressed state before the pan clears its minimum distance. Safe
