@@ -779,3 +779,24 @@ is 88 and every JumpRow tile occupies 112 — arithmetic against the constant is
 which over four tiles is a whole tile's worth, and the symptom is a horizontal row that overflows
 "impossibly" when the numbers say it fits. `squircleFootprint()` exists so nobody has to remember.
 Generalise: before sizing anything against a `frame` constant, check what follows it in the chain.
+
+**A `Host` scrolling under the nav bar shifts its own contents down, and lands on whatever RN
+laid out beneath it.** A host's *container* safe area is its frame's overlap with the screen's, so
+it changes on every frame the view spends crossing the bar. SwiftUI answers each change with an
+animated relayout, the RN scroll view knows nothing about it, and because a host doesn't clip, the
+content slides out of its frame and draws over the next section. Reported as "the section below the
+Deck collides with it while scrolling" — which points at padding or the gap constant, neither of
+which is involved, and both are provably fine the moment you stop scrolling. Fix is
+`ignoreSafeArea="container"` on the `Host`: a fixed-size host inside a scroll view wants its frame
+to be the whole layout. Exposure is any full-bleed `Host` in a scrolling RN tree; a page-style
+`TabView` is the greedy case, and `JumpRow`'s short host measured clean.
+
+Worth copying is how it was pinned, because eyeballing screenshots said "no bug" three times —
+the collision lasts ~6 frames and a still is almost never one of them. Record the scroll
+(`xcrun simctl io <udid> recordVideo`), split it (`ffmpeg -i v.mp4 -vf "crop=2:<h>:<x>:0"
+f%04d.png` — one column through both surfaces), and per frame walk that column for
+card-colour→background transitions. Every vertical gap in the page is a known constant (147px
+Deck→tile, 336px tile height, 123px tile→tile here), so "does any frame hold a gap that isn't in
+the set" is a one-line assertion over the whole scroll: 6 bad frames of 207 before, 0 of 428
+after. Require ~40px of surface above an edge or antialiased heading text registers as a card and
+invents failures.
