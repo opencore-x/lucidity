@@ -25,6 +25,22 @@ interface PendingInviteState {
   token: string | null;
   setPendingInvite: (token: string) => void;
   clearPendingInvite: () => void;
+
+  /**
+   * Whether the token has actually come back from SecureStore yet.
+   *
+   * Same guard, and same reason, as `hasHydrated` in `stores/navPrefsStore.ts` — keep the two in
+   * step. `persist` over an async storage rehydrates a tick or two AFTER the first render, so
+   * until this flips `token` reads `null` for everybody.
+   *
+   * This store fails the opposite way round to the onboarding one, which is why it looked
+   * harmless: the default is `null`, so a stale read *misses* a pending invite rather than acting
+   * on one that isn't there. Someone opens an invite link while signed out, signs in, and the
+   * redirect in `app/(tabs)/_layout.tsx` never fires — they land on the tabs wondering what
+   * happened to the link they were sent, which is the exact failure this store exists to prevent.
+   * The token survives, so a later mount would still catch it, but nothing guarantees there is one.
+   */
+  hasHydrated: boolean;
 }
 
 export const usePendingInviteStore = create<PendingInviteState>()(
@@ -33,10 +49,19 @@ export const usePendingInviteStore = create<PendingInviteState>()(
       token: null,
       setPendingInvite: (token) => set({ token }),
       clearPendingInvite: () => set({ token: null }),
+      hasHydrated: false,
     }),
     {
       name: 'lucidity-pending-invite',
       storage: createJSONStorage(() => secureStorage),
-    },
-  ),
+      // Describes this launch, not the invitation. Left in the persisted set it would be restored
+      // as `true` before it was true, which is the bug rather than the fix.
+      partialize: ({ token }) => ({ token }),
+      // Fires on failure as well as success — a guard waiting on a rehydrate that never lands is
+      // an app that never gets past the splash screen.
+      onRehydrateStorage: () => () => {
+        usePendingInviteStore.setState({ hasHydrated: true });
+      },
+    }
+  )
 );
