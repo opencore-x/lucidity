@@ -2,6 +2,7 @@ import * as React from 'react';
 import {
   View,
   ActivityIndicator,
+  useWindowDimensions,
   type NativeSyntheticEvent,
   type TextInputChangeEventData,
 } from 'react-native';
@@ -31,6 +32,9 @@ import {
   scrollDismissesKeyboard,
   padding,
   buttonStyle,
+  listRowInsets,
+  listRowBackground,
+  listRowSeparator,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
@@ -40,14 +44,32 @@ import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { SwipeableTaskRow } from '@/components/native/SwipeableTaskRow';
 import { TaskComposer } from '@/components/native/TaskComposer';
 import { ListBottomInset } from '@/components/native/ListBottomInset';
+import {
+  JumpRowContent,
+  SQUIRCLE_GAP,
+  SQUIRCLE_SIZE,
+  type Destination,
+} from '@/components/native/deck/JumpRow';
 import { useTasks, useCreateTask } from '@/hooks/useTasks';
 import { useProjects } from '@/hooks/useProjects';
 import { useOrganizations } from '@/hooks/useOrganizations';
 import { Monogram } from '@/components/native/Monogram';
 import { OrgRoleChip } from '@/components/native/OrgChips';
+import { INBOX_PROJECT_ID } from '@/utils/helpers';
 import type { Task, Project } from '@lucidity/shared';
 
 const MUTED_GRAY = '#8E8E93';
+const ICON_BLUE = '#0A84FF';
+
+/**
+ * The side margin an `insetGrouped` List puts around its cards, measured on an iPhone 17 Pro.
+ *
+ * Needed because the shortcut row's scroll viewport is the card, not the screen — a `List` clamps
+ * a negative `listRowInsets` back to zero, so there's no bleeding out past it. Four full-size
+ * tiles overflow that width by ~20pt with nothing peeking to say the row scrolls, so the tiles
+ * are sized down to fit instead.
+ */
+const LIST_CARD_INSET = 18;
 
 // @expo/ui's SwiftUI List rebuilds its whole tree synchronously on the JS thread
 // (no virtualization). Cap rendered matches so a broad query ("task") can't freeze
@@ -83,11 +105,25 @@ function ProjectResultRow({
   );
 }
 
-export default function SearchScreen() {
+/**
+ * Tasks — the search screen's second job became its first one.
+ *
+ * It was "Search": a bare search bar over a Recent list, reachable from a magnifying glass on
+ * the bar. Two things were wrong with that. Nothing in the app said what else was task-shaped
+ * (Today, Projects, Milestones and the Inbox were all behind the overflow chevron or a
+ * Dashboard scroll), and there was nowhere to just write a task down — capture meant landing
+ * on a list that had a composer and creating it there, which files it somewhere by accident.
+ *
+ * So the screen leads with the shortcut row and a capture line, and searching is what you do
+ * when you already know what you're looking for. The search bar stays visible either way
+ * (`hideWhenScrolling: false`) — it's still the fastest thing on the screen.
+ */
+export default function TasksScreen() {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
-  const { scrollModifier, headerTitle } = useCollapsingTitle('Search');
+  const { scrollModifier, headerTitle } = useCollapsingTitle('Tasks');
   const router = useRouter();
+  const { width: windowWidth } = useWindowDimensions();
 
   const { data: tasks = [], isLoading: tasksLoading, refetch: refetchTasks } = useTasks();
   const {
@@ -171,13 +207,68 @@ export default function SearchScreen() {
     return counts;
   }, [tasks]);
 
-  // Native iOS search bar (UISearchController) rendered in the nav area via the Stack
-  // header. autoFocus makes iOS focus it and open the keyboard when the screen appears —
-  // reliable where a custom TextField in a List under a native search-role tab was not.
+  /**
+   * The four task-shaped places, with the two counts that mean something.
+   *
+   * Today's number is overdue plus due-today — the same arithmetic that screen does, so the
+   * tile can't disagree with what you find when you tap it. Inbox is undated *and* unfiled:
+   * a task with a due date is Today's problem, so counting it here would double-count the
+   * one thing the row is meant to make obvious.
+   */
+  const destinations = React.useMemo<Destination[]>(() => {
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const todayEnd = new Date(todayStart);
+    todayEnd.setDate(todayEnd.getDate() + 1);
+
+    let dueCount = 0;
+    let inboxCount = 0;
+    for (const t of tasks) {
+      if (t.parentTaskId || t.status === 'completed') continue;
+      if (t.dueDate) {
+        if (new Date(t.dueDate) < todayEnd) dueCount += 1;
+      } else if (!t.projectId) {
+        inboxCount += 1;
+      }
+    }
+
+    return [
+      { id: 'today', label: 'Today', icon: 'sun.max.fill', href: '/today', count: dueCount },
+      {
+        id: 'inbox',
+        label: 'Inbox',
+        icon: 'tray.fill',
+        href: `/project/${INBOX_PROJECT_ID}`,
+        count: inboxCount,
+      },
+      { id: 'projects', label: 'Projects', icon: 'folder.fill', href: '/projects' },
+      { id: 'milestones', label: 'Milestones', icon: 'flag.fill', href: '/milestones' },
+    ];
+  }, [tasks]);
+
+  // Never larger than the Dashboard's tile, so the two rows match wherever there's room; smaller
+  // only when the row would otherwise overflow the card, which on a phone it does at four tiles.
+  const tileSize = React.useMemo(() => {
+    const rowWidth = windowWidth - LIST_CARD_INSET * 2;
+    const gaps = SQUIRCLE_GAP * (destinations.length - 1);
+    return Math.min(SQUIRCLE_SIZE, Math.floor((rowWidth - gaps) / destinations.length));
+  }, [windowWidth, destinations.length]);
+
+  // Native iOS search bar (UISearchController) rendered in the nav area via the Stack header.
+  //
+  // `placement: 'stacked'` is load-bearing, not a preference. The default is `automatic`, and
+  // on iOS 26 UIKit reads that as `integrated` — the field goes on the TRAILING EDGE of the nav
+  // bar, where this screen's headerRight glass tray already is, so it collapses to nothing and
+  // the bar looks like it has no search at all. `stacked` is the classic placement under the
+  // large title.
+  //
+  // No autoFocus any more (it was added in 49df193 / 1b90450, when this screen was only a search
+  // field). Grabbing the keyboard on appear now covers the shortcuts and the capture row — the
+  // two things the screen exists to show you before you've decided to search.
   const searchBarOptions = React.useMemo(
     () => ({
-      placeholder: 'search',
-      autoFocus: true,
+      placeholder: 'Search tasks, projects, orgs',
+      placement: 'stacked' as const,
       hideWhenScrolling: false,
       onChangeText: (e: NativeSyntheticEvent<TextInputChangeEventData>) => {
         const text = e.nativeEvent.text;
@@ -198,6 +289,14 @@ export default function SearchScreen() {
     [createTask]
   );
 
+  // Straight from whatever you typed. The new task's title is the query, so it immediately
+  // matches the filter and appears in the results underneath — no need to reach into the
+  // uncontrolled search bar to clear it, and you get to see that it landed.
+  const trimmedQuery = query.trim();
+  const createFromQuery = React.useCallback(() => {
+    if (trimmedQuery) createTask.mutate({ title: trimmedQuery });
+  }, [createTask, trimmedQuery]);
+
   const headerRight = React.useCallback(
     () => (
       <View style={layout.row}>
@@ -214,7 +313,7 @@ export default function SearchScreen() {
     return (
       <>
         <Stack.Screen
-          options={{ title: 'Search', headerRight, headerSearchBarOptions: searchBarOptions }}
+          options={{ title: 'Tasks', headerRight, headerSearchBarOptions: searchBarOptions }}
         />
         <View style={[layout.center, { backgroundColor: COLORS[scheme].background }]}>
           <ActivityIndicator size="large" />
@@ -223,7 +322,7 @@ export default function SearchScreen() {
     );
   }
 
-  const hasQuery = query.trim().length > 0;
+  const hasQuery = trimmedQuery.length > 0;
   const noResults =
     hasQuery &&
     filteredTasks.length === 0 &&
@@ -234,7 +333,7 @@ export default function SearchScreen() {
     <>
       <Stack.Screen
         options={{
-          title: 'Search',
+          title: 'Tasks',
           headerRight,
           headerSearchBarOptions: searchBarOptions,
           headerTitle,
@@ -313,27 +412,87 @@ export default function SearchScreen() {
                       modifiers={[
                         foregroundStyle(MUTED_GRAY),
                         frame({ maxWidth: Infinity, alignment: 'center' }),
-                        padding({ vertical: 48 }),
+                        padding({ vertical: 32 }),
                       ]}>
-                      {`No results for "${query.trim()}"`}
+                      {`No results for "${trimmedQuery}"`}
                     </UIText>
                   ) : null}
+
+                  {/* Offered whether or not anything matched. Coming up empty is the obvious
+                      moment for it, but "I searched, it exists, and I still want a second one"
+                      is just as common — and a button that appears only on failure is one
+                      nobody learns is there. */}
+                  <Section>
+                    <Button onPress={createFromQuery} modifiers={[buttonStyle('plain')]}>
+                      <HStack
+                        spacing={10}
+                        modifiers={[
+                          frame({ maxWidth: Infinity, alignment: 'leading' }),
+                          contentShape(shapes.rectangle()),
+                        ]}>
+                        <Image systemName="plus.circle.fill" size={20} color={ICON_BLUE} />
+                        <UIText modifiers={[lineLimit(1), foregroundStyle(ICON_BLUE)]}>
+                          {`Create task "${trimmedQuery}"`}
+                        </UIText>
+                        <Spacer />
+                      </HStack>
+                    </Button>
+                  </Section>
                 </>
               ) : (
-                <Section title="Recent">
-                  {recentTasks.length > 0 ? (
-                    recentTasks.map(renderTaskRow)
-                  ) : (
-                    <UIText
-                      modifiers={[
-                        foregroundStyle(MUTED_GRAY),
-                        frame({ maxWidth: Infinity, alignment: 'center' }),
-                        padding({ vertical: 48 }),
-                      ]}>
-                      No tasks yet
-                    </UIText>
-                  )}
-                </Section>
+                <>
+                  {/* The shortcut row, as a transparent full-bleed list row rather than its own
+                      Host — the tiles are the same SwiftUI squircles the Dashboard draws, so the
+                      two screens read as one app, and they scroll with the results instead of
+                      pinning above them. */}
+                  <Section
+                    modifiers={[
+                      listRowInsets({ top: 4, leading: 0, bottom: 0, trailing: 0 }),
+                      listRowBackground('#00000000'),
+                      listRowSeparator('hidden'),
+                    ]}>
+                    <JumpRowContent
+                      inset={0}
+                      destinations={destinations}
+                      tileSize={tileSize}
+                    />
+                  </Section>
+
+                  {/* Capture, on the screen you land on. The header's + does the same thing,
+                      but a glass button in the nav bar is not where anyone looks to write
+                      something down — and a task typed here has no project and no date, which
+                      is exactly right for a thought you haven't decided about yet. It lands in
+                      the Inbox tile above, whose count is then the reminder to file it. */}
+                  <Section>
+                    <Button onPress={handleCreateTask} modifiers={[buttonStyle('plain')]}>
+                      <HStack
+                        spacing={10}
+                        modifiers={[
+                          frame({ maxWidth: Infinity, alignment: 'leading' }),
+                          contentShape(shapes.rectangle()),
+                        ]}>
+                        <Image systemName="plus.circle.fill" size={20} color={ICON_BLUE} />
+                        <UIText modifiers={[foregroundStyle(MUTED_GRAY)]}>Add a task…</UIText>
+                        <Spacer />
+                      </HStack>
+                    </Button>
+                  </Section>
+
+                  <Section title="Recent">
+                    {recentTasks.length > 0 ? (
+                      recentTasks.map(renderTaskRow)
+                    ) : (
+                      <UIText
+                        modifiers={[
+                          foregroundStyle(MUTED_GRAY),
+                          frame({ maxWidth: Infinity, alignment: 'center' }),
+                          padding({ vertical: 48 }),
+                        ]}>
+                        No tasks yet
+                      </UIText>
+                    )}
+                  </Section>
+                </>
               )}
               <ListBottomInset />
             </List>

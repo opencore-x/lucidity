@@ -10,11 +10,15 @@ import {
   contentShape,
   shapes,
   onTapGesture,
+  lineLimit,
+  minimumScaleFactor,
 } from '@/lib/ui/modifiers';
-import { CARD_BG, CARD_FG } from './CardShell';
+import { CARD_BG, CARD_FG, CARD_FG_MUTED } from './CardShell';
 
 export const SQUIRCLE_SIZE = 88;
 export const SQUIRCLE_RADIUS = 20;
+/** Gap between tiles. Exported so a caller sizing tiles to a known width can do the arithmetic. */
+export const SQUIRCLE_GAP = 12;
 /** Same charcoal as the Deck cards — the shortcuts read as siblings of the board above them. */
 const TILE_BG = CARD_BG;
 const TILE_FG = CARD_FG;
@@ -23,7 +27,22 @@ export const JUMP_ROW_HEIGHT = SQUIRCLE_SIZE + 8;
 
 type SFSymbol = React.ComponentProps<typeof Image>['systemName'];
 
-export type Destination = { id: string; label: string; icon: SFSymbol; href: string };
+export type Destination = {
+  id: string;
+  label: string;
+  icon: SFSymbol;
+  href: string;
+  /**
+   * Optional number in the tile's top-right corner.
+   *
+   * It means "this many things want you", not "this many things exist" — so Today carries
+   * its overdue-plus-due-today count and Inbox its unfiled count, while Projects and
+   * Milestones carry nothing. A tile that always shows a number stops being read after a
+   * week; one that only shows a number when there's something to do keeps its meaning.
+   * Zero is treated as absent for the same reason.
+   */
+  count?: number;
+};
 
 /**
  * The three ways to group your tasks (#320).
@@ -76,23 +95,52 @@ export function JumpRow({
   /** Defaults to the task groupings; pass `CAPTURE_DESTINATIONS` for the capture row. */
   destinations?: Destination[];
 }) {
+  return (
+    <Host style={{ height: JUMP_ROW_HEIGHT }} colorScheme={scheme}>
+      <JumpRowContent inset={inset} destinations={destinations} />
+    </Host>
+  );
+}
+
+/**
+ * The row without its `Host`, for callers that are already inside a SwiftUI tree.
+ *
+ * The Tasks screen renders this as a row of its `List` (transparent background, zero row
+ * insets) so the shortcuts sit above the results in the same scroll view. A nested `Host`
+ * can't do that — it would be a React Native view inside a SwiftUI list, which is the
+ * arrangement that red-screens.
+ */
+export function JumpRowContent({
+  inset,
+  destinations = DESTINATIONS,
+  tileSize = SQUIRCLE_SIZE,
+}: {
+  inset: number;
+  destinations?: Destination[];
+  /**
+   * Shrink the tiles so a known number of them fit a known width. Only worth passing where the
+   * row can't bleed to the screen edge — inside a `List` row the viewport is the section card,
+   * and four full-size tiles overflow it with nothing peeking to say the row scrolls.
+   */
+  tileSize?: number;
+}) {
   const router = useRouter();
 
   return (
-    <Host style={{ height: JUMP_ROW_HEIGHT }} colorScheme={scheme}>
-      <ScrollView axes="horizontal" showsIndicators={false}>
-        <HStack spacing={12} modifiers={[padding({ horizontal: inset, vertical: 4 })]}>
-          {destinations.map((d) => (
-            <Squircle
-              key={d.id}
-              label={d.label}
-              icon={d.icon}
-              onPress={() => router.push(d.href as Parameters<typeof router.push>[0])}
-            />
-          ))}
-        </HStack>
-      </ScrollView>
-    </Host>
+    <ScrollView axes="horizontal" showsIndicators={false}>
+      <HStack spacing={SQUIRCLE_GAP} modifiers={[padding({ horizontal: inset, vertical: 4 })]}>
+        {destinations.map((d) => (
+          <Squircle
+            key={d.id}
+            label={d.label}
+            icon={d.icon}
+            count={d.count}
+            size={tileSize}
+            onPress={() => router.push(d.href as Parameters<typeof router.push>[0])}
+          />
+        ))}
+      </HStack>
+    </ScrollView>
   );
 }
 
@@ -101,10 +149,14 @@ export function JumpRow({
 function Squircle({
   label,
   icon,
+  count,
+  size = SQUIRCLE_SIZE,
   onPress,
 }: {
   label: string;
   icon: SFSymbol;
+  count?: number;
+  size?: number;
   onPress: () => void;
 }) {
   return (
@@ -112,7 +164,7 @@ function Squircle({
       alignment="leading"
       spacing={0}
       modifiers={[
-        frame({ width: SQUIRCLE_SIZE, height: SQUIRCLE_SIZE, alignment: 'topLeading' }),
+        frame({ width: size, height: size, alignment: 'topLeading' }),
         padding({ all: 12 }),
         // Explicit rounded background rather than `glassEffect`. On device both glassEffect's own
         // `shape: 'roundedRectangle'` and a following `clipShape` rendered hard square corners —
@@ -122,9 +174,25 @@ function Squircle({
         contentShape(shapes.roundedRectangle({ cornerRadius: SQUIRCLE_RADIUS, roundedCornerStyle: 'continuous' })),
         onTapGesture(onPress),
       ]}>
-      <Image systemName={icon} size={19} color={TILE_FG} />
+      <HStack modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+        <Image systemName={icon} size={19} color={TILE_FG} />
+        <Spacer />
+        {count ? (
+          <Text modifiers={[font({ size: 15, weight: 'semibold' }), foregroundStyle(CARD_FG_MUTED)]}>
+            {String(count)}
+          </Text>
+        ) : null}
+      </HStack>
       <Spacer />
-      <Text modifiers={[font({ size: 13, weight: 'semibold' }), foregroundStyle(TILE_FG)]}>
+      {/* Shrink-to-fit rather than wrap: "Milestones" is a hair wider than a tile's inner width,
+          and a two-line label pushes the icon row off the top of the squircle. */}
+      <Text
+        modifiers={[
+          font({ size: 13, weight: 'semibold' }),
+          foregroundStyle(TILE_FG),
+          lineLimit(1),
+          minimumScaleFactor(0.75),
+        ]}>
         {label}
       </Text>
     </VStack>
