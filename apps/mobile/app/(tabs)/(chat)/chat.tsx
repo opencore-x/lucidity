@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View } from 'react-native';
+import { View, ActivityIndicator } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import {
   Host,
@@ -9,6 +9,7 @@ import {
   VStack,
   Image,
   Text as UIText,
+  ContentUnavailableView,
 } from '@expo/ui/swift-ui';
 import { useCollapsingTitle } from '@/lib/collapsingTitle';
 import {
@@ -27,6 +28,7 @@ import {
 import { LARGE_TITLE_CONTENT_GAP } from '@/lib/headerConfig';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
+import { COLORS } from '@/lib/theme';
 import { UserMenu } from '@/components/user-menu';
 import { ListBottomInset } from '@/components/native/ListBottomInset';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
@@ -185,6 +187,44 @@ export default function ChatScreen() {
     );
   }
 
+  // Ahead of the empty state, or a cold load renders "No conversations" for as long as the
+  // fetch takes and then swaps it out — which reads as your threads having disappeared.
+  if (conversations.isLoading || pending.isLoading) {
+    return (
+      <>
+        <Stack.Screen options={{ title: 'Chat', headerRight }} />
+        <View style={[layout.center, { backgroundColor: COLORS[scheme].background }]}>
+          <ActivityIndicator size="large" />
+        </View>
+      </>
+    );
+  }
+
+  // Same slab the Activity feed had: an insetGrouped Section draws its grey card whatever you
+  // put in it, so one line of "connect with someone" came out as a big empty panel with text
+  // floating in the middle of it. ContentUnavailableView on the bare background instead.
+  //
+  // Only when there is genuinely nothing. A pending request is content — replacing the screen
+  // would hide the one thing you can act on — and `isError` is excluded because a failed fetch
+  // must never render as "you know nobody"; that stays in the list below, where it's surfaced
+  // as an error.
+  if (!conversations.isError && rows.length === 0 && requests.length === 0) {
+    return (
+      <>
+        {/* headerRight stays: the add-person button is the only route to the connections
+            screen, and this is exactly the state where you need it. */}
+        <Stack.Screen options={{ title: 'Chat', headerRight }} />
+        <Host style={{ flex: 1 }} colorScheme={scheme}>
+          <ContentUnavailableView
+            title="No conversations"
+            systemImage="bubble.left.and.bubble.right"
+            description="Find someone by @handle and send a connection request — once they accept, your thread shows up here."
+          />
+        </Host>
+      </>
+    );
+  }
+
   return (
     <>
       {/* Native large title, which collapses correctly as long as the `Host` is this
@@ -207,7 +247,17 @@ export default function ChatScreen() {
                 title={`Requests (${requests.length})`}
                 modifiers={[
                   listSectionMargins({ length: LARGE_TITLE_CONTENT_GAP, edges: 'top' }),
-                ]}>
+                ]}
+                // Said here rather than in an empty Conversations section below, which would
+                // be the same grey slab again. A footer is a line of text under the card, not
+                // a card of its own — and it sits next to the rows you'd act on to fix it.
+                footer={
+                  rows.length === 0 && !conversations.isError ? (
+                    <UIText modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 13 })]}>
+                      Accept a request to start chatting.
+                    </UIText>
+                  ) : undefined
+                }>
                 {requests.map((r) => (
                   <RequestRow
                     key={r.id}
@@ -218,8 +268,13 @@ export default function ChatScreen() {
               </Section>
             ) : null}
 
-            {/* Carries the gap only when Requests isn't above it — the air belongs under
-                the large title, not between two sections. */}
+            {/* Nothing to show and nothing to say — the requests footer above already said it,
+                and an empty section here is the slab this screen was fixed to stop drawing.
+                Reachable only with requests present; with none, the whole screen is the
+                ContentUnavailableView above. */}
+            {conversations.isError || rows.length > 0 ? (
+            /* Carries the gap only when Requests isn't above it — the air belongs under
+               the large title, not between two sections. */
             <Section
               title="Conversations"
               modifiers={
@@ -250,7 +305,7 @@ export default function ChatScreen() {
                       : 'Unknown error'}
                   </UIText>
                 </VStack>
-              ) : rows.length > 0 ? (
+              ) : (
                 rows.map((conversation) => (
                   <ConversationRow
                     key={conversation.id}
@@ -258,19 +313,9 @@ export default function ChatScreen() {
                     onPress={() => router.push(`/chat/${conversation.id}`)}
                   />
                 ))
-              ) : (
-                <UIText
-                  modifiers={[
-                    foregroundStyle(MUTED_GRAY),
-                    frame({ maxWidth: Infinity, alignment: 'center' }),
-                    padding({ vertical: 48 }),
-                  ]}>
-                  {requests.length > 0
-                    ? 'Accept a request to start chatting'
-                    : 'Connect with someone to start chatting'}
-                </UIText>
               )}
             </Section>
+            ) : null}
 
             <ListBottomInset />
           </List>
