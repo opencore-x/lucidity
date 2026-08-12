@@ -820,3 +820,32 @@ Deck→tile, 336px tile height, 123px tile→tile here), so "does any frame hold
 the set" is a one-line assertion over the whole scroll: 6 bad frames of 207 before, 0 of 428
 after. Require ~40px of surface above an edge or antialiased heading text registers as a card and
 invents failures.
+
+**A modifier array that changes LENGTH kills every `RNHostView` under it — silently, with no
+error.** Symptom: the Squad board renders its SwiftUI half (the "Put a squad on <repo>" glass card,
+the lead row) and the RN pile of worker cards is simply absent — a mostly-blank screen, and then
+sending a message "does nothing" because the worker it spawns is a card on that dead pile. Nothing
+in `FleetBoard`, `FleetPile` or `RNHostView` is wrong, and the pile renders perfectly on a cold
+launch, so it reads as a Reanimated/SVG/`matchContents` problem. The cause is one conditional spread
+two files away, on the `ScrollView` in `ChatSurface`:
+`...(transcriptOverride ? [] : [scrollPosition(...)])`. Growing or shrinking that array rebuilds the
+view on the SwiftUI side, and an `RNHostView` anywhere below does not survive the rebuild — it comes
+back mounted, sized, and empty. Modifier *values* may change freely (`defaultScrollAnchor('top')` vs
+`'bottom'` is fine, verified); the array's *shape* may not. Gate on a view, never on the array — the
+`scrollPosition` is now unconditional and the jump-to-newest arrow it serves carries the chat-only
+gate instead.
+
+What made it look like a cold-launch-only cosmetic bug is that `activeMode` flips *after* mount in
+ordinary use: `modeFor` reads a persisted store (hydration race) and then downgrades in-place →
+worktree again when the daemon's repo list arrives with `allowInPlace: false`. Either flip hands
+`ChatSurface` a `transcriptOverride` it didn't have at mount, so the board dies on a normal launch
+while a cold launch that was already in Squad looks fine.
+
+How to tell this class apart in a hurry, because three plausible theories cost the most time here:
+put a `backgroundColor` on the RN root and count elements with `idb ui describe-all` rather than
+squinting at screenshots. Present-but-invisible (an entering animation stuck at `opacity: 0`) still
+lists its `Text` children; a dead host lists nothing at all. And bisect with a `setTimeout` that
+forces the transition — `useState(false)` + a 6s flip reproduces a daemon-gated mode switch with no
+daemon, which is the only way to test this while another device owns the room. Both "the host
+doesn't re-render after mount" and "a late-mounted host is dead" are wrong, and both are one
+two-minute experiment to rule out.
