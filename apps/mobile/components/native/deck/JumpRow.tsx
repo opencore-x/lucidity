@@ -45,15 +45,26 @@ export type Destination = {
   id: string;
   label: string;
   icon: SFSymbol;
-  href: string;
+  /** Where the tile goes. Omit it for a tile that acts on this screen instead — see `onPress`. */
+  href?: string;
+  /**
+   * Do something here rather than navigate (the Tasks screen's "Add task" tile opens the
+   * composer). Takes precedence over `href`; one or the other has to be set.
+   */
+  onPress?: () => void;
+  /** Icon colour, for a tile that wants to read as an action rather than a place. */
+  tint?: string;
   /**
    * Optional number in the tile's top-right corner.
    *
-   * It means "this many things want you", not "this many things exist" — so Today carries
-   * its overdue-plus-due-today count and Inbox its unfiled count, while Projects and
-   * Milestones carry nothing. A tile that always shows a number stops being read after a
-   * week; one that only shows a number when there's something to do keeps its meaning.
-   * Zero is treated as absent for the same reason.
+   * The rule is that a tile's number is the arithmetic its own destination does, so it can never
+   * disagree with what you find when you tap it — Today is overdue-plus-due-today, Inbox is every
+   * unfiled open task, Projects and Milestones are what those screens list. Zero is treated as
+   * absent, which is the whole of the "don't show a number for nothing" idea that survives.
+   *
+   * That last part is a change: these used to mean "this many things want you", on the theory
+   * that a tile which always shows a number stops being read. Consistency won — a row where two
+   * tiles are numbered and two aren't reads as data missing, not as restraint.
    */
   count?: number;
 };
@@ -149,8 +160,11 @@ export function JumpRowContent({
             label={d.label}
             icon={d.icon}
             count={d.count}
+            tint={d.tint}
             size={tileSize}
-            onPress={() => router.push(d.href as Parameters<typeof router.push>[0])}
+            onPress={
+              d.onPress ?? (() => router.push(d.href as Parameters<typeof router.push>[0]))
+            }
           />
         ))}
       </HStack>
@@ -164,12 +178,14 @@ function Squircle({
   label,
   icon,
   count,
+  tint,
   size = SQUIRCLE_SIZE,
   onPress,
 }: {
   label: string;
   icon: SFSymbol;
   count?: number;
+  tint?: string;
   size?: number;
   onPress: () => void;
 }) {
@@ -189,7 +205,7 @@ function Squircle({
         onTapGesture(onPress),
       ]}>
       <HStack modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-        <Image systemName={icon} size={19} color={TILE_FG} />
+        <Image systemName={icon} size={19} color={tint ?? TILE_FG} />
         <Spacer />
         {count ? (
           <Text modifiers={[font({ size: 15, weight: 'semibold' }), foregroundStyle(CARD_FG_MUTED)]}>
