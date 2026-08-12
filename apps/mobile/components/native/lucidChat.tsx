@@ -1615,6 +1615,13 @@ export function ChatSurface({
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
       <ZStack alignment="bottom" modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
+        {/* This modifier list must keep the SAME LENGTH for the surface's whole life. A modifier
+            that spreads in and out rebuilds the ScrollView on the SwiftUI side, and an `RNHostView`
+            anywhere below it does not survive that rebuild — it comes back with no RN content and
+            no error. That is what emptied the Squad board whenever `transcriptOverride` arrived
+            after mount (`modeFor` flips in-place → worktree on store hydration and again when the
+            daemon's repo list says `allowInPlace: false`). Values may change freely; the shape
+            may not. Gate on a view, never on the array. */}
         <ScrollView
           modifiers={[
             frame({ maxWidth: Infinity, maxHeight: Infinity }),
@@ -1624,11 +1631,10 @@ export function ChatSurface({
             scrollDismissesKeyboard('interactively'),
             onScrollPhaseChange(onScroll),
             // Bottom-anchored so it agrees with `defaultScrollAnchor('bottom')` rather than fighting
-            // it (GH #116). Chat only — the top-anchored board has no scroll-to-bottom arrow and a
-            // bottom binding would fight its 'top' default anchor.
-            ...(transcriptOverride
-              ? []
-              : [scrollPosition(scrollTarget, { anchor: 'bottom' })]),
+            // it (GH #116). Unconditional per the note above. It costs the board nothing: the
+            // binding holds null until the jump-to-newest arrow writes it, and that arrow is the
+            // thing gated to chat now — so the board's 'top' anchor has nothing to fight.
+            scrollPosition(scrollTarget, { anchor: 'bottom' }),
           ]}>
           {/* `scrollTargetLayout` registers this stack's children as scroll targets; only the
               trailing Spacer carries an `id()`, so no per-message ids and no extra view per bubble. */}
@@ -1810,7 +1816,12 @@ export function ChatSurface({
                 {/* Between silence and stop: it comes and goes with the scroll, so it doesn't get
                   the thumb's spot, and each of the three unmounts when it has nothing to do — so
                   whatever IS live sits nearest the thumb. */}
-                <JumpToNewestFab scheme={scheme} endInView={endInView} onPress={scrollToBottom} />
+                {/* Chat only. The board is top-anchored and has no "newest" to jump to, and this
+                    is where that gate belongs — it used to live on the ScrollView's modifier list,
+                    which is exactly the thing that must not change shape (see the note there). */}
+                {transcriptOverride ? null : (
+                  <JumpToNewestFab scheme={scheme} endInView={endInView} onPress={scrollToBottom} />
+                )}
                 {/* Below the rest, so the most urgent control is nearest the thumb. Only while the
                   keyboard is up — the tab bar carries stop the rest of the time; see the fab's
                   own note. */}
