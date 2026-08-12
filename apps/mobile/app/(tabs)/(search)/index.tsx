@@ -54,6 +54,7 @@ import {
 } from '@/components/native/deck/JumpRow';
 import { useTasks, useCreateTask } from '@/hooks/useTasks';
 import { useProjects } from '@/hooks/useProjects';
+import { useAllMilestones } from '@/hooks/useMilestones';
 import { useOrganizations } from '@/hooks/useOrganizations';
 import { Monogram } from '@/components/native/Monogram';
 import { OrgRoleChip } from '@/components/native/OrgChips';
@@ -139,6 +140,9 @@ export default function TasksScreen() {
   const createTask = useCreateTask();
 
   const projects = React.useMemo(() => allProjects.filter((p) => !p.isArchived), [allProjects]);
+  // Only for the Milestones tile's count. Shares the ['milestones'] cache with the Milestones
+  // screen, so it's one request on a cold landing and free after that.
+  const { data: milestones = [] } = useAllMilestones();
   const { data: orgs = [] } = useOrganizations();
   const isLoading = tasksLoading || projectsLoading;
 
@@ -212,15 +216,23 @@ export default function TasksScreen() {
     return counts;
   }, [tasks]);
 
+  // Declared above `destinations`, which puts it on the leading tile — a `const` referenced before
+  // its own declaration is a ReferenceError, not a hoisted binding.
+  const handleCreateTask = React.useCallback(() => setComposing(true), []);
+
   /**
-   * The four task-shaped places, with the two counts that mean something.
+   * Capture, then the four task-shaped places, each carrying its own count.
    *
-   * Each number is the arithmetic its own destination does, so a tile can't disagree with what
+   * Every number is the arithmetic its own destination does, so a tile can't disagree with what
    * you find when you tap it — Today is overdue plus due-today, Inbox is every open root task
-   * with no project. An undated task due today is therefore counted twice, which is fine and in
-   * fact true: it is both due and unfiled. Excluding it from Inbox to avoid that made the tile
-   * read 20 against the Inbox screen's own "Active 22", which is the mismatch that actually
-   * confuses people.
+   * with no project, Projects and Milestones are what those two screens list. An undated task due
+   * today is therefore counted twice, which is fine and in fact true: it is both due and unfiled.
+   * Excluding it from Inbox to avoid that made the tile read 20 against the Inbox screen's own
+   * "Active 22", which is the mismatch that actually confuses people.
+   *
+   * Add task leads rather than sitting in its own row below. It's the same destination as the
+   * header's +, and putting it first means the thing you came to do is the first thing under your
+   * thumb instead of a full-width bar that spent a whole row saying it.
    */
   const destinations = React.useMemo<Destination[]>(() => {
     const todayStart = new Date();
@@ -237,6 +249,13 @@ export default function TasksScreen() {
     }
 
     return [
+      {
+        id: 'add',
+        label: 'Add task',
+        icon: 'plus',
+        onPress: handleCreateTask,
+        tint: ICON_BLUE,
+      },
       { id: 'today', label: 'Today', icon: 'sun.max.fill', href: '/today', count: dueCount },
       {
         id: 'inbox',
@@ -245,10 +264,22 @@ export default function TasksScreen() {
         href: `/project/${INBOX_PROJECT_ID}`,
         count: inboxCount,
       },
-      { id: 'projects', label: 'Projects', icon: 'folder.fill', href: '/projects' },
-      { id: 'milestones', label: 'Milestones', icon: 'flag.fill', href: '/milestones' },
+      {
+        id: 'projects',
+        label: 'Projects',
+        icon: 'folder.fill',
+        href: '/projects',
+        count: projects.length,
+      },
+      {
+        id: 'milestones',
+        label: 'Milestones',
+        icon: 'flag.fill',
+        href: '/milestones',
+        count: milestones.length,
+      },
     ];
-  }, [tasks]);
+  }, [tasks, projects.length, milestones.length, handleCreateTask]);
 
   /**
    * Shrunk just enough that the tile after the last fully-visible one peeks.
@@ -305,7 +336,6 @@ export default function TasksScreen() {
     []
   );
 
-  const handleCreateTask = React.useCallback(() => setComposing(true), []);
   const handleSubmitTask = React.useCallback(
     (title: string) => createTask.mutate({ title }),
     [createTask]
@@ -480,26 +510,12 @@ export default function TasksScreen() {
                     />
                   </Section>
 
-                  {/* Capture, on the screen you land on. The header's + does the same thing,
-                      but a glass button in the nav bar is not where anyone looks to write
-                      something down — and a task typed here has no project and no date, which
-                      is exactly right for a thought you haven't decided about yet. It lands in
-                      the Inbox tile above, whose count is then the reminder to file it. */}
-                  <Section>
-                    <Button onPress={handleCreateTask} modifiers={[buttonStyle('plain')]}>
-                      <HStack
-                        spacing={10}
-                        modifiers={[
-                          frame({ maxWidth: Infinity, alignment: 'leading' }),
-                          contentShape(shapes.rectangle()),
-                        ]}>
-                        <Image systemName="plus.circle.fill" size={20} color={ICON_BLUE} />
-                        <UIText modifiers={[foregroundStyle(MUTED_GRAY)]}>Add a task…</UIText>
-                        <Spacer />
-                      </HStack>
-                    </Button>
-                  </Section>
-
+                  {/* Capture used to be a full-width "Add a task…" bar of its own here. It's the
+                      leading tile in the row above now — same action, a row of vertical space
+                      back, and it sits where the thumb already is. A task made this way has no
+                      project and no date, which is exactly right for a thought you haven't
+                      decided about yet: it lands in the Inbox tile, whose count is then the
+                      reminder to file it. */}
                   <Section title="Recent">
                     {recentTasks.length > 0 ? (
                       recentTasks.map(renderTaskRow)
