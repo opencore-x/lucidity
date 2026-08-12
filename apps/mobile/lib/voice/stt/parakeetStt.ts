@@ -175,6 +175,13 @@ export class ParakeetStt implements SttEngine {
   /** Release the models when voice mode closes. */
   async dispose(): Promise<void> {
     await this.abort();
+    // Drop the cached load BEFORE releasing it. `warming` is what `start()` consults to decide
+    // whether it still needs to call `prepare()`, so a settled `true` outliving the manager it
+    // describes means the next capture skips the load and dies on the native `notPrepared` guard
+    // with "The speech model has not finished loading" — a permanent failure until relaunch, from
+    // a component merely unmounting. Clearing it costs the ~9s reload on next use, which is the
+    // honest price of having released the model.
+    this.warming = null;
     const native = await this.load();
     try {
       await native?.dispose();
