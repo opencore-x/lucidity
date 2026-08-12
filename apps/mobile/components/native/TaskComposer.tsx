@@ -1,5 +1,15 @@
 import * as React from 'react';
-import { HStack, VStack, Spacer, Button, Image, TextField, useNativeState } from '@expo/ui/swift-ui';
+import { Alert } from 'react-native';
+import {
+  HStack,
+  VStack,
+  Spacer,
+  Button,
+  Image,
+  Text,
+  TextField,
+  useNativeState,
+} from '@expo/ui/swift-ui';
 import {
   frame,
   padding,
@@ -7,21 +17,40 @@ import {
   buttonStyle,
   textFieldStyle,
   background,
+  contentShape,
+  font,
+  foregroundStyle,
   shapes,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
+import { useVoiceInput } from '@/hooks/useVoiceInput';
+import { useEnvStore } from '@/stores/envStore';
 
 const MUTED_GRAY = '#8E8E93';
 const ICON_BLUE = '#0A84FF';
+const STOP_RED = '#FF3B30';
 // Opaque card drawn behind the glass for the inline composers, which float over a
 // transparent list host (the in-sheet composer sits on the opaque sheet, so it opts out).
 const COMPOSER_SURFACE = { light: '#FFFFFF', dark: '#1C1C1E' } as const;
 /** Min height for the field's single-line state — see the same constant in LucidComposer — so an
  *  empty composer reads as one comfortable text row before the controls sit beneath it. */
 const CONTROL_BOX = 30;
+/** Apple's minimum comfortable target; the mic draws at 26pt. Same trick as LucidComposer's
+ *  `micHitSlop` (which explains it at length): size the frame up, make all of it hit-testable,
+ *  then pull the layout footprint back with negative padding so the row geometry is unchanged. */
+const HIT_BOX = 44;
+const micHitSlop = () => [
+  frame({ width: HIT_BOX, height: HIT_BOX }),
+  contentShape(shapes.rectangle()),
+  padding({ all: -(HIT_BOX - CONTROL_BOX) / 2 }),
+];
+
+/** Dictation appends to whatever is already in the field rather than replacing it, so you can type
+ *  half a title and speak the rest (or dictate twice). */
+const join = (base: string, add: string) => (base ? `${base.replace(/\s+$/, '')} ${add}` : add);
 
 /**
- * Shared floating glass composer (✕ / multiline TextField / ▲). Pinned at the bottom
+ * Shared floating glass composer (✕ / multiline TextField / mic / ▲). Pinned at the bottom
  * of its host so SwiftUI's keyboard avoidance floats it just above the keyboard —
  * the same pattern used for "Add Subtask"/"Add Comment" in the task sheet, reused on
  * the project / Today / Inbox lists for inline task entry.
@@ -30,6 +59,12 @@ const CONTROL_BOX = 30;
  * VStack so it hugs the bottom. Multiline: Enter inserts a newline; submit is ONLY
  * the ▲ button. After sending — or on blur (abandon) — it calls `onClose`, which
  * dismisses the bar and the keyboard.
+ *
+ * The mic is wired here rather than passed in from each screen, the way LucidComposer takes a
+ * `voice` prop: there are eight call sites and every one of them wants identical behaviour, so a
+ * prop would be the same hook copied eight times. Unlike the chat composers, a final transcript
+ * lands IN THE FIELD instead of submitting — a misheard task title you can fix before it becomes a
+ * row beats one you have to go and delete.
  */
 export function TaskComposer({
   placeholder,
@@ -46,12 +81,66 @@ export function TaskComposer({
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const textState = useNativeState('');
   const valueRef = React.useRef('');
+  const voiceMode = useEnvStore((s) => s.voiceMode);
+
+  /** What the field held when the current capture opened — dictation is appended to it. */
+  const baseRef = React.useRef('');
+  const stateRef = React.useRef(textState);
+
+  const voice = useVoiceInput({
+    enabled: voiceMode,
+    onFinal: (t) => {
+      const next = join(baseRef.current, t);
+      valueRef.current = next;
+      stateRef.current.value = next;
+      // A second dictation appends to the first rather than overwriting it.
+      baseRef.current = next;
+    },
+  });
+
+  // True from the opening tap until the transcript has landed. Read by the blur handler below,
+  // which fires outside render — hence a ref rather than the state it mirrors.
+  const busy = voice.recording || voice.opening || voice.stopping;
+  const busyRef = React.useRef(busy);
+  React.useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
+
+  React.useEffect(() => {
+    if (voice.error) Alert.alert('Voice', voice.error);
+  }, [voice.error]);
+
+  // Stream the interim transcript into the field so you watch the title being written. The chat
+  // composers swap in a waveform instead, but that would mean unmounting this field mid-capture —
+  // and this composer closes on blur, so losing the field is losing the composer.
+  const { partial, recording } = voice;
+  React.useEffect(() => {
+    if (!recording || !partial) return;
+    const next = join(baseRef.current, partial);
+    valueRef.current = next;
+    stateRef.current.value = next;
+  }, [partial, recording]);
 
   const submit = () => {
+    // Sending mid-dictation takes what's landed so far and drops the rest — the composer is about
+    // to go away, so a capture left running would keep the mic hot with nowhere to put the words.
+    if (busyRef.current) voice.cancel();
     const v = valueRef.current.trim();
     if (v) onSubmit(v);
     onClose();
   };
+
+  const close = () => {
+    if (busyRef.current) voice.cancel();
+    onClose();
+  };
+
+  const startDictation = () => {
+    baseRef.current = valueRef.current;
+    voice.openSession();
+  };
+
+  const showMic = voiceMode && voice.supported === true;
 
   return (
     <VStack
@@ -81,17 +170,41 @@ export function TaskComposer({
         axis="vertical"
         onTextChange={(t) => {
           valueRef.current = t;
+          // Typing after dictating extends what you'd append to, not the pre-dictation text.
+          if (!busyRef.current) baseRef.current = t;
         }}
         onFocusChange={(focused) => {
-          if (!focused) onClose();
+          // Blur is "tapped away, abandon this" — EXCEPT while a capture is live, where the field
+          // losing focus is at least as likely to be the mic button or the audio session as it is
+          // to be the user. Closing on it would dismiss the composer, and the transcript with it,
+          // the instant you started talking. The ✕ is the deliberate way out mid-dictation.
+          if (!focused && !busyRef.current) onClose();
         }}
         modifiers={[textFieldStyle('plain'), frame({ maxWidth: Infinity, minHeight: CONTROL_BOX })]}
       />
       <HStack spacing={8} alignment="center" modifiers={[frame({ maxWidth: Infinity })]}>
-        <Button onPress={onClose} modifiers={[buttonStyle('plain')]}>
+        <Button onPress={close} modifiers={[buttonStyle('plain')]}>
           <Image systemName="xmark.circle.fill" size={26} color={MUTED_GRAY} />
         </Button>
         <Spacer />
+        {voice.stopping ? (
+          // The capture is over and the engine is unwinding its native job. Say so, rather than
+          // leaving a mic that looks tappable but is inert for the ~1s it takes.
+          <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED_GRAY)]}>Transcribing…</Text>
+        ) : showMic ? (
+          <Button
+            onPress={voice.recording || voice.opening ? voice.toggle : startDictation}
+            modifiers={[buttonStyle('plain')]}>
+            <Image
+              systemName={voice.recording ? 'stop.circle.fill' : 'waveform'}
+              size={26}
+              // Dimmed while the mic is still opening: nothing said in that window is captured, so
+              // it must not look like it's listening.
+              color={voice.recording ? STOP_RED : voice.opening ? MUTED_GRAY : ICON_BLUE}
+              modifiers={micHitSlop()}
+            />
+          </Button>
+        ) : null}
         <Button onPress={submit} modifiers={[buttonStyle('plain')]}>
           <Image systemName="arrow.up.circle.fill" size={28} color={ICON_BLUE} />
         </Button>
