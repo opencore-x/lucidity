@@ -10,6 +10,7 @@ import {
   TextField,
   useNativeState,
 } from '@expo/ui/swift-ui';
+import type { TextFieldRef } from '@expo/ui/swift-ui';
 import {
   frame,
   padding,
@@ -86,13 +87,27 @@ export function TaskComposer({
   /** What the field held when the current capture opened — dictation is appended to it. */
   const baseRef = React.useRef('');
   const stateRef = React.useRef(textState);
+  const fieldRef = React.useRef<TextFieldRef>(null);
+  /** Drives the trailing control: an empty composer has nothing to send, so the mic takes that
+   *  slot. Tracked in React (not just `valueRef`) so the button swaps as you type. */
+  const [hasText, setHasText] = React.useState(false);
+
+  /** Write dictated text into the field. The caret is moved to the end explicitly: setting the
+   *  field's text doesn't carry it, so without this the words land *around* a caret parked wherever
+   *  it was when you started talking, which reads as the field being stuck. It also leaves you
+   *  positioned to keep typing where the sentence ended. */
+  const write = React.useCallback((next: string) => {
+    valueRef.current = next;
+    stateRef.current.value = next;
+    void fieldRef.current?.setSelection(next.length, next.length);
+  }, []);
 
   const voice = useVoiceInput({
     enabled: voiceMode,
     onFinal: (t) => {
       const next = join(baseRef.current, t);
-      valueRef.current = next;
-      stateRef.current.value = next;
+      write(next);
+      setHasText(next.trim().length > 0);
       // A second dictation appends to the first rather than overwriting it.
       baseRef.current = next;
     },
@@ -116,10 +131,8 @@ export function TaskComposer({
   const { partial, recording } = voice;
   React.useEffect(() => {
     if (!recording || !partial) return;
-    const next = join(baseRef.current, partial);
-    valueRef.current = next;
-    stateRef.current.value = next;
-  }, [partial, recording]);
+    write(join(baseRef.current, partial));
+  }, [partial, recording, write]);
 
   const submit = () => {
     // Sending mid-dictation takes what's landed so far and drops the rest — the composer is about
@@ -140,7 +153,12 @@ export function TaskComposer({
     voice.openSession();
   };
 
-  const showMic = voiceMode && voice.supported === true;
+  // The mic sits in the send button's slot rather than beside it: an empty composer has nothing to
+  // send, so a ▲ there is an inert control taking the one position the eye already goes to. Text in
+  // the field hands the slot back to send — except during a capture, which owns it whatever has
+  // landed so far, or the button would turn into ▲ under your thumb as the first words arrive.
+  const voiceReady = voiceMode && voice.supported === true;
+  const showMic = voiceReady && (busy || !hasText);
 
   return (
     <VStack
@@ -164,12 +182,14 @@ export function TaskComposer({
       {/* Stacked like LucidComposer: the field owns the full width and grows upward, and the ✕ / ▲
           controls sit on their own row beneath it — so a wrapped title never runs behind them. */}
       <TextField
+        ref={fieldRef}
         text={textState}
         autoFocus
         placeholder={placeholder}
         axis="vertical"
         onTextChange={(t) => {
           valueRef.current = t;
+          setHasText(t.trim().length > 0);
           // Typing after dictating extends what you'd append to, not the pre-dictation text.
           if (!busyRef.current) baseRef.current = t;
         }}
@@ -189,7 +209,7 @@ export function TaskComposer({
         <Spacer />
         {voice.stopping ? (
           // The capture is over and the engine is unwinding its native job. Say so, rather than
-          // leaving a mic that looks tappable but is inert for the ~1s it takes.
+          // leaving a control that looks tappable but is inert for the ~1s it takes.
           <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED_GRAY)]}>Transcribing…</Text>
         ) : showMic ? (
           <Button
@@ -197,17 +217,24 @@ export function TaskComposer({
             modifiers={[buttonStyle('plain')]}>
             <Image
               systemName={voice.recording ? 'stop.circle.fill' : 'waveform'}
-              size={26}
+              size={28}
               // Dimmed while the mic is still opening: nothing said in that window is captured, so
               // it must not look like it's listening.
               color={voice.recording ? STOP_RED : voice.opening ? MUTED_GRAY : ICON_BLUE}
               modifiers={micHitSlop()}
             />
           </Button>
-        ) : null}
-        <Button onPress={submit} modifiers={[buttonStyle('plain')]}>
-          <Image systemName="arrow.up.circle.fill" size={28} color={ICON_BLUE} />
-        </Button>
+        ) : (
+          <Button onPress={submit} modifiers={[buttonStyle('plain')]}>
+            {/* Muted when empty — only reachable with voice off or unavailable, where the row would
+                otherwise have no trailing control at all. */}
+            <Image
+              systemName="arrow.up.circle.fill"
+              size={28}
+              color={hasText ? ICON_BLUE : MUTED_GRAY}
+            />
+          </Button>
+        )}
       </HStack>
     </VStack>
   );
