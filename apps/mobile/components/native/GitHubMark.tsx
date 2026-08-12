@@ -22,21 +22,26 @@ const pullRequestDark = Asset.fromModule(
 );
 
 // Both assets are 192×192 with the glyph centred inside, and that margin is what actually sizes
-// them — see MARK_SIZE. The Octocat sits at 120px (62.5%) and the pull request at 131px (68.2%):
-// the Octocat is a filled silhouette with no interior whitespace, so it carries far more ink than a
-// stroked glyph and reads oversized at a matched box. `github-mark{,-white}.png` stay unpadded for
-// the sign-in buttons, which are real SwiftUI views and size the mark with a frame like anything
-// else.
-const OCTOCAT_RATIO = 120 / 192;
+// them — see MARK_SIZE. These two ratios are the only tuning knob either has, and they are measured
+// INK, not the image box: `github-mark.png` carries 12px of margin of its own, so the first cut of
+// this centred the 120px file and called it 62.5% when the mark was really covering 50%. Against
+// the pull request's 68.2% that left the Octocat a third smaller than its neighbour on a device.
+//
+// As shipped: 109px of ink for the Octocat (56.8%), 115px for the pull request (59.9%) — the
+// stroked glyph runs slightly larger because a filled silhouette reads heavier at a matched box.
+// Retune by regenerating rather than by editing a number here: crop each source to its alpha
+// bounding box, scale that to the ink height you want, and centre it on a 192px transparent canvas.
+// `github-mark{,-white}.png` stay unpadded for the sign-in buttons, which are real SwiftUI views
+// and size the mark with a frame like anything else.
+const OCTOCAT_RATIO = 109 / 192;
 
-/** Side the Octocat is meant to occupy in a menu row — deliberately under the ~17pt the SF Symbols
- *  beside it render at. The old fab had the opposite problem: alone in a 56pt circle it looked
- *  small, and wanted 32.
+/** Side the Octocat is meant to occupy in a menu row. The old fab had the opposite problem: alone
+ *  in a 56pt circle it looked small, and wanted 32.
  *
  *  This is a target, not a frame. UIKit builds a menu row from an image+title pair and draws the
- *  image at its own icon size, so the SwiftUI frame is ignored — the mark came back at roughly 25pt,
- *  visibly larger than the symbols under it, with this set to 14. The transparent margin baked into
- *  each asset is what brings the glyph down, since it survives whatever rescale UIKit does. */
+ *  image at its own icon size — about 25pt, measured off a device — so the SwiftUI frame is ignored
+ *  and the ratios above are what land the glyph here. Confirmed on a device: padding the asset moved
+ *  the mark, changing the frame never did. */
 const MARK_SIZE = 14;
 
 /** Frame a menu row asks for. Sized so the glyph inside the padding lands near MARK_SIZE if some
