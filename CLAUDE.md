@@ -204,11 +204,14 @@ the failure the right way round: it renders *larger* than the SF Symbols in the 
 frame that was being honored could only make it smaller, so the mismatch is scale-free and needs no
 pixel measuring — which matters, because the obvious fix (lower the constant) is a no-op and looks
 like the change didn't take. The only lever that survives UIKit's rescale is transparent margin
-baked into the PNG; `components/native/GitHubMark.tsx` centres a 120px octocat on a 192px canvas for
-this reason, and sizes the two glyphs it ships differently (62.5% for the filled mark, 68.2% for the
-stroked octicon) because ink, not bounding box, is what reads as size. Same mechanism is why a
-`uiImage` row can't tint or dim with its row's state — a row that ever disables wants a template SF
-Symbol, not artwork.
+baked into the PNG, which is why `components/native/GitHubMark.tsx` ships padded copies of its two
+glyphs. Tune that padding against MEASURED INK — crop to the alpha bounding box first — never
+against the file's dimensions: `github-mark.png` turned out to carry 12px of margin of its own, so
+centring the 120px file on a 192px canvas was 50% ink while the constant said 62.5%, and the octocat
+came back a third smaller than the octicon beside it whose 68.2% was real. Ink is also why the two
+ratios aren't equal (56.8% filled mark, 59.9% stroked octicon): a silhouette reads heavier than a
+stroke at a matched box. Same mechanism is why a `uiImage` row can't tint or dim with its row's
+state — a row that ever disables wants a template SF Symbol, not artwork.
 
 **An `@expo/ui` component mounted in a React Native tree red-screens the whole app.**
 "A SwiftUI view "TextView" (tag: N) is being mounted inside a standard UIView. Double check
