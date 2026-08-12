@@ -211,7 +211,10 @@ centring the 120px file on a 192px canvas was 50% ink while the constant said 62
 came back a third smaller than the octicon beside it whose 68.2% was real. Ink is also why the two
 ratios aren't equal (56.8% filled mark, 59.9% stroked octicon): a silhouette reads heavier than a
 stroke at a matched box. Same mechanism is why a `uiImage` row can't tint or dim with its row's
-state — a row that ever disables wants a template SF Symbol, not artwork.
+state — a row that ever disables wants a template SF Symbol, not artwork. And the flattening is not
+just layout: `bold()` on a menu row's symbol changes NOTHING on a device either (verified), so a
+symbol's weight is no more reachable than its size and `font` / `imageScale` are not worth trying.
+A menu row's icon is the asset you hand it or the symbol name you pick — nothing else.
 
 **An `@expo/ui` component mounted in a React Native tree red-screens the whole app.**
 "A SwiftUI view "TextView" (tag: N) is being mounted inside a standard UIView. Double check
