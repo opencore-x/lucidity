@@ -48,6 +48,11 @@ const MAX_MS = 240000;
 // (abort the in-flight inference slice, restore the audio session) is normally about a second.
 const SETTLE_MAX_MS = 4000;
 
+/** Mounted hooks per engine instance — see the unmount effect. Keyed by the engine itself because
+ *  `resolveSttEngine` returns singletons, so identity is the right key and the map holds at most
+ *  two entries. */
+const engineConsumers = new Map<SttEngine, number>();
+
 /**
  * Tap-to-talk speech input for the Lucid composer (#290). Wraps whichever `SttEngine` is active
  * (Apple default; a downloaded Whisper model) behind a single toggling mic button: tap to start
@@ -378,16 +383,23 @@ export function useVoiceInput(opts: {
     setOpen(false);
     if (recordingRef.current) cancel();
   }, [enabled, cancel]);
-  // On unmount / engine switch: stop the mic and release any heavy engine resources (a loaded
-  // Whisper model context). No-op for the Apple engine.
-  React.useEffect(
-    () => () => {
+  // On unmount / engine switch: stop the mic and, if nothing else is using this engine, release
+  // its heavy resources (a loaded CoreML model). No-op for the Apple engine.
+  //
+  // The refcount is the load-bearing part. `resolveSttEngine` hands every caller the SAME engine
+  // instance, so an unconditional dispose here means any one component unmounting releases the
+  // model that every other mounted composer is still pointing at — and the inline task composer
+  // mounts and unmounts on every tap. The last consumer out owns the teardown.
+  React.useEffect(() => {
+    engineConsumers.set(engine, (engineConsumers.get(engine) ?? 0) + 1);
+    return () => {
       clearTimers();
       void engine.abort();
-      void engine.dispose?.();
-    },
-    [engine, clearTimers]
-  );
+      const left = (engineConsumers.get(engine) ?? 1) - 1;
+      engineConsumers.set(engine, left);
+      if (left <= 0) void engine.dispose?.();
+    };
+  }, [engine, clearTimers]);
 
   const tier: 'Basic' | 'Advanced' = engine.id === 'apple' ? 'Basic' : 'Advanced';
 
