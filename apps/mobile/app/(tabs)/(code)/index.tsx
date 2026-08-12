@@ -4,7 +4,7 @@ import type { WorkspaceMode } from '@lucidity/shared';
 import { Stack, useFocusEffect, useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image, Menu, Section, Button, ControlGroup, Text as UIText } from '@expo/ui/swift-ui';
-import { resizable, frame, disabled } from '@/lib/ui/modifiers';
+import { resizable, frame, disabled, bold } from '@/lib/ui/modifiers';
 import { ChatBeam } from '@/components/native/ChatBeam';
 import { ChatGlow } from '@/components/native/ChatGlow';
 import { useEnvStore } from '@/stores/envStore';
@@ -261,12 +261,21 @@ function SessionActionsMenu({
             onPress={onOpenPrs}
           />
         )}
+        {/* Stays an SF Symbol rather than joining the other two as artwork: this is the row that
+            actually disables, and only a template symbol dims with its row. `bold()` is the one
+            lever a symbol has against artwork sized in the asset — it thickens the stroke without
+            changing the box (measured on this glyph: +38% ink for +3% height). The octicon beside
+            it measures out at medium weight, so bold may prove a shade heavy; the exact match is
+            the system `font` at `weight: 'medium'`, which means bypassing our DM Sans `font`
+            re-export. It also has to be a custom label view, since the `systemImage` prop takes no
+            modifiers — and unlike a frame, weight is baked into the UIImage UIKit ends up with, so
+            it has a chance of surviving the flattening that eats layout modifiers here. */}
         <Button
-          label="Issues"
-          systemImage="smallcircle.circle"
           modifiers={githubBase ? [] : [disabled(true)]}
-          onPress={() => githubBase && void Linking.openURL(`${githubBase}/issues`)}
-        />
+          onPress={() => githubBase && void Linking.openURL(`${githubBase}/issues`)}>
+          <UIText>Issues</UIText>
+          <Image systemName="smallcircle.circle" modifiers={[bold()]} />
+        </Button>
       </Section>
       {/* Where this session works (#121). The nav subtitle spells out the branch, so these two
           only have to name the choice. Switching lives here rather than on the subtitle because a
