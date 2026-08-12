@@ -39,7 +39,11 @@ import { useFleetAttentionStore } from '@/stores/fleetAttentionStore';
 import { useRegisterChatStop } from '@/stores/chatStopStore';
 import { useFleetState } from '@/hooks/useFleetContext';
 import type { WorkerLane } from '@/hooks/useFleet';
-import { useGitHubMarkUri, MARK_BOX } from '@/components/native/GitHubMark';
+import {
+  useGitHubMarkUri,
+  usePullRequestMarkUri,
+  MARK_BOX,
+} from '@/components/native/GitHubMark';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
@@ -154,6 +158,7 @@ function SessionActionsMenu({
   machine,
   githubBase,
   githubMarkUri,
+  prMarkUri,
   branchPrNumber,
   onOpenPrs,
   onSelectWorkspace,
@@ -170,6 +175,8 @@ function SessionActionsMenu({
   githubBase?: string;
   /** Local file URI for the Octocat, or null on the frame before it resolves. */
   githubMarkUri: string | null;
+  /** Same, for octicons' git-pull-request. */
+  prMarkUri: string | null;
   /** The open PR whose head is the session's branch, if any — tints this fab yellow and names the
    *  number on the Pull requests row, the way the old branch-PR chip showed its #number. */
   branchPrNumber?: number;
@@ -202,11 +209,12 @@ function SessionActionsMenu({
           hides whenever the Mac hasn't offered a choice, which would otherwise leave the menu
           opening on a different row depending on what the daemon said).
 
-          Repository carries the octocat as a custom label view rather than a systemImage, which is
-          the only way an image that isn't an SF Symbol can appear on a menu row. Whether UIKit
-          actually honors it is a device question — it renders menu rows from an image+title pair
-          and can flatten custom label views — so if the icon comes back missing, fall back to
-          systemImage="chevron.left.forwardslash.chevron.right" and drop GitHubMark entirely. */}
+          Repository and Pull requests carry GitHub's own artwork as custom label views rather than
+          systemImages, which is the only way an image that isn't an SF Symbol can appear on a menu
+          row — UIKit renders a row from an image+title pair and flattens the rest of the view. Each
+          keeps an SF Symbol branch for the frame before the asset resolves, so if the artwork ever
+          comes back missing on a device, those two branches are the whole fallback and GitHubMark
+          can go. */}
       <Section title="GitHub">
         {githubMarkUri ? (
           <Button
@@ -232,15 +240,27 @@ function SessionActionsMenu({
             onto a second line, and a menu row that reflows as PRs open and close makes the whole
             menu change height. "Pull requests" alone fits, so only the numbered form contracts.
 
-            `arrow.triangle.pull` is Apple's pull-request glyph (the arrow crosses back into the
-            trunk), not `arrow.triangle.branch`, which is the same shape GitHub uses for a branch —
-            the row above opens the repo and the one below opens issues, so the branch symbol was
-            the odd one out. Closest SF Symbol to octicons' git-pull-request. */}
-        <Button
-          label={prOpen ? `PR · #${branchPrNumber}` : 'Pull requests'}
-          systemImage="arrow.triangle.pull"
-          onPress={onOpenPrs}
-        />
+            This carried `arrow.triangle.branch` — a branch, which is the wrong object and is the
+            shape GitHub itself uses for one. The exact glyph is octicons' git-pull-request, so it
+            rides in as an image the same way the octocat does; `arrow.triangle.pull` is the nearest
+            SF Symbol and covers the pre-resolve frame. Nothing is lost by using the image on this
+            row in particular: it is the one row in the section that never disables, so the tinting
+            a uiImage gives up (see GitHubMark) was never doing anything here. */}
+        {prMarkUri ? (
+          <Button onPress={onOpenPrs}>
+            <UIText>{prOpen ? `PR · #${branchPrNumber}` : 'Pull requests'}</UIText>
+            <Image
+              uiImage={prMarkUri}
+              modifiers={[resizable(), frame({ width: MARK_BOX, height: MARK_BOX })]}
+            />
+          </Button>
+        ) : (
+          <Button
+            label={prOpen ? `PR · #${branchPrNumber}` : 'Pull requests'}
+            systemImage="arrow.triangle.pull"
+            onPress={onOpenPrs}
+          />
+        )}
         <Button
           label="Issues"
           systemImage="smallcircle.circle"
@@ -464,8 +484,9 @@ export default function CodeScreen() {
   const stopWorker = fleet.stopWorker;
   const inPlace = React.useMemo(() => inPlaceSupportOf(activeRow), [activeRow]);
   const activePrs = activeRepo ? prs[activeRepo] : undefined;
-  // Octocat for the actions menu's Repository row, resolved once per appearance.
+  // GitHub's artwork for the actions menu's Repository and PR rows, resolved once per appearance.
   const githubMarkUri = useGitHubMarkUri(scheme);
+  const prMarkUri = usePullRequestMarkUri(scheme);
   // The PR whose head is this session's branch — the "this work" PR. When it exists the session
   // actions fab goes yellow, the way the old branch-PR chip showed its #number in yellow.
   const activeBranchPr = React.useMemo(
@@ -873,6 +894,7 @@ export default function CodeScreen() {
                     machine={machine}
                     githubBase={activeRow?.htmlUrl}
                     githubMarkUri={githubMarkUri}
+                    prMarkUri={prMarkUri}
                     branchPrNumber={activeBranchPr?.number}
                     onOpenPrs={() => setPrSheetOpen(true)}
                     onSelectWorkspace={switchWorkspace}
