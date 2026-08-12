@@ -266,21 +266,31 @@ export default function TasksScreen() {
         onPress: handleCreateTask,
         tint: ICON_BLUE,
       },
+      // Group-qualified hrefs, not the bare `/projects` etc. Those resolve to the copies in the
+      // `(projects)` and `(dashboard)` tabs, so tapping one switched tabs instead of pushing and
+      // the destination had no way back — Projects worst of all, since it holds no slot on the
+      // bar. The `(search)` copies are re-export files next to this one.
       {
         id: 'projects',
         label: 'Projects',
         icon: 'folder.fill',
-        href: '/projects',
+        href: '/(tabs)/(search)/projects',
         count: projects.length,
       },
       {
         id: 'milestones',
         label: 'Milestones',
         icon: 'flag.fill',
-        href: '/milestones',
+        href: '/(tabs)/(search)/milestones',
         count: milestones.length,
       },
-      { id: 'today', label: 'Today', icon: 'sun.max.fill', href: '/today', count: dueCount },
+      {
+        id: 'today',
+        label: 'Today',
+        icon: 'sun.max.fill',
+        href: '/(tabs)/(search)/today',
+        count: dueCount,
+      },
       {
         id: 'inbox',
         label: 'Inbox',
