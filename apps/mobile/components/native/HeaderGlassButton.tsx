@@ -1,5 +1,9 @@
 import * as React from 'react';
 import { Host, Button, Image } from '@expo/ui/swift-ui';
+// The system font on purpose, NOT `@/lib/ui/modifiers`' `font` — that one bakes DM Sans into
+// every call, which sends an SF Symbol down `Font.custom` and loses the symbol weight entirely.
+// A symbol takes its stroke from `.system(size:weight:)`, so it needs the unwrapped modifier.
+import { font as systemFont } from '@expo/ui/swift-ui/modifiers';
 import { buttonStyle, frame, glassEffect } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { ATTENTION_YELLOW } from '@/lib/theme';
@@ -9,6 +13,11 @@ import { ATTENTION_YELLOW } from '@/lib/theme';
 // a capsule, so we use plain + glassEffect instead — the same recipe as the
 // GlobalTaskSheet back/close buttons. 36pt to match the avatar (bumped to size-9).
 const SIZE = 36;
+// 17pt at `regular` is what a symbol gets by default, and inside a 36pt glass disc it reads as
+// a thin outline rather than a control. Semibold is the same glyph with enough stroke to hold
+// the disc. Set through the font rather than the `size` prop because the two don't compose —
+// `size` is ignored the moment a font modifier is present.
+const ICON = systemFont({ size: 17, weight: 'semibold' });
 
 /**
  * A native @expo/ui liquid-glass icon button for the nav header — the `+` create
@@ -46,8 +55,8 @@ export function HeaderGlassButton({
             buttons. Template SF Symbols tint at render time, so this needs no second asset. */}
         <Image
           systemName={systemImage}
-          size={17}
           color={attention ? ATTENTION_YELLOW : undefined}
+          modifiers={[ICON]}
         />
       </Button>
     </Host>
