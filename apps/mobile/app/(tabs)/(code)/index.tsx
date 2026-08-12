@@ -39,7 +39,7 @@ import { useFleetAttentionStore } from '@/stores/fleetAttentionStore';
 import { useRegisterChatStop } from '@/stores/chatStopStore';
 import { useFleetState } from '@/hooks/useFleetContext';
 import type { WorkerLane } from '@/hooks/useFleet';
-import { useGitHubMarkUri, MARK_SIZE } from '@/components/native/GitHubMark';
+import { useGitHubMarkUri, MARK_BOX } from '@/components/native/GitHubMark';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
@@ -215,7 +215,7 @@ function SessionActionsMenu({
             <UIText>Repository</UIText>
             <Image
               uiImage={githubMarkUri}
-              modifiers={[resizable(), frame({ width: MARK_SIZE, height: MARK_SIZE })]}
+              modifiers={[resizable(), frame({ width: MARK_BOX, height: MARK_BOX })]}
             />
           </Button>
         ) : (
@@ -230,10 +230,15 @@ function SessionActionsMenu({
         )}
         {/* Abbreviated once a number is appended: "Pull requests · #191" is wide enough to wrap
             onto a second line, and a menu row that reflows as PRs open and close makes the whole
-            menu change height. "Pull requests" alone fits, so only the numbered form contracts. */}
+            menu change height. "Pull requests" alone fits, so only the numbered form contracts.
+
+            `arrow.triangle.pull` is Apple's pull-request glyph (the arrow crosses back into the
+            trunk), not `arrow.triangle.branch`, which is the same shape GitHub uses for a branch —
+            the row above opens the repo and the one below opens issues, so the branch symbol was
+            the odd one out. Closest SF Symbol to octicons' git-pull-request. */}
         <Button
           label={prOpen ? `PR · #${branchPrNumber}` : 'Pull requests'}
-          systemImage="arrow.triangle.branch"
+          systemImage="arrow.triangle.pull"
           onPress={onOpenPrs}
         />
         <Button
