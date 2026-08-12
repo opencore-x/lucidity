@@ -232,7 +232,9 @@ export default function TasksScreen() {
    *
    * Add task leads rather than sitting in its own row below. It's the same destination as the
    * header's +, and putting it first means the thing you came to do is the first thing under your
-   * thumb instead of a full-width bar that spent a whole row saying it.
+   * thumb instead of a full-width bar that spent a whole row saying it. Projects and Milestones
+   * follow because they're where you go to work; Today and Inbox bring up the rear, since both
+   * are one tap from the tab bar already.
    */
   const destinations = React.useMemo<Destination[]>(() => {
     const todayStart = new Date();
@@ -256,14 +258,6 @@ export default function TasksScreen() {
         onPress: handleCreateTask,
         tint: ICON_BLUE,
       },
-      { id: 'today', label: 'Today', icon: 'sun.max.fill', href: '/today', count: dueCount },
-      {
-        id: 'inbox',
-        label: 'Inbox',
-        icon: 'tray.fill',
-        href: `/project/${INBOX_PROJECT_ID}`,
-        count: inboxCount,
-      },
       {
         id: 'projects',
         label: 'Projects',
@@ -277,6 +271,14 @@ export default function TasksScreen() {
         icon: 'flag.fill',
         href: '/milestones',
         count: milestones.length,
+      },
+      { id: 'today', label: 'Today', icon: 'sun.max.fill', href: '/today', count: dueCount },
+      {
+        id: 'inbox',
+        label: 'Inbox',
+        icon: 'tray.fill',
+        href: `/project/${INBOX_PROJECT_ID}`,
+        count: inboxCount,
       },
     ];
   }, [tasks, projects.length, milestones.length, handleCreateTask]);
