@@ -68,7 +68,7 @@ import {
 } from '@/components/native/LucidComposer';
 import type { ModelRole } from '@/stores/daemonConfigStore';
 import { useTabBarStore } from '@/stores/tabBarStore';
-import { COLORS } from '@/lib/theme';
+import { COLORS, ATTENTION_YELLOW } from '@/lib/theme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import type { ComposerImage } from '@/lib/imageAttachments';
@@ -81,7 +81,10 @@ import { scheduleOnUI } from 'react-native-worklets';
 
 export const ACCENT = '#0A84FF';
 export const MUTED = '#8E8E93';
-export const YELLOW = '#FFCC00'; // a session with an unseen finished reply → attention dot
+// A session with an unseen finished reply. Re-exported from the theme rather than spelled out
+// again here — the Activity bell wears the same yellow for the same reason, and two literals
+// drift.
+export const YELLOW = ATTENTION_YELLOW;
 const ADDED_GREEN = '#30D158'; // diffstat +N — reads on both schemes, unlike the darker #34C759
 const REMOVED_RED = '#FF453A'; // diffstat -N — deliberately NOT STOP_RED; nothing here is a control
 const WARN = '#FF9F0A'; // amber — a cut-off/errored reply (never the loud red we used to flash)

@@ -111,15 +111,16 @@ export default function DashboardScreen() {
 
   // Activity was only reachable through the avatar menu, which is two taps and a
   // guess — nobody opens an account menu looking for what happened. The landing
-  // screen has a free corner opposite the avatar, and the dot is the whole point:
-  // it's visible without opening anything. Still in the menu too, for every other
+  // screen has a free corner opposite the avatar, and the yellow is the whole point:
+  // it's visible without opening anything, and it's the same yellow the Code tab's
+  // session fab wears when a reply is waiting. Still in the menu too, for every other
   // screen. Its own pill rather than a badge on the avatar, so tapping it can't be
   // mistaken for tapping "you".
   const router = useRouter();
   const unread = useUnreadCount().data ?? 0;
   const openActivity = React.useCallback(() => router.push('/notifications'), [router]);
   const headerLeft = React.useCallback(
-    () => <HeaderGlassButton systemImage="bell" onPress={openActivity} badge={unread > 0} />,
+    () => <HeaderGlassButton systemImage="bell" onPress={openActivity} attention={unread > 0} />,
     [openActivity, unread],
   );
 

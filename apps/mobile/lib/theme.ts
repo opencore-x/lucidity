@@ -118,6 +118,19 @@ export function hslToHex(hsl: string): string {
  * reliably parse the space-separated `hsl()` strings in THEME). Single source of
  * truth derived from THEME so the two never drift. Used by `useThemeColors()`.
  */
+/**
+ * "Something finished and is waiting on you."
+ *
+ * One yellow across the app so the signal is learnable in one place rather than per screen: the
+ * Code tab's session fab wears it when a background reply is ready, the actions fab when the
+ * branch has an open PR, and the Dashboard's Activity bell when there are unread notifications.
+ * Deliberately not red — nothing wearing this is an error or a destructive control.
+ *
+ * Scheme-independent on purpose. It reads on both the light and dark nav bar, and a colour that
+ * *means* something shouldn't shift with the appearance.
+ */
+export const ATTENTION_YELLOW = '#FFCC00';
+
 export const COLORS = {
   light: {
     background: hslToHex(THEME.light.background),
