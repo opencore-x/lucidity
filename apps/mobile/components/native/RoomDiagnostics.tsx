@@ -49,9 +49,15 @@ function statusColor(s: RoomStatus): string {
 /** Dot color that tells the WHOLE truth: green only when the socket is open, the Mac is in this
  *  room, AND the last reply actually landed. Open-but-no-daemon (wrong room / daemon offline)
  *  shows amber; so does a healthy socket whose last turn was abandoned — a green dot must never
- *  sit above a "Mac is offline" toast, nor above a reply that silently vanished (#178). */
+ *  sit above a "Mac is offline" toast, nor above a reply that silently vanished (#178).
+ *
+ *  Parked is amber too, and has to be checked before the status: a parked client's socket reads
+ *  `closed`, so it would otherwise paint the same RED as "can't reach the relay" — a device that
+ *  stood aside on purpose looking exactly like a broken one, directly above a health line calling
+ *  it "Parked" in amber (#221). */
 function dotColor(snap: RoomSnapshot | null): string {
   if (!snap) return GRAY;
+  if (snap.yielded) return AMBER;
   if (snap.status !== 'open') return statusColor(snap.status);
   if (!snap.daemonConnected) return AMBER;
   if (snap.lastTurnDropped) return AMBER;
