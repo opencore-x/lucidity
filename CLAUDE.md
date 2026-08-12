@@ -196,6 +196,20 @@ separate sessions concluded remote avatars were unsupported because the types sa
 about URLs. Also note a `uiImage` PNG loads in ORIGINAL rendering mode, so `color` /
 `foregroundStyle` are no-ops on it (they only tint template SF Symbols).
 
+**A `Menu` row's icon is sized by the ASSET, not by the `frame` you put on it.** UIKit builds a menu
+row from an image+title pair and draws that image at its own icon size, so a `frame({ width: 14 })`
+on an `@expo/ui` `Image` inside a `Menu`'s `Button` label is decoration — the octocat on the Code
+screen's Repository row came back at roughly 25pt, and the constant naming its size said 14. Read
+the failure the right way round: it renders *larger* than the SF Symbols in the same menu, and a
+frame that was being honored could only make it smaller, so the mismatch is scale-free and needs no
+pixel measuring — which matters, because the obvious fix (lower the constant) is a no-op and looks
+like the change didn't take. The only lever that survives UIKit's rescale is transparent margin
+baked into the PNG; `components/native/GitHubMark.tsx` centres a 120px octocat on a 192px canvas for
+this reason, and sizes the two glyphs it ships differently (62.5% for the filled mark, 68.2% for the
+stroked octicon) because ink, not bounding box, is what reads as size. Same mechanism is why a
+`uiImage` row can't tint or dim with its row's state — a row that ever disables wants a template SF
+Symbol, not artwork.
+
 **An `@expo/ui` component mounted in a React Native tree red-screens the whole app.**
 "A SwiftUI view "TextView" (tag: N) is being mounted inside a standard UIView. Double check
 that in JSX you have wrapped your component with `<Host>`" — thrown from
