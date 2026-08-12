@@ -519,6 +519,24 @@ than interpolating it.
 route, either reserve the word or nest one level deeper (`profile/edit/handle.tsx` is three
 segments and cannot collide).
 
+**A bare href to a screen that lives in ANOTHER tab switches tabs instead of pushing, so there
+is no back button.** Symptom is a missing back chevron, which reads as a header-options problem
+— the screen must be unregistered in the root `Stack`, or someone set `headerBackVisible:
+false`. Neither is involved: `router.push('/projects')` from the Tasks screen resolves to
+`(tabs)/(projects)/projects.tsx`, and pushing a route that belongs to a different tab is a tab
+switch, which has nothing to go back to. Projects holds no slot on the bar either, so the only
+way out was the overflow chevron. Nothing catches it — the href is a real route, and typed
+routes don't help because `JumpRow` casts `d.href` on the way to `router.push`. The
+`(dashboard)` pair fail the same way with a *worse* tell: `/today` and `/milestones` do get a
+back button once you're on the Dashboard tab, so from Tasks you land somewhere that looks fine
+and sends you to the wrong place. Fix is a copy of the screen in the *calling* stack —
+expo-router shared routes, i.e. a one-line `export { default } from '../(other)/screen'` — and
+a group-qualified href (`/(tabs)/(search)/projects`). Duplicate paths across groups are fine:
+`checkForDuplicatedConfigs` compares patterns *including* the group segments, so the two are
+distinct and the bare path still resolves to the original. Rule of thumb: a hub screen's jump
+targets have to live in that hub's own stack, which is exactly why the Dashboard's copies of
+Today and Milestones sit in `(dashboard)`.
+
 **`navigation.navigate(tabName)` on the tab that is ALREADY focused is a silent no-op — it does
 not pop that tab's nested stack.** Symptom: tap Today, then tap the Dash slot, and nothing
 happens, ever. It reads as *intermittent* because the header back chevron and the swipe-back
