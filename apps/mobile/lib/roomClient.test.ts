@@ -170,6 +170,25 @@ test('snapshot.lastTurnDropped flips true on an abandoned turn, clears on a newe
   client.close();
 });
 
+test('a drop from a previous socket stops staining the dot once we reconnect', async () => {
+  const { client, socket, sockets } = await makeClient({ firstTokenTimeoutMs: 10, lostGraceMs: 10 });
+  socket().open();
+  client.ask('hi', NOOP);
+  await tick(50);
+  assert.equal(client.snapshot().lastTurnDropped, true);
+
+  // Reconnecting is what a power cut, a relaunch or a "Use here" takeover does. The ledger is
+  // persisted, so ungated this one drop kept the dot amber over a healthy socket indefinitely —
+  // it only cleared when the human happened to send another message that landed.
+  await tick(5); // so the new open lands after the drop's endedAt, not in the same millisecond
+  client.reconnect();
+  await tick();
+  sockets[sockets.length - 1]!.open();
+  assert.equal(client.snapshot().status, 'open');
+  assert.equal(client.snapshot().lastTurnDropped, false);
+  client.close();
+});
+
 test('a freshStart done is recorded as a session reset', async () => {
   const { client, socket } = await makeClient();
   socket().open();

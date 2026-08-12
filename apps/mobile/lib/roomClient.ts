@@ -600,15 +600,23 @@ export class LucidRoomClient {
   }
 
   /** Whether the most recent prompt turn ended abandoned — settled `lost`/`timeout` after its
-   *  grace window with no reply. This is the drop a green (socket + daemon) dot can't reflect:
-   *  the connection is healthy, but a reply the Mac may have finished never landed. Clears when a
-   *  newer turn succeeds, since the ledger's last entry is then that newer turn. */
+   *  grace window with no reply — *on the socket we're connected over now*. This is the drop a
+   *  green (socket + daemon) dot can't reflect: the connection is healthy, but a reply the Mac may
+   *  have finished never landed. Clears when a newer turn succeeds, since the ledger's last entry
+   *  is then that newer turn.
+   *
+   *  It also has to clear on a reconnect, which is what the `lastOpenAt` gate is for. The ledger is
+   *  persisted, so an ungated check leaves one drop staining the dot across relaunches and
+   *  takeovers — amber over a socket that is provably fine, with nothing on screen to say why,
+   *  since `connStateOf` doesn't read this and shows no toast. A drop older than this socket
+   *  belongs to a connection that has since been replaced: it's history, and the diagnostics panel
+   *  still lists it. */
   private lastTurnDropped(): boolean {
     const turns = this.recorder.list();
     const latest = turns[turns.length - 1];
-    return (
-      !!latest && latest.endedAt != null && (latest.state === 'lost' || latest.state === 'timeout')
-    );
+    if (!latest || latest.endedAt == null) return false;
+    if (latest.state !== 'lost' && latest.state !== 'timeout') return false;
+    return this.lastOpenAt != null && latest.endedAt >= this.lastOpenAt;
   }
 
   /** The rolling connection-event log (oldest first), capped at DIAG_LOG_MAX. */
