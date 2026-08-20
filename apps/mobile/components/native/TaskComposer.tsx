@@ -61,6 +61,11 @@ const join = (base: string, add: string) => (base ? `${base.replace(/\s+$/, '')}
  * the ▲ button. After sending — or on blur (abandon) — it calls `onClose`, which
  * dismisses the bar and the keyboard.
  *
+ * `persistent` turns it into a chat input instead (the DM thread): the composer is the
+ * screen's permanent bottom bar, so there is no ✕, no autofocus and no close-on-blur, and
+ * a send clears the field in place rather than dismissing anything. Everything else — the
+ * glass, the stacked layout, the mic — is identical, which is the point of the flag.
+ *
  * The mic is wired here rather than passed in from each screen, the way LucidComposer takes a
  * `voice` prop: there are eight call sites and every one of them wants identical behaviour, so a
  * prop would be the same hook copied eight times. Unlike the chat composers, a final transcript
@@ -72,11 +77,19 @@ export function TaskComposer({
   onSubmit,
   onClose,
   surface = false,
+  persistent = false,
+  onChangeText,
 }: {
   placeholder: string;
   onSubmit: (text: string) => void;
-  onClose: () => void;
+  /** Dismiss the bar. Never called when `persistent` — there's nothing to dismiss. */
+  onClose?: () => void;
   surface?: boolean;
+  /** Stay mounted and clear after a send instead of closing. See the note above. */
+  persistent?: boolean;
+  /** Every change to the value — typed, dictated, or cleared by a send. The chat uses it to
+   *  fire its typing ping (which throttles itself, so this doesn't need to). */
+  onChangeText?: (text: string) => void;
 }) {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
@@ -91,6 +104,9 @@ export function TaskComposer({
   /** Drives the trailing control: an empty composer has nothing to send, so the mic takes that
    *  slot. Tracked in React (not just `valueRef`) so the button swaps as you type. */
   const [hasText, setHasText] = React.useState(false);
+  // Held in a ref so `write`'s stable closure always calls the latest callback.
+  const onChangeTextRef = React.useRef(onChangeText);
+  onChangeTextRef.current = onChangeText;
 
   /** Write dictated text into the field. The caret is moved to the end explicitly: setting the
    *  field's text doesn't carry it, so without this the words land *around* a caret parked wherever
@@ -99,6 +115,7 @@ export function TaskComposer({
   const write = React.useCallback((next: string) => {
     valueRef.current = next;
     stateRef.current.value = next;
+    onChangeTextRef.current?.(next);
     void fieldRef.current?.setSelection(next.length, next.length);
   }, []);
 
@@ -135,17 +152,27 @@ export function TaskComposer({
   }, [partial, recording, write]);
 
   const submit = () => {
-    // Sending mid-dictation takes what's landed so far and drops the rest — the composer is about
-    // to go away, so a capture left running would keep the mic hot with nowhere to put the words.
+    // Sending mid-dictation takes what's landed so far and drops the rest — the field is about to
+    // be emptied (or unmounted), so a capture left running would keep the mic hot with nowhere to
+    // put the words.
     if (busyRef.current) voice.cancel();
     const v = valueRef.current.trim();
     if (v) onSubmit(v);
-    onClose();
+    if (!persistent) {
+      onClose?.();
+      return;
+    }
+    // A chat composer isn't going anywhere, so it has to reset itself — the transient one is
+    // about to be unmounted by `onClose` and never needs to. Focus is untouched, which keeps
+    // the keyboard up for the next message.
+    write('');
+    setHasText(false);
+    baseRef.current = '';
   };
 
   const close = () => {
     if (busyRef.current) voice.cancel();
-    onClose();
+    onClose?.();
   };
 
   const startDictation = () => {
@@ -184,12 +211,15 @@ export function TaskComposer({
       <TextField
         ref={fieldRef}
         text={textState}
-        autoFocus
+        // The transient bar is opened by a tap and wants the keyboard immediately; a chat
+        // input is already there when you arrive, and Messages doesn't grab focus either.
+        autoFocus={!persistent}
         placeholder={placeholder}
         axis="vertical"
         onTextChange={(t) => {
           valueRef.current = t;
           setHasText(t.trim().length > 0);
+          onChangeTextRef.current?.(t);
           // Typing after dictating extends what you'd append to, not the pre-dictation text.
           if (!busyRef.current) baseRef.current = t;
         }}
@@ -198,14 +228,18 @@ export function TaskComposer({
           // losing focus is at least as likely to be the mic button or the audio session as it is
           // to be the user. Closing on it would dismiss the composer, and the transcript with it,
           // the instant you started talking. The ✕ is the deliberate way out mid-dictation.
-          if (!focused && !busyRef.current) onClose();
+          if (!persistent && !focused && !busyRef.current) onClose?.();
         }}
         modifiers={[textFieldStyle('plain'), frame({ maxWidth: Infinity, minHeight: CONTROL_BOX })]}
       />
       <HStack spacing={8} alignment="center" modifiers={[frame({ maxWidth: Infinity })]}>
-        <Button onPress={close} modifiers={[buttonStyle('plain')]}>
-          <Image systemName="xmark.circle.fill" size={26} color={MUTED_GRAY} />
-        </Button>
+        {/* Nothing to close in chat mode. The way out of a dictation there is the stop button
+            the mic turns into, which lands the transcript in the field. */}
+        {persistent ? null : (
+          <Button onPress={close} modifiers={[buttonStyle('plain')]}>
+            <Image systemName="xmark.circle.fill" size={26} color={MUTED_GRAY} />
+          </Button>
+        )}
         <Spacer />
         {voice.stopping ? (
           // The capture is over and the engine is unwinding its native job. Say so, rather than

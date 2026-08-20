@@ -2,13 +2,13 @@ import * as React from 'react';
 import {
   View,
   Text,
-  TextInput,
   FlatList,
-  Pressable,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
 } from 'react-native';
+import { Host } from '@expo/ui/swift-ui';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -24,6 +24,7 @@ import {
 } from '@/hooks/useConversations';
 import { useMyUserId } from '@/hooks/useMe';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
+import { TaskComposer } from '@/components/native/TaskComposer';
 import type { MessageWithAuthor } from '@lucidity/shared';
 
 const BLUE = '#0A84FF';
@@ -133,7 +134,6 @@ export default function ThreadScreen() {
     [otherHandle, router],
   );
 
-  const [draft, setDraft] = React.useState('');
   const listRef = React.useRef<FlatList<ThreadMessage>>(null);
 
   const messages = (data ?? []) as ThreadMessage[];
@@ -149,18 +149,30 @@ export default function ThreadScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, newestId]);
 
-  const onSubmit = React.useCallback(() => {
-    const content = draft.trim();
-    if (!content || !id) return;
-    // Clear before awaiting so the field empties on tap rather than after the round
-    // trip — the optimistic bubble is already carrying the text.
-    setDraft('');
-    send.mutate({ content, id: newMessageId() });
-  }, [draft, id, send]);
+  // The composer floats a home-indicator's height above the bottom while the keyboard is
+  // down, and sits flush on the keys while it's up — the keyboard already covers that
+  // space, so keeping the inset there would leave a dead band under the glass. Same
+  // pattern (and the same `will` events, which lead the animation) as the Lucid chat.
+  const [keyboardUp, setKeyboardUp] = React.useState(false);
+  React.useEffect(() => {
+    const show = Keyboard.addListener('keyboardWillShow', () => setKeyboardUp(true));
+    const hide = Keyboard.addListener('keyboardWillHide', () => setKeyboardUp(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
 
-  const onChangeDraft = React.useCallback(
+  const onSubmit = React.useCallback(
+    (content: string) => {
+      if (!id) return;
+      send.mutate({ content, id: newMessageId() });
+    },
+    [id, send],
+  );
+
+  const onChangeText = React.useCallback(
     (text: string) => {
-      setDraft(text);
       if (text.length > 0) pingTyping();
     },
     [pingTyping],
@@ -224,50 +236,30 @@ export default function ThreadScreen() {
           />
         )}
 
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'flex-end',
-            gap: 8,
-            paddingHorizontal: 12,
-            paddingTop: 8,
-            paddingBottom: insets.bottom + 8,
-            borderTopWidth: 0.5,
-            borderTopColor: 'rgba(120,120,128,0.3)',
-          }}>
-          <TextInput
-            value={draft}
-            onChangeText={onChangeDraft}
-            placeholder="Message"
-            placeholderTextColor={MUTED}
-            multiline
-            style={{
-              flex: 1,
-              maxHeight: 120,
-              minHeight: 38,
-              paddingHorizontal: 14,
-              paddingTop: 9,
-              paddingBottom: 9,
-              borderRadius: 19,
-              backgroundColor: 'rgba(120,120,128,0.16)',
-              color: COLORS[scheme].foreground,
-              fontSize: 16,
-            }}
-            onSubmitEditing={onSubmit}
-          />
-          <Pressable
-            onPress={onSubmit}
-            disabled={draft.trim().length === 0}
-            style={{
-              width: 38,
-              height: 38,
-              borderRadius: 19,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: draft.trim().length > 0 ? BLUE : 'rgba(120,120,128,0.2)',
-            }}>
-            <Text style={{ color: '#fff', fontSize: 18, fontWeight: '600' }}>↑</Text>
-          </Pressable>
+        {/* The same glass composer the task lists and the task sheet use, in its chat mode:
+            no ✕, no autofocus, clears itself on send. Docked rather than floated over the
+            transcript, so the last bubble is never behind it.
+
+            `matchContents` is VERTICAL ONLY. A plain `matchContents` sizes both axes from the
+            SwiftUI content, and the composer's `frame({ maxWidth: Infinity })` has nothing to
+            fill in that case — it collapses to the width of the placeholder. Height from the
+            content, width from RN's flex, which is the full screen.
+
+            `ignoreSafeArea="keyboard"`: the KeyboardAvoidingView above already lifts this
+            above the keys. Left to itself SwiftUI would apply its OWN keyboard avoidance on
+            top of that and the composer would ride a whole keyboard too high. */}
+        <View style={{ paddingBottom: keyboardUp ? 0 : insets.bottom }}>
+          <Host
+            matchContents={{ vertical: true }}
+            ignoreSafeArea="keyboard"
+            colorScheme={scheme}>
+            <TaskComposer
+              persistent
+              placeholder="Message"
+              onSubmit={onSubmit}
+              onChangeText={onChangeText}
+            />
+          </Host>
         </View>
       </KeyboardAvoidingView>
     </>
