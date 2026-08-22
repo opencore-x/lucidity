@@ -516,10 +516,12 @@ export default function CodeScreen() {
     prevSending.current = sending;
   }, [sending, activeRepo, activeMode, refreshPrs]);
 
-  // Confirm a workspace switch before it happens. Both directions end the conversation, so
-  // both ask. Only one direction destroys anything: entering worktree mode resets
-  // `lucid/<repo>` to HEAD on the next turn, discarding commits Lucid made there in earlier
-  // worktree sessions. Leaving it destroys nothing — the worktree and branch stay on disk.
+  // Confirm a workspace switch before it happens. Both directions end the thread (the resume
+  // handle is cwd-keyed and dead in the other workspace), though the transcript now survives
+  // the switch and picks up a marker saying Lucid no longer remembers it. Only one direction
+  // destroys anything: entering worktree mode resets `lucid/<repo>` to HEAD on the next turn,
+  // discarding commits Lucid made there in earlier worktree sessions. Leaving it destroys
+  // nothing, since the worktree and branch stay on disk.
   const switchWorkspace = React.useCallback(
     (next: WorkspaceMode) => {
       if (!activeRepo || next === activeMode) return;
@@ -546,11 +548,11 @@ export default function CodeScreen() {
         next === 'in-place'
           ? [
               'Switch to Solo?',
-              `Lucid will edit ${branch ?? 'the branch you have checked out'}${machine ? ` on ${machine}` : ''} directly, alongside your uncommitted changes, and leave what it touches uncommitted for you to review.\n\nThis conversation starts over.`,
+              `Lucid will edit ${branch ?? 'the branch you have checked out'}${machine ? ` on ${machine}` : ''} directly, alongside your uncommitted changes, and leave what it touches uncommitted for you to review.\n\nThis conversation stays, but Lucid starts a new thread here and won’t remember it.`,
             ]
           : [
               'Switch to Squad?',
-              `Each task you send becomes its own worker — its own branch, its own pull request, tracked on the board. Run several at once, and your checkout stays untouched.\n\nThis conversation starts over, and any commits from earlier Squad runs are discarded.`,
+              `Each task you send becomes its own worker — its own branch, its own pull request, tracked on the board. Run several at once, and your checkout stays untouched.\n\nThis conversation stays, but Lucid starts a new thread and won’t remember it. Any commits from earlier Squad runs are discarded.`,
             ];
       Alert.alert(title, message, [
         { text: 'Cancel', style: 'cancel' },
