@@ -574,6 +574,26 @@ function CopyContextMenu({
 /** Thumbnail size for the attached photos echoed inside a sent user bubble. */
 const SENT_THUMB = 132;
 
+/**
+ * A seam in the transcript rather than a turn: it marks where the thread ended (a workspace
+ * switch) while the messages above stay readable. Without it the bubbles would imply a
+ * continuity Lucid no longer has, since the resume handle is dropped on a switch even though
+ * the transcript is kept.
+ */
+function NoticeRow({ text }: { text: string }) {
+  return (
+    <UIText
+      modifiers={[
+        foregroundStyle(MUTED),
+        font({ size: 12 }),
+        frame({ maxWidth: Infinity, alignment: 'center' }),
+        padding({ vertical: 14, horizontal: 24 }),
+      ]}>
+      {text}
+    </UIText>
+  );
+}
+
 const UserBubble = React.memo(function UserBubble({
   text,
   images,
@@ -671,6 +691,14 @@ export function messagesToMarkdown(messages: AskMessage[]): string {
     const inflightOrCutOff =
       msg.state === 'streaming' || msg.state === 'interrupted' || msg.state === 'incomplete';
     if (inflightOrCutOff && !msg.text && !hasTools) continue;
+
+    // A seam, not a turn. Blocks are already joined by a rule below, so this is just the line
+    // that says what the break was, and whoever pastes the log knows the halves were separate
+    // threads.
+    if (msg.role === 'notice') {
+      blocks.push(`_${msg.text}_`);
+      continue;
+    }
 
     // No timestamp field on AskMessage, but ids are `u-`/`l-` + Date.now() → derive HH:MM.
     const t = new Date(Number(msg.id.slice(2)));
@@ -1742,7 +1770,9 @@ export function ChatSurface({
               </VStack>
             ) : (
               shown.map((m) =>
-                m.role === 'user' ? (
+                m.role === 'notice' ? (
+                  <NoticeRow key={m.id} text={m.text} />
+                ) : m.role === 'user' ? (
                   <UserBubble key={m.id} text={m.text} images={m.images} scheme={scheme} />
                 ) : (
                   <LucidBubble key={m.id} msg={m} dark={dark} onResend={onResend} />

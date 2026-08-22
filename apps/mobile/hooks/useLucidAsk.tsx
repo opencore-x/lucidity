@@ -25,7 +25,11 @@ import type { ComposerImage } from '@/lib/imageAttachments';
 
 export interface AskMessage {
   id: string;
-  role: 'user' | 'lucid';
+  /** 'notice' is a transcript marker rather than a turn: no request, no state, nothing sent to
+   *  the daemon. Every streaming and recovery path filters on `role === 'lucid'`, so a notice is
+   *  inert to all of them, and only the two render sites (the bubble list and the Markdown
+   *  export) need to know it exists. */
+  role: 'user' | 'lucid' | 'notice';
   text: string;
   /** User turns only: local file uris of the photos attached to this message, echoed as
    *  thumbnails in the sent bubble. Only the (downscaled) uri is kept — the base64 vision
@@ -1034,20 +1038,13 @@ function useLucidAskState() {
     });
   }, []);
 
-  // Clear a session's conversation without closing its tab: wipe the transcript AND drop
-  // the Claude resume handle so the next turn starts a genuinely fresh thread (otherwise
-  // Lucid would silently "remember" what you just cleared). The tab (openRepos) stays.
-  const clearSession = React.useCallback((key: string) => {
-    // Drop anything still queued here first. These turns exist only on the phone, so without
-    // this they'd dispatch into a transcript the user has just discarded — and, worse, resume a
-    // session id that's about to be deleted.
+  // End a session's THREAD without touching what's on screen: drop the Claude resume handle so
+  // the next turn starts fresh, the branch that turn would have compared against, and anything
+  // still queued on the phone (those turns would otherwise dispatch resuming a session id that
+  // no longer exists). The transcript is deliberately left alone. It's phone-side display state,
+  // and ending a thread is not a reason to throw away what the user already read.
+  const forgetThread = React.useCallback((key: string) => {
     delete queueRef.current[key];
-    setSessions((prev) => {
-      if (!(key in prev)) return prev;
-      const next = { ...prev };
-      delete next[key];
-      return next;
-    });
     setSessionIds((prev) => {
       if (!(key in prev)) return prev;
       const next = { ...prev };
@@ -1060,8 +1057,8 @@ function useLucidAskState() {
       next.delete(key);
       return next;
     });
-    // The recorded branch belonged to a conversation that no longer exists — keeping it would
-    // have the next turn compare against a session the user already discarded.
+    // The recorded branch belonged to a conversation that no longer exists, so keeping it
+    // would have the next turn compare against a session the user already discarded.
     setTurnBranches((prev) => {
       if (!(key in prev)) return prev;
       const next = { ...prev };
@@ -1069,6 +1066,23 @@ function useLucidAskState() {
       return next;
     });
   }, []);
+
+  // Clear a session's conversation without closing its tab: wipe the transcript AND end the
+  // thread, so the next turn starts genuinely fresh (otherwise Lucid would silently "remember"
+  // what you just cleared). The tab (openRepos) stays. This is the one path that discards a
+  // transcript, and it's a deliberate user action — the Clear row in the session actions menu.
+  const clearSession = React.useCallback(
+    (key: string) => {
+      forgetThread(key);
+      setSessions((prev) => {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    },
+    [forgetThread]
+  );
 
   /**
    * Changing the global default must not move a session that's already running somewhere —
@@ -1099,16 +1113,46 @@ function useLucidAskState() {
   }, [defaultWorkspaceMode, hydrated, envHydrated]);
 
   // Switch where a repo's turns run (#121). Claude Code keys session history by working
-  // directory, so the new workspace is a different cwd and the old resume handle is dead
-  // there — a turn sent with it would hang until the daemon's first-output deadline gave
-  // up. Clear the session outright instead: the conversation is genuinely over, and the
-  // caller has already warned the user. The tab and the repo's files are untouched.
+  // directory, so the new workspace is a different cwd and the old resume handle is dead there
+  // (a turn sent with it would hang until the daemon's first-output deadline gave up). So the
+  // thread ends here. The TRANSCRIPT doesn't: it lives on the phone, and Squad never writes to
+  // it (the board replaces it, and its composer routes to workers), so wiping it on a switch
+  // meant a Solo → Squad → Solo round trip silently deleted a conversation the mode in
+  // between neither displayed nor added to. Discarding a transcript is the Clear row's job.
+  //
+  // What the switch does cost is Lucid's memory of what's still on screen, so leave a marker
+  // saying so. Otherwise the next turn answers against bubbles it has never seen and the
+  // context loss is invisible, which is the failure `freshStart` already exists to make
+  // visible.
   const setRepoMode = React.useCallback(
     (repoId: string, mode: WorkspaceMode) => {
       setModes((prev) => (prev[repoId] === mode ? prev : { ...prev, [repoId]: mode }));
-      clearSession(repoId);
+      forgetThread(repoId);
+      setSessions((prev) => {
+        const msgs = prev[repoId];
+        if (!msgs?.length) return prev; // nothing above it to disclaim
+        const marker: AskMessage = {
+          id: `n-${nextStamp()}`,
+          role: 'notice',
+          text:
+            mode === 'in-place'
+              ? 'Switched to Solo — new thread. Lucid doesn’t remember the messages above.'
+              : 'Switched to Squad — new thread. Lucid doesn’t remember the messages above.',
+        };
+        // Hopping back and forth would otherwise stack markers, and only the last one is true:
+        // replace a trailing notice rather than adding to it.
+        const kept = msgs[msgs.length - 1]!.role === 'notice' ? msgs.slice(0, -1) : msgs;
+        // Nothing left above it (a cleared session switched twice) means there is no context
+        // loss to announce, and a lone marker would only crowd out the mode's empty-state note.
+        if (!kept.length) {
+          const next = { ...prev };
+          delete next[repoId];
+          return next;
+        }
+        return { ...prev, [repoId]: [...kept, marker] };
+      });
     },
-    [clearSession]
+    [forgetThread]
   );
 
   // Clone a repo from a git URL (#78). Streams progress to `onProgress`; on success
