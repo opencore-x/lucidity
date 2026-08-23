@@ -35,6 +35,7 @@ import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { Monogram } from '@/components/native/Monogram';
 import { useOrganizations } from '@/hooks/useOrganizations';
 import { SwipeableTaskRow } from '@/components/native/SwipeableTaskRow';
+import { useSubtaskProgressMap } from '@/hooks/useSubtaskProgress';
 import { LoadFailed } from '@/components/native/LoadFailed';
 import { TaskComposer } from '@/components/native/TaskComposer';
 import { SegmentTab } from '@/components/native/SegmentTab';
@@ -84,6 +85,8 @@ export default function ProjectScreen() {
   const createTask = useCreateTask();
   const reorderTasks = useReorderTasks();
   const openProjectSheet = useProjectSheetStore((s) => s.openSheet);
+
+  const subtaskProgress = useSubtaskProgressMap(allTasks);
 
   const rootTasks = React.useMemo(
     () =>
@@ -307,11 +310,22 @@ export default function ProjectScreen() {
                 // we render a plain map with no ForEach — exactly like the completed
                 // list, which has no drag.
                 readOnly ? (
-                  localTasks.map((task) => <SwipeableTaskRow key={task.id} task={task} readOnly />)
+                  localTasks.map((task) => (
+                    <SwipeableTaskRow
+                      key={task.id}
+                      task={task}
+                      progress={subtaskProgress.get(task.id) ?? null}
+                      readOnly
+                    />
+                  ))
                 ) : (
                   <List.ForEach onMove={onMove}>
                     {localTasks.map((task) => (
-                      <SwipeableTaskRow key={task.id} task={task} />
+                      <SwipeableTaskRow
+                        key={task.id}
+                        task={task}
+                        progress={subtaskProgress.get(task.id) ?? null}
+                      />
                     ))}
                   </List.ForEach>
                 )
@@ -327,7 +341,12 @@ export default function ProjectScreen() {
               ) : (
                 <>
                   {completedTasks.slice(0, completedShown).map((task) => (
-                    <SwipeableTaskRow key={task.id} task={task} readOnly={readOnly} />
+                    <SwipeableTaskRow
+                      key={task.id}
+                      task={task}
+                      progress={subtaskProgress.get(task.id) ?? null}
+                      readOnly={readOnly}
+                    />
                   ))}
                   {completedTasks.length > completedShown ? (
                     <HStack

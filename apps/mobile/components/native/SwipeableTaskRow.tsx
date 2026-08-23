@@ -4,7 +4,7 @@ import { tint } from '@/lib/ui/modifiers';
 import { TaskRow } from '@/components/native/TaskRow';
 import { useToggleTask, useUpdateTask } from '@/hooks/useTasks';
 import { useUndoableDeleteTask } from '@/hooks/useUndoableDeleteTask';
-import { useSubtaskProgress } from '@/hooks/useSubtaskProgress';
+import type { SubtaskProgress } from '@/hooks/useSubtaskProgress';
 import { useSheetStore } from '@/stores/sheetStore';
 import type { Task } from '@lucidity/shared';
 
@@ -26,8 +26,8 @@ function isDueToday(dueDate: Task['dueDate']): boolean {
 /**
  * The canonical task row for every native list (Today / Search / Project / Milestone).
  * Owns the SwipeActions wrapper so each screen renders `<SwipeableTaskRow task={t} />`
- * instead of repeating the swipe block. Pulls its own mutations + sheet + progress, so
- * screens pass only the task. The "parent attaches swipe" rule still holds — this
+ * instead of repeating the swipe block. Pulls its own mutations + sheet, so a screen passes
+ * the task and its subtask progress. The "parent attaches swipe" rule still holds — this
  * component IS rendered as the direct child of the List/ForEach.
  *
  * Trailing actions:
@@ -40,10 +40,13 @@ function isDueToday(dueDate: Task['dueDate']): boolean {
  */
 export function SwipeableTaskRow({
   task,
+  progress = null,
   readOnly = false,
   showProject = false,
 }: {
   task: Task;
+  /** This task's direct-child progress, from useSubtaskProgressMap on the screen's list. */
+  progress?: SubtaskProgress | null;
   readOnly?: boolean;
   /** Forwarded to TaskRow — see there for why it's opt-in. */
   showProject?: boolean;
@@ -52,7 +55,6 @@ export function SwipeableTaskRow({
   const updateTask = useUpdateTask();
   const { deleteTask } = useUndoableDeleteTask();
   const openSheet = useSheetStore((s) => s.openSheet);
-  const progress = useSubtaskProgress(task.id);
 
   const completed = task.status === 'completed';
   const dueToday = isDueToday(task.dueDate);

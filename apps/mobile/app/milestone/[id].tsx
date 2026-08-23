@@ -42,6 +42,7 @@ import { Text } from '@/components/ui/text';
 import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { SwipeableTaskRow } from '@/components/native/SwipeableTaskRow';
+import { useSubtaskProgressMap } from '@/hooks/useSubtaskProgress';
 import { TaskComposer } from '@/components/native/TaskComposer';
 import { EditableField } from '@/components/native/EditableField';
 import { PillButton } from '@/components/native/PillButton';
@@ -97,6 +98,7 @@ export default function MilestoneScreen() {
 
   const { data: allTasks = [], isLoading: tasksLoading, refetch: refetchTasks } = useTasks();
   const { data: progress } = useMilestoneProgress(id);
+  const subtaskProgress = useSubtaskProgressMap(allTasks);
   const createTask = useCreateTask();
   const updateMilestone = useUpdateMilestone();
   const queryClient = useQueryClient();
@@ -408,7 +410,13 @@ export default function MilestoneScreen() {
                     {emptyLabel}
                   </UIText>
                 ) : (
-                  tabTasks.map((task) => <SwipeableTaskRow key={task.id} task={task} />)
+                  tabTasks.map((task) => (
+                    <SwipeableTaskRow
+                      key={task.id}
+                      task={task}
+                      progress={subtaskProgress.get(task.id) ?? null}
+                    />
+                  ))
                 )}
               </Section>
 
