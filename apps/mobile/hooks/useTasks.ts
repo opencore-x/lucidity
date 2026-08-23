@@ -4,14 +4,16 @@ import { tasksApi } from '@/api/tasks';
 import { scheduleTaskReminder, cancelTaskReminder } from '@/lib/notifications';
 import { pendingTaskDeletions } from '@/lib/pendingTaskDeletions';
 import {
-  TASK_LIST_KEY,
   cancelTaskFetches,
+  findTask,
   insertTask,
   invalidateTasks,
   patchTasks,
-  readTasks,
-  writeTasks,
+  restoreTasks,
+  snapshotTasks,
+  taskListKey,
 } from '@/hooks/taskCache';
+import type { TaskFilter } from '@/api/tasks';
 import type { CreateTask, UpdateTask, Task } from '@lucidity/shared';
 
 // In-flight create POSTs keyed by the client-generated task id. A task is editable the
@@ -28,10 +30,14 @@ async function afterPendingCreate<T>(id: string, op: () => Promise<T>): Promise<
   return op();
 }
 
-export function useTasks() {
+/**
+ * The tasks in one scope. Pass a filter wherever the screen is about a single project —
+ * an unfiltered call walks the whole table 200 rows at a time and caches all of it.
+ */
+export function useTasks(filter?: TaskFilter) {
   return useQuery({
-    queryKey: TASK_LIST_KEY,
-    queryFn: tasksApi.list,
+    queryKey: taskListKey(filter),
+    queryFn: () => tasksApi.list(filter),
     // Hide tasks awaiting a confirmed server delete, so a refetch during the undo window
     // doesn't resurrect them (see pendingTaskDeletions / useUndoableDeleteTask).
     select: (tasks) => tasks.filter((t) => !pendingTaskDeletions.has(t.id)),
@@ -68,7 +74,7 @@ export function useCreateTask() {
       await cancelTaskFetches(queryClient);
 
       // Snapshot the previous value
-      const previousTasks = readTasks(queryClient);
+      const previousTasks = snapshotTasks(queryClient);
 
       // Create optimistic task
       const optimisticTask: Task = {
@@ -109,7 +115,7 @@ export function useCreateTask() {
       // Rollback on error. The optimistic row is removed; if a sheet is open on it, the
       // sheet's own auto-close effect dismisses it (the id is gone from the list).
       if (context?.previousTasks) {
-        writeTasks(queryClient, context.previousTasks);
+        restoreTasks(queryClient, context.previousTasks);
       }
     },
     onSettled: () => {
@@ -128,7 +134,7 @@ export function useUpdateTask() {
       afterPendingCreate(id, () => tasksApi.update(id, data)),
     onMutate: async ({ id, data }) => {
       await cancelTaskFetches(queryClient);
-      const previousTasks = readTasks(queryClient);
+      const previousTasks = snapshotTasks(queryClient);
 
       // Optimistically update the task. Do NOT touch updatedAt: the server doesn't bump
       // it on update (schema is defaultNow() only, no $onUpdate), so faking a fresh
@@ -143,7 +149,7 @@ export function useUpdateTask() {
     },
     onSuccess: (updatedTask, { id, data }) => {
       if ('reminderAt' in data) {
-        const task = updatedTask ?? readTasks(queryClient)?.find((t) => t.id === id);
+        const task = updatedTask ?? findTask(queryClient, id);
         if (data.reminderAt && task) {
           scheduleTaskReminder(id, task.title, new Date(data.reminderAt as string | number | Date));
         } else {
@@ -153,7 +159,7 @@ export function useUpdateTask() {
     },
     onError: (_err, _vars, context) => {
       if (context?.previousTasks) {
-        writeTasks(queryClient, context.previousTasks);
+        restoreTasks(queryClient, context.previousTasks);
       }
     },
     onSettled: () => {
@@ -170,7 +176,7 @@ export function useToggleTask() {
     mutationFn: (id: string) => afterPendingCreate(id, () => tasksApi.toggleComplete(id)),
     onMutate: async (id) => {
       await cancelTaskFetches(queryClient);
-      const previousTasks = readTasks(queryClient);
+      const previousTasks = snapshotTasks(queryClient);
 
       // Optimistically toggle the task status
       patchTasks(queryClient, (tasks) =>
@@ -191,7 +197,7 @@ export function useToggleTask() {
       return { previousTasks };
     },
     onSuccess: (_data, id) => {
-      const task = readTasks(queryClient)?.find((t) => t.id === id);
+      const task = findTask(queryClient, id);
       if (!task) return;
 
       if (task.status === 'completed') {
@@ -202,7 +208,7 @@ export function useToggleTask() {
     },
     onError: (_err, _id, context) => {
       if (context?.previousTasks) {
-        writeTasks(queryClient, context.previousTasks);
+        restoreTasks(queryClient, context.previousTasks);
       }
     },
     onSettled: () => {
@@ -219,7 +225,7 @@ export function useDeleteTask() {
     mutationFn: (id: string) => afterPendingCreate(id, () => tasksApi.delete(id)),
     onMutate: async (id) => {
       await cancelTaskFetches(queryClient);
-      const previousTasks = readTasks(queryClient);
+      const previousTasks = snapshotTasks(queryClient);
 
       cancelTaskReminder(id);
 
@@ -230,7 +236,7 @@ export function useDeleteTask() {
     },
     onError: (_err, _id, context) => {
       if (context?.previousTasks) {
-        writeTasks(queryClient, context.previousTasks);
+        restoreTasks(queryClient, context.previousTasks);
       }
     },
     onSettled: () => {

@@ -4,7 +4,7 @@ import { tasksApi } from '@/api/tasks';
 import { cancelTaskReminder, scheduleTaskReminder } from '@/lib/notifications';
 import { useToastStore } from '@/stores/toastStore';
 import { pendingTaskDeletions } from '@/lib/pendingTaskDeletions';
-import { invalidateTasks, patchTasks, readTasks } from '@/hooks/taskCache';
+import { invalidateTasks, patchTasks, selectTasks, snapshotTasks } from '@/hooks/taskCache';
 
 const UNDO_DELAY = 4000;
 
@@ -27,12 +27,14 @@ export function useUndoableDeleteTask() {
         deleteTimers.delete(taskId);
       }
 
-      // Snapshot the full ordered list + the rows this delete removes (the task and its
-      // direct subtasks), so undo can restore them in place without resurrecting other
+      // Snapshot every scope's ordered list + the rows this delete removes (the task and
+      // its direct subtasks), so undo can restore them in place without resurrecting other
       // pending deletes.
-      const previousTasks = readTasks(queryClient);
-      const removedTasks =
-        previousTasks?.filter((t) => t.id === taskId || t.parentTaskId === taskId) ?? [];
+      const previousTasks = snapshotTasks(queryClient);
+      const removedTasks = selectTasks(
+        queryClient,
+        (t) => t.id === taskId || t.parentTaskId === taskId
+      );
       const removedIds = removedTasks.map((t) => t.id);
       const deletedTask = removedTasks.find((t) => t.id === taskId);
 
@@ -83,12 +85,13 @@ export function useUndoableDeleteTask() {
           deleteTimers.delete(taskId);
         }
         clearTombstones();
-        patchTasks(queryClient, (cur) => {
+        patchTasks(queryClient, (cur, scope) => {
           const curIds = new Set(cur.map((x) => x.id));
           const restoreIds = new Set(removedIds);
-          // Walk the snapshot in original order, keeping rows still present plus the ones
-          // we're restoring; this skips siblings other deletes removed.
-          const result = (previousTasks ?? cur).filter(
+          // Walk THIS scope's snapshot in original order, keeping rows still present plus
+          // the ones we're restoring; this skips siblings other deletes removed, and never
+          // splices one project's rows into another project's list.
+          const result = (previousTasks.get(scope)?.tasks ?? cur).filter(
             (x) => curIds.has(x.id) || restoreIds.has(x.id)
           );
           // Preserve any tasks created after the snapshot.

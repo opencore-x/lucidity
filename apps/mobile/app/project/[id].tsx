@@ -74,13 +74,15 @@ export default function ProjectScreen() {
     : undefined;
   const projectLoading = isInbox ? false : fetchedProjectLoading;
 
+  // Scoped to this project (or the Inbox), so the screen loads its own tasks rather than
+  // the whole table and then filtering it down.
   const {
     data: allTasks = [],
     isLoading: tasksLoading,
     isError: tasksFailed,
     error: tasksError,
     refetch: refetchTasks,
-  } = useTasks();
+  } = useTasks({ projectId: isInbox ? null : id });
   const { refetch: refetchProjects } = useProjects();
   const createTask = useCreateTask();
   const reorderTasks = useReorderTasks();

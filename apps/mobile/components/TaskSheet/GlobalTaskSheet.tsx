@@ -68,7 +68,7 @@ import { StatusPill } from '@/components/TaskSheet/StatusPill';
 import { EditableField } from '@/components/native/EditableField';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import { TaskComposer } from '@/components/native/TaskComposer';
-import { invalidateTasks, readTasks } from '@/hooks/taskCache';
+import { findTask, invalidateTasks } from '@/hooks/taskCache';
 import {
   INBOX_PROJECT_ID,
   getSubtasks,
@@ -839,7 +839,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
         invalidateTasks(queryClient),
         queryClient.invalidateQueries({ queryKey: ['comments', id] }),
       ]);
-      const fresh = readTasks(queryClient)?.find((t) => t.id === id);
+      const fresh = findTask(queryClient, id);
       if (fresh) updateTaskAt(depth, fresh);
     } finally {
       setIsRefreshing(false);
