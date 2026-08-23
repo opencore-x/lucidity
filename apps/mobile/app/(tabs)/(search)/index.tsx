@@ -42,6 +42,7 @@ import { COLORS } from '@/lib/theme';
 import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { SwipeableTaskRow } from '@/components/native/SwipeableTaskRow';
+import { useSubtaskProgressMap } from '@/hooks/useSubtaskProgress';
 import { TaskComposer } from '@/components/native/TaskComposer';
 import { ListBottomInset } from '@/components/native/ListBottomInset';
 import {
@@ -132,6 +133,7 @@ export default function TasksScreen() {
   const { width: windowWidth } = useWindowDimensions();
 
   const { data: tasks = [], isLoading: tasksLoading, refetch: refetchTasks } = useTasks();
+  const subtaskProgress = useSubtaskProgressMap(tasks);
   const {
     data: allProjects = [],
     isLoading: projectsLoading,
@@ -361,7 +363,14 @@ export default function TasksScreen() {
     [handleCreateTask]
   );
 
-  const renderTaskRow = (task: Task) => <SwipeableTaskRow key={task.id} task={task} showProject />;
+  const renderTaskRow = (task: Task) => (
+    <SwipeableTaskRow
+      key={task.id}
+      task={task}
+      progress={subtaskProgress.get(task.id) ?? null}
+      showProject
+    />
+  );
 
   if (isLoading) {
     return (

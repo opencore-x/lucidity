@@ -20,6 +20,7 @@ import { COLORS } from '@/lib/theme';
 import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { SwipeableTaskRow } from '@/components/native/SwipeableTaskRow';
+import { useSubtaskProgressMap } from '@/hooks/useSubtaskProgress';
 import { TaskComposer } from '@/components/native/TaskComposer';
 import { PillButton } from '@/components/native/PillButton';
 import { ListBottomInset } from '@/components/native/ListBottomInset';
@@ -54,6 +55,8 @@ export default function TodayScreen() {
   const [horizon, setHorizon] = React.useState<'today' | 'week'>('today');
 
   const isLoading = tasksLoading || projectsLoading;
+
+  const subtaskProgress = useSubtaskProgressMap(tasks);
 
   const { overdueTasks, dueTodayTasks, laterTasks } = React.useMemo(() => {
     const now = new Date();
@@ -121,8 +124,15 @@ export default function TodayScreen() {
   );
 
   const renderRow = React.useCallback(
-    (task: Task) => <SwipeableTaskRow key={task.id} task={task} showProject />,
-    []
+    (task: Task) => (
+      <SwipeableTaskRow
+        key={task.id}
+        task={task}
+        progress={subtaskProgress.get(task.id) ?? null}
+        showProject
+      />
+    ),
+    [subtaskProgress]
   );
 
   if (isLoading) {
