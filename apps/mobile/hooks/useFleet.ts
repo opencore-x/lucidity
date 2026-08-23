@@ -184,7 +184,14 @@ export function useFleet() {
         patchWorker(id, { diff, branch });
         patchLastLucid(id, (m) => ({ ...m, diff, branch }));
       },
-      onDone: () => {},
+      // A spawn IS the worker's first turn, so its `done` carries the session id every later
+      // steer has to resume from. Dropping it here left `resume` undefined until a steer of its
+      // own had finished, which meant the first thing you ever said to a worker was answered by
+      // a fresh session that had never seen the brief it had just finished coding. Silent, too:
+      // nothing was resumed, so the daemon had no failed resume to report as `freshStart`.
+      onDone: (_full, meta) => {
+        if (meta.sessionId) patchWorker(id, { resume: meta.sessionId });
+      },
       onCancelled: () => {},
       onError: () => {},
     }),
