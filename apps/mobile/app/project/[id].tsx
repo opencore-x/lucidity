@@ -46,6 +46,10 @@ import { INBOX_PROJECT, INBOX_PROJECT_ID } from '@/utils/helpers';
 
 const MUTED_GRAY = '#8E8E93';
 
+// Completed history is unbounded (one project here holds 400 tasks) and every row mounts a
+// SwipeableTaskRow, so the tab reveals a page at a time instead of all of it at once.
+const COMPLETED_PAGE = 20;
+
 // Visibility chip on the project page (mirrors the row badge, with a label here).
 type SFSymbol = React.ComponentProps<typeof Image>['systemName'];
 const VISIBILITY_CHIP: Record<string, { glyph: SFSymbol; label: string }> = {
@@ -108,6 +112,7 @@ export default function ProjectScreen() {
   // only invalidates on settle). Re-synced when the active set changes.
   const [localTasks, setLocalTasks] = React.useState(activeTasks);
   const [selectedTab, setSelectedTab] = React.useState<'active' | 'completed'>('active');
+  const [completedShown, setCompletedShown] = React.useState(COMPLETED_PAGE);
   // Quick-capture deep link (home-screen "Add Task" quick action → Inbox) opens the
   // inline composer immediately — derived from the route param at mount.
   const [composing, setComposing] = React.useState(quickCapture === 'true');
@@ -320,9 +325,31 @@ export default function ProjectScreen() {
                   No completed tasks
                 </UIText>
               ) : (
-                completedTasks.map((task) => (
-                  <SwipeableTaskRow key={task.id} task={task} readOnly={readOnly} />
-                ))
+                <>
+                  {completedTasks.slice(0, completedShown).map((task) => (
+                    <SwipeableTaskRow key={task.id} task={task} readOnly={readOnly} />
+                  ))}
+                  {completedTasks.length > completedShown ? (
+                    <HStack
+                      spacing={6}
+                      modifiers={[
+                        contentShape(shapes.rectangle()),
+                        onTapGesture(() => setCompletedShown((n) => n + COMPLETED_PAGE)),
+                      ]}>
+                      <UIText
+                        modifiers={[
+                          foregroundStyle(project.color ?? MUTED_GRAY),
+                          font({ size: 15 }),
+                        ]}>
+                        {`Show ${Math.min(COMPLETED_PAGE, completedTasks.length - completedShown)} more`}
+                      </UIText>
+                      <Spacer />
+                      <UIText modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 13 })]}>
+                        {`${completedTasks.length - completedShown} left`}
+                      </UIText>
+                    </HStack>
+                  ) : null}
+                </>
               )}
             </List>
             {composing && !readOnly ? (
