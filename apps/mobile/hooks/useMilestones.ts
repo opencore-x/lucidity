@@ -1,6 +1,13 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { milestonesApi } from '@/api/milestones';
-import type { CreateMilestone, Milestone, Task, UpdateMilestone } from '@lucidity/shared';
+import {
+  cancelTaskFetches,
+  invalidateTasks,
+  patchTasks,
+  readTasks,
+  writeTasks,
+} from '@/hooks/taskCache';
+import type { CreateMilestone, Milestone, UpdateMilestone } from '@lucidity/shared';
 
 export function useCreateMilestone() {
   const queryClient = useQueryClient();
@@ -71,17 +78,17 @@ export function useDeleteMilestone() {
     mutationFn: (id: string) => milestonesApi.delete(id),
     onMutate: async (id) => {
       await queryClient.cancelQueries({ queryKey: ['milestones'] });
-      await queryClient.cancelQueries({ queryKey: ['tasks'] });
+      await cancelTaskFetches(queryClient);
 
       const previousMilestones = queryClient.getQueryData<Milestone[]>(['milestones']);
-      const previousTasks = queryClient.getQueryData<Task[]>(['tasks']);
+      const previousTasks = readTasks(queryClient);
 
       queryClient.setQueryData<Milestone[]>(['milestones'], (old) =>
         old?.filter((m) => m.id !== id)
       );
 
-      queryClient.setQueryData<Task[]>(['tasks'], (old) =>
-        old?.map((t) => (t.milestoneId === id ? { ...t, milestoneId: null } : t))
+      patchTasks(queryClient, (tasks) =>
+        tasks.map((t) => (t.milestoneId === id ? { ...t, milestoneId: null } : t))
       );
 
       return { previousMilestones, previousTasks };
@@ -91,12 +98,12 @@ export function useDeleteMilestone() {
         queryClient.setQueryData(['milestones'], context.previousMilestones);
       }
       if (context?.previousTasks) {
-        queryClient.setQueryData(['tasks'], context.previousTasks);
+        writeTasks(queryClient, context.previousTasks);
       }
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['milestones'] });
-      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      void invalidateTasks(queryClient);
       queryClient.invalidateQueries({ queryKey: ['milestoneProgress'] });
     },
   });

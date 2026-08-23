@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { organizationsApi } from '@/api/organizations';
+import { invalidateTasks } from '@/hooks/taskCache';
 import type {
   CreateOrganization,
   UpdateOrganization,
@@ -93,7 +94,7 @@ function useJoinInvalidation() {
   return () => {
     queryClient.invalidateQueries({ queryKey: orgsKey });
     queryClient.invalidateQueries({ queryKey: ['projects'] });
-    queryClient.invalidateQueries({ queryKey: ['tasks'] });
+    void invalidateTasks(queryClient);
   };
 }
 
@@ -212,7 +213,7 @@ export function useSuspendMember(id: string) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: membersKey(id) });
       // Reassignment moves tasks, so the boards are stale too.
-      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      void invalidateTasks(queryClient);
     },
   });
 }
@@ -232,7 +233,7 @@ export function useLeaveOrganization() {
       queryClient.invalidateQueries({ queryKey: orgsKey });
       queryClient.invalidateQueries({ queryKey: ['organizations', 'profile'] });
       queryClient.invalidateQueries({ queryKey: ['projects'] });
-      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      void invalidateTasks(queryClient);
     },
   });
 }
