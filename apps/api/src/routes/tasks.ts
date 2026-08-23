@@ -112,6 +112,11 @@ router.get('/', async (c) => {
 
   const status = c.req.query('status');
   const projectId = c.req.query('project_id');
+  // `project_id=none` asks for the Inbox. It has to be spelled out because an absent
+  // project_id already means "every project you can read", so there was no way to say
+  // "the ones in no project at all". taskAccessCondition already pins those to your own
+  // user id, so this narrows the scope and can't widen it.
+  const inboxOnly = projectId === 'none';
   const milestoneId = c.req.query('milestone_id');
   const taskNumber = c.req.query('task_number');
   const rootOnly = c.req.query('root_only') === 'true';
@@ -132,7 +137,7 @@ router.get('/', async (c) => {
 
   // IDOR guard: an explicit project_id filter must itself be accessible, rather
   // than relying on the scope condition to silently exclude foreign projects.
-  if (projectId && !accessibleIds.includes(projectId)) {
+  if (projectId && !inboxOnly && !accessibleIds.includes(projectId)) {
     return c.json({ tasks: [], total: 0, hasMore: false });
   }
 
@@ -141,7 +146,9 @@ router.get('/', async (c) => {
   if (status) {
     conditions.push(sql`${tasks.status} = ${status}`);
   }
-  if (projectId) {
+  if (inboxOnly) {
+    conditions.push(isNull(tasks.projectId));
+  } else if (projectId) {
     conditions.push(eq(tasks.projectId, projectId));
   }
   if (milestoneId) {
