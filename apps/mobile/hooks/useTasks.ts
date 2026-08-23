@@ -38,14 +38,6 @@ export function useTasks() {
   });
 }
 
-export function useTask(id: string) {
-  return useQuery({
-    queryKey: ['tasks', id],
-    queryFn: () => tasksApi.get(id),
-    enabled: !!id,
-  });
-}
-
 export function useCreateTask() {
   const queryClient = useQueryClient();
 
