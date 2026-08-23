@@ -4,8 +4,8 @@ import {
   cancelTaskFetches,
   invalidateTasks,
   patchTasks,
-  readTasks,
-  writeTasks,
+  restoreTasks,
+  snapshotTasks,
 } from '@/hooks/taskCache';
 import type { CreateMilestone, Milestone, UpdateMilestone } from '@lucidity/shared';
 
@@ -81,7 +81,7 @@ export function useDeleteMilestone() {
       await cancelTaskFetches(queryClient);
 
       const previousMilestones = queryClient.getQueryData<Milestone[]>(['milestones']);
-      const previousTasks = readTasks(queryClient);
+      const previousTasks = snapshotTasks(queryClient);
 
       queryClient.setQueryData<Milestone[]>(['milestones'], (old) =>
         old?.filter((m) => m.id !== id)
@@ -98,7 +98,7 @@ export function useDeleteMilestone() {
         queryClient.setQueryData(['milestones'], context.previousMilestones);
       }
       if (context?.previousTasks) {
-        writeTasks(queryClient, context.previousTasks);
+        restoreTasks(queryClient, context.previousTasks);
       }
     },
     onSettled: () => {

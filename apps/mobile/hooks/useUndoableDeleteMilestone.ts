@@ -2,7 +2,7 @@ import { useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { milestonesApi } from '@/api/milestones';
 import { useToastStore } from '@/stores/toastStore';
-import { invalidateTasks, patchTasks, readTasks, writeTasks } from '@/hooks/taskCache';
+import { invalidateTasks, patchTasks, restoreTasks, snapshotTasks } from '@/hooks/taskCache';
 import type { Milestone } from '@lucidity/shared';
 
 const UNDO_DELAY = 4000;
@@ -20,7 +20,7 @@ export function useUndoableDeleteMilestone() {
       }
 
       const previousMilestones = queryClient.getQueryData<Milestone[]>(['milestones']);
-      const previousTasks = readTasks(queryClient);
+      const previousTasks = snapshotTasks(queryClient);
 
       // Optimistically remove milestone and unlink tasks
       queryClient.setQueryData<Milestone[]>(['milestones'], (old) =>
@@ -48,7 +48,7 @@ export function useUndoableDeleteMilestone() {
           queryClient.setQueryData(['milestones'], previousMilestones);
         }
         if (previousTasks) {
-          writeTasks(queryClient, previousTasks);
+          restoreTasks(queryClient, previousTasks);
         }
       });
     },
