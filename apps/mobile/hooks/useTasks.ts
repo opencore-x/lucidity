@@ -3,6 +3,15 @@ import { uuidv7 } from 'uuidv7';
 import { tasksApi } from '@/api/tasks';
 import { scheduleTaskReminder, cancelTaskReminder } from '@/lib/notifications';
 import { pendingTaskDeletions } from '@/lib/pendingTaskDeletions';
+import {
+  TASK_LIST_KEY,
+  cancelTaskFetches,
+  insertTask,
+  invalidateTasks,
+  patchTasks,
+  readTasks,
+  writeTasks,
+} from '@/hooks/taskCache';
 import type { CreateTask, UpdateTask, Task } from '@lucidity/shared';
 
 // In-flight create POSTs keyed by the client-generated task id. A task is editable the
@@ -21,7 +30,7 @@ async function afterPendingCreate<T>(id: string, op: () => Promise<T>): Promise<
 
 export function useTasks() {
   return useQuery({
-    queryKey: ['tasks'],
+    queryKey: TASK_LIST_KEY,
     queryFn: tasksApi.list,
     // Hide tasks awaiting a confirmed server delete, so a refetch during the undo window
     // doesn't resurrect them (see pendingTaskDeletions / useUndoableDeleteTask).
@@ -64,10 +73,10 @@ export function useCreateTask() {
       if (!newTask.id) newTask.id = uuidv7();
 
       // Cancel any outgoing refetches
-      await queryClient.cancelQueries({ queryKey: ['tasks'] });
+      await cancelTaskFetches(queryClient);
 
       // Snapshot the previous value
-      const previousTasks = queryClient.getQueryData<Task[]>(['tasks']);
+      const previousTasks = readTasks(queryClient);
 
       // Create optimistic task
       const optimisticTask: Task = {
@@ -99,9 +108,7 @@ export function useCreateTask() {
       // Optimistically update the cache. Prepend so the new task lands at the top of
       // the list (matching the server's newest-first default order) instead of the
       // bottom, so it's immediately visible for editing.
-      queryClient.setQueryData<Task[]>(['tasks'], (old) =>
-        old ? [optimisticTask, ...old] : [optimisticTask]
-      );
+      insertTask(queryClient, optimisticTask);
 
       // Return context with the snapshot
       return { previousTasks };
@@ -110,12 +117,12 @@ export function useCreateTask() {
       // Rollback on error. The optimistic row is removed; if a sheet is open on it, the
       // sheet's own auto-close effect dismisses it (the id is gone from the list).
       if (context?.previousTasks) {
-        queryClient.setQueryData(['tasks'], context.previousTasks);
+        writeTasks(queryClient, context.previousTasks);
       }
     },
     onSettled: () => {
       // Always refetch to ensure consistency
-      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      void invalidateTasks(queryClient);
       queryClient.invalidateQueries({ queryKey: ['milestoneProgress'] });
     },
   });
@@ -128,23 +135,23 @@ export function useUpdateTask() {
     mutationFn: ({ id, data }: { id: string; data: UpdateTask }) =>
       afterPendingCreate(id, () => tasksApi.update(id, data)),
     onMutate: async ({ id, data }) => {
-      await queryClient.cancelQueries({ queryKey: ['tasks'] });
-      const previousTasks = queryClient.getQueryData<Task[]>(['tasks']);
+      await cancelTaskFetches(queryClient);
+      const previousTasks = readTasks(queryClient);
 
       // Optimistically update the task. Do NOT touch updatedAt: the server doesn't bump
       // it on update (schema is defaultNow() only, no $onUpdate), so faking a fresh
       // updatedAt makes the task sort to the top of any updatedAt-ordered list (the Search
       // "Recent" list) until the refetch reveals the unchanged value — it visibly jumps to
       // the top and drops back. Mirroring the server (leave updatedAt alone) keeps it put.
-      queryClient.setQueryData<Task[]>(['tasks'], (old) =>
-        old?.map((task) => (task.id === id ? { ...task, ...data } : task))
+      patchTasks(queryClient, (tasks) =>
+        tasks.map((task) => (task.id === id ? { ...task, ...data } : task))
       );
 
       return { previousTasks };
     },
     onSuccess: (updatedTask, { id, data }) => {
       if ('reminderAt' in data) {
-        const task = updatedTask ?? queryClient.getQueryData<Task[]>(['tasks'])?.find((t) => t.id === id);
+        const task = updatedTask ?? readTasks(queryClient)?.find((t) => t.id === id);
         if (data.reminderAt && task) {
           scheduleTaskReminder(id, task.title, new Date(data.reminderAt as string | number | Date));
         } else {
@@ -154,11 +161,11 @@ export function useUpdateTask() {
     },
     onError: (_err, _vars, context) => {
       if (context?.previousTasks) {
-        queryClient.setQueryData(['tasks'], context.previousTasks);
+        writeTasks(queryClient, context.previousTasks);
       }
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      void invalidateTasks(queryClient);
       queryClient.invalidateQueries({ queryKey: ['milestoneProgress'] });
     },
   });
@@ -170,12 +177,12 @@ export function useToggleTask() {
   return useMutation({
     mutationFn: (id: string) => afterPendingCreate(id, () => tasksApi.toggleComplete(id)),
     onMutate: async (id) => {
-      await queryClient.cancelQueries({ queryKey: ['tasks'] });
-      const previousTasks = queryClient.getQueryData<Task[]>(['tasks']);
+      await cancelTaskFetches(queryClient);
+      const previousTasks = readTasks(queryClient);
 
       // Optimistically toggle the task status
-      queryClient.setQueryData<Task[]>(['tasks'], (old) =>
-        old?.map((task) => {
+      patchTasks(queryClient, (tasks) =>
+        tasks.map((task) => {
           if (task.id === id) {
             const newStatus = task.status === 'completed' ? 'pending' : 'completed';
             return {
@@ -192,7 +199,7 @@ export function useToggleTask() {
       return { previousTasks };
     },
     onSuccess: (_data, id) => {
-      const task = queryClient.getQueryData<Task[]>(['tasks'])?.find((t) => t.id === id);
+      const task = readTasks(queryClient)?.find((t) => t.id === id);
       if (!task) return;
 
       if (task.status === 'completed') {
@@ -203,11 +210,11 @@ export function useToggleTask() {
     },
     onError: (_err, _id, context) => {
       if (context?.previousTasks) {
-        queryClient.setQueryData(['tasks'], context.previousTasks);
+        writeTasks(queryClient, context.previousTasks);
       }
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      void invalidateTasks(queryClient);
       queryClient.invalidateQueries({ queryKey: ['milestoneProgress'] });
     },
   });
@@ -219,25 +226,23 @@ export function useDeleteTask() {
   return useMutation({
     mutationFn: (id: string) => afterPendingCreate(id, () => tasksApi.delete(id)),
     onMutate: async (id) => {
-      await queryClient.cancelQueries({ queryKey: ['tasks'] });
-      const previousTasks = queryClient.getQueryData<Task[]>(['tasks']);
+      await cancelTaskFetches(queryClient);
+      const previousTasks = readTasks(queryClient);
 
       cancelTaskReminder(id);
 
       // Optimistically remove the task
-      queryClient.setQueryData<Task[]>(['tasks'], (old) =>
-        old?.filter((task) => task.id !== id)
-      );
+      patchTasks(queryClient, (tasks) => tasks.filter((task) => task.id !== id));
 
       return { previousTasks };
     },
     onError: (_err, _id, context) => {
       if (context?.previousTasks) {
-        queryClient.setQueryData(['tasks'], context.previousTasks);
+        writeTasks(queryClient, context.previousTasks);
       }
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      void invalidateTasks(queryClient);
       queryClient.invalidateQueries({ queryKey: ['milestoneProgress'] });
     },
   });
@@ -249,7 +254,7 @@ export function useReorderTasks() {
   return useMutation({
     mutationFn: (taskIds: string[]) => tasksApi.reorder(taskIds),
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      void invalidateTasks(queryClient);
     },
   });
 }

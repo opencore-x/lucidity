@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { projectsApi } from '@/api/projects';
+import { cancelTaskFetches, invalidateTasks } from '@/hooks/taskCache';
 import type { CreateProject, UpdateProject, Project } from '@lucidity/shared';
 
 export function useProjects() {
@@ -128,7 +129,7 @@ export function useDeleteProject() {
     mutationFn: (id: string) => projectsApi.delete(id),
     onMutate: async (id) => {
       await queryClient.cancelQueries({ queryKey: ['projects'] });
-      await queryClient.cancelQueries({ queryKey: ['tasks'] });
+      await cancelTaskFetches(queryClient);
 
       const previousProjects = queryClient.getQueryData<Project[]>(['projects']);
 
@@ -146,7 +147,7 @@ export function useDeleteProject() {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['projects'] });
-      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      void invalidateTasks(queryClient);
     },
   });
 }

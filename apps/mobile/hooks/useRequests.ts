@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { requestsApi } from '@/api/requests';
+import { invalidateTasks } from '@/hooks/taskCache';
 import type { CreateRequest, UpdateRequest } from '@lucidity/shared';
 
 /**
@@ -27,7 +28,7 @@ export function useCreateRequest(organizationId: string | undefined) {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: listKey(organizationId ?? '') });
       // The ticket is a task, so every list that counts tasks just changed.
-      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      void invalidateTasks(queryClient);
       queryClient.invalidateQueries({ queryKey: ['projects'] });
     },
   });
@@ -40,7 +41,7 @@ export function useUpdateRequest(organizationId: string | undefined) {
       requestsApi.update(id, data),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: listKey(organizationId ?? '') });
-      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      void invalidateTasks(queryClient);
     },
   });
 }
@@ -51,7 +52,7 @@ export function useDeleteRequest(organizationId: string | undefined) {
     mutationFn: (id: string) => requestsApi.delete(id),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: listKey(organizationId ?? '') });
-      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      void invalidateTasks(queryClient);
     },
   });
 }

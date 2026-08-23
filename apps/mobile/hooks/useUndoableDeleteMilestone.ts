@@ -2,7 +2,8 @@ import { useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { milestonesApi } from '@/api/milestones';
 import { useToastStore } from '@/stores/toastStore';
-import type { Milestone, Task } from '@lucidity/shared';
+import { invalidateTasks, patchTasks, readTasks, writeTasks } from '@/hooks/taskCache';
+import type { Milestone } from '@lucidity/shared';
 
 const UNDO_DELAY = 4000;
 
@@ -19,21 +20,21 @@ export function useUndoableDeleteMilestone() {
       }
 
       const previousMilestones = queryClient.getQueryData<Milestone[]>(['milestones']);
-      const previousTasks = queryClient.getQueryData<Task[]>(['tasks']);
+      const previousTasks = readTasks(queryClient);
 
       // Optimistically remove milestone and unlink tasks
       queryClient.setQueryData<Milestone[]>(['milestones'], (old) =>
         old?.filter((m) => m.id !== milestoneId)
       );
-      queryClient.setQueryData<Task[]>(['tasks'], (old) =>
-        old?.map((t) => (t.milestoneId === milestoneId ? { ...t, milestoneId: null } : t))
+      patchTasks(queryClient, (tasks) =>
+        tasks.map((t) => (t.milestoneId === milestoneId ? { ...t, milestoneId: null } : t))
       );
 
       pendingDeleteRef.current = setTimeout(() => {
         pendingDeleteRef.current = null;
         milestonesApi.delete(milestoneId).then(() => {
           queryClient.invalidateQueries({ queryKey: ['milestones'] });
-          queryClient.invalidateQueries({ queryKey: ['tasks'] });
+          void invalidateTasks(queryClient);
           queryClient.invalidateQueries({ queryKey: ['milestoneProgress'] });
         });
       }, UNDO_DELAY);
@@ -47,7 +48,7 @@ export function useUndoableDeleteMilestone() {
           queryClient.setQueryData(['milestones'], previousMilestones);
         }
         if (previousTasks) {
-          queryClient.setQueryData(['tasks'], previousTasks);
+          writeTasks(queryClient, previousTasks);
         }
       });
     },

@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { proposalsApi } from '@/api/proposals';
+import { invalidateTasks } from '@/hooks/taskCache';
 import type { ProposalWithEvidence } from '@lucidity/shared';
 
 const pendingKey = ['proposals', 'pending'] as const;
@@ -56,7 +57,7 @@ export function useDecideProposal() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: pendingKey });
       // Accepting a task proposal creates a real task; every task view is now stale.
-      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      void invalidateTasks(queryClient);
       // And a link proposal writes onto an observation, which the journal day renders.
       queryClient.invalidateQueries({ queryKey: ['journal'] });
     },

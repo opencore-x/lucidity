@@ -4,7 +4,7 @@ import { tasksApi } from '@/api/tasks';
 import { cancelTaskReminder, scheduleTaskReminder } from '@/lib/notifications';
 import { useToastStore } from '@/stores/toastStore';
 import { pendingTaskDeletions } from '@/lib/pendingTaskDeletions';
-import type { Task } from '@lucidity/shared';
+import { invalidateTasks, patchTasks, readTasks } from '@/hooks/taskCache';
 
 const UNDO_DELAY = 4000;
 
@@ -30,7 +30,7 @@ export function useUndoableDeleteTask() {
       // Snapshot the full ordered list + the rows this delete removes (the task and its
       // direct subtasks), so undo can restore them in place without resurrecting other
       // pending deletes.
-      const previousTasks = queryClient.getQueryData<Task[]>(['tasks']);
+      const previousTasks = readTasks(queryClient);
       const removedTasks =
         previousTasks?.filter((t) => t.id === taskId || t.parentTaskId === taskId) ?? [];
       const removedIds = removedTasks.map((t) => t.id);
@@ -42,9 +42,7 @@ export function useUndoableDeleteTask() {
       // server still has them until the delayed DELETE fires), then drop them from the
       // cache for an instant UI update.
       removedIds.forEach((id) => pendingTaskDeletions.add(id));
-      queryClient.setQueryData<Task[]>(['tasks'], (old) =>
-        old?.filter((t) => !pendingTaskDeletions.has(t.id))
-      );
+      patchTasks(queryClient, (tasks) => tasks.filter((t) => !pendingTaskDeletions.has(t.id)));
 
       // Stop hiding the rows. Called on undo, and after the server delete settles (success,
       // or a 404 that means the row was already gone) so a later refetch reflects truth.
@@ -63,13 +61,13 @@ export function useUndoableDeleteTask() {
           .then(
             () => {
               clearTombstones();
-              queryClient.invalidateQueries({ queryKey: ['tasks'] });
+              void invalidateTasks(queryClient);
               queryClient.invalidateQueries({ queryKey: ['milestoneProgress'] });
             },
             (err) => {
               // Genuine failure: un-hide the rows and resync from the server.
               clearTombstones();
-              queryClient.invalidateQueries({ queryKey: ['tasks'] });
+              void invalidateTasks(queryClient);
               console.warn('Failed to delete task', taskId, err);
             }
           );
@@ -85,8 +83,7 @@ export function useUndoableDeleteTask() {
           deleteTimers.delete(taskId);
         }
         clearTombstones();
-        queryClient.setQueryData<Task[]>(['tasks'], (current) => {
-          const cur = current ?? [];
+        patchTasks(queryClient, (cur) => {
           const curIds = new Set(cur.map((x) => x.id));
           const restoreIds = new Set(removedIds);
           // Walk the snapshot in original order, keeping rows still present plus the ones
