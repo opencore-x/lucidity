@@ -88,6 +88,29 @@ export async function commitsAhead(worktreePath: string, base: string): Promise<
   }
 }
 
+/**
+ * The subjects of the commits this worktree's HEAD carries over `base`, OLDEST first.
+ *
+ * This is the only account of what a worker actually changed that outlives its run: the daemon
+ * may have restarted, and a steered worker is delivered from an entirely different turn, but the
+ * commits are on its branch either way. `codeCommitMessage` builds each subject out of Lucid's
+ * own summary, so they read as a changelog rather than as the request.
+ *
+ * Any git trouble answers empty, so a caller falls back to whatever it had rather than failing
+ * a delivery over a title.
+ */
+export async function commitSubjects(worktreePath: string, base: string): Promise<string[]> {
+  try {
+    const out = await git(worktreePath, ['log', '--reverse', '--format=%s', `${base}..HEAD`]);
+    return out
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 /** Canonical `https://github.com/owner/repo` for a git remote URL, or undefined when it isn't a
  *  github.com remote. Normalises the three spellings and strips a trailing `.git`:
  *    git@github.com:owner/repo.git          (scp-like SSH)
