@@ -155,6 +155,32 @@ taskQueryRouter.get('/week', async (c) => {
   );
 });
 
+// GET /api/tasks/counts-by-project — root-task totals per project (null = the Inbox).
+// An aggregate because the Projects and Tasks screens want a couple of numbers per tile and
+// were loading every task in the database to work them out.
+taskQueryRouter.get('/counts-by-project', async (c) => {
+  const user = await getCurrentUser(c);
+  const accessibleIds = await accessibleProjectIds(user.id, 'read');
+
+  const rows = await db
+    .select({
+      projectId: tasks.projectId,
+      total: sql<number>`count(*)`,
+      completed: sql<number>`count(*) filter (where ${tasks.status} = 'completed')`,
+    })
+    .from(tasks)
+    .where(and(taskAccessCondition(user.id, accessibleIds), isNull(tasks.parentTaskId)))
+    .groupBy(tasks.projectId);
+
+  return c.json(
+    rows.map((r) => ({
+      projectId: r.projectId,
+      total: Number(r.total),
+      completed: Number(r.completed),
+    })),
+  );
+});
+
 // GET /api/tasks/stats — Aggregate task counts by status
 taskQueryRouter.get('/stats', async (c) => {
   const user = await getCurrentUser(c);
