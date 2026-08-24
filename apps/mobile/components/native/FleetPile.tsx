@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View, Text, Pressable, StyleSheet, ActionSheetIOS } from 'react-native';
+import { View, Text, Pressable, StyleSheet, Alert } from 'react-native';
 import Animated, {
   FadeOut,
   LinearTransition,
@@ -10,7 +10,6 @@ import Animated, {
   withDelay,
 } from 'react-native-reanimated';
 import Svg, { Path, Defs, LinearGradient, Stop } from 'react-native-svg';
-import * as Haptics from 'expo-haptics';
 import type { WorkerStatus } from '@lucidity/shared';
 import type { WorkerLane } from '@/hooks/useFleet';
 
@@ -143,30 +142,55 @@ const PILE_LAYOUT = LinearTransition.springify().damping(18).stiffness(160);
 
 type Item = { kind: 'worker'; lane: WorkerLane } | { kind: 'ghost'; slot: number };
 
-// The thud that says the long press took, fired the moment the sheet is asked for.
-function menuTick() {
-  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {
-    // best-effort — a device without a Taptic Engine just no-ops
-  });
+/**
+ * Getting a worker off the board is one tap on its own card, then a confirm. It used to be a
+ * long-press action sheet; a sheet is a lot of ceremony for a single destructive row, and the
+ * affordance was invisible until you found it by accident.
+ */
+function confirmDelete(lane: WorkerLane, onDelete: (workerId: string) => void) {
+  Alert.alert(
+    `Delete ${lane.title}?`,
+    lane.status === 'working'
+      ? 'It’s still working. Deleting stops the run and takes it off the board.'
+      : 'It comes off the board. Its branch and worktree stay on the Mac.',
+    [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => onDelete(lane.workerId) },
+    ]
+  );
 }
 
+// A small glyph with a target much bigger than itself: 15pt of ink, ~39pt of touch once the slop
+// is counted, which is about as close to the 44pt minimum as this row has room for.
+const TRASH_GLYPH = 15;
+const TRASH_SLOP = 12;
+
 /**
- * The card's long-press menu. Deleting a worker is deliberate but not dangerous — the branch and
- * worktree survive on the Mac — so the destructive row in the sheet is the whole confirmation and
- * there's no second dialog behind it.
+ * A trash drawn inline rather than an SF Symbol: the pile is React Native inside the board's
+ * `RNHostView`, and an `@expo/ui` Image is a SwiftUI view — mounting one in an RN tree red-screens
+ * the app. react-native-svg is already here for the card silhouette.
  */
-function openWorkerMenu(lane: WorkerLane, onDelete: (workerId: string) => void) {
-  menuTick();
-  ActionSheetIOS.showActionSheetWithOptions(
-    {
-      title: lane.title,
-      options: ['Delete Worker', 'Cancel'],
-      destructiveButtonIndex: 0,
-      cancelButtonIndex: 1,
-    },
-    (index) => {
-      if (index === 0) onDelete(lane.workerId);
-    }
+function TrashGlyph({ color }: { color: string }) {
+  return (
+    <Svg width={TRASH_GLYPH} height={TRASH_GLYPH} viewBox="0 0 24 24">
+      <Path d="M4 6.5h16" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" />
+      <Path
+        d="M6.5 6.5V20a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V6.5"
+        fill="none"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M9.5 6.5V4.5a1.5 1.5 0 0 1 1.5-1.5h2a1.5 1.5 0 0 1 1.5 1.5v2"
+        fill="none"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
   );
 }
 
@@ -183,7 +207,7 @@ export function FleetPile({
   width: number;
   scheme: 'light' | 'dark';
   onSelect: (workerId: string) => void;
-  /** Take a worker off the board from its long-press menu, without opening it first. */
+  /** Take a worker off the board from the trash on its card, without opening it first. */
   onDelete?: (workerId: string) => void;
 }) {
   const items: Item[] = [
@@ -205,8 +229,8 @@ export function FleetPile({
           width={width}
           scheme={scheme}
           onPress={it.kind === 'worker' ? () => onSelect(it.lane.workerId) : undefined}
-          onLongPress={
-            it.kind === 'worker' && onDelete ? () => openWorkerMenu(it.lane, onDelete) : undefined
+          onDelete={
+            it.kind === 'worker' && onDelete ? () => confirmDelete(it.lane, onDelete) : undefined
           }
         />
       ))}
@@ -220,14 +244,15 @@ function Card({
   width,
   scheme,
   onPress,
-  onLongPress,
+  onDelete,
 }: {
   item: Item;
   index: number;
   width: number;
   scheme: 'light' | 'dark';
   onPress?: () => void;
-  onLongPress?: () => void;
+  /** Present on a real worker, absent on a "ready" slot — nothing to delete there. */
+  onDelete?: () => void;
 }) {
   const d = React.useMemo(() => taperPath(width, CARD_H), [width]);
   const ghost = item.kind === 'ghost';
@@ -261,7 +286,6 @@ function Card({
       layout={PILE_LAYOUT}>
       <Pressable
         onPress={onPress}
-        onLongPress={onLongPress}
         onPressIn={() => {
           lift.value = withSpring(1, SPRING);
         }}
@@ -295,7 +319,9 @@ function Card({
               fill="none"
             />
           </Svg>
-          <View style={styles.body} pointerEvents="none">
+          {/* `box-none`, not `none`: the block still isn't a target itself, so a tap on the title
+              opens the worker as before — but the trash inside it can take its own touch. */}
+          <View style={styles.body} pointerEvents="box-none">
             <View style={styles.idline}>
               <Text
                 numberOfLines={1}
@@ -304,6 +330,19 @@ function Card({
               </Text>
               <View style={{ flex: 1 }} />
               <Chip label={meta.label} color={meta.color} bg={ghost ? g.chipBg : undefined} />
+              {/* On the id line rather than lower down for one reason: every card but the last is
+                  covered from PEEK onward, so anything below that row is reachable on the front
+                  card alone. Up here it's live on every worker in the pile. */}
+              {onDelete ? (
+                <Pressable
+                  onPress={onDelete}
+                  hitSlop={TRASH_SLOP}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Delete ${title}`}
+                  style={styles.trash}>
+                  <TrashGlyph color="rgba(255,255,255,0.85)" />
+                </Pressable>
+              ) : null}
             </View>
             <Text numberOfLines={1} style={[styles.title, ghost && { color: g.title }]}>
               {title}
@@ -363,6 +402,7 @@ const styles = StyleSheet.create({
   stat: { flexDirection: 'row', marginLeft: 8 },
   statText: { fontSize: 12, fontWeight: '600', marginLeft: 4 },
   pr: { fontSize: 12, fontWeight: '600', color: '#ffffff', marginLeft: 8 },
+  trash: { marginLeft: 8 },
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
