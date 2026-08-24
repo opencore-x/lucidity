@@ -31,7 +31,7 @@ import { LoadFailed } from '@/components/native/LoadFailed';
 import { Monogram } from '@/components/native/Monogram';
 import { useNotifications, useMarkRead } from '@/hooks/useNotifications';
 import { useSheetStore } from '@/stores/sheetStore';
-import { useTasks } from '@/hooks/useTasks';
+import { tasksApi } from '@/api/tasks';
 import type { Notification, NotificationKind } from '@lucidity/shared';
 
 const MUTED = '#8E8E93';
@@ -116,7 +116,6 @@ export default function NotificationsScreen() {
 
   const { data: items = [], isLoading, isError, error, refetch } = useNotifications();
   const markRead = useMarkRead();
-  const { data: tasks = [] } = useTasks();
   const openTask = useSheetStore((s) => s.openSheet);
 
   // Mark read once, on arrival. `mutate` is stable and the guard keeps a refetch
@@ -129,18 +128,23 @@ export default function NotificationsScreen() {
   }, [isLoading, items, markRead]);
 
   const handleOpen = React.useCallback(
-    (item: Notification) => {
+    async (item: Notification) => {
       if (item.targetType === 'task') {
-        const task = tasks.find((t) => t.id === item.targetId);
-        // The target can be gone — a notification outlives what it describes on
-        // purpose, so say so rather than opening an empty sheet.
-        if (task) openTask(task);
+        // Fetched on tap rather than looked up in a list. This screen wants one task by
+        // id, and holding the whole table to answer that was the single most expensive
+        // thing it did.
+        try {
+          openTask(await tasksApi.get(item.targetId));
+        } catch {
+          // The target can be gone: a notification outlives what it describes on
+          // purpose, so a dead one opens nothing rather than an empty sheet.
+        }
         return;
       }
       if (item.targetType === 'organization') router.push(`/organizations/${item.targetId}`);
       if (item.targetType === 'proposal') router.push('/review');
     },
-    [tasks, openTask, router],
+    [openTask, router],
   );
 
   if (isLoading) {
