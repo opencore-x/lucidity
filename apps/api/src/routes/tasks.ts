@@ -121,6 +121,9 @@ router.get('/', async (c) => {
   const milestoneId = c.req.query('milestone_id');
   const taskNumber = c.req.query('task_number');
   const rootOnly = c.req.query('root_only') === 'true';
+  // Everything that isn't completed. `status` is an exact match, so there was no way to
+  // say "the ones still on the hook" without naming all four other statuses.
+  const openOnly = c.req.query('open') === 'true';
   const dueBefore = c.req.query('due_before');
   const dueAfter = c.req.query('due_after');
   const createdAfter = c.req.query('created_after');
@@ -161,6 +164,9 @@ router.get('/', async (c) => {
   if (rootOnly) {
     conditions.push(isNull(tasks.parentTaskId));
   }
+  if (openOnly) {
+    conditions.push(sql`${tasks.status} != 'completed'`);
+  }
   if (dueBefore) {
     conditions.push(sql`${tasks.dueDate} <= ${new Date(dueBefore)}`);
   }
@@ -187,7 +193,9 @@ router.get('/', async (c) => {
       ? [desc(tasks.createdAt)]
       : sortBy === 'created_asc'
         ? [asc(tasks.createdAt)]
-        : [sql`${tasks.position} ASC NULLS FIRST`, desc(tasks.createdAt)];
+        : sortBy === 'updated_desc'
+          ? [desc(tasks.updatedAt)]
+          : [sql`${tasks.position} ASC NULLS FIRST`, desc(tasks.createdAt)];
 
   const [allTasks, countResult] = await Promise.all([
     db
