@@ -15,6 +15,7 @@ import {
 import { getCurrentUser } from '../lib/auth.js';
 import { taskIdentifier } from '@lucidity/shared';
 import { withAssignees } from '../lib/assignees.js';
+import { withSubtaskCounts } from '../lib/subtaskCounts.js';
 import {
   accessibleProjectIds,
   assertTaskAccess,
@@ -121,7 +122,9 @@ taskQueryRouter.get('/today', async (c) => {
     )
     .orderBy(sql`${tasks.dueDate} ASC NULLS LAST`);
 
-  return c.json(await withAssignees(result));
+  return c.json(
+    await withSubtaskCounts(await withAssignees(result), user.id, accessibleIds),
+  );
 });
 
 // GET /api/tasks/week — Non-completed root tasks due this week (Mon–Sun)
@@ -147,7 +150,9 @@ taskQueryRouter.get('/week', async (c) => {
     )
     .orderBy(sql`${tasks.dueDate} ASC NULLS LAST`);
 
-  return c.json(await withAssignees(result));
+  return c.json(
+    await withSubtaskCounts(await withAssignees(result), user.id, accessibleIds),
+  );
 });
 
 // GET /api/tasks/stats — Aggregate task counts by status
@@ -367,7 +372,11 @@ searchRouter.get('/search', async (c) => {
   }
 
   return c.json({
-    tasks: [...byId.values()],
+    tasks: await withSubtaskCounts(
+      await withAssignees([...byId.values()]),
+      user.id,
+      accessibleIds,
+    ),
     projects: matchedProjects,
     organizations: matchedOrgs,
   });

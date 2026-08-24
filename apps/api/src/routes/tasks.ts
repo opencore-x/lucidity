@@ -20,6 +20,7 @@ import { getCurrentUser } from '../lib/auth.js';
 import { allocateTaskNumber } from '../lib/taskNumbers.js';
 import { notify } from '../lib/notify.js';
 import { withAssignees } from '../lib/assignees.js';
+import { withSubtaskCounts } from '../lib/subtaskCounts.js';
 import {
   accessibleProjectIds,
   assertAssignable,
@@ -205,7 +206,11 @@ router.get('/', async (c) => {
   const total = Number(countResult[0]?.count ?? 0);
 
   return c.json({
-    tasks: await withAssignees(allTasks),
+    tasks: await withSubtaskCounts(
+      await withAssignees(allTasks),
+      user.id,
+      accessibleIds,
+    ),
     total,
     hasMore: offset + allTasks.length < total,
   });
