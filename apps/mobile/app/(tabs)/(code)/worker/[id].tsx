@@ -10,7 +10,14 @@ import {
   connStateOf,
   useStableConnState,
 } from '@/components/native/ConnectionToast';
-import { ChatSurface, HeaderTitle } from '@/components/native/lucidChat';
+import {
+  ChatSurface,
+  FAB_SCRIM,
+  HeaderTitle,
+  shareConversation,
+} from '@/components/native/lucidChat';
+import { SessionActionsMenu } from '@/components/native/SessionActionsMenu';
+import { useGitHubMarkUri, usePullRequestMarkUri } from '@/components/native/GitHubMark';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { BAR_RESERVED } from '@/components/tabbar/constants';
 import { useFleetState } from '@/hooks/useFleetContext';
@@ -23,6 +30,12 @@ import { useEnvStore } from '@/stores/envStore';
 import { useRegisterChatStop } from '@/stores/chatStopStore';
 import { COLORS } from '@/lib/theme';
 import { layout } from '@/lib/layout';
+
+/** The number out of a GitHub PR URL, so the fab's PR row can name it the way the session's does. */
+function prNumberOf(url: string): number | undefined {
+  const m = /\/pull\/(\d+)/.exec(url);
+  return m ? Number(m[1]) : undefined;
+}
 
 /**
  * A single worker's own chat — its brief as the opening bubble, then a streaming reply per run.
@@ -45,8 +58,17 @@ export default function WorkerScreen() {
   const headerHeight = insets.top + 44; // standard (non-large) iOS nav bar
   const voiceMode = useEnvStore((s) => s.voiceMode);
 
-  const { activeRepo, setViewing, status, daemonConnected, closeCode, yielded, machine, reconnect } =
-    useLucid();
+  const {
+    activeRepo,
+    setViewing,
+    status,
+    daemonConnected,
+    closeCode,
+    yielded,
+    machine,
+    reconnect,
+    repos,
+  } = useLucid();
   const fleet = useFleetState();
 
   const workerLane = fleet.state.workers[workerId];
@@ -123,6 +145,46 @@ export default function WorkerScreen() {
     if (voiceInput.error) Alert.alert('Voice', voiceInput.error);
   }, [voiceInput.error]);
 
+  // The same actions fab the solo chat carries, with what a worker actually has: no workspace to
+  // pick (a worker IS a worktree), nothing to clear (its transcript is its run), and Close takes it
+  // off the board. Without this there was no way to close a worker at all — a misrouted or finished
+  // one sat on the pile forever.
+  const githubMarkUri = useGitHubMarkUri(scheme);
+  const prMarkUri = usePullRequestMarkUri(scheme);
+  const githubBase = repos.find((r) => r.id === activeRepo)?.htmlUrl;
+  const prUrl = workerLane?.prUrl;
+
+  const closeWorker = React.useCallback(() => {
+    // Removing the lane pops this screen (the effect above), so nothing needs to navigate here.
+    const remove = () => fleet.removeWorker(workerId);
+    // Cheap when there's nothing to lose: a worker that only answered a question, or one whose PR
+    // is already open, is just clutter. Confirm only when closing would actually throw work away —
+    // a live run gets stopped mid-flight, and un-delivered commits are left on a branch nothing in
+    // the app can reach again.
+    const risky =
+      sending || (!prUrl && !!(workerLane?.diff || workerLane?.diffStat || workerLane?.branch));
+    if (!risky) return remove();
+    Alert.alert(
+      `Close Worker ${workerIndex}?`,
+      sending
+        ? 'It’s still working. Closing stops the run and takes it off the board.'
+        : 'It has changes that haven’t been delivered. Closing leaves them on its branch with no way back to them from here.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Close', style: 'destructive', onPress: remove },
+      ]
+    );
+  }, [
+    fleet,
+    workerId,
+    workerIndex,
+    sending,
+    prUrl,
+    workerLane?.diff,
+    workerLane?.diffStat,
+    workerLane?.branch,
+  ]);
+
   return (
     <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
       <Stack.Screen
@@ -198,6 +260,28 @@ export default function WorkerScreen() {
                   onClose: voiceInput.closeSession,
                 }
               : undefined
+          }
+          fab={
+            workerLane ? (
+              <SessionActionsMenu
+                scrim={FAB_SCRIM[scheme]}
+                machine={machine}
+                githubBase={githubBase}
+                githubMarkUri={githubMarkUri}
+                prMarkUri={prMarkUri}
+                pr={
+                  prUrl
+                    ? {
+                        number: prNumberOf(prUrl),
+                        onPress: () => void Linking.openURL(prUrl),
+                      }
+                    : undefined
+                }
+                onShare={() => void shareConversation(messages, `worker-${workerIndex}`)}
+                onClose={closeWorker}
+                closeLabel="Close worker"
+              />
+            ) : null
           }
         />
       </View>
