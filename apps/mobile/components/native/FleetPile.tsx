@@ -50,15 +50,18 @@ const REMOVED = '#ff9db0';
 
 // Inactive "ready" slots have no signature tint, so they take the surface color — light grey in
 // light mode, near-black in dark. Active worker cards keep their vivid glass tints in both modes.
-const GHOST: Record<'light' | 'dark', {
-  fill: [string, string, string];
-  sheen: number;
-  rim: string;
-  label: string;
-  title: string;
-  subtitle: string;
-  chipBg: string;
-}> = {
+const GHOST: Record<
+  'light' | 'dark',
+  {
+    fill: [string, string, string];
+    sheen: number;
+    rim: string;
+    label: string;
+    title: string;
+    subtitle: string;
+    chipBg: string;
+  }
+> = {
   dark: {
     fill: ['#1c2029', '#171b23', '#12151c'],
     sheen: 0.08,
@@ -105,7 +108,15 @@ function roundedPath(pts: Pt[], r: number): string {
 
 function taperPath(w: number, h: number): string {
   const inset = w * TAPER;
-  return roundedPath([[0, 0], [w, 0], [w - inset, h], [inset, h]], RADIUS);
+  return roundedPath(
+    [
+      [0, 0],
+      [w, 0],
+      [w - inset, h],
+      [inset, h],
+    ],
+    RADIUS
+  );
 }
 
 const SPRING = { damping: 16, stiffness: 150, mass: 0.9 } as const;
@@ -130,9 +141,7 @@ function makeEnter(index: number) {
 // Cards spring to new slots when the pile grows/shrinks (a worker spawns, a ghost is consumed).
 const PILE_LAYOUT = LinearTransition.springify().damping(18).stiffness(160);
 
-type Item =
-  | { kind: 'worker'; lane: WorkerLane }
-  | { kind: 'ghost'; slot: number };
+type Item = { kind: 'worker'; lane: WorkerLane } | { kind: 'ghost'; slot: number };
 
 // The thud that says the long press took, fired the moment the sheet is asked for.
 function menuTick() {
@@ -157,7 +166,7 @@ function openWorkerMenu(lane: WorkerLane, onDelete: (workerId: string) => void) 
     },
     (index) => {
       if (index === 0) onDelete(lane.workerId);
-    },
+    }
   );
 }
 
@@ -179,7 +188,10 @@ export function FleetPile({
 }) {
   const items: Item[] = [
     ...workers.map((lane): Item => ({ kind: 'worker', lane })),
-    ...Array.from({ length: ghosts }, (_, g): Item => ({ kind: 'ghost', slot: workers.length + g + 1 })),
+    ...Array.from(
+      { length: ghosts },
+      (_, g): Item => ({ kind: 'ghost', slot: workers.length + g + 1 })
+    ),
   ];
   const height = Math.max(CARD_H, (items.length - 1) * PEEK + CARD_H);
 
@@ -225,9 +237,7 @@ function Card({
 
   const label = `Worker ${index + 1}`;
   const title = ghost ? 'Ready to be assigned' : item.lane.title;
-  const subtitle = ghost
-    ? 'Send a task and it becomes this worker.'
-    : subtitleFor(item.lane);
+  const subtitle = ghost ? 'Send a task and it becomes this worker.' : subtitleFor(item.lane);
   const stat = ghost ? undefined : item.lane.diffStat;
 
   // Tap-lift: the card rises + swells a touch under the finger, then springs back.
@@ -238,7 +248,14 @@ function Card({
 
   return (
     <Animated.View
-      style={{ position: 'absolute', top: index * PEEK, left: 0, width, height: CARD_H, zIndex: index }}
+      style={{
+        position: 'absolute',
+        top: index * PEEK,
+        left: 0,
+        width,
+        height: CARD_H,
+        zIndex: index,
+      }}
       entering={makeEnter(index)}
       exiting={FadeOut.duration(160)}
       layout={PILE_LAYOUT}>
@@ -253,55 +270,60 @@ function Card({
         }}>
         <Animated.View style={[{ width, height: CARD_H }, liftStyle]}>
           <Svg width={width} height={CARD_H} style={StyleSheet.absoluteFill}>
-        <Defs>
-          <LinearGradient id={`tint${index}`} x1="10%" y1="0%" x2="70%" y2="100%">
-            <Stop offset="0" stopColor={ghost ? g.fill[0] : tint[0]} />
-            <Stop offset="0.6" stopColor={ghost ? g.fill[1] : tint[1]} />
-            <Stop offset="1" stopColor={ghost ? g.fill[2] : tint[2]} />
-          </LinearGradient>
-          <LinearGradient id={`sheen${index}`} x1="50%" y1="0%" x2="50%" y2="46%">
-            <Stop offset="0" stopColor="#ffffff" stopOpacity={ghost ? g.sheen : 0.34} />
-            <Stop offset="1" stopColor="#ffffff" stopOpacity={0} />
-          </LinearGradient>
-          <LinearGradient id={`rim${index}`} x1="50%" y1="0%" x2="50%" y2="100%">
-            <Stop offset="0" stopColor="#ffffff" stopOpacity={0.6} />
-            <Stop offset="0.5" stopColor="#ffffff" stopOpacity={0.14} />
-            <Stop offset="1" stopColor="#ffffff" stopOpacity={0.28} />
-          </LinearGradient>
-        </Defs>
-        <Path d={d} fill={`url(#tint${index})`} />
-        <Path d={d} fill={`url(#sheen${index})`} />
-        <Path d={d} stroke={ghost ? g.rim : `url(#rim${index})`} strokeWidth={1.2} fill="none" />
-      </Svg>
-      <View style={styles.body} pointerEvents="none">
-        <View style={styles.idline}>
-          <Text
-            numberOfLines={1}
-            style={[styles.branch, { color: ghost ? g.label : 'rgba(255,255,255,0.9)' }]}>
-            {label}
-          </Text>
-          <View style={{ flex: 1 }} />
-          <Chip label={meta.label} color={meta.color} bg={ghost ? g.chipBg : undefined} />
-        </View>
-        <Text numberOfLines={1} style={[styles.title, ghost && { color: g.title }]}>
-          {title}
-        </Text>
-        <View style={styles.subrow}>
-          <Text
-            numberOfLines={1}
-            style={[styles.subtitle, { color: ghost ? g.subtitle : 'rgba(255,255,255,0.85)' }]}>
-            {subtitle}
-          </Text>
-          {stat ? (
-            <View style={styles.stat}>
-              <Text style={[styles.statText, { color: ADDED }]}>+{stat.added}</Text>
-              <Text style={[styles.statText, { color: REMOVED }]}>−{stat.removed}</Text>
+            <Defs>
+              <LinearGradient id={`tint${index}`} x1="10%" y1="0%" x2="70%" y2="100%">
+                <Stop offset="0" stopColor={ghost ? g.fill[0] : tint[0]} />
+                <Stop offset="0.6" stopColor={ghost ? g.fill[1] : tint[1]} />
+                <Stop offset="1" stopColor={ghost ? g.fill[2] : tint[2]} />
+              </LinearGradient>
+              <LinearGradient id={`sheen${index}`} x1="50%" y1="0%" x2="50%" y2="46%">
+                <Stop offset="0" stopColor="#ffffff" stopOpacity={ghost ? g.sheen : 0.34} />
+                <Stop offset="1" stopColor="#ffffff" stopOpacity={0} />
+              </LinearGradient>
+              <LinearGradient id={`rim${index}`} x1="50%" y1="0%" x2="50%" y2="100%">
+                <Stop offset="0" stopColor="#ffffff" stopOpacity={0.6} />
+                <Stop offset="0.5" stopColor="#ffffff" stopOpacity={0.14} />
+                <Stop offset="1" stopColor="#ffffff" stopOpacity={0.28} />
+              </LinearGradient>
+            </Defs>
+            <Path d={d} fill={`url(#tint${index})`} />
+            <Path d={d} fill={`url(#sheen${index})`} />
+            <Path
+              d={d}
+              stroke={ghost ? g.rim : `url(#rim${index})`}
+              strokeWidth={1.2}
+              fill="none"
+            />
+          </Svg>
+          <View style={styles.body} pointerEvents="none">
+            <View style={styles.idline}>
+              <Text
+                numberOfLines={1}
+                style={[styles.branch, { color: ghost ? g.label : 'rgba(255,255,255,0.9)' }]}>
+                {label}
+              </Text>
+              <View style={{ flex: 1 }} />
+              <Chip label={meta.label} color={meta.color} bg={ghost ? g.chipBg : undefined} />
             </View>
-          ) : !ghost && item.lane.prUrl ? (
-            <Text style={styles.pr}>PR ↗</Text>
-          ) : null}
-        </View>
-      </View>
+            <Text numberOfLines={1} style={[styles.title, ghost && { color: g.title }]}>
+              {title}
+            </Text>
+            <View style={styles.subrow}>
+              <Text
+                numberOfLines={1}
+                style={[styles.subtitle, { color: ghost ? g.subtitle : 'rgba(255,255,255,0.85)' }]}>
+                {subtitle}
+              </Text>
+              {stat ? (
+                <View style={styles.stat}>
+                  <Text style={[styles.statText, { color: ADDED }]}>+{stat.added}</Text>
+                  <Text style={[styles.statText, { color: REMOVED }]}>−{stat.removed}</Text>
+                </View>
+              ) : !ghost && item.lane.prUrl ? (
+                <Text style={styles.pr}>PR ↗</Text>
+              ) : null}
+            </View>
+          </View>
         </Animated.View>
       </Pressable>
     </Animated.View>
@@ -319,7 +341,8 @@ function Chip({ label, color, bg }: { label: string; color: string; bg?: string 
 
 function subtitleFor(lane: WorkerLane): string {
   if (lane.detail) return lane.detail;
-  if (lane.status === 'review' && !lane.diff && !lane.diffStat) return 'Scoped only — open it and say “go ahead”';
+  if (lane.status === 'review' && !lane.diff && !lane.diffStat)
+    return 'Scoped only — open it and say “go ahead”';
   if (lane.status === 'merged') return 'Delivered';
   return lane.brief.split('\n')[0] || ' ';
 }
@@ -327,7 +350,13 @@ function subtitleFor(lane: WorkerLane): string {
 const styles = StyleSheet.create({
   body: { position: 'absolute', top: 14, left: 16, right: 16 },
   idline: { flexDirection: 'row', alignItems: 'center' },
-  branch: { fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'], flexShrink: 1, marginRight: 8 },
+  branch: {
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+    marginRight: 8,
+  },
   title: { fontSize: 18, fontWeight: '800', color: '#ffffff', marginTop: 5, letterSpacing: -0.2 },
   subrow: { flexDirection: 'row', alignItems: 'center', marginTop: 3 },
   subtitle: { fontSize: 13, flexShrink: 1 },
