@@ -336,7 +336,9 @@ searchRouter.get('/search', async (c) => {
       .where(
         and(
           taskScope,
-          sql`(${tasks.title} ILIKE ${pattern} OR ${tasks.description} ILIKE ${pattern})`,
+          // task_number is matched as text because "#12" is how you search for one, and
+          // the phone used to do this itself while it held every row.
+          sql`(${tasks.title} ILIKE ${pattern} OR ${tasks.description} ILIKE ${pattern} OR CAST(${tasks.taskNumber} AS TEXT) ILIKE ${pattern})`,
         ),
       )
       .orderBy(sql`${tasks.createdAt} DESC`)

@@ -31,13 +31,14 @@ async function afterPendingCreate<T>(id: string, op: () => Promise<T>): Promise<
 }
 
 /**
- * The tasks in one scope. Pass a filter wherever the screen is about a single project —
- * an unfiltered call walks the whole table 200 rows at a time and caches all of it.
+ * The tasks in one scope. The filter is required: every screen says what it is about, and
+ * nothing asks for the whole table any more.
  */
-export function useTasks(filter?: TaskFilter) {
+export function useTasks(filter: TaskFilter, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: taskListKey(filter),
     queryFn: () => tasksApi.list(filter),
+    enabled: options?.enabled ?? true,
     // Hide tasks awaiting a confirmed server delete, so a refetch during the undo window
     // doesn't resurrect them (see pendingTaskDeletions / useUndoableDeleteTask).
     select: (tasks) => tasks.filter((t) => !pendingTaskDeletions.has(t.id)),
@@ -254,5 +255,31 @@ export function useReorderTasks() {
     onSettled: () => {
       void invalidateTasks(queryClient);
     },
+  });
+}
+
+/**
+ * Root-task totals per project, keyed by project id (null being the Inbox).
+ *
+ * An aggregate from the server. The Projects screen and the Tasks screen's project tiles
+ * each want a couple of numbers per project, and both used to load every task to count them.
+ */
+export function useProjectTaskCounts() {
+  return useQuery({
+    queryKey: ['taskCounts', 'byProject'],
+    queryFn: async () => {
+      const rows = await tasksApi.countsByProject();
+      return new Map(rows.map((r) => [r.projectId, { total: r.total, completed: r.completed }]));
+    },
+  });
+}
+
+/** Server-side task search. Empty query returns nothing without asking. */
+export function useTaskSearch(query: string) {
+  const q = query.trim();
+  return useQuery({
+    queryKey: ['taskSearch', q],
+    queryFn: async () => (await tasksApi.search(q)).tasks,
+    enabled: q.length > 0,
   });
 }

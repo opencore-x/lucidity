@@ -96,7 +96,12 @@ export default function MilestoneScreen() {
     [allProjects, milestone]
   );
 
-  const { data: allTasks = [], isLoading: tasksLoading, refetch: refetchTasks } = useTasks();
+  // Scoped to this milestone, which is the only thing the screen shows.
+  const {
+    data: allTasks = [],
+    isLoading: tasksLoading,
+    refetch: refetchTasks,
+  } = useTasks({ milestoneId: id });
   const { data: progress } = useMilestoneProgress(id);
   const subtaskProgress = useSubtaskProgressMap(allTasks);
   const createTask = useCreateTask();
