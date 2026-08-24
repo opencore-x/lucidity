@@ -820,6 +820,7 @@ export default function CodeScreen() {
                       params: { id: workerId },
                     } as unknown as Href)
                   }
+                  onDelete={removeWorker}
                   scheme={scheme}
                   repoLabel={activeRepo ? shortRepo(activeRepo) : 'this repo'}
                   lead={lead}
