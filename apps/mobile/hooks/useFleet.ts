@@ -3,6 +3,8 @@ import { uuidv7 } from 'uuidv7';
 import type { FleetPlan, WorkerStatus } from '@lucidity/shared';
 import { getSharedRoomClient, type AskCallbacks } from '@/lib/roomClient';
 import { clampTitle } from '@/hooks/fleetLead';
+import { healLanes } from '@/lib/fleetHeal';
+import { loadFleet, saveFleet } from '@/lib/fleetStore';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 
 /**
@@ -85,6 +87,41 @@ export function useFleet() {
   const [state, setState] = React.useState<FleetState>(INITIAL);
   const stateRef = React.useRef(state);
   stateRef.current = state;
+  const hydratedRef = React.useRef(false);
+
+  // Hydrate the saved lanes once on mount (#302). Only `workers` is restored: `phase` and
+  // `conductTurnId` describe a conduct turn that died with the process, and putting them back
+  // would leave Stop firing at a request id nobody holds.
+  React.useEffect(() => {
+    let alive = true;
+    void loadFleet()
+      .then((data) => {
+        if (!alive || !data) return;
+        const healed = healLanes(data.workers);
+        // A spawn can land while this read is still in flight, so restored lanes go UNDER
+        // whatever is already live rather than over it.
+        if (Object.keys(healed).length) {
+          setState((s) => ({ ...s, workers: { ...healed, ...s.workers } }));
+        }
+      })
+      .catch(() => {})
+      // Unconditionally: a save we couldn't read is a reason to start empty, never a reason to
+      // stop saving. Leaving this false would wedge persistence for the rest of the session.
+      .finally(() => {
+        hydratedRef.current = true;
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // …then persist (debounced) on any change, once hydration is done. The guard is what stops the
+  // empty initial state overwriting the file in the window before the read lands.
+  React.useEffect(() => {
+    if (!hydratedRef.current) return;
+    const t = setTimeout(() => void saveFleet({ workers: state.workers }), 600);
+    return () => clearTimeout(t);
+  }, [state.workers]);
 
   const patchWorker = React.useCallback((id: string, patch: Partial<WorkerLane>) => {
     setState((s) =>

@@ -1,0 +1,53 @@
+import type { WorkerLane } from '@/hooks/useFleet';
+
+/**
+ * Reconcile persisted worker lanes on hydrate (#302).
+ *
+ * Nothing is running when this is called. The room client's per-request subscriptions died with
+ * the process, so a lane restored exactly as saved would spin on a `streaming` bubble that no
+ * frame will ever arrive for, and offer a Stop button wired to a request id nobody holds any
+ * more. `healOrphanedTurns` in `useLucidAsk` makes the same call for Solo transcripts; this is
+ * that, minus the pull recovery it can do and this can't yet.
+ *
+ * Kept pure and away from the hook so the awkward half is testable without React.
+ */
+
+/** What a cut-off worker bubble says once it's settled. */
+export const CUT_OFF_NOTE = 'Cut off when Lucidity restarted.';
+/** What the card says under a worker whose run we stopped hearing about. */
+export const LOST_DETAIL = 'Lucidity restarted while this was running. Open it to catch up.';
+
+export function healLanes(workers: Record<string, WorkerLane>): Record<string, WorkerLane> {
+  const out: Record<string, WorkerLane> = {};
+  for (const [id, lane] of Object.entries(workers)) {
+    // `queued` counts as running: the daemon owns it, it's waiting on a parallel-cap slot there,
+    // and the phone will hear nothing about it either way.
+    const wasRunning = lane.status === 'working' || lane.status === 'queued';
+    // Straight off disk, so don't assume the shape: a lane written by an older build (or a file
+    // that half survived something) must degrade to an empty chat, never throw. A throw here
+    // would escape into the hydrate effect and leave the board never persisting again.
+    const saved = Array.isArray(lane.messages) ? lane.messages : [];
+    const messages = saved.flatMap((m) => {
+      if (m.role !== 'lucid') return [m];
+      if (m.state !== 'streaming' && m.state !== 'queued' && m.state !== 'interrupted') return [m];
+      // Nothing was ever streamed into it, so there's no partial answer worth keeping and an
+      // empty bubble would just sit there looking broken. The user turn above it stays.
+      const hasBody = !!m.text || !!m.tools?.length;
+      if (!hasBody) return [];
+      return [{ ...m, state: 'incomplete' as const, note: CUT_OFF_NOTE }];
+    });
+    out[id] = {
+      ...lane,
+      messages,
+      // `blocked` renders as NEEDS YOU, which is the only honest card here. The daemon outlives
+      // the app and very likely kept coding, so `failed` would be a lie; `review` would claim a
+      // finished diff the phone never received. Only the user can find out where it actually got to.
+      ...(wasRunning ? { status: 'blocked' as const, detail: LOST_DETAIL } : {}),
+      // Every in-flight flag refers to a turn that died with the process.
+      sending: false,
+      turnId: undefined,
+      delivering: false,
+    };
+  }
+  return out;
+}

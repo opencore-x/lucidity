@@ -1,0 +1,153 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { healLanes, CUT_OFF_NOTE, LOST_DETAIL } from './fleetHeal.js';
+import type { WorkerLane } from '@/hooks/useFleet';
+
+// What a relaunch does to the board. The daemon outlives the app, so these lanes describe work
+// that may well still be happening on the Mac while the phone holds a saved snapshot of it and
+// no way to hear another frame. Everything here is about the board never claiming to know
+// something it doesn't: no bubble left spinning, no Stop wired to a dead turn, and no lane
+// reporting a result the phone never actually received.
+
+function lane(over: Partial<WorkerLane> = {}): WorkerLane {
+  return {
+    workerId: 'w-1',
+    repoId: 'repo-1',
+    title: 'CSV export',
+    brief: 'Add a CSV export to the reports page',
+    status: 'working',
+    messages: [],
+    ...over,
+  };
+}
+
+test('a run we stopped hearing about needs the user, and says why', () => {
+  const out = healLanes({ 'w-1': lane({ status: 'working' }) });
+  assert.equal(out['w-1']!.status, 'blocked');
+  assert.equal(out['w-1']!.detail, LOST_DETAIL);
+});
+
+test('queued counts as running — the daemon owns it and we still hear nothing', () => {
+  const out = healLanes({ 'w-1': lane({ status: 'queued' }) });
+  assert.equal(out['w-1']!.status, 'blocked');
+});
+
+test('a settled lane keeps its own status and detail', () => {
+  const out = healLanes({
+    'w-1': lane({ status: 'review', detail: 'Scoped only' }),
+    'w-2': lane({ workerId: 'w-2', status: 'failed', detail: 'git push rejected' }),
+  });
+  assert.equal(out['w-1']!.status, 'review');
+  assert.equal(out['w-1']!.detail, 'Scoped only');
+  assert.equal(out['w-2']!.status, 'failed');
+  assert.equal(out['w-2']!.detail, 'git push rejected');
+});
+
+test('a bubble frozen mid-stream settles as cut off, keeping what it did say', () => {
+  const out = healLanes({
+    'w-1': lane({
+      messages: [
+        { id: 'a', role: 'user', text: 'add the export' },
+        { id: 'b', role: 'lucid', text: 'Reading the reports page', state: 'streaming' },
+      ],
+    }),
+  });
+  assert.deepEqual(out['w-1']!.messages, [
+    { id: 'a', role: 'user', text: 'add the export' },
+    {
+      id: 'b',
+      role: 'lucid',
+      text: 'Reading the reports page',
+      state: 'incomplete',
+      note: CUT_OFF_NOTE,
+    },
+  ]);
+});
+
+test('a bubble that streamed nothing is dropped, and the prompt above it survives', () => {
+  const out = healLanes({
+    'w-1': lane({
+      messages: [
+        { id: 'a', role: 'user', text: 'add the export' },
+        { id: 'b', role: 'lucid', text: '', state: 'streaming' },
+      ],
+    }),
+  });
+  assert.deepEqual(out['w-1']!.messages, [{ id: 'a', role: 'user', text: 'add the export' }]);
+});
+
+test('a bubble with only tool calls is a body too', () => {
+  const out = healLanes({
+    'w-1': lane({
+      messages: [
+        {
+          id: 'b',
+          role: 'lucid',
+          text: '',
+          state: 'streaming',
+          tools: [{ name: 'Read', afterChars: 0 }],
+        },
+      ],
+    }),
+  });
+  assert.equal(out['w-1']!.messages.length, 1);
+  assert.equal(out['w-1']!.messages[0]!.state, 'incomplete');
+});
+
+test('settled bubbles are left exactly as they were', () => {
+  const messages: WorkerLane['messages'] = [
+    { id: 'a', role: 'user', text: 'add the export' },
+    { id: 'b', role: 'lucid', text: 'Done.', state: 'done', diff: 'diff --git a b' },
+    { id: 'c', role: 'lucid', text: 'Stopped.', state: 'cancelled' },
+  ];
+  const out = healLanes({ 'w-1': lane({ status: 'review', messages }) });
+  assert.deepEqual(out['w-1']!.messages, messages);
+});
+
+test('every in-flight flag comes back false', () => {
+  const out = healLanes({
+    'w-1': lane({ status: 'review', sending: true, turnId: 'req-9', delivering: true }),
+  });
+  assert.equal(out['w-1']!.sending, false);
+  assert.equal(out['w-1']!.turnId, undefined);
+  assert.equal(out['w-1']!.delivering, false);
+});
+
+test('what the worker is, and what it produced, survives', () => {
+  const out = healLanes({
+    'w-1': lane({
+      status: 'review',
+      resume: 'sess-abc',
+      branch: 'fleet/repo-1/w-1',
+      diff: 'diff --git a b',
+      diffStat: { added: 12, removed: 3, files: 2 },
+      prUrl: 'https://github.com/o/r/pull/1',
+    }),
+  });
+  const healed = out['w-1']!;
+  // `resume` above all: losing it is the sibling bug, where the first thing you say to a
+  // restored worker gets answered by a session that never saw its brief.
+  assert.equal(healed.resume, 'sess-abc');
+  assert.equal(healed.branch, 'fleet/repo-1/w-1');
+  assert.equal(healed.diff, 'diff --git a b');
+  assert.deepEqual(healed.diffStat, { added: 12, removed: 3, files: 2 });
+  assert.equal(healed.prUrl, 'https://github.com/o/r/pull/1');
+  assert.equal(healed.title, 'CSV export');
+  assert.equal(healed.repoId, 'repo-1');
+});
+
+test('an empty board heals to an empty board', () => {
+  assert.deepEqual(healLanes({}), {});
+});
+
+test('a lane off disk without its chat degrades instead of throwing', () => {
+  // Not reachable from the current save shape, but this reads a file we may not have written.
+  // A throw escapes into the hydrate effect, and the board would then never persist again.
+  const broken = { 'w-1': { ...lane(), messages: undefined } } as unknown as Record<
+    string,
+    WorkerLane
+  >;
+  const out = healLanes(broken);
+  assert.deepEqual(out['w-1']!.messages, []);
+  assert.equal(out['w-1']!.title, 'CSV export');
+});
