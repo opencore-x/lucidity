@@ -21,6 +21,15 @@ router.get('/:taskId/comments', async (c) => {
   if (!task) return c.json({ error: 'Task not found' }, 404);
   await assertTaskAccess(user.id, task, 'read');
 
+  // A ceiling, not pagination. This was an unbounded scan, and Lucid writes comments
+  // through the MCP, so a task it keeps working reaches a big number faster than a person
+  // would. Nothing is near it today (365 comments in total, 12 on the busiest task); a task
+  // that ever hits it wants a paginated envelope, which is a client change too.
+  const limit = Math.min(
+    Math.max(parseInt(c.req.query('limit') || '200', 10) || 200, 1),
+    500,
+  );
+
   // Join the author so the client can render their real name + avatar (not just the
   // current logged-in user). leftJoin keeps the comment even if the user row is missing.
   const result = await db
@@ -40,9 +49,12 @@ router.get('/:taskId/comments', async (c) => {
     .from(comments)
     .leftJoin(users, eq(comments.userId, users.id))
     .where(eq(comments.taskId, taskId))
-    .orderBy(sql`${comments.createdAt} ASC`);
+    // Newest first so a thread at the ceiling keeps the recent conversation instead of its
+    // opening lines, then reversed so the client still reads it oldest-first as before.
+    .orderBy(sql`${comments.createdAt} DESC`)
+    .limit(limit);
 
-  return c.json(result);
+  return c.json(result.reverse());
 });
 
 // POST /api/tasks/:taskId/comments

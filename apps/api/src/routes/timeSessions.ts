@@ -105,13 +105,23 @@ router.get('/:taskId/time-sessions', async (c) => {
   const task = await loadTask(user.id, taskId, 'read');
   if (!task) return c.json({ error: 'Task not found' }, 404);
 
+  // A ceiling on what was an unbounded scan. One row per timer start/stop makes this the
+  // fastest-growing table in the schema by construction, and it reads zero today only
+  // because the feature isn't in use yet. Newest first already, so the cap drops the
+  // oldest sessions rather than the ones anyone is looking at.
+  const limit = Math.min(
+    Math.max(parseInt(c.req.query('limit') || '200', 10) || 200, 1),
+    500,
+  );
+
   // Everyone's sessions on this task, not just the caller's — that is the point
   // of a shared timesheet.
   const sessions = await db
     .select()
     .from(timeSessions)
     .where(eq(timeSessions.taskId, taskId))
-    .orderBy(sql`${timeSessions.startedAt} DESC`);
+    .orderBy(sql`${timeSessions.startedAt} DESC`)
+    .limit(limit);
 
   return c.json(sessions);
 });
