@@ -4,6 +4,7 @@ import type { RepoEntry } from '../config.js';
 import { resolveRepo } from './repos.js';
 import { isAbortError } from '../streamDeadline.js';
 import {
+  commitSubjects,
   commitsAhead,
   currentBranch,
   removeWorktree,
@@ -65,6 +66,8 @@ export interface RunConductTurnDeps {
   openPr?: typeof openFleetPr;
   /** Seam: how many commits a worker's branch carries. Defaults to {@link commitsAhead}. */
   commitsAhead?: typeof commitsAhead;
+  /** Seam: the subjects of those commits, for the PR title. Defaults to {@link commitSubjects}. */
+  commitSubjects?: typeof commitSubjects;
 }
 
 const DEFAULT_MAX_PARALLEL = 2;
@@ -408,10 +411,15 @@ async function deliverAndReport(
       void sync(w.workerId, 'review');
       continue;
     }
+    // A worker's commit subjects are the only account of what it actually CHANGED, and they're
+    // on its branch in both delivery paths (#308): a spawn delivering itself at the tail of its
+    // own run, and a steered worker delivered later from the phone in a different turn, possibly
+    // a different daemon process. Nothing from the run survives that second path, git does.
+    const subjects = base ? await (deps.commitSubjects ?? commitSubjects)(worktree, base) : [];
     const pr: FleetPrResult = await openPr(
       worktree,
       branch,
-      workerPrSummary(w.title, w.brief),
+      workerPrSummary(w.title, w.brief, subjects),
       base,
     ).catch((e) => ({ error: msg(e) }));
     if (pr.url) delivered++;

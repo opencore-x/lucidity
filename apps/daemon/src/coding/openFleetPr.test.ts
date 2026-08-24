@@ -38,3 +38,48 @@ test('workerPrSummary: empty title/brief fall back sanely and title is clamped',
   assert.equal(workerPrSummary('', 'just a brief').body, 'just a brief');
   assert.ok(workerPrSummary('x'.repeat(400), 'b').title.length <= 120);
 });
+
+// #308: the lane title is the first line of what was typed at the board, so it names the request
+// and is usually cut off mid-thought ("From task screen if I visit"). The worker's own commit
+// subjects say what it changed, and they're on the branch by the time anything is delivered.
+
+test('workerPrSummary: the commit subject beats the lane title, without its prefix', () => {
+  const { title } = workerPrSummary('From task screen if I visit', 'the brief', [
+    'Lucid: Keep the composer mounted when the sheet closes',
+  ]);
+  assert.equal(title, 'Keep the composer mounted when the sheet closes');
+});
+
+test('workerPrSummary: several commits title from the FIRST and list the rest', () => {
+  const { title, body } = workerPrSummary('lane title', 'do the thing', [
+    'Lucid: Add the CSV exporter',
+    'Lucid: Wire the export button',
+    'Lucid: Handle an empty table',
+  ]);
+  assert.equal(title, 'Add the CSV exporter');
+  assert.equal(
+    body,
+    'do the thing\n\nCommits:\n- Add the CSV exporter\n- Wire the export button\n- Handle an empty table',
+  );
+});
+
+test('workerPrSummary: one commit needs no list, it just said it in the title', () => {
+  const { title, body } = workerPrSummary('lane title', 'do the thing', ['Lucid: Add the exporter']);
+  assert.equal(title, 'Add the exporter');
+  assert.equal(body, 'do the thing');
+});
+
+test('workerPrSummary: unreadable or empty subjects fall back to the lane title', () => {
+  // `commitSubjects` answers [] on any git trouble, and a delivery must never fail over a title.
+  assert.equal(workerPrSummary('Add CSV export', 'b', []).title, 'Add CSV export');
+  assert.equal(workerPrSummary('Add CSV export', 'b', ['Lucid:', '   ']).title, 'Add CSV export');
+});
+
+test('workerPrSummary: a subject with no prefix is used as-is', () => {
+  // Not every commit on the branch is Lucid's: a steered worker can carry a hand-written one.
+  assert.equal(workerPrSummary('lane', 'b', ['Fix the flaky test']).title, 'Fix the flaky test');
+});
+
+test('workerPrSummary: an overlong commit subject is clamped', () => {
+  assert.ok(workerPrSummary('lane', 'b', [`Lucid: ${'x'.repeat(400)}`]).title.length <= 120);
+});

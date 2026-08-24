@@ -54,7 +54,9 @@ function fakeWorker(fileFor: (workerId: string) => { file: string; content: stri
     const { file, content } = fileFor(req.workerId!);
     writeFileSync(join(ws.path, file), content);
     git(ws.path, ['add', '-A']);
-    git(ws.path, ['commit', '-qm', 'work']);
+    // Shaped like a real worker commit: `codeCommitMessage` prefixes Lucid's own summary of what
+    // it did, and the PR title is now read back off exactly this (#308).
+    git(ws.path, ['commit', '-qm', `Lucid: added ${file}`]);
     deps.send({
       type: 'code_result',
       requestId: req.id,
@@ -165,7 +167,13 @@ test('run phase: dispatches workers, integrates cleanly, reports a full fleet_do
     assert.equal(prCalls.length, 2, 'one PR opened per worker');
     assert.ok(prCalls.every((c) => c.branch.startsWith('fleet/osm/')), 'each PR from its own worker branch');
     assert.equal(new Set(prCalls.map((c) => c.branch)).size, 2, 'two distinct worker branches');
-    assert.deepEqual(prCalls.map((c) => c.summary.title).sort(), ['w1', 'w2'], 'each PR titled from its worker');
+    // Titled from the worker's OWN commit subject, prefix stripped — not from the lane title
+    // ('w1'/'w2'), which is just the first line of the brief and names the request (#308).
+    assert.deepEqual(
+      prCalls.map((c) => c.summary.title).sort(),
+      IDS.map((id) => `added ${id}.txt`).sort(),
+      "each PR titled from its worker's commits",
+    );
     assert.ok(prCalls.every((c) => typeof c.base === 'string' && c.base.length > 0), 'PRs target the fork-point branch');
     // Each worker's PR URL arrives as its own worker_pr event.
     const prEvents = events.filter((e) => e.type === 'worker_pr');

@@ -26,14 +26,35 @@ export function fleetPrSummary(goal: string, mergedTitles: string[]): FleetPrSum
   return { title, body };
 }
 
+/** Every worker commit subject carries this, so the git log reads as Lucid's work. A PR title
+ *  shouldn't wear it. */
+const COMMIT_SUBJECT_PREFIX = /^Lucid:\s*/;
+
 /**
- * Per-feature delivery: build ONE worker's PR title + body from its own title and brief. The
- * worker title already reads as a feature ("Add CSV export"), so it's the PR title; the brief is
- * the body. Pure, unit-tested.
+ * Per-feature delivery: build ONE worker's PR title + body.
+ *
+ * The title is the worker's own FIRST commit subject, which `codeCommitMessage` already built out
+ * of Lucid's summary of what it did. The lane title can't do that job and shouldn't have been
+ * asked to: it's `clampTitle(brief.split('\n')[0])`, so it's the opening line of whatever was
+ * typed at the board, which names the request rather than the change and is usually cut off
+ * mid-thought (#308). It stays as the fallback for a branch whose subjects couldn't be read.
+ *
+ * The first subject rather than the last, because a steered worker's later commits are
+ * refinements of the piece of work the branch is about. The rest go in the body under the brief
+ * that asked for them, which is the one thing the brief is genuinely good for. Pure, unit-tested.
  */
-export function workerPrSummary(title: string, brief: string): FleetPrSummary {
-  const t = (title.trim() || 'Fleet worker').slice(0, 120);
-  return { title: t, body: brief.trim() || t };
+export function workerPrSummary(
+  title: string,
+  brief: string,
+  subjects: string[] = [],
+): FleetPrSummary {
+  const clean = subjects.map((s) => s.replace(COMMIT_SUBJECT_PREFIX, '').trim()).filter(Boolean);
+  const t = (clean[0] || title.trim() || 'Fleet worker').slice(0, 120);
+  const b = brief.trim() || t;
+  // A single commit says nothing the title hasn't just said, so only list them once there are
+  // several and the list is actually telling you something.
+  const rest = clean.length > 1 ? `\n\nCommits:\n${clean.map((c) => `- ${c}`).join('\n')}` : '';
+  return { title: t, body: b + rest };
 }
 
 export interface FleetPrResult {
