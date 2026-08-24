@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { View, Text, Pressable, StyleSheet } from 'react-native';
+import { View, Text, Pressable, StyleSheet, ActionSheetIOS } from 'react-native';
 import Animated, {
   FadeOut,
   LinearTransition,
@@ -10,6 +10,7 @@ import Animated, {
   withDelay,
 } from 'react-native-reanimated';
 import Svg, { Path, Defs, LinearGradient, Stop } from 'react-native-svg';
+import * as Haptics from 'expo-haptics';
 import type { WorkerStatus } from '@lucidity/shared';
 import type { WorkerLane } from '@/hooks/useFleet';
 
@@ -133,18 +134,48 @@ type Item =
   | { kind: 'worker'; lane: WorkerLane }
   | { kind: 'ghost'; slot: number };
 
+// The thud that says the long press took, fired the moment the sheet is asked for.
+function menuTick() {
+  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {
+    // best-effort — a device without a Taptic Engine just no-ops
+  });
+}
+
+/**
+ * The card's long-press menu. Deleting a worker is deliberate but not dangerous — the branch and
+ * worktree survive on the Mac — so the destructive row in the sheet is the whole confirmation and
+ * there's no second dialog behind it.
+ */
+function openWorkerMenu(lane: WorkerLane, onDelete: (workerId: string) => void) {
+  menuTick();
+  ActionSheetIOS.showActionSheetWithOptions(
+    {
+      title: lane.title,
+      options: ['Delete Worker', 'Cancel'],
+      destructiveButtonIndex: 0,
+      cancelButtonIndex: 1,
+    },
+    (index) => {
+      if (index === 0) onDelete(lane.workerId);
+    },
+  );
+}
+
 export function FleetPile({
   workers,
   ghosts,
   width,
   scheme,
   onSelect,
+  onDelete,
 }: {
   workers: WorkerLane[];
   ghosts: number;
   width: number;
   scheme: 'light' | 'dark';
   onSelect: (workerId: string) => void;
+  /** Take a worker off the board from its long-press menu, without opening it first. */
+  onDelete?: (workerId: string) => void;
 }) {
   const items: Item[] = [
     ...workers.map((lane): Item => ({ kind: 'worker', lane })),
@@ -162,6 +193,9 @@ export function FleetPile({
           width={width}
           scheme={scheme}
           onPress={it.kind === 'worker' ? () => onSelect(it.lane.workerId) : undefined}
+          onLongPress={
+            it.kind === 'worker' && onDelete ? () => openWorkerMenu(it.lane, onDelete) : undefined
+          }
         />
       ))}
     </View>
@@ -174,12 +208,14 @@ function Card({
   width,
   scheme,
   onPress,
+  onLongPress,
 }: {
   item: Item;
   index: number;
   width: number;
   scheme: 'light' | 'dark';
   onPress?: () => void;
+  onLongPress?: () => void;
 }) {
   const d = React.useMemo(() => taperPath(width, CARD_H), [width]);
   const ghost = item.kind === 'ghost';
@@ -208,6 +244,7 @@ function Card({
       layout={PILE_LAYOUT}>
       <Pressable
         onPress={onPress}
+        onLongPress={onLongPress}
         onPressIn={() => {
           lift.value = withSpring(1, SPRING);
         }}

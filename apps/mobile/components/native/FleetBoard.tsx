@@ -23,8 +23,8 @@ const MIN_SLOTS = 4; // pad the pile with grey "ready" slots up to this many
  * The Squad board — the main content of the worktree Code screen. The lead row and empty hint are
  * @expo/ui SwiftUI (crisp native text, themed) so they sit naturally in ChatSurface's Host; the
  * stacked worker cards are React Native + SVG (a real tapered pile that SwiftUI can't draw), hosted
- * through `<RNHostView>`. Tapping a card drills into that worker's chat; the composer below is the
- * always-available dispatcher channel.
+ * through `<RNHostView>`. Tapping a card drills into that worker's chat, long-pressing one opens
+ * its menu; the composer below is the always-available dispatcher channel.
  */
 /** What the Lead did with your last message, and the one tap that overrules it. */
 export interface LeadNote {
@@ -41,6 +41,7 @@ export interface LeadNote {
 export function FleetBoard({
   workers,
   onSelect,
+  onDelete,
   scheme,
   repoLabel,
   lead,
@@ -48,6 +49,8 @@ export function FleetBoard({
 }: {
   workers: Record<string, WorkerLane>;
   onSelect: (workerId: string) => void;
+  /** Long-press a card to delete that worker, without drilling into it first. */
+  onDelete?: (workerId: string) => void;
   scheme: 'light' | 'dark';
   repoLabel: string;
   lead?: LeadNote | null;
@@ -101,7 +104,14 @@ export function FleetBoard({
         </VStack>
       ) : null}
       <RNHostView matchContents>
-        <FleetPile workers={lanes} ghosts={ghosts} width={pileWidth} scheme={scheme} onSelect={onSelect} />
+        <FleetPile
+          workers={lanes}
+          ghosts={ghosts}
+          width={pileWidth}
+          scheme={scheme}
+          onSelect={onSelect}
+          onDelete={onDelete}
+        />
       </RNHostView>
     </VStack>
   );
