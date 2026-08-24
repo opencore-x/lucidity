@@ -989,6 +989,13 @@ export class LucidRoomClient {
     this.buffers.set(workerId, '');
   }
 
+  /** Forget a worker's stream. The subscription above is normally cleaned up by the worker's own
+   *  terminal frame, which never arrives for a worker whose run was aborted — so a worker deleted
+   *  from the board would leak its callbacks and buffer for the life of the socket. */
+  unsubscribeWorker(workerId: string): void {
+    this.finish(workerId);
+  }
+
   /** Fetch the daemon's allowlisted repos, for the repo picker. */
   listRepos(cb: (repos: RepoRow[]) => void): void {
     this.enqueue(

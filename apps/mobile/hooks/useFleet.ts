@@ -42,6 +42,9 @@ export interface WorkerLane {
   sending?: boolean;
   /** The in-flight chat turn's request id, so it can be stopped. */
   turnId?: string;
+  /** The conduct turn that runs this worker's spawn. A spawned worker has no `turnId` — that's
+   *  only a steer — so this is the id the daemon can actually abort when the worker is removed. */
+  conductId?: string;
   /** This worker's own PR once delivered (per-feature delivery); `prError` if it couldn't open. */
   prUrl?: string;
   prError?: string;
@@ -321,6 +324,7 @@ export function useFleet() {
       // ephemeral: a quick incremental spawn shouldn't create a parent task on the board.
       const id = client.conduct(repoId, 'run', trimmed, cb, singlePlan, undefined, true);
       setState((s) => ({ ...s, conductTurnId: id }));
+      patchWorker(workerId, { conductId: id });
       return workerId;
     },
     [autoWorkerCb, patchWorker, patchLastLucid],
@@ -418,15 +422,18 @@ export function useFleet() {
   );
 
   /**
-   * Take a worker off the board — the undo behind a misrouted message. Stops whatever it has in
-   * flight first, so a worker spawned a second ago on the wrong intent doesn't keep coding after
-   * you've said "no, put that on Reports". Its branch/worktree are left for the daemon to reclaim;
-   * a worker corrected this fast has nothing on them yet.
+   * Take a worker off the board — the undo behind a misrouted message, and the long-press
+   * "Delete Worker" on its card. Stops whatever it has in flight first, so a worker deleted
+   * mid-run doesn't keep coding on the Mac after it's gone from the board. Both ids matter: a
+   * steered worker is stopped by its chat turn, a spawned one only by the conduct turn that runs
+   * it. Its branch/worktree are left for the daemon to reclaim.
    */
   const removeWorker = React.useCallback((workerId: string) => {
     const client = getSharedRoomClient();
     const lane = stateRef.current.workers[workerId];
     if (lane?.turnId) client?.stop(lane.turnId);
+    if (lane?.conductId) client?.stop(lane.conductId);
+    client?.unsubscribeWorker(workerId);
     setState((s) => {
       if (!s.workers[workerId]) return s;
       const workers = { ...s.workers };
