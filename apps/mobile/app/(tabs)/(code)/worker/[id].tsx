@@ -19,10 +19,11 @@ import {
 import { SessionActionsMenu } from '@/components/native/SessionActionsMenu';
 import { useGitHubMarkUri, usePullRequestMarkUri } from '@/components/native/GitHubMark';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
+import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
 import { BAR_RESERVED } from '@/components/tabbar/constants';
 import { useFleetState } from '@/hooks/useFleetContext';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
-import { useColorScheme } from '@/hooks/useColorScheme';
+import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useSpeakReply } from '@/hooks/useSpeakReply';
 import { stopAloud } from '@/lib/voice/tts/speaker';
@@ -52,6 +53,7 @@ export default function WorkerScreen() {
   const workerId = id ?? '';
   const router = useRouter();
   const { colorScheme } = useColorScheme();
+  const colors = useThemeColors();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const dark = colorScheme === 'dark';
   const insets = useSafeAreaInsets();
@@ -68,6 +70,10 @@ export default function WorkerScreen() {
     machine,
     reconnect,
     repos,
+    getSnapshot,
+    getDiagLog,
+    getLedger,
+    sendIncident,
   } = useLucid();
   const fleet = useFleetState();
 
@@ -82,17 +88,7 @@ export default function WorkerScreen() {
   const sending = !!workerLane?.sending;
   const composerRef = React.useRef<LucidComposerHandle>(null);
   const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode, yielded));
-
-  // A worker that has work on its branch but no PR can be delivered by hand — the case a spawn's
-  // own delivery never covers because the run died and you steered it home instead. `prUrl` alone
-  // gates "already delivered", so a run that ended `merged` with a FAILED PR still offers Deliver
-  // as a retry; a worker that only ever answered a question has no branch and offers nothing.
-  const canDeliver =
-    !!workerLane &&
-    !workerLane.prUrl &&
-    workerLane.status !== 'queued' &&
-    workerLane.status !== 'working' &&
-    !!(workerLane.diff || workerLane.diffStat || workerLane.branch);
+  const [diagOpen, setDiagOpen] = React.useState(false);
 
   // The worker vanished (fleet reset, or it was removed under us) — there's nothing to steer, so
   // fall back to the board rather than stranding on a missing lane.
@@ -203,30 +199,22 @@ export default function WorkerScreen() {
           headerTransparent: true,
           headerShadowVisible: false,
           headerStyle: { backgroundColor: 'transparent' },
-          headerRight: () =>
-            workerLane?.prUrl ? (
-              <Pressable
-                onPress={() => Linking.openURL(workerLane.prUrl!)}
-                hitSlop={10}
-                style={{ paddingHorizontal: 8 }}>
-                <Text style={{ color: '#0a84ff', fontSize: 15, fontWeight: '600' }}>PR ↗</Text>
-              </Pressable>
-            ) : canDeliver ? (
-              <Pressable
-                onPress={() => activeRepo && fleet.deliver(activeRepo, workerId)}
-                disabled={workerLane?.delivering}
-                hitSlop={10}
-                style={{ paddingHorizontal: 8 }}>
-                <Text
-                  style={{
-                    color: workerLane?.delivering ? '#8e8e93' : '#0a84ff',
-                    fontSize: 15,
-                    fontWeight: '600',
-                  }}>
-                  {workerLane?.delivering ? 'Delivering…' : 'Deliver'}
-                </Text>
-              </Pressable>
-            ) : null,
+          // The board keeps its dot on the LEFT; here that slot is the stack's back button, so the
+          // dot rides on the right. A worker steer is a plain `code` turn on the same socket, so
+          // it lands in the same ledger the panel reads — the diagnosis works from either screen.
+          headerRight: () => (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              {workerLane?.prUrl ? (
+                <Pressable
+                  onPress={() => Linking.openURL(workerLane.prUrl!)}
+                  hitSlop={10}
+                  style={{ paddingHorizontal: 8 }}>
+                  <Text style={{ color: '#0a84ff', fontSize: 15, fontWeight: '600' }}>PR ↗</Text>
+                </Pressable>
+              ) : null}
+              <DiagDot onPress={() => setDiagOpen(true)} getSnapshot={getSnapshot} />
+            </View>
+          ),
         }}
       />
       {/* Ambient Aurora glow behind the transcript while the worker is thinking, plus the
@@ -291,6 +279,16 @@ export default function WorkerScreen() {
         topInset={headerHeight}
         onReconnect={reconnect}
         colorScheme={scheme}
+      />
+      <RoomDiagnostics
+        visible={diagOpen}
+        onClose={() => setDiagOpen(false)}
+        getSnapshot={getSnapshot}
+        getDiagLog={getDiagLog}
+        getLedger={getLedger}
+        sendIncident={sendIncident}
+        scheme={scheme}
+        colors={colors}
       />
     </View>
   );
