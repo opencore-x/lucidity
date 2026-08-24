@@ -51,6 +51,17 @@ export const TaskSchema = CreateTaskSchema.extend({
   parentTaskId: z.uuidv7().nullable(),
   assigneeId: z.uuidv7().nullable(),
   assignee: AssigneeIdentitySchema.nullable().optional(),
+  /**
+   * Direct-child subtask progress, attached by the list endpoints. Optional for the same
+   * reason as `assignee`: neither is a stored column and the clients' optimistic rows don't
+   * build one. Both are absent when a task has no subtasks, so the common row costs nothing.
+   *
+   * The phone used to count these itself by scanning every task it had loaded, which only
+   * works while a screen holds the whole table. A list scoped to one project, or to the next
+   * seven days, doesn't contain a task's children.
+   */
+  subtaskTotal: z.number().optional(),
+  subtaskCompleted: z.number().optional(),
   description: z.string().nullable(),
   status: z.enum(TASK_STATUS_VALUES),
   priority: z.number().min(PRIORITY_MIN).max(PRIORITY_MAX),
