@@ -696,8 +696,12 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   const queryClient = useQueryClient();
 
   // Source data globally (replaces the per-screen props). Auto-close if the open
-  // task disappears from the list (deleted elsewhere).
-  const { data: allTasks = [] } = useTasks();
+  // task disappears from the list (deleted elsewhere). Scoped to the open task's own
+  // project, which is where its subtasks live too, and not fetched at all with no sheet up.
+  const { data: allTasks = [] } = useTasks(
+    { projectId: stackTask?.projectId ?? null },
+    { enabled: !!stackTask },
+  );
   const { data: allProjects = [] } = useProjects();
   const projects = allProjects.filter((p) => !p.isArchived);
 

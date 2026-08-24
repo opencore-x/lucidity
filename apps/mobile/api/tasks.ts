@@ -4,36 +4,73 @@ import type { Task, CreateTask, UpdateTask } from '@lucidity/shared';
 type TaskListResponse = { tasks: Task[]; total: number; hasMore: boolean };
 
 /**
- * Which tasks to load. `projectId: null` is the Inbox, a string is that project, and an
- * absent filter is every task you can read — which is a whole-table walk, so only the
- * screens that genuinely span projects should ask for it.
+ * Which tasks to load. Every screen names a scope; there is deliberately no way to ask for
+ * the whole table any more, because doing that on every screen is what made this slow.
+ *
+ * `projectId: null` is the Inbox and a string is that project. `limit` takes a single page
+ * of that size instead of walking every page, for the screens that want a top-N.
  */
-export type TaskFilter = { projectId?: string | null };
+export type TaskFilter = {
+  projectId?: string | null;
+  /** Only tasks on this milestone. */
+  milestoneId?: string;
+  /** Exclude subtasks. */
+  rootOnly?: boolean;
+  /** Exclude completed tasks. */
+  open?: boolean;
+  /** Only tasks due at or before this instant. */
+  dueBefore?: Date;
+  /** Order by most recently updated instead of by manual position. */
+  recent?: boolean;
+  /** Take one page of this size rather than every page. */
+  limit?: number;
+};
 
-function scopeParam(filter?: TaskFilter): string {
-  if (!filter || filter.projectId === undefined) return '';
-  return `&project_id=${encodeURIComponent(filter.projectId ?? 'none')}`;
+function scopeParams(filter: TaskFilter): string {
+  const parts: string[] = [];
+  if (filter.projectId !== undefined) {
+    parts.push(`project_id=${encodeURIComponent(filter.projectId ?? 'none')}`);
+  }
+  if (filter.milestoneId) parts.push(`milestone_id=${encodeURIComponent(filter.milestoneId)}`);
+  if (filter.rootOnly) parts.push('root_only=true');
+  if (filter.open) parts.push('open=true');
+  if (filter.dueBefore) {
+    parts.push(`due_before=${encodeURIComponent(filter.dueBefore.toISOString())}`);
+  }
+  if (filter.recent) parts.push('sort_by=updated_desc');
+  return parts.length > 0 ? `&${parts.join('&')}` : '';
 }
 
 export const tasksApi = {
-  list: async (filter?: TaskFilter): Promise<Task[]> => {
-    const limit = 200;
-    const scope = scopeParam(filter);
+  list: async (filter: TaskFilter): Promise<Task[]> => {
+    const scope = scopeParams(filter);
+    // A `limit` means the caller wants a top-N and one request answers it. Otherwise walk
+    // the pages, which is bounded now that every caller names a scope: the largest is one
+    // project, not the table.
+    const page = Math.min(filter.limit ?? 200, 200);
     let offset = 0;
     let allTasks: Task[] = [];
     let hasMore = true;
 
     while (hasMore) {
       const res = await apiClient<TaskListResponse>(
-        `/api/tasks?limit=${limit}&offset=${offset}${scope}`,
+        `/api/tasks?limit=${page}&offset=${offset}${scope}`,
       );
       allTasks = allTasks.concat(res.tasks);
-      hasMore = res.hasMore;
-      offset += limit;
+      hasMore = filter.limit === undefined && res.hasMore;
+      offset += page;
     }
 
     return allTasks;
   },
+
+  search: (q: string) =>
+    apiClient<{ tasks: Task[] }>(`/api/search?q=${encodeURIComponent(q)}`),
+
+  countsByProject: () =>
+    apiClient<{ projectId: string | null; total: number; completed: number }[]>(
+      '/api/tasks/counts-by-project',
+    ),
 
   get: (id: string) => apiClient<Task>(`/api/tasks/${id}`),
 

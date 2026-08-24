@@ -12,15 +12,24 @@ const OVERDUE_RED = '#FF6B6B';
  * The second card mostly so the Deck pages against something real on day one, but it earns its
  * place: the count you want on unlock is "how much is due and how much have I already blown".
  * Buckets match the Today screen (`app/(tabs)/(dashboard)/today.tsx`) exactly — due-before-end-of-
- * today, split at start-of-today — so the numbers here and there can never disagree.
+ * today, split at start-of-today — so the numbers here and there can never disagree. They ask for
+ * the same scope, so on the Today horizon the two share one cache entry and one request.
  */
 export function TodayCard() {
-  const { data: tasks = [] } = useTasks();
+  // Midnight-anchored so the value is stable all day and the query key with it.
+  const todayEnd = React.useMemo(() => {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const end = new Date(start);
+    end.setDate(end.getDate() + 1);
+    return end;
+  }, []);
+
+  const { data: tasks = [] } = useTasks({ rootOnly: true, open: true, dueBefore: todayEnd });
 
   const { dueToday, overdue } = React.useMemo(() => {
     const now = new Date();
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const todayEnd = new Date(todayStart.getTime() + 24 * 60 * 60 * 1000);
 
     let due = 0;
     let late = 0;
@@ -32,7 +41,7 @@ export function TodayCard() {
       else due += 1;
     }
     return { dueToday: due, overdue: late };
-  }, [tasks]);
+  }, [tasks, todayEnd]);
 
   const clear = dueToday === 0 && overdue === 0;
 

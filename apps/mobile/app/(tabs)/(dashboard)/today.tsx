@@ -39,20 +39,32 @@ export default function TodayScreen() {
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const { scrollModifier, headerTitle } = useCollapsingTitle('Today');
 
+  // A horizon, not a second screen. "This week" is the same list read further
+  // ahead, so it's a filter here rather than a Week tab competing for a nav slot
+  // the bar hasn't got — and Projects is already hidden behind the chevron.
+  const [horizon, setHorizon] = React.useState<'today' | 'week'>('today');
+
+  // Midnight-anchored so it's the same value all day, which keeps the query key stable
+  // rather than minting a new cache entry on every render.
+  const horizonEnd = React.useMemo(() => {
+    const now = new Date();
+    const end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    end.setDate(end.getDate() + (horizon === 'week' ? 7 : 1));
+    return end;
+  }, [horizon]);
+
+  // Overdue has no lower bound, so the scope is "open root tasks due before the horizon".
+  // The bucketing below still runs; the server just stops sending the other 600 rows.
   const {
     data: tasks = [],
     isLoading: tasksLoading,
     isError: tasksFailed,
     error: tasksError,
     refetch: refetchTasks,
-  } = useTasks();
+  } = useTasks({ rootOnly: true, open: true, dueBefore: horizonEnd });
   const { isLoading: projectsLoading, refetch: refetchProjects } = useProjects();
   const createTask = useCreateTask();
   const [composing, setComposing] = React.useState(false);
-  // A horizon, not a second screen. "This week" is the same list read further
-  // ahead, so it's a filter here rather than a Week tab competing for a nav slot
-  // the bar hasn't got — and Projects is already hidden behind the chevron.
-  const [horizon, setHorizon] = React.useState<'today' | 'week'>('today');
 
   const isLoading = tasksLoading || projectsLoading;
 
@@ -63,12 +75,6 @@ export default function TodayScreen() {
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const todayEnd = new Date(todayStart);
     todayEnd.setDate(todayEnd.getDate() + 1);
-    // Seven days from the start of today, so "this week" is a rolling window
-    // rather than one that shrinks to nothing by Friday.
-    const weekEnd = new Date(todayStart);
-    weekEnd.setDate(weekEnd.getDate() + 7);
-
-    const horizonEnd = horizon === 'week' ? weekEnd : todayEnd;
 
     const overdue: Task[] = [];
     const today: Task[] = [];
@@ -89,7 +95,7 @@ export default function TodayScreen() {
 
     later.sort((a, b) => new Date(a.dueDate!).getTime() - new Date(b.dueDate!).getTime());
     return { overdueTasks: overdue, dueTodayTasks: today, laterTasks: later };
-  }, [tasks, horizon]);
+  }, [tasks, horizonEnd]);
 
   const todayTasks = React.useMemo(
     () => [...overdueTasks, ...dueTodayTasks, ...laterTasks],

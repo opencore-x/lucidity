@@ -53,7 +53,12 @@ import {
   SQUIRCLE_SIZE,
   type Destination,
 } from '@/components/native/deck/JumpRow';
-import { useTasks, useCreateTask } from '@/hooks/useTasks';
+import {
+  useTasks,
+  useCreateTask,
+  useProjectTaskCounts,
+  useTaskSearch,
+} from '@/hooks/useTasks';
 import { useProjects } from '@/hooks/useProjects';
 import { useAllMilestones } from '@/hooks/useMilestones';
 import { useOrganizations } from '@/hooks/useOrganizations';
@@ -82,6 +87,8 @@ const PEEK = 16;
 // (no virtualization). Cap rendered matches so a broad query ("task") can't freeze
 // the UI; the full count is still shown so nothing is silently hidden.
 const MAX_RESULTS = 50;
+// One page of "what you touched lately", which is all the empty-query state shows.
+const RECENT_LIMIT = 20;
 
 /** A native search result row for a matching project (dot + name + task count). */
 function ProjectResultRow({
@@ -132,8 +139,36 @@ export default function TasksScreen() {
   const router = useRouter();
   const { width: windowWidth } = useWindowDimensions();
 
-  const { data: tasks = [], isLoading: tasksLoading, refetch: refetchTasks } = useTasks();
-  const subtaskProgress = useSubtaskProgressMap(tasks);
+  // `query` holds the *committed* (debounced) search text used for filtering.
+  // The native search bar is uncontrolled — it draws its own text — so we never
+  // store keystrokes in React state. That keeps typing from re-rendering the
+  // whole SwiftUI List on every character; state only updates after a pause.
+  const [query, setQuery] = React.useState('');
+
+  // Three scoped asks instead of the whole table: what you searched for, the recent list,
+  // and the counts behind the tiles.
+  const { data: searchResults = [], isLoading: searching } = useTaskSearch(query);
+  const {
+    data: recentTasks = [],
+    isLoading: recentLoading,
+    refetch: refetchRecent,
+  } = useTasks({ rootOnly: true, open: true, recent: true, limit: RECENT_LIMIT });
+  const { data: taskCounts, refetch: refetchCounts } = useProjectTaskCounts();
+
+  // Midnight-anchored so the key is stable all day. Same scope the Today screen and the
+  // Deck's Today card ask for, so the tile's count shares their cache entry.
+  const todayEnd = React.useMemo(() => {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 1);
+    return end;
+  }, []);
+  const { data: dueSoon = [] } = useTasks({ rootOnly: true, open: true, dueBefore: todayEnd });
+
+  const subtaskProgress = useSubtaskProgressMap(
+    React.useMemo(() => [...searchResults, ...recentTasks], [searchResults, recentTasks])
+  );
   const {
     data: allProjects = [],
     isLoading: projectsLoading,
@@ -146,13 +181,8 @@ export default function TasksScreen() {
   // screen, so it's one request on a cold landing and free after that.
   const { data: milestones = [] } = useAllMilestones();
   const { data: orgs = [] } = useOrganizations();
-  const isLoading = tasksLoading || projectsLoading;
+  const isLoading = recentLoading || projectsLoading;
 
-  // `query` holds the *committed* (debounced) search text used for filtering.
-  // The native search bar is uncontrolled — it draws its own text — so we never
-  // store keystrokes in React state. That keeps typing from re-rendering the
-  // whole SwiftUI List on every character; state only updates after a pause.
-  const [query, setQuery] = React.useState('');
   const debounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [composing, setComposing] = React.useState(false);
 
@@ -163,20 +193,16 @@ export default function TasksScreen() {
   }, []);
 
   const onRefresh = React.useCallback(async () => {
-    await Promise.all([refetchTasks(), refetchProjects()]);
-  }, [refetchTasks, refetchProjects]);
+    await Promise.all([refetchRecent(), refetchCounts(), refetchProjects()]);
+  }, [refetchRecent, refetchCounts, refetchProjects]);
 
-  const filteredTasks = React.useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return [];
-    return tasks.filter(
-      (task) =>
-        !task.parentTaskId &&
-        (task.title.toLowerCase().includes(q) ||
-          (task.description?.toLowerCase().includes(q) ?? false) ||
-          (task.taskNumber != null && String(task.taskNumber).includes(q)))
-    );
-  }, [tasks, query]);
+  // Matching is the server's job now: title, description, task number and comment bodies,
+  // which is strictly more than the client could see. Subtasks are dropped here because
+  // this list only ever showed root tasks.
+  const filteredTasks = React.useMemo(
+    () => searchResults.filter((task) => !task.parentTaskId),
+    [searchResults]
+  );
 
   /**
    * Organizations you belong to, matched on name or handle.
@@ -199,24 +225,13 @@ export default function TasksScreen() {
     return projects.filter((p) => p.name.toLowerCase().includes(q));
   }, [projects, query]);
 
-  const recentTasks = React.useMemo(
-    () =>
-      tasks
-        .filter((t) => !t.parentTaskId && t.status !== 'completed')
-        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
-        .slice(0, 20),
-    [tasks]
-  );
-
   const projectTaskCounts = React.useMemo(() => {
     const counts = new Map<string, number>();
-    tasks.forEach((t) => {
-      if (t.projectId && !t.parentTaskId && t.status !== 'completed') {
-        counts.set(t.projectId, (counts.get(t.projectId) ?? 0) + 1);
-      }
+    taskCounts?.forEach((c, projectId) => {
+      if (projectId) counts.set(projectId, c.total - c.completed);
     });
     return counts;
-  }, [tasks]);
+  }, [taskCounts]);
 
   // Declared above `destinations`, which puts it on the leading tile — a `const` referenced before
   // its own declaration is a ReferenceError, not a hoisted binding.
@@ -239,18 +254,9 @@ export default function TasksScreen() {
    * are one tap from the tab bar already.
    */
   const destinations = React.useMemo<Destination[]>(() => {
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    const todayEnd = new Date(todayStart);
-    todayEnd.setDate(todayEnd.getDate() + 1);
-
-    let dueCount = 0;
-    let inboxCount = 0;
-    for (const t of tasks) {
-      if (t.parentTaskId || t.status === 'completed') continue;
-      if (t.dueDate && new Date(t.dueDate) < todayEnd) dueCount += 1;
-      if (!t.projectId) inboxCount += 1;
-    }
+    const dueCount = dueSoon.length;
+    const inbox = taskCounts?.get(null);
+    const inboxCount = inbox ? inbox.total - inbox.completed : 0;
 
     return [
       {
@@ -283,7 +289,7 @@ export default function TasksScreen() {
         count: inboxCount,
       },
     ];
-  }, [tasks, projects.length, milestones.length, handleCreateTask]);
+  }, [dueSoon.length, taskCounts, projects.length, milestones.length, handleCreateTask]);
 
   /**
    * Shrunk just enough that the tile after the last fully-visible one peeks.
@@ -388,6 +394,9 @@ export default function TasksScreen() {
   const hasQuery = trimmedQuery.length > 0;
   const noResults =
     hasQuery &&
+    // Matching is a round trip now, so a search still in flight must not read as
+    // "nothing found" for the moment it takes to answer.
+    !searching &&
     filteredTasks.length === 0 &&
     filteredProjects.length === 0 &&
     filteredOrgs.length === 0;

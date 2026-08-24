@@ -41,7 +41,7 @@ import { useRouter } from 'expo-router';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useProjectSheetStore } from '@/stores/projectSheetStore';
 import { useUpdateProject, useDeleteProject } from '@/hooks/useProjects';
-import { useTasks } from '@/hooks/useTasks';
+import { useProjectTaskCounts } from '@/hooks/useTasks';
 import { EditableField } from '@/components/native/EditableField';
 import { ProjectShareSection } from '@/components/ProjectSheet/ProjectShareSection';
 import { useOrganizations } from '@/hooks/useOrganizations';
@@ -129,7 +129,8 @@ export function GlobalProjectSheet() {
   const setProject = useProjectSheetStore((s) => s.updateProject);
 
   const router = useRouter();
-  const { data: tasks = [] } = useTasks();
+  // Only for the delete confirmation's count, so an aggregate rather than the rows.
+  const { data: taskCounts } = useProjectTaskCounts();
   const deleteProject = useDeleteProject();
 
   // Optimistic field update; sync the server response back into the store so the
@@ -152,7 +153,7 @@ export function GlobalProjectSheet() {
   // sheet is no longer valid — pop back to the list.
   const handleDelete = React.useCallback(() => {
     if (!project) return;
-    const count = tasks.filter((t) => t.projectId === project.id).length;
+    const count = taskCounts?.get(project.id)?.total ?? 0;
     Alert.alert('Delete Project', `Delete "${project.name}" and all ${count} of its tasks?`, [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -165,7 +166,7 @@ export function GlobalProjectSheet() {
         },
       },
     ]);
-  }, [project, tasks, closeSheet, deleteProject, router]);
+  }, [project, taskCounts, closeSheet, deleteProject, router]);
 
   // While a field is focused, the top-bar close button becomes a "Done" button that
   // blurs the field (the explicit save affordance for the multiline description).

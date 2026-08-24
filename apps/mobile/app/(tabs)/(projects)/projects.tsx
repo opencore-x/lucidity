@@ -35,13 +35,13 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
-import { useTasks } from '@/hooks/useTasks';
+import { useProjectTaskCounts } from '@/hooks/useTasks';
 import { useProjects, useCreateProject, useDeleteProject } from '@/hooks/useProjects';
 import { useOrganizations, useDiscoverableOrganizations } from '@/hooks/useOrganizations';
 import { DiscoverOrgRow, useJoinDiscoverable } from '@/components/native/DiscoverOrg';
 import { useOrgDiscoveryStore } from '@/stores/orgDiscoveryStore';
 import { useProjectSheetStore } from '@/stores/projectSheetStore';
-import { groupTasksByProject, INBOX_PROJECT_ID } from '@/utils/helpers';
+import { INBOX_PROJECT, INBOX_PROJECT_ID } from '@/utils/helpers';
 import type { Project } from '@lucidity/shared';
 
 // Secondary gray for the trailing count + the Inbox/no-color dot (systemGray).
@@ -102,7 +102,13 @@ export default function ProjectsScreen() {
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const { scrollModifier, headerTitle } = useCollapsingTitle('Projects');
 
-  const { data: tasks = [], isLoading: tasksLoading, refetch: refetchTasks } = useTasks();
+  // Counts, not rows. The screen shows two numbers per project and used to load every
+  // task in the database to add them up.
+  const {
+    data: taskCounts,
+    isLoading: countsLoading,
+    refetch: refetchCounts,
+  } = useProjectTaskCounts();
   const {
     data: allProjects = [],
     isLoading: projectsLoading,
@@ -125,18 +131,27 @@ export default function ProjectsScreen() {
   const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
 
   const projects = React.useMemo(() => allProjects.filter((p) => !p.isArchived), [allProjects]);
-  const isLoading = tasksLoading || projectsLoading;
+  const isLoading = countsLoading || projectsLoading;
 
-  // Inbox first, then projects (groupTasksByProject sorts + buckets root tasks).
-  // Count mirrors the old header: root tasks only (no subtasks).
+  // Inbox first, then projects oldest-first, which is the order groupTasksByProject used
+  // to impose. Counts are root tasks only (no subtasks), same as the old header.
   const rows = React.useMemo<ProjectRowData[]>(() => {
-    const grouped = groupTasksByProject(tasks, projects);
-    return Array.from(grouped.entries()).map(([project, projectTasks]) => ({
-      project,
-      total: projectTasks.length,
-      completed: projectTasks.filter((t) => t.status === 'completed').length,
-    }));
-  }, [tasks, projects]);
+    const ordered = [
+      INBOX_PROJECT,
+      ...[...projects].sort(
+        (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+      ),
+    ];
+    return ordered.map((project) => {
+      // The Inbox is a virtual project, so its tasks are the ones with no project at all.
+      const counts = taskCounts?.get(project.id === INBOX_PROJECT_ID ? null : project.id);
+      return {
+        project,
+        total: counts?.total ?? 0,
+        completed: counts?.completed ?? 0,
+      };
+    });
+  }, [taskCounts, projects]);
 
   /**
    * One section per owner: your own projects, then each organization you belong to.
@@ -207,8 +222,8 @@ export default function ProjectsScreen() {
   );
 
   const onRefresh = React.useCallback(async () => {
-    await Promise.all([refetchTasks(), refetchProjects()]);
-  }, [refetchTasks, refetchProjects]);
+    await Promise.all([refetchCounts(), refetchProjects()]);
+  }, [refetchCounts, refetchProjects]);
 
   const handleCreateProject = React.useCallback(() => setComposing(true), []);
   const handleSubmitProject = React.useCallback(

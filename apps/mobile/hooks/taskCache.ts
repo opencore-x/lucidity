@@ -16,14 +16,36 @@ const ROOT = 'tasks';
 /** Matches every cached task list, whatever its scope. */
 const ALL_LISTS: QueryKey = [ROOT];
 
-/** The scope segment of a key. An unfiltered list is 'all'; the Inbox is 'none'. */
-function scopeOf(filter?: TaskFilter): string {
-  if (!filter || filter.projectId === undefined) return 'all';
-  return filter.projectId ?? 'none';
+/**
+ * A filter with every field spelled out, so it can serve as both the cache key and the
+ * predicate. The key has to carry the whole filter, not just the project: a write needs to
+ * decide whether a task belongs in the "root tasks due this week" list as well as in the
+ * "everything in this project" one.
+ */
+type Scope = {
+  projectId: string | null | '*';
+  milestoneId: string | null;
+  rootOnly: boolean;
+  open: boolean;
+  dueBefore: string | null;
+  recent: boolean;
+  limit: number | null;
+};
+
+function scopeOf(filter: TaskFilter): Scope {
+  return {
+    projectId: filter.projectId === undefined ? '*' : filter.projectId,
+    milestoneId: filter.milestoneId ?? null,
+    rootOnly: filter.rootOnly ?? false,
+    open: filter.open ?? false,
+    dueBefore: filter.dueBefore ? filter.dueBefore.toISOString() : null,
+    recent: filter.recent ?? false,
+    limit: filter.limit ?? null,
+  };
 }
 
 /** The cache key one scope's list lives under. */
-export function taskListKey(filter?: TaskFilter): QueryKey {
+export function taskListKey(filter: TaskFilter): QueryKey {
   return [ROOT, scopeOf(filter)];
 }
 
@@ -36,13 +58,28 @@ function loadedLists(qc: QueryClient): [QueryKey, Task[]][] {
 
 /** Identifies one cached list, so a caller holding a snapshot can find that list's copy. */
 function scopeId(key: QueryKey): string {
-  return String(key[1]);
+  return JSON.stringify(key[1]);
 }
 
-/** Does a list scoped to `key` hold `task`? */
+/**
+ * Does a list scoped to `key` hold `task`? This mirrors the server's WHERE clause, and it
+ * only decides where an OPTIMISTIC row goes: get it wrong and the row sits in the wrong
+ * list until the invalidate on settle refetches, not forever.
+ *
+ * `limit` is deliberately ignored. A top-N list gaining an N+1th row is corrected by the
+ * same refetch, and dropping the row instead would hide a task the user just created.
+ */
 function inScope(key: QueryKey, task: Task): boolean {
-  const scope = scopeId(key);
-  return scope === 'all' || scope === (task.projectId ?? 'none');
+  const scope = key[1] as Scope;
+  if (scope.projectId !== '*' && scope.projectId !== task.projectId) return false;
+  if (scope.milestoneId && scope.milestoneId !== task.milestoneId) return false;
+  if (scope.rootOnly && task.parentTaskId) return false;
+  if (scope.open && task.status === 'completed') return false;
+  if (scope.dueBefore) {
+    if (!task.dueDate) return false;
+    if (new Date(task.dueDate).getTime() > new Date(scope.dueBefore).getTime()) return false;
+  }
+  return true;
 }
 
 export type TaskSnapshot = Map<string, { key: QueryKey; tasks: Task[] }>;
@@ -113,7 +150,15 @@ export function cancelTaskFetches(qc: QueryClient): Promise<void> {
   return qc.cancelQueries({ queryKey: ALL_LISTS });
 }
 
-/** Mark every scope's list stale so it refetches. */
+/**
+ * Mark every scope's list stale so it refetches, along with the server-side aggregates
+ * derived from the same rows. Those are computed by the database now, so a write that
+ * changes a count has no other way to reach them.
+ */
 export function invalidateTasks(qc: QueryClient): Promise<void> {
-  return qc.invalidateQueries({ queryKey: ALL_LISTS });
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: ALL_LISTS }),
+    qc.invalidateQueries({ queryKey: ['taskCounts'] }),
+    qc.invalidateQueries({ queryKey: ['taskSearch'] }),
+  ]).then(() => undefined);
 }
