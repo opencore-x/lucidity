@@ -46,7 +46,6 @@ export function healLanes(workers: Record<string, WorkerLane>): Record<string, W
       // Every in-flight flag refers to a turn that died with the process.
       sending: false,
       turnId: undefined,
-      delivering: false,
     };
   }
   return out;
