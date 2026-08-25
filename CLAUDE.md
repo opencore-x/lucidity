@@ -269,6 +269,36 @@ nearly concluded a component was dead code. Use `ffmpeg -i in.png -vf "crop=W:H:
 which takes an explicit offset, and diff numerically rather than by eye:
 `ffmpeg -i a.png -i b.png -lavfi "blend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-" -f null -`.
 
+**Killing the API on :3001 does NOT free it, and the app can go on running a bundle whose API
+host you already changed.** Two separate traps that stack into one symptom: the screens render
+"Couldn't load" (or the wrong numbers) while curl against the API you just started answers
+perfectly. Both bit hard on 2026-08-25 testing #310 against a worker's worktree.
+
+First, `pnpm dev:api` runs under `tsx watch`, and the watcher is a *supervisor*. Kill the pid
+holding :3001 and it respawns the child within a second or two, from **whichever checkout that
+supervisor belongs to**. So `lsof -ti :3001 | xargs kill` looks like it worked, the port comes
+back, and you carry on testing the other worktree's build. The tell is a number that disagrees
+with the branch you think you're running: `?open=true` came back `total 632` (the unfiltered
+count) because the answering API was main's, which has no `open` filter and ignores it. Kill
+`pkill -f "tsx/dist/cli.mjs watch"` first, then the port, then confirm `lsof -ti :3001 | wc -l`
+is 0 and *stays* 0 for a few seconds before starting yours. Confirm the owner too:
+`lsof -p <pid> | awk '$4=="cwd"'` names the checkout.
+
+Second, the dev client will keep executing a bundle it already has across `simctl terminate` +
+`launch`. Editing `.env` and restarting Metro with `--clear` genuinely rebuilds it (curl the
+served bundle and the new host is right there), and the app still dials the old one. Three
+`.env` values and four relaunches went by before that was visible, because every check was of
+the *served* bundle rather than the *running* one. Ask the simulator instead, which names the
+port outright:
+
+    xcrun simctl spawn <udid> log show --last 60s --predicate 'process == "Lucidity"' \
+      | grep -iE "Hostname#.*:[0-9]+|Connection refused"
+
+That printed `Hostname#…:3099` against an API on 3001, which is the whole answer. `Connection
+refused` (rather than a timeout) means nothing is listening where it's dialling. It is not a
+local-network-privacy denial, so don't go resetting TCC. Fastest fix is usually to move the
+server to the port the app is asking for rather than to keep fighting the bundle.
+
 **A second workspace's Metro on :8081 will serve your simulator its bundle, not yours.** Same trap
 as the API on :3001, one layer down: `expo run:ios` in another worktree owns :8081, your
 `expo start --port 8082` sits idle, and the app keeps loading the *other* checkout's JS — so your
