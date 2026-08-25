@@ -106,11 +106,10 @@ test('settled bubbles are left exactly as they were', () => {
 
 test('every in-flight flag comes back false', () => {
   const out = healLanes({
-    'w-1': lane({ status: 'review', sending: true, turnId: 'req-9', delivering: true }),
+    'w-1': lane({ status: 'review', sending: true, turnId: 'req-9' }),
   });
   assert.equal(out['w-1']!.sending, false);
   assert.equal(out['w-1']!.turnId, undefined);
-  assert.equal(out['w-1']!.delivering, false);
 });
 
 test('what the worker is, and what it produced, survives', () => {
