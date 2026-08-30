@@ -3,6 +3,7 @@ import { Asset } from 'expo-asset';
 import * as AuthSession from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
 import { useColorScheme } from '@/hooks/useColorScheme';
+import { useLocalAssetUri } from '@/hooks/useLocalAssetUri';
 import * as React from 'react';
 import { Platform } from 'react-native';
 import { HStack, Button, Image, Spacer } from '@expo/ui/swift-ui';
@@ -23,34 +24,16 @@ const googleAsset = Asset.fromURI('https://img.clerk.com/static/google.png?width
 const githubLight = Asset.fromModule(require('@/assets/images/github-mark.png'));
 const githubDark = Asset.fromModule(require('@/assets/images/github-mark-white.png'));
 
-function useAssetUri(asset: Asset): string | null {
-  const [uri, setUri] = React.useState<string | null>(asset.localUri ?? null);
-  React.useEffect(() => {
-    if (uri) return;
-    let active = true;
-    asset
-      .downloadAsync()
-      .then((a) => {
-        if (active) setUri(a.localUri ?? a.uri);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [asset, uri]);
-  return uri;
-}
-
 const LOGO = [resizable(), frame({ width: 18, height: 18 })];
 
 function GoogleLogo() {
-  const uri = useAssetUri(googleAsset);
+  const uri = useLocalAssetUri(googleAsset);
   return uri ? <Image uiImage={uri} modifiers={LOGO} /> : null;
 }
 
 function GithubLogo() {
   const { colorScheme } = useColorScheme();
-  const uri = useAssetUri(colorScheme === 'dark' ? githubDark : githubLight);
+  const uri = useLocalAssetUri(colorScheme === 'dark' ? githubDark : githubLight);
   return uri ? <Image uiImage={uri} modifiers={LOGO} /> : null;
 }
 
