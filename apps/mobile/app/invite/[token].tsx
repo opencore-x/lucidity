@@ -75,9 +75,9 @@ export default function InviteScreen() {
       // The address is already known, so don't make them type it — and typing a
       // different one still works, since the invitation isn't bound to the account
       // that accepts it.
-      const params = invitedEmail ? { email: invitedEmail } : undefined;
-      if (mode === 'sign-up') router.push({ pathname: '/(auth)/sign-up', params });
-      else router.push({ pathname: '/(auth)/sign-in', params });
+      // One signed-out route now; `step` picks which form its sheet opens on.
+      const params = { step: mode, ...(invitedEmail ? { email: invitedEmail } : {}) };
+      router.push({ pathname: '/(auth)/sign-in', params });
     },
     [token, invitedEmail, router, setPendingInvite],
   );
