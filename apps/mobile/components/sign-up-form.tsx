@@ -1,19 +1,8 @@
-import { SocialConnections } from '@/components/social-connections';
-import { AuthScreen, PrimaryButton, AuthError } from '@/components/native/AuthForm';
+import { AuthForm, AuthTextField, PrimaryButton, AuthError } from '@/components/native/AuthForm';
 import { useSignUp } from '@clerk/clerk-expo';
-import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as React from 'react';
+import { HStack, VStack, Spacer, Button, Text as UIText } from '@expo/ui/swift-ui';
 import {
-  Section,
-  HStack,
-  Spacer,
-  Button,
-  TextField,
-  SecureField,
-  Text as UIText,
-} from '@expo/ui/swift-ui';
-import {
-  textFieldStyle,
   keyboardType,
   textInputAutocapitalization,
   autocorrectionDisabled,
@@ -23,64 +12,72 @@ import {
   foregroundStyle,
   font,
   buttonStyle,
-  listRowSeparator,
+  frame,
 } from '@/lib/ui/modifiers';
+import { useAuthSheetStore } from '@/stores/authSheetStore';
 
 const MUTED_GRAY = '#8E8E93';
 
 export function SignUpForm() {
-  const router = useRouter();
   const { signUp, isLoaded } = useSignUp();
-  const [name, setName] = React.useState('');
   // Prefilled when we already know the address — arriving from an invitation, say.
-  const { email: invitedEmail } = useLocalSearchParams<{ email?: string }>();
-  const [email, setEmail] = React.useState(invitedEmail ?? '');
+  const initialEmail = useAuthSheetStore((s) => s.email);
+  const setStoreEmail = useAuthSheetStore((s) => s.setEmail);
+  const go = useAuthSheetStore((s) => s.go);
+
+  const [name, setName] = React.useState('');
+  const [email, setEmail] = React.useState(initialEmail);
   const [password, setPassword] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
 
   const handleSubmit = React.useCallback(async () => {
-    if (!isLoaded) return;
+    if (!isLoaded || busy) return;
+    setBusy(true);
     const parts = name.trim().split(/\s+/);
     const firstName = parts[0] || '';
     const lastName = parts.slice(1).join(' ') || undefined;
     try {
       await signUp.create({ emailAddress: email, password, firstName, lastName });
       await signUp.prepareEmailAddressVerification({ strategy: 'email_code' });
-      router.push(`/(auth)/sign-up/verify-email?email=${email}`);
+      setStoreEmail(email);
+      go('verify-email');
     } catch (err) {
       // See https://go.clerk.com/mRUDrIe for more info on error handling
       if (err instanceof Error) setError(err.message);
       else console.error(JSON.stringify(err, null, 2));
+    } finally {
+      setBusy(false);
     }
-  }, [isLoaded, signUp, email, password, name, router]);
+  }, [isLoaded, busy, signUp, email, password, name, setStoreEmail, go]);
+
+  const onSignIn = React.useCallback(() => {
+    setStoreEmail(email);
+    go('sign-in');
+  }, [email, setStoreEmail, go]);
 
   return (
-    <AuthScreen
-      title="Create your account"
-      subtitle="Welcome! Please fill in the details to get started.">
-      <Section>
-        <TextField
+    <AuthForm title="Create your account" subtitle="A few details and you're in.">
+      <VStack spacing={8} modifiers={[frame({ maxWidth: Infinity })]}>
+        <AuthTextField
           placeholder="Full name"
           onTextChange={setName}
-          modifiers={[
-            textFieldStyle('plain'),
-            textInputAutocapitalization('words'),
-            textContentType('name'),
-          ]}
+          modifiers={[textInputAutocapitalization('words'), textContentType('name')]}
         />
-        <TextField
+        <AuthTextField
           placeholder="Email"
+          initialText={initialEmail}
           onTextChange={setEmail}
           modifiers={[
-            textFieldStyle('plain'),
             keyboardType('email-address'),
             textInputAutocapitalization('never'),
             autocorrectionDisabled(true),
             textContentType('emailAddress'),
           ]}
         />
-        <SecureField
+        <AuthTextField
           placeholder="Password"
+          secure
           onTextChange={setPassword}
           modifiers={[
             textContentType('newPassword'),
@@ -88,26 +85,27 @@ export function SignUpForm() {
             onSubmit(handleSubmit),
           ]}
         />
-      </Section>
+      </VStack>
 
       <AuthError message={error} />
 
-      <PrimaryButton label="Continue" onPress={handleSubmit} />
+      <PrimaryButton
+        label="Continue"
+        busyLabel="Creating account…"
+        busy={busy}
+        onPress={handleSubmit}
+      />
 
-      <HStack modifiers={[listRowSeparator('hidden')]}>
-        <SocialConnections />
-      </HStack>
-
-      <HStack spacing={4} modifiers={[listRowSeparator('hidden')]}>
+      <HStack spacing={4} modifiers={[frame({ maxWidth: Infinity })]}>
         <Spacer />
         <UIText modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 13 })]}>
           Already have an account?
         </UIText>
-        <Button onPress={() => router.back()} modifiers={[buttonStyle('borderless')]}>
+        <Button onPress={onSignIn} modifiers={[buttonStyle('borderless')]}>
           <UIText modifiers={[font({ size: 13, weight: 'semibold' })]}>Sign in</UIText>
         </Button>
         <Spacer />
       </HStack>
-    </AuthScreen>
+    </AuthForm>
   );
 }

@@ -1,19 +1,8 @@
-import { SocialConnections } from '@/components/social-connections';
-import { AuthScreen, PrimaryButton, AuthError } from '@/components/native/AuthForm';
+import { AuthForm, AuthTextField, PrimaryButton, AuthLink, AuthError } from '@/components/native/AuthForm';
 import { useSignIn } from '@clerk/clerk-expo';
-import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as React from 'react';
+import { HStack, VStack, Spacer, Button, Text as UIText } from '@expo/ui/swift-ui';
 import {
-  Section,
-  HStack,
-  Spacer,
-  Button,
-  TextField,
-  SecureField,
-  Text as UIText,
-} from '@expo/ui/swift-ui';
-import {
-  textFieldStyle,
   keyboardType,
   textInputAutocapitalization,
   autocorrectionDisabled,
@@ -24,26 +13,32 @@ import {
   font,
   buttonStyle,
   frame,
-  listRowSeparator,
 } from '@/lib/ui/modifiers';
+import { useAuthSheetStore } from '@/stores/authSheetStore';
 
 const MUTED_GRAY = '#8E8E93';
 
 export function SignInForm() {
-  const router = useRouter();
   const { signIn, setActive, isLoaded } = useSignIn();
   // Prefilled when we already know the address — arriving from an invitation, say.
-  const { email: invitedEmail } = useLocalSearchParams<{ email?: string }>();
-  const [email, setEmail] = React.useState(invitedEmail ?? '');
+  const initialEmail = useAuthSheetStore((s) => s.email);
+  const setStoreEmail = useAuthSheetStore((s) => s.setEmail);
+  const go = useAuthSheetStore((s) => s.go);
+
+  const [email, setEmail] = React.useState(initialEmail);
   const [password, setPassword] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
 
   const handleSubmit = React.useCallback(async () => {
-    if (!isLoaded) return;
+    if (!isLoaded || busy) return;
+    setBusy(true);
     try {
       const attempt = await signIn.create({ identifier: email, password });
       if (attempt.status === 'complete') {
         setError(null);
+        // No navigation on the other side of this: Clerk flips `isSignedIn`, the root
+        // layout rebuilds, and this screen stops being a route at all.
         await setActive({ session: attempt.createdSessionId });
         return;
       }
@@ -52,60 +47,65 @@ export function SignInForm() {
       // See https://go.clerk.com/mRUDrIe for more info on error handling
       if (err instanceof Error) setError(err.message);
       else console.error(JSON.stringify(err, null, 2));
+    } finally {
+      setBusy(false);
     }
-  }, [isLoaded, signIn, setActive, email, password]);
+  }, [isLoaded, busy, signIn, setActive, email, password]);
+
+  const onForgot = React.useCallback(() => {
+    // Hand over whatever was typed so the next step isn't asking for it again.
+    setStoreEmail(email);
+    go('forgot-password');
+  }, [email, setStoreEmail, go]);
+
+  const onSignUp = React.useCallback(() => {
+    setStoreEmail(email);
+    go('sign-up');
+  }, [email, setStoreEmail, go]);
 
   return (
-    <AuthScreen title="Sign in" subtitle="Welcome back! Please sign in to continue">
-      <Section>
-        <TextField
+    <AuthForm title="Welcome back" subtitle="Sign in to pick up where you left off.">
+      <VStack spacing={8} modifiers={[frame({ maxWidth: Infinity })]}>
+        <AuthTextField
           placeholder="Email"
+          initialText={initialEmail}
           onTextChange={setEmail}
           modifiers={[
-            textFieldStyle('plain'),
             keyboardType('email-address'),
             textInputAutocapitalization('never'),
             autocorrectionDisabled(true),
             textContentType('emailAddress'),
           ]}
         />
-        <SecureField
+        <AuthTextField
           placeholder="Password"
+          secure
           onTextChange={setPassword}
           modifiers={[textContentType('password'), submitLabel('continue'), onSubmit(handleSubmit)]}
         />
-      </Section>
+      </VStack>
 
       <AuthError message={error} />
 
-      <PrimaryButton label="Continue" onPress={handleSubmit} />
+      <PrimaryButton
+        label="Continue"
+        busyLabel="Signing in…"
+        busy={busy}
+        onPress={handleSubmit}
+      />
 
-      <Button
-        onPress={() => router.push(`/(auth)/forgot-password?email=${email}`)}
-        modifiers={[
-          listRowSeparator('hidden'),
-          buttonStyle('borderless'),
-          frame({ maxWidth: Infinity }),
-        ]}>
-        <UIText modifiers={[font({ size: 14 })]}>Forgot your password?</UIText>
-      </Button>
+      <AuthLink label="Forgot your password?" onPress={onForgot} />
 
-      <HStack modifiers={[listRowSeparator('hidden')]}>
-        <SocialConnections />
-      </HStack>
-
-      <HStack spacing={4} modifiers={[listRowSeparator('hidden')]}>
+      <HStack spacing={4} modifiers={[frame({ maxWidth: Infinity })]}>
         <Spacer />
         <UIText modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 13 })]}>
           Don&apos;t have an account?
         </UIText>
-        <Button
-          onPress={() => router.push('/(auth)/sign-up')}
-          modifiers={[buttonStyle('borderless')]}>
+        <Button onPress={onSignUp} modifiers={[buttonStyle('borderless')]}>
           <UIText modifiers={[font({ size: 13, weight: 'semibold' })]}>Sign up</UIText>
         </Button>
         <Spacer />
       </HStack>
-    </AuthScreen>
+    </AuthForm>
   );
 }

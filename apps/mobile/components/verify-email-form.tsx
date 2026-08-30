@@ -1,35 +1,32 @@
-import { AuthScreen, PrimaryButton, AuthError } from '@/components/native/AuthForm';
+import { AuthForm, AuthTextField, PrimaryButton, AuthLink, AuthError } from '@/components/native/AuthForm';
 import { useSignUp } from '@clerk/clerk-expo';
-import { router, useLocalSearchParams } from 'expo-router';
 import * as React from 'react';
-import { Section, Button, TextField, Text as UIText } from '@expo/ui/swift-ui';
+import { VStack } from '@expo/ui/swift-ui';
 import {
-  textFieldStyle,
   keyboardType,
   autocorrectionDisabled,
   textContentType,
   submitLabel,
   onSubmit,
-  foregroundStyle,
-  font,
-  buttonStyle,
   frame,
-  listRowSeparator,
-  disabled,
 } from '@/lib/ui/modifiers';
+import { useAuthSheetStore } from '@/stores/authSheetStore';
 
-const MUTED_GRAY = '#8E8E93';
 const RESEND_CODE_INTERVAL_SECONDS = 30;
 
 export function VerifyEmailForm() {
   const { signUp, setActive, isLoaded } = useSignUp();
-  const { email = '' } = useLocalSearchParams<{ email?: string }>();
+  const email = useAuthSheetStore((s) => s.email);
+  const go = useAuthSheetStore((s) => s.go);
+
   const [code, setCode] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
   const { countdown, restartCountdown } = useCountdown(RESEND_CODE_INTERVAL_SECONDS);
 
   const handleSubmit = React.useCallback(async () => {
-    if (!isLoaded) return;
+    if (!isLoaded || busy) return;
+    setBusy(true);
     try {
       const attempt = await signUp.attemptEmailAddressVerification({ code });
       if (attempt.status === 'complete') {
@@ -41,8 +38,10 @@ export function VerifyEmailForm() {
       // See https://go.clerk.com/mRUDrIe for more info on error handling
       if (err instanceof Error) setError(err.message);
       else console.error(JSON.stringify(err, null, 2));
+    } finally {
+      setBusy(false);
     }
-  }, [isLoaded, signUp, setActive, code]);
+  }, [isLoaded, busy, signUp, setActive, code]);
 
   const onResend = React.useCallback(async () => {
     if (!isLoaded) return;
@@ -55,16 +54,17 @@ export function VerifyEmailForm() {
     }
   }, [isLoaded, signUp, restartCountdown]);
 
+  const onBack = React.useCallback(() => go('sign-up'), [go]);
+
   return (
-    <AuthScreen
-      title="Verify your email"
-      subtitle={`Enter the verification code sent to ${email || 'your email'}`}>
-      <Section>
-        <TextField
+    <AuthForm
+      title="Check your email"
+      subtitle={`Enter the code we sent to ${email || 'your email'}.`}>
+      <VStack spacing={8} modifiers={[frame({ maxWidth: Infinity })]}>
+        <AuthTextField
           placeholder="Verification code"
           onTextChange={setCode}
           modifiers={[
-            textFieldStyle('plain'),
             keyboardType('numeric'),
             autocorrectionDisabled(true),
             textContentType('oneTimeCode'),
@@ -72,37 +72,24 @@ export function VerifyEmailForm() {
             onSubmit(handleSubmit),
           ]}
         />
-      </Section>
+      </VStack>
 
       <AuthError message={error} />
 
-      <PrimaryButton label="Continue" onPress={handleSubmit} />
+      <PrimaryButton label="Continue" busyLabel="Verifying…" busy={busy} onPress={handleSubmit} />
 
-      <Button
-        onPress={onResend}
-        modifiers={[
-          listRowSeparator('hidden'),
-          buttonStyle('borderless'),
-          frame({ maxWidth: Infinity }),
-          ...(countdown > 0 ? [disabled(true)] : []),
-        ]}>
-        <UIText modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 13 })]}>
-          {countdown > 0 ? `Resend code (${countdown})` : "Didn't receive the code? Resend"}
-        </UIText>
-      </Button>
+      <AuthLink
+        label={countdown > 0 ? `Resend code (${countdown})` : "Didn't get it? Resend"}
+        onPress={countdown > 0 ? noop : onResend}
+        muted
+      />
 
-      <Button
-        onPress={() => router.back()}
-        modifiers={[
-          listRowSeparator('hidden'),
-          buttonStyle('borderless'),
-          frame({ maxWidth: Infinity }),
-        ]}>
-        <UIText modifiers={[font({ size: 14 })]}>Cancel</UIText>
-      </Button>
-    </AuthScreen>
+      <AuthLink label="Use a different email" onPress={onBack} muted />
+    </AuthForm>
   );
 }
+
+function noop() {}
 
 function useCountdown(seconds = 30) {
   const [countdown, setCountdown] = React.useState(seconds);

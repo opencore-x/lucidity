@@ -98,10 +98,10 @@ function Routes() {
       <Stack>
         {/* Screens only shown when the user is NOT signed in */}
         <Stack.Protected guard={!isSignedIn}>
+          {/* One route for the whole signed-out flow. Sign-up, verify-email, forgot- and
+              reset-password were four more screens; they are steps of the landing's bottom
+              sheet now, so nothing pushes and the artwork never leaves. */}
           <Stack.Screen name="(auth)/sign-in" options={SIGN_IN_SCREEN_OPTIONS} />
-          <Stack.Screen name="(auth)/sign-up" options={SIGN_UP_SCREEN_OPTIONS} />
-          <Stack.Screen name="(auth)/reset-password" options={DEFAULT_AUTH_SCREEN_OPTIONS} />
-          <Stack.Screen name="(auth)/forgot-password" options={DEFAULT_AUTH_SCREEN_OPTIONS} />
         </Stack.Protected>
 
         {/* Screens only shown when the user IS signed in */}
@@ -194,15 +194,3 @@ const SIGN_IN_SCREEN_OPTIONS = {
   title: 'Sign in',
 };
 
-const SIGN_UP_SCREEN_OPTIONS = {
-  presentation: 'modal',
-  title: '',
-  headerTransparent: true,
-  gestureEnabled: false,
-} as const;
-
-const DEFAULT_AUTH_SCREEN_OPTIONS = {
-  title: '',
-  headerShadowVisible: false,
-  headerTransparent: true,
-};

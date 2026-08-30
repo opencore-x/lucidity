@@ -1,50 +1,60 @@
-import { AuthScreen, PrimaryButton, AuthError } from '@/components/native/AuthForm';
+import { AuthForm, AuthTextField, PrimaryButton, AuthLink, AuthError } from '@/components/native/AuthForm';
 import { useSignIn } from '@clerk/clerk-expo';
-import { router, useLocalSearchParams } from 'expo-router';
 import * as React from 'react';
-import { Section, TextField, useNativeState } from '@expo/ui/swift-ui';
+import { VStack } from '@expo/ui/swift-ui';
 import {
-  textFieldStyle,
   keyboardType,
   textInputAutocapitalization,
   autocorrectionDisabled,
   textContentType,
   submitLabel,
   onSubmit,
+  frame,
 } from '@/lib/ui/modifiers';
+import { useAuthSheetStore } from '@/stores/authSheetStore';
 
 export function ForgotPasswordForm() {
-  const { email: emailParam = '' } = useLocalSearchParams<{ email?: string }>();
-  // Native field state, prefilled from the route param (carried over from sign-in).
-  const emailState = useNativeState(emailParam);
   const { signIn, isLoaded } = useSignIn();
+  // Carried over from sign-in, so the address usually isn't retyped.
+  const initialEmail = useAuthSheetStore((s) => s.email);
+  const setStoreEmail = useAuthSheetStore((s) => s.setEmail);
+  const go = useAuthSheetStore((s) => s.go);
+
+  const [email, setEmail] = React.useState(initialEmail);
   const [error, setError] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
 
   const handleSubmit = React.useCallback(async () => {
-    const email = emailState.value.trim();
-    if (!email) {
+    const address = email.trim();
+    if (!address) {
       setError('Email is required');
       return;
     }
-    if (!isLoaded) return;
+    if (!isLoaded || busy) return;
+    setBusy(true);
     try {
-      await signIn.create({ strategy: 'reset_password_email_code', identifier: email });
-      router.push(`/(auth)/reset-password?email=${email}`);
+      await signIn.create({ strategy: 'reset_password_email_code', identifier: address });
+      setStoreEmail(address);
+      go('reset-password');
     } catch (err) {
       // See https://go.clerk.com/mRUDrIe for more info on error handling
       if (err instanceof Error) setError(err.message);
       else console.error(JSON.stringify(err, null, 2));
+    } finally {
+      setBusy(false);
     }
-  }, [emailState, isLoaded, signIn]);
+  }, [email, isLoaded, busy, signIn, setStoreEmail, go]);
+
+  const onBack = React.useCallback(() => go('sign-in'), [go]);
 
   return (
-    <AuthScreen title="Forgot password?" subtitle="Enter your email to reset your password">
-      <Section>
-        <TextField
-          text={emailState}
+    <AuthForm title="Forgot password?" subtitle="We'll email you a code to reset it.">
+      <VStack spacing={8} modifiers={[frame({ maxWidth: Infinity })]}>
+        <AuthTextField
           placeholder="Email"
+          initialText={initialEmail}
+          onTextChange={setEmail}
           modifiers={[
-            textFieldStyle('plain'),
             keyboardType('email-address'),
             textInputAutocapitalization('never'),
             autocorrectionDisabled(true),
@@ -53,11 +63,18 @@ export function ForgotPasswordForm() {
             onSubmit(handleSubmit),
           ]}
         />
-      </Section>
+      </VStack>
 
       <AuthError message={error} />
 
-      <PrimaryButton label="Reset your password" onPress={handleSubmit} />
-    </AuthScreen>
+      <PrimaryButton
+        label="Send the code"
+        busyLabel="Sending…"
+        busy={busy}
+        onPress={handleSubmit}
+      />
+
+      <AuthLink label="Back to sign in" onPress={onBack} muted />
+    </AuthForm>
   );
 }

@@ -1,24 +1,30 @@
-import { AuthScreen, PrimaryButton, AuthError } from '@/components/native/AuthForm';
+import { AuthForm, AuthTextField, PrimaryButton, AuthLink, AuthError } from '@/components/native/AuthForm';
 import { useSignIn } from '@clerk/clerk-expo';
 import * as React from 'react';
-import { Section, TextField, SecureField } from '@expo/ui/swift-ui';
+import { VStack } from '@expo/ui/swift-ui';
 import {
-  textFieldStyle,
   keyboardType,
   autocorrectionDisabled,
   textContentType,
   submitLabel,
   onSubmit,
+  frame,
 } from '@/lib/ui/modifiers';
+import { useAuthSheetStore } from '@/stores/authSheetStore';
 
 export function ResetPasswordForm() {
   const { signIn, setActive, isLoaded } = useSignIn();
+  const email = useAuthSheetStore((s) => s.email);
+  const go = useAuthSheetStore((s) => s.go);
+
   const [password, setPassword] = React.useState('');
   const [code, setCode] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
 
   const handleSubmit = React.useCallback(async () => {
-    if (!isLoaded) return;
+    if (!isLoaded || busy) return;
+    setBusy(true);
     try {
       const result = await signIn.attemptFirstFactor({
         strategy: 'reset_password_email_code',
@@ -34,36 +40,49 @@ export function ResetPasswordForm() {
       // See https://go.clerk.com/mRUDrIe for more info on error handling
       if (err instanceof Error) setError(err.message);
       else console.error(JSON.stringify(err, null, 2));
+    } finally {
+      setBusy(false);
     }
-  }, [isLoaded, signIn, setActive, code, password]);
+  }, [isLoaded, busy, signIn, setActive, code, password]);
+
+  const onBack = React.useCallback(() => go('forgot-password'), [go]);
 
   return (
-    <AuthScreen
-      title="Reset password"
-      subtitle="Enter the code sent to your email and set a new password">
-      <Section>
-        <SecureField
-          placeholder="New password"
-          onTextChange={setPassword}
-          modifiers={[textContentType('newPassword')]}
-        />
-        <TextField
+    <AuthForm
+      title="Set a new password"
+      subtitle={`Enter the code sent to ${email || 'your email'} and pick a new password.`}>
+      <VStack spacing={8} modifiers={[frame({ maxWidth: Infinity })]}>
+        <AuthTextField
           placeholder="Verification code"
           onTextChange={setCode}
           modifiers={[
-            textFieldStyle('plain'),
             keyboardType('numeric'),
             autocorrectionDisabled(true),
             textContentType('oneTimeCode'),
+          ]}
+        />
+        <AuthTextField
+          placeholder="New password"
+          secure
+          onTextChange={setPassword}
+          modifiers={[
+            textContentType('newPassword'),
             submitLabel('continue'),
             onSubmit(handleSubmit),
           ]}
         />
-      </Section>
+      </VStack>
 
       <AuthError message={error} />
 
-      <PrimaryButton label="Reset password" onPress={handleSubmit} />
-    </AuthScreen>
+      <PrimaryButton
+        label="Reset password"
+        busyLabel="Resetting…"
+        busy={busy}
+        onPress={handleSubmit}
+      />
+
+      <AuthLink label="Send a new code" onPress={onBack} muted />
+    </AuthForm>
   );
 }
