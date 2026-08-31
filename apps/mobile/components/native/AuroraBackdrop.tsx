@@ -1,53 +1,106 @@
 import * as React from 'react';
-import { StyleSheet } from 'react-native';
-import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
+import { StyleSheet, useWindowDimensions } from 'react-native';
+import { Canvas, Fill, Shader, Skia } from '@shopify/react-native-skia';
 
 /**
- * Which way the landing's glow is tinted. The mark is monochrome glass, so this is
+ * Which way the landing's mesh is tinted. The mark is monochrome glass, so this is
  * the only colour on the screen and the whole thing swings on it.
  */
 export type AuroraPalette = 'violet' | 'cyan' | 'ember';
 
-/**
- * `core` is the saturated centre of the bloom, `mid` the darker body it falls off
- * through on its way to black. Both are opaque hexes; the alpha lives in the stops,
- * because react-native-svg wants `stopOpacity` separate from `stopColor`.
- */
-const PALETTES: Record<AuroraPalette, { core: string; mid: string }> = {
-  violet: { core: '#8B5CF6', mid: '#4C1D95' },
-  cyan: { core: '#22D3EE', mid: '#0E4F63' },
-  ember: { core: '#FB7185', mid: '#7F1D1D' },
+type Rgb = [number, number, number];
+
+/** Hex to the 0..1 triples SkSL wants. Written out so the palettes below stay readable. */
+const rgb = (hex: string): Rgb => [
+  parseInt(hex.slice(1, 3), 16) / 255,
+  parseInt(hex.slice(3, 5), 16) / 255,
+  parseInt(hex.slice(5, 7), 16) / 255,
+];
+
+const PALETTES: Record<AuroraPalette, { core: string; accent: string; mid: string }> = {
+  violet: { core: '#7C3AED', accent: '#C026D3', mid: '#3B1D8F' },
+  cyan: { core: '#0EA5E9', accent: '#2DD4BF', mid: '#0C4A6E' },
+  ember: { core: '#E11D48', accent: '#F97316', mid: '#7F1D1D' },
 };
 
 /**
- * The landing's backdrop: a soft bloom high on the screen behind the mark, and a
- * second wider wash rising off the bottom behind the buttons, both falling to black.
+ * Four soft lobes added over black, plus film grain, in one fragment shader.
  *
- * Two radials rather than a linear gradient because the shape is the point — the
- * references this is drawn from (Flighty's paywall, pageformance) all bloom from a
- * centre and fall off in every direction, which a linear ramp cannot do.
+ * The shape is the point. A linear ramp cannot do it, and two SVG radials (what this
+ * started as) read as two radials — the references it is drawn from all have light
+ * pooling in several places at once and falling off unevenly, which is a mesh. Each
+ * lobe is an ellipse whose falloff is cubed, so the core stays hot and the edge goes
+ * to nothing without a visible boundary; adding rather than blending them is what
+ * makes the overlaps brighten the way real light does.
  *
- * SVG rather than expo-linear-gradient for the same reason: that package is linear
- * only, and Skia would mean an RNHostView, which is a heavier thing to put behind
- * every other view on the screen.
+ * The grain matters more than it sounds. Without it a wide dark gradient bands badly
+ * on an OLED, in stripes that no amount of extra colour stops removes, and every one
+ * of the references carries some. One hash per fragment, +/- half of `u_grain`,
+ * dithers the ramp and does the film-grain job at the same time.
+ *
+ * Skia rather than react-native-svg because SVG has no noise primitive worth using
+ * here and would need one filter pass per lobe. It draws once and never animates.
  */
+const SOURCE = Skia.RuntimeEffect.Make(`
+uniform float2 u_res;
+uniform float3 u_core;
+uniform float3 u_accent;
+uniform float3 u_mid;
+uniform float u_grain;
+
+// 1 at the centre, 0 at the ellipse's edge, squared so the falloff is wide and soft.
+float lobe(float2 uv, float2 c, float rx, float ry) {
+  float d = length((uv - c) / float2(rx, ry));
+  float f = 1.0 - clamp(d, 0.0, 1.0);
+  return f * f;
+}
+
+float hash(float2 p) {
+  return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453123);
+}
+
+half4 main(float2 xy) {
+  float2 uv = xy / u_res;
+
+  float3 col = float3(0.0);
+  // Behind the mark, and the brightest thing on the screen.
+  col += u_core * lobe(uv, float2(0.50, 0.30), 0.95, 0.40) * 1.05;
+  // Off to one side and higher, so the bloom is not symmetrical.
+  col += u_accent * lobe(uv, float2(0.16, 0.08), 0.85, 0.32) * 0.55;
+  // The opposite side, dimmer, to keep the falloff from reading as one circle.
+  col += u_mid * lobe(uv, float2(0.90, 0.58), 0.80, 0.40) * 0.70;
+  // Rising off the bottom behind the buttons.
+  col += u_mid * lobe(uv, float2(0.50, 1.10), 1.20, 0.44) * 1.00;
+
+  // The status bar sits on the top edge, so hold that band near black rather than
+  // running the mesh under it. Every reference does the same.
+  col *= smoothstep(0.0, 0.13, uv.y);
+
+  col += float3(hash(xy) - 0.5) * u_grain;
+  return half4(half3(clamp(col, 0.0, 1.0)), 1.0);
+}
+`)!;
+
 export function AuroraBackdrop({ palette }: { palette: AuroraPalette }) {
-  const { core, mid } = PALETTES[palette];
+  const { width, height } = useWindowDimensions();
+  const { core, accent, mid } = PALETTES[palette];
+
+  const uniforms = React.useMemo(
+    () => ({
+      u_res: [width, height],
+      u_core: rgb(core),
+      u_accent: rgb(accent),
+      u_mid: rgb(mid),
+      u_grain: 0.055,
+    }),
+    [width, height, core, accent, mid]
+  );
+
   return (
-    <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
-      <Defs>
-        <RadialGradient id="aurora-core" cx="50%" cy="34%" rx="72%" ry="44%">
-          <Stop offset="0" stopColor={core} stopOpacity={0.5} />
-          <Stop offset="0.5" stopColor={mid} stopOpacity={0.26} />
-          <Stop offset="1" stopColor="#000000" stopOpacity={0} />
-        </RadialGradient>
-        <RadialGradient id="aurora-wash" cx="50%" cy="98%" rx="95%" ry="40%">
-          <Stop offset="0" stopColor={mid} stopOpacity={0.4} />
-          <Stop offset="1" stopColor="#000000" stopOpacity={0} />
-        </RadialGradient>
-      </Defs>
-      <Rect x="0" y="0" width="100%" height="100%" fill="url(#aurora-core)" />
-      <Rect x="0" y="0" width="100%" height="100%" fill="url(#aurora-wash)" />
-    </Svg>
+    <Canvas style={StyleSheet.absoluteFill} pointerEvents="none">
+      <Fill>
+        <Shader source={SOURCE} uniforms={uniforms} />
+      </Fill>
+    </Canvas>
   );
 }
