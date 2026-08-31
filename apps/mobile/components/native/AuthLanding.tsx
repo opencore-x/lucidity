@@ -1,44 +1,45 @@
 import * as React from 'react';
-import { Asset } from 'expo-asset';
-import { Host, VStack, HStack, Spacer, Image, Text as UIText } from '@expo/ui/swift-ui';
-import {
-  frame,
-  padding,
-  font,
-  foregroundStyle,
-  resizable,
-  multilineTextAlignment,
-} from '@/lib/ui/modifiers';
-import { useLocalAssetUri } from '@/hooks/useLocalAssetUri';
+import { Image, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Host, VStack } from '@expo/ui/swift-ui';
+import { frame } from '@/lib/ui/modifiers';
+import { FONTS } from '@/lib/fonts';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
+import { AuroraBackdrop, type AuroraPalette } from '@/components/native/AuroraBackdrop';
 import { SocialConnections } from '@/components/social-connections';
 import { PrimaryButton, AuthLink } from '@/components/native/AuthForm';
 import { AuthSheet } from '@/components/native/AuthSheet';
 import { useAuthSheetStore, type AuthStep } from '@/stores/authSheetStore';
 
-const MUTED_GRAY = '#8E8E93';
-/** The artwork is drawn on pure black, so the screen has to be too or it sits in a box. */
-const HERO_BACKDROP = '#000000';
+const MUTED_GRAY = '#A1A1AA';
 const HERO_SIZE = 240;
+/** The one colour decision on this screen. See AuroraBackdrop for the alternatives. */
+const PALETTE: AuroraPalette = 'violet';
 
 // The launch screen's own image (app.config.ts, `expo-splash-screen`). Reusing it means the
 // splash doesn't cut to a different picture — it settles into this one.
-const heroAsset = Asset.fromModule(require('@/assets/images/splash.png'));
+const HERO = require('@/assets/images/splash.png');
 
 /**
- * The signed-out landing: the glass mark from the launch screen, the wordmark, and the
- * ways in. Every actual form lives in `AuthSheet`, over the top of this.
+ * The signed-out landing: the glass mark from the launch screen over a coloured bloom,
+ * the wordmark, and the ways in. Every actual form lives in `AuthSheet`, over the top.
  *
  * What it replaces: signing out dropped you straight onto a grey grouped-list form
  * titled "Sign in", which is the one screen a new person sees first and said nothing
  * about what they were signing in to.
  *
  * Fixed dark, not theme-aware. The app is dark by default (`useColorScheme`) and the
- * artwork is a photograph on black — there is no light-mode version of it, and a white
- * screen would frame it in a visible square.
+ * artwork is a photograph on black — there is no light-mode version of it.
+ *
+ * The mark is a React Native `Image` rather than a SwiftUI one so it can carry
+ * `mixBlendMode: 'screen'`. The PNG's background is opaque black, which would
+ * otherwise punch a square hole in the bloom behind it; screened, the black drops out
+ * and only the glass and its rim light survive. @expo/ui exposes no blend modifier,
+ * so this has to happen on the RN side. A mark exported on transparency would not
+ * need the trick, and the blend does no harm to one.
  */
 export function AuthLanding({ initialStep }: { initialStep?: AuthStep }) {
-  const heroUri = useLocalAssetUri(heroAsset);
+  const insets = useSafeAreaInsets();
   const largeScreen = useIsLargeScreen();
   const open = useAuthSheetStore((s) => s.open);
 
@@ -51,53 +52,64 @@ export function AuthLanding({ initialStep }: { initialStep?: AuthStep }) {
   const openSignUp = React.useCallback(() => open('sign-up'), [open]);
 
   return (
-    <Host style={{ flex: 1, backgroundColor: HERO_BACKDROP }} colorScheme="dark">
-      <VStack
-        spacing={0}
-        modifiers={[
-          frame({ maxWidth: Infinity, maxHeight: Infinity }),
-          padding({ horizontal: 24, bottom: 16 }),
+    <View style={styles.root}>
+      <AuroraBackdrop palette={PALETTE} />
+
+      <View
+        style={[
+          styles.content,
+          { paddingTop: insets.top, paddingBottom: insets.bottom + 16 },
         ]}>
-        <Spacer />
-        {/* Renders nothing until the asset resolves rather than reserving a blank box —
-            on device it is already local, so this is a development-only frame or two. */}
-        {heroUri ? (
-          <Image
-            uiImage={heroUri}
-            modifiers={[resizable(), frame({ width: HERO_SIZE, height: HERO_SIZE })]}
-          />
-        ) : null}
-        <VStack spacing={6} modifiers={[padding({ top: 12 })]}>
-          <UIText modifiers={[font({ size: 34, weight: 'bold' })]}>Lucidity</UIText>
-          <UIText
-            modifiers={[
-              font({ size: 16 }),
-              foregroundStyle(MUTED_GRAY),
-              multilineTextAlignment('center'),
-            ]}>
-            Your personal assistant, on your own hardware.
-          </UIText>
-        </VStack>
-        <Spacer />
+        <View style={styles.hero}>
+          <Image source={HERO} style={styles.mark} />
+          <Text style={styles.wordmark}>Lucidity</Text>
+          <Text style={styles.tagline}>Your personal assistant, on your own hardware.</Text>
+        </View>
 
-        <VStack
-          spacing={12}
-          modifiers={[
-            // Centred into a readable column on iPad; full width on a phone (#305).
-            frame({ maxWidth: largeScreen ? READABLE_CONTENT_WIDTH : Infinity }),
-            padding({ bottom: 8 }),
+        {/* Vertical-only match: a plain `matchContents` sizes both axes, which collapses
+            the buttons' `maxWidth: Infinity` to the width of their labels. */}
+        <Host
+          matchContents={{ vertical: true }}
+          colorScheme="dark"
+          style={[
+            styles.actions,
+            largeScreen ? { maxWidth: READABLE_CONTENT_WIDTH, alignSelf: 'center' } : null,
           ]}>
-          <SocialConnections />
-          <PrimaryButton label="Continue with email" onPress={openSignIn} />
-          <AuthLink label="New here? Create an account" onPress={openSignUp} muted />
-        </VStack>
+          <VStack spacing={12} modifiers={[frame({ maxWidth: Infinity })]}>
+            <SocialConnections />
+            <PrimaryButton label="Continue with email" onPress={openSignIn} />
+            <AuthLink label="New here? Create an account" onPress={openSignUp} muted />
+          </VStack>
+        </Host>
+      </View>
 
-        {/* The sheet is presented from this host. Anchored at zero height so its own
-            (invisible) view doesn't push the layout above it around. */}
-        <HStack modifiers={[frame({ height: 0 })]}>
-          <AuthSheet />
-        </HStack>
-      </VStack>
-    </Host>
+      {/* The sheet gets its own zero-size host, the same way the global task and project
+          sheets do, so nothing it presents has to fit into this screen's layout. */}
+      <Host style={styles.sheetHost} pointerEvents="none" colorScheme="dark">
+        <AuthSheet />
+      </Host>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#000000' },
+  content: { flex: 1, paddingHorizontal: 24 },
+  hero: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  mark: { width: HERO_SIZE, height: HERO_SIZE, mixBlendMode: 'screen' },
+  wordmark: {
+    marginTop: 12,
+    color: '#FFFFFF',
+    fontFamily: FONTS.bold,
+    fontSize: 34,
+  },
+  tagline: {
+    marginTop: 6,
+    color: MUTED_GRAY,
+    fontFamily: FONTS.regular,
+    fontSize: 16,
+    textAlign: 'center',
+  },
+  actions: { width: '100%' },
+  sheetHost: { position: 'absolute' },
+});
