@@ -897,3 +897,19 @@ forces the transition — `useState(false)` + a 6s flip reproduces a daemon-gate
 daemon, which is the only way to test this while another device owns the room. Both "the host
 doesn't re-render after mount" and "a late-mounted host is dead" are wrong, and both are one
 two-minute experiment to rule out.
+
+**A daemon fix on `main` is not necessarily a daemon fix that is RUNNING.** launchd loads
+`apps/daemon/dist/index.js`, nothing rebuilds it, and a stale `dist` reports nothing — the daemon
+starts fine, connects to the room fine, and quietly answers with months-old behaviour. On
+2026-09-06 the running `dist` was built 12 Aug against source last changed 24 Aug, so the
+worker-PR-title fix (`80d6f5f`, #309) had been merged for two weeks and had never once executed:
+every Squad PR was still titled by the old two-argument `workerPrSummary(title, brief)`, i.e. the
+clamped first line of whatever was typed at the board. Reads as "the fix didn't work" when the fix
+was never loaded. Diagnose by grepping the BUILT file for something only the fix introduces
+(`grep -c COMMIT_SUBJECT_PREFIX dist/coding/openFleetPr.js`) rather than comparing dates, since
+`dist` mtime also moves for unrelated reasons. Fix is `pnpm --filter @lucidity/daemon build` then
+`launchctl kickstart -k gui/$(id -u)/my.lucidity.daemon`, and confirm the new pid actually opens
+its room socket — the restart is clean but takes ~60s to dial, and the last line in
+`daemon.err.log` for that whole window is the OLD process's `[daemon] shutting down.`, which reads
+as a daemon that died. Generalise: before concluding a daemon-side bug survived its fix, check
+what is in `dist`, not what is in `git log`.
