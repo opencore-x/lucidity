@@ -6,13 +6,10 @@ const { withEntitlementsPlist, withInfoPlist } = require('@expo/config-plugins')
  * both Mac and iPhone. Adds the iCloud entitlements + the NSUbiquitousContainers
  * Info.plist key (document scope public, nested folders allowed).
  *
- * NOT WIRED IN YET. Enable only once the paid Apple Developer membership is
- * active and the container is registered (free personal teams cannot sign
- * iCloud). To turn on (the #174 spike / #175 step):
+ * NOT WIRED IN YET. The paid membership is active, so what's left is
+ * registering the container. To turn on (the #174 spike / #175 step):
  *   1. add  './plugins/withICloudVault'  to the `plugins` array in app.config.ts
- *   2. REMOVE  './plugins/withFreeTeamSigning'  at the same time — it strips
- *      App Groups / push, and a paid team signs those (and iCloud) for real
- *   3. `expo prebuild --clean` then a native rebuild
+ *   2. `expo prebuild --clean` then a native rebuild
  *
  * If the entitlement is rejected at signing, the provisioning profile's iCloud
  * environment may need `com.apple.developer.icloud-container-environment`
