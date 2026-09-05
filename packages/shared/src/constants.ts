@@ -412,16 +412,22 @@ export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 // daemon's `codeModel`), so a repo turn rides the newest Opus without anyone editing config.
 //
 // `version` is a HAND-MAINTAINED display string, and the one thing here that can go stale on
-// the bare aliases: when Anthropic ships a new Opus/Sonnet/Haiku the alias drifts until
+// the bare aliases: when Anthropic ships a new Fable/Opus/Sonnet/Haiku the alias drifts until
 // someone edits it here. Update this list at the same time, or drop `version` and go back to
 // the bare name. (The durable fix is to read the resolved id out of the CLI's stream-json
 // init event and report it with the daemon config; that's a feature, not a constant.)
 export const CLAUDE_MODEL_OPTIONS = [
   {
+    alias: 'fable',
+    label: 'Fable',
+    version: '5.1',
+    blurb: 'Newest, on its own weekly limit',
+  },
+  {
     alias: 'opus',
     label: 'Opus',
     version: '5',
-    blurb: 'Newest, for complex tasks',
+    blurb: 'For complex tasks',
   },
   {
     alias: 'claude-opus-4-8',
