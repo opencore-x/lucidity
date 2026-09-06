@@ -898,6 +898,37 @@ daemon, which is the only way to test this while another device owns the room. B
 doesn't re-render after mount" and "a late-mounted host is dead" are wrong, and both are one
 two-minute experiment to rule out.
 
+**An `app/*.android.tsx` route file ships in the iOS bundle, because `require.context` has no
+platform filter.** Metro's platform extension (`Foo.android.tsx` beating `Foo.tsx`) is exact for
+anything reached by an *import specifier*, which is why the twin approach works at all under
+`components/`. Route files are not reached that way: expo-router enumerates them with
+`require.context`, `DependencyGraph.matchFilesWithContext()` takes no platform argument, and
+expo-router's own filter regex puts its optional `(?:\.android|\.web)?` group *after* a greedy
+`.*`, so `./foo.android.tsx` matches on iOS too. Metro then emits a real `require()`. Measured on
+2026-09-07: one trivial `app/*.android.tsx` importing `@expo/ui/jetpack-compose` added **+73KB to
+a minified iOS bundle** (+94KB dev, 68 modules) and pulled Compose-only view names
+(`TriStateCheckboxView`, `PullToRefreshBoxView`) into an iPhone build that previously had none.
+Read the failure the right way round: iOS scores the foreign file specificity -1 at
+`getRoutesCore.js:559` and never calls its lazy getter, so **routing is correct and pixels are
+safe** — nothing looks wrong, the bytes are just there. Rule: every Android implementation lives
+under `components/`, and any `app/*.android.tsx` is a one-line re-export. Related trap in the same
+file: an `.android.tsx` route with **no base `.tsx` sibling** throws at boot on Android
+(`getRoutesCore.js:752`) while disappearing silently on iOS.
+
+**The universal `@expo/ui` API cannot carry an existing iOS list screen, and `Icon` renders
+nothing on Android.** Both read as the obvious cross-platform bridge and both fail quietly.
+`universal/List/types.ts` is `{children, onRefresh, testID}` and does **not** extend
+`UniversalBaseProps`, so there is no `modifiers` prop — and this app has 32
+`listStyle('insetGrouped')` calls against 32 `<List>` tags, exactly one-to-one. Drop the modifier
+and iOS renders `.automatic` instead, a separate branch in `ListStyleModifier.swift`, with no
+NavigationStack anywhere in the package to make `.automatic` resolve back to insetGrouped. There
+is also no universal `Section` at all, against 83 `<Section>` tags. Separately,
+`Icon/index.android.tsx:14` returns undefined for a bare string name and renders **null**, so the
+documented "SF Symbols map to Material Symbols automatically" is not what shipped: all 220 symbol
+call sites (78 distinct names) need a hand-picked Android icon. Check the props on the universal
+component against the modifiers the iOS screen actually uses before assuming a shared component
+is a migration path.
+
 **A daemon fix on `main` is not necessarily a daemon fix that is RUNNING.** launchd loads
 `apps/daemon/dist/index.js`, nothing rebuilds it, and a stale `dist` reports nothing — the daemon
 starts fine, connects to the room fine, and quietly answers with months-old behaviour. On
