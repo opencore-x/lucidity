@@ -9,6 +9,7 @@
     "web": "expo start -c --web",
     "ios:local": "APP_ENV=development expo run:ios --device",
     "ios:prod": "APP_ENV=production expo run:ios --device --configuration Release",
+    "ios:testflight": "./scripts/testflight.sh",
     "clean": "rm -rf .expo node_modules",
     "check-types": "tsc --noEmit",
     "lint": "expo lint",
