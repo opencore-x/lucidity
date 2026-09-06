@@ -1,4 +1,5 @@
 import { ExpoConfig, ConfigContext } from 'expo/config';
+import { execSync } from 'child_process';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
 
@@ -6,6 +7,22 @@ const APP_ENV = process.env.APP_ENV || 'development';
 
 const envFile = APP_ENV === 'production' ? '.env.production' : '.env';
 dotenv.config({ path: path.resolve(__dirname, '../..', envFile), override: true });
+
+// CFBundleVersion. TestFlight refuses a build number it has already seen for a version, so this
+// has to move on its own: the commit count is monotonic on main and maps a crash log back to a
+// commit. IOS_BUILD_NUMBER overrides it for a re-upload of the same commit. Only prebuild writes
+// it into Info.plist, which scripts/testflight.sh runs before every archive.
+const iosBuildNumber = (() => {
+  if (process.env.IOS_BUILD_NUMBER) return process.env.IOS_BUILD_NUMBER;
+  try {
+    return execSync('git rev-list --count HEAD', {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return '1';
+  }
+})();
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
@@ -23,6 +40,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.lucidity.app',
+    buildNumber: iosBuildNumber,
+    // The paid Individual team (Ankit Sejwal). Automatic signing needs it in the pbxproj, and a
+    // clean prebuild would otherwise leave DEVELOPMENT_TEAM empty and make xcodebuild ask.
+    appleTeamId: 'H4JB3X394X',
+    config: {
+      // Only HTTPS/TLS, which is exempt. Without this every TestFlight upload sits in "Missing
+      // Compliance" until someone answers the export question in App Store Connect by hand.
+      usesNonExemptEncryption: false,
+    },
     infoPlist: {
       // iPhone stays portrait (the top-level `orientation: 'portrait'`), but iPad gets all four so
       // it's a real large-screen app instead of a portrait-locked phone blow-up. iOS reads the
@@ -79,7 +105,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-sharing',
     'expo-font',
     '@react-native-community/datetimepicker',
-    // 'expo-notifications',
+    // Adds aps-environment. It was commented out while a free personal team had to sign device
+    // builds; the paid team signs push, and #405 needs the entitlement in the App Store build.
+    'expo-notifications',
     'expo-quick-actions',
     // Voice mode (M8): mic + on-device speech recognition permission strings. `expo-speech`
     // (TTS) needs no plugin.
