@@ -19,12 +19,13 @@ dotenv.config({ path: path.resolve(__dirname, '../..', envFile), override: true 
 // file beats the environment, which is exactly the trap CLAUDE.md records.
 dotenv.config({ path: path.resolve(__dirname, '../..', '.env.local'), override: true });
 
-// CFBundleVersion. TestFlight refuses a build number it has already seen for a version, so this
-// has to move on its own: the commit count is monotonic on main and maps a crash log back to a
-// commit. IOS_BUILD_NUMBER overrides it for a re-upload of the same commit. Only prebuild writes
-// it into Info.plist, which scripts/testflight.sh runs before every archive.
-const iosBuildNumber = (() => {
-  if (process.env.IOS_BUILD_NUMBER) return process.env.IOS_BUILD_NUMBER;
+// CFBundleVersion on iOS, versionCode on Android. Both stores refuse a build number they have
+// already seen for a version, so this has to move on its own: the commit count is monotonic on
+// main and maps a crash log back to a commit. Deriving both platforms from the same number is
+// the point, so "build 1104" names one commit rather than two unrelated counters. Only prebuild
+// writes either into the native project, which scripts/testflight.sh and scripts/play.sh both
+// run before every release build.
+const commitCount = (() => {
   try {
     return execSync('git rev-list --count HEAD', {
       encoding: 'utf8',
@@ -34,6 +35,12 @@ const iosBuildNumber = (() => {
     return '1';
   }
 })();
+
+// Each platform gets its own override so a re-upload of the same commit to one store does not
+// silently move the other's number.
+const iosBuildNumber = process.env.IOS_BUILD_NUMBER || commitCount;
+// Play wants an integer, and a versionCode it has already accepted can never come back down.
+const androidVersionCode = Number(process.env.ANDROID_VERSION_CODE || commitCount);
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
@@ -81,6 +88,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       backgroundColor: '#000000',
     },
     package: 'com.lucidity.app',
+    versionCode: androidVersionCode,
   },
   web: {
     bundler: 'metro',
@@ -153,6 +161,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // Pins the FluidAudio pod to a git tag — CocoaPods trunk is eight minor versions stale and
     // has no streaming ASR at all. See the plugin for why this can't live in the podspec.
     './plugins/withFluidAudioPod',
+    // Release signing and the arm64-only ABI pin for the Play build. Both have to be a plugin
+    // because /android/ is gitignored, so a hand edit is untracked and a prebuild resets it. The
+    // ABI pin already got reset that way once; see the plugin.
+    './plugins/withAndroidRelease',
   ],
   experiments: {
     typedRoutes: true,
