@@ -106,6 +106,51 @@ function exportDrift() {
   return out;
 }
 
+/**
+ * Every SF Symbol the app names against what `lib/icons/sfToLucide.ts` knows.
+ *
+ * The map used to throw on an unmapped name, on the theory that a silent hole is worse than a
+ * loud failure. That was wrong in the worst way: `tray.fill` took the entire Tasks screen down
+ * and the blank screen it left was far harder to read than a missing glyph. The lookup warns
+ * now, and the strictness lives here instead — caught before it ships, without taking a screen
+ * with it.
+ */
+function unmappedSymbols() {
+  const src = readFileSync(join(ROOT, 'lib/icons/sfToLucide.ts'), 'utf8');
+  const mapped = new Set([
+    ...[...src.matchAll(/^\s+'([^']+)':\s*(?:Lucide\.|AppleMark)/gm)].map((m) => m[1]),
+    ...[...src.matchAll(/^\s+([A-Za-z][\w.]*):\s*(?:Lucide\.|AppleMark)/gm)].map((m) => m[1]),
+  ]);
+  const used = new Map(); // symbol -> first file that names it
+  const PATTERNS = [
+    /systemName=['"]([a-z0-9._]+)['"]/g,
+    /systemImage=['"]([a-z0-9._]+)['"]/g,
+    /systemName:\s*['"]([a-z0-9._]+)['"]/g,
+    // Single-word names too, not just dotted ones: `icon: 'ladybug'` slipped through a
+    // pattern that required a dot, and it is exactly the kind of symbol nobody thinks to check.
+    /\bicon:\s*['"]([a-z0-9]+(?:\.[a-z0-9]+)*)['"],/g,
+  ];
+  for (const dir of ['app', 'components', 'lib', 'hooks']) {
+    for (const file of walk(join(ROOT, dir))) {
+      // `useQuickActions.ts` has `icon: 'add'`, which is an expo-quick-actions name for the
+      // iOS home-screen shortcut, not an SF Symbol this map has any business knowing.
+      if (file.endsWith('useQuickActions.ts')) continue;
+      const text = readFileSync(file, 'utf8');
+      for (const re of PATTERNS)
+        for (const m of text.matchAll(re))
+          if (!used.has(m[1])) used.set(m[1], relative(ROOT, file));
+    }
+  }
+  return [...used].filter(([sym]) => !mapped.has(sym));
+}
+
+const unmapped = unmappedSymbols();
+if (unmapped.length) {
+  console.log(`check-android-twins: ${unmapped.length} SF Symbol(s) have no Android icon\n`);
+  for (const [sym, file] of unmapped) console.log(`  ${sym.padEnd(38)} ${file}`);
+  console.log('\n  Add them to lib/icons/sfToLucide.ts. Unmapped they draw a dot.\n');
+}
+
 const drift = exportDrift();
 if (drift.length) {
   console.log(`check-android-twins: ${drift.length} twin(s) export less than the file they replace\n`);
@@ -147,7 +192,7 @@ if (unsafe.size === 0) {
   console.log(
     'check-android-twins: clean, every SwiftUI module reachable from a route has an Android twin'
   );
-  process.exit(0);
+  process.exit(unmapped.length || drift.length ? 1 : 0);
 }
 
 console.log(
