@@ -1,10 +1,11 @@
-import * as React from 'react';
-import { Alert } from 'react-native';
 import { HStack, VStack, Text, Spacer, Button } from '@expo/ui/swift-ui';
 import { font, foregroundStyle, disabled } from '@/lib/ui/modifiers';
 import { Monogram } from '@/components/native/Monogram';
-import { useRequestToJoin } from '@/hooks/useOrganizations';
 import type { OrganizationPreview } from '@lucidity/shared';
+
+// `useJoinDiscoverable` moved to a module with no twin of its own so the Android twin of this
+// file can re-export the same copy. See the note there for why a twin can't just import it.
+export * from './joinDiscoverable';
 
 const MUTED = '#8E8E93';
 
@@ -54,30 +55,4 @@ export function DiscoverOrgRow({
       )}
     </HStack>
   );
-}
-
-/**
- * Joining is one tap when the domain is set to auto_join and a request otherwise,
- * and the caller can't tell which until the server answers — so say which one
- * happened rather than leaving the row looking like nothing occurred.
- */
-export function useJoinDiscoverable() {
-  const requestToJoin = useRequestToJoin();
-
-  const join = React.useCallback(
-    (preview: OrganizationPreview) => {
-      requestToJoin.mutate(preview.id, {
-        onSuccess: (result) => {
-          if (result.status === 'requested') {
-            Alert.alert('Asked to join', `An admin at ${preview.name} has to approve it.`);
-          }
-        },
-        onError: (e: unknown) =>
-          Alert.alert('Could not join', (e as Error)?.message ?? 'Something went wrong'),
-      });
-    },
-    [requestToJoin]
-  );
-
-  return { join, pending: requestToJoin.isPending };
 }
