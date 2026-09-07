@@ -1,6 +1,8 @@
 import * as React from 'react';
 import * as Lucide from 'lucide-react-native';
 
+import { AppleMark } from '@/components/native/AppleMark';
+
 /**
  * SF Symbol name to a lucide icon, for the Android side of the app.
  *
@@ -21,7 +23,12 @@ import * as Lucide from 'lucide-react-native';
  * a hole. In production it falls back to a dot, because a missing icon must never be the
  * reason a screen fails to render.
  */
-type LucideIcon = (typeof Lucide)['Circle'];
+/**
+ * Structural rather than `typeof Lucide.Circle`, because not every entry is a lucide icon. A
+ * brand mark has to be the real artwork (see `apple.logo` below), and the only thing this map
+ * needs from an entry is that it draws at a size in a colour.
+ */
+type LucideIcon = React.ComponentType<{ size?: number; color?: string }>;
 
 const MAP: Record<string, LucideIcon> = {
   // navigation and disclosure
@@ -123,7 +130,9 @@ const MAP: Record<string, LucideIcon> = {
   // code
   'chevron.left.forwardslash.chevron.right': Lucide.Code,
   'arrow.triangle.pull': Lucide.GitPullRequest,
-  'apple.logo': Lucide.Apple,
+  // NOT `Lucide.Apple` — that is a piece of fruit. Apple's Sign in with Apple guidelines require
+  // their own mark, and iOS is already drawing the genuine one via the `apple.logo` SF Symbol.
+  'apple.logo': AppleMark,
 };
 
 /** Every SF Symbol name this map knows. Used by the coverage test. */
