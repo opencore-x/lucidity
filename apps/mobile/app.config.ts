@@ -8,6 +8,17 @@ const APP_ENV = process.env.APP_ENV || 'development';
 const envFile = APP_ENV === 'production' ? '.env.production' : '.env';
 dotenv.config({ path: path.resolve(__dirname, '../..', envFile), override: true });
 
+// `.env.local` is the per-machine override, loaded after the shared file and winning over it.
+// It is gitignored, so nothing here reaches anyone else's checkout.
+//
+// It earns its place on Android: the emulator cannot resolve `mac-mini.local` (that is mDNS, and
+// the emulator does no Bonjour), so with only the shared `.env` every query hangs and the screen
+// sits on a spinner with no error anywhere. `adb reverse tcp:3001 tcp:3001` plus
+// `EXPO_PUBLIC_API_URL=http://localhost:3001` in `.env.local` points it at the same API the Mac
+// is running. Note a shell variable will NOT do instead: `override: true` above means the shared
+// file beats the environment, which is exactly the trap CLAUDE.md records.
+dotenv.config({ path: path.resolve(__dirname, '../..', '.env.local'), override: true });
+
 // CFBundleVersion. TestFlight refuses a build number it has already seen for a version, so this
 // has to move on its own: the commit count is monotonic on main and maps a crash log back to a
 // commit. IOS_BUILD_NUMBER overrides it for a re-upload of the same commit. Only prebuild writes
