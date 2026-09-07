@@ -1,0 +1,1006 @@
+import * as React from 'react';
+import {
+  ActivityIndicator,
+  Image as RNImage,
+  Modal,
+  Pressable,
+  RefreshControl,
+  ScrollView as RNScrollView,
+  StyleSheet,
+  Switch,
+  Text as RNText,
+  TextInput,
+  View,
+  useWindowDimensions,
+  type ImageStyle,
+  type StyleProp,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
+
+import { iconForLenient } from '@/lib/icons/sfToLucide';
+import { useColorScheme } from '@/hooks/useColorScheme';
+
+import { interpret, type Interpreted, type ModifierConfig } from './modifiers';
+import { useNativeState, useObserved, type ObservableState } from './state';
+import { SURFACES, type Surface } from './tokens';
+
+export { useNativeState, type ObservableState };
+
+/**
+ * Android fallback rendering for `@expo/ui/swift-ui`.
+ *
+ * Metro points every `from '@expo/ui/swift-ui'` here when the platform is Android (see
+ * `metro.config.js`), because that package's Android half is a different library with
+ * different components — importing it there registers no `HStackView`, and the first screen
+ * that renders one takes the app down with `Can't find ViewManager`.
+ *
+ * This is a FLOOR, not the port. A hand-written `.android.tsx` twin still wins, because Metro
+ * resolves the platform extension before it ever asks about the import specifier, so a twinned
+ * module never reaches this file. What the shim buys is that the untwinned ones render
+ * something reasonable instead of killing the app, which is what makes the port incremental:
+ * every screen works from the start and twins improve them one at a time, rather than nothing
+ * working until all 58 are done.
+ *
+ * The look is Material, not a SwiftUI impression. A `List` is a tonal card, a `Section` is a
+ * Material subheader, a `Button` ripples. Glass has no Android counterpart and renders as a
+ * raised tonal surface. Deliberately approximate: this is the shape of the screen, and the
+ * twin is where the detail goes.
+ */
+
+// ---------------------------------------------------------------------------
+// shared plumbing
+// ---------------------------------------------------------------------------
+
+type Common = { modifiers?: ModifierConfig[]; children?: React.ReactNode };
+
+function useSurface(): Surface {
+  const { colorScheme } = useColorScheme();
+  return SURFACES[colorScheme === 'light' ? 'light' : 'dark'];
+}
+
+/**
+ * Fires an `onAppear(...)` modifier once per mount.
+ *
+ * Deliberately not in the deps: the modifier array is rebuilt inline on nearly every call site's
+ * every render, so a new function identity arrives constantly and depending on it would fire the
+ * handler on every frame instead of on appearance.
+ */
+function useOnAppear(handler: (() => void) | undefined) {
+  const latest = React.useRef(handler);
+  React.useEffect(() => {
+    latest.current = handler;
+  });
+  React.useEffect(() => {
+    latest.current?.();
+  }, []);
+}
+
+/**
+ * Wraps a rendered box in whatever its modifiers asked for beyond a style. Text styling is NOT
+ * applied here — it has to reach the `<Text>` itself, and every text-bearing component pulls it
+ * out of the same `Interpreted` object.
+ */
+function withBehaviour(node: React.ReactElement, i: Interpreted): React.ReactElement {
+  if (!i.onTap) return node;
+  return (
+    <Pressable onPress={i.onTap} disabled={i.disabled}>
+      {node}
+    </Pressable>
+  );
+}
+
+/** SwiftUI stack alignments, in the axis each stack cares about. */
+const H_ALIGN: Record<string, ViewStyle['alignItems']> = {
+  top: 'flex-start',
+  center: 'center',
+  bottom: 'flex-end',
+  firstTextBaseline: 'baseline',
+  lastTextBaseline: 'baseline',
+};
+const V_ALIGN: Record<string, ViewStyle['alignItems']> = {
+  leading: 'flex-start',
+  center: 'center',
+  trailing: 'flex-end',
+};
+
+// ---------------------------------------------------------------------------
+// containers
+// ---------------------------------------------------------------------------
+
+export function Host({
+  children,
+  style,
+  modifiers,
+  pointerEvents,
+}: Common & { style?: StyleProp<ViewStyle>; pointerEvents?: any; [k: string]: any }) {
+  const i = interpret(modifiers);
+  return (
+    <View style={[style, i.view]} pointerEvents={pointerEvents}>
+      {children}
+    </View>
+  );
+}
+
+export function HStack({
+  children,
+  modifiers,
+  spacing,
+  alignment = 'center',
+  ...rest
+}: Common & { spacing?: number; alignment?: string; [k: string]: any }) {
+  const i = interpret(modifiers);
+  useOnAppear(i.onAppear);
+  return withBehaviour(
+    <View
+      style={[
+        { flexDirection: 'row', alignItems: H_ALIGN[alignment] ?? 'center' },
+        spacing != null && { gap: spacing },
+        i.view,
+      ]}
+      {...rest}>
+      <TextStyleProvider value={i.text}>{children}</TextStyleProvider>
+    </View>,
+    i
+  );
+}
+
+export function VStack({
+  children,
+  modifiers,
+  spacing,
+  alignment = 'center',
+  ...rest
+}: Common & { spacing?: number; alignment?: string; [k: string]: any }) {
+  const i = interpret(modifiers);
+  useOnAppear(i.onAppear);
+  return withBehaviour(
+    <View
+      style={[
+        { flexDirection: 'column', alignItems: V_ALIGN[alignment] ?? 'center' },
+        spacing != null && { gap: spacing },
+        i.view,
+      ]}
+      {...rest}>
+      <TextStyleProvider value={i.text}>{children}</TextStyleProvider>
+    </View>,
+    i
+  );
+}
+
+/**
+ * Children stack on top of each other, sized by the first one.
+ *
+ * SwiftUI sizes a ZStack to its largest child and centres them all. Absolutely positioning
+ * every child would collapse the stack to nothing, so the first child stays in flow and gives
+ * the stack its size, and the rest are overlaid on it. That is right for the way this app uses
+ * ZStack everywhere: a background or a badge over a base view.
+ */
+export function ZStack({
+  children,
+  modifiers,
+  alignment = 'center',
+  ...rest
+}: Common & { alignment?: string; [k: string]: any }) {
+  const i = interpret(modifiers);
+  useOnAppear(i.onAppear);
+  const kids = React.Children.toArray(children);
+  return withBehaviour(
+    <View style={[{ position: 'relative', justifyContent: 'center', alignItems: 'center' }, i.view]} {...rest}>
+      {kids.map((child, index) =>
+        index === 0 ? (
+          <React.Fragment key={index}>{child}</React.Fragment>
+        ) : (
+          <View
+            key={index}
+            style={[StyleSheet.absoluteFill, { justifyContent: 'center', alignItems: 'center' }]}
+            pointerEvents="box-none">
+            {child}
+          </View>
+        )
+      )}
+    </View>,
+    i
+  );
+}
+
+export function Group({ children, modifiers }: Common) {
+  const i = interpret(modifiers);
+  if (!modifiers?.length) return <>{children}</>;
+  return <View style={i.view}>{children}</View>;
+}
+
+export const LazyHStack = HStack;
+export const LazyVStack = VStack;
+export const GlassEffectContainer = Group;
+export const Form = Group;
+export const Namespace = Group;
+
+export function Spacer({ minLength, modifiers }: Common & { minLength?: number }) {
+  const i = interpret(modifiers);
+  return <View style={[{ flexGrow: 1, flexShrink: 0 }, minLength != null && { minWidth: minLength, minHeight: minLength }, i.view]} />;
+}
+
+export function Divider({ modifiers }: Common) {
+  const s = useSurface();
+  const i = interpret(modifiers);
+  return <View style={[{ height: StyleSheet.hairlineWidth, backgroundColor: s.separator, alignSelf: 'stretch' }, i.view]} />;
+}
+
+export function ScrollView({
+  children,
+  modifiers,
+  axes = 'vertical',
+  showsIndicators = true,
+}: Common & { axes?: 'vertical' | 'horizontal' | 'both'; showsIndicators?: boolean }) {
+  const i = interpret(modifiers);
+  return (
+    <RNScrollView
+      horizontal={axes === 'horizontal'}
+      showsVerticalScrollIndicator={i.scrollIndicators ?? showsIndicators}
+      showsHorizontalScrollIndicator={i.scrollIndicators ?? showsIndicators}
+      keyboardDismissMode={i.keyboardDismissMode}
+      style={i.view}
+      refreshControl={i.refresh ? <Refresher onRefresh={i.refresh} /> : undefined}>
+      {children}
+    </RNScrollView>
+  );
+}
+
+/** RN's `RefreshControl` owns the spinner's state; the SwiftUI modifier just hands over a promise. */
+function Refresher({ onRefresh }: { onRefresh: () => Promise<void> }) {
+  const [busy, setBusy] = React.useState(false);
+  const s = useSurface();
+  return (
+    <RefreshControl
+      refreshing={busy}
+      tintColor={s.foreground}
+      colors={[s.accent]}
+      progressBackgroundColor={s.card}
+      onRefresh={() => {
+        setBusy(true);
+        Promise.resolve(onRefresh()).finally(() => setBusy(false));
+      }}
+    />
+  );
+}
+
+// ---------------------------------------------------------------------------
+// text
+// ---------------------------------------------------------------------------
+
+/**
+ * SwiftUI's font and colour modifiers cascade to every descendant; RN's do not.
+ *
+ * Without this, `<VStack modifiers={[foregroundStyle('#fff')]}><Text>hi</Text></VStack>` draws
+ * black text, because RN `Text` with no colour is flat black rather than the adaptive label
+ * colour — the trap already recorded in CLAUDE.md, and it shows up here for every screen that
+ * sets a colour on a container instead of on the words.
+ */
+const TextStyleContext = React.createContext<Record<string, any>>({});
+
+function TextStyleProvider({ value, children }: { value: Record<string, any>; children: React.ReactNode }) {
+  const inherited = React.useContext(TextStyleContext);
+  const merged = React.useMemo(
+    () => (Object.keys(value).length ? { ...inherited, ...value } : inherited),
+    [inherited, value]
+  );
+  return <TextStyleContext.Provider value={merged}>{children}</TextStyleContext.Provider>;
+}
+
+export function Text({
+  children,
+  modifiers,
+  date,
+  dateStyle,
+  ...rest
+}: Common & { date?: Date; dateStyle?: string; [k: string]: any }) {
+  const s = useSurface();
+  const inherited = React.useContext(TextStyleContext);
+  const i = interpret(modifiers);
+  const body = date ? formatDate(date, dateStyle) : children;
+  if (body === undefined || body === null) return null;
+  return (
+    <RNText
+      style={[{ color: s.foreground, fontSize: 17 }, inherited, i.text, i.view as TextStyle]}
+      numberOfLines={i.numberOfLines || undefined}
+      ellipsizeMode={i.ellipsizeMode}
+      adjustsFontSizeToFit={i.adjustsFontSizeToFit}
+      onPress={i.onTap}
+      {...rest}>
+      {body}
+    </RNText>
+  );
+}
+
+function formatDate(date: Date, style?: string) {
+  if (style === 'time') return date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return date.toLocaleDateString();
+}
+
+export function Label({ title, systemImage, modifiers, children }: Common & { title?: string; systemImage?: string }) {
+  const s = useSurface();
+  const i = interpret(modifiers);
+  return (
+    <View style={[{ flexDirection: 'row', alignItems: 'center', gap: 8 }, i.view]}>
+      {systemImage ? <SymbolIcon name={systemImage} size={i.text.fontSize ?? 17} color={(i.text.color as string) ?? s.foreground} /> : null}
+      {title ? <Text modifiers={modifiers}>{title}</Text> : children}
+    </View>
+  );
+}
+
+export function LabeledContent({ label, children, modifiers }: Common & { label?: string }) {
+  const s = useSurface();
+  const i = interpret(modifiers);
+  return (
+    <View style={[{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }, i.view]}>
+      <RNText style={{ color: s.foreground, fontSize: 17 }}>{label}</RNText>
+      <View style={{ flexShrink: 1 }}>{children}</View>
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// images and icons
+// ---------------------------------------------------------------------------
+
+function SymbolIcon({ name, size, color }: { name: string; size: number; color: string }) {
+  return React.createElement(iconForLenient(name), { size, color });
+}
+
+export function Image({
+  systemName,
+  assetName,
+  uiImage,
+  size,
+  color,
+  onPress,
+  modifiers,
+}: Common & { systemName?: string; assetName?: string; uiImage?: string; size?: number; color?: string; onPress?: () => void }) {
+  const s = useSurface();
+  const i = interpret(modifiers);
+  const tint = color ?? (i.text.color as string) ?? s.foreground;
+  const px = size ?? (i.text.fontSize as number) ?? (i.view.width as number) ?? 24;
+
+  let node: React.ReactElement;
+  if (systemName) {
+    node = <SymbolIcon name={systemName} size={px} color={tint} />;
+  } else if (uiImage || assetName) {
+    node = (
+      <RNImage
+        source={{ uri: uiImage ?? assetName! }}
+        style={[{ width: px, height: px }, i.view as ImageStyle, i.contentMode ? ({ resizeMode: i.contentMode === 'fill' ? 'cover' : 'contain' } as ImageStyle) : null]}
+      />
+    );
+  } else {
+    node = <View style={[{ width: px, height: px }, i.view]} />;
+  }
+  const press = onPress ?? i.onTap;
+  if (!press) return node;
+  return (
+    <Pressable onPress={press} hitSlop={8}>
+      {node}
+    </Pressable>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// controls
+// ---------------------------------------------------------------------------
+
+export function Button({
+  children,
+  label,
+  systemImage,
+  onPress,
+  role,
+  modifiers,
+}: Common & { label?: string; systemImage?: string; onPress?: () => void; role?: string }) {
+  const s = useSurface();
+  const i = interpret(modifiers);
+  const plain = i.buttonStyle === 'plain' || i.buttonStyle === 'borderless';
+  const filled = i.buttonStyle === 'borderedProminent' || i.buttonStyle === 'glassProminent';
+  const tint = role === 'destructive' ? '#FF453A' : (i.tint ?? s.accent);
+
+  const content = (
+    <>
+      {systemImage ? (
+        <SymbolIcon name={systemImage} size={(i.text.fontSize as number) ?? 17} color={filled ? '#000' : ((i.text.color as string) ?? tint)} />
+      ) : null}
+      {label ? (
+        <RNText style={[{ color: filled ? '#000' : ((i.text.color as string) ?? tint), fontSize: 17 }, i.text]}>{label}</RNText>
+      ) : null}
+      {children}
+    </>
+  );
+
+  return (
+    <Pressable
+      onPress={onPress ?? i.onTap}
+      disabled={i.disabled}
+      accessibilityRole="button"
+      android_ripple={{ color: '#FFFFFF1A' }}
+      style={[
+        { flexDirection: 'row', alignItems: 'center', gap: 8 },
+        // A `plain` button is a bare row: SwiftUI draws no chrome and neither should this, or
+        // every list row on a shimmed screen grows a pill around it.
+        !plain && {
+          alignSelf: 'flex-start',
+          paddingHorizontal: 16,
+          paddingVertical: 10,
+          borderRadius: 100,
+          backgroundColor: filled ? tint : (i.glass ? s.cardRaised : s.card),
+        },
+        i.view,
+      ]}>
+      <TextStyleProvider value={i.text}>{content}</TextStyleProvider>
+    </Pressable>
+  );
+}
+
+export function Toggle({
+  isOn,
+  onIsOnChange,
+  label,
+  systemImage,
+  children,
+  modifiers,
+}: Common & { isOn?: boolean; onIsOnChange?: (v: boolean) => void; label?: string; systemImage?: string }) {
+  const s = useSurface();
+  const i = interpret(modifiers);
+  return (
+    <View style={[{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 44 }, i.view]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 1 }}>
+        {systemImage ? <SymbolIcon name={systemImage} size={19} color={s.foreground} /> : null}
+        {label ? <RNText style={[{ color: s.foreground, fontSize: 17 }, i.text]}>{label}</RNText> : children}
+      </View>
+      <Switch
+        value={!!isOn}
+        onValueChange={onIsOnChange}
+        disabled={i.disabled}
+        trackColor={{ true: i.tint ?? s.accent, false: s.outline }}
+        thumbColor="#FFFFFF"
+      />
+    </View>
+  );
+}
+
+export const SyncToggle = Toggle;
+
+function useFieldText(text: ObservableState<string> | undefined, defaultValue?: string) {
+  const observed = useObserved(text);
+  const [own, setOwn] = React.useState(defaultValue ?? '');
+  const value = text ? (observed ?? '') : own;
+  const setValue = React.useCallback(
+    (next: string) => {
+      if (text) text.set(next);
+      else setOwn(next);
+    },
+    [text]
+  );
+  return [value, setValue] as const;
+}
+
+function Field({
+  secure,
+  text,
+  placeholder,
+  defaultValue,
+  onChangeText,
+  onTextChange,
+  multiline,
+  autoFocus,
+  maxLength,
+  modifiers,
+}: Common & {
+  secure?: boolean;
+  text?: ObservableState<string>;
+  placeholder?: string;
+  defaultValue?: string;
+  onChangeText?: (v: string) => void;
+  onTextChange?: (v: string) => void;
+  multiline?: boolean;
+  autoFocus?: boolean;
+  maxLength?: number;
+}) {
+  const s = useSurface();
+  const i = interpret(modifiers);
+  const [value, setValue] = useFieldText(text, defaultValue);
+  const rounded = i.textFieldStyle !== 'plain';
+  return (
+    <TextInput
+      value={value}
+      onChangeText={(v) => {
+        setValue(v);
+        onChangeText?.(v);
+        onTextChange?.(v);
+      }}
+      onSubmitEditing={i.onSubmit}
+      placeholder={placeholder}
+      placeholderTextColor={s.muted}
+      secureTextEntry={secure}
+      multiline={multiline}
+      autoFocus={autoFocus}
+      maxLength={maxLength}
+      editable={!i.disabled}
+      keyboardType={i.keyboardType as any}
+      textContentType={i.textContentType as any}
+      autoCapitalize={i.autocapitalize}
+      autoCorrect={i.autocorrect}
+      returnKeyType={i.submitLabel === 'done' ? 'done' : i.submitLabel === 'search' ? 'search' : undefined}
+      style={[
+        { color: s.foreground, fontSize: 17, paddingVertical: 10 },
+        rounded && {
+          paddingHorizontal: 14,
+          borderRadius: 12,
+          backgroundColor: s.card,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: s.outline,
+        },
+        i.text,
+        i.view as TextStyle,
+      ]}
+    />
+  );
+}
+
+export function TextField(props: React.ComponentProps<typeof Field>) {
+  return <Field {...props} />;
+}
+export function SecureField(props: React.ComponentProps<typeof Field>) {
+  return <Field {...props} secure />;
+}
+
+export function ProgressView({ value, children, modifiers }: Common & { value?: number | null }) {
+  const s = useSurface();
+  const i = interpret(modifiers);
+  if (value == null) {
+    return <ActivityIndicator color={i.tint ?? s.accent} style={i.view} />;
+  }
+  return (
+    <View style={[{ height: 4, borderRadius: 2, backgroundColor: s.outline, overflow: 'hidden' }, i.view]}>
+      <View style={{ width: `${Math.max(0, Math.min(1, value)) * 100}%`, height: '100%', backgroundColor: i.tint ?? s.accent }} />
+      {children}
+    </View>
+  );
+}
+
+export function Slider({ value = 0, min = 0, max = 1, onValueChange, modifiers }: Common & { value?: number; min?: number; max?: number; onValueChange?: (v: number) => void }) {
+  const s = useSurface();
+  const i = interpret(modifiers);
+  const pct = max > min ? ((value - min) / (max - min)) * 100 : 0;
+  return (
+    <View style={[{ height: 32, justifyContent: 'center' }, i.view]}>
+      <View style={{ height: 4, borderRadius: 2, backgroundColor: s.outline }}>
+        <View style={{ width: `${pct}%`, height: '100%', borderRadius: 2, backgroundColor: i.tint ?? s.accent }} />
+      </View>
+    </View>
+  );
+}
+
+export function ContentUnavailableView({ title, systemImage, description, modifiers }: Common & { title?: string; systemImage?: string; description?: string }) {
+  const s = useSurface();
+  const i = interpret(modifiers);
+  return (
+    <View style={[{ alignItems: 'center', justifyContent: 'center', gap: 10, padding: 32 }, i.view]}>
+      {systemImage ? <SymbolIcon name={systemImage} size={44} color={s.muted} /> : null}
+      {title ? <RNText style={{ color: s.foreground, fontSize: 19, fontWeight: '600', textAlign: 'center' }}>{title}</RNText> : null}
+      {description ? <RNText style={{ color: s.muted, fontSize: 15, textAlign: 'center' }}>{description}</RNText> : null}
+    </View>
+  );
+}
+
+export function ColorPicker({ selection, label, onSelectionChange, modifiers }: Common & { selection: string | null; label?: string; onSelectionChange?: (v: string) => void }) {
+  const s = useSurface();
+  const i = interpret(modifiers);
+  return (
+    <View style={[{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 }, i.view]}>
+      <RNText style={{ color: s.foreground, fontSize: 17 }}>{label}</RNText>
+      <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: selection ?? s.outline, borderWidth: StyleSheet.hairlineWidth, borderColor: s.outline }} />
+    </View>
+  );
+}
+
+export function DatePicker({ title, selection, onDateChange, children, modifiers }: Common & { title?: string; selection?: Date; onDateChange?: (d: Date) => void }) {
+  const s = useSurface();
+  const i = interpret(modifiers);
+  return (
+    <View style={[{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, gap: 12 }, i.view]}>
+      {title ? <RNText style={{ color: s.foreground, fontSize: 17 }}>{title}</RNText> : children}
+      <RNText style={{ color: s.muted, fontSize: 16 }}>{selection ? selection.toLocaleDateString() : '—'}</RNText>
+    </View>
+  );
+}
+
+export function Stepper({ label, children, modifiers }: Common & { label?: string }) {
+  const s = useSurface();
+  const i = interpret(modifiers);
+  return (
+    <View style={[{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, i.view]}>
+      <RNText style={{ color: s.foreground, fontSize: 17 }}>{label}</RNText>
+      {children}
+    </View>
+  );
+}
+
+export function ControlGroup({ children, label, modifiers }: Common & { label?: string | React.ReactNode }) {
+  const i = interpret(modifiers);
+  return <View style={[{ flexDirection: 'row', alignItems: 'center', gap: 8 }, i.view]}>{children}</View>;
+}
+
+export function Grid({ children, modifiers, horizontalSpacing, verticalSpacing }: Common & { horizontalSpacing?: number; verticalSpacing?: number }) {
+  const i = interpret(modifiers);
+  return (
+    <View style={[{ flexDirection: 'row', flexWrap: 'wrap', columnGap: horizontalSpacing ?? 8, rowGap: verticalSpacing ?? 8 }, i.view]}>
+      {children}
+    </View>
+  );
+}
+
+export function Gauge({ children, modifiers }: Common) {
+  const i = interpret(modifiers);
+  return <View style={i.view}>{children}</View>;
+}
+
+export function Chart({ children, modifiers }: Common) {
+  const i = interpret(modifiers);
+  return <View style={i.view}>{children}</View>;
+}
+
+export function ShareLink({ children, modifiers }: Common) {
+  const i = interpret(modifiers);
+  return <View style={i.view}>{children}</View>;
+}
+
+export function Link({ children, modifiers }: Common) {
+  const i = interpret(modifiers);
+  return <View style={i.view}>{children}</View>;
+}
+
+export function AccessoryWidgetBackground() {
+  return null;
+}
+
+export function Mask({ children }: Common) {
+  return <>{children}</>;
+}
+export function Overlay({ children }: Common) {
+  return <>{children}</>;
+}
+export function RNHostView({ children }: { children: React.ReactElement; matchContents?: boolean }) {
+  return <>{children}</>;
+}
+
+// ---------------------------------------------------------------------------
+// pickers
+// ---------------------------------------------------------------------------
+
+/**
+ * A segmented control, which is what every `Picker` in this app is: the call sites all pass
+ * `pickerStyle('segmented')` or `('palette')` and a short list of `Text` children tagged with
+ * `tag(...)`. The selection comes back through the child's tag, so the options are read off
+ * the children rather than from a prop.
+ */
+export function Picker({ selection, onSelectionChange, children, label, modifiers }: Common & { selection?: any; onSelectionChange?: (v: any) => void; label?: string | React.ReactNode }) {
+  const s = useSurface();
+  const i = interpret(modifiers);
+  const options = React.Children.toArray(children).filter(React.isValidElement) as React.ReactElement<any>[];
+
+  return (
+    <View style={[{ gap: 6 }, i.view]}>
+      {typeof label === 'string' && !i.labelsHidden ? (
+        <RNText style={{ color: s.muted, fontSize: 13 }}>{label}</RNText>
+      ) : null}
+      <View style={{ flexDirection: 'row', backgroundColor: s.card, borderRadius: 100, padding: 3 }}>
+        {options.map((child, index) => {
+          const tagMod = (child.props.modifiers as ModifierConfig[] | undefined)?.find((m) => m?.$type === 'tag');
+          const value = tagMod?.tag ?? index;
+          const active = value === selection;
+          return (
+            <Pressable
+              key={String(value)}
+              onPress={() => onSelectionChange?.(value)}
+              android_ripple={{ color: '#FFFFFF1A', borderless: false }}
+              style={{
+                flex: 1,
+                alignItems: 'center',
+                justifyContent: 'center',
+                paddingVertical: 8,
+                borderRadius: 100,
+                backgroundColor: active ? (i.tint ?? s.accent) : 'transparent',
+              }}>
+              <RNText numberOfLines={1} style={{ color: active ? '#0B0B0F' : s.foreground, fontSize: 14, fontWeight: '600' }}>
+                {labelOf(child)}
+              </RNText>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+/** A Picker option's caption: `<Text>` children, or an `Image`'s symbol name as a last resort. */
+function labelOf(child: React.ReactElement<any>): React.ReactNode {
+  const kids = child.props?.children;
+  if (typeof kids === 'string' || typeof kids === 'number') return kids;
+  if (child.props?.label) return child.props.label;
+  if (child.props?.systemName) return '';
+  return React.Children.toArray(kids).find((k) => typeof k === 'string') ?? '';
+}
+
+// ---------------------------------------------------------------------------
+// lists
+// ---------------------------------------------------------------------------
+
+const ListStyleContext = React.createContext<string>('insetGrouped');
+
+/**
+ * A grouped list.
+ *
+ * `insetGrouped` (31 of the app's 31 `listStyle` calls) becomes a Material tonal card per
+ * section with hairline separators between rows. Rows are the children as written; SwiftUI
+ * gives each one the row treatment implicitly and so does this, by wrapping every direct child
+ * of a Section rather than asking call sites to change.
+ */
+export function List({ children, modifiers, scrollEnabled = true }: Common & { scrollEnabled?: boolean; [k: string]: any }) {
+  const s = useSurface();
+  const i = interpret(modifiers);
+  const style = i.listStyle ?? 'insetGrouped';
+  const body = <ListStyleContext.Provider value={style}>{children}</ListStyleContext.Provider>;
+
+  if (!scrollEnabled) {
+    return <View style={[{ backgroundColor: s.background }, i.view]}>{body}</View>;
+  }
+  return (
+    <RNScrollView
+      style={[{ backgroundColor: s.background }, i.view]}
+      contentContainerStyle={{ paddingVertical: 12 }}
+      keyboardDismissMode={i.keyboardDismissMode}
+      refreshControl={i.refresh ? <Refresher onRefresh={i.refresh} /> : undefined}>
+      {body}
+    </RNScrollView>
+  );
+}
+
+List.ForEach = function ListForEach({ children }: Common) {
+  return <>{children}</>;
+};
+
+export function Section({ title, header, footer, children, modifiers }: Common & { title?: string; header?: React.ReactNode; footer?: React.ReactNode }) {
+  const s = useSurface();
+  const i = interpret(modifiers);
+  const style = React.useContext(ListStyleContext);
+  const grouped = style === 'insetGrouped' || style === 'grouped' || style === 'automatic';
+  const rows = React.Children.toArray(children).filter(Boolean);
+
+  return (
+    <View style={[{ marginTop: i.sectionTopMargin ?? 18 }, i.view]}>
+      {title ? (
+        <RNText style={{ color: s.muted, fontSize: 13, fontWeight: '600', letterSpacing: 0.4, marginLeft: grouped ? 32 : 16, marginBottom: 6, textTransform: 'uppercase' }}>
+          {title}
+        </RNText>
+      ) : null}
+      {header && !title ? <View style={{ marginHorizontal: 16, marginBottom: 6 }}>{header}</View> : null}
+      <View
+        style={
+          grouped
+            ? { marginHorizontal: 16, borderRadius: 16, backgroundColor: s.card, overflow: 'hidden' }
+            : undefined
+        }>
+        {rows.map((row, index) => (
+          <View key={index}>
+            {index > 0 && grouped ? (
+              <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: s.separator, marginLeft: 16 }} />
+            ) : null}
+            <View style={grouped ? { paddingHorizontal: 16, paddingVertical: 12, minHeight: 48, justifyContent: 'center' } : { paddingHorizontal: 16, paddingVertical: 8 }}>
+              {row}
+            </View>
+          </View>
+        ))}
+      </View>
+      {footer ? <View style={{ marginHorizontal: 32, marginTop: 6 }}>{footer}</View> : null}
+    </View>
+  );
+}
+
+/** No swipe on the shim: the row renders, its actions are unreachable until the screen is twinned. */
+export function SwipeActions({ children }: Common) {
+  const kids = React.Children.toArray(children).filter(
+    (c) => !(React.isValidElement(c) && (c.type as any) === SwipeActionsGroup)
+  );
+  return <>{kids}</>;
+}
+function SwipeActionsGroup(_: Common & { edge?: string; allowsFullSwipe?: boolean }) {
+  return null;
+}
+SwipeActions.Actions = SwipeActionsGroup;
+
+// ---------------------------------------------------------------------------
+// menus and sheets
+// ---------------------------------------------------------------------------
+
+/**
+ * A dropdown, built from the `Button` children the way UIKit builds one from a `UIMenu`.
+ *
+ * The trigger is the `label` when it is a string, or the label slot's element. Tapping opens a
+ * Material-ish sheet of the actions; picking one fires that Button's `onPress`. Nested `Menu`
+ * children are flattened one level, which is how the app spells a submenu.
+ */
+export function Menu({ label, systemImage, children, modifiers }: Common & { label?: string | React.ReactNode; systemImage?: string }) {
+  const s = useSurface();
+  const i = interpret(modifiers);
+  const [open, setOpen] = React.useState(false);
+  const actions = React.useMemo(() => flattenMenu(children), [children]);
+
+  const trigger =
+    typeof label === 'string' || label == null ? (
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        {systemImage ? <SymbolIcon name={systemImage} size={19} color={(i.text.color as string) ?? s.foreground} /> : null}
+        {label ? <RNText style={[{ color: s.foreground, fontSize: 17 }, i.text]}>{label}</RNText> : null}
+      </View>
+    ) : (
+      label
+    );
+
+  return (
+    <>
+      <Pressable onPress={() => setOpen(true)} disabled={i.disabled} accessibilityRole="button" style={i.view}>
+        {trigger}
+      </Pressable>
+      <ActionSheet open={open} onClose={() => setOpen(false)} actions={actions} />
+    </>
+  );
+}
+
+type MenuAction = { key: string; label: string; systemImage?: string; destructive?: boolean; onPress?: () => void };
+
+function flattenMenu(children: React.ReactNode, depth = 0): MenuAction[] {
+  const out: MenuAction[] = [];
+  React.Children.forEach(children, (child, index) => {
+    if (!React.isValidElement(child)) return;
+    const p = child.props as any;
+    if (child.type === Menu && depth < 2) {
+      out.push(...flattenMenu(p.children, depth + 1));
+      return;
+    }
+    const text = p.label ?? labelOf(child as React.ReactElement<any>);
+    if (typeof text !== 'string' || !text) return;
+    out.push({
+      key: `${depth}-${index}-${text}`,
+      label: text,
+      systemImage: p.systemImage,
+      destructive: p.role === 'destructive',
+      onPress: p.onPress,
+    });
+  });
+  return out;
+}
+
+function ActionSheet({ open, onClose, actions }: { open: boolean; onClose: () => void; actions: MenuAction[] }) {
+  const s = useSurface();
+  return (
+    <Modal visible={open} transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable style={{ flex: 1, backgroundColor: '#00000088', justifyContent: 'flex-end' }} onPress={onClose}>
+        <View style={{ backgroundColor: s.cardRaised, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 10, paddingBottom: 28 }}>
+          <View style={{ alignSelf: 'center', width: 32, height: 4, borderRadius: 2, backgroundColor: s.outline, marginBottom: 8 }} />
+          {actions.map((a) => (
+            <Pressable
+              key={a.key}
+              android_ripple={{ color: '#FFFFFF1A' }}
+              onPress={() => {
+                onClose();
+                a.onPress?.();
+              }}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 22, paddingVertical: 15 }}>
+              {a.systemImage ? <SymbolIcon name={a.systemImage} size={20} color={a.destructive ? '#FF453A' : s.foreground} /> : null}
+              <RNText style={{ color: a.destructive ? '#FF453A' : s.foreground, fontSize: 16 }}>{a.label}</RNText>
+            </Pressable>
+          ))}
+        </View>
+      </Pressable>
+    </Modal>
+  );
+}
+
+function ContextMenuRoot({ children }: Common) {
+  const [open, setOpen] = React.useState(false);
+  const kids = React.Children.toArray(children).filter(React.isValidElement) as React.ReactElement<any>[];
+  const trigger = kids.find((k) => k.type === ContextMenuTrigger);
+  const items = kids.find((k) => k.type === ContextMenuItems);
+  const actions = React.useMemo(() => flattenMenu(items?.props?.children), [items]);
+  return (
+    <>
+      <Pressable onLongPress={() => setOpen(true)} delayLongPress={300}>
+        {trigger?.props?.children}
+      </Pressable>
+      <ActionSheet open={open} onClose={() => setOpen(false)} actions={actions} />
+    </>
+  );
+}
+function ContextMenuItems({ children }: Common) {
+  return <>{children}</>;
+}
+function ContextMenuTrigger({ children }: Common) {
+  return <>{children}</>;
+}
+function ContextMenuPreview() {
+  return null;
+}
+ContextMenuRoot.Items = ContextMenuItems;
+ContextMenuRoot.Trigger = ContextMenuTrigger;
+ContextMenuRoot.Preview = ContextMenuPreview;
+export const ContextMenu = ContextMenuRoot;
+export const Items = ContextMenuItems;
+export const Trigger = ContextMenuTrigger;
+export const Preview = ContextMenuPreview;
+
+export function BottomSheet({ isPresented, onIsPresentedChange, onDismiss, children }: Common & { isPresented: boolean; onIsPresentedChange: (v: boolean) => void; onDismiss?: () => void }) {
+  const s = useSurface();
+  const { height } = useWindowDimensions();
+  const close = () => {
+    onIsPresentedChange(false);
+    onDismiss?.();
+  };
+  return (
+    <Modal visible={isPresented} transparent animationType="slide" onRequestClose={close}>
+      <View style={{ flex: 1, backgroundColor: '#00000088', justifyContent: 'flex-end' }}>
+        <Pressable style={{ flex: 1 }} onPress={close} />
+        <View style={{ maxHeight: height * 0.9, backgroundColor: s.background, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingTop: 10 }}>
+          <View style={{ alignSelf: 'center', width: 32, height: 4, borderRadius: 2, backgroundColor: s.outline, marginBottom: 6 }} />
+          {children}
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+export function Popover({ children }: Common) {
+  return <>{children}</>;
+}
+
+export function Alert() {
+  return null;
+}
+export function ConfirmationDialog() {
+  return null;
+}
+export function DisclosureGroup({ children, modifiers }: Common) {
+  const i = interpret(modifiers);
+  return <View style={i.view}>{children}</View>;
+}
+
+function TabViewRoot({ children, modifiers }: Common) {
+  const i = interpret(modifiers);
+  const { width } = useWindowDimensions();
+  return (
+    <RNScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false} style={i.view}>
+      {React.Children.map(children, (child) => (
+        <View style={{ width }}>{child}</View>
+      ))}
+    </RNScrollView>
+  );
+}
+function TabViewTab({ children }: Common) {
+  return <>{children}</>;
+}
+TabViewRoot.Tab = TabViewTab;
+export const TabView = TabViewRoot;
+
+// ---------------------------------------------------------------------------
+// shapes
+// ---------------------------------------------------------------------------
+
+export const Shapes = {
+  Rectangle: ({ modifiers }: Common) => <View style={interpret(modifiers).view} />,
+  RoundedRectangle: ({ modifiers, cornerRadius }: Common & { cornerRadius?: number }) => (
+    <View style={[{ borderRadius: cornerRadius ?? 8 }, interpret(modifiers).view]} />
+  ),
+  Circle: ({ modifiers }: Common) => <View style={[{ borderRadius: 9999 }, interpret(modifiers).view]} />,
+  Capsule: ({ modifiers }: Common) => <View style={[{ borderRadius: 9999 }, interpret(modifiers).view]} />,
+  Ellipse: ({ modifiers }: Common) => <View style={[{ borderRadius: 9999 }, interpret(modifiers).view]} />,
+};
+
+export function withAnimation<T>(_config: unknown, block: () => T): T {
+  return block();
+}

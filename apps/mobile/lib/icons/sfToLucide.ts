@@ -129,6 +129,27 @@ const MAP: Record<string, LucideIcon> = {
 /** Every SF Symbol name this map knows. Used by the coverage test. */
 export const MAPPED_SYMBOLS = Object.keys(MAP);
 
+/**
+ * Same lookup, but never throws and warns once per unmapped name.
+ *
+ * For the fallback shim (`shims/swift-ui`), which renders whatever SwiftUI markup a
+ * not-yet-ported screen happens to contain. That markup reaches for symbols nobody has
+ * triaged yet, so the strict `iconFor` would take the screen down for a missing glyph —
+ * the opposite of what a fallback is for. A hand-written twin still uses `iconFor` and
+ * still breaks loudly, which is where the strictness earns its keep.
+ */
+export function iconForLenient(systemName: string): LucideIcon {
+  const icon = MAP[systemName];
+  if (icon) return icon;
+  if (__DEV__ && !warned.has(systemName)) {
+    warned.add(systemName);
+    console.warn(`[sfToLucide] unmapped SF Symbol "${systemName}", drawing a dot instead.`);
+  }
+  return Lucide.Circle;
+}
+
+const warned = new Set<string>();
+
 export function iconFor(systemName: string): LucideIcon {
   const icon = MAP[systemName];
   if (icon) return icon;
