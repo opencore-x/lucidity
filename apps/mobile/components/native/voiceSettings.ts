@@ -46,6 +46,24 @@ export const RECOGNITION_FOOTER =
 export const LUCID_VOICE_FOOTER =
   'Lucid speaks replies with Kokoro, a natural on-device voice — download the ~300 MB model once and it’s free and offline forever. Also used by “Speak” when you long-press a reply. Until it’s downloaded, replies are shown as text.';
 
+/**
+ * The Android half of the two sections above.
+ *
+ * Separate constants rather than a `Platform.select`, because these are not translations of the
+ * iOS copy: they describe different engines with different privacy stories, and writing them as
+ * one string with two halves is how a screen ends up claiming something that is only true on the
+ * platform whoever edited it was looking at. The engine names below are the ones Android
+ * settings uses, so somebody can go and find them.
+ */
+export const ANDROID_ENGINE_LABEL = 'Android (built in)';
+export const ANDROID_ENGINE_DETAIL = 'Free · built in · instant';
+export const ANDROID_RECOGNITION_FOOTER =
+  'Uses the speech recognition your phone already has, normally Google’s. It stays on the device when an offline language pack is installed and falls back to Google’s servers when one isn’t. iOS is on-device or nothing.';
+export const ANDROID_LUCID_VOICE_FOOTER =
+  'Lucid speaks replies with your phone’s own text-to-speech voice, the same one Android reads anything else aloud with. Pick a different one under Android Settings › Accessibility › Text-to-speech output. Also used by “Speak” when you long-press a reply.';
+export const ANDROID_VOICE_ROW_LABEL = 'Device voice';
+export const ANDROID_VOICE_ROW_DETAIL = 'Android text-to-speech · always available';
+
 export const PREVIEW_LINE = "Hi, I'm Lucid. This is how I sound.";
 
 // A compact set of Kokoro's American-English voices (the registry ships more).
