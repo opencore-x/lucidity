@@ -129,6 +129,15 @@ function unmappedSymbols() {
     // Single-word names too, not just dotted ones: `icon: 'ladybug'` slipped through a
     // pattern that required a dot, and it is exactly the kind of symbol nobody thinks to check.
     /\bicon:\s*['"]([a-z0-9]+(?:\.[a-z0-9]+)*)['"],/g,
+    // What the Android twins themselves name. Without this every symbol a hand-written twin
+    // asks for went unchecked, which is backwards: the twins are the Android code.
+    /<SfIcon[^>]*\sname=['"]([a-z0-9]+(?:\.[a-z0-9]+)*)['"]/g,
+    /\biconFor(?:Lenient)?\(\s*['"]([a-z0-9]+(?:\.[a-z0-9]+)*)['"]/g,
+    // Inside a ternary, which is where `paperplane` and `circle` were hiding: an attribute whose
+    // value is an expression never matched the patterns above, so a symbol could be named on a
+    // live branch and never checked.
+    /systemN(?:ame|Image)=\{[^}]*?['"]([a-z0-9]+(?:\.[a-z0-9]+)+)['"][^}]*\}/g,
+    /systemImage=\{[^}]*?['"]([a-z0-9]+(?:\.[a-z0-9]+)+)['"][^}]*\}/g,
   ];
   for (const dir of ['app', 'components', 'lib', 'hooks']) {
     for (const file of walk(join(ROOT, dir))) {

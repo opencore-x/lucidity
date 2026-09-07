@@ -154,6 +154,14 @@ const MAP: Record<string, LucideIcon> = {
   'smallcircle.circle': Lucide.CircleDot,
   // A panel docked to the bottom third of the screen: the tab bar preview in Settings.
   'rectangle.bottomthird.inset.filled': Lucide.PanelBottom,
+  circle: Lucide.Circle,
+  // Three more that only ever appear inside a ternary, so nothing saw them until the checker
+  // learned to read expressions.
+  'person.crop.circle.fill': Lucide.CircleUserRound,
+  'arrow.turn.down.right': Lucide.CornerDownRight,
+  // The filled ring of a chosen radio option.
+  'largecircle.fill.circle': Lucide.CircleDot,
+  paperplane: Lucide.Send,
   'calendar.badge.minus': Lucide.CalendarMinus,
   'arrow.uturn.backward': Lucide.Undo2,
   'apple.logo': AppleMark,

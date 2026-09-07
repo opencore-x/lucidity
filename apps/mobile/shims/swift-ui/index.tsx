@@ -850,9 +850,14 @@ export function Picker({ selection, onSelectionChange, children, label, modifier
                 justifyContent: 'center',
                 paddingVertical: 8,
                 borderRadius: 100,
-                backgroundColor: active ? (i.tint ?? s.accent) : 'transparent',
+                // Tonal rather than accent-filled. The accent is black on the light scheme, and
+                // a hardcoded near-black label on it was black on black — invisible on every
+                // shim-rendered segmented control in the app.
+                backgroundColor: active ? (i.tint ?? s.cardRaised) : 'transparent',
               }}>
-              <RNText numberOfLines={1} style={{ color: active ? '#0B0B0F' : s.foreground, fontSize: 14, fontWeight: '600' }}>
+              <RNText
+                numberOfLines={1}
+                style={{ color: s.foreground, fontSize: 14, fontWeight: active ? '700' : '600' }}>
                 {labelOf(child)}
               </RNText>
             </Pressable>
