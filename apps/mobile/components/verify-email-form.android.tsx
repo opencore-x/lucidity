@@ -16,6 +16,7 @@ import {
   onSubmit,
 } from '@/lib/ui/modifiers';
 import { useAuthSheetStore } from '@/stores/authSheetStore';
+import { useCountdown } from '@/hooks/useCountdown';
 
 const RESEND_CODE_INTERVAL_SECONDS = 30;
 
@@ -97,43 +98,6 @@ export function VerifyEmailForm() {
 }
 
 function noop() {}
-
-function useCountdown(seconds = 30) {
-  const [countdown, setCountdown] = React.useState(seconds);
-  const intervalRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
-
-  // Starts ticking; the interval's setState is async (not flagged), so the mount
-  // effect can call this without a synchronous setState-in-effect.
-  const tick = React.useCallback(() => {
-    if (intervalRef.current) clearInterval(intervalRef.current);
-    intervalRef.current = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev <= 1) {
-          if (intervalRef.current) {
-            clearInterval(intervalRef.current);
-            intervalRef.current = null;
-          }
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-  }, []);
-
-  const restartCountdown = React.useCallback(() => {
-    setCountdown(seconds);
-    tick();
-  }, [seconds, tick]);
-
-  React.useEffect(() => {
-    tick();
-    return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-    };
-  }, [tick]);
-
-  return { countdown, restartCountdown };
-}
 
 const styles = StyleSheet.create({
   fields: { gap: 8 },
