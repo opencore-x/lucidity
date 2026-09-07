@@ -4,7 +4,6 @@ import {
   Image as RNImage,
   Modal,
   Pressable,
-  RefreshControl,
   ScrollView as RNScrollView,
   StyleSheet,
   Switch,
@@ -321,28 +320,9 @@ export function ScrollView({
       showsVerticalScrollIndicator={i.scrollIndicators ?? showsIndicators}
       showsHorizontalScrollIndicator={i.scrollIndicators ?? showsIndicators}
       keyboardDismissMode={i.keyboardDismissMode}
-      style={i.view}
-      refreshControl={i.refresh ? <Refresher onRefresh={i.refresh} /> : undefined}>
+      style={i.view}>
       {children}
     </RNScrollView>
-  );
-}
-
-/** RN's `RefreshControl` owns the spinner's state; the SwiftUI modifier just hands over a promise. */
-function Refresher({ onRefresh }: { onRefresh: () => Promise<void> }) {
-  const [busy, setBusy] = React.useState(false);
-  const s = useSurface();
-  return (
-    <RefreshControl
-      refreshing={busy}
-      tintColor={s.foreground}
-      colors={[s.accent]}
-      progressBackgroundColor={s.card}
-      onRefresh={() => {
-        setBusy(true);
-        Promise.resolve(onRefresh()).finally(() => setBusy(false));
-      }}
-    />
   );
 }
 
@@ -863,25 +843,30 @@ export function List({ children, modifiers, scrollEnabled = true }: Common & { s
   if (!scrollEnabled) {
     return <View style={[{ backgroundColor: s.background }, i.view]}>{body}</View>;
   }
-  // The wrapper owns the height, and it is not cosmetic.
+  // No `refreshControl`, and that is a deliberate loss rather than an oversight.
   //
-  // A SwiftUI List is greedy: it takes the space it is offered rather than sizing to its rows.
-  // An RN ScrollView is the opposite and measures zero wherever nothing hands it a height, so
-  // it needs `flex: 1` — but on Android a ScrollView carrying a `refreshControl` is not the
-  // view that gets that style. React Native wraps it in an `AndroidSwipeRefreshLayout` and
-  // splits the style in two (`ScrollView.js`, the `Platform.OS === 'android'` branch): layout
-  // props go to the wrapper, everything else to the scroll view. Through a chain of flex
-  // parents the wrapper then measured zero and the whole screen came up blank — the Team
-  // screen rendered every row it should and drew none of them, while Today, whose List sits
-  // in a ZStack with a definite frame, was fine. A plain View in between gives the refresh
-  // layout something concrete to fill.
+  // On Android a ScrollView carrying one is not the view that gets the style: React Native
+  // wraps it in an `AndroidSwipeRefreshLayout` and splits the style in two (`ScrollView.js`,
+  // the `Platform.OS === 'android'` branch), sending every layout prop to the wrapper and the
+  // rest to the scroll view. The scroll view inside then measures ZERO however it is asked to
+  // fill — `flex: 1`, an absolutely positioned wrapper, a definite height, all of it — so the
+  // Tasks and Team screens rendered every row they should and drew none of them. Today only
+  // escaped because its List sits in a ZStack, which hands it a frame outright.
+  //
+  // So pull-to-refresh is something a hand-written twin adds back, with a FlatList that owns
+  // its own refresh control. Losing it costs little here: React Query refetches on focus and
+  // on mount, so the data is not stale, and every list screen renders instead of one in three
+  // coming up blank with the rows sitting in the cache.
+  //
+  // Worth keeping the diagnosis: the accessibility tree says "no children" for a view that
+  // never rendered AND for one that rendered at zero height. Colouring the shim apart — the
+  // wrapper purple, the scroll view green — showed a screen of solid purple in one shot.
   return (
     <View style={[{ flex: 1 }, i.view]}>
       <RNScrollView
-        style={{ flex: 1, backgroundColor: s.background }}
+        style={[StyleSheet.absoluteFill, { backgroundColor: s.background }]}
         contentContainerStyle={{ paddingVertical: 12 }}
-        keyboardDismissMode={i.keyboardDismissMode}
-        refreshControl={i.refresh ? <Refresher onRefresh={i.refresh} /> : undefined}>
+        keyboardDismissMode={i.keyboardDismissMode}>
         {body}
       </RNScrollView>
     </View>
