@@ -38,7 +38,34 @@ export default function RootLayout() {
   const [fontsLoaded, setFontsLoaded] = React.useState(false);
 
   React.useEffect(() => {
-    Font.loadAsync(FONT_ASSETS).then(() => setFontsLoaded(true));
+    // The catch is load-bearing, not defensive dressing. This promise gates the whole
+    // tree: without it a rejection leaves `fontsLoaded` false forever, so RootLayout
+    // returns null, `Routes` never mounts, `SplashScreen.hideAsync()` is never reached,
+    // and the app sits on the splash screen looking like a black screen with no error
+    // anywhere. Losing the custom font is a cosmetic problem, so render regardless and
+    // let the system font stand in.
+    let done = false;
+    const settle = () => {
+      if (done) return;
+      done = true;
+      setFontsLoaded(true);
+    };
+    // Also time-boxed, because a rejection is not the only way this blocks. In dev the
+    // assets come over the network from Metro, and a request that hangs never settles
+    // the promise at all, so neither catch nor finally ever runs.
+    const timer = setTimeout(() => {
+      console.warn('[boot] font load timed out after 5s, rendering with the system font');
+      settle();
+    }, 5000);
+    Font.loadAsync(FONT_ASSETS)
+      .catch((err) => {
+        console.warn('[boot] font load failed, falling back to the system font', err);
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        settle();
+      });
+    return () => clearTimeout(timer);
   }, []);
 
   React.useEffect(() => {
@@ -84,10 +111,16 @@ function Routes() {
   useQuickActions();
 
   React.useEffect(() => {
+    if (__DEV__) {
+      // Boot is a chain of gates that each render null, so when the app sits on the splash
+      // this line is the only way to tell "Clerk is still resolving" from "something above
+      // it never settled". Cost one wasted emulator session to learn.
+      console.log('[boot] clerk isLoaded =', isLoaded, 'isSignedIn =', isSignedIn);
+    }
     if (isLoaded) {
       SplashScreen.hideAsync();
     }
-  }, [isLoaded]);
+  }, [isLoaded, isSignedIn]);
 
   if (!isLoaded) {
     return null;
@@ -193,4 +226,3 @@ const SIGN_IN_SCREEN_OPTIONS = {
   headerShown: false,
   title: 'Sign in',
 };
-
