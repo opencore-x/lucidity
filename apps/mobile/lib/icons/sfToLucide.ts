@@ -17,11 +17,15 @@ import { AppleMark } from '@/components/native/AppleMark';
  * state in a `.fill` variant and lucide has no filled twin, the outline stands in and the
  * caller carries the state some other way, usually colour.
  *
- * `iconFor` throws in `__DEV__` on an unmapped name. That is deliberate: the failure this
- * replaces is a symbol rendering as nothing at all, which is invisible in review and in
- * screenshots. A new symbol should break loudly in development rather than quietly ship
- * a hole. In production it falls back to a dot, because a missing icon must never be the
- * reason a screen fails to render.
+ * An unmapped name WARNS, it does not throw. It used to throw in `__DEV__` on the theory that
+ * a silent hole is worse than a loud failure, and that was wrong in the worst way: `tray.fill`
+ * took the whole Tasks screen down, and the blank screen that resulted was far harder to read
+ * than a missing glyph would have been. A missing icon must never be the reason a screen fails
+ * to render.
+ *
+ * The strictness moved to where it belongs, `pnpm check-android`, which sweeps every
+ * `systemName` and `systemImage` in the app and fails on anything this map does not know. That
+ * catches the hole before it ships without ever taking a screen with it.
  */
 /**
  * Structural rather than `typeof Lucide.Circle`, because not every entry is a lucide icon. A
@@ -132,6 +136,24 @@ const MAP: Record<string, LucideIcon> = {
   'arrow.triangle.pull': Lucide.GitPullRequest,
   // NOT `Lucide.Apple` — that is a piece of fruit. Apple's Sign in with Apple guidelines require
   // their own mark, and iOS is already drawing the genuine one via the `apple.logo` SF Symbol.
+
+  // Swept out of every `systemName` and `systemImage` in the app: ten symbols were reaching
+  // the lookup unmapped, and `tray.fill` alone was taking the whole Tasks screen down.
+  globe: Lucide.Globe,
+  number: Lucide.Hash,
+  stethoscope: Lucide.Stethoscope,
+  ladybug: Lucide.Bug,
+  'checkmark.seal': Lucide.BadgeCheck,
+  'speaker.wave.2.fill': Lucide.Volume2,
+  // An empty tray is the "nothing here" glyph, so Inbox rather than anything box-shaped.
+  'tray.fill': Lucide.Inbox,
+  // A branch in the version-control sense, not a plant.
+  'arrow.triangle.branch': Lucide.GitBranch,
+  'doc.text.magnifyingglass': Lucide.FileSearch,
+  // The little ring that carries an issue's state on the Code screen.
+  'smallcircle.circle': Lucide.CircleDot,
+  // A panel docked to the bottom third of the screen: the tab bar preview in Settings.
+  'rectangle.bottomthird.inset.filled': Lucide.PanelBottom,
   'apple.logo': AppleMark,
 };
 
@@ -160,15 +182,7 @@ export function iconForLenient(systemName: string): LucideIcon {
 const warned = new Set<string>();
 
 export function iconFor(systemName: string): LucideIcon {
-  const icon = MAP[systemName];
-  if (icon) return icon;
-  if (__DEV__) {
-    throw new Error(
-      `[sfToLucide] no Android icon for the SF Symbol "${systemName}". Add it to lib/icons/sfToLucide.ts. ` +
-        `Left unmapped it renders nothing at all on Android, which is invisible in review.`
-    );
-  }
-  return Lucide.Circle;
+  return iconForLenient(systemName);
 }
 
 /**
