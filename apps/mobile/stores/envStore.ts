@@ -17,8 +17,23 @@ const DEFAULT_DEV_URL = 'http://localhost:3001';
  * one host and the room WebSocket at another, which is exactly the split that made live
  * chat look broken while both halves were individually fine.
  */
-const buildUrl = Constants.expoConfig?.extra?.apiUrl as string | undefined;
-export const API_URL = buildUrl || DEFAULT_DEV_URL;
+/**
+ * `process.env` FIRST, and `extra.apiUrl` only as the fallback. Both are build-time, but they
+ * are baked by two different builds and they drift.
+ *
+ * `EXPO_PUBLIC_API_URL` is inlined into the JS bundle by babel every time Metro serves it, so it
+ * is whatever the dev server's environment says right now. `Constants.expoConfig` is not: on an
+ * Android debug build with no dev-launcher there is no manifest to read, so it comes from the
+ * `app.config` asset baked into the APK at native build time and stays there until the next one.
+ *
+ * Which is how the emulator spent a session dialling `mac-mini.local` — an mDNS name it cannot
+ * resolve — while the manifest Metro was serving said `localhost:3001` and the JS bundle it was
+ * running had `localhost:3001` inlined twice. Every screen sat on a spinner and it read as the
+ * queries being slow. In a release build the two agree, because one build bakes both.
+ */
+const inlinedUrl = process.env.EXPO_PUBLIC_API_URL;
+const nativeUrl = Constants.expoConfig?.extra?.apiUrl as string | undefined;
+export const API_URL = inlinedUrl || nativeUrl || DEFAULT_DEV_URL;
 
 interface EnvState {
   /** Reveals the hidden "Thinking Orbs" gallery in Settings, earned by tapping the version row
