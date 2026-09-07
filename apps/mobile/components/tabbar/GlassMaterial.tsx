@@ -50,7 +50,18 @@ export default function GlassMaterial({ children, style, borderRadius = 32 }: Gl
         style,
       ]}
       collapsable={false}>
-      <BlurView tint="dark" intensity={40} style={fill} />
+      {/* `experimentalBlurMethod` is Android-only and it is the difference between a bar that
+          looks like glass and one that looks transparent. Without it expo-blur draws a plain
+          semi-transparent overlay on Android — no blur at all — and since the fill gradient
+          on top is only 11% white, all that is left is a faint tint over whatever is behind.
+          The `Sdk31Plus` variant falls back to no blur on old Android rather than paying the
+          performance cost the library warns about there. */}
+      <BlurView
+        tint="dark"
+        intensity={40}
+        experimentalBlurMethod="dimezisBlurViewSdk31Plus"
+        style={fill}
+      />
       <LinearGradient
         colors={[COLORS.glassGradientTop, COLORS.glassGradientBottom]}
         start={FILL_GRADIENT_START}
