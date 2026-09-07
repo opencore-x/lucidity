@@ -1021,7 +1021,15 @@ export function Section({ title, header, footer, children, modifiers }: Common &
           </View>
         ))}
       </View>
-      {footer ? <View style={{ marginHorizontal: 32, marginTop: 6 }}>{footer}</View> : null}
+      {/* A footer is a caption, and it has to say so here. On iOS the List gives it that
+          style for free, so no call site sets a font — which came out as full-size body text
+          in the middle of the screen, reading as content rather than as the note under a
+          section. */}
+      {footer ? (
+        <View style={{ marginHorizontal: 32, marginTop: 6 }}>
+          <TextStyleProvider value={{ fontSize: 13, color: s.muted }}>{footer}</TextStyleProvider>
+        </View>
+      ) : null}
     </View>
   );
 }
