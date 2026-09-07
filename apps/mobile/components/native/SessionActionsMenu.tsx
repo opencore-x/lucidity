@@ -1,6 +1,4 @@
-import * as React from 'react';
 import { Linking } from 'react-native';
-import type { WorkspaceMode } from '@lucidity/shared';
 import { Image, Menu, Section, Button, ControlGroup, Text as UIText } from '@expo/ui/swift-ui';
 
 import { resizable, frame, disabled } from '@/lib/ui/modifiers';
@@ -13,40 +11,17 @@ import {
 } from '@/components/native/lucidChat';
 import { MARK_BOX } from '@/components/native/GitHubMark';
 import { hostLabelAtStart } from '@/lib/hostLabel';
+import type { SessionActionsProps } from './sessionActions';
 
-/**
- * What the Mac has said about coding in a checkout (#121). The daemon answers `repos` with
- * `allowInPlace` per repo, so the three real answers are distinguishable — and must be, because
- * they look identical from a single boolean:
- *
- * - `allowed` / `denied`: the daemon told us, either way.
- * - `unsupported`: it answered, but predates the field. The option can't work until it's
- *   rebuilt, and hiding it here is how you spend an evening wondering where the feature went.
- * - `unknown`: it hasn't answered yet (socket opening, daemon offline). Nothing to act on.
- */
-export type InPlaceSupport = 'allowed' | 'denied' | 'unsupported' | 'unknown';
-
-export function inPlaceSupportOf(row: { allowInPlace?: boolean } | undefined): InPlaceSupport {
-  if (!row) return 'unknown';
-  if (row.allowInPlace === true) return 'allowed';
-  if (row.allowInPlace === false) return 'denied';
-  return 'unsupported'; // a daemon from before #121 — it never sends the field
-}
-
-/** The PR row, when there is one to show. `number` labels it and turns the fab yellow; `onPress`
- *  opens whatever that PR row means here — the repo's in-app list on a session, this worker's own
- *  PR on a worker screen. */
-export interface PrTarget {
-  number?: number;
-  onPress: () => void;
-}
-
-/** The workspace radio pair (#121). Only a repo session can switch, so a worker omits this. */
-export interface WorkspaceChoice {
-  mode: WorkspaceMode;
-  inPlace: InPlaceSupport;
-  onSelect: (mode: WorkspaceMode) => void;
-}
+// The types and the `allowInPlace` reading live in `sessionActions.ts` so the Android twin can
+// share them rather than keep a second copy — see the note there. Re-exported so every call site
+// keeps importing them from this module.
+export {
+  inPlaceSupportOf,
+  type InPlaceSupport,
+  type PrTarget,
+  type WorkspaceChoice,
+} from './sessionActions';
 
 /**
  * The controls for whatever chat you're standing in, on a glass FAB: where it works (#121), where
@@ -78,28 +53,7 @@ export function SessionActionsMenu({
   onClear,
   onClose,
   closeLabel = 'Close',
-}: {
-  /** faint disc behind the glass so text stops bleeding through (see FAB_SCRIM) */
-  scrim: string;
-  /** Hostname the daemon advertises on presence — titles the workspace section. */
-  machine?: string | null;
-  /** `https://github.com/owner/repo`, when the repo's `origin` is a github.com remote. */
-  githubBase?: string;
-  /** Local file URI for the Octocat, or null on the frame before it resolves. */
-  githubMarkUri: string | null;
-  /** Same, for octicons' git-pull-request. */
-  prMarkUri: string | null;
-  /** The PR this chat's branch produced, if any — tints the fab yellow and names the number. */
-  pr?: PrTarget;
-  /** Present only where the workspace can actually be switched (a repo session). */
-  workspace?: WorkspaceChoice;
-  onShare: () => void;
-  /** Present only where there's a thread to wipe — a worker's transcript is its run. */
-  onClear?: () => void;
-  onClose: () => void;
-  /** VoiceOver text for the destructive row; the ControlGroup itself draws icons only. */
-  closeLabel?: string;
-}) {
+}: SessionActionsProps) {
   const prNumber = pr?.number;
   const prOpen = prNumber != null;
   const { mode, inPlace } = workspace ?? {};
