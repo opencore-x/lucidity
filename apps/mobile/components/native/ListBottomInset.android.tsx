@@ -1,6 +1,5 @@
 import { View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BAR_RESERVED } from '@/components/tabbar/constants';
+import { useBarReserve } from '@/components/tabbar/barInset';
 
 /**
  * Android twin of the SwiftUI `ListBottomInset`.
@@ -16,6 +15,7 @@ import { BAR_RESERVED } from '@/components/tabbar/constants';
  * relaunch.
  */
 export function ListBottomInset() {
-  const insets = useSafeAreaInsets();
-  return <View style={{ height: insets.bottom + BAR_RESERVED }} />;
+  // Not `useSafeAreaInsets().bottom`: the tab shell hands its scenes a zeroed bottom inset on
+  // purpose, so reading it here reserved the bar's height without the home indicator under it.
+  return <View style={{ height: useBarReserve() }} />;
 }

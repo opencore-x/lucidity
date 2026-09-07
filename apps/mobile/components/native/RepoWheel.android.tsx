@@ -17,7 +17,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 import * as Haptics from 'expo-haptics';
-import { BAR_RESERVED } from '@/components/tabbar/constants';
+import { useBarReserve } from '@/components/tabbar/barInset';
 import { ANDROID_ACCENT } from '@/lib/androidTheme';
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import {
@@ -182,6 +182,7 @@ export function RepoWheel({
   }, []);
   const pad = Math.max(0, Math.round(overlayHeight / 2 - ITEM_H / 2));
   const insets = useSafeAreaInsets();
+  const barReserve = useBarReserve();
 
   // Centring, the long way round, because `contentOffset` is iOS-only. It has to happen once the
   // content has a size (a `scrollTo` before that is silently clamped to 0), so it hangs off
@@ -242,7 +243,7 @@ export function RepoWheel({
           // Borderless with a radius: an unbounded ripple on a round button spills into a square,
           // which is the tell that a control was ported without being looked at.
           android_ripple={{ color: '#FFFFFF22', borderless: true, radius: FAB_SIZE / 2 }}
-          style={[styles.fab, { bottom: insets.bottom + BAR_RESERVED + 52 }]}>
+          style={[styles.fab, { bottom: barReserve + 52 }]}>
           <SfIcon name="chevron.down" size={22} color={ANDROID_ACCENT.dark} />
         </Pressable>
       ) : null}
