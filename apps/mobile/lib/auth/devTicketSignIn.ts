@@ -14,8 +14,13 @@ import { useSignIn } from '@clerk/clerk-expo';
  * password path cannot complete at all (see the TODO in `sign-in-form.tsx`).
  *
  * A sign-in token settles all of it. `POST /v1/sign_in_tokens` on the Backend API mints one,
- * `scripts/dev-signin.sh` fires it at the device as `lucidity://dev-signin?ticket=...`, and the
- * ticket strategy completes in a single call with no factors to satisfy.
+ * `scripts/dev-signin.sh` fires it at the device as `lucidity:///?dev_ticket=...`, and the ticket
+ * strategy completes in a single call with no factors to satisfy.
+ *
+ * The ticket rides on the ROOT path with a query parameter rather than on a path of its own.
+ * expo-router routes every incoming link, so `lucidity://dev-signin` asked for a screen that
+ * does not exist and both platforms landed on "Oops! This screen doesn't exist" with a working
+ * session behind it. The root is a real route and a query parameter it ignores costs nothing.
  *
  * Compiled out of production by `__DEV__`, which Metro constant-folds, so neither the listener
  * nor the branch ships. Minting a token needs `CLERK_SECRET_KEY`, so this is no weaker than
@@ -31,7 +36,7 @@ export function useDevTicketSignIn() {
 
     async function consume(url: string | null) {
       if (cancelled || !url) return;
-      const ticket = Linking.parse(url).queryParams?.ticket;
+      const ticket = Linking.parse(url).queryParams?.dev_ticket;
       if (typeof ticket !== 'string' || !ticket) return;
       try {
         const attempt = await signIn!.create({ strategy: 'ticket', ticket });
