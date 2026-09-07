@@ -1,0 +1,155 @@
+import * as React from 'react';
+import * as Lucide from 'lucide-react-native';
+
+/**
+ * SF Symbol name to a lucide icon, for the Android side of the app.
+ *
+ * WHY THIS IS HAND-WRITTEN. `@expo/ui`'s universal `Icon` reads as though it solves this:
+ * the docs say it maps SF Symbols to Material Symbols automatically. It does not.
+ * `Icon/index.android.tsx` returns undefined for a bare string name and renders **null**,
+ * so every symbol site would silently draw nothing. There is no automatic path.
+ *
+ * The pairs are chosen by MEANING, not by shape. `chevron.right` is a disclosure
+ * indicator, and `ChevronRight` happens to be both; `rectangle.portrait.and.arrow.right`
+ * is sign-out, so it is `LogOut` rather than anything rectangular. Where Apple encodes
+ * state in a `.fill` variant and lucide has no filled twin, the outline stands in and the
+ * caller carries the state some other way, usually colour.
+ *
+ * `iconFor` throws in `__DEV__` on an unmapped name. That is deliberate: the failure this
+ * replaces is a symbol rendering as nothing at all, which is invisible in review and in
+ * screenshots. A new symbol should break loudly in development rather than quietly ship
+ * a hole. In production it falls back to a dot, because a missing icon must never be the
+ * reason a screen fails to render.
+ */
+type LucideIcon = (typeof Lucide)['Circle'];
+
+const MAP: Record<string, LucideIcon> = {
+  // navigation and disclosure
+  'chevron.right': Lucide.ChevronRight,
+  'chevron.left': Lucide.ChevronLeft,
+  'chevron.up': Lucide.ChevronUp,
+  'chevron.down': Lucide.ChevronDown,
+  'chevron.up.chevron.down': Lucide.ChevronsUpDown,
+  'arrow.down': Lucide.ArrowDown,
+  'arrow.down.circle': Lucide.ArrowDownCircle,
+  'arrow.up.circle.fill': Lucide.ArrowUpCircle,
+  'arrow.right.to.line': Lucide.ArrowRightToLine,
+  'line.3.horizontal': Lucide.Menu,
+  ellipsis: Lucide.Ellipsis,
+
+  // state and confirmation
+  checkmark: Lucide.Check,
+  'checkmark.circle.fill': Lucide.CircleCheck,
+  xmark: Lucide.X,
+  'xmark.circle.fill': Lucide.CircleX,
+  'circle.fill': Lucide.Circle,
+  'exclamationmark.circle': Lucide.CircleAlert,
+  'exclamationmark.triangle.fill': Lucide.TriangleAlert,
+
+  // actions
+  plus: Lucide.Plus,
+  'plus.circle.fill': Lucide.CirclePlus,
+  'minus.circle.fill': Lucide.CircleMinus,
+  trash: Lucide.Trash2,
+  pencil: Lucide.Pencil,
+  eraser: Lucide.Eraser,
+  link: Lucide.Link,
+  'square.and.arrow.up': Lucide.Share2,
+  'doc.on.doc': Lucide.Copy,
+  'doc.on.clipboard': Lucide.ClipboardCopy,
+  'paperplane.fill': Lucide.Send,
+  repeat: Lucide.Repeat,
+  'arrow.clockwise': Lucide.RefreshCw,
+  'arrow.triangle.2.circlepath': Lucide.RefreshCcw,
+  // Sign out, not a rectangle. The SF name describes the drawing, the icon means the verb.
+  'rectangle.portrait.and.arrow.right': Lucide.LogOut,
+  'iphone.and.arrow.forward': Lucide.SmartphoneNfc,
+
+  // playback and voice
+  'play.circle.fill': Lucide.CirclePlay,
+  'stop.fill': Lucide.Square,
+  'stop.circle.fill': Lucide.CircleStop,
+  waveform: Lucide.AudioLines,
+  'speaker.slash.fill': Lucide.VolumeX,
+
+  // objects and places
+  calendar: Lucide.Calendar,
+  clock: Lucide.Clock,
+  folder: Lucide.Folder,
+  'doc.text': Lucide.FileText,
+  'list.bullet': Lucide.List,
+  'text.alignleft': Lucide.AlignLeft,
+  'square.stack': Lucide.Layers,
+  'tray.full': Lucide.Inbox,
+  'shippingbox.fill': Lucide.Package,
+  paintpalette: Lucide.Palette,
+  camera: Lucide.Camera,
+  'photo.on.rectangle': Lucide.Images,
+  'character.cursor.ibeam': Lucide.TextCursorInput,
+  'circle.hexagongrid.fill': Lucide.Hexagon,
+
+  // people and org
+  'person.2.fill': Lucide.Users,
+  'person.badge.plus': Lucide.UserPlus,
+  'person.crop.circle': Lucide.CircleUser,
+  'person.crop.circle.badge.plus': Lucide.UserPlus,
+  'person.crop.circle.badge.minus': Lucide.UserMinus,
+  'person.crop.circle.badge.exclamationmark': Lucide.UserRoundX,
+  'building.2': Lucide.Building2,
+  'building.2.fill': Lucide.Building2,
+
+  // messaging and alerts
+  bell: Lucide.Bell,
+  'bell.fill': Lucide.Bell,
+  'bubble.left': Lucide.MessageCircle,
+  'bubble.left.and.bubble.right': Lucide.MessagesSquare,
+
+  // system and connectivity
+  'gearshape.fill': Lucide.Settings,
+  'gearshape.2.fill': Lucide.Settings2,
+  lock: Lucide.Lock,
+  'lock.fill': Lucide.Lock,
+  'key.fill': Lucide.Key,
+  'wifi.slash': Lucide.WifiOff,
+
+  // code
+  'chevron.left.forwardslash.chevron.right': Lucide.Code,
+  'arrow.triangle.pull': Lucide.GitPullRequest,
+  'apple.logo': Lucide.Apple,
+};
+
+/** Every SF Symbol name this map knows. Used by the coverage test. */
+export const MAPPED_SYMBOLS = Object.keys(MAP);
+
+export function iconFor(systemName: string): LucideIcon {
+  const icon = MAP[systemName];
+  if (icon) return icon;
+  if (__DEV__) {
+    throw new Error(
+      `[sfToLucide] no Android icon for the SF Symbol "${systemName}". Add it to lib/icons/sfToLucide.ts. ` +
+        `Left unmapped it renders nothing at all on Android, which is invisible in review.`
+    );
+  }
+  return Lucide.Circle;
+}
+
+/**
+ * Renders the lucide icon for an SF Symbol name.
+ *
+ * Prefer this over calling `iconFor` and rendering the result yourself. Assigning the
+ * lookup to a capitalized local and rendering `<Icon />` trips the React Compiler with
+ * "Cannot create components during render", which is an eslint ERROR here and blocks the
+ * commit. The function returns an existing component rather than creating one, but the
+ * rule cannot see that, and this wrapper sidesteps the argument entirely.
+ */
+export function SfIcon({
+  name,
+  size = 19,
+  color,
+}: {
+  name: string;
+  size?: number;
+  color?: string;
+}) {
+  return React.createElement(iconFor(name), { size, color });
+}
