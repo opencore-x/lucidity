@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Platform } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 
 import { useScrollGeometryChange } from '@/lib/ui/modifiers';
@@ -38,10 +39,26 @@ export function useCollapsingTitle(title: string) {
     progress.value = p < 0 ? 0 : p > 1 ? 1 : p;
   });
 
-  const headerTitle = React.useCallback(
+  const collapsed = React.useCallback(
     () => <CollapsedTitle title={title} progress={progress} />,
     [title, progress]
   );
+
+  /**
+   * Android gets no custom title at all, and that is the whole fix rather than a fallback.
+   *
+   * This one is a CROSS-FADE partner: it starts at opacity 0 and is faded in by
+   * `useScrollGeometryChange`, which reports a SwiftUI scroll view's offset and does nothing on
+   * Android. So `progress` stays 0 forever there and the title is invisible — on the Journal
+   * screen the app bar was a back arrow and nothing else, which reads as a screen that forgot to
+   * set a title rather than as one whose title is transparent. It hides best on a short screen,
+   * because there is nothing to scroll that would have revealed it.
+   *
+   * There is nothing to replace it with either: Android has no large title to cross-fade out of,
+   * so `title` on its own is exactly right, and react-native-screens draws it in the Material top
+   * app bar. Eleven screens go through here.
+   */
+  const headerTitle = Platform.OS === 'android' ? undefined : collapsed;
 
   return { scrollModifier, headerTitle };
 }
