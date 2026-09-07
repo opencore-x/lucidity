@@ -24,6 +24,7 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import * as Clipboard from 'expo-clipboard';
 import { useApiKey, useCreateApiKey, useRevokeApiKey } from '@/hooks/useApiKey';
+import { API_KEY_FOOTER } from '@/lib/apiKeyCopy';
 import {
   saveApiKeyToKeychain,
   removeApiKeyFromKeychain,
@@ -34,8 +35,6 @@ const MUTED_GRAY = '#8E8E93';
 const DESTRUCTIVE_RED = '#FF3B30';
 const AMBER = '#F59E0B';
 
-const API_KEY_FOOTER =
-  'Connect AI assistants (Claude Desktop, Cursor) and enable ultra-fast task capture from your iPhone Lock Screen via iOS Shortcuts.';
 
 /**
  * An icon + label action row with a single controlled icon/text gap. The native
