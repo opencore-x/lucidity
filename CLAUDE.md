@@ -577,6 +577,19 @@ calling `closeMenu`, and `toggleMenu` decided open-vs-closed by reading `menuPro
 both re-opened. Keep a separate shared value for where the animation is *heading* and never
 branch on the animated one; that one is for drawing only.
 
+**A config plugin that adds to `AppTheme` matches on the PARENT too, and a mismatch silently
+appends a second theme.** `@expo/config-plugins`' `getAppThemeLightNoActionBarGroup()` returns
+`{name: 'AppTheme', parent: 'Theme.AppCompat.Light.NoActionBar'}`, this app's generated theme is
+`Theme.AppCompat.DayNight.NoActionBar`, and `assignStylesValue` treats a non-match as "not there
+yet" and writes a whole new `<style name="AppTheme">`. Nothing complains at prebuild — the file
+is written, `expo config` is happy, and the duplicate looks plausible if you read it. It dies
+**nine minutes into the Gradle build** at `:app:mergeDebugResources` with `Found item
+Style/AppTheme more than one time`, which names `styles.xml` and not the plugin that wrote it, and
+`styles.xml` is gitignored generated output so there is no diff to look at. Use
+`getAppThemeGroup()`, which matches by name alone. `plugins/withAndroidAccent.js` is the worked
+example. Generalise: after adding any `withAndroidStyles`/`withAndroidColors` plugin, `cat` the
+generated file before starting a build — the whole cost here is finding out late.
+
 **A config plugin's `require` is NOT covered by the CLI's own dependencies — and the failure
 surfaces as an unrelated pod's build script dying.** `plugins/withFreeTeamSigning.js` has always
 done `require('@expo/config-plugins')` while `@lucidity/mobile` never declared it; under pnpm it
@@ -844,6 +857,18 @@ registered routes as missing:
       | sed 's|^app/||;s|\.tsx$||' | grep -v '^_layout\|^+'); do
       grep -qF "name=\"$f\"" app/_layout.tsx || echo "UNREGISTERED: $f"; done
 
+**A cross-fade partner renders at opacity 0 on the platform that never fades it in, and that
+reads as a missing title rather than a transparent one.** `useCollapsingTitle` hands
+`<Stack.Screen>` a `headerTitle` that starts at 0 and is driven by `useScrollGeometryChange`,
+which reports a SwiftUI scroll view's offset and does nothing on Android. So eleven screens had a
+title that was present, correct and invisible — the Journal app bar was a back arrow and nothing
+else. It hides best on a short screen, because there is nothing to scroll that would have shown
+it, and every one of those screens also sets `title`, so they all look configured. Fix is to
+supply no custom `headerTitle` on Android and let the Material top app bar draw `title`. Worth
+generalising: any prop whose value is animated from a platform-specific signal needs an explicit
+"and on the other platform, nothing" branch, because the fallback is not the static version, it
+is the initial value forever.
+
 **A `headerSearchBarOptions` search bar VANISHES on iOS 26 unless you say `placement: 'stacked'`.**
 The default is `placement: 'automatic'`, which older iOS read as the classic bar under the large
 title. iOS 26 reads it as `integrated` and puts the field on the nav bar's TRAILING EDGE — where
@@ -979,6 +1004,15 @@ because the frame is handed to it outright, so two screens with the same code re
 differently. Diagnose by COLOURING the views apart rather than reading the accessibility tree —
 `uiautomator dump` reports "no children" for a view that never rendered and for one that
 rendered at zero height, and cannot tell you which.
+
+Retried on 2026-09-08 in five arrangements — absolutely positioned wrapper, `flex: 1` on both, an
+explicit measured height from the wrapper's `onLayout`, the ScrollView as the Host's only child
+with `flex: 1`, and the same with no `style` prop at all — and every one of them is dead. Colour
+`contentContainerStyle` and nothing paints either, so it is the whole subtree and not just the
+frame; same on a pushed screen and on a tab scene. **But it is NOT a blanket platform limit:**
+`app/(tabs)/(dashboard)/index.tsx` has a working `RefreshControl` and the Dashboard renders fine.
+So the difference is positional, the fix is probably one line, and the way to find it is to diff
+those two trees rather than to try a sixth style.
 
 **Metro's platform extension does not apply to a twin's EXPORTS, so a twin that exports less
 than its original is a landmine.** `JumpRow.android.tsx` re-exported its neutral module by
