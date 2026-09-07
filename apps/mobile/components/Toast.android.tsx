@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePathname } from 'expo-router';
 import { useToastStore } from '@/stores/toastStore';
 import { BAR_RESERVED } from '@/components/tabbar/constants';
+import { ANDROID_ACCENT } from '@/lib/androidTheme';
 
 const PUSHED_ROUTE = /^\/(project|milestone|note|settings)/;
 
@@ -70,5 +71,5 @@ const styles = StyleSheet.create({
   },
   message: { flex: 1, color: '#FFFFFF', fontSize: 14 },
   undo: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 },
-  undoText: { color: '#7EC8FF', fontSize: 14, fontWeight: '600' },
+  undoText: { color: ANDROID_ACCENT.dark, fontSize: 14, fontWeight: '600' },
 });

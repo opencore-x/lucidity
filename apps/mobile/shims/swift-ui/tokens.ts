@@ -1,5 +1,6 @@
 import { COLORS } from '@/lib/theme';
 import { FONTS, NATIVE_FONTS } from '@/lib/fonts';
+import { ANDROID_ACCENT } from '@/lib/androidTheme';
 
 /**
  * Surfaces for the Android fallback rendering of SwiftUI containers.
@@ -33,7 +34,7 @@ export const SURFACES: Record<'dark' | 'light', Surface> = {
     cardRaised: '#2B2930',
     outline: '#49454F',
     separator: '#38343E',
-    accent: '#7EC8FF',
+    accent: ANDROID_ACCENT.dark,
   },
   light: {
     background: COLORS.light.background,
@@ -43,7 +44,7 @@ export const SURFACES: Record<'dark' | 'light', Surface> = {
     cardRaised: '#FFFFFF',
     outline: '#CAC4D0',
     separator: '#E3DEE7',
-    accent: '#0B6BCB',
+    accent: ANDROID_ACCENT.light,
   },
 };
 
