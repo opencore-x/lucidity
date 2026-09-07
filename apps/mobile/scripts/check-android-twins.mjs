@@ -20,7 +20,13 @@ import { join, dirname, resolve, relative } from 'node:path';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const EXTS = ['.android.tsx', '.android.ts', '.tsx', '.ts', '.jsx', '.js'];
-const SWIFT_UI = /from\s+['"]@expo\/ui\/swift-ui/;
+// Only the VIEWS entry point blocks a render. `@expo/ui/swift-ui/modifiers` is pure JS
+// that builds `{$type, ...params}` descriptor objects, and its one native call is
+// `requireNativeModule('ExpoUI')`, which resolves on Android because ExpoUI is registered
+// there too. Nothing consumes the descriptors on Android, so importing them is inert.
+// Counting them made `lib/ui/modifiers.ts` and `lib/ui/font.ts` look like the two biggest
+// problems in the app when neither breaks anything.
+const SWIFT_UI = /from\s+['"]@expo\/ui\/swift-ui['"]/;
 const IMPORT_RE = /(?:from\s+|import\s*\(|require\s*\(\s*)['"]([^'"]+)['"]/g;
 
 const byRoute = process.argv.includes('--routes');
