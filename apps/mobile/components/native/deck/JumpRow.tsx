@@ -86,7 +86,9 @@ export type Destination = {
  * you land and shouldn't make you open a menu to get moving. `MenuPanel`'s list is the superset —
  * it keeps Notes — so the two aren't identical by design.
  */
-const DESTINATIONS: Destination[] = [
+// Exported so `JumpRow.android.tsx` renders the same list rather than keeping a copy that
+// silently drifts the first time a shortcut is added.
+export const DESTINATIONS: Destination[] = [
   { id: 'today', label: 'Today', icon: 'sun.max.fill', href: '/today' },
   { id: 'projects', label: 'Projects', icon: 'folder.fill', href: '/projects' },
   { id: 'milestones', label: 'Milestones', icon: 'flag.fill', href: '/milestones' },
@@ -162,9 +164,7 @@ export function JumpRowContent({
             count={d.count}
             tint={d.tint}
             size={tileSize}
-            onPress={
-              d.onPress ?? (() => router.push(d.href as Parameters<typeof router.push>[0]))
-            }
+            onPress={d.onPress ?? (() => router.push(d.href as Parameters<typeof router.push>[0]))}
           />
         ))}
       </HStack>
@@ -200,15 +200,27 @@ function Squircle({
         // `shape: 'roundedRectangle'` and a following `clipShape` rendered hard square corners —
         // whereas `background(color, shapes.roundedRectangle(...))` is what visibly rounds the
         // attention card, so it's the recipe that's actually known to work here.
-        background(TILE_BG, shapes.roundedRectangle({ cornerRadius: SQUIRCLE_RADIUS, roundedCornerStyle: 'continuous' })),
-        contentShape(shapes.roundedRectangle({ cornerRadius: SQUIRCLE_RADIUS, roundedCornerStyle: 'continuous' })),
+        background(
+          TILE_BG,
+          shapes.roundedRectangle({
+            cornerRadius: SQUIRCLE_RADIUS,
+            roundedCornerStyle: 'continuous',
+          })
+        ),
+        contentShape(
+          shapes.roundedRectangle({
+            cornerRadius: SQUIRCLE_RADIUS,
+            roundedCornerStyle: 'continuous',
+          })
+        ),
         onTapGesture(onPress),
       ]}>
       <HStack modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
         <Image systemName={icon} size={19} color={tint ?? TILE_FG} />
         <Spacer />
         {count ? (
-          <Text modifiers={[font({ size: 15, weight: 'semibold' }), foregroundStyle(CARD_FG_MUTED)]}>
+          <Text
+            modifiers={[font({ size: 15, weight: 'semibold' }), foregroundStyle(CARD_FG_MUTED)]}>
             {String(count)}
           </Text>
         ) : null}
