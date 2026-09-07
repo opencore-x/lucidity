@@ -663,7 +663,7 @@ export default function CodeScreen() {
             // of a bar whose top edge is at `insets.bottom + 44` and drew straight over it. The
             // bar's own `paddingBottom` is the same expression (see LucidTabBar), so this is the
             // two of them agreeing rather than a nudge.
-            bottomInset={BAR_RESERVED + (Platform.OS === 'android' ? insets.bottom : 0)}
+            bottomInset={BAR_RESERVED}
             voice={
               voiceMode && activeRepo && focused
                 ? {

@@ -5,6 +5,7 @@ import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area
 import { LucidProvider, useLucid } from '@/hooks/useLucidAsk';
 import { useFleetAttentionStore, fleetHasNews } from '@/stores/fleetAttentionStore';
 import { LucidTabBar } from '@/components/tabbar/LucidTabBar';
+import { RealBottomInsetProvider } from '@/components/tabbar/barInset';
 import { LucidAccessory } from '@/components/native/LucidAccessory';
 import { VoiceOverlay } from '@/components/native/voice/VoiceOverlay';
 import { TranscriptSheet } from '@/components/native/voice/TranscriptSheet';
@@ -115,7 +116,11 @@ function TabShell() {
 
   return (
     <View style={{ flex: 1 }}>
-      <SafeAreaInsetsContext.Provider value={sceneInsets}>
+      {/* The scenes below get `bottom: 0` so their content bleeds behind the bar, which means
+          nothing inside them can read the real inset any more. Anything reserving the bar's
+          footprint needs it, so it is published separately. See `barInset.tsx`. */}
+      <RealBottomInsetProvider value={realInsets.bottom}>
+        <SafeAreaInsetsContext.Provider value={sceneInsets}>
         <Tabs
           // No per-scene frame-shortening: every scene runs full-height so its content scrolls
           // behind the translucent bar, and each screen reserves the bar's footprint itself (see
@@ -160,7 +165,8 @@ function TabShell() {
               query, and a screen with no slot simply has no button. */}
           <Tabs.Screen name="(team)" />
         </Tabs>
-      </SafeAreaInsetsContext.Provider>
+        </SafeAreaInsetsContext.Provider>
+      </RealBottomInsetProvider>
       <VoiceOverlay />
       <TranscriptSheet />
     </View>
