@@ -19,6 +19,7 @@ import {
 import { FONTS } from '@/lib/fonts';
 import { AUTH_COLORS, AUTH_RIPPLE } from '@/components/native/authTokens';
 import { useAuthSheetStore } from '@/stores/authSheetStore';
+import { signInFollowUp } from '@/lib/auth/signInOutcome';
 
 /**
  * Android twin of the sign-in step.
@@ -28,10 +29,10 @@ import { useAuthSheetStore } from '@/stores/authSheetStore';
  * `AuthTextField`'s twin reads exactly the same descriptors the SwiftUI field does. Only the
  * layout changes — plain views for the stacks, since `@expo/ui`'s are SwiftUI.
  *
- * Note what deliberately has NOT changed: this instance requires a second factor for password
- * sign-in and there is no step here for one, so the password path cannot complete. That is
- * tracked separately and is not a thing to fix in a port. `lib/auth/devTicketSignIn.ts` is how
- * an emulator gets past it.
+ * This instance requires a second factor for password sign-in, which used to mean the password
+ * path could not complete at all. It can now: a `needs_second_factor` status hands off to
+ * `second-factor-form`. `lib/auth/devTicketSignIn.ts` is still how an emulator signs in, for its
+ * own reason (adb cannot drive a form sitting behind the soft keyboard), not for want of a step.
  */
 export function SignInForm() {
   const { signIn, setActive, isLoaded } = useSignIn();
@@ -57,7 +58,17 @@ export function SignInForm() {
         await setActive({ session: attempt.createdSessionId });
         return;
       }
-      console.error(JSON.stringify(attempt, null, 2));
+      // Anything else used to be a `console.error` and nothing on screen, which is why email
+      // sign-in appeared to do nothing at all on an instance that asks for a second factor.
+      // `signInFollowUp` reads the status Clerk actually returned: a factor we can collect a
+      // code for becomes the next step, and everything else becomes a sentence.
+      const follow = signInFollowUp(attempt);
+      if (follow.kind === 'second-factor') {
+        setError(null);
+        go('second-factor');
+        return;
+      }
+      setError(follow.message);
     } catch (err) {
       // See https://go.clerk.com/mRUDrIe for more info on error handling
       if (err instanceof Error) setError(err.message);
@@ -65,7 +76,7 @@ export function SignInForm() {
     } finally {
       setBusy(false);
     }
-  }, [isLoaded, busy, signIn, setActive, email, password]);
+  }, [isLoaded, busy, signIn, setActive, email, password, go]);
 
   const onForgot = React.useCallback(() => {
     // Hand over whatever was typed so the next step isn't asking for it again.

@@ -6,6 +6,8 @@ import { create } from 'zustand';
  */
 export type AuthStep =
   | 'sign-in'
+  /** Only ever reached from a `needs_second_factor` status. See `second-factor-form.tsx`. */
+  | 'second-factor'
   | 'sign-up'
   | 'verify-email'
   | 'forgot-password'
@@ -22,7 +24,7 @@ interface AuthSheetState {
 }
 
 /**
- * The five signed-out forms used to be five routes. They are one bottom sheet now, so
+ * The signed-out forms used to be five routes. They are one bottom sheet now, so
  * something has to hold which one is up and the email they hand each other — that is
  * this store, standing in for the route params the push-based flow was using.
  *

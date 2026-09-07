@@ -15,6 +15,7 @@ import {
   frame,
 } from '@/lib/ui/modifiers';
 import { useAuthSheetStore } from '@/stores/authSheetStore';
+import { signInFollowUp } from '@/lib/auth/signInOutcome';
 
 const MUTED_GRAY = '#8E8E93';
 
@@ -42,7 +43,17 @@ export function SignInForm() {
         await setActive({ session: attempt.createdSessionId });
         return;
       }
-      console.error(JSON.stringify(attempt, null, 2));
+      // Anything else used to be a `console.error` and nothing on screen, which is why email
+      // sign-in appeared to do nothing at all on an instance that asks for a second factor.
+      // `signInFollowUp` reads the status Clerk actually returned: a factor we can collect a
+      // code for becomes the next step, and everything else becomes a sentence.
+      const follow = signInFollowUp(attempt);
+      if (follow.kind === 'second-factor') {
+        setError(null);
+        go('second-factor');
+        return;
+      }
+      setError(follow.message);
     } catch (err) {
       // See https://go.clerk.com/mRUDrIe for more info on error handling
       if (err instanceof Error) setError(err.message);
@@ -50,7 +61,7 @@ export function SignInForm() {
     } finally {
       setBusy(false);
     }
-  }, [isLoaded, busy, signIn, setActive, email, password]);
+  }, [isLoaded, busy, signIn, setActive, email, password, go]);
 
   const onForgot = React.useCallback(() => {
     // Hand over whatever was typed so the next step isn't asking for it again.

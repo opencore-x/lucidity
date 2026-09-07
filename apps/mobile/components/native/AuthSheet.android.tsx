@@ -10,13 +10,14 @@ import {
 import { AUTH_COLORS } from '@/components/native/authTokens';
 import { useAuthSheetStore } from '@/stores/authSheetStore';
 import { SignInForm } from '@/components/sign-in-form';
+import { SecondFactorForm } from '@/components/second-factor-form';
 import { SignUpForm } from '@/components/sign-up-form';
 import { VerifyEmailForm } from '@/components/verify-email-form';
 import { ForgotPasswordForm } from '@/components/forgot-password-form';
 import { ResetPasswordForm } from '@/components/reset-password-form';
 
 /**
- * Android twin of the five signed-out forms in one bottom sheet.
+ * Android twin of the signed-out forms in one bottom sheet.
  *
  * The iOS notes hold unchanged: they were five routes (sign-in pushed forgot-password pushed
  * reset-password, sign-up presented as a modal that pushed verify-email), each one replacing the
@@ -105,7 +106,7 @@ export function AuthSheet() {
       backgroundStyle={styles.sheet}
       handleIndicatorStyle={styles.handle}
       // Each step is a different height, and a sheet that sizes to its contents is what makes
-      // swapping them read as one sheet changing rather than five sheets.
+      // swapping them read as one sheet changing rather than several sheets.
       enableDynamicSizing
       keyboardBehavior="interactive"
       keyboardBlurBehavior="restore"
@@ -121,6 +122,7 @@ export function AuthSheet() {
         bounces={false}
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 16 }]}>
         {step === 'sign-in' ? <SignInForm /> : null}
+        {step === 'second-factor' ? <SecondFactorForm /> : null}
         {step === 'sign-up' ? <SignUpForm /> : null}
         {step === 'verify-email' ? <VerifyEmailForm /> : null}
         {step === 'forgot-password' ? <ForgotPasswordForm /> : null}
