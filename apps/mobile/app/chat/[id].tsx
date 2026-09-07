@@ -151,12 +151,24 @@ export default function ThreadScreen() {
 
   // The composer floats a home-indicator's height above the bottom while the keyboard is
   // down, and sits flush on the keys while it's up — the keyboard already covers that
-  // space, so keeping the inset there would leave a dead band under the glass. Same
-  // pattern (and the same `will` events, which lead the animation) as the Lucid chat.
+  // space, so keeping the inset there would leave a dead band under the glass.
+  //
+  // iOS gets the `will` events, which lead the animation so the inset eases out in step with
+  // the keys. Android never fires them at all: it only has `did`, so subscribing to `will`
+  // there left `keyboardUp` stuck false for the life of the screen and the inset was never
+  // dropped. Nothing visibly broke, because `TaskComposer.android` measures its own overlap
+  // and lifted the bar correctly regardless — the inset just stayed as dead space behind the
+  // keys. This is a ROUTE, so it can't have a `.android.tsx` twin (`require.context` has no
+  // platform filter and the twin would ship in the iOS bundle); the branch lives here instead.
   const [keyboardUp, setKeyboardUp] = React.useState(false);
   React.useEffect(() => {
-    const show = Keyboard.addListener('keyboardWillShow', () => setKeyboardUp(true));
-    const hide = Keyboard.addListener('keyboardWillHide', () => setKeyboardUp(false));
+    const ios = Platform.OS === 'ios';
+    const show = Keyboard.addListener(ios ? 'keyboardWillShow' : 'keyboardDidShow', () =>
+      setKeyboardUp(true),
+    );
+    const hide = Keyboard.addListener(ios ? 'keyboardWillHide' : 'keyboardDidHide', () =>
+      setKeyboardUp(false),
+    );
     return () => {
       show.remove();
       hide.remove();
