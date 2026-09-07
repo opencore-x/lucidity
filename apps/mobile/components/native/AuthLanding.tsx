@@ -10,6 +10,7 @@ import { SocialConnections } from '@/components/social-connections';
 import { PrimaryButton, AuthLink } from '@/components/native/AuthForm';
 import { AuthSheet } from '@/components/native/AuthSheet';
 import { useAuthSheetStore, type AuthStep } from '@/stores/authSheetStore';
+import { useDevTicketSignIn } from '@/lib/auth/devTicketSignIn';
 
 const MUTED_GRAY = '#A1A1AA';
 const HERO_SIZE = 240;
@@ -39,6 +40,9 @@ const HERO = require('@/assets/images/splash.png');
  * need the trick, and the blend does no harm to one.
  */
 export function AuthLanding({ initialStep }: { initialStep?: AuthStep }) {
+  // Development only, and compiled out otherwise: lets `scripts/dev-signin.sh` sign a
+  // simulator or emulator in over a deep link, instead of driving this form through adb.
+  useDevTicketSignIn();
   const insets = useSafeAreaInsets();
   const largeScreen = useIsLargeScreen();
   const open = useAuthSheetStore((s) => s.open);
