@@ -109,6 +109,7 @@ const MAP: Record<string, LucideIcon> = {
   'person.crop.circle.badge.plus': Lucide.UserPlus,
   'person.crop.circle.badge.minus': Lucide.UserMinus,
   'person.crop.circle.badge.exclamationmark': Lucide.UserRoundX,
+  'person.crop.circle.badge.checkmark': Lucide.UserRoundCheck,
   'building.2': Lucide.Building2,
   'building.2.fill': Lucide.Building2,
 
@@ -160,6 +161,7 @@ const MAP: Record<string, LucideIcon> = {
   'mic.circle.fill': Lucide.Mic,
   'exclamationmark.triangle': Lucide.TriangleAlert,
   'bell.badge': Lucide.BellDot,
+  'clock.badge.exclamationmark': Lucide.ClockAlert,
   // Three more that only ever appear inside a ternary, so nothing saw them until the checker
   // learned to read expressions.
   'person.crop.circle.fill': Lucide.CircleUserRound,

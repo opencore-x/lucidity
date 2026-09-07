@@ -115,6 +115,44 @@ function exportDrift() {
  * now, and the strictness lives here instead — caught before it ships, without taking a screen
  * with it.
  */
+/**
+ * Symbols that reach `systemName` through a lookup table rather than a literal.
+ *
+ * `systemName={KIND_ICON[item.kind]}` is invisible to every pattern above, and the table it
+ * reads is an ordinary const object several screens up the file. Two of `notifications.tsx`'s
+ * four kind icons were unmapped for the whole port and drew a bare dot on Android, with the
+ * checker reporting a clean run — which is worse than not checking, because the clean run is
+ * what you believe.
+ *
+ * Resolved rather than guessed: find the identifier actually indexed at a `systemName` /
+ * `systemImage` site, then read that identifier's own declaration in the same file. A table
+ * named for icons whose values are not symbols is not a thing, but a file full of dotted
+ * strings very much is, so keying off the use site is what keeps this from reporting
+ * `expo-router` as a missing icon.
+ */
+function symbolsFromLookupMaps(text) {
+  const out = new Set();
+  const names = new Set(
+    [...text.matchAll(/(?:systemName|systemImage|name)=\{([A-Z][A-Za-z0-9_]*)\s*\[/g)].map(
+      (m) => m[1]
+    )
+  );
+  for (const name of names) {
+    const start = text.search(new RegExp(`const\\s+${name}\\s*=\\s*\\{`));
+    if (start < 0) continue;
+    const open = text.indexOf('{', start);
+    let depth = 0;
+    let end = open;
+    for (; end < text.length; end++) {
+      if (text[end] === '{') depth++;
+      else if (text[end] === '}' && --depth === 0) break;
+    }
+    for (const m of text.slice(open, end).matchAll(/:\s*'([a-z0-9]+(?:\.[a-z0-9]+)*)'/g))
+      out.add(m[1]);
+  }
+  return out;
+}
+
 function unmappedSymbols() {
   const src = readFileSync(join(ROOT, 'lib/icons/sfToLucide.ts'), 'utf8');
   const mapped = new Set([
@@ -148,6 +186,8 @@ function unmappedSymbols() {
           // A ternary pattern captures both branches, so take every group it filled.
           for (const sym of m.slice(1))
             if (sym && !used.has(sym)) used.set(sym, relative(ROOT, file));
+      for (const sym of symbolsFromLookupMaps(text))
+        if (!used.has(sym)) used.set(sym, relative(ROOT, file));
     }
   }
   return [...used].filter(([sym]) => !mapped.has(sym));
