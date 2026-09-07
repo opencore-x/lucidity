@@ -13,6 +13,7 @@
     "clean": "rm -rf .expo node_modules",
     "check-types": "tsc --noEmit",
     "lint": "expo lint",
+    "check-android": "node scripts/check-android-twins.mjs",
     "test": "tsx --test --test-force-exit --test-timeout=30000 \"lib/**/*.test.ts\" \"hooks/**/*.test.ts\""
   },
   "dependencies": {
