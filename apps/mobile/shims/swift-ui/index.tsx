@@ -929,12 +929,38 @@ List.ForEach = function ListForEach({ children }: Common) {
   return <>{children}</>;
 };
 
+/**
+ * A Section's rows, flattened through fragments.
+ *
+ * `React.Children.toArray` flattens arrays but treats a fragment as ONE child, and both of the
+ * ways this app produces a run of rows go through a fragment: `List.ForEach`, which renders
+ * one, and a plain `<>...</>` around a conditional group. So a `ForEach` of forty tasks arrived
+ * as a single child and got a single padded cell with no separators, while the `.map` branch
+ * beside it on the same screen got forty proper cells. Two layouts on one screen depending on
+ * which branch ran, which reads as a styling bug rather than a flattening one.
+ */
+function sectionRows(children: React.ReactNode, depth = 0): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  for (const child of React.Children.toArray(children)) {
+    if (!child) continue;
+    const isGroup =
+      React.isValidElement(child) &&
+      (child.type === React.Fragment || child.type === List.ForEach || child.type === Group);
+    if (isGroup && depth < 4) {
+      out.push(...sectionRows((child.props as { children?: React.ReactNode }).children, depth + 1));
+    } else {
+      out.push(child);
+    }
+  }
+  return out;
+}
+
 export function Section({ title, header, footer, children, modifiers }: Common & { title?: string; header?: React.ReactNode; footer?: React.ReactNode }) {
   const s = useSurface();
   const i = useInterpreted(modifiers);
   const style = React.useContext(ListStyleContext);
   const grouped = style === 'insetGrouped' || style === 'grouped' || style === 'automatic';
-  const rows = React.Children.toArray(children).filter(Boolean);
+  const rows = sectionRows(children);
 
   return (
     <View style={[{ marginTop: i.sectionTopMargin ?? 18 }, i.view]}>
