@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert, View } from 'react-native';
+import { Alert, Platform, View } from 'react-native';
 import type { WorkspaceMode } from '@lucidity/shared';
 import { Stack, useFocusEffect, useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -657,7 +657,13 @@ export default function CodeScreen() {
             // Just the bar's height above the home indicator — ChatSurface's full-height Host
             // already insets its content by the home-indicator safe area, so the full clearance
             // would double-count it and float the composer a gap above the bar.
-            bottomInset={BAR_RESERVED}
+            //
+            // Only a SwiftUI Host does that. On Android `Host` is the fallback shim, which is a
+            // plain `<View>` and knows nothing about the safe area, so the composer cleared 44pt
+            // of a bar whose top edge is at `insets.bottom + 44` and drew straight over it. The
+            // bar's own `paddingBottom` is the same expression (see LucidTabBar), so this is the
+            // two of them agreeing rather than a nudge.
+            bottomInset={BAR_RESERVED + (Platform.OS === 'android' ? insets.bottom : 0)}
             voice={
               voiceMode && activeRepo && focused
                 ? {
