@@ -26,7 +26,9 @@ const EXTS = ['.android.tsx', '.android.ts', '.tsx', '.ts', '.jsx', '.js'];
 // there too. Nothing consumes the descriptors on Android, so importing them is inert.
 // Counting them made `lib/ui/modifiers.ts` and `lib/ui/font.ts` look like the two biggest
 // problems in the app when neither breaks anything.
-const SWIFT_UI = /from\s+['"]@expo\/ui\/swift-ui['"]/;
+// `import type { ... } from '@expo/ui/swift-ui'` is erased before the bundle, so it never
+// reaches Android and must not count. A value import on the same path does.
+const SWIFT_UI = /(?<!import\s+type\s*\{[^}]{0,400}\}\s*)from\s+['"]@expo\/ui\/swift-ui['"]/;
 const IMPORT_RE = /(?:from\s+|import\s*\(|require\s*\(\s*)['"]([^'"]+)['"]/g;
 
 const byRoute = process.argv.includes('--routes');
@@ -47,7 +49,8 @@ function resolveImport(spec, fromFile) {
   else if (spec.startsWith('.')) base = resolve(dirname(fromFile), spec);
   else return null; // node_modules, not ours to twin
   for (const ext of EXTS) if (existsSync(base + ext)) return base + ext;
-  for (const ext of EXTS) if (existsSync(join(base, 'index' + ext))) return join(base, 'index' + ext);
+  for (const ext of EXTS)
+    if (existsSync(join(base, 'index' + ext))) return join(base, 'index' + ext);
   return null;
 }
 
@@ -57,7 +60,9 @@ function hasAndroidTwin(file) {
   return EXTS.some((e) => e.startsWith('.android') && existsSync(stem + e));
 }
 
-const routes = walk(join(ROOT, 'app')).filter((f) => !/\/\+|\/_layout\./.test(f) || /_layout\./.test(f));
+const routes = walk(join(ROOT, 'app')).filter(
+  (f) => !/\/\+|\/_layout\./.test(f) || /_layout\./.test(f)
+);
 const unsafe = new Map(); // file -> Set of routes that reach it
 const seen = new Set();
 
@@ -86,11 +91,15 @@ for (const route of routes) {
 }
 
 if (unsafe.size === 0) {
-  console.log('check-android-twins: clean, every SwiftUI module reachable from a route has an Android twin');
+  console.log(
+    'check-android-twins: clean, every SwiftUI module reachable from a route has an Android twin'
+  );
   process.exit(0);
 }
 
-console.log(`check-android-twins: ${unsafe.size} module(s) import @expo/ui/swift-ui with no .android twin\n`);
+console.log(
+  `check-android-twins: ${unsafe.size} module(s) import @expo/ui/swift-ui with no .android twin\n`
+);
 if (byRoute) {
   const routeMap = new Map();
   for (const [file, { routes: rs }] of unsafe)
@@ -100,10 +109,15 @@ if (byRoute) {
     for (const f of files.sort()) console.log(`      ${f}`);
   }
 } else {
-  const rows = [...unsafe].map(([file, { routes: rs }]) => ({ file: relative(ROOT, file), n: rs.size }));
+  const rows = [...unsafe].map(([file, { routes: rs }]) => ({
+    file: relative(ROOT, file),
+    n: rs.size,
+  }));
   rows.sort((a, b) => b.n - a.n || a.file.localeCompare(b.file));
   for (const { file, n } of rows) console.log(`  ${String(n).padStart(3)} route(s)  ${file}`);
-  console.log('\n  Sorted by how many routes each one blanks, so the top of the list is the leverage.');
+  console.log(
+    '\n  Sorted by how many routes each one blanks, so the top of the list is the leverage.'
+  );
   console.log('  Re-run with --routes to see it grouped the other way.');
 }
 process.exit(1);

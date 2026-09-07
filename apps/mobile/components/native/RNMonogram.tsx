@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Image, Text, View } from 'react-native';
-import { colorFor, initialsFor } from '@/components/native/Monogram';
+import { colorFor, initialsFor } from '@/components/native/monogramIdentity';
 
 /**
  * `Monogram` for screens built from React Native views rather than SwiftUI.
@@ -49,9 +49,7 @@ export function RNMonogram({
       }}>
       {/* An explicit colour: RN's default Text colour is flat black, not the adaptive
           label, so white here is doing real work rather than restating a default. */}
-      <Text style={{ color: '#FFFFFF', fontSize: size * 0.42, fontWeight: '600' }}>
-        {initials}
-      </Text>
+      <Text style={{ color: '#FFFFFF', fontSize: size * 0.42, fontWeight: '600' }}>{initials}</Text>
     </View>
   );
 }

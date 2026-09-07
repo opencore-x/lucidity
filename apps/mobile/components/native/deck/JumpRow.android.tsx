@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SfIcon } from '@/lib/icons/sfToLucide';
-import { CARD_BG, CARD_FG, CARD_FG_MUTED } from './CardShell';
+import { CARD_BG, CARD_FG, CARD_FG_MUTED } from './cardTokens';
 import {
   SQUIRCLE_SIZE,
   SQUIRCLE_PADDING,
@@ -11,7 +11,7 @@ import {
   JUMP_ROW_HEIGHT,
   DESTINATIONS,
   type Destination,
-} from './JumpRow';
+} from './destinations';
 
 export {
   SQUIRCLE_SIZE,
@@ -22,7 +22,7 @@ export {
   CAPTURE_DESTINATIONS,
   DESTINATIONS,
   type Destination,
-} from './JumpRow';
+} from './destinations';
 
 /**
  * Android twin of the shortcut row under the Deck. The destination list itself is imported

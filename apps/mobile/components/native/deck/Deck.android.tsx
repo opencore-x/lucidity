@@ -2,7 +2,7 @@ import * as React from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import type { DeckPage } from './types';
 
-export { DECK_ASPECT, preferredDeckHeight } from './Deck';
+export { DECK_ASPECT, preferredDeckHeight } from './deckLayout';
 
 /**
  * Android twin of the Deck, the horizontally paged card surface on the Dashboard.

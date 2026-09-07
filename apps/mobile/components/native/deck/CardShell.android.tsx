@@ -1,12 +1,13 @@
 import * as React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { SfIcon } from '@/lib/icons/sfToLucide';
-import { CARD_BG, CARD_RADIUS, CARD_FG_MUTED, CARD_FG_FAINT } from './CardShell';
+import { CARD_BG, CARD_RADIUS, CARD_FG_MUTED, CARD_FG_FAINT } from './cardTokens';
 
-// Re-exported rather than redefined. Cards import CARD_FG and friends from this module, and
-// on Android this file IS the module, so they have to be reachable here; taking them from the
-// iOS file keeps one definition and stops the two surfaces drifting apart.
-export { CARD_BG, CARD_RADIUS, CARD_FG, CARD_FG_MUTED, CARD_FG_FAINT } from './CardShell';
+// Re-exported because cards import CARD_FG and friends from this module, and on Android this
+// file IS the module. They come from the neutral `cardTokens`, NOT from './CardShell': Metro
+// resolves the platform extension first, so that specifier would resolve back to this file and
+// recurse until the stack blows.
+export * from './cardTokens';
 
 /**
  * Android twin of the Deck card surface.
