@@ -12,6 +12,10 @@ declare module 'markdown-it' {
     level: number;
     /** [lineStart, lineEnd) of the block's source, or null for inline/generated tokens. */
     map: [number, number] | null;
+    /** `[name, value]` pairs, or null when the token carries none. The Android MarkdownView
+     *  reads `href` off a `link_open` so a link can actually be tapped; iOS never needs this
+     *  because SwiftUI's own markdown renderer handles the whole inline span. */
+    attrs?: [string, string][] | null;
     children: MarkdownItToken[] | null;
   }
 
