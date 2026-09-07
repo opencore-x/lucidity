@@ -915,6 +915,29 @@ under `components/`, and any `app/*.android.tsx` is a one-line re-export. Relate
 file: an `.android.tsx` route with **no base `.tsx` sibling** throws at boot on Android
 (`getRoutesCore.js:752`) while disappearing silently on iOS.
 
+**A `.android.tsx` file CANNOT import its own base name — it imports itself.** Metro resolves
+the platform extension first, so `CardShell.android.tsx` doing `import { CARD_BG } from
+'./CardShell'` resolves back to `CardShell.android.tsx` and the module recurses until the stack
+blows. It surfaces as `RangeError: Maximum call stack size exceeded` with the red box pointing at
+the twin's own first line, which reads like a render loop or a bad hook, and the import that
+caused it looks completely ordinary. Worse when a third file is involved: `RNMonogram` imports
+`colorFor` from `Monogram`, so on Android `Monogram.android.tsx` importing `./Monogram` got a
+cycle rather than a self-reference, and the twin imported the component that renders it. Four
+twins had this on 2026-09-07. The fix is a neutral module with no twin of its own that both sides
+import (`cardTokens.ts`, `deckLayout.ts`, `destinations.ts`, `monogramIdentity.ts` are the worked
+examples). That also means one destination list and one colour palette instead of copies that
+drift. Rule: when you write `X.android.tsx`, anything it needs from `X.tsx` has to move to a
+third file first.
+
+**`Unable to get the view config for HStackView` is logged at MODULE LOAD, not at render, so it
+does not mean the screen you are looking at is broken.** `@expo/ui`'s components call
+`requireNativeViewManager` at module scope, so merely importing one anywhere in the graph logs
+the warning on Android even if it is never rendered. Chasing those warnings leads you to files
+that are fine. The signal that something actually rendered is the red box (`Can't find
+ViewManager ...`), and in a release build there is no red box at all. Also note the red box's
+stack is the native Choreographer frame, not a JS component stack, so it names no component of
+yours — `pnpm check-android` is the tool for that question, not the logs.
+
 **The universal `@expo/ui` API cannot carry an existing iOS list screen, and `Icon` renders
 nothing on Android.** Both read as the obvious cross-platform bridge and both fail quietly.
 `universal/List/types.ts` is `{children, onRefresh, testID}` and does **not** extend
