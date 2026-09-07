@@ -1,6 +1,6 @@
 import { useSSO, type StartSSOFlowParams } from '@clerk/clerk-expo';
 import { Asset } from 'expo-asset';
-import * as AuthSession from 'expo-auth-session';
+import { ssoRedirectUrl } from '@/lib/auth/redirect';
 import * as WebBrowser from 'expo-web-browser';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useLocalAssetUri } from '@/hooks/useLocalAssetUri';
@@ -65,7 +65,7 @@ export function SocialConnections() {
       try {
         const { createdSessionId, setActive } = await startSSOFlow({
           strategy,
-          redirectUrl: AuthSession.makeRedirectUri(),
+          redirectUrl: ssoRedirectUrl(),
         });
 
         if (createdSessionId && setActive) {
