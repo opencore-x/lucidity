@@ -4,7 +4,7 @@
 #   scripts/dev-signin.sh <email-or-user-id> [android|ios]
 #
 # Mints a Clerk sign-in token with CLERK_SECRET_KEY and hands it to the app as
-# `lucidity://dev-signin?ticket=...`, which `lib/auth/devTicketSignIn.ts` consumes. The ticket
+# `lucidity:///?dev_ticket=...`, which `lib/auth/devTicketSignIn.ts` consumes. The ticket
 # strategy completes in one call, so it also sidesteps this instance's second-factor
 # requirement, which the app has no UI for.
 set -euo pipefail
@@ -36,7 +36,10 @@ const who = process.argv[1];
 })();
 " "$WHO" 2>/dev/null | tail -1)
 
-URL="lucidity://dev-signin?ticket=$TICKET"
+# On the root path, not a path of its own: expo-router routes whatever comes in, so
+# `lucidity://dev-signin` lands on "Oops! This screen doesn't exist" with a valid session
+# behind it. The root is a real route and ignores a query parameter it does not know.
+URL="lucidity:///?dev_ticket=$TICKET"
 
 if [ "$PLATFORM" = "ios" ]; then
   xcrun simctl openurl booted "$URL"
