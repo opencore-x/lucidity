@@ -3,6 +3,12 @@ import Animated, { FadeInDown, FadeOutUp } from 'react-native-reanimated';
 import { Button, Host, HStack, Image, ProgressView, Text as UIText } from '@expo/ui/swift-ui';
 import { buttonStyle, glassEffect, padding, font } from '@/lib/ui/modifiers';
 import { hostLabel, hostLabelAtStart } from '@/lib/hostLabel';
+import type { ConnState } from './connState';
+
+// The state machine lives in `connState.ts` so the Android twin can share it rather than keep a
+// second copy of the debounce — see the note there. Re-exported so every call site keeps
+// importing these from this module.
+export { connStateOf, useStableConnState, type ConnState } from './connState';
 
 const WARN = '#FF9F0A';
 const DANGER = '#FF6B6B';
@@ -10,48 +16,6 @@ const DANGER = '#FF6B6B';
 // Gap below the transparent nav bar. The toast rides at the top, centered, so it stays
 // clear of the composer — a taller/stacked composer or the keyboard can't collide with it.
 const GAP = 8;
-
-export type ConnState =
-  | 'healthy'
-  | 'connecting'
-  | 'daemonOffline'
-  | 'unauthorized'
-  | 'unreachable'
-  | 'otherDevice';
-
-/** Collapse the raw socket/presence signals into one status the UI can debounce + render. */
-export function connStateOf(
-  status: string,
-  daemonConnected: boolean,
-  closeCode: number | null,
-  yielded?: string | null,
-): ConnState {
-  if (status === 'open' && daemonConnected) return 'healthy'; // socket up AND daemon in the room
-  // Parked for another device (#221) — has to outrank everything below, or the moment before
-  // the socket actually closes reads as an ordinary 'connecting' and the toast says we're
-  // still trying. We aren't: nothing happens here until the human taps Use here.
-  if (yielded) return 'otherDevice';
-  if (status === 'connecting') return 'connecting';
-  if (status === 'open') return 'daemonOffline'; // our socket's up, but the Mac's daemon isn't
-  if (closeCode === 4401) return 'unauthorized';
-  return 'unreachable';
-}
-
-/**
- * Debounce the connection state so a sub-second blip — the daemon restarting, a brief
- * Wi‑Fi hiccup, a reconnect — doesn't flash the toast. The UI only reflects a state once
- * it has held for `ms`; while the socket flaps faster than that, the last stable state
- * stays put. Starts 'healthy' so a fast cold-launch connect never flashes anything.
- */
-export function useStableConnState(live: ConnState, ms = 600): ConnState {
-  const [stable, setStable] = React.useState<ConnState>('healthy');
-  React.useEffect(() => {
-    if (live === stable) return;
-    const t = setTimeout(() => setStable(live), ms);
-    return () => clearTimeout(t);
-  }, [live, stable, ms]);
-  return stable;
-}
 
 /**
  * Connection status as a small floating Liquid Glass capsule (native iOS 26 `glassEffect`),
