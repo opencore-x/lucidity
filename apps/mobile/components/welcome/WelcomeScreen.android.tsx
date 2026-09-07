@@ -12,6 +12,7 @@ import {
 import { Stack, useRouter } from 'expo-router';
 import { Bell, CircleCheck } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ANDROID_ACCENT } from '@/lib/androidTheme';
 import { RNMonogram } from '@/components/native/RNMonogram';
 import { useNavPrefsStore } from '@/stores/navPrefsStore';
 import { useDiscoverableOrganizations } from '@/hooks/useOrganizations';
@@ -40,7 +41,7 @@ const C = {
   outline: '#2A2A2E',
   text: '#FFFFFF',
   muted: '#9A9AA0',
-  accent: '#7EC8FF',
+  accent: ANDROID_ACCENT.dark,
   onAccent: '#00131F',
 };
 
