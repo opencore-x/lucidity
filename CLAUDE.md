@@ -952,6 +952,54 @@ call sites (78 distinct names) need a hand-picked Android icon. Check the props 
 component against the modifiers the iOS screen actually uses before assuming a shared component
 is a migration path.
 
+**A `refreshControl` collapses a ScrollView to zero height on Android, and the screen reads as
+"no data" rather than as a layout bug.** React Native does not hand the style to the ScrollView
+there: it wraps it in an `AndroidSwipeRefreshLayout` and splits the style in two
+(`ScrollView.js`, the `Platform.OS === 'android'` branch), sending every layout prop to the
+wrapper and the rest to the scroll view. The scroll view inside then measures zero however you
+ask it to fill — `flex: 1`, an absolutely positioned parent, a definite height, none of it
+works. Symptom: the query resolves, the components run, and the content area is empty. It bites
+selectively, which is the confusing part: a List inside a ZStack with an explicit frame is fine
+because the frame is handed to it outright, so two screens with the same code render
+differently. Diagnose by COLOURING the views apart rather than reading the accessibility tree —
+`uiautomator dump` reports "no children" for a view that never rendered and for one that
+rendered at zero height, and cannot tell you which.
+
+**Metro's platform extension does not apply to a twin's EXPORTS, so a twin that exports less
+than its original is a landmine.** `JumpRow.android.tsx` re-exported its neutral module by
+listing names by hand and missed `squircleFootprint`; the Tasks screen imports it, got
+`undefined`, and died with `TypeError: undefined is not a function` pointing at a line of
+arithmetic that was perfectly correct. Match the iOS file's `export *` rather than enumerating.
+`pnpm check-android` reports this now, along with any SF Symbol the lucide map does not know.
+
+**An SF Symbol that throws takes the screen with it.** `iconFor` used to throw in `__DEV__` on
+an unmapped name, on the theory that a silent hole is worse than a loud failure. It is not:
+`tray.fill` blanked the entire Tasks screen, and a blank screen is far harder to read than a
+missing glyph. The lookup warns and draws a dot; `pnpm check-android` is where the strictness
+lives now, sweeping every `systemName`, `systemImage` and Destination `icon:` in the app.
+
+**expo-blur on Android needs a `blurTarget`, and without one it silently draws nothing.** It
+warns once and falls back to no blur at all, so `experimentalBlurMethod` on its own changes
+nothing — the tab bar stayed transparent enough to read the Code screen's composer through it.
+Wiring a target means threading a ref from every screen's content up to a bar that floats over
+all of them. Android gets a tonal surface instead, which is the Material idiom anyway.
+
+**`adb shell input text` reloads a React Native dev build if the string contains two "r"s.**
+`input` injects raw key events and `DoubleTapReloadRecognizer` reloads on two `KEYCODE_R` inside
+200ms whenever an EditText does NOT have focus. So a tap that missed its field does not fail
+quietly, it restarts the app, and the symptom is a white screen a few seconds later that reads
+like a crash. Two more traps in the same job: `uiautomator dump` covers the app window only, so
+once the soft keyboard is up a tap aimed at a field underneath lands on a keyboard key instead
+(that is how a password ended up appended to an email address with a stray "v" between them),
+and BACK closes a bottom sheet rather than the keyboard. `scripts/dev-signin.sh <email>` exists
+so none of this has to be driven by hand: it mints a Clerk sign-in token and deep-links it in.
+
+**The emulator boots from a snapshot, so app state can silently rewind.** `adb shell pm list
+packages` coming back empty is not a failed install — it is a quickboot snapshot taken before
+the install being restored over it. Boot with `-no-snapshot` so writes land in
+`userdata-qemu.img`, and take a named snapshot of a good state (`adb emu avd snapshot save
+signed-in`) so it can be restored in seconds instead of signing in again.
+
 **A daemon fix on `main` is not necessarily a daemon fix that is RUNNING.** launchd loads
 `apps/daemon/dist/index.js`, nothing rebuilds it, and a stale `dist` reports nothing — the daemon
 starts fine, connects to the room fine, and quietly answers with months-old behaviour. On
