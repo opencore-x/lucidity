@@ -1,6 +1,6 @@
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { type SharedValue, useAnimatedStyle } from 'react-native-reanimated';
 import MaskedView from '@react-native-masked-view/masked-view';
 import { COLORS } from './constants';
@@ -50,18 +50,24 @@ export default function GlassMaterial({ children, style, borderRadius = 32 }: Gl
         style,
       ]}
       collapsable={false}>
-      {/* `experimentalBlurMethod` is Android-only and it is the difference between a bar that
-          looks like glass and one that looks transparent. Without it expo-blur draws a plain
-          semi-transparent overlay on Android — no blur at all — and since the fill gradient
-          on top is only 11% white, all that is left is a faint tint over whatever is behind.
-          The `Sdk31Plus` variant falls back to no blur on old Android rather than paying the
-          performance cost the library warns about there. */}
-      <BlurView
-        tint="dark"
-        intensity={40}
-        experimentalBlurMethod="dimezisBlurViewSdk31Plus"
-        style={fill}
-      />
+      {/* Android gets a tonal surface where iOS gets glass, and the bar needs one or the other
+          or it reads as transparent: the fill gradient below is 11% white, so with nothing
+          behind it you could read the Code screen's composer straight through the tab bar.
+
+          Not blur. expo-blur's Android path needs a `blurTarget` naming the view to sample, and
+          without one it warns and silently falls back to no blur at all — so
+          `experimentalBlurMethod` on its own changes nothing. Wiring a target would mean
+          threading a ref from every screen's content up to a bar that floats over all of them,
+          for an effect Material does not ask for anyway. A tonal surface is the local idiom and
+          it is what the Android design language for this port already settled on.
+
+          The value is iOS's own capsule colour, measured off the simulator (#212121), at the
+          opacity that hides content without going flat. */}
+      {Platform.OS === 'android' ? (
+        <View style={[fill, { backgroundColor: 'rgba(33, 33, 33, 0.94)' }]} />
+      ) : (
+        <BlurView tint="dark" intensity={40} style={fill} />
+      )}
       <LinearGradient
         colors={[COLORS.glassGradientTop, COLORS.glassGradientBottom]}
         start={FILL_GRADIENT_START}
