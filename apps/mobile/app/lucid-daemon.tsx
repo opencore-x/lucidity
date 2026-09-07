@@ -193,6 +193,22 @@ export default function LucidDaemonScreen() {
     };
   }, [load]);
 
+  /**
+   * What to say when there is nothing to show. NOT just `error`, because the failure that
+   * actually happens most often arrives with an EMPTY message.
+   *
+   * A socket drop calls `failAll('')` on purpose — the chat transcript must not grow a red
+   * "Disconnected" line, the connection toast owns that. This screen is a request/response
+   * screen rather than a transcript, and it was branching on the message being truthy, so a
+   * drop left it with no spinner, no error and no config: a title bar and an empty screen,
+   * which reads as a screen that failed to build rather than as a daemon that isn't there.
+   *
+   * Not platform-specific, though the Android emulator is where it turned up — its room drops
+   * often enough to hit it on nearly every visit.
+   */
+  const failure =
+    error || (!loading && !config ? "Lucid didn't respond." : null);
+
   // After a restart-inducing save, the phone's socket stays up but the daemon peer drops
   // and rejoins the room — so poll getConfig until it answers (or we give up and let the
   // user refresh). onConfig via applyConfig clears `restarting` on the first good reply.
@@ -317,7 +333,7 @@ export default function LucidDaemonScreen() {
           </Section>
         ) : null}
 
-        {error && !config ? (
+        {failure && !config ? (
           <Section
             footer={
               <Text>
@@ -325,7 +341,7 @@ export default function LucidDaemonScreen() {
                 account.
               </Text>
             }>
-            <Text modifiers={[foregroundStyle('#FF3B30')]}>{error}</Text>
+            <Text modifiers={[foregroundStyle('#FF3B30')]}>{failure}</Text>
             <Button onPress={() => load()}>
               <Text modifiers={[foregroundStyle(accent)]}>Retry</Text>
             </Button>
