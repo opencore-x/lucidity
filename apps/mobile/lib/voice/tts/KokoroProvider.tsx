@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Platform } from 'react-native';
 import { useEnvStore } from '@/stores/envStore';
 import { kokoroBridge } from './kokoroBridge';
 
@@ -33,7 +34,14 @@ export function KokoroProvider() {
   const enabled = useEnvStore((s) => s.kokoroEnabled);
   // Only mount (and thus download ~300 MB + load the model) once the user has enabled Kokoro in
   // Settings — never unprompted at launch.
-  if (!enabled) return null;
+  //
+  // The platform check is a backstop rather than the gate. Android's Voice settings offer no
+  // Kokoro row at all (`resolveTtsEngine` hands Android `expo-speech`), but `kokoroEnabled` is
+  // persisted per install and nothing stops a flag from arriving some other way: a restored
+  // backup, a future sync, a debug build. Mounting on that flag started a ~300 MB fetch that
+  // never finished and showed as "Preparing…" with no error and no voice, which is the one
+  // failure worth making unreachable rather than merely unlikely.
+  if (!enabled || Platform.OS !== 'ios') return null;
   return (
     <KokoroBoundary>
       <React.Suspense fallback={null}>

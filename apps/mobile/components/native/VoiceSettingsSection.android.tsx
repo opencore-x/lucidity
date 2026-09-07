@@ -1,6 +1,5 @@
 import * as React from 'react';
 import {
-  ActivityIndicator,
   Pressable,
   StyleSheet,
   Switch,
@@ -9,60 +8,66 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { MenuView, type MenuAction } from '@expo/ui/community/menu';
 
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { ANDROID_ACCENT, SURFACES } from '@/lib/androidTheme';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useEnvStore } from '@/stores/envStore';
-import { useVoiceModels } from '@/hooks/useVoiceModels';
-import { useKokoroStatus } from '@/lib/voice/tts/kokoroBridge';
-import { deleteKokoroModel } from '@/lib/voice/tts/kokoroModel';
 import { speakAloud } from '@/lib/voice/tts/speaker';
-import type { VoiceModel } from '@/lib/voice/types';
-// Copy, catalogue and derivations are shared with the iOS file — see voiceSettings.ts.
+// Copy and derivations are shared with the iOS file, see voiceSettings.ts.
 import {
-  kokoroDetail,
   rateTag,
   rateValue,
-  useCompilePhase,
-  KOKORO_VOICES,
-  LUCID_VOICE_FOOTER,
+  ANDROID_ENGINE_DETAIL,
+  ANDROID_ENGINE_LABEL,
+  ANDROID_LUCID_VOICE_FOOTER,
+  ANDROID_RECOGNITION_FOOTER,
+  ANDROID_VOICE_ROW_DETAIL,
+  ANDROID_VOICE_ROW_LABEL,
   PREVIEW_LINE,
-  RECOGNITION_FOOTER,
   TALK_FOOTER,
-  TOTAL_MB,
 } from './voiceSettings';
 
 /**
  * Android twin of the Voice settings sections.
  *
- * Every control on iOS is here, in the same order, doing the same thing. Two of them are inert
- * for now and that is deliberate: Android has no speech engine wired up yet, so the recognition
- * picker chooses between engines that will not run and the Kokoro rows drive a TTS bridge that
- * is iOS-only. They stay because the settings they write are real and persisted, and because a
- * screen that quietly loses half its rows on one platform is how the two drift apart.
+ * This used to mirror the iOS screen row for row, with two of the three sections deliberately
+ * inert on the theory that a screen quietly losing half its rows on one platform is how the two
+ * drift apart. That was the wrong call and it is worth writing down why, because the reasoning
+ * still sounds right: an inert row is not neutral, it is a claim. The engine picker offered
+ * "Apple (on-device)" on a phone that has never had it. The footer promised a Whisper download
+ * for better accuracy. The Kokoro row settled on "Preparing…" and stayed there, with a Download
+ * button beside it that started a ~300 MB fetch nothing on Android could load and no error state
+ * to say so. Three rows lying in three different ways is worse drift than three rows missing.
  *
- * What changed, and why:
+ * So the sections are the same three, and every control in them now does what it says:
+ *
+ * - Recognition names the engine that actually runs (`android.speech.SpeechRecognizer`, Google's
+ *   on nearly every phone) instead of offering a choice between engines that do not exist here.
+ *   It is a plain row rather than a radio because there is nothing to pick, and no download rows
+ *   because `lib/voice/catalog.ts` returns an empty catalog on Android for the reason above.
+ * - Lucid's voice is `expo-speech`, the phone's own TTS. Always installed, so there is nothing
+ *   to download, remove or wait for, and the whole download/progress/cancel apparatus the iOS
+ *   file needs is simply absent here rather than reproduced and disabled.
+ * - Speed is real: it maps onto `TextToSpeech.setSpeechRate` through `deviceTts`.
+ *
+ * The voice PICKER is gone rather than relabelled. Its four options are Kokoro voice ids, and
+ * Android's voice list belongs to the system TTS engine, which owns its own settings screen. The
+ * footer says where that is.
+ *
+ * What else changed from the iOS file, and why:
  *
  * - The sections are drawn here rather than handed to `Section` from the shim. The shim's row box
- *   is one size for every row, and these rows are two-line labels with a trailing control, a
- *   progress bar or a dropdown. The geometry below is deliberately the shim's (16pt gutters, a
- *   16pt-radius tonal card, hairline separators inset 16pt) so this screen does not jump against
- *   the settings screens that are still shim-drawn.
+ *   is one size for every row, and these rows are two-line labels with a trailing control. The
+ *   geometry below is deliberately the shim's (16pt gutters, a 16pt-radius tonal card, hairline
+ *   separators inset 16pt) so this screen does not jump against the settings screens that are
+ *   still shim-drawn.
  * - The `accent` prop is not read. It arrives as iOS system blue; Android's palette is seeded
  *   from black and has no hue in it, so the accent has to come from `ANDROID_ACCENT`. The prop
  *   stays in the signature so both platforms take the same props.
- * - The radio dot is drawn from two Views rather than an SF Symbol. The iOS file picks between
- *   `checkmark.circle.fill` and `circle`, and `circle` has no entry in `sfToLucide` — a ring and
- *   a filled ring is what a Material radio is anyway, and it needs no glyph.
- * - The voice picker is a Material dropdown (`@expo/ui/community/menu`, which really is
- *   cross-platform) instead of SwiftUI's menu-style `Picker`, and the speed picker is a set of
- *   Material segmented buttons.
+ * - The speed picker is a set of Material segmented buttons rather than SwiftUI's segmented
+ *   `Picker`.
  */
-
-/** Material's error role. `#FF3B30` is iOS red and reads wrong against a tonal surface. */
-const ERROR = { dark: '#F2B8B5', light: '#B3261E' } as const;
 
 type Scheme = 'dark' | 'light';
 
@@ -119,57 +124,32 @@ function Row({
   );
 }
 
-/** A Material radio: a 2pt ring, filled with a dot when live. */
-function Radio({ on, scheme }: { on: boolean; scheme: Scheme }) {
-  const color = on ? ANDROID_ACCENT[scheme] : SURFACES[scheme].outline;
-  return (
-    <View style={[styles.radio, { borderColor: color }]}>
-      {on ? <View style={[styles.radioDot, { backgroundColor: color }]} /> : null}
-    </View>
-  );
-}
-
-/** Determinate linear progress. The indeterminate case is an `ActivityIndicator` instead: an
- *  indeterminate Material bar needs a driven animation, and the spinner says the same thing. */
-function ProgressBar({ value, scheme }: { value: number; scheme: Scheme }) {
-  return (
-    <View style={[styles.track, { backgroundColor: SURFACES[scheme].outline }]}>
-      <View
-        style={[
-          styles.trackFill,
-          {
-            width: `${Math.round(Math.min(1, Math.max(0, value)) * 100)}%`,
-            backgroundColor: ANDROID_ACCENT[scheme],
-          },
-        ]}
-      />
-    </View>
-  );
-}
-
-/** A flat text button, for the Download / Cancel / Remove trailing actions. */
-function TextButton({
+/** A two-line row that states a fact rather than offering a choice: what the engine is, and
+ *  where it runs. No radio, because one option is not a selection. */
+function InfoRow({
   label,
-  color,
-  onPress,
+  detail,
+  scheme,
+  trailing,
 }: {
   label: string;
-  color: string;
-  onPress: () => void;
+  detail: string;
+  scheme: Scheme;
+  trailing?: React.ReactNode;
 }) {
+  const s = SURFACES[scheme];
   return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      android_ripple={{ color: '#8E8E9333' }}
-      hitSlop={8}
-      style={styles.textButton}>
-      <Text style={[styles.textButtonLabel, { color }]}>{label}</Text>
-    </Pressable>
+    <Row>
+      <View style={styles.rowText}>
+        <Text style={[styles.rowLabel, { color: s.foreground }]}>{label}</Text>
+        <Text style={[styles.rowDetail, { color: s.muted }]}>{detail}</Text>
+      </View>
+      {trailing}
+    </Row>
   );
 }
 
-/** A round icon button, for the trash and the voice preview. */
+/** A round icon button, for the voice preview. */
 function IconButton({
   systemImage,
   label,
@@ -195,7 +175,7 @@ function IconButton({
 }
 
 /** Material 3 segmented buttons. The live segment takes a tonal fill and a tick rather than the
- *  accent, so the label keeps the ordinary foreground colour in both schemes — an accent fill on
+ *  accent, so the label keeps the ordinary foreground colour in both schemes. An accent fill on
  *  a greyscale palette is white or black, and nothing readable sits on both. */
 function Segmented({
   options,
@@ -239,114 +219,10 @@ function Segmented({
   );
 }
 
-/** A selectable engine row: radio + label + detail + whatever trailing control it has. */
-function EngineRow({
-  label,
-  detail,
-  selected,
-  onSelect,
-  scheme,
-  trailing,
-  leading,
-}: {
-  label: string;
-  detail: string;
-  selected: boolean;
-  onSelect?: () => void;
-  scheme: Scheme;
-  trailing?: React.ReactNode;
-  leading?: React.ReactNode;
-}) {
-  const s = SURFACES[scheme];
-  return (
-    <Row onPress={onSelect}>
-      {leading ?? <Radio on={selected} scheme={scheme} />}
-      <View style={styles.rowText}>
-        <Text style={[styles.rowLabel, { color: s.foreground }]}>{label}</Text>
-        <Text style={[styles.rowDetail, { color: s.muted }]}>{detail}</Text>
-      </View>
-      {trailing}
-    </Row>
-  );
-}
-
-function WhisperModelRow({
-  model,
-  installed,
-  progress,
-  selected,
-  onSelect,
-  onDownload,
-  onCancel,
-  onRemove,
-  scheme,
-}: {
-  model: VoiceModel;
-  installed: boolean;
-  progress: number | undefined;
-  selected: boolean;
-  onSelect: () => void;
-  onDownload: () => void;
-  onCancel: () => void;
-  onRemove: () => void;
-  scheme: Scheme;
-}) {
-  const downloading = progress !== undefined;
-  const compiling = useCompilePhase(progress);
-  const detail = installed
-    ? 'Downloaded · on-device'
-    : compiling
-      ? 'Preparing for this device…'
-      : downloading
-        ? `Downloading… ${Math.round((progress ?? 0) * 100)}% of ${TOTAL_MB} MB`
-        : 'Not downloaded';
-
-  const trailing = downloading ? (
-    <View style={styles.trailing}>
-      {/* Determinate while bytes are arriving, a spinner once they stop — a bar frozen at 15%
-          for the length of a CoreML compile is what made this read as a hang. */}
-      {compiling ? (
-        <ActivityIndicator size="small" color={ANDROID_ACCENT[scheme]} />
-      ) : (
-        <ProgressBar value={progress ?? 0} scheme={scheme} />
-      )}
-      <TextButton label="Cancel" color={ERROR[scheme]} onPress={onCancel} />
-    </View>
-  ) : installed ? (
-    <IconButton
-      systemImage="trash"
-      label={`Remove ${model.label}`}
-      color={ERROR[scheme]}
-      onPress={onRemove}
-    />
-  ) : (
-    <TextButton label="Download" color={ANDROID_ACCENT[scheme]} onPress={onDownload} />
-  );
-
-  return (
-    <EngineRow
-      label={model.label}
-      detail={detail}
-      selected={installed && selected}
-      onSelect={installed ? onSelect : undefined}
-      scheme={scheme}
-      trailing={trailing}
-      // Not-yet-downloaded models show a download glyph rather than a selectable radio.
-      leading={
-        installed ? undefined : (
-          <SfIcon name="arrow.down.circle" size={20} color={SURFACES[scheme].muted} />
-        )
-      }
-    />
-  );
-}
-
 /**
  * Voice settings, split by direction (#295):
- *  - "Talk to Lucid" (input): the mic toggle, and — once the mic is on — the on-device recognition
- *    engine (Apple default + downloadable Whisper models).
- *  - "Lucid's voice" (output): the on-device Kokoro reply voice (download/remove), and — once
- *    enabled — the voice picker (with a preview) and speaking speed.
+ *  - "Talk to Lucid" (input): the mic toggle, and, once the mic is on, which recogniser hears you.
+ *  - "Lucid's voice" (output): the reply voice and how fast it speaks.
  * Rendered as sections inside the Settings list.
  */
 export function VoiceSettingsSection(_props: { accent: string }) {
@@ -354,60 +230,11 @@ export function VoiceSettingsSection(_props: { accent: string }) {
   const scheme: Scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const s = SURFACES[scheme];
   const accent = ANDROID_ACCENT[scheme];
-  const error = ERROR[scheme];
 
   const voiceMode = useEnvStore((st) => st.voiceMode);
   const setVoiceMode = useEnvStore((st) => st.setVoiceMode);
   const speechRate = useEnvStore((st) => st.speechRate);
   const setSpeechRate = useEnvStore((st) => st.setSpeechRate);
-  const kokoroEnabled = useEnvStore((st) => st.kokoroEnabled);
-  const setKokoroEnabled = useEnvStore((st) => st.setKokoroEnabled);
-  const kokoroVoice = useEnvStore((st) => st.kokoroVoice);
-  const setKokoroVoice = useEnvStore((st) => st.setKokoroVoice);
-  const kokoro = useKokoroStatus();
-  const { catalog, installed, progress, selected, select, download, cancel, remove } =
-    useVoiceModels();
-
-  const voiceActions = React.useMemo<MenuAction[]>(
-    () =>
-      KOKORO_VOICES.map((v) => ({
-        id: v.id,
-        title: v.label,
-        state: v.id === kokoroVoice ? ('on' as const) : ('off' as const),
-      })),
-    [kokoroVoice]
-  );
-
-  const voiceLabel = KOKORO_VOICES.find((v) => v.id === kokoroVoice)?.label ?? kokoroVoice;
-
-  // Trailing control for the single Kokoro row: Download → (spinner + Cancel) → Remove.
-  const kokoroTrailing = !kokoroEnabled ? (
-    <TextButton label="Download" color={accent} onPress={() => setKokoroEnabled(true)} />
-  ) : kokoro.isReady ? (
-    <IconButton
-      systemImage="trash"
-      label="Remove the Kokoro voice"
-      color={error}
-      onPress={() => {
-        setKokoroEnabled(false); // unmount/free the engine…
-        void deleteKokoroModel(); // …and reclaim the ~300 MB on disk
-      }}
-    />
-  ) : kokoro.error ? (
-    <TextButton
-      label="Remove"
-      color={error}
-      onPress={() => {
-        setKokoroEnabled(false);
-        void deleteKokoroModel(); // clear any partially-written files after a failed load
-      }}
-    />
-  ) : (
-    <View style={styles.trailing}>
-      <ActivityIndicator size="small" color={accent} />
-      <TextButton label="Cancel" color={error} onPress={() => setKokoroEnabled(false)} />
-    </View>
-  );
 
   return (
     <>
@@ -426,93 +253,42 @@ export function VoiceSettingsSection(_props: { accent: string }) {
       </Group>
 
       {/* Recognition is its own section (a real header) rather than a muted label wedged
-          between the toggle and the first engine — that read as an orphaned list row. */}
+          between the toggle and the engine row, which read as an orphaned list row. */}
       {voiceMode ? (
-        <Group title="Recognition" footer={RECOGNITION_FOOTER} scheme={scheme}>
-          <EngineRow
-            label="Apple (on-device)"
-            detail="Free · built in · instant"
-            selected={selected === null}
-            onSelect={() => select(null)}
-            scheme={scheme}
-          />
-          {catalog.map((m) => (
-            <WhisperModelRow
-              key={m.id}
-              model={m}
-              installed={installed.has(m.id)}
-              progress={progress[m.id]}
-              selected={selected === m.id}
-              onSelect={() => select(m.id)}
-              onDownload={() => download(m)}
-              onCancel={() => cancel(m.id)}
-              onRemove={() => remove(m.id)}
-              scheme={scheme}
-            />
-          ))}
+        <Group title="Recognition" footer={ANDROID_RECOGNITION_FOOTER} scheme={scheme}>
+          <InfoRow label={ANDROID_ENGINE_LABEL} detail={ANDROID_ENGINE_DETAIL} scheme={scheme} />
         </Group>
       ) : null}
 
-      <Group title="Lucid's Voice" footer={LUCID_VOICE_FOOTER} scheme={scheme}>
-        {/* No leading icon, so the title lines up flush-left with the Voice / Speed rows
-            below it instead of sitting indented behind a speaker glyph. */}
-        <Row>
-          <View style={styles.rowText}>
-            <Text style={[styles.rowLabel, { color: s.foreground }]}>Kokoro voice (on-device)</Text>
-            <Text style={[styles.rowDetail, { color: s.muted }]}>
-              {kokoroDetail(kokoroEnabled, kokoro)}
-            </Text>
-          </View>
-          {kokoroTrailing}
-        </Row>
-        {kokoroEnabled ? (
-          <Row>
-            <Text style={[styles.rowLabel, styles.rowText, { color: s.foreground }]}>Voice</Text>
-            {/* Preview + picker as one tight trailing cluster so the play button hugs the
-                dropdown instead of floating in the middle of the row. */}
-            <View style={styles.trailing}>
-              {kokoro.isReady ? (
-                <IconButton
-                  systemImage="play.circle.fill"
-                  label="Preview this voice"
-                  color={accent}
-                  onPress={() => void speakAloud(PREVIEW_LINE)}
-                />
-              ) : null}
-              <MenuView
-                actions={voiceActions}
-                onPressAction={({ nativeEvent }) => setKokoroVoice(nativeEvent.event)}>
-                {/* A View, not a Pressable: MenuView wraps the trigger in its own Pressable and a
-                    second one here would claim the touch. */}
-                <View
-                  accessible
-                  accessibilityRole="button"
-                  accessibilityLabel={`Voice: ${voiceLabel}`}
-                  style={styles.dropdown}>
-                  <Text style={[styles.rowLabel, { color: s.foreground }]}>{voiceLabel}</Text>
-                  <SfIcon name="chevron.down" size={16} color={s.muted} />
-                </View>
-              </MenuView>
-            </View>
-          </Row>
-        ) : null}
-        {kokoroEnabled ? (
-          // Wider than the two-line rows above it, so the segments get their own line rather than
-          // squeezing three labels into whatever the label leaves over.
-          <Row style={styles.stackedRow}>
-            <Text style={[styles.rowLabel, { color: s.foreground }]}>Speed</Text>
-            <Segmented
-              options={[
-                { id: 'slow', label: 'Slow' },
-                { id: 'normal', label: 'Normal' },
-                { id: 'fast', label: 'Fast' },
-              ]}
-              value={rateTag(speechRate)}
-              onChange={(v) => setSpeechRate(rateValue(v))}
-              scheme={scheme}
+      <Group title="Lucid's Voice" footer={ANDROID_LUCID_VOICE_FOOTER} scheme={scheme}>
+        <InfoRow
+          label={ANDROID_VOICE_ROW_LABEL}
+          detail={ANDROID_VOICE_ROW_DETAIL}
+          scheme={scheme}
+          trailing={
+            <IconButton
+              systemImage="play.circle.fill"
+              label="Preview this voice"
+              color={accent}
+              onPress={() => void speakAloud(PREVIEW_LINE)}
             />
-          </Row>
-        ) : null}
+          }
+        />
+        {/* Wider than the row above it, so the segments get their own line rather than squeezing
+            three labels into whatever the label leaves over. */}
+        <Row style={styles.stackedRow}>
+          <Text style={[styles.rowLabel, { color: s.foreground }]}>Speed</Text>
+          <Segmented
+            options={[
+              { id: 'slow', label: 'Slow' },
+              { id: 'normal', label: 'Normal' },
+              { id: 'fast', label: 'Fast' },
+            ]}
+            value={rateTag(speechRate)}
+            onChange={(v) => setSpeechRate(rateValue(v))}
+            scheme={scheme}
+          />
+        </Row>
       </Group>
     </>
   );
@@ -544,20 +320,6 @@ const styles = StyleSheet.create({
   rowText: { flex: 1, gap: 1 },
   rowLabel: { fontSize: 15 },
   rowDetail: { fontSize: 12 },
-  trailing: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  radio: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  radioDot: { width: 10, height: 10, borderRadius: 5 },
-  track: { width: 90, height: 4, borderRadius: 2, overflow: 'hidden' },
-  trackFill: { height: 4, borderRadius: 2 },
-  textButton: { paddingHorizontal: 8, paddingVertical: 6, borderRadius: 8 },
-  textButtonLabel: { fontSize: 14, fontWeight: '600' },
   iconButton: {
     width: 36,
     height: 36,
@@ -565,7 +327,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  dropdown: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 6 },
   segmented: {
     flexDirection: 'row',
     borderWidth: StyleSheet.hairlineWidth,

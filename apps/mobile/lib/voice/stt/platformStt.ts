@@ -12,13 +12,13 @@ import type { SttEngine, SttStartOptions } from '../types';
  *
  * It was called `AppleStt` for a year and the name did real damage: Android shipped with no
  * speech recognition at all on the reading that this file was iOS-only. Nothing in it touches
- * an Apple API — the library exposes both platforms behind one Web-Speech-shaped surface, and
+ * an Apple API. The library exposes both platforms behind one Web-Speech-shaped surface, and
  * the only differences are the three start options below.
  *
  * `id` still reads `'apple'`, deliberately. It is not the persisted selection (that is
  * `sttModelId` in the env store, and `null` means "this engine"), but `useVoiceInput` matches
  * on it to label the tier Basic vs Advanced, so changing it would relabel Android's recogniser
- * "Advanced" — a worse lie than a stale constant. See `types.ts` for what `id` is for.
+ * "Advanced", a worse lie than a stale constant. See `types.ts` for what `id` is for.
  *
  * The native module is loaded LAZILY (dynamic import inside methods), never at file load. This
  * file is pulled in at app start by the engine registry, and eagerly importing a native module
@@ -34,7 +34,7 @@ async function getModule(): Promise<SpeechModule> {
 /**
  * Android error codes that mean "this device cannot do it OFFLINE", as opposed to "recognition
  * failed". Each one is survivable by re-running the same request over the network, which is what
- * every other Android app does — see the retry in `onEnd`.
+ * every other Android app does. See the retry in `onEnd`.
  *
  * `language-not-supported` is the common one and it is not what it sounds like: Android reports
  * it when the on-device recogniser exists but the language pack for the locale has never been
@@ -64,8 +64,13 @@ export class PlatformStt implements SttEngine {
   private retryOverNetwork = false;
   /** One fallback per capture. Without this a recogniser that refuses both paths would loop. */
   private triedNetwork = false;
+  /** This phone said it could recognise offline and then refused to. Remembered for the life of
+   *  the process (the engine is a singleton) so only the FIRST capture pays the failed attempt and
+   *  its 150ms restart, instead of every one. A relaunch probes again, which is what makes an
+   *  offline pack installed later take effect without any bookkeeping of our own. */
+  private onDeviceRefused = false;
   /** `stop()`/`abort()` has been called. Separate from `finalSent` because a pending retry has to
-   *  be cancelled by a stop that will never produce a final — the recogniser is already destroyed,
+   *  be cancelled by a stop that will never produce a final: the recogniser is already destroyed,
    *  so `mod.stop()` emits no `end` and nothing else would clear the timer. Without this, releasing
    *  the mic during the retry window re-opened it a moment later, with no UI saying so. */
   private closing = false;
@@ -76,8 +81,10 @@ export class PlatformStt implements SttEngine {
       // iOS is on-device or nothing (see `requiresOnDeviceRecognition` below), so that is the
       // question to ask there. On Android the on-device recogniser is a bonus rather than a
       // requirement, and asking for it here would report "voice unavailable" on every phone
-      // without an offline language pack — which is most of them out of the box.
-      return Platform.OS === 'ios' ? mod.supportsOnDeviceRecognition() : mod.isRecognitionAvailable();
+      // without an offline language pack, which is most of them out of the box.
+      return Platform.OS === 'ios'
+        ? mod.supportsOnDeviceRecognition()
+        : mod.isRecognitionAvailable();
     } catch {
       return false; // module not linked (needs a native rebuild) → voice unavailable, no crash
     }
@@ -140,11 +147,13 @@ export class PlatformStt implements SttEngine {
     this.opts = opts;
     this.retryOverNetwork = false;
     this.triedNetwork = false;
+    this.closing = false;
 
-    // Sync call, and it throws on a build without the module — but `start()` is only reached
+    // Sync call, and it throws on a build without the module, but `start()` is only reached
     // after `isAvailable()` has already loaded it, so a throw here is a real failure worth
     // surfacing rather than something to swallow.
-    const onDevice = Platform.OS === 'ios' || mod.supportsOnDeviceRecognition();
+    const onDevice =
+      Platform.OS === 'ios' || (!this.onDeviceRefused && mod.supportsOnDeviceRecognition());
 
     const onResult = (e: ExpoSpeechRecognitionResultEvent) => {
       if (this.finalSent) return;
@@ -168,20 +177,20 @@ export class PlatformStt implements SttEngine {
       // Anything already finalized survives, so the retry costs the pause and not the words.
       if (Platform.OS === 'android' && !this.triedNetwork && OFFLINE_UNAVAILABLE.has(e.error)) {
         this.retryOverNetwork = true;
+        this.onDeviceRefused = true;
         return;
       }
       opts.onError?.(e.message || e.error || 'speech recognition error');
     };
     // `end` fires when the session stops (our stop(), the OS, or an error's teardown). Commit
-    // whatever we accumulated — unless this end is the one an offline failure just caused.
+    // whatever we accumulated, unless this end is the one an offline failure just caused.
     const onEnd = () => {
       if (this.retryOverNetwork) {
         this.retryOverNetwork = false;
         this.triedNetwork = true;
         setTimeout(() => {
-          // The user may have released the mic while we were tearing down; `abort()`/`stop()`
-          // both set `finalSent`, so it doubles as "this capture is over, stay closed".
-          if (!this.finalSent) void this.launch(false);
+          // The user may have released the mic while we were tearing down.
+          if (!this.finalSent && !this.closing) void this.launch(false);
         }, RETRY_DELAY_MS);
         return;
       }
@@ -200,6 +209,19 @@ export class PlatformStt implements SttEngine {
   }
 
   async stop(): Promise<void> {
+    this.closing = true;
+    const pendingRetry = this.retryOverNetwork;
+    this.retryOverNetwork = false;
+    // Released inside the retry window. The recogniser is already destroyed (the offline failure
+    // tore it down and we were about to re-open), so `mod.stop()` emits no `end` and nothing would
+    // ever commit. `useVoiceInput` would sit on "Transcribing…" for its whole four-second settle
+    // and then commit the last partial anyway, so commit it now.
+    if (pendingRetry && !this.finalSent) {
+      this.finalSent = true;
+      this.opts?.onFinal(this.running());
+      this.cleanup();
+      return;
+    }
     try {
       (await getModule()).stop();
     } catch {
@@ -209,6 +231,7 @@ export class PlatformStt implements SttEngine {
 
   async abort(): Promise<void> {
     this.finalSent = true; // suppress a late final from committing after a discard
+    this.closing = true;
     this.retryOverNetwork = false; // …and a pending network retry from re-opening the mic
     try {
       (await getModule()).abort();

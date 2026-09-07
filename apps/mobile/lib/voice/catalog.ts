@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import type { VoiceModel } from './types';
 import { PARAKEET_MODEL_ID } from './stt';
 
@@ -30,8 +31,17 @@ export const DEFAULT_CATALOG: VoiceModel[] = [
   },
 ];
 
-/** Fetch the live catalog, falling back to the bundled default on any failure. */
+/**
+ * Fetch the live catalog, falling back to the bundled default on any failure.
+ *
+ * Empty on Android, and that is the honest answer rather than a stub. Every entry here is an
+ * iOS artifact (Parakeet's CoreML bundles, and whatever the manifest adds next), so a row for
+ * one is a Download button that spends hundreds of megabytes of somebody's data on a file no
+ * Android engine can open. The manifest is not fetched there either: it is versioned for a
+ * platform this one isn't. Android runs the platform recognizer, which needs no catalog.
+ */
 export async function fetchCatalog(): Promise<VoiceModel[]> {
+  if (Platform.OS !== 'ios') return [];
   try {
     const res = await fetch(MANIFEST_URL, { headers: { accept: 'application/json' } });
     if (res.ok) {
