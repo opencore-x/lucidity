@@ -97,6 +97,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         image: './assets/images/splash.png',
         resizeMode: 'contain',
         backgroundColor: '#000000',
+        android: {
+          // Android 12+ draws the splash icon through a circular mask and only the inner two
+          // thirds of the canvas survives it, so the full-bleed mark loses its corners. This
+          // variant is the same artwork at 66.7% on black, which is that safe area exactly.
+          // imageWidth sizes the whole canvas, so the mark itself lands at Android's 192dp.
+          image: './assets/images/splash-android.png',
+          imageWidth: 288,
+          backgroundColor: '#000000',
+        },
       },
     ],
     'expo-status-bar',
