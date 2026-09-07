@@ -86,7 +86,13 @@ export function WelcomeScreen() {
       <Stack.Screen options={{ title: 'Welcome', headerBackVisible: false }} />
       <ScrollView
         style={styles.root}
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]}>
+        contentContainerStyle={[
+          styles.content,
+          // Both insets, not just the bottom. Android 15+ forces edge-to-edge and stops
+          // resizing the window for the system bars, so a screen that only pads the
+          // bottom puts its first line under the status bar.
+          { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 32 },
+        ]}>
         <Text style={styles.heading}>A couple of questions</Text>
         <Text style={styles.sub}>
           All of this is in Settings too, so skip anything you are not sure about.
@@ -191,7 +197,7 @@ export function WelcomeScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: C.bg },
-  content: { paddingHorizontal: 16, paddingTop: 8 },
+  content: { paddingHorizontal: 16 },
   heading: { color: C.text, fontSize: 24, fontWeight: '600', marginBottom: 6 },
   sub: { color: C.muted, fontSize: 15, lineHeight: 21, marginBottom: 28 },
   sectionTitle: {
