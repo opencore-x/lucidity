@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { VStack, HStack, Text, Image, Spacer } from '@expo/ui/swift-ui';
 import { font, foregroundStyle, padding, frame, background, shapes } from '@/lib/ui/modifiers';
+import { CARD_BG, CARD_RADIUS, CARD_FG_MUTED, CARD_FG_FAINT } from './cardTokens';
 
 /**
  * The charcoal surface every Deck card sits on, plus the small eyebrow row (icon + label)
@@ -12,12 +13,7 @@ import { font, foregroundStyle, padding, frame, background, shapes } from '@/lib
  * a card portable to a WidgetKit timeline entry later, where the host background isn't ours to
  * choose.
  */
-export const CARD_BG = '#1C1C1E';
-export const CARD_RADIUS = 28;
-/** Primary/secondary/tertiary text on the charcoal. */
-export const CARD_FG = '#FFFFFF';
-export const CARD_FG_MUTED = 'rgba(255,255,255,0.62)';
-export const CARD_FG_FAINT = 'rgba(255,255,255,0.38)';
+export * from './cardTokens';
 
 type SFSymbol = React.ComponentProps<typeof Image>['systemName'];
 
@@ -41,7 +37,10 @@ export function CardShell({
       modifiers={[
         frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: 'topLeading' }),
         padding({ all: 22 }),
-        background(CARD_BG, shapes.roundedRectangle({ cornerRadius: CARD_RADIUS, roundedCornerStyle: 'continuous' })),
+        background(
+          CARD_BG,
+          shapes.roundedRectangle({ cornerRadius: CARD_RADIUS, roundedCornerStyle: 'continuous' })
+        ),
       ]}>
       <HStack spacing={7} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
         <Image systemName={icon} size={13} color={CARD_FG_MUTED} />

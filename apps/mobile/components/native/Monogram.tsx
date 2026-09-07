@@ -1,4 +1,7 @@
 import * as React from 'react';
+import { colorFor, initialsFor } from './monogramIdentity';
+
+export * from './monogramIdentity';
 import { Image, Text as UIText } from '@expo/ui/swift-ui';
 import {
   frame,
@@ -30,16 +33,6 @@ import { useRemoteImageUri } from '@/hooks/useRemoteImageUri';
 
 // Deliberately mid-saturation so white initials stay legible on all of them, and no two
 // are close enough to confuse at 30pt.
-const PALETTE = [
-  '#0A84FF', // blue
-  '#30D158', // green
-  '#FF9F0A', // orange
-  '#BF5AF2', // purple
-  '#FF375F', // pink
-  '#5E5CE6', // indigo
-  '#64D2FF', // teal
-  '#FFD60A', // yellow
-] as const;
 
 /** Stable colour for a key. A tiny FNV-style hash — it only has to be deterministic and
  *  reasonably spread, not cryptographic.
@@ -48,29 +41,6 @@ const PALETTE = [
  *  same colour. A SwiftUI view outside a `<Host>` red-screens the app, so any screen
  *  built from RN views needs the twin rather than this component — and two different
  *  palettes would undo the whole point of a monogram being recognisable. */
-export function colorFor(key: string): string {
-  let h = 0;
-  for (let i = 0; i < key.length; i += 1) {
-    h = (h * 31 + key.charCodeAt(i)) | 0;
-  }
-  return PALETTE[Math.abs(h) % PALETTE.length]!;
-}
-
-/**
- * Up to two initials from a display name, falling back to the handle.
- *
- * "Priya Sharma" → PS, "Maya Rao" → MR, "ankit" → A. Filters out empty segments so a
- * double space or a trailing space can't produce an empty second initial.
- */
-export function initialsFor(name?: string | null, handle?: string | null): string {
-  const source = (name ?? '').trim() || (handle ?? '').trim();
-  if (!source) return '?';
-  const parts = source.split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0]!.slice(0, 1).toUpperCase();
-  return (parts[0]!.slice(0, 1) + parts[parts.length - 1]!.slice(0, 1)).toUpperCase();
-}
-
 export function Monogram({
   name,
   handle,
@@ -94,11 +64,7 @@ export function Monogram({
     return (
       <Image
         uiImage={photo}
-        modifiers={[
-          resizable(),
-          frame({ width: size, height: size }),
-          clipShape('circle'),
-        ]}
+        modifiers={[resizable(), frame({ width: size, height: size }), clipShape('circle')]}
       />
     );
   }

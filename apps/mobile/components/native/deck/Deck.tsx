@@ -3,16 +3,7 @@ import { Host, TabView, VStack } from '@expo/ui/swift-ui';
 import { frame, padding, tabViewStyle } from '@/lib/ui/modifiers';
 import type { DeckPage } from './types';
 
-/** Width : height. Portrait — a card should own the screen above the fold, and at 4:3 it left a
- *  dead band under the shortcut row. See the note in `types.ts`. */
-export const DECK_ASPECT = 3 / 4;
-
-/** The Deck's *preferred* height for a given width. The caller caps this to the room actually
- *  available (see the Dashboard) — a SwiftUI page-style `TabView` is greedy about vertical space,
- *  so it always gets handed a fixed frame rather than being left to negotiate one. */
-export function preferredDeckHeight(width: number): number {
-  return Math.round(width / DECK_ASPECT);
-}
+export * from './deckLayout';
 
 /**
  * The Deck — a horizontally paged portrait surface holding the Dashboard's cards (#320).

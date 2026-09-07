@@ -1,0 +1,21 @@
+/**
+ * Colours and geometry shared by the Deck card surface on both platforms.
+ *
+ * These live in their own module rather than in `CardShell.tsx` because
+ * `CardShell.android.tsx` cannot import from `./CardShell`: Metro resolves the platform
+ * extension first, so that specifier resolves back to the Android file itself and the
+ * module recurses until the stack blows. A neutral module has no twin and is safe for
+ * either side to import.
+ *
+ * The card is charcoal in both colour schemes on purpose. It is the one loud object on the
+ * Dashboard, a statement board rather than another grouped-list surface, and keeping it fixed
+ * means no card has to be scheme-aware: content is always light-on-dark. That is also what
+ * makes a card portable to a WidgetKit timeline entry later, where the host background is not
+ * ours to choose.
+ */
+export const CARD_BG = '#1C1C1E';
+export const CARD_RADIUS = 28;
+/** Primary/secondary/tertiary text on the charcoal. */
+export const CARD_FG = '#FFFFFF';
+export const CARD_FG_MUTED = 'rgba(255,255,255,0.62)';
+export const CARD_FG_FAINT = 'rgba(255,255,255,0.38)';

@@ -10,12 +10,13 @@
  * except for the default size, which the SwiftUI one puts at 38, so it is repeated here
  * rather than inherited from RNMonogram's own 30.
  *
- * `colorFor` and `initialsFor` are re-exported because callers import them from this
- * module, and on Android this file is the module.
+ * `colorFor` and `initialsFor` are re-exported because callers import them from this module,
+ * and on Android this file is the module. They come from the neutral `monogramIdentity`, NOT
+ * from './Monogram', which on Android resolves back to this file.
  */
 import { RNMonogram } from '@/components/native/RNMonogram';
 
-export { colorFor, initialsFor } from '@/components/native/Monogram';
+export * from '@/components/native/monogramIdentity';
 
 export function Monogram({
   name,

@@ -19,7 +19,10 @@ export function AttentionCard({
   writtenAt: string | null;
 }) {
   return (
-    <CardShell icon="sparkles" eyebrow={board.label ?? 'Attention'} trailing={writtenAt ?? undefined}>
+    <CardShell
+      icon="sparkles"
+      eyebrow={board.label ?? 'Attention'}
+      trailing={writtenAt ?? undefined}>
       <Text style={styles.body}>{board.text}</Text>
       <View style={styles.spacer} />
     </CardShell>
