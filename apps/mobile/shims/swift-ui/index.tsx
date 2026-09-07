@@ -944,6 +944,19 @@ export function List({ children, modifiers, scrollEnabled = true }: Common & { s
   // Worth keeping the diagnosis: the accessibility tree says "no children" for a view that
   // never rendered AND for one that rendered at zero height. Colouring the shim apart — the
   // wrapper purple, the scroll view green — showed a screen of solid purple in one shot.
+  //
+  // Retried on 2026-09-08 and it is still dead, in FIVE arrangements: the absolutely positioned
+  // wrapper above; `flex: 1` on both; an explicit measured height from the wrapper's `onLayout`;
+  // the ScrollView as the Host's only child with `flex: 1`; and the same with no `style` prop at
+  // all. Colouring `contentContainerStyle` orange showed nothing either, so it is the whole
+  // subtree and not just the scroll view's frame. Tried on a pushed screen and on a tab scene,
+  // same result, so the screen container is not it.
+  //
+  // What is new and worth knowing before anyone tries a sixth: a RefreshControl DOES work in
+  // this app on Android. `app/(tabs)/(dashboard)/index.tsx` has one and the Dashboard renders
+  // fine. So this is not a blanket platform limit, it is something about where the shim's
+  // ScrollView sits — which means the fix, when someone finds it, is likely one line and not a
+  // rewrite. Start by diffing the two trees rather than by trying more styles.
   return (
     <View style={[{ flex: 1 }, i.view]}>
       <RNScrollView
