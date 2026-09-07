@@ -76,6 +76,9 @@ const MAP: Record<string, LucideIcon> = {
   calendar: Lucide.Calendar,
   clock: Lucide.Clock,
   folder: Lucide.Folder,
+  'folder.fill': Lucide.Folder,
+  'flag.fill': Lucide.Flag,
+  'mic.fill': Lucide.Mic,
   'doc.text': Lucide.FileText,
   'list.bullet': Lucide.List,
   'text.alignleft': Lucide.AlignLeft,
@@ -97,6 +100,11 @@ const MAP: Record<string, LucideIcon> = {
   'person.crop.circle.badge.exclamationmark': Lucide.UserRoundX,
   'building.2': Lucide.Building2,
   'building.2.fill': Lucide.Building2,
+
+  // weather and light, used by the Deck cards and the theme toggle
+  'sun.max.fill': Lucide.Sun,
+  'moon.fill': Lucide.Moon,
+  sparkles: Lucide.Sparkles,
 
   // messaging and alerts
   bell: Lucide.Bell,
