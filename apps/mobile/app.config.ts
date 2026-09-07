@@ -147,6 +147,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
           'Lucid transcribes your speech on-device to understand what you say.',
       },
     ],
+    // Android's stock widgets default to AppCompat's teal accent, which is what every bare
+    // ActivityIndicator in the app was spinning in. See the plugin.
+    './plugins/withAndroidAccent',
     // './plugins/withAppIntents',  // TODO: Fix Swift file path
     // Attach photos to Lucid (#157): library + camera permission strings for the composer
     // attach button. Downscaling/paste use expo-image-manipulator/expo-clipboard (no plugin).
