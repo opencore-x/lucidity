@@ -60,7 +60,7 @@ const RETURN_KEY: Record<string, ReturnKeyTypeOptions> = {
  * the step needs.
  *
  * A plain column, the same way iOS is a plain `VStack` and for the same reason it is not a list.
- * All five steps live in one bottom sheet (`AuthSheet`) that sizes itself to its contents, so
+ * Every step lives in one bottom sheet (`AuthSheet`) that sizes itself to its contents, so
  * anything with no intrinsic height measures as nothing inside it.
  */
 export function AuthForm({
@@ -101,7 +101,7 @@ export function AuthForm({
  *
  * The cost of that is a constraint worth stating: this field can only be rendered inside a
  * bottom sheet. `BottomSheetTextInput` calls `useBottomSheetInternal()`, which throws outside
- * one. All five steps live in `AuthSheet`, and a sixth caller elsewhere would need a plain
+ * one. Every step lives in `AuthSheet`, and a caller anywhere else would need a plain
  * `TextInput` branch rather than a move of this file.
  *
  * `initialText` seeds local state once, matching `useNativeState`'s capture-on-first-render on

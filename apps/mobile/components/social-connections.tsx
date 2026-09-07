@@ -6,8 +6,11 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { useLocalAssetUri } from '@/hooks/useLocalAssetUri';
 import * as React from 'react';
 import { Platform } from 'react-native';
-import { HStack, Button, Image, Spacer } from '@expo/ui/swift-ui';
+import { HStack, VStack, Button, Image, Spacer } from '@expo/ui/swift-ui';
 import { buttonStyle, controlSize, frame, resizable } from '@/lib/ui/modifiers';
+import { AuthError } from '@/components/native/AuthForm';
+import { useAuthSheetStore } from '@/stores/authSheetStore';
+import { ssoFollowUp } from '@/lib/auth/signInOutcome';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -55,43 +58,60 @@ function SocialButton({ onPress, children }: { onPress: () => void; children: Re
  * OAuth provider buttons (Apple / Google / GitHub) as a row of native glass buttons
  * with the real provider logos. The Clerk SSO flow is unchanged — only the rendering
  * is native @expo/ui. Must be rendered inside a `Host` (no Host of its own).
+ *
+ * The row used to be three buttons and nothing else, with a TODO where the other statuses
+ * should have been: a provider that signed you in and then met an MFA requirement came back
+ * with no session, hit the TODO, and left the landing exactly as it was. Every outcome is
+ * accounted for now (`lib/auth/signInOutcome.ts`), which is why there is an error line under
+ * the row and why the sheet can be raised from here.
  */
 export function SocialConnections() {
   useWarmUpBrowser();
   const { startSSOFlow } = useSSO();
+  const open = useAuthSheetStore((s) => s.open);
+  const [error, setError] = React.useState<string | null>(null);
 
   function onSocialLoginPress(strategy: SocialConnectionStrategy) {
     return async () => {
+      setError(null);
       try {
-        const { createdSessionId, setActive } = await startSSOFlow({
-          strategy,
-          redirectUrl: ssoRedirectUrl(),
-        });
-
-        if (createdSessionId && setActive) {
-          setActive({ session: createdSessionId });
-          return;
+        const result = await startSSOFlow({ strategy, redirectUrl: ssoRedirectUrl() });
+        const follow = ssoFollowUp(result);
+        if (follow.kind === 'done') {
+          // `ssoFollowUp` answers `done` only when both the session id and `setActive` are
+          // there, so this is the branch where the optional call cannot be skipped.
+          await result.setActive?.({ session: result.createdSessionId });
+        } else if (follow.kind === 'second-factor') {
+          // The browser did its half and Clerk wants a code. Same step the email path uses:
+          // it reads the live sign-in resource, which `startSSOFlow` left mid-flow.
+          open('second-factor');
+        } else if (follow.kind === 'message') {
+          setError(follow.message);
         }
-        // TODO: Handle other statuses (missing requirements such as MFA).
+        // `cancelled` says nothing on purpose — somebody closing the browser is not an error.
       } catch (err) {
         // See https://go.clerk.com/mRUDrIe for more info on error handling
-        console.error(JSON.stringify(err, null, 2));
+        if (err instanceof Error) setError(err.message);
+        else console.error(JSON.stringify(err, null, 2));
       }
     };
   }
 
   return (
-    <HStack spacing={10} modifiers={[frame({ maxWidth: Infinity })]}>
-      <SocialButton onPress={onSocialLoginPress('oauth_apple')}>
-        <Image systemName="apple.logo" size={18} />
-      </SocialButton>
-      <SocialButton onPress={onSocialLoginPress('oauth_google')}>
-        <GoogleLogo />
-      </SocialButton>
-      <SocialButton onPress={onSocialLoginPress('oauth_github')}>
-        <GithubLogo />
-      </SocialButton>
-    </HStack>
+    <VStack spacing={8} modifiers={[frame({ maxWidth: Infinity })]}>
+      <HStack spacing={10} modifiers={[frame({ maxWidth: Infinity })]}>
+        <SocialButton onPress={onSocialLoginPress('oauth_apple')}>
+          <Image systemName="apple.logo" size={18} />
+        </SocialButton>
+        <SocialButton onPress={onSocialLoginPress('oauth_google')}>
+          <GoogleLogo />
+        </SocialButton>
+        <SocialButton onPress={onSocialLoginPress('oauth_github')}>
+          <GithubLogo />
+        </SocialButton>
+      </HStack>
+      <AuthError message={error} />
+    </VStack>
   );
 }
 

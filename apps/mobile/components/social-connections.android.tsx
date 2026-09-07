@@ -4,7 +4,10 @@ import * as WebBrowser from 'expo-web-browser';
 import * as React from 'react';
 import { Image, Pressable, StyleSheet, View } from 'react-native';
 import { SfIcon } from '@/lib/icons/sfToLucide';
+import { AuthError } from '@/components/native/AuthForm';
 import { AUTH_CONTROL_HEIGHT } from '@/components/native/authTokens';
+import { useAuthSheetStore } from '@/stores/authSheetStore';
+import { ssoFollowUp } from '@/lib/auth/signInOutcome';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -77,7 +80,7 @@ function SocialButton({
 /**
  * Android twin of the OAuth provider row (Apple / Google / GitHub).
  *
- * The Clerk SSO flow is copied across unchanged, including the redirect URL, which
+ * The Clerk SSO flow is the iOS file's, including the redirect URL, which
  * `lib/auth/redirect.ts` already answers differently on Android: a bare `lucidity://` with no
  * path is frequently refused as an intent URI, so the Custom Tab closes with `type: 'dismiss'`
  * and it looks as though the provider rejected you.
@@ -90,38 +93,51 @@ function SocialButton({
 export function SocialConnections() {
   useWarmUpBrowser();
   const { startSSOFlow } = useSSO();
+  const open = useAuthSheetStore((s) => s.open);
+  const [error, setError] = React.useState<string | null>(null);
 
   function onSocialLoginPress(strategy: SocialConnectionStrategy) {
     return async () => {
+      setError(null);
       try {
-        const { createdSessionId, setActive } = await startSSOFlow({
-          strategy,
-          redirectUrl: ssoRedirectUrl(),
-        });
-
-        if (createdSessionId && setActive) {
-          setActive({ session: createdSessionId });
-          return;
+        const result = await startSSOFlow({ strategy, redirectUrl: ssoRedirectUrl() });
+        const follow = ssoFollowUp(result);
+        if (follow.kind === 'done') {
+          // `ssoFollowUp` answers `done` only when both the session id and `setActive` are
+          // there, so this is the branch where the optional call cannot be skipped.
+          await result.setActive?.({ session: result.createdSessionId });
+        } else if (follow.kind === 'second-factor') {
+          // The browser did its half and Clerk wants a code. Same step the email path uses:
+          // it reads the live sign-in resource, which `startSSOFlow` left mid-flow.
+          open('second-factor');
+        } else if (follow.kind === 'message') {
+          setError(follow.message);
         }
-        // TODO: Handle other statuses (missing requirements such as MFA).
+        // `cancelled` says nothing on purpose, and here that matters more than it does on iOS:
+        // a Custom Tab that closes without a callback is usually somebody backing out, and the
+        // other cause (a redirect URI Android refuses) is `lib/auth/redirect.ts`'s problem.
       } catch (err) {
         // See https://go.clerk.com/mRUDrIe for more info on error handling
-        console.error(JSON.stringify(err, null, 2));
+        if (err instanceof Error) setError(err.message);
+        else console.error(JSON.stringify(err, null, 2));
       }
     };
   }
 
   return (
-    <View style={styles.row}>
-      <SocialButton label="Continue with Apple" onPress={onSocialLoginPress('oauth_apple')}>
-        <SfIcon name="apple.logo" size={MARK_INK} color="#FFFFFF" />
-      </SocialButton>
-      <SocialButton label="Continue with Google" onPress={onSocialLoginPress('oauth_google')}>
-        <Image source={GOOGLE_MARK} style={styles.googleMark} resizeMode="contain" />
-      </SocialButton>
-      <SocialButton label="Continue with GitHub" onPress={onSocialLoginPress('oauth_github')}>
-        <Image source={GITHUB_MARK} style={styles.githubMark} resizeMode="contain" />
-      </SocialButton>
+    <View style={styles.stack}>
+      <View style={styles.row}>
+        <SocialButton label="Continue with Apple" onPress={onSocialLoginPress('oauth_apple')}>
+          <SfIcon name="apple.logo" size={MARK_INK} color="#FFFFFF" />
+        </SocialButton>
+        <SocialButton label="Continue with Google" onPress={onSocialLoginPress('oauth_google')}>
+          <Image source={GOOGLE_MARK} style={styles.googleMark} resizeMode="contain" />
+        </SocialButton>
+        <SocialButton label="Continue with GitHub" onPress={onSocialLoginPress('oauth_github')}>
+          <Image source={GITHUB_MARK} style={styles.githubMark} resizeMode="contain" />
+        </SocialButton>
+      </View>
+      <AuthError message={error} />
     </View>
   );
 }
@@ -139,6 +155,9 @@ function useWarmUpBrowser() {
 }
 
 const styles = StyleSheet.create({
+  // The gap only ever shows when there is an error to show: `AuthError` renders null otherwise
+  // and React Native puts no space around a child that does not exist.
+  stack: { gap: 8 },
   row: { flexDirection: 'row', gap: 10 },
   button: {
     // Equal thirds, the same thing the iOS file gets by putting `frame({ maxWidth: Infinity })`

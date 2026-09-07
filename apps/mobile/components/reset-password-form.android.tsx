@@ -16,6 +16,7 @@ import {
   onSubmit,
 } from '@/lib/ui/modifiers';
 import { useAuthSheetStore } from '@/stores/authSheetStore';
+import { signInFollowUp } from '@/lib/auth/signInOutcome';
 
 /** Android twin of the reset-password step. Clerk logic and modifier arrays are the iOS
  *  file's; only the stacks are React Native. */
@@ -42,7 +43,16 @@ export function ResetPasswordForm() {
         await setActive({ session: result.createdSessionId });
         return;
       }
-      console.error(JSON.stringify(result, null, 2));
+      // Same hole the sign-in form had, on the path people reach when they have forgotten the
+      // password: an instance that asks for a second factor answers the reset with
+      // `needs_second_factor`, and this was a console line and a screen that did nothing.
+      const follow = signInFollowUp(result);
+      if (follow.kind === 'second-factor') {
+        setError(null);
+        go('second-factor');
+        return;
+      }
+      setError(follow.message);
     } catch (err) {
       // See https://go.clerk.com/mRUDrIe for more info on error handling
       if (err instanceof Error) setError(err.message);
@@ -50,7 +60,7 @@ export function ResetPasswordForm() {
     } finally {
       setBusy(false);
     }
-  }, [isLoaded, busy, signIn, setActive, code, password]);
+  }, [isLoaded, busy, signIn, setActive, code, password, go]);
 
   const onBack = React.useCallback(() => go('forgot-password'), [go]);
 
