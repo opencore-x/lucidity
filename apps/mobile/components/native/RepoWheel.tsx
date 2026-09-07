@@ -4,8 +4,6 @@ import Animated, {
   useSharedValue,
   useAnimatedScrollHandler,
   useAnimatedStyle,
-  interpolate,
-  Extrapolation,
   type SharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14,6 +12,14 @@ import * as Haptics from 'expo-haptics';
 import { Host, Button, Image } from '@expo/ui/swift-ui';
 import { buttonStyle, frame, glassEffect } from '@/lib/ui/modifiers';
 import { BAR_RESERVED } from '@/components/tabbar/constants';
+import {
+  arcStyle,
+  BUSY_YELLOW,
+  FONT_SIZE,
+  ITEM_H,
+  PAD_LEFT,
+  TICK_GREEN,
+} from '@/components/native/wheelArc';
 
 // A picker-wheel detent tick, fired each time the scroll crosses into a new row. Medium impact —
 // Heavy read as too strong per row on a fast fling; this is one notch softer while still giving
@@ -32,31 +38,10 @@ function wheelTick() {
  * fast-follow. With only a repo or two the fan is sparse (add repos to see the full arc).
  */
 
-const ITEM_H = 36;
-const TICK_GREEN = '#34C759';
-const BUSY_YELLOW = '#FFCC00'; // a session with a live streaming turn
-
-// ─────────────── Curved-arc wheel — ONE circle ───────────────
-// Every row is pinned to a single circle of radius R centred to the LEFT of
-// the text column: the row's left edge sits ON the circle (translateX/Y) and
-// its baseline points along the local radius (rotateZ = θ). Positions and
-// angles come from the same circle, so the list reads as one ribbon.
-const SPREAD = 8; //        rows in the fan each side of the focus (~10–15 clearly visible)
-const DEG_PER_ITEM = 5; //  arc angle per row → edge tilt = SPREAD*DEG_PER_ITEM = 40°. Raise for more wrap.
-const RAD_PER_ITEM = (DEG_PER_ITEM * Math.PI) / 180;
-// R is DERIVED, never hand-tuned: arc length per row must equal scroll distance
-// per row (ITEM_H = R·Δθ). A free-floating R makes circular spacing fight the
-// linear layout — that's what split the wheel into two curves.
-const R = ITEM_H / RAD_PER_ITEM; // ≈ 412.5px @ 36px rows, 5°/row. Edge bow = R(1−cos40°) ≈ 96px.
-const DRUM_PER_ITEM = 0; // optional 3D recede per row (deg). Up to ~2 is safe now: rotateX
-//                          pivots about the row's own left-centre line (transformOrigin),
-//                          squishing text vertically without bending a second curve.
-const PERSPECTIVE = 900; // only matters when DRUM_PER_ITEM > 0
-const FONT_SIZE = 17; //    small = elegant, more items fit
-const PAD_LEFT = 64; //     indent from the left edge — gives the ~96px edge bow room to breathe
-const CENTER_SCALE = 1.0;
-const EDGE_SCALE = 0.62; // keep edges readable
-// ──────────────────────────────────────────────────────────────
+// Geometry, the status dot colours and the per-row arc transform all live in
+// `wheelArc.ts` — shared with `RepoWheel.android.tsx`, which cannot import this file by name.
+// `R` there is derived from `ITEM_H` and the degrees per row, so a second copy of these numbers
+// is the one thing that reliably breaks the wheel.
 
 export interface WheelItemData {
   id: string; // '' = Chat
@@ -79,38 +64,10 @@ function Item({
   onPress: () => void;
 }) {
   const dotColor = busy ? BUSY_YELLOW : active ? TICK_GREEN : null;
-  const style = useAnimatedStyle(() => {
-    const d = (index * ITEM_H - scrollY.value) / ITEM_H; // signed rows from focus (0 = centred)
-    const dc = Math.max(-SPREAD, Math.min(SPREAD, d)); //   clamp to the visible fan
-    const a = Math.abs(dc) / SPREAD; //                     0 at centre → 1 at the edge
-
-    const theta = dc * DEG_PER_ITEM; //                     row's angle on the circle (degrees)
-    const rad = dc * RAD_PER_ITEM;
-
-    // Circle centred at (−R, 0) relative to the focused row's left edge:
-    //   x(θ) = −R·(1 − cosθ)      y(θ) = R·sinθ
-    // Rows are laid out linearly at dc·ITEM_H, so translateY re-projects
-    // linear layout Y onto circular Y. rotateZ = θ aligns the baseline with
-    // the local radius of the SAME circle → position + tilt = one arc.
-    const translateX = -R * (1 - Math.cos(rad));
-    const translateY = R * Math.sin(rad) - dc * ITEM_H;
-    const rotateZ = theta; //                               must be exactly θ — any gain ≠ 1 splits the curves again
-    const rotateX = -dc * DRUM_PER_ITEM; //                 3D cylinder recede (0 = flat)
-    const scale = interpolate(a, [0, 1], [CENTER_SCALE, EDGE_SCALE], Extrapolation.CLAMP);
-    const opacity = interpolate(a, [0, 0.35, 0.9, 1], [1, 0.9, 0.2, 0], Extrapolation.CLAMP);
-
-    return {
-      opacity,
-      transform: [
-        { perspective: PERSPECTIVE }, // first, so any 3D rotateX renders with depth
-        { translateX }, //             move the left-edge anchor onto the circle…
-        { translateY },
-        { rotateZ: `${rotateZ}deg` }, // …pivot the row about that anchor (transformOrigin: left center)…
-        { rotateX: `${rotateX}deg` }, // …optional drum recede about the row's own baseline…
-        { scale }, //                  …shrink toward the anchor so the left edge stays ON the arc
-      ],
-    };
-  });
+  const style = useAnimatedStyle(() =>
+    // signed rows from focus (0 = centred)
+    arcStyle((index * ITEM_H - scrollY.value) / ITEM_H)
+  );
 
   // transformOrigin puts the pivot at the row's LEFT edge: rotateZ fans the text
   // around the exact point that translateX/Y pinned to the circle, and scale
