@@ -568,6 +568,20 @@ function useFieldText(text: ObservableState<string> | undefined, defaultValue?: 
   return [value, setValue] as const;
 }
 
+/**
+ * The iOS `TextFieldRef`, which callers hold to drive the field imperatively.
+ *
+ * Async on iOS because each call crosses into SwiftUI; here everything is synchronous and the
+ * promises resolve immediately, which keeps `await ref.current?.focus()` working unchanged.
+ */
+export type ShimTextFieldRef = {
+  setText: (next: string) => Promise<void>;
+  clear: () => Promise<void>;
+  focus: () => Promise<void>;
+  blur: () => Promise<void>;
+  setSelection: (start: number, end: number) => Promise<void>;
+};
+
 function Field({
   secure,
   text,
@@ -575,10 +589,14 @@ function Field({
   defaultValue,
   onChangeText,
   onTextChange,
+  onFocusChange,
   multiline,
+  // SwiftUI spells "this field grows" as an axis rather than a boolean.
+  axis,
   autoFocus,
   maxLength,
   modifiers,
+  ref,
 }: Common & {
   secure?: boolean;
   text?: ObservableState<string>;
@@ -586,31 +604,59 @@ function Field({
   defaultValue?: string;
   onChangeText?: (v: string) => void;
   onTextChange?: (v: string) => void;
+  onFocusChange?: (focused: boolean) => void;
   multiline?: boolean;
+  axis?: 'horizontal' | 'vertical';
   autoFocus?: boolean;
   maxLength?: number;
+  ref?: React.Ref<ShimTextFieldRef>;
 }) {
   const s = useSurface();
   const i = useInterpreted(modifiers);
   const [value, setValue] = useFieldText(text, defaultValue);
+  const input = React.useRef<TextInput>(null);
   // SwiftUI's default `textFieldStyle` is `.automatic`, which draws NO chrome — the box only
   // arrives with `.roundedBorder`. Drawing one by default put a second rounded box inside the
-  // sign-in sheet's own field background, because `AuthTextField` paints that itself and only
-  // says `plain` on the non-secure branch.
+  // sign-in sheet's own field background.
   const rounded = i.textFieldStyle === 'roundedBorder';
+
+  // Callers hold this to focus, clear or seed the field. Without it `ref.current` is null and
+  // every imperative call is a silent no-op — and under React 19 a plain function component
+  // receives `ref` as an ordinary prop, so nothing warns.
+  React.useImperativeHandle(
+    ref,
+    () => ({
+      setText: async (next: string) => setValue(next),
+      clear: async () => setValue(''),
+      focus: async () => input.current?.focus(),
+      blur: async () => input.current?.blur(),
+      setSelection: async (start: number, end: number) =>
+        input.current?.setSelection?.(start, end),
+    }),
+    [setValue]
+  );
+
   return (
     <TextInput
+      ref={input}
       value={value}
       onChangeText={(v) => {
         setValue(v);
         onChangeText?.(v);
         onTextChange?.(v);
       }}
+      // Load-bearing, not decoration: `EditableField` commits its edit from
+      // `onFocusChange(false)` and nothing else, so a field without this takes typing all day
+      // and saves none of it.
+      onFocus={() => onFocusChange?.(true)}
+      onBlur={() => onFocusChange?.(false)}
       onSubmitEditing={i.onSubmit}
       placeholder={placeholder}
       placeholderTextColor={s.muted}
       secureTextEntry={secure}
-      multiline={multiline}
+      multiline={multiline ?? axis === 'vertical'}
+      // Android centres multiline text vertically; SwiftUI starts it at the top.
+      textAlignVertical={multiline ?? axis === 'vertical' ? 'top' : undefined}
       autoFocus={autoFocus}
       maxLength={maxLength}
       editable={!i.disabled}
@@ -618,7 +664,13 @@ function Field({
       textContentType={i.textContentType as any}
       autoCapitalize={i.autocapitalize}
       autoCorrect={i.autocorrect}
-      returnKeyType={i.submitLabel === 'done' ? 'done' : i.submitLabel === 'search' ? 'search' : undefined}
+      // Android draws an EditText underline of its own, which SwiftUI has no equivalent for and
+      // which turns up under every field in the app.
+      underlineColorAndroid="transparent"
+      selectionColor={s.accent}
+      returnKeyType={
+        i.submitLabel === 'done' ? 'done' : i.submitLabel === 'search' ? 'search' : undefined
+      }
       style={[
         { color: s.foreground, fontSize: 17, paddingVertical: 10 },
         rounded && {
