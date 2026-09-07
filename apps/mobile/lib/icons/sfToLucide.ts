@@ -154,6 +154,8 @@ const MAP: Record<string, LucideIcon> = {
   'smallcircle.circle': Lucide.CircleDot,
   // A panel docked to the bottom third of the screen: the tab bar preview in Settings.
   'rectangle.bottomthird.inset.filled': Lucide.PanelBottom,
+  'calendar.badge.minus': Lucide.CalendarMinus,
+  'arrow.uturn.backward': Lucide.Undo2,
   'apple.logo': AppleMark,
 };
 
@@ -194,6 +196,21 @@ export function iconFor(systemName: string): LucideIcon {
  * commit. The function returns an existing component rather than creating one, but the
  * rule cannot see that, and this wrapper sidesteps the argument entirely.
  */
+/**
+ * SF Symbols whose whole job is a solid shape, and which lucide only draws as an outline.
+ *
+ * `circle.fill` is the status dot: a project's colour, a task's state, an org member's role. The
+ * app draws it at 9 to 13 points, and at that size lucide's stroked `Circle` is a ring with
+ * almost no ink in it — the colour that IS the signal barely reaches the screen. lucide sets
+ * `fill="none"` on its root svg and forwards unknown props to it, so handing it a fill turns the
+ * outline solid.
+ *
+ * Deliberately a short list rather than a rule about names ending in `.fill`: most of those have
+ * a real lucide counterpart already, and filling something like `person.2.fill` would produce a
+ * silhouette nobody asked for.
+ */
+const SOLID = new Set(['circle.fill', 'smallcircle.circle']);
+
 export function SfIcon({
   name,
   size = 19,
@@ -203,5 +220,9 @@ export function SfIcon({
   size?: number;
   color?: string;
 }) {
-  return React.createElement(iconFor(name), { size, color });
+  return React.createElement(iconFor(name), {
+    size,
+    color,
+    ...(SOLID.has(name) ? { fill: color } : null),
+  });
 }
