@@ -111,6 +111,10 @@ const MAP: Record<string, LucideIcon> = {
   'person.crop.circle.badge.exclamationmark': Lucide.UserRoundX,
   'person.crop.circle.badge.checkmark': Lucide.UserRoundCheck,
   'building.2': Lucide.Building2,
+  'square.grid.2x2.fill': Lucide.LayoutGrid,
+  'terminal.fill': Lucide.Terminal,
+  checklist: Lucide.ListTodo,
+  'note.text': Lucide.NotebookText,
   'building.2.fill': Lucide.Building2,
 
   // weather and light, used by the Deck cards and the theme toggle
@@ -122,6 +126,7 @@ const MAP: Record<string, LucideIcon> = {
   bell: Lucide.Bell,
   'bell.fill': Lucide.Bell,
   'bubble.left': Lucide.MessageCircle,
+  'bubble.left.and.bubble.right.fill': Lucide.MessagesSquare,
   'bubble.left.and.bubble.right': Lucide.MessagesSquare,
 
   // system and connectivity

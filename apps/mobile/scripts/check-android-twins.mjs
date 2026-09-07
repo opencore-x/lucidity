@@ -163,7 +163,13 @@ function unmappedSymbols() {
   const PATTERNS = [
     /systemName=['"]([a-z0-9._]+)['"]/g,
     /systemImage=['"]([a-z0-9._]+)['"]/g,
-    /systemName:\s*['"]([a-z0-9._]+)['"]/g,
+    // `sfSymbol:` alongside the props, because a destination list holds its symbol as a field
+    // and hands it over as `systemName={destination.sfSymbol}` — a member access on a loop
+    // variable, which no amount of looking at the prop can resolve. Five of the tab bar's icons
+    // were drawing as bare circles on the Tab Bar screen while the bar beside them drew the real
+    // glyphs, because the bar renders the lucide component in the same record and only the list
+    // goes through the symbol map.
+    /(?:systemName|systemImage|sfSymbol):\s*['"]([a-z0-9._]+)['"]/g,
     // Single-word names too, not just dotted ones: `icon: 'ladybug'` slipped through a
     // pattern that required a dot, and it is exactly the kind of symbol nobody thinks to check.
     /\bicon:\s*['"]([a-z0-9]+(?:\.[a-z0-9]+)*)['"],/g,
