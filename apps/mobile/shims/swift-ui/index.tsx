@@ -213,13 +213,33 @@ export function VStack({
   );
 }
 
+/** SwiftUI ZStack alignments, as the flexbox pair that positions a child inside the stack. */
+const Z_ALIGN: Record<string, { justifyContent: ViewStyle['justifyContent']; alignItems: ViewStyle['alignItems'] }> = {
+  center: { justifyContent: 'center', alignItems: 'center' },
+  top: { justifyContent: 'flex-start', alignItems: 'center' },
+  bottom: { justifyContent: 'flex-end', alignItems: 'center' },
+  leading: { justifyContent: 'center', alignItems: 'flex-start' },
+  trailing: { justifyContent: 'center', alignItems: 'flex-end' },
+  topLeading: { justifyContent: 'flex-start', alignItems: 'flex-start' },
+  topTrailing: { justifyContent: 'flex-start', alignItems: 'flex-end' },
+  bottomLeading: { justifyContent: 'flex-end', alignItems: 'flex-start' },
+  bottomTrailing: { justifyContent: 'flex-end', alignItems: 'flex-end' },
+};
+
 /**
- * Children stack on top of each other, sized by the first one.
+ * Children stacked on top of each other.
  *
- * SwiftUI sizes a ZStack to its largest child and centres them all. Absolutely positioning
- * every child would collapse the stack to nothing, so the first child stays in flow and gives
- * the stack its size, and the rest are overlaid on it. That is right for the way this app uses
- * ZStack everywhere: a background or a badge over a base view.
+ * There are two shapes of ZStack in this app and they need opposite treatments, which is what
+ * the `sized` branch is for.
+ *
+ * A ZStack carrying its own fill frame is a LAYOUT CONTAINER — `today.tsx` puts a List and a
+ * floating composer in one. It already has a size, so every child is laid out inside it and
+ * stretched across, which is the only way the List gets any height at all: leaving it in flow
+ * under `alignItems: 'center'` collapsed it to nothing and the screen came up blank with the
+ * data sitting right there in the cache.
+ *
+ * A ZStack with no frame is a BADGE HOLDER — a dot over an avatar. It has to take its size from
+ * a child, so the first one stays in flow to provide it and the rest are overlaid.
  */
 export function ZStack({
   children,
@@ -230,16 +250,32 @@ export function ZStack({
   const i = useInterpreted(modifiers);
   useOnAppear(i.onAppear);
   const kids = React.Children.toArray(children);
+  const align = Z_ALIGN[alignment] ?? Z_ALIGN.center;
+  const sized = i.wantsFlex != null || i.view.height != null || i.view.flexGrow != null;
+
+  if (sized) {
+    return withBehaviour(
+      <View style={[{ position: 'relative' }, align, i.view]} {...rest}>
+        {kids.map((child, index) => (
+          <View
+            key={index}
+            style={[StyleSheet.absoluteFill, align, { alignItems: 'stretch' }]}
+            pointerEvents="box-none">
+            {child}
+          </View>
+        ))}
+      </View>,
+      i
+    );
+  }
+
   return withBehaviour(
-    <View style={[{ position: 'relative', justifyContent: 'center', alignItems: 'center' }, i.view]} {...rest}>
+    <View style={[{ position: 'relative' }, align, i.view]} {...rest}>
       {kids.map((child, index) =>
         index === 0 ? (
           <React.Fragment key={index}>{child}</React.Fragment>
         ) : (
-          <View
-            key={index}
-            style={[StyleSheet.absoluteFill, { justifyContent: 'center', alignItems: 'center' }]}
-            pointerEvents="box-none">
+          <View key={index} style={[StyleSheet.absoluteFill, align]} pointerEvents="box-none">
             {child}
           </View>
         )
@@ -827,9 +863,12 @@ export function List({ children, modifiers, scrollEnabled = true }: Common & { s
   if (!scrollEnabled) {
     return <View style={[{ backgroundColor: s.background }, i.view]}>{body}</View>;
   }
+  // `flex: 1` because a SwiftUI List is greedy: it takes the space it is offered rather than
+  // sizing to its rows. An RN ScrollView is the opposite, and left to itself inside anything
+  // that does not hand it a height it measures zero and the screen renders empty.
   return (
     <RNScrollView
-      style={[{ backgroundColor: s.background }, i.view]}
+      style={[{ flex: 1, backgroundColor: s.background }, i.view]}
       contentContainerStyle={{ paddingVertical: 12 }}
       keyboardDismissMode={i.keyboardDismissMode}
       refreshControl={i.refresh ? <Refresher onRefresh={i.refresh} /> : undefined}>
