@@ -165,12 +165,14 @@ export function HStack({
   alignment = 'center',
   ...rest
 }: Common & { spacing?: number; alignment?: string; [k: string]: any }) {
+  const outerAxis = React.useContext(AxisContext);
   const i = useInterpreted(modifiers);
   useOnAppear(i.onAppear);
   return withBehaviour(
     <View
       style={[
         { flexDirection: 'row', alignItems: H_ALIGN[alignment] ?? 'center' },
+        shrinkIn(outerAxis),
         spacing != null && { gap: spacing },
         childWantsMainAxis(children, 'row') && GROWS,
         i.view,
@@ -187,6 +189,20 @@ export function HStack({
 /** A container that inherited a child's demand for the main axis. */
 const GROWS = { flexGrow: 1, flexShrink: 1, flexBasis: 0 } as const;
 
+/**
+ * SwiftUI wraps a Text inside an HStack rather than letting it run off the edge; React Native
+ * does not, because `flexShrink` defaults to 0 here where the web defaults it to 1. So a
+ * notification row whose summary is a sentence long drew that sentence straight through the
+ * card and off the screen, with the tail simply missing.
+ *
+ * Only along a row. In a column `flexShrink` shrinks the text VERTICALLY, which clips the
+ * second line of anything that wraps — the opposite bug, and a harder one to see.
+ */
+const SHRINKS = { flexShrink: 1 } as const;
+function shrinkIn(axis: Axis) {
+  return axis === 'row' ? SHRINKS : null;
+}
+
 export function VStack({
   children,
   modifiers,
@@ -194,12 +210,14 @@ export function VStack({
   alignment = 'center',
   ...rest
 }: Common & { spacing?: number; alignment?: string; [k: string]: any }) {
+  const outerAxis = React.useContext(AxisContext);
   const i = useInterpreted(modifiers);
   useOnAppear(i.onAppear);
   return withBehaviour(
     <View
       style={[
         { flexDirection: 'column', alignItems: V_ALIGN[alignment] ?? 'center' },
+        shrinkIn(outerAxis),
         spacing != null && { gap: spacing },
         i.view,
       ]}
@@ -358,12 +376,13 @@ export function Text({
 }: Common & { date?: Date; dateStyle?: string; [k: string]: any }) {
   const s = useSurface();
   const inherited = React.useContext(TextStyleContext);
+  const axis = React.useContext(AxisContext);
   const i = useInterpreted(modifiers);
   const body = date ? formatDate(date, dateStyle) : children;
   if (body === undefined || body === null) return null;
   return (
     <RNText
-      style={[{ color: s.foreground, fontSize: 17 }, inherited, i.text, i.view as TextStyle]}
+      style={[{ color: s.foreground, fontSize: 17 }, shrinkIn(axis), inherited, i.text, i.view as TextStyle]}
       numberOfLines={i.numberOfLines || undefined}
       ellipsizeMode={i.ellipsizeMode}
       adjustsFontSizeToFit={i.adjustsFontSizeToFit}
