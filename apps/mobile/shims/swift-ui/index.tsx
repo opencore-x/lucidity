@@ -21,7 +21,7 @@ import {
 import { iconForLenient } from '@/lib/icons/sfToLucide';
 import { useColorScheme } from '@/hooks/useColorScheme';
 
-import { interpret, type Interpreted, type ModifierConfig } from './modifiers';
+import { interpret, type Axis, type Interpreted, type ModifierConfig } from './modifiers';
 import { useNativeState, useObserved, type ObservableState } from './state';
 import { SURFACES, type Surface } from './tokens';
 
@@ -90,6 +90,43 @@ function withBehaviour(node: React.ReactElement, i: Interpreted): React.ReactEle
   );
 }
 
+/**
+ * Which way the enclosing stack runs, so `frame({ maxWidth: Infinity })` can be read as
+ * "share this row" rather than "be as wide as the whole row". Default column: a bare RN
+ * `View` is a column, and so is a screen root.
+ */
+const AxisContext = React.createContext<Axis>('column');
+
+/**
+ * `interpret`, with the enclosing stack's axis supplied.
+ *
+ * Every component needs this, not just the stacks: a `TextField` carrying
+ * `frame({ maxWidth: Infinity })` inside an `HStack` is asking to fill the row, and reading it
+ * against the default column axis makes it `alignSelf: 'stretch'` instead — which stretches the
+ * height and leaves the field as narrow as its placeholder. That is exactly how the sign-in
+ * fields came out 131px wide.
+ */
+function useInterpreted(modifiers?: ModifierConfig[] | null): Interpreted {
+  return interpret(modifiers, React.useContext(AxisContext));
+}
+
+/**
+ * Does any direct child demand the parent's main axis?
+ *
+ * SwiftUI grows a container to fit a child that asked for infinite width, so the idiom
+ * `<Button><HStack modifiers={[frame({maxWidth: Infinity})]}>…` stretches the BUTTON — which is
+ * exactly what `social-connections.tsx` relies on, and its comment says so. Flexbox has no such
+ * propagation, so a container has to look for it.
+ */
+function childWantsMainAxis(children: React.ReactNode, axis: Axis): boolean {
+  const key = axis === 'row' ? 'maxWidth' : 'maxHeight';
+  return React.Children.toArray(children).some((child) => {
+    if (!React.isValidElement(child)) return false;
+    const mods = (child.props as { modifiers?: ModifierConfig[] }).modifiers;
+    return !!mods?.some((m) => m?.$type === 'frame' && m[key] === Number.POSITIVE_INFINITY);
+  });
+}
+
 /** SwiftUI stack alignments, in the axis each stack cares about. */
 const H_ALIGN: Record<string, ViewStyle['alignItems']> = {
   top: 'flex-start',
@@ -114,7 +151,7 @@ export function Host({
   modifiers,
   pointerEvents,
 }: Common & { style?: StyleProp<ViewStyle>; pointerEvents?: any; [k: string]: any }) {
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   return (
     <View style={[style, i.view]} pointerEvents={pointerEvents}>
       {children}
@@ -129,21 +166,27 @@ export function HStack({
   alignment = 'center',
   ...rest
 }: Common & { spacing?: number; alignment?: string; [k: string]: any }) {
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   useOnAppear(i.onAppear);
   return withBehaviour(
     <View
       style={[
         { flexDirection: 'row', alignItems: H_ALIGN[alignment] ?? 'center' },
         spacing != null && { gap: spacing },
+        childWantsMainAxis(children, 'row') && GROWS,
         i.view,
       ]}
       {...rest}>
-      <TextStyleProvider value={i.text}>{children}</TextStyleProvider>
+      <AxisContext.Provider value="row">
+        <TextStyleProvider value={i.text}>{children}</TextStyleProvider>
+      </AxisContext.Provider>
     </View>,
     i
   );
 }
+
+/** A container that inherited a child's demand for the main axis. */
+const GROWS = { flexGrow: 1, flexShrink: 1, flexBasis: 0 } as const;
 
 export function VStack({
   children,
@@ -152,7 +195,7 @@ export function VStack({
   alignment = 'center',
   ...rest
 }: Common & { spacing?: number; alignment?: string; [k: string]: any }) {
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   useOnAppear(i.onAppear);
   return withBehaviour(
     <View
@@ -162,7 +205,9 @@ export function VStack({
         i.view,
       ]}
       {...rest}>
-      <TextStyleProvider value={i.text}>{children}</TextStyleProvider>
+      <AxisContext.Provider value="column">
+        <TextStyleProvider value={i.text}>{children}</TextStyleProvider>
+      </AxisContext.Provider>
     </View>,
     i
   );
@@ -182,7 +227,7 @@ export function ZStack({
   alignment = 'center',
   ...rest
 }: Common & { alignment?: string; [k: string]: any }) {
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   useOnAppear(i.onAppear);
   const kids = React.Children.toArray(children);
   return withBehaviour(
@@ -205,7 +250,7 @@ export function ZStack({
 }
 
 export function Group({ children, modifiers }: Common) {
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   if (!modifiers?.length) return <>{children}</>;
   return <View style={i.view}>{children}</View>;
 }
@@ -217,13 +262,13 @@ export const Form = Group;
 export const Namespace = Group;
 
 export function Spacer({ minLength, modifiers }: Common & { minLength?: number }) {
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   return <View style={[{ flexGrow: 1, flexShrink: 0 }, minLength != null && { minWidth: minLength, minHeight: minLength }, i.view]} />;
 }
 
 export function Divider({ modifiers }: Common) {
   const s = useSurface();
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   return <View style={[{ height: StyleSheet.hairlineWidth, backgroundColor: s.separator, alignSelf: 'stretch' }, i.view]} />;
 }
 
@@ -233,7 +278,7 @@ export function ScrollView({
   axes = 'vertical',
   showsIndicators = true,
 }: Common & { axes?: 'vertical' | 'horizontal' | 'both'; showsIndicators?: boolean }) {
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   return (
     <RNScrollView
       horizontal={axes === 'horizontal'}
@@ -297,7 +342,7 @@ export function Text({
 }: Common & { date?: Date; dateStyle?: string; [k: string]: any }) {
   const s = useSurface();
   const inherited = React.useContext(TextStyleContext);
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   const body = date ? formatDate(date, dateStyle) : children;
   if (body === undefined || body === null) return null;
   return (
@@ -320,7 +365,7 @@ function formatDate(date: Date, style?: string) {
 
 export function Label({ title, systemImage, modifiers, children }: Common & { title?: string; systemImage?: string }) {
   const s = useSurface();
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   return (
     <View style={[{ flexDirection: 'row', alignItems: 'center', gap: 8 }, i.view]}>
       {systemImage ? <SymbolIcon name={systemImage} size={i.text.fontSize ?? 17} color={(i.text.color as string) ?? s.foreground} /> : null}
@@ -331,7 +376,7 @@ export function Label({ title, systemImage, modifiers, children }: Common & { ti
 
 export function LabeledContent({ label, children, modifiers }: Common & { label?: string }) {
   const s = useSurface();
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   return (
     <View style={[{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }, i.view]}>
       <RNText style={{ color: s.foreground, fontSize: 17 }}>{label}</RNText>
@@ -358,7 +403,7 @@ export function Image({
   modifiers,
 }: Common & { systemName?: string; assetName?: string; uiImage?: string; size?: number; color?: string; onPress?: () => void }) {
   const s = useSurface();
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   const tint = color ?? (i.text.color as string) ?? s.foreground;
   const px = size ?? (i.text.fontSize as number) ?? (i.view.width as number) ?? 24;
 
@@ -397,7 +442,8 @@ export function Button({
   modifiers,
 }: Common & { label?: string; systemImage?: string; onPress?: () => void; role?: string }) {
   const s = useSurface();
-  const i = interpret(modifiers);
+  const axis = React.useContext(AxisContext);
+  const i = interpret(modifiers, axis);
   const plain = i.buttonStyle === 'plain' || i.buttonStyle === 'borderless';
   const filled = i.buttonStyle === 'borderedProminent' || i.buttonStyle === 'glassProminent';
   const tint = role === 'destructive' ? '#FF453A' : (i.tint ?? s.accent);
@@ -414,28 +460,53 @@ export function Button({
     </>
   );
 
+  // A label that asked for infinite width is how SwiftUI is told to stretch the button, and
+  // it is the only way three glass buttons come out equal width. Nothing about the button's
+  // own modifiers says so, so it has to be read off the label.
+  const stretch = childWantsMainAxis(children, axis);
+  const big = i.controlSize === 'large' || i.controlSize === 'extraLarge';
+
   return (
     <Pressable
       onPress={onPress ?? i.onTap}
       disabled={i.disabled}
+      accessible
       accessibilityRole="button"
+      accessibilityLabel={label ?? textIn(children)}
       android_ripple={{ color: '#FFFFFF1A' }}
       style={[
-        { flexDirection: 'row', alignItems: 'center', gap: 8 },
+        { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
         // A `plain` button is a bare row: SwiftUI draws no chrome and neither should this, or
         // every list row on a shimmed screen grows a pill around it.
         !plain && {
-          alignSelf: 'flex-start',
+          alignSelf: stretch ? 'auto' : 'flex-start',
           paddingHorizontal: 16,
-          paddingVertical: 10,
+          paddingVertical: big ? 15 : 10,
           borderRadius: 100,
           backgroundColor: filled ? tint : (i.glass ? s.cardRaised : s.card),
         },
+        stretch && GROWS,
         i.view,
       ]}>
       <TextStyleProvider value={i.text}>{content}</TextStyleProvider>
     </Pressable>
   );
+}
+
+/** First string anywhere in a subtree, for an accessibility label when there is no `label`. */
+function textIn(node: React.ReactNode, depth = 0): string | undefined {
+  if (typeof node === 'string') return node;
+  if (depth > 4) return undefined;
+  for (const child of React.Children.toArray(node)) {
+    if (typeof child === 'string') return child;
+    if (React.isValidElement(child)) {
+      const p = child.props as { children?: React.ReactNode; label?: string; systemName?: string };
+      if (typeof p.label === 'string') return p.label;
+      const found = textIn(p.children, depth + 1);
+      if (found) return found;
+    }
+  }
+  return undefined;
 }
 
 export function Toggle({
@@ -447,7 +518,7 @@ export function Toggle({
   modifiers,
 }: Common & { isOn?: boolean; onIsOnChange?: (v: boolean) => void; label?: string; systemImage?: string }) {
   const s = useSurface();
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   return (
     <View style={[{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 44 }, i.view]}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 1 }}>
@@ -504,9 +575,13 @@ function Field({
   maxLength?: number;
 }) {
   const s = useSurface();
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   const [value, setValue] = useFieldText(text, defaultValue);
-  const rounded = i.textFieldStyle !== 'plain';
+  // SwiftUI's default `textFieldStyle` is `.automatic`, which draws NO chrome — the box only
+  // arrives with `.roundedBorder`. Drawing one by default put a second rounded box inside the
+  // sign-in sheet's own field background, because `AuthTextField` paints that itself and only
+  // says `plain` on the non-secure branch.
+  const rounded = i.textFieldStyle === 'roundedBorder';
   return (
     <TextInput
       value={value}
@@ -553,7 +628,7 @@ export function SecureField(props: React.ComponentProps<typeof Field>) {
 
 export function ProgressView({ value, children, modifiers }: Common & { value?: number | null }) {
   const s = useSurface();
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   if (value == null) {
     return <ActivityIndicator color={i.tint ?? s.accent} style={i.view} />;
   }
@@ -567,7 +642,7 @@ export function ProgressView({ value, children, modifiers }: Common & { value?: 
 
 export function Slider({ value = 0, min = 0, max = 1, onValueChange, modifiers }: Common & { value?: number; min?: number; max?: number; onValueChange?: (v: number) => void }) {
   const s = useSurface();
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   const pct = max > min ? ((value - min) / (max - min)) * 100 : 0;
   return (
     <View style={[{ height: 32, justifyContent: 'center' }, i.view]}>
@@ -580,7 +655,7 @@ export function Slider({ value = 0, min = 0, max = 1, onValueChange, modifiers }
 
 export function ContentUnavailableView({ title, systemImage, description, modifiers }: Common & { title?: string; systemImage?: string; description?: string }) {
   const s = useSurface();
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   return (
     <View style={[{ alignItems: 'center', justifyContent: 'center', gap: 10, padding: 32 }, i.view]}>
       {systemImage ? <SymbolIcon name={systemImage} size={44} color={s.muted} /> : null}
@@ -592,7 +667,7 @@ export function ContentUnavailableView({ title, systemImage, description, modifi
 
 export function ColorPicker({ selection, label, onSelectionChange, modifiers }: Common & { selection: string | null; label?: string; onSelectionChange?: (v: string) => void }) {
   const s = useSurface();
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   return (
     <View style={[{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 }, i.view]}>
       <RNText style={{ color: s.foreground, fontSize: 17 }}>{label}</RNText>
@@ -603,7 +678,7 @@ export function ColorPicker({ selection, label, onSelectionChange, modifiers }: 
 
 export function DatePicker({ title, selection, onDateChange, children, modifiers }: Common & { title?: string; selection?: Date; onDateChange?: (d: Date) => void }) {
   const s = useSurface();
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   return (
     <View style={[{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, gap: 12 }, i.view]}>
       {title ? <RNText style={{ color: s.foreground, fontSize: 17 }}>{title}</RNText> : children}
@@ -614,7 +689,7 @@ export function DatePicker({ title, selection, onDateChange, children, modifiers
 
 export function Stepper({ label, children, modifiers }: Common & { label?: string }) {
   const s = useSurface();
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   return (
     <View style={[{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, i.view]}>
       <RNText style={{ color: s.foreground, fontSize: 17 }}>{label}</RNText>
@@ -624,12 +699,12 @@ export function Stepper({ label, children, modifiers }: Common & { label?: strin
 }
 
 export function ControlGroup({ children, label, modifiers }: Common & { label?: string | React.ReactNode }) {
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   return <View style={[{ flexDirection: 'row', alignItems: 'center', gap: 8 }, i.view]}>{children}</View>;
 }
 
 export function Grid({ children, modifiers, horizontalSpacing, verticalSpacing }: Common & { horizontalSpacing?: number; verticalSpacing?: number }) {
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   return (
     <View style={[{ flexDirection: 'row', flexWrap: 'wrap', columnGap: horizontalSpacing ?? 8, rowGap: verticalSpacing ?? 8 }, i.view]}>
       {children}
@@ -638,22 +713,22 @@ export function Grid({ children, modifiers, horizontalSpacing, verticalSpacing }
 }
 
 export function Gauge({ children, modifiers }: Common) {
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   return <View style={i.view}>{children}</View>;
 }
 
 export function Chart({ children, modifiers }: Common) {
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   return <View style={i.view}>{children}</View>;
 }
 
 export function ShareLink({ children, modifiers }: Common) {
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   return <View style={i.view}>{children}</View>;
 }
 
 export function Link({ children, modifiers }: Common) {
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   return <View style={i.view}>{children}</View>;
 }
 
@@ -683,7 +758,7 @@ export function RNHostView({ children }: { children: React.ReactElement; matchCo
  */
 export function Picker({ selection, onSelectionChange, children, label, modifiers }: Common & { selection?: any; onSelectionChange?: (v: any) => void; label?: string | React.ReactNode }) {
   const s = useSurface();
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   const options = React.Children.toArray(children).filter(React.isValidElement) as React.ReactElement<any>[];
 
   return (
@@ -745,7 +820,7 @@ const ListStyleContext = React.createContext<string>('insetGrouped');
  */
 export function List({ children, modifiers, scrollEnabled = true }: Common & { scrollEnabled?: boolean; [k: string]: any }) {
   const s = useSurface();
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   const style = i.listStyle ?? 'insetGrouped';
   const body = <ListStyleContext.Provider value={style}>{children}</ListStyleContext.Provider>;
 
@@ -769,7 +844,7 @@ List.ForEach = function ListForEach({ children }: Common) {
 
 export function Section({ title, header, footer, children, modifiers }: Common & { title?: string; header?: React.ReactNode; footer?: React.ReactNode }) {
   const s = useSurface();
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   const style = React.useContext(ListStyleContext);
   const grouped = style === 'insetGrouped' || style === 'grouped' || style === 'automatic';
   const rows = React.Children.toArray(children).filter(Boolean);
@@ -829,7 +904,7 @@ SwipeActions.Actions = SwipeActionsGroup;
  */
 export function Menu({ label, systemImage, children, modifiers }: Common & { label?: string | React.ReactNode; systemImage?: string }) {
   const s = useSurface();
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   const [open, setOpen] = React.useState(false);
   const actions = React.useMemo(() => flattenMenu(children), [children]);
 
@@ -966,12 +1041,12 @@ export function ConfirmationDialog() {
   return null;
 }
 export function DisclosureGroup({ children, modifiers }: Common) {
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   return <View style={i.view}>{children}</View>;
 }
 
 function TabViewRoot({ children, modifiers }: Common) {
-  const i = interpret(modifiers);
+  const i = useInterpreted(modifiers);
   const { width } = useWindowDimensions();
   return (
     <RNScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false} style={i.view}>
@@ -991,14 +1066,19 @@ export const TabView = TabViewRoot;
 // shapes
 // ---------------------------------------------------------------------------
 
+function Shape({ radius, modifiers }: Common & { radius?: number }) {
+  const i = useInterpreted(modifiers);
+  return <View style={[radius != null && { borderRadius: radius }, i.view]} />;
+}
+
 export const Shapes = {
-  Rectangle: ({ modifiers }: Common) => <View style={interpret(modifiers).view} />,
-  RoundedRectangle: ({ modifiers, cornerRadius }: Common & { cornerRadius?: number }) => (
-    <View style={[{ borderRadius: cornerRadius ?? 8 }, interpret(modifiers).view]} />
+  Rectangle: (p: Common) => <Shape {...p} />,
+  RoundedRectangle: ({ cornerRadius, ...p }: Common & { cornerRadius?: number }) => (
+    <Shape {...p} radius={cornerRadius ?? 8} />
   ),
-  Circle: ({ modifiers }: Common) => <View style={[{ borderRadius: 9999 }, interpret(modifiers).view]} />,
-  Capsule: ({ modifiers }: Common) => <View style={[{ borderRadius: 9999 }, interpret(modifiers).view]} />,
-  Ellipse: ({ modifiers }: Common) => <View style={[{ borderRadius: 9999 }, interpret(modifiers).view]} />,
+  Circle: (p: Common) => <Shape {...p} radius={9999} />,
+  Capsule: (p: Common) => <Shape {...p} radius={9999} />,
+  Ellipse: (p: Common) => <Shape {...p} radius={9999} />,
 };
 
 export function withAnimation<T>(_config: unknown, block: () => T): T {

@@ -46,6 +46,13 @@ export type Interpreted = {
   scrollIndicators?: boolean;
   /** `scrollDismissesKeyboard`, translated to the RN prop of the same job. */
   keyboardDismissMode?: 'none' | 'on-drag' | 'interactive';
+  /**
+   * Set when a `frame` asked to fill an axis. SwiftUI propagates that demand up through the
+   * containers in between, so a Button whose LABEL wants infinite width stretches too — which
+   * is how the three social buttons end up equal width, and the one thing a container cannot
+   * work out from its own modifiers.
+   */
+  wantsFlex?: 'main' | 'cross';
 };
 
 const ALIGN: Record<string, ViewStyle['alignItems']> = {
@@ -81,13 +88,28 @@ function empty(): Interpreted {
   };
 }
 
-/** `frame({ maxWidth: Infinity })` is SwiftUI for "fill the axis"; RN spells that `'100%'`. */
-function span(n: number | undefined) {
-  if (n == null) return undefined;
-  return n === Number.POSITIVE_INFINITY ? ('100%' as const) : n;
+/**
+ * The axis of the stack a view is sitting in.
+ *
+ * `frame({ maxWidth: Infinity })` is SwiftUI for "take all the space you are offered", and what
+ * that means in flexbox depends entirely on which way the parent runs. Along the parent's main
+ * axis it is `flexGrow: 1` with a zero basis, which is what makes three social buttons share a
+ * row equally; across it, it is `alignSelf: 'stretch'`. Getting it wrong the obvious way
+ * (`width: '100%'`) makes each button as wide as the whole row and the last two fall off screen.
+ */
+export type Axis = 'row' | 'column';
+
+function fill(out: Interpreted, alongMainAxis: boolean) {
+  if (alongMainAxis) {
+    out.view.flexGrow = 1;
+    out.view.flexShrink = 1;
+    out.view.flexBasis = 0;
+  } else {
+    out.view.alignSelf = 'stretch';
+  }
 }
 
-export function interpret(modifiers?: ModifierConfig[] | null): Interpreted {
+export function interpret(modifiers?: ModifierConfig[] | null, axis: Axis = 'column'): Interpreted {
   const out = empty();
   if (!modifiers) return out;
 
@@ -100,14 +122,14 @@ export function interpret(modifiers?: ModifierConfig[] | null): Interpreted {
         if (p.height != null) out.view.height = p.height;
         if (p.minWidth != null) out.view.minWidth = p.minWidth;
         if (p.minHeight != null) out.view.minHeight = p.minHeight;
-        const maxW = span(p.maxWidth);
-        const maxH = span(p.maxHeight);
-        if (maxW != null) out.view.maxWidth = maxW;
-        if (maxH != null) out.view.maxHeight = maxH;
-        // A SwiftUI frame with an infinite max *fills*; an RN maxWidth alone does not, so the
-        // width has to be claimed outright or a `maxWidth: Infinity` row collapses to its text.
-        if (p.maxWidth === Number.POSITIVE_INFINITY) out.view.width = '100%';
-        if (p.maxHeight === Number.POSITIVE_INFINITY) out.view.flexGrow = 1;
+        if (p.maxWidth === Number.POSITIVE_INFINITY) {
+          out.wantsFlex = axis === 'row' ? 'main' : 'cross';
+          fill(out, axis === 'row');
+        } else if (p.maxWidth != null) out.view.maxWidth = p.maxWidth;
+        if (p.maxHeight === Number.POSITIVE_INFINITY) {
+          out.wantsFlex = axis === 'column' ? 'main' : 'cross';
+          fill(out, axis === 'column');
+        } else if (p.maxHeight != null) out.view.maxHeight = p.maxHeight;
         if (p.alignment) {
           const a = ALIGN[p.alignment] ?? 'center';
           out.view.alignItems = a;
