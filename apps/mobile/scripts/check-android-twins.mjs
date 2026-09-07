@@ -132,12 +132,10 @@ function unmappedSymbols() {
     // What the Android twins themselves name. Without this every symbol a hand-written twin
     // asks for went unchecked, which is backwards: the twins are the Android code.
     /<SfIcon[^>]*\sname=['"]([a-z0-9]+(?:\.[a-z0-9]+)*)['"]/g,
-    /\biconFor(?:Lenient)?\(\s*['"]([a-z0-9]+(?:\.[a-z0-9]+)*)['"]/g,
-    // Inside a ternary, which is where `paperplane` and `circle` were hiding: an attribute whose
-    // value is an expression never matched the patterns above, so a symbol could be named on a
-    // live branch and never checked.
-    /systemN(?:ame|Image)=\{[^}]*?['"]([a-z0-9]+(?:\.[a-z0-9]+)+)['"][^}]*\}/g,
-    /systemImage=\{[^}]*?['"]([a-z0-9]+(?:\.[a-z0-9]+)+)['"][^}]*\}/g,
+    // Ternaries, capturing the BRANCHES and not the condition. `name={s === 'thinking' ? 'a'
+    // : 'b'}` reads its first quoted string as a symbol otherwise, and 'thinking' is a state
+    // comparison. Matching around the `?` and `:` is what tells a value from a test.
+    /(?:name|systemName|systemImage)=\{[^}]*\?\s*['"]([a-z0-9]+(?:\.[a-z0-9]+)*)['"]\s*:\s*['"]([a-z0-9]+(?:\.[a-z0-9]+)*)['"]/g,
   ];
   for (const dir of ['app', 'components', 'lib', 'hooks']) {
     for (const file of walk(join(ROOT, dir))) {
@@ -147,7 +145,9 @@ function unmappedSymbols() {
       const text = readFileSync(file, 'utf8');
       for (const re of PATTERNS)
         for (const m of text.matchAll(re))
-          if (!used.has(m[1])) used.set(m[1], relative(ROOT, file));
+          // A ternary pattern captures both branches, so take every group it filled.
+          for (const sym of m.slice(1))
+            if (sym && !used.has(sym)) used.set(sym, relative(ROOT, file));
     }
   }
   return [...used].filter(([sym]) => !mapped.has(sym));

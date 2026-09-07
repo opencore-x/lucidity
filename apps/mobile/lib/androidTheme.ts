@@ -82,10 +82,3 @@ export const SURFACES: Record<'dark' | 'light', Surface> = {
     accent: ANDROID_ACCENT.light,
   },
 };
-
-/**
- * The `font` modifier carries a PostScript name, because Core Text is what resolves it on
- * iOS. React Native's `fontFamily` wants expo-font's registration key instead, and the two
- * differ for every weight we ship (`DMSans-Medium` against `DMSans_500Medium`). Same weights
- * in the same order in both objects, so pairing them is enough.
- */

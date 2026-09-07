@@ -47,7 +47,12 @@ run_xcodebuild() {
 
 if [ "$ARCHIVE_STEP" = 1 ]; then
   echo "[testflight] syncing ios/ from app.config.ts (build number, team, entitlements)"
-  npx expo prebuild --platform ios >>"$LOG" 2>&1 || { tail -n 40 "$LOG" >&2; exit 1; }
+  # `--no-clean` is load-bearing. `expo prebuild` DELETES and regenerates the native directory
+  # by default in SDK 57 (`@expo/cli` has `clean: !args['--no-clean']`), where it used to reuse
+  # it. So every archive was throwing away ios/ and its Pods and paying a full pod install, and
+  # worse, it would wipe the hand-placed `React.xcframework` artifacts that CLAUDE.md's recovery
+  # procedure has you put under ios/Pods. Pass `--clean` deliberately if you actually want that.
+  npx expo prebuild --platform ios --no-clean >>"$LOG" 2>&1 || { tail -n 40 "$LOG" >&2; exit 1; }
 
   VERSION=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' ios/Lucidity/Info.plist)
   BUILD=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' ios/Lucidity/Info.plist)

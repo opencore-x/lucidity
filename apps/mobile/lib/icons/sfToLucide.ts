@@ -155,6 +155,11 @@ const MAP: Record<string, LucideIcon> = {
   // A panel docked to the bottom third of the screen: the tab bar preview in Settings.
   'rectangle.bottomthird.inset.filled': Lucide.PanelBottom,
   circle: Lucide.Circle,
+  // Three the sweep found only once it learned to read a ternary's branches: each of these is
+  // named on a live conditional and none had ever been checked.
+  'mic.circle.fill': Lucide.Mic,
+  'exclamationmark.triangle': Lucide.TriangleAlert,
+  'bell.badge': Lucide.BellDot,
   // Three more that only ever appear inside a ternary, so nothing saw them until the checker
   // learned to read expressions.
   'person.crop.circle.fill': Lucide.CircleUserRound,
