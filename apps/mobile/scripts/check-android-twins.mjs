@@ -60,6 +60,59 @@ function hasAndroidTwin(file) {
   return EXTS.some((e) => e.startsWith('.android') && existsSync(stem + e));
 }
 
+/**
+ * Every name a module exports, near enough for a drift check.
+ *
+ * Deliberately shallow: `export * from './x'` is followed one level, because that is the
+ * idiom the twins use and re-exporting a barrel by hand is exactly what goes wrong.
+ */
+function exportsOf(file, depth = 0) {
+  const src = readFileSync(file, 'utf8');
+  const names = new Set();
+  for (const m of src.matchAll(/export\s+(?:async\s+)?(?:function|const|let|var|class)\s+(\w+)/g))
+    names.add(m[1]);
+  for (const m of src.matchAll(/export\s*\{([^}]*)\}/g))
+    for (let raw of m[1].split(',')) {
+      raw = raw.trim();
+      if (!raw || raw.startsWith('type ')) continue;
+      names.add(raw.split(/\s+as\s+/).pop().trim());
+    }
+  if (depth < 2)
+    for (const m of src.matchAll(/export\s*\*\s*from\s*['"]([^'"]+)['"]/g)) {
+      const target = resolveImport(m[1], file);
+      if (target) for (const n of exportsOf(target, depth + 1)) names.add(n);
+    }
+  return names;
+}
+
+/**
+ * A twin that exports LESS than the file it replaces is a landmine: every caller of the
+ * missing name gets `undefined` on Android and dies at the point of use, pointing at a line
+ * that is perfectly correct. `squircleFootprint` went missing from `JumpRow.android.tsx` this
+ * way and took down the whole Tasks screen with "undefined is not a function" thrown from a
+ * bit of arithmetic two files away.
+ */
+function exportDrift() {
+  const out = [];
+  for (const file of walk(join(ROOT, 'components')).concat(walk(join(ROOT, 'lib')))) {
+    if (/\.android\.[jt]sx?$/.test(file)) continue;
+    const twin = EXTS.filter((e) => e.startsWith('.android'))
+      .map((e) => file.replace(/\.(tsx|ts|jsx|js)$/, e))
+      .find((c) => existsSync(c));
+    if (!twin) continue;
+    const missing = [...exportsOf(file)].filter((n) => !exportsOf(twin).has(n));
+    if (missing.length) out.push({ file: relative(ROOT, file), twin: relative(ROOT, twin), missing });
+  }
+  return out;
+}
+
+const drift = exportDrift();
+if (drift.length) {
+  console.log(`check-android-twins: ${drift.length} twin(s) export less than the file they replace\n`);
+  for (const d of drift) console.log(`  ${d.twin}\n      missing: ${d.missing.join(', ')}`);
+  console.log('');
+}
+
 const routes = walk(join(ROOT, 'app')).filter(
   (f) => !/\/\+|\/_layout\./.test(f) || /_layout\./.test(f)
 );

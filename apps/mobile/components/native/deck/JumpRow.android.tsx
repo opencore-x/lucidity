@@ -13,16 +13,10 @@ import {
   type Destination,
 } from './destinations';
 
-export {
-  SQUIRCLE_SIZE,
-  SQUIRCLE_PADDING,
-  SQUIRCLE_RADIUS,
-  SQUIRCLE_GAP,
-  JUMP_ROW_HEIGHT,
-  CAPTURE_DESTINATIONS,
-  DESTINATIONS,
-  type Destination,
-} from './destinations';
+// `export *`, matching the iOS file exactly. Listing names by hand is how `squircleFootprint`
+// went missing: the Tasks screen imports it from here, got `undefined`, and died with
+// "undefined is not a function" pointing at a line of arithmetic that was perfectly fine.
+export * from './destinations';
 
 /**
  * Android twin of the shortcut row under the Deck. The destination list itself is imported
