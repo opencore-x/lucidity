@@ -863,17 +863,28 @@ export function List({ children, modifiers, scrollEnabled = true }: Common & { s
   if (!scrollEnabled) {
     return <View style={[{ backgroundColor: s.background }, i.view]}>{body}</View>;
   }
-  // `flex: 1` because a SwiftUI List is greedy: it takes the space it is offered rather than
-  // sizing to its rows. An RN ScrollView is the opposite, and left to itself inside anything
-  // that does not hand it a height it measures zero and the screen renders empty.
+  // The wrapper owns the height, and it is not cosmetic.
+  //
+  // A SwiftUI List is greedy: it takes the space it is offered rather than sizing to its rows.
+  // An RN ScrollView is the opposite and measures zero wherever nothing hands it a height, so
+  // it needs `flex: 1` — but on Android a ScrollView carrying a `refreshControl` is not the
+  // view that gets that style. React Native wraps it in an `AndroidSwipeRefreshLayout` and
+  // splits the style in two (`ScrollView.js`, the `Platform.OS === 'android'` branch): layout
+  // props go to the wrapper, everything else to the scroll view. Through a chain of flex
+  // parents the wrapper then measured zero and the whole screen came up blank — the Team
+  // screen rendered every row it should and drew none of them, while Today, whose List sits
+  // in a ZStack with a definite frame, was fine. A plain View in between gives the refresh
+  // layout something concrete to fill.
   return (
-    <RNScrollView
-      style={[{ flex: 1, backgroundColor: s.background }, i.view]}
-      contentContainerStyle={{ paddingVertical: 12 }}
-      keyboardDismissMode={i.keyboardDismissMode}
-      refreshControl={i.refresh ? <Refresher onRefresh={i.refresh} /> : undefined}>
-      {body}
-    </RNScrollView>
+    <View style={[{ flex: 1 }, i.view]}>
+      <RNScrollView
+        style={{ flex: 1, backgroundColor: s.background }}
+        contentContainerStyle={{ paddingVertical: 12 }}
+        keyboardDismissMode={i.keyboardDismissMode}
+        refreshControl={i.refresh ? <Refresher onRefresh={i.refresh} /> : undefined}>
+        {body}
+      </RNScrollView>
+    </View>
   );
 }
 
