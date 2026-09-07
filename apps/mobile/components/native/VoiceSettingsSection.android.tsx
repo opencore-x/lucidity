@@ -296,13 +296,13 @@ export function VoiceSettingsSection(_props: { accent: string }) {
 
 const styles = StyleSheet.create({
   group: { marginTop: 18 },
+  // Matches the shim's Section header, which is where every untwinned screen gets one.
+  // Material 3 subheaders are sentence case; uppercase was a Material 2 habit.
   groupTitle: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '600',
-    letterSpacing: 0.4,
     marginLeft: 32,
     marginBottom: 6,
-    textTransform: 'uppercase',
   },
   card: { marginHorizontal: 16, borderRadius: 16, overflow: 'hidden' },
   separator: { height: StyleSheet.hairlineWidth, marginLeft: 16 },

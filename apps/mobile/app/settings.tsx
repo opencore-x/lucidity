@@ -33,11 +33,10 @@ import { useRouter } from 'expo-router';
 import { useEnvStore } from '@/stores/envStore';
 import { useMe } from '@/hooks/useMe';
 import { Monogram } from '@/components/native/Monogram';
+import { API_KEY_FOOTER } from '@/lib/apiKeyCopy';
 
 const MUTED_GRAY = '#8E8E93';
 
-const API_KEY_FOOTER =
-  'Connect AI assistants (Claude Desktop, Cursor) and enable ultra-fast task capture from your iPhone Lock Screen via iOS Shortcuts.';
 
 /**
  * A grouped-list navigation row: a tinted leading icon in a fixed-width column, a
