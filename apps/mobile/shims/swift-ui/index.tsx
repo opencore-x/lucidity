@@ -17,7 +17,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 
-import { iconForLenient } from '@/lib/icons/sfToLucide';
+import { SfIcon } from '@/lib/icons/sfToLucide';
 import { useColorScheme } from '@/hooks/useColorScheme';
 
 import { interpret, type Axis, type Interpreted, type ModifierConfig } from './modifiers';
@@ -424,8 +424,15 @@ export function LabeledContent({ label, children, modifiers }: Common & { label?
 // images and icons
 // ---------------------------------------------------------------------------
 
+/**
+ * Through `SfIcon`, not through `iconForLenient` directly, or the shim loses the handful of
+ * symbols that have to be drawn SOLID. lucide's `Circle` is a stroke, and `circle.fill` at 9pt
+ * is the project's colour on the Projects list and the task's state everywhere else — as a ring
+ * that thin the colour barely reaches the screen, so the dot reads as empty rather than as a
+ * colour you cannot quite name. `SfIcon` is where that list lives.
+ */
 function SymbolIcon({ name, size, color }: { name: string; size: number; color: string }) {
-  return React.createElement(iconForLenient(name), { size, color });
+  return <SfIcon name={name} size={size} color={color} />;
 }
 
 export function Image({
@@ -989,7 +996,10 @@ export function Section({ title, header, footer, children, modifiers }: Common &
   return (
     <View style={[{ marginTop: i.sectionTopMargin ?? 18 }, i.view]}>
       {title ? (
-        <RNText style={{ color: s.muted, fontSize: 13, fontWeight: '600', letterSpacing: 0.4, marginLeft: grouped ? 32 : 16, marginBottom: 6, textTransform: 'uppercase' }}>
+        // Sentence case, not uppercase. A Material 3 list subheader is `labelLarge` as written,
+        // and it happens to be what the iOS screen shows too — `Personal`, not `PERSONAL`. The
+        // uppercase here was a Material 2 habit.
+        <RNText style={{ color: s.muted, fontSize: 14, fontWeight: '600', marginLeft: grouped ? 32 : 16, marginBottom: 6 }}>
           {title}
         </RNText>
       ) : null}
