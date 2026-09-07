@@ -299,6 +299,21 @@ refused` (rather than a timeout) means nothing is listening where it's dialling.
 local-network-privacy denial, so don't go resetting TCC. Fastest fix is usually to move the
 server to the port the app is asking for rather than to keep fighting the bundle.
 
+**`Constants.expoConfig` on an Android debug build comes from the APK, NOT from Metro — so it
+drifts from the JS running beside it.** Symptom: every screen sits on a spinner, the accessibility
+tree is empty, and it reads as slow queries or a broken render, while `curl` against the API
+answers instantly. The app was dialling `mac-mini.local:3001` (mDNS, which the emulator cannot
+resolve) an hour after `.env.local` had repointed it at `localhost:3001`. There is no
+expo-dev-launcher in this build, so there is no manifest to read at runtime: `expo-constants`
+falls back to the `app.config` asset baked in at NATIVE build time, and only another
+`expo run:android` replaces it. `EXPO_PUBLIC_*` is the opposite — babel inlines it into the bundle
+on every Metro serve. So the two halves of the same config disagree, and the JS half is the one
+that is right. Check them against each other rather than trusting either: the manifest is
+`curl -s -H 'expo-platform: android' http://localhost:8081/ | grep -o '"apiUrl":"[^"]*"'`, the
+bundle is a `grep` for the host in `launchAsset.url` fetched from that manifest. `stores/envStore.ts`
+now prefers `process.env.EXPO_PUBLIC_API_URL` and keeps `extra.apiUrl` as the fallback; in a
+release build one build bakes both, so they agree there.
+
 **A second workspace's Metro on :8081 will serve your simulator its bundle, not yours.** Same trap
 as the API on :3001, one layer down: `expo run:ios` in another worktree owns :8081, your
 `expo start --port 8082` sits idle, and the app keeps loading the *other* checkout's JS — so your
