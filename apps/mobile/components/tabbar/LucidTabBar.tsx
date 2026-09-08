@@ -1,7 +1,7 @@
 import * as React from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Gesture } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
   interpolate,
@@ -11,21 +11,17 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { ChevronsUpDown, Square, type LucideIcon } from 'lucide-react-native';
+import { ChevronsUpDown, type LucideIcon } from 'lucide-react-native';
 import { usePathname } from 'expo-router';
 import { useTabSlots, type TabDestination } from '@/hooks/useTabSlots';
 import { findDestination, useDestinationNavigator } from './navigation';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useTabBarStore } from '@/stores/tabBarStore';
 import GlassMaterial from './GlassMaterial';
-import { GlowOverlay } from './GlowOverlay';
 import TabBarPill, { type PillTab } from './TabBarPill';
-import { LucidMark } from './LucidMark';
+import { LucidCapsule } from './LucidCapsule';
 import { selectionTick } from './haptics';
 import {
-  COLORS,
-  ICON_SIZE,
-  ICON_STROKE_WIDTH,
   LUCID_BUTTON_SIZE,
   MENU_BORDER_RADIUS,
   PILL_BORDER_RADIUS,
@@ -36,7 +32,6 @@ import {
   TAB_BAR_GAP,
   TAB_BAR_HORIZONTAL_PADDING,
   ACCESSORY_HEIGHT,
-  liquidGlassTransform,
 } from './theme';
 import {
   MENU_DRAG_THRESHOLD,
@@ -99,12 +94,6 @@ function resolveActiveSlot(
   if (found < onBar.length) return { activeTab: found };
   return { activeTab: circleIndex, overflowIcon: offBar[found - onBar.length]?.icon };
 }
-
-const LUCID_HALF = LUCID_BUTTON_SIZE / 2;
-const GLOW_SIZE = 120;
-/** A shade under a tab glyph: it's a solid fill rather than a stroke, so matching ICON_SIZE would
- *  read heavier than everything around it. */
-const STOP_GLYPH_SIZE = ICON_SIZE - 4;
 
 export function LucidTabBar({
   state,
@@ -234,30 +223,7 @@ export function LucidTabBar({
 
   const gestures = usePillGestures(setActiveTab, menuTarget, toggleMenu, geometry);
 
-  // The capsule wears two jobs. Read the current one through a ref so the identity handed to the
-  // gesture hook never changes: it memoizes on that callback, and rebuilding the gesture mid-turn
-  // would drop a touch already in flight (the very touch that's trying to stop the reply).
   const stopping = stopAction != null;
-  const stopRef = useRef(stopAction);
-  useEffect(() => {
-    stopRef.current = stopAction;
-  }, [stopAction]);
-  const onCapsulePress = useCallback(() => {
-    const stop = stopRef.current;
-    if (stop) stop();
-    else onLucidPress();
-  }, [onLucidPress]);
-  const lucid = useLucidButtonGestures(onCapsulePress);
-
-  // Cross-fade rather than swap: the glyph changes under a thumb that may already be resting there,
-  // and an instant flip reads as the Lucid button having done something strange. Slow enough to
-  // register as a state change, quick enough not to feel like a transition you're waiting on.
-  const stopProgress = useSharedValue(0);
-  useEffect(() => {
-    stopProgress.set(withTiming(stopping ? 1 : 0, { duration: 200 }));
-  }, [stopping, stopProgress]);
-  const markStyle = useAnimatedStyle(() => ({ opacity: 1 - stopProgress.get() }));
-  const stopStyle = useAnimatedStyle(() => ({ opacity: stopProgress.get() }));
 
   // The pill's 0ms long-press latches a hovered slot the instant you touch down — including a
   // touch that lands on a menu row (the row's own tap is cancelled by that long-press, so it never
@@ -376,38 +342,7 @@ export function LucidTabBar({
             the pill's width already reserves the capsule's slot, so an absent capsule
             leaves a gap rather than widening the pill. */}
         {showLucid || stopping ? (
-          <GestureDetector gesture={lucid.gesture}>
-            <Animated.View
-              accessibilityRole="button"
-              accessibilityLabel={stopping ? 'Stop reply' : 'Ask Lucid'}
-              style={lucid.style}>
-              <GlassMaterial borderRadius={LUCID_HALF} style={styles.lucid}>
-                <View style={styles.lucidInner}>
-                  {/* Stacked and cross-faded rather than branched, so neither glyph shifts as the
-                      other arrives — both are centred in the same box. */}
-                  <Animated.View style={[styles.glyph, markStyle]} pointerEvents="none">
-                    <LucidMark
-                      size={ICON_SIZE}
-                      color={COLORS.iconDefault}
-                      strokeWidth={ICON_STROKE_WIDTH}
-                    />
-                  </Animated.View>
-                  {/* Both layers are inert: the capsule is a single target owned by the
-                      GestureDetector above, and an opacity-0 layer still occupies its box. */}
-                  <Animated.View style={[styles.glyph, stopStyle]} pointerEvents="none">
-                    <Square size={STOP_GLYPH_SIZE} color={COLORS.stopRed} fill={COLORS.stopRed} />
-                  </Animated.View>
-                </View>
-              </GlassMaterial>
-              <GlowOverlay
-                size={GLOW_SIZE}
-                id="lucidGlow"
-                touchX={lucid.touchX}
-                touchY={lucid.touchY}
-                glowProgress={lucid.glowProgress}
-              />
-            </Animated.View>
-          </GestureDetector>
+          <LucidCapsule onLucidPress={onLucidPress} stopAction={stopAction} />
         ) : null}
       </View>
     </Animated.View>
@@ -586,66 +521,6 @@ function usePillGestures(
     hoveredTab,
     panGesture,
   };
-}
-
-/** Lucid's detached capsule — same press/deform treatment as the reference's search button. */
-function useLucidButtonGestures(onPress: () => void) {
-  const pressed = useSharedValue(0);
-  const overflowX = useSharedValue(0);
-  const overflowY = useSharedValue(0);
-  const touchX = useSharedValue(LUCID_HALF);
-  const touchY = useSharedValue(PILL_HEIGHT / 2);
-  const glowProgress = useSharedValue(0);
-
-  const gesture = useMemo(() => {
-    const tap = Gesture.Tap()
-      .onBegin(() => {
-        touchX.set(LUCID_HALF);
-        touchY.set(PILL_HEIGHT / 2);
-        pressed.set(withTiming(1, { duration: 80 }));
-        cancelAnimation(glowProgress);
-        glowProgress.set(1);
-      })
-      .onFinalize(() => {
-        pressed.set(withTiming(0, { duration: 150 }));
-        glowProgress.set(withTiming(2, { duration: 300 }));
-        scheduleOnRN(selectionTick);
-        scheduleOnRN(onPress);
-      });
-
-    const pan = Gesture.Pan()
-      .minDistance(10)
-      .onUpdate((e) => {
-        touchX.set(e.x);
-        touchY.set(e.y);
-        let ovX = 0;
-        if (e.x < 0) ovX = e.x;
-        else if (e.x > LUCID_BUTTON_SIZE) ovX = e.x - LUCID_BUTTON_SIZE;
-        let ovY = 0;
-        if (e.y < 0) ovY = e.y;
-        else if (e.y > PILL_HEIGHT) ovY = e.y - PILL_HEIGHT;
-        overflowX.set(ovX);
-        overflowY.set(ovY);
-      })
-      .onEnd(() => {
-        overflowX.set(withSpring(0, SPRING_BOUNCY));
-        overflowY.set(withSpring(0, SPRING_BOUNCY));
-      });
-
-    return Gesture.Simultaneous(tap, pan);
-  }, [pressed, overflowX, overflowY, touchX, touchY, glowProgress, onPress]);
-
-  const style = useAnimatedStyle(() =>
-    liquidGlassTransform(
-      pressed.get(),
-      overflowX.get(),
-      overflowY.get(),
-      LUCID_HALF,
-      PILL_HEIGHT / 2
-    )
-  );
-
-  return { gesture, style, touchX, touchY, glowProgress };
 }
 
 const styles = StyleSheet.create({
