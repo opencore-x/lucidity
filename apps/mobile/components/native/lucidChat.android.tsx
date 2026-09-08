@@ -36,7 +36,7 @@ import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import type { ComposerImage } from '@/lib/imageAttachments';
 
-import { BAR_RESERVED } from '@/components/tabbar/constants';
+import { BAR_RESERVED } from '@/components/tabbar/barGeometry';
 import { useBarReserve } from '@/components/tabbar/barInset';
 import {
   MUTED,
@@ -1151,7 +1151,9 @@ export function ChatSurface({
     : Math.max(
         BOTTOM_RESERVE_MIN,
         fabStackHeight + composerHeight + BOTTOM_STACK_SPACING + BOTTOM_RESERVE_GAP
-      ) + bottomInset + barExtra;
+      ) +
+      bottomInset +
+      barExtra;
 
   // ---------------------------------------------------------------------------
   // keyboard

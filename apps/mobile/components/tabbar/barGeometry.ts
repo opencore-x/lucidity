@@ -1,43 +1,23 @@
 import * as React from 'react';
 import { useWindowDimensions } from 'react-native';
-import { interpolate } from 'react-native-reanimated';
+
+import {
+  ICON_PADDING,
+  LUCID_BUTTON_SIZE,
+  MENU_ITEM_HEIGHT,
+  PILL_HEIGHT,
+  TAB_BAR_GAP,
+  TAB_BAR_HORIZONTAL_PADDING,
+} from './theme';
 
 /**
- * Layout, theme and motion constants for the custom tab bar (GH #96).
+ * The bottom bar's HORIZONTAL layout: how wide the pill is, where its slots sit, and how much room
+ * the bar asks the screens above it to leave.
  *
- * Ported from SchroederNathan/linear-tab-bar, kept close to the original on purpose: the first
- * pass is a faithful port so the material and motion match the reference, and Lucidity's own
- * styling gets layered on afterwards. Numbers here are interdependent — the squeeze curve in
- * particular reads as broken if its four points move — so treat them as a set.
- *
- * Shape mapping from the reference to ours:
- *
- *   reference                          ours
- *   ---------                          ----
- *   3 switchable tabs                  4 destinations (Dash, Code, Projects, Search)
- *   in-pill circle (index 3, chevron)  the overflow trigger, chevron kept
- *   detached search button             Lucid's detached capsule
- *
- * Everything width-derived is a function of LIVE window size rather than a module constant. The
- * reference reads `Dimensions.get('window')` once at module scope and we ported that verbatim,
- * which was harmless on a portrait-locked iPhone and wrong everywhere else: the pill kept its
- * launch-time width through a rotation or a Split View resize, so the drag hit-zones stopped
- * matching the icons they were drawn under. `useBarMetrics` is the replacement.
+ * Split out from `theme` so the wide-screen rail can share the material and the motion without
+ * inheriting a row's worth of arithmetic it has no use for. `railGeometry` is the vertical twin;
+ * neither imports the other, and anything they genuinely share moves up into `theme`.
  */
-
-export const TAB_BAR_HORIZONTAL_PADDING = 16;
-export const TAB_BAR_GAP = 12;
-
-export const PILL_HEIGHT = 56;
-export const PILL_BORDER_RADIUS = PILL_HEIGHT / 2;
-
-export const ICON_SIZE = 22;
-export const ICON_STROKE_WIDTH = 3;
-export const ICON_PADDING = 4;
-
-/** The reference's search button; ours holds Lucid. Locked to the pill's height so the two stay
- *  twins — they sit side by side, bottom-aligned, and any height mismatch shows at once. */
-export const LUCID_BUTTON_SIZE = PILL_HEIGHT;
 
 export const TAB_BAR_BOTTOM_PADDING = 8;
 
@@ -50,9 +30,6 @@ export const TAB_BAR_BOTTOM_PADDING = 8;
  * off the bottom edge.
  */
 export const BAR_SAFE_AREA_OVERLAP = 20;
-
-export const MENU_BORDER_RADIUS = 38;
-export const MENU_ITEM_HEIGHT = 48;
 
 /** Header row plus its bottom padding. */
 const MENU_HEADER_BLOCK = 46;
@@ -81,32 +58,6 @@ export function menuHeight(itemCount: number): number {
     MENU_BOTTOM_GAP
   );
 }
-
-// --- Tab zones ---
-
-/**
- * The pill's slots, left to right. `null` is the chevron circle — it toggles the menu rather than
- * navigating, so it has no route.
- *
- * The circle sits at the trailing edge, where the reference puts it. Centring it (and pushing Code
- * out to the tail) was tried and reverted: the four destinations read better in their own
- * uninterrupted run, with the one control that isn't a destination kept out at the end. Code takes
- * the second slot within that run — it and the Dashboard are most of what the bar gets used for.
- *
- * `TABS` in LucidTabBar.tsx carries the icon and label for each slot at the SAME index. Reorder
- * one without the other and every icon points at the wrong destination.
- */
-export const SLOT_ROUTES: readonly (string | null)[] = [
-  '(dashboard)',
-  '(code)',
-  // Chat took the slot Projects used to hold. Projects kept its MenuPanel row, which
-  // was always there, so nothing was orphaned — but that also means Projects is now a
-  // menu-ONLY destination and had to be added to `OVERFLOW_ICONS` in LucidTabBar.tsx,
-  // or its screen lights no slot at all.
-  '(chat)',
-  '(search)',
-  null,
-];
 
 /**
  * The bar's live measurements.
@@ -147,12 +98,7 @@ export function useBarMetrics(): BarMetrics {
   }, [width, height]);
 }
 
-export const CIRCLE_SIZE = PILL_HEIGHT - 8;
-
-/** The small chevron the trigger wears beside a destination icon when it stands in for a menu-only
- *  route — smaller than a tab glyph so the icon leads and the chevron reads as a "this expands"
- *  hint (Linear does the same on its dropdown tab). */
-export const TRIGGER_CHEVRON_SIZE = 16;
+// --- Tab zones ---
 
 export const TABS_START = ICON_PADDING;
 export const MENU_DRAG_THRESHOLD = -50;
@@ -247,87 +193,3 @@ export function computeSlotGeometry(
  * That's why each surface reserves real space rather than relying on an inflated inset.
  */
 export const BAR_RESERVED = PILL_HEIGHT + TAB_BAR_BOTTOM_PADDING - BAR_SAFE_AREA_OVERLAP;
-
-// --- Theme ---
-
-/**
- * The reference is dark-only, and so is this for now — the glass is built from white alphas over
- * a blur, which needs a dark backdrop to read. Making it scheme-aware is part of the re-skin, not
- * the port. Note the app's Deck cards are already deliberately dark in both schemes
- * (CARD_BG '#1C1C1E'), so a dark bar is at least consistent with them.
- */
-export const COLORS = {
-  background: '#0A0A0A',
-  surface: 'rgba(255, 255, 255, 0.06)',
-  surfaceHover: 'rgba(255, 255, 255, 0.12)',
-  textPrimary: 'rgba(255, 255, 255, 0.9)',
-  textSecondary: 'rgba(255, 255, 255, 0.4)',
-  border: 'rgba(255, 255, 255, 0.12)',
-  glassGradientTop: 'rgba(255, 255, 255, 0.11)',
-  glassGradientBottom: 'rgba(255, 255, 255, 0.05)',
-  accentBlue: '#3B82F6',
-  /** systemRed, matching the stop fab this replaced in the chat's fab column. */
-  stopRed: '#FF3B30',
-  iconDefault: 'rgba(255, 255, 255, 0.9)',
-  iconActive: 'rgba(255, 255, 255, 0.9)',
-  borderGradientBright: 'rgba(255, 255, 255, 0.15)',
-  borderGradientDim: 'rgba(255, 255, 255, 0.01)',
-  borderGradientMedium: 'rgba(255, 255, 255, 0.06)',
-} as const;
-
-export const SPRING = { damping: 24, stiffness: 170, mass: 1 } as const;
-export const SPRING_BOUNCY = { damping: 22, stiffness: 250, mass: 0.6 } as const;
-export const SPRING_MENU_OPEN = { damping: 14, stiffness: 170, mass: 0.7 } as const;
-export const SPRING_MENU_CLOSE = { damping: 22, stiffness: 120, mass: 0.9 } as const;
-
-// --- Liquid glass ---
-
-const MAX_PULL = 60;
-const MAX_STRETCH = 0.1;
-const MAX_COMPRESS = 0.12;
-
-/**
- * Rubber-banding, not a scale animation. Overflow past the pill's edge is damped asymptotically
- * toward MAX_PULL so the shape never runs away from your finger, stretching along the drag axis
- * and pinching the perpendicular one. That asymmetry is what reads as liquid rather than zoomed.
- */
-export function liquidGlassTransform(
-  pressed: number,
-  overflowX: number,
-  overflowY: number,
-  halfW: number,
-  halfH: number
-) {
-  'worklet';
-
-  const pressScale = interpolate(pressed, [0, 1], [1, 1.02]);
-
-  const signX = overflowX < 0 ? -1 : 1;
-  const dampedX = signX * MAX_PULL * (1 - 1 / (Math.abs(overflowX) / MAX_PULL + 1));
-  const signY = overflowY < 0 ? -1 : 1;
-  const dampedY = signY * MAX_PULL * (1 - 1 / (Math.abs(overflowY) / MAX_PULL + 1));
-
-  const absDX = Math.abs(dampedX);
-  const absDY = Math.abs(dampedY);
-
-  const stretchX = interpolate(absDX, [0, MAX_PULL], [0, MAX_STRETCH], 'clamp');
-  const stretchY = interpolate(absDY, [0, MAX_PULL], [0, MAX_STRETCH], 'clamp');
-
-  const compressX = interpolate(absDY, [0, MAX_PULL], [0, MAX_COMPRESS], 'clamp');
-  const compressY = interpolate(absDX, [0, MAX_PULL], [0, MAX_COMPRESS], 'clamp');
-
-  return {
-    transform: [
-      { translateX: signX * halfW * stretchX },
-      { translateY: signY * halfH * stretchY },
-      { scaleX: pressScale * (1 + stretchX) * (1 - compressX) },
-      { scaleY: pressScale * (1 + stretchY) * (1 - compressY) },
-    ],
-  };
-}
-
-/** The Lucid status strip that rides above the pill. Short on purpose — the accessory renders a
- *  single line, and height rather than wrapping is what constrains it. Deliberately not part of
- *  BAR_RESERVED: it comes and goes with streaming turns, so reserving space for it permanently
- *  would leave a gap above the bar whenever nothing is running. */
-export const ACCESSORY_HEIGHT = 44;

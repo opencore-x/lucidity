@@ -19,7 +19,7 @@ import {
   PILL_BORDER_RADIUS,
   PILL_HEIGHT,
   liquidGlassTransform,
-} from './constants';
+} from './theme';
 import GlassMaterial from './GlassMaterial';
 import { GlowOverlay } from './GlowOverlay';
 import MenuPanel from './MenuPanel';
@@ -51,7 +51,7 @@ interface TabBarPillProps {
   tabs: PillTab[];
   activeTab: number;
   // When set, the chevron circle wears this instead — the icon of the menu-only destination you're
-  // parked on. See OVERFLOW_ICONS in LucidTabBar.
+  // parked on. See resolveActiveSlot in LucidTabBar.
   overflowIcon?: LucideIcon;
   onTabPress: (index: number) => void;
   onMenuNavigate: () => void;
@@ -103,13 +103,7 @@ export default function TabBarPill({
     if (menuProgress.get() > 0.5) {
       return { transform: [{ translateX: 0 }, { translateY: 0 }, { scaleX: 1 }, { scaleY: 1 }] };
     }
-    return liquidGlassTransform(
-      pillPressed.get(),
-      overflowX.get(),
-      overflowY.get(),
-      halfW,
-      HALF_H
-    );
+    return liquidGlassTransform(pillPressed.get(), overflowX.get(), overflowY.get(), halfW, HALF_H);
   });
 
   return (

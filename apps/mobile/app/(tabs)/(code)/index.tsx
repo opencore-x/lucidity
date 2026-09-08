@@ -46,7 +46,7 @@ import { COLORS } from '@/lib/theme';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { layout } from '@/lib/layout';
 import { hostLabelAtStart } from '@/lib/hostLabel';
-import { BAR_RESERVED } from '@/components/tabbar/constants';
+import { BAR_RESERVED } from '@/components/tabbar/barGeometry';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useSpeakReply } from '@/hooks/useSpeakReply';

@@ -13,7 +13,11 @@ import {
   type LucideIcon,
 } from 'lucide-react-native';
 import { useOrganizations } from '@/hooks/useOrganizations';
-import { computeSlotGeometry, useBarMetrics, type SlotGeometry } from '@/components/tabbar/constants';
+import {
+  computeSlotGeometry,
+  useBarMetrics,
+  type SlotGeometry,
+} from '@/components/tabbar/barGeometry';
 import { useNavPrefsStore } from '@/stores/navPrefsStore';
 // Type-only, so nothing from @expo/ui is pulled into the React Native tab bar at runtime. Derived
 // from the component rather than imported from `sf-symbols-typescript` directly: that package is

@@ -13,7 +13,7 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { usePathname, useRouter } from 'expo-router';
-import { MENU_ITEM_HEIGHT, COLORS } from './constants';
+import { MENU_ITEM_HEIGHT, COLORS } from './theme';
 import { useTabSlots, type TabDestination } from '@/hooks/useTabSlots';
 
 /**

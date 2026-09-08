@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Spacer } from '@expo/ui/swift-ui';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 import { frame, listRowInsets, listRowBackground, listRowSeparator } from '@/lib/ui/modifiers';
-import { BAR_RESERVED } from '@/components/tabbar/constants';
+import { BAR_RESERVED } from '@/components/tabbar/barGeometry';
 
 // SwiftUI reads a fully-transparent color as `Color.clear`, so the reserved row draws nothing —
 // no grouped-cell card, just empty space the list content can rest above.

@@ -14,9 +14,8 @@ import {
   PILL_BORDER_RADIUS,
   PILL_HEIGHT,
   TAB_BAR_GAP,
-  computeSlotGeometry,
-  useBarMetrics,
-} from './constants';
+} from './theme';
+import { computeSlotGeometry, useBarMetrics } from './barGeometry';
 
 /**
  * An inert copy of the tab bar, for the editor to show what an arrangement actually looks like.
@@ -66,7 +65,9 @@ export function TabBarPreview({
     <View style={[styles.card, { width, height: PILL_HEIGHT * scale + CARD_V_PADDING * 2 }]}>
       <View style={styles.stage}>
         <View style={[styles.bar, { width: totalWidth, transform: [{ scale }] }]}>
-          <GlassMaterial borderRadius={PILL_BORDER_RADIUS} style={[styles.pill, { width: pillWidth }]}>
+          <GlassMaterial
+            borderRadius={PILL_BORDER_RADIUS}
+            style={[styles.pill, { width: pillWidth }]}>
             <View style={styles.iconsRow}>
               {destinations.map((d) => {
                 const Icon = d.icon;

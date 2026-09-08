@@ -27,23 +27,25 @@ import {
   ICON_STROKE_WIDTH,
   LUCID_BUTTON_SIZE,
   MENU_BORDER_RADIUS,
-  MENU_DRAG_THRESHOLD,
-  menuHeight,
-  useBarMetrics,
   PILL_BORDER_RADIUS,
   PILL_HEIGHT,
   SPRING_BOUNCY,
   SPRING_MENU_CLOSE,
   SPRING_MENU_OPEN,
-  TAB_BAR_BOTTOM_PADDING,
   TAB_BAR_GAP,
   TAB_BAR_HORIZONTAL_PADDING,
+  ACCESSORY_HEIGHT,
+  liquidGlassTransform,
+} from './theme';
+import {
+  MENU_DRAG_THRESHOLD,
+  menuHeight,
+  useBarMetrics,
+  TAB_BAR_BOTTOM_PADDING,
   TABS_START,
   type SlotGeometry,
-  ACCESSORY_HEIGHT,
   BAR_SAFE_AREA_OVERLAP,
-  liquidGlassTransform,
-} from './constants';
+} from './barGeometry';
 
 /**
  * The custom tab bar (GH #96), ported from SchroederNathan/linear-tab-bar.

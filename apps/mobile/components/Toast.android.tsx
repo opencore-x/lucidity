@@ -3,7 +3,7 @@ import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePathname } from 'expo-router';
 import { useToastStore } from '@/stores/toastStore';
-import { BAR_RESERVED } from '@/components/tabbar/constants';
+import { BAR_RESERVED } from '@/components/tabbar/barGeometry';
 import { ANDROID_ACCENT } from '@/lib/androidTheme';
 
 const PUSHED_ROUTE = /^\/(project|milestone|note|settings)/;

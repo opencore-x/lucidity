@@ -16,7 +16,8 @@ import { Deck, preferredDeckHeight } from '@/components/native/deck/Deck';
 import { useVisibleDeckPages } from '@/components/native/deck/registry';
 import { JumpRow, CAPTURE_DESTINATIONS, type Destination } from '@/components/native/deck/JumpRow';
 import { useOrganizations } from '@/hooks/useOrganizations';
-import { PILL_HEIGHT, TAB_BAR_BOTTOM_PADDING } from '@/components/tabbar/constants';
+import { PILL_HEIGHT } from '@/components/tabbar/theme';
+import { TAB_BAR_BOTTOM_PADDING } from '@/components/tabbar/barGeometry';
 import { useAttentionFetch } from '@/hooks/useAttention';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
@@ -66,7 +67,7 @@ export default function DashboardScreen() {
             },
           ]
         : [],
-    [firstOrg],
+    [firstOrg]
   );
 
   const { colorScheme } = useColorScheme();
@@ -121,7 +122,7 @@ export default function DashboardScreen() {
   const openActivity = React.useCallback(() => router.push('/notifications'), [router]);
   const headerLeft = React.useCallback(
     () => <HeaderGlassButton systemImage="bell" onPress={openActivity} attention={unread > 0} />,
-    [openActivity, unread],
+    [openActivity, unread]
   );
 
   return (
@@ -156,7 +157,13 @@ export default function DashboardScreen() {
             // Full-width paging surface; the side margin lives inside each page (`inset`) so a
             // swipe carries the card to the screen edge with the next card peeking, rather than
             // clipping inside an inset wrapper (#329).
-            <Deck pages={pages} width={contentWidth} height={deckH} inset={H_INSET} scheme={scheme} />
+            <Deck
+              pages={pages}
+              width={contentWidth}
+              height={deckH}
+              inset={H_INSET}
+              scheme={scheme}
+            />
           ) : null}
 
           <Text

@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Platform } from 'react-native';
 
-import { BAR_RESERVED } from './constants';
+import { BAR_RESERVED } from './barGeometry';
 
 /**
  * The device's REAL bottom inset, published by the tab shell.

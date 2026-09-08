@@ -20,7 +20,7 @@ import { SessionActionsMenu } from '@/components/native/SessionActionsMenu';
 import { useGitHubMarkUri, usePullRequestMarkUri } from '@/components/native/GitHubMark';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
-import { BAR_RESERVED } from '@/components/tabbar/constants';
+import { BAR_RESERVED } from '@/components/tabbar/barGeometry';
 import { useFleetState } from '@/hooks/useFleetContext';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';

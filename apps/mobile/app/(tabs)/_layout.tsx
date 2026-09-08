@@ -121,50 +121,50 @@ function TabShell() {
           footprint needs it, so it is published separately. See `barInset.tsx`. */}
       <RealBottomInsetProvider value={realInsets.bottom}>
         <SafeAreaInsetsContext.Provider value={sceneInsets}>
-        <Tabs
-          // No per-scene frame-shortening: every scene runs full-height so its content scrolls
-          // behind the translucent bar, and each screen reserves the bar's footprint itself (see
-          // the note on `sceneInsets`). Shortening the frame used to be how the SwiftUI `Host`
-          // screens kept their last row above the bar, but it also meant nothing ever rendered
-          // behind the glass — the bar read as a solid band.
-          screenOptions={{ headerShown: false }}
-          tabBar={(props) => (
-            <LucidTabBar
-              state={props.state}
-              navigation={props.navigation}
-              insets={realInsets}
-              // Only the env toggle hides this, and that's deliberate. The old FAB also hid
-              // itself on Code (which has its own composer) and while the overlay was up, but
-              // the capsule is structural now — anything that hides it per-route or per-state
-              // resizes the row next to it. The overlay's scrim already covers the bar, and
-              // Code's composer is a different control for a different session.
-              //
-              // It does change JOB, though: while a chat reply streams the capsule becomes that
-              // turn's stop button. Voice is genuinely redundant there (a streaming screen has its
-              // own composer mic) and a reachable interrupt is not, so for those seconds the slot
-              // is worth more as stop. The bar renders the capsule for either reason.
-              showLucid={voiceMode}
-              onLucidPress={openVoice}
-              stopAction={stopChat}
-              accessory={showAccessory ? <LucidAccessory /> : null}
-            />
-          )}>
-          <Tabs.Screen name="(dashboard)" />
-          {/* Still registered even though Chat took its slot in `SLOT_ROUTES`. The bar
-              builds itself from that constant rather than from the navigator's route
-              list, so a screen with no slot simply has no button — but it has to stay
-              declared here or the MenuPanel's `/projects` row would navigate nowhere.
-              That's also why `/projects` was added to `OVERFLOW_ICONS`: it's a menu-only
-              destination now, so the chevron circle wears its icon when you're on it. */}
-          <Tabs.Screen name="(projects)" />
-          <Tabs.Screen name="(chat)" />
-          <Tabs.Screen name="(code)" />
-          <Tabs.Screen name="(search)" />
-          {/* Only slotted on the bar for someone actually in an organization, but
+          <Tabs
+            // No per-scene frame-shortening: every scene runs full-height so its content scrolls
+            // behind the translucent bar, and each screen reserves the bar's footprint itself (see
+            // the note on `sceneInsets`). Shortening the frame used to be how the SwiftUI `Host`
+            // screens kept their last row above the bar, but it also meant nothing ever rendered
+            // behind the glass — the bar read as a solid band.
+            screenOptions={{ headerShown: false }}
+            tabBar={(props) => (
+              <LucidTabBar
+                state={props.state}
+                navigation={props.navigation}
+                insets={realInsets}
+                // Only the env toggle hides this, and that's deliberate. The old FAB also hid
+                // itself on Code (which has its own composer) and while the overlay was up, but
+                // the capsule is structural now — anything that hides it per-route or per-state
+                // resizes the row next to it. The overlay's scrim already covers the bar, and
+                // Code's composer is a different control for a different session.
+                //
+                // It does change JOB, though: while a chat reply streams the capsule becomes that
+                // turn's stop button. Voice is genuinely redundant there (a streaming screen has its
+                // own composer mic) and a reachable interrupt is not, so for those seconds the slot
+                // is worth more as stop. The bar renders the capsule for either reason.
+                showLucid={voiceMode}
+                onLucidPress={openVoice}
+                stopAction={stopChat}
+                accessory={showAccessory ? <LucidAccessory /> : null}
+              />
+            )}>
+            <Tabs.Screen name="(dashboard)" />
+            {/* Still registered even though nothing gives Projects a slot by default. The
+              bar builds itself from `useTabSlots` — the person's stored arrangement over
+              the catalog — rather than from the navigator's route list, so a screen with
+              no slot simply has no button. It has to stay declared here or the MenuPanel's
+              `/projects` row would navigate nowhere. Being off the bar is also what puts it
+              in `overflow`, so the chevron circle wears its icon when you're on it. */}
+            <Tabs.Screen name="(projects)" />
+            <Tabs.Screen name="(chat)" />
+            <Tabs.Screen name="(code)" />
+            <Tabs.Screen name="(search)" />
+            {/* Only slotted on the bar for someone actually in an organization, but
               registered unconditionally: the navigator's route list can't depend on a
               query, and a screen with no slot simply has no button. */}
-          <Tabs.Screen name="(team)" />
-        </Tabs>
+            <Tabs.Screen name="(team)" />
+          </Tabs>
         </SafeAreaInsetsContext.Provider>
       </RealBottomInsetProvider>
       <VoiceOverlay />

@@ -20,7 +20,7 @@ import {
   PILL_BORDER_RADIUS,
   PILL_HEIGHT,
   TRIGGER_CHEVRON_SIZE,
-} from './constants';
+} from './theme';
 
 /**
  * One slot in the pill (GH #96). Ported from the reference.
@@ -41,7 +41,8 @@ interface TabIconProps {
   index: number;
   icon: LucideIcon;
   /** Only the circle slot passes this, and only on a menu-only route: the destination's icon, which
-   *  the trigger wears beside its chevron in a widened capsule. See TabBarPill / OVERFLOW_ICONS. */
+   *  the trigger wears beside its chevron in a widened capsule. See TabBarPill and
+   *  resolveActiveSlot in LucidTabBar. */
   overflowIcon?: LucideIcon;
   label: string;
   isActive: boolean;
