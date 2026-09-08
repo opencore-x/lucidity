@@ -1,4 +1,5 @@
-import { Dimensions } from 'react-native';
+import * as React from 'react';
+import { useWindowDimensions } from 'react-native';
 import { interpolate } from 'react-native-reanimated';
 
 /**
@@ -17,25 +18,12 @@ import { interpolate } from 'react-native-reanimated';
  *   in-pill circle (index 3, chevron)  the overflow trigger, chevron kept
  *   detached search button             Lucid's detached capsule
  *
- * KNOWN DEVIATION TO FIX LATER: `Dimensions.get('window')` is read once at module scope, exactly
- * as the reference does it. That breaks rotation, iPad split view and a resizing web window. It's
- * kept for now so the port stays honest to the original; the fix is to thread width in from
- * `useWindowDimensions` and make the derived values functions of it.
+ * Everything width-derived is a function of LIVE window size rather than a module constant. The
+ * reference reads `Dimensions.get('window')` once at module scope and we ported that verbatim,
+ * which was harmless on a portrait-locked iPhone and wrong everywhere else: the pill kept its
+ * launch-time width through a rotation or a Split View resize, so the drag hit-zones stopped
+ * matching the icons they were drawn under. `useBarMetrics` is the replacement.
  */
-
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
-
-/**
- * How tall the bar's container grows while the menu is open, so a dismiss backdrop has something
- * to fill.
- *
- * The backdrop can't be a sibling of `<Tabs>` in the shell — anything rendered after it sits above
- * the bar and swallows every tap meant for the pill. And it can't be sized with `top: 0` either:
- * react-navigation's tab-bar slot collapses to zero height once our root is absolutely
- * positioned, so `top: 0; bottom: 0` against it resolves to nothing. An explicit height is the
- * one thing that reliably spans the screen from inside that slot.
- */
-export const BACKDROP_HEIGHT = SCREEN_HEIGHT;
 
 export const TAB_BAR_HORIZONTAL_PADDING = 16;
 export const TAB_BAR_GAP = 12;
@@ -51,9 +39,6 @@ export const ICON_PADDING = 4;
  *  twins — they sit side by side, bottom-aligned, and any height mismatch shows at once. */
 export const LUCID_BUTTON_SIZE = PILL_HEIGHT;
 
-export const TOTAL_WIDTH = SCREEN_WIDTH - 2 * TAB_BAR_HORIZONTAL_PADDING;
-export const PILL_WIDTH = TOTAL_WIDTH - TAB_BAR_GAP - LUCID_BUTTON_SIZE;
-
 export const TAB_BAR_BOTTOM_PADDING = 8;
 
 /**
@@ -66,7 +51,6 @@ export const TAB_BAR_BOTTOM_PADDING = 8;
  */
 export const BAR_SAFE_AREA_OVERLAP = 20;
 
-export const MENU_WIDTH = TOTAL_WIDTH;
 export const MENU_BORDER_RADIUS = 38;
 export const MENU_ITEM_HEIGHT = 48;
 
@@ -124,6 +108,45 @@ export const SLOT_ROUTES: readonly (string | null)[] = [
   null,
 ];
 
+/**
+ * The bar's live measurements.
+ *
+ * Everything here changes under the app rather than being fixed at launch: a rotation, an iPad
+ * Split View drag or a Stage Manager resize all move these while the bar stays mounted. Read them
+ * through this hook and never cache the result across renders.
+ */
+export type BarMetrics = {
+  /** Screen width less the bar's own horizontal padding — what the pill and the Lucid capsule
+   *  share between them. */
+  totalWidth: number;
+  /** The pill alone, i.e. everything the capsule and the gap don't take. Slot geometry, the
+   *  icons' collapse-to-centre and the drag's hit-testing are all measured against this. */
+  pillWidth: number;
+  /**
+   * How tall the bar's container grows while the menu is open, so a dismiss backdrop has
+   * something to fill.
+   *
+   * The backdrop can't be a sibling of `<Tabs>` in the shell — anything rendered after it sits
+   * above the bar and swallows every tap meant for the pill. And it can't be sized with `top: 0`
+   * either: react-navigation's tab-bar slot collapses to zero height once our root is absolutely
+   * positioned, so `top: 0; bottom: 0` against it resolves to nothing. An explicit height is the
+   * one thing that reliably spans the screen from inside that slot.
+   */
+  backdropHeight: number;
+};
+
+export function useBarMetrics(): BarMetrics {
+  const { width, height } = useWindowDimensions();
+  return React.useMemo(() => {
+    const totalWidth = width - 2 * TAB_BAR_HORIZONTAL_PADDING;
+    return {
+      totalWidth,
+      pillWidth: totalWidth - TAB_BAR_GAP - LUCID_BUTTON_SIZE,
+      backdropHeight: height,
+    };
+  }, [width, height]);
+}
+
 export const CIRCLE_SIZE = PILL_HEIGHT - 8;
 
 /** The small chevron the trigger wears beside a destination icon when it stands in for a menu-only
@@ -135,6 +158,10 @@ export const TABS_START = ICON_PADDING;
 export const MENU_DRAG_THRESHOLD = -50;
 
 export type SlotGeometry = {
+  /** The pill width this geometry was computed against. Carried alongside the slots so a consumer
+   *  measuring against the pill (the icons' collapse-to-centre, the drag's right edge) reads the
+   *  same live width the slots were spaced with, rather than re-deriving it and drifting. */
+  pillWidth: number;
   slotCount: number;
   circleIndex: number;
   /** Every slot that is a destination — i.e. all of them but the circle. */
@@ -167,15 +194,21 @@ export type SlotGeometry = {
  * glows and re-hit-test the drag. All of that falls out of `routes.length`, so it only had to stop
  * being computed once at module load.
  *
- * Pure and cheap — memoize at the call site rather than caching here.
+ * Pure and cheap — memoize at the call site rather than caching here. `pillWidth` is passed in
+ * rather than read from a constant for the same reason the count is: it changes under the bar on
+ * a rotation or a Split View resize, and stale geometry means the drag hit-tests zones that are no
+ * longer under the icons they were drawn beneath.
  */
-export function computeSlotGeometry(routes: readonly (string | null)[]): SlotGeometry {
+export function computeSlotGeometry(
+  routes: readonly (string | null)[],
+  pillWidth: number
+): SlotGeometry {
   const slotCount = routes.length;
   const circleIndex = routes.indexOf(null);
   const tabCount = slotCount - (circleIndex === -1 ? 0 : 1);
-  const triggerReservedWidth = (PILL_WIDTH - 2 * ICON_PADDING) / slotCount;
+  const triggerReservedWidth = (pillWidth - 2 * ICON_PADDING) / slotCount;
   const tabZoneWidth =
-    tabCount > 0 ? (PILL_WIDTH - 2 * ICON_PADDING - triggerReservedWidth) / tabCount : 0;
+    tabCount > 0 ? (pillWidth - 2 * ICON_PADDING - triggerReservedWidth) / tabCount : 0;
 
   const starts: number[] = [];
   const centerXs: number[] = [];
@@ -187,7 +220,16 @@ export function computeSlotGeometry(routes: readonly (string | null)[]): SlotGeo
     x += width;
   }
 
-  return { slotCount, circleIndex, tabCount, triggerReservedWidth, tabZoneWidth, starts, centerXs };
+  return {
+    pillWidth,
+    slotCount,
+    circleIndex,
+    tabCount,
+    triggerReservedWidth,
+    tabZoneWidth,
+    starts,
+    centerXs,
+  };
 }
 
 /**

@@ -18,7 +18,6 @@ import {
   MENU_BORDER_RADIUS,
   PILL_BORDER_RADIUS,
   PILL_HEIGHT,
-  PILL_WIDTH,
   liquidGlassTransform,
 } from './constants';
 import GlassMaterial from './GlassMaterial';
@@ -26,7 +25,6 @@ import { GlowOverlay } from './GlowOverlay';
 import MenuPanel from './MenuPanel';
 import TabIcon from './TabIcon';
 
-const HALF_W = PILL_WIDTH / 2;
 const HALF_H = PILL_HEIGHT / 2;
 const GLOW_SIZE = 200;
 
@@ -46,6 +44,9 @@ interface TabBarPillProps {
   onSelectDestination: (d: TabDestination) => void;
   /** Centre x of each slot — where a tap seeds its glow. */
   slotCenterXs: readonly number[];
+  /** Live pill width. Halved for the liquid deformation's x axis and handed to each TabIcon for
+   *  its collapse-to-centre, so both track a resize instead of a launch-time constant. */
+  pillWidth: number;
   triggerReservedWidth: number;
   tabs: PillTab[];
   activeTab: number;
@@ -74,6 +75,7 @@ export default function TabBarPill({
   circleIndex,
   onSelectDestination,
   slotCenterXs,
+  pillWidth,
   triggerReservedWidth,
   activeTab,
   overflowIcon,
@@ -94,6 +96,7 @@ export default function TabBarPill({
     interpolate(menuProgress.get(), [0, 0.8], [PILL_BORDER_RADIUS, MENU_BORDER_RADIUS], 'clamp')
   );
 
+  const halfW = pillWidth / 2;
   const pillGlassStyle = useAnimatedStyle(() => {
     // Deformation is suppressed once the menu is open — a 420pt panel that squashes when you
     // brush it reads as broken rather than playful.
@@ -104,7 +107,7 @@ export default function TabBarPill({
       pillPressed.get(),
       overflowX.get(),
       overflowY.get(),
-      HALF_W,
+      halfW,
       HALF_H
     );
   });
@@ -132,6 +135,7 @@ export default function TabBarPill({
                   menuProgress={menuProgress}
                   isCircle={index === circleIndex}
                   centerX={slotCenterXs[index] ?? 0}
+                  pillWidth={pillWidth}
                   triggerWidth={triggerReservedWidth}
                   pillPressed={pillPressed}
                   touchX={touchX}

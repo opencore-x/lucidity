@@ -29,9 +29,9 @@ import {
   MENU_BORDER_RADIUS,
   MENU_DRAG_THRESHOLD,
   menuHeight,
+  useBarMetrics,
   PILL_BORDER_RADIUS,
   PILL_HEIGHT,
-  PILL_WIDTH,
   SPRING_BOUNCY,
   SPRING_MENU_CLOSE,
   SPRING_MENU_OPEN,
@@ -41,7 +41,6 @@ import {
   TABS_START,
   type SlotGeometry,
   ACCESSORY_HEIGHT,
-  BACKDROP_HEIGHT,
   BAR_SAFE_AREA_OVERLAP,
   liquidGlassTransform,
 } from './constants';
@@ -155,7 +154,10 @@ export function LucidTabBar({
   // downstream — glow seeding, drag hit-testing, the icons' collapse — reads this rather than a
   // module constant, because the bar is whatever arrangement the person chose.
   const { destinations, geometry, overflow } = useTabSlots();
-  const { circleIndex, centerXs: slotCenterXs } = geometry;
+  const { circleIndex, centerXs: slotCenterXs, pillWidth } = geometry;
+  // Only the backdrop's height is needed here; the pill's width arrives already baked into the
+  // geometry above, so there is one live-width path rather than two that can disagree.
+  const { backdropHeight } = useBarMetrics();
   const tabs = React.useMemo<PillTab[]>(
     () => [...destinations.map((d) => ({ icon: d.icon, label: d.label })), CIRCLE_TAB],
     [destinations]
@@ -267,7 +269,7 @@ export function LucidTabBar({
     const mp = menuProgress.get();
     if (mp > 0.01) {
       return {
-        width: PILL_WIDTH,
+        width: pillWidth,
         height: interpolate(mp, [0, 0.1, 1], [PILL_HEIGHT, PILL_HEIGHT, expandedHeight]),
         marginRight: TAB_BAR_GAP,
         borderRadius: interpolate(mp, [0, 0.8], [PILL_BORDER_RADIUS, MENU_BORDER_RADIUS], 'clamp'),
@@ -276,7 +278,7 @@ export function LucidTabBar({
       };
     }
     return {
-      width: PILL_WIDTH,
+      width: pillWidth,
       height: PILL_HEIGHT,
       marginRight: TAB_BAR_GAP,
       borderRadius: PILL_BORDER_RADIUS,
@@ -374,7 +376,7 @@ export function LucidTabBar({
         },
         // Only while the menu is open, so the bar doesn't sit under a full-screen box the rest of
         // the time and steal touches from whatever's behind it.
-        isMenuOpen && { height: BACKDROP_HEIGHT, justifyContent: 'flex-end' },
+        isMenuOpen && { height: backdropHeight, justifyContent: 'flex-end' },
         hideStyle,
       ]}>
       {isMenuOpen ? (
@@ -404,6 +406,7 @@ export function LucidTabBar({
           tabs={tabs}
           circleIndex={circleIndex}
           slotCenterXs={slotCenterXs}
+          pillWidth={pillWidth}
           onSelectDestination={goToDestination}
           triggerReservedWidth={geometry.triggerReservedWidth}
           activeTab={activeTab}
@@ -424,7 +427,7 @@ export function LucidTabBar({
 
         {/* Shown for stop even with voice off — otherwise the one build that most needs a reachable
             interrupt (no capsule, no composer mic) would have none. Nothing reflows either way:
-            PILL_WIDTH is a constant that already reserves the capsule's slot, so an absent capsule
+            the pill's width already reserves the capsule's slot, so an absent capsule
             leaves a gap rather than widening the pill. */}
         {showLucid || stopping ? (
           <GestureDetector gesture={lucid.gesture}>
@@ -474,11 +477,11 @@ function usePillGestures(
   // that's actually on screen. Turning a slot off re-spaces the others and this has to follow.
   geometry: SlotGeometry
 ) {
-  const { circleIndex, slotCount, starts: slotStarts } = geometry;
+  const { circleIndex, slotCount, starts: slotStarts, pillWidth } = geometry;
   const pillPressed = useSharedValue(0);
   const overflowX = useSharedValue(0);
   const overflowY = useSharedValue(0);
-  const touchX = useSharedValue(PILL_WIDTH / 2);
+  const touchX = useSharedValue(pillWidth / 2);
   const touchY = useSharedValue(PILL_HEIGHT / 2);
   const glowProgress = useSharedValue(0);
   const hoveredTab = useSharedValue(-1);
@@ -499,13 +502,13 @@ function usePillGestures(
   const detectAnyTab = useCallback(
     (x: number) => {
       'worklet';
-      if (x < TABS_START || x > PILL_WIDTH) return -1;
+      if (x < TABS_START || x > pillWidth) return -1;
       for (let i = slotCount - 1; i >= 0; i--) {
         if (x >= slotStarts[i]) return i;
       }
       return -1;
     },
-    [slotCount, slotStarts]
+    [slotCount, slotStarts, pillWidth]
   );
 
   const panGesture = useMemo(() => {
@@ -542,7 +545,7 @@ function usePillGestures(
 
         let ovX = 0;
         if (e.x < 0) ovX = e.x;
-        else if (e.x > PILL_WIDTH) ovX = e.x - PILL_WIDTH;
+        else if (e.x > pillWidth) ovX = e.x - pillWidth;
 
         let ovY = 0;
         if (e.y < 0) ovY = e.y;
@@ -624,6 +627,7 @@ function usePillGestures(
     pendingTab,
     applyPendingTab,
     circleIndex,
+    pillWidth,
   ]);
 
   return {

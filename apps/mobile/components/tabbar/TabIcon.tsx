@@ -19,7 +19,6 @@ import {
   ICON_STROKE_WIDTH,
   PILL_BORDER_RADIUS,
   PILL_HEIGHT,
-  PILL_WIDTH,
   TRIGGER_CHEVRON_SIZE,
 } from './constants';
 
@@ -52,6 +51,9 @@ interface TabIconProps {
   /** This slot's centre x — the glow seeds here and the icon collapses toward the pill centre from
    *  here. A prop rather than a constant lookup because the row re-spaces when a slot is hidden. */
   centerX: number;
+  /** The pill's live width, so the collapse-to-centre lands on the centre the slots were actually
+   *  spaced against. Comes off `SlotGeometry` rather than a constant — it moves on a rotation. */
+  pillWidth: number;
   triggerWidth: number;
   pillPressed: SharedValue<number>;
   touchX: SharedValue<number>;
@@ -70,6 +72,7 @@ export default function TabIcon({
   menuProgress,
   isCircle,
   centerX,
+  pillWidth,
   triggerWidth,
   pillPressed,
   touchX,
@@ -128,7 +131,7 @@ export default function TabIcon({
   const iconAnimatedStyle = useAnimatedStyle(() => {
     const mp = menuProgress.get();
     if (mp > 0.01) {
-      const toCenter = PILL_WIDTH / 2 - centerX;
+      const toCenter = pillWidth / 2 - centerX;
       return {
         opacity: interpolate(mp, [0.15, 0.5], [1, 0], 'clamp'),
         transform: [
