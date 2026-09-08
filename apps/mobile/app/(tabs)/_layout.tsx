@@ -5,7 +5,7 @@ import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area
 import { LucidProvider, useLucid } from '@/hooks/useLucidAsk';
 import { useFleetAttentionStore, fleetHasNews } from '@/stores/fleetAttentionStore';
 import { LucidTabBar } from '@/components/tabbar/LucidTabBar';
-import { RealBottomInsetProvider } from '@/components/tabbar/barInset';
+import { RealBottomInsetProvider } from '@/components/tabbar/chrome';
 import { LucidAccessory } from '@/components/native/LucidAccessory';
 import { VoiceOverlay } from '@/components/native/voice/VoiceOverlay';
 import { TranscriptSheet } from '@/components/native/voice/TranscriptSheet';

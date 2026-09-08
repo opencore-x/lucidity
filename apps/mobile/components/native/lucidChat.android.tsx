@@ -36,8 +36,7 @@ import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import type { ComposerImage } from '@/lib/imageAttachments';
 
-import { BAR_RESERVED } from '@/components/tabbar/barGeometry';
-import { useBarReserve } from '@/components/tabbar/barInset';
+import { useChromeInsets } from '@/components/tabbar/chrome';
 import {
   MUTED,
   FAB_ICON_SIZE,
@@ -1138,14 +1137,13 @@ export function ChatSurface({
   // With no composer or fabs docked there's nothing to reserve space for — keeping the 154pt
   // floor would leave a dead band under the last message in the read-only sheet.
 
-  const barReserve = useBarReserve();
-
-  // Callers pass `BAR_RESERVED`, which is the bar's height ABOVE the home indicator. On iOS the
-  // SwiftUI Host reads UIKit's safe area and supplies the rest; the Android shim's Host is a
-  // plain View and supplies nothing, and the scene's own inset is zeroed by the tab shell on
-  // purpose. So the missing half is added here, once, rather than at each of the two routes
-  // that mount this surface. `useBarReserve` returns BAR_RESERVED too, hence the subtraction.
-  const barExtra = bottomInset > 0 ? barReserve - BAR_RESERVED : 0;
+  // Callers pass the chrome's own footprint, which is its height ABOVE the home indicator. On
+  // iOS the SwiftUI Host reads UIKit's safe area and supplies the rest; the Android shim's Host
+  // is a plain View and supplies nothing, and the scene's own inset is zeroed by the tab shell on
+  // purpose. So the missing half is added here, once, rather than at each of the two routes that
+  // mount this surface.
+  const { safeAreaExtra } = useChromeInsets();
+  const barExtra = bottomInset > 0 ? safeAreaExtra : 0;
   const bottomReserve = readOnly
     ? BOTTOM_RESERVE_GAP
     : Math.max(

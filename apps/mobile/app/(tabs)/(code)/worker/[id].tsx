@@ -20,7 +20,7 @@ import { SessionActionsMenu } from '@/components/native/SessionActionsMenu';
 import { useGitHubMarkUri, usePullRequestMarkUri } from '@/components/native/GitHubMark';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
-import { BAR_RESERVED } from '@/components/tabbar/barGeometry';
+import { useChromeInsets } from '@/components/tabbar/chrome';
 import { useFleetState } from '@/hooks/useFleetContext';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -57,6 +57,7 @@ export default function WorkerScreen() {
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const dark = colorScheme === 'dark';
   const insets = useSafeAreaInsets();
+  const chrome = useChromeInsets();
   const headerHeight = insets.top + 44; // standard (non-large) iOS nav bar
   const voiceMode = useEnvStore((s) => s.voiceMode);
 
@@ -234,7 +235,7 @@ export default function WorkerScreen() {
           scheme={scheme}
           dark={dark}
           topInset={headerHeight}
-          bottomInset={BAR_RESERVED}
+          bottomInset={chrome.bottom}
           voice={
             voiceMode && activeRepo && focused
               ? {

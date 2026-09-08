@@ -3,7 +3,7 @@ import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePathname } from 'expo-router';
 import { useToastStore } from '@/stores/toastStore';
-import { BAR_RESERVED } from '@/components/tabbar/barGeometry';
+import { useChromeInsets } from '@/components/tabbar/chrome';
 import { ANDROID_ACCENT } from '@/lib/androidTheme';
 
 const PUSHED_ROUTE = /^\/(project|milestone|note|settings)/;
@@ -25,11 +25,12 @@ const PUSHED_ROUTE = /^\/(project|milestone|note|settings)/;
 export function Toast() {
   const { visible, message, handleUndo } = useToastStore();
   const insets = useSafeAreaInsets();
+  const chrome = useChromeInsets();
   const pathname = usePathname();
 
   if (!visible) return null;
 
-  const bottomOffset = insets.bottom + (PUSHED_ROUTE.test(pathname) ? 8 : BAR_RESERVED);
+  const bottomOffset = insets.bottom + (PUSHED_ROUTE.test(pathname) ? 8 : chrome.bottom);
 
   return (
     <Animated.View

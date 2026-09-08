@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Spacer } from '@expo/ui/swift-ui';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 import { frame, listRowInsets, listRowBackground, listRowSeparator } from '@/lib/ui/modifiers';
-import { BAR_RESERVED } from '@/components/tabbar/barGeometry';
+import { useChromeInsets } from '@/components/tabbar/chrome';
 
 // SwiftUI reads a fully-transparent color as `Color.clear`, so the reserved row draws nothing —
 // no grouped-cell card, just empty space the list content can rest above.
@@ -20,7 +20,7 @@ const CLEAR = '#00000000';
  * the last row hiding under the bar. Drop it in as the last child of the `List`.
  */
 export function ListBottomInset() {
-  const height = (initialWindowMetrics?.insets.bottom ?? 0) + BAR_RESERVED;
+  const height = (initialWindowMetrics?.insets.bottom ?? 0) + useChromeInsets().bottom;
   return (
     <Spacer
       modifiers={[

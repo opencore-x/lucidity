@@ -11,7 +11,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import * as Haptics from 'expo-haptics';
 import { Host, Button, Image } from '@expo/ui/swift-ui';
 import { buttonStyle, frame, glassEffect } from '@/lib/ui/modifiers';
-import { BAR_RESERVED } from '@/components/tabbar/barGeometry';
+import { useChromeInsets } from '@/components/tabbar/chrome';
 import {
   arcStyle,
   BUSY_YELLOW,
@@ -140,6 +140,7 @@ export function RepoWheel({
   const { height } = Dimensions.get('window');
   const pad = height / 2 - ITEM_H / 2;
   const insets = useSafeAreaInsets();
+  const chrome = useChromeInsets();
 
   // Sort toggle (Random / A–Z) hidden for now — restore this state + memo and the segmented
   // control in the header below to bring it back.
@@ -203,14 +204,14 @@ export function RepoWheel({
       {/* Liquid-glass dismiss — bottom-right for one-handed reach. Chevron-down instead of ✕.
           Lifted clear of the tab bar: it floats over the wheel at bottom:0, and its right-side
           Lucid FAB sits exactly where this button would land at insets.bottom + 20, hiding it.
-          BAR_RESERVED is the bar's footprint above the home indicator, so this clears its top edge.
+          `chrome.bottom` is the bar's footprint above the home indicator, so this clears its top edge.
           Hidden when there are no open tabs: the wheel is the root, so there's nowhere to dismiss to. */}
       {dismissible ? (
         <View
           style={{
             position: 'absolute',
             right: 20,
-            bottom: insets.bottom + BAR_RESERVED + 52,
+            bottom: insets.bottom + chrome.bottom + 52,
             zIndex: 3,
           }}>
           <Host matchContents colorScheme="dark">
