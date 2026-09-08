@@ -5,7 +5,8 @@ import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area
 import { LucidProvider, useLucid } from '@/hooks/useLucidAsk';
 import { useFleetAttentionStore, fleetHasNews } from '@/stores/fleetAttentionStore';
 import { LucidTabBar } from '@/components/tabbar/LucidTabBar';
-import { RealBottomInsetProvider } from '@/components/tabbar/chrome';
+import { LucidSidebar } from '@/components/tabbar/LucidSidebar';
+import { RealBottomInsetProvider, useChromeMode } from '@/components/tabbar/chrome';
 import { LucidAccessory } from '@/components/native/LucidAccessory';
 import { VoiceOverlay } from '@/components/native/voice/VoiceOverlay';
 import { TranscriptSheet } from '@/components/native/voice/TranscriptSheet';
@@ -91,6 +92,9 @@ function TabShell() {
   // Published by whichever chat screen is focused with a reply in flight; null the rest of the time.
   const stopChat = useChatStopStore((s) => s.onStop);
   const { sessions, viewing, needsAttention } = useLucid();
+  // Bottom bar on a phone, leading rail on a tablet. See `useChromeMode` for why the choice is
+  // width AND height, and why it is not a platform test.
+  const chromeMode = useChromeMode();
 
   // The accessory's visibility was the parent's job under NativeTabs and still is: it shows only
   // while you're OFF a transcript (`viewing === null`), where it's a status line and a
@@ -128,11 +132,14 @@ function TabShell() {
             // screens kept their last row above the bar, but it also meant nothing ever rendered
             // behind the glass — the bar read as a solid band.
             screenOptions={{ headerShown: false }}
-            tabBar={(props) => (
-              <LucidTabBar
-                state={props.state}
-                navigation={props.navigation}
-                insets={realInsets}
+            tabBar={(props) => {
+              // Both chromes take the same props, spread from one object rather than written out
+              // twice: they are two layouts of one design, and a prop that reached only one of
+              // them would show up as the rail quietly lacking a feature the bar has.
+              const chromeProps = {
+                state: props.state,
+                navigation: props.navigation,
+                insets: realInsets,
                 // Only the env toggle hides this, and that's deliberate. The old FAB also hid
                 // itself on Code (which has its own composer) and while the overlay was up, but
                 // the capsule is structural now — anything that hides it per-route or per-state
@@ -140,15 +147,20 @@ function TabShell() {
                 // Code's composer is a different control for a different session.
                 //
                 // It does change JOB, though: while a chat reply streams the capsule becomes that
-                // turn's stop button. Voice is genuinely redundant there (a streaming screen has its
-                // own composer mic) and a reachable interrupt is not, so for those seconds the slot
-                // is worth more as stop. The bar renders the capsule for either reason.
-                showLucid={voiceMode}
-                onLucidPress={openVoice}
-                stopAction={stopChat}
-                accessory={showAccessory ? <LucidAccessory /> : null}
-              />
-            )}>
+                // turn's stop button. Voice is genuinely redundant there (a streaming screen has
+                // its own composer mic) and a reachable interrupt is not, so for those seconds the
+                // slot is worth more as stop. Both chromes render the capsule for either reason.
+                showLucid: voiceMode,
+                onLucidPress: openVoice,
+                stopAction: stopChat,
+                accessory: showAccessory ? <LucidAccessory /> : null,
+              };
+              return chromeMode === 'rail' ? (
+                <LucidSidebar {...chromeProps} />
+              ) : (
+                <LucidTabBar {...chromeProps} />
+              );
+            }}>
             <Tabs.Screen name="(dashboard)" />
             {/* Still registered even though nothing gives Projects a slot by default. The
               bar builds itself from `useTabSlots` — the person's stored arrangement over

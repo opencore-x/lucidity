@@ -1,7 +1,11 @@
 import * as React from 'react';
-import { Platform } from 'react-native';
+import { Platform, useWindowDimensions } from 'react-native';
 
+import { TAB_DESTINATIONS } from '@/hooks/useTabSlots';
+import { useIsLargeScreen } from '@/lib/responsive';
 import { BAR_RESERVED } from './barGeometry';
+import { RAIL_RESERVED, railStackHeight } from './railGeometry';
+import { TAB_BAR_HORIZONTAL_PADDING } from './theme';
 
 /**
  * The device's REAL bottom inset, published by the tab shell.
@@ -70,16 +74,55 @@ export type ChromeInsets = {
 
 export function useChromeInsets(): ChromeInsets {
   const realBottom = React.useContext(RealBottomInset);
+  const mode = useChromeMode();
   return React.useMemo(
     () => ({
-      // Still unconditionally the bar. The rail exists in a later commit, and flipping these
-      // before there is a rail to draw would leave a wide canvas reserving nothing on any edge.
-      bottom: BAR_RESERVED,
-      left: 0,
+      bottom: mode === 'rail' ? 0 : BAR_RESERVED,
+      left: mode === 'rail' ? RAIL_RESERVED : 0,
       safeAreaExtra: Platform.OS === 'android' ? realBottom : 0,
     }),
-    [realBottom]
+    [mode, realBottom]
   );
+}
+
+/**
+ * Generous allowance for the status bar and whatever sits above the rail's own margin.
+ *
+ * Deliberately a constant rather than a real safe-area read. `useChromeInsets` is called from the
+ * Toast, which mounts OUTSIDE the tab shell, and from surfaces inside it whose insets the shell
+ * has zeroed on purpose — so an inset-derived answer would let the two disagree about which chrome
+ * is on screen, and the Toast would reserve for a bar while the rail was drawn. Everything here
+ * reads window dimensions only, which are the same number everywhere.
+ */
+const RAIL_HEADROOM = 60;
+
+/**
+ * Which chrome this window gets.
+ *
+ * Width decides whether a rail is wanted, and it is width rather than `Platform.isPad` for the
+ * reason `useIsLargeScreen` gives: an iPad in a narrow Split View tile is running at a compact
+ * size class and wants the phone layout, and a width test captures that while a platform test does
+ * not. That is also what makes Android tablets and foldables work here with no branch of their own.
+ *
+ * Height decides whether one FITS, which is a question the bar never had to ask: the bar's
+ * footprint is fixed and its surplus destinations hide behind a chevron, while the rail is as tall
+ * as the whole catalog. A window can be wide enough for a rail and too short to hold it — Stage
+ * Manager resizes to arbitrary shapes — and a rail running off the bottom edge is worse than the
+ * bar it replaced.
+ *
+ * Measured against the whole catalog rather than the live slot count, which would mean subscribing
+ * every screen that reserves space to `useTabSlots` and its organization query. The cost of the
+ * conservative answer is that someone not in an org could be given a bar in a window that would
+ * have fitted their nine destinations; the cost of the exact one is a query subscription on every
+ * surface in the app.
+ */
+export function useChromeMode(): 'bar' | 'rail' {
+  const { height } = useWindowDimensions();
+  const wideEnough = useIsLargeScreen();
+  const tallEnough =
+    height >=
+    railStackHeight(TAB_DESTINATIONS.length) + 2 * TAB_BAR_HORIZONTAL_PADDING + RAIL_HEADROOM;
+  return wideEnough && tallEnough ? 'rail' : 'bar';
 }
 
 /**
