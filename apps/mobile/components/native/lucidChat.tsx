@@ -85,7 +85,7 @@ import {
 import type { ModelRole } from '@/stores/daemonConfigStore';
 import { useTabBarStore } from '@/stores/tabBarStore';
 import { COLORS } from '@/lib/theme';
-import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
+import { useIsLargeScreen, CODE_CONTENT_WIDTH } from '@/lib/responsive';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { scheduleOnUI } from 'react-native-worklets';
@@ -657,7 +657,11 @@ function TotalElapsedLabel({ secs }: { secs: number }) {
     <HStack modifiers={[fullWidthLeading]}>
       <Spacer />
       <UIText
-        modifiers={[foregroundStyle(MUTED), font({ size: 11, design: 'monospaced' }), opacity(0.28)]}>
+        modifiers={[
+          foregroundStyle(MUTED),
+          font({ size: 11, design: 'monospaced' }),
+          opacity(0.28),
+        ]}>
         {formatElapsed(secs)}
       </UIText>
     </HStack>
@@ -1329,8 +1333,7 @@ export function ChatSurface({
       // The fabs hide on any *user-driven* scroll motion and return on `idle`. `animating` is a
       // programmatic scroll (e.g. the bottom anchor pinning a new message), so it must NOT hide
       // them — otherwise every incoming reply would flick them away.
-      const scrolling =
-        phase === 'tracking' || phase === 'interacting' || phase === 'decelerating';
+      const scrolling = phase === 'tracking' || phase === 'interacting' || phase === 'decelerating';
       setFabHidden(scrolling);
       // The tab bar goes with them, the way iOS 26 minimizes a native one under a moving scroll
       // view. Only from a surface actually docked under the bar (`bottomInset`) — the read-only
@@ -1371,11 +1374,14 @@ export function ChatSurface({
 
   const { width: windowWidth } = useWindowDimensions();
   const largeScreen = useIsLargeScreen();
-  // On a wide iPad canvas, inset the transcript and composer into a centered readable column
-  // rather than letting text, diffs, and the input run the full ~1366pt width. `gutter` is the
-  // symmetric side inset that centers a READABLE_CONTENT_WIDTH column; it's 0 on a phone (and on
-  // a narrow Split View tile, where useIsLargeScreen() is false), so this is a no-op there.
-  const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
+  // On a wide iPad canvas, inset the transcript and composer into a centered column rather than
+  // letting text, diffs, and the input run the full ~1366pt width. `gutter` is the symmetric side
+  // inset that centers that column; it's 0 on a phone (and on a narrow Split View tile, where
+  // useIsLargeScreen() is false), so this is a no-op there.
+  //
+  // CODE_CONTENT_WIDTH, not the prose measure the rest of the app uses: this surface is diffs,
+  // terminal output and file paths, and 640 wrapped a 100-column diff. See its doc comment.
+  const gutter = largeScreen ? Math.max(0, (windowWidth - CODE_CONTENT_WIDTH) / 2) : 0;
 
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>

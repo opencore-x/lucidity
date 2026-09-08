@@ -28,6 +28,22 @@ export const LARGE_SCREEN_MIN_WIDTH = 700;
 export const READABLE_CONTENT_WIDTH = 640;
 
 /**
+ * Cap for surfaces whose content is CODE rather than prose: the Code tab's chat and a worker's.
+ *
+ * A reading measure is the wrong ruler for them. 640 leaves a fenced block about 74 monospace
+ * columns wide (subtract the transcript's 16pt sides and the code card's 12pt, divide by SF Mono's
+ * 0.6em advance at 13pt), so an ordinary 100-column diff wraps and a terminal line that assumed 80
+ * is already tight. Prose has nothing to gain past 640 and code has plenty, and these two screens
+ * are mostly code, so they get their own number: 900 is about 108 columns, past every common
+ * fixed-width convention, while still reading as a centered column rather than running edge to
+ * edge on a 13" iPad.
+ *
+ * Everything else keeps {@link READABLE_CONTENT_WIDTH}. The Lucid chat tab is prose and does not
+ * render through this surface.
+ */
+export const CODE_CONTENT_WIDTH = 900;
+
+/**
  * True when there's a wide (regular-width) canvas worth adapting the layout for. Recomputes on
  * rotation and on live Split View / Stage Manager resizing, so a layout gated on it flips back to
  * the phone shape the moment the window narrows.
