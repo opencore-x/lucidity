@@ -12,8 +12,9 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { ChevronsUpDown, Square, type LucideIcon } from 'lucide-react-native';
-import { usePathname, useRouter } from 'expo-router';
+import { usePathname } from 'expo-router';
 import { useTabSlots, type TabDestination } from '@/hooks/useTabSlots';
+import { findDestination, useDestinationNavigator } from './navigation';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useTabBarStore } from '@/stores/tabBarStore';
 import GlassMaterial from './GlassMaterial';
@@ -78,14 +79,13 @@ const CIRCLE_TAB: PillTab = { icon: ChevronsUpDown, label: 'More' };
 /**
  * Which slot the bar should light, given where you're standing.
  *
- * Order matters and is the whole subtlety. A path is more specific than a route name — `/today`
- * lives inside the `(dashboard)` stack, so standing on it leaves `(dashboard)` focused, and a
- * name-first check would light Dash while you were plainly somewhere else. So: paths first, names
- * only as the fallback for the four destinations that share the bare `/`.
+ * The matching rule itself is shared with the rail (`findDestination`); what is the bar's own is
+ * the answer for a destination that is not on it. The circle takes that case — it wears that
+ * destination's icon and the highlight, so the bar always says where you are rather than lighting
+ * nothing (or, worse, lighting the tab you drilled out of).
  *
- * The circle is the answer whenever the destination you're on isn't on the bar — it wears that
- * destination's icon and takes the highlight, so the bar always says where you are rather than
- * lighting nothing (or, worse, lighting the tab you drilled out of).
+ * On/off-bar is decided by position in the concatenation rather than by searching twice; see
+ * `findDestination` for why the two are equivalent.
  */
 function resolveActiveSlot(
   pathname: string,
@@ -94,24 +94,10 @@ function resolveActiveSlot(
   offBar: readonly TabDestination[],
   circleIndex: number
 ): { activeTab: number; overflowIcon?: LucideIcon } {
-  const byPath = onBar.findIndex((d) => d.href === pathname);
-  if (byPath >= 0) return { activeTab: byPath };
-
-  const offBarByPath = offBar.find((d) => d.href === pathname);
-  if (offBarByPath) return { activeTab: circleIndex, overflowIcon: offBarByPath.icon };
-
-  // Only reached for the destinations whose path is bare `/`, where the route name is the one
-  // handle there is. Guarded on `!d.href` so a named-screen group (Chat, Projects) can't win here
-  // on a path that already failed to match it above.
-  if (activeName) {
-    const byName = onBar.findIndex((d) => d.route === activeName && !d.href);
-    if (byName >= 0) return { activeTab: byName };
-
-    const offBarByName = offBar.find((d) => d.route === activeName);
-    if (offBarByName) return { activeTab: circleIndex, overflowIcon: offBarByName.icon };
-  }
-
-  return { activeTab: circleIndex };
+  const found = findDestination(pathname, activeName, [...onBar, ...offBar]);
+  if (found < 0) return { activeTab: circleIndex };
+  if (found < onBar.length) return { activeTab: found };
+  return { activeTab: circleIndex, overflowIcon: offBar[found - onBar.length]?.icon };
 }
 
 const LUCID_HALF = LUCID_BUTTON_SIZE / 2;
@@ -150,7 +136,6 @@ export function LucidTabBar({
   // Full focused path (`/notes`), not just the top-level tab name — the menu-only destinations are
   // pushed inside the dashboard stack, so the tab name alone can't tell them apart from Dash.
   const pathname = usePathname();
-  const router = useRouter();
 
   // Which slots are on the bar, and the geometry that follows from how many there are. Everything
   // downstream — glow seeding, drag hit-testing, the icons' collapse — reads this rather than a
@@ -195,55 +180,14 @@ export function LucidTabBar({
     setIsMenuOpen(false);
   }, [menuProgress, menuTarget]);
 
-  // One entry point for every way you can reach a destination — a slot tap, a drag committed on the
-  // pill, or a menu row — so the two kinds stay one concept at every call site.
-  //
-  // A tab group is switched by route NAME, because its segment is stripped from the URL:
-  // `(code)/index.tsx` and `(search)/index.tsx` are both `/`, so there is no path that means "the
-  // Code tab". Anything else has a real path and is navigated to.
-  const goToDestination = useCallback(
-    (d: TabDestination) => {
-      // Unconditional and first: a destination committed by the pill's pan (rather than a slot tap)
-      // used to leave `isMenuOpen` true, so the screen-tall dismiss backdrop stayed mounted over
-      // the screen it had just navigated to and ate every touch — the app looked frozen but
-      // rendered fine. Every early return below is a path that would have stranded it.
-      closeMenu();
-
-      const route = d.route ? state.routes.find((r) => r.name === d.route) : undefined;
-      if (!route) {
-        // `navigate` rather than `push`: hopping Today → Notes → Today would otherwise stack three
-        // deep, so back needed as many presses as you'd made hops — which reads as a dead button.
-        if (!d.href || pathname === d.href) return;
-        router.navigate(d.href as Parameters<typeof router.navigate>[0]);
-        return;
-      }
-
-      const event = navigation.emit({
-        type: 'tabPress',
-        target: route.key,
-        canPreventDefault: true,
-      });
-      if (event.defaultPrevented) return;
-
-      if (state.routes[state.index]?.key === route.key) {
-        // Already the focused tab, where `navigate` is a no-op. Today/Milestones/Notes are pushed
-        // *inside* the dashboard stack, so parking on one leaves `(dashboard)` focused and tapping
-        // Dash did nothing at all, forever — the "it never navigates back to Dashboard" report.
-        // Popping the nested stack is what a stock tab bar does with a press on the active tab.
-        //
-        // The action is written out rather than built with `StackActions.popToTop()` because
-        // expo-router re-exports `StackRouter` but not `StackActions`. `target` pins it to this
-        // tab's own stack, so an untargeted dispatch can't bubble up and pop the root instead.
-        const nestedKey = route.state?.key;
-        if (nestedKey && (route.state?.index ?? 0) > 0) {
-          navigation.dispatch({ type: 'POP_TO_TOP', target: nestedKey });
-        }
-        return;
-      }
-      navigation.navigate(route.name);
-    },
-    [navigation, state.routes, state.index, closeMenu, router, pathname]
-  );
+  // `closeMenu` is the bar's `onBeforeNavigate`: it runs ahead of every early return inside the
+  // navigator, which is what stops a destination committed by the pill's pan from leaving the
+  // screen-tall dismiss backdrop mounted over the screen it just navigated to.
+  const goToDestination = useDestinationNavigator({
+    state,
+    navigation,
+    onBeforeNavigate: closeMenu,
+  });
 
   const setActiveTab = useCallback(
     (index: number) => {
