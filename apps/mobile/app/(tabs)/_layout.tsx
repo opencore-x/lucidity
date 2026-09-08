@@ -6,7 +6,11 @@ import { LucidProvider, useLucid } from '@/hooks/useLucidAsk';
 import { useFleetAttentionStore, fleetHasNews } from '@/stores/fleetAttentionStore';
 import { LucidTabBar } from '@/components/tabbar/LucidTabBar';
 import { LucidSidebar } from '@/components/tabbar/LucidSidebar';
-import { RealBottomInsetProvider, useChromeMode } from '@/components/tabbar/chrome';
+import {
+  RealBottomInsetProvider,
+  useChromeInsets,
+  useChromeMode,
+} from '@/components/tabbar/chrome';
 import { LucidAccessory } from '@/components/native/LucidAccessory';
 import { VoiceOverlay } from '@/components/native/voice/VoiceOverlay';
 import { TranscriptSheet } from '@/components/native/voice/TranscriptSheet';
@@ -95,6 +99,7 @@ function TabShell() {
   // Bottom bar on a phone, leading rail on a tablet. See `useChromeMode` for why the choice is
   // width AND height, and why it is not a platform test.
   const chromeMode = useChromeMode();
+  const chrome = useChromeInsets();
 
   // The accessory's visibility was the parent's job under NativeTabs and still is: it shows only
   // while you're OFF a transcript (`viewing === null`), where it's a status line and a
@@ -131,7 +136,23 @@ function TabShell() {
             // the note on `sceneInsets`). Shortening the frame used to be how the SwiftUI `Host`
             // screens kept their last row above the bar, but it also meant nothing ever rendered
             // behind the glass — the bar read as a solid band.
-            screenOptions={{ headerShown: false }}
+            screenOptions={{
+              headerShown: false,
+              // The rail floats over the scenes exactly as the bar does, so nothing is shortened
+              // for it — the screens leave it room themselves, and this is where they all do it at
+              // once. `sceneStyle` lands on the container react-navigation already wraps each
+              // scene in, so it reaches the SwiftUI screens too: a `Host` reads UIKit's safe area
+              // rather than RN's and cannot be told about the chrome, but it is still laid out
+              // inside this box and simply comes out narrower. That is the whole reason this is
+              // one line here instead of a leading inset threaded through ten screens.
+              //
+              // Padding rather than margin, so the scene still PAINTS full width and its
+              // background bleeds under the glass — the same bleed the bottom bar gets, and
+              // without it the rail would sit on a bare strip down the side of the screen.
+              //
+              // Zero unless there is a rail, so the phone layout is untouched.
+              sceneStyle: { paddingLeft: chrome.left },
+            }}
             tabBar={(props) => {
               // Both chromes take the same props, spread from one object rather than written out
               // twice: they are two layouts of one design, and a prop that reached only one of

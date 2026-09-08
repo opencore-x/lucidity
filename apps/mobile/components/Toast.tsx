@@ -33,13 +33,17 @@ export function Toast() {
   // above the home indicator. The toast mounts at the root layout, *outside* the inflated
   // safe-area provider in `(tabs)/_layout.tsx`, so it sees the real inset and has to add the
   // bar's height itself — hence `useChromeInsets` rather than a hand-copied number.
-  const bottomOffset = insets.bottom + (PUSHED_ROUTE.test(pathname) ? 8 : chrome.bottom);
+  // A pushed detail screen covers the tab shell entirely, rail and all, so on one of those the
+  // toast owes the chrome nothing on either axis.
+  const overChrome = !PUSHED_ROUTE.test(pathname);
+  const bottomOffset = insets.bottom + (overChrome ? chrome.bottom : 8);
+  const leadingOffset = overChrome ? chrome.left : 0;
 
   // matchContents sizes the Host to the SwiftUI content, so give the HStack an explicit
   // width for the Spacer to push Undo to the edge. The frame sizes the *content*, and
   // `padding({ horizontal: 16 })` then adds 16pt on each side outside it — so subtract
   // that 32pt total, otherwise the glass capsule overflows the right inset and clips.
-  const barWidth = width - 32 - 32;
+  const barWidth = width - leadingOffset - 32 - 32;
 
   return (
     <Animated.View
@@ -48,7 +52,7 @@ export function Toast() {
       style={{
         position: 'absolute',
         bottom: bottomOffset,
-        left: 16,
+        left: 16 + leadingOffset,
         right: 16,
       }}
       pointerEvents="box-none">
