@@ -20,6 +20,23 @@ export const RAIL_WIDTH = LUCID_BUTTON_SIZE;
 
 export const RAIL_BORDER_RADIUS = RAIL_WIDTH / 2;
 
+/**
+ * How wide the rail grows when you expand it, which is where the labels come from.
+ *
+ * The bar's chevron morphs the pill into a panel of the destinations it could not fit; the rail
+ * fits all of them already, so its chevron does the other useful thing and puts a name against
+ * each icon. Same gesture vocabulary rotated: on the bar you drag UP to open, on the rail you drag
+ * RIGHT.
+ *
+ * Not reserved. `RAIL_RESERVED` stays the collapsed width and this state floats over content with
+ * a dismiss backdrop, exactly as the bar's panel does.
+ */
+export const RAIL_EXPANDED_WIDTH = 220;
+
+/** Radius of the expanded panel. Softer than a capsule, matching MENU_BORDER_RADIUS's job on the
+ *  bar: at 220 wide a full capsule radius reads as a lozenge rather than a panel. */
+export const RAIL_EXPANDED_RADIUS = 34;
+
 /** One destination's slot. A little under the bar's 56 because a vertical run of them reads
  *  taller than a horizontal run of the same number reads wide. */
 export const RAIL_SLOT_HEIGHT = 52;
@@ -39,7 +56,10 @@ export const RAIL_RESERVED = TAB_BAR_HORIZONTAL_PADDING + RAIL_WIDTH;
 
 export type RailGeometry = {
   slotCount: number;
-  /** The destination capsule alone, without the Lucid capsule under it. */
+  /** Which slot toggles the expansion rather than navigating, or -1. Mirrors the bar's
+   *  `circleIndex`. */
+  triggerIndex: number;
+  /** The rail alone, without the Lucid capsule under it. */
   railHeight: number;
   /** Top edge of each slot, for hit-testing a drag down the rail. */
   starts: readonly number[];
@@ -49,23 +69,30 @@ export type RailGeometry = {
 };
 
 /**
- * Slot geometry for the rail's destinations.
+ * Slot geometry for the rail.
  *
- * Simpler than the bar's because every slot is the same height: the rail shows everything, so
- * there is no trigger slot to reserve a different width for and no overflow to hide behind it.
+ * Simpler than the bar's because every slot is the same size: the rail shows every destination, so
+ * there is nothing to hide behind the trigger and no reason for it to reserve a different footprint
+ * than a destination does. `null` marks the trigger, as it does in the bar's slot list.
+ *
+ * The trigger leads rather than trails, which is where the bar's chevron does NOT sit. On the bar
+ * it is at the end of the run because the reference puts it there and the destinations read better
+ * uninterrupted; a sidebar's expand control belongs at the top, which is where iPadOS puts its own
+ * and where the eye starts on a vertical list.
  */
-export function computeRailGeometry(slotCount: number): RailGeometry {
+export function computeRailGeometry(slots: readonly (string | null)[]): RailGeometry {
   const starts: number[] = [];
   const centerYs: number[] = [];
   let y = ICON_PADDING;
-  for (let i = 0; i < slotCount; i++) {
+  for (let i = 0; i < slots.length; i++) {
     starts.push(y);
     centerYs.push(y + RAIL_SLOT_HEIGHT / 2);
     y += RAIL_SLOT_HEIGHT;
   }
   return {
-    slotCount,
-    railHeight: slotCount * RAIL_SLOT_HEIGHT + 2 * ICON_PADDING,
+    slotCount: slots.length,
+    triggerIndex: slots.indexOf(null),
+    railHeight: slots.length * RAIL_SLOT_HEIGHT + 2 * ICON_PADDING,
     starts,
     centerYs,
   };
@@ -80,6 +107,9 @@ export function computeRailGeometry(slotCount: number): RailGeometry {
  * rail whose last destinations run off the bottom edge is worse than the bar it replaced. See
  * `useChromeMode`.
  */
-export function railStackHeight(slotCount: number): number {
-  return computeRailGeometry(slotCount).railHeight + TAB_BAR_GAP + LUCID_BUTTON_SIZE;
+export function railStackHeight(destinationCount: number): number {
+  // Plus the trigger, which is a slot like any other and is what makes this differ from the
+  // caller's own destination count.
+  const railHeight = (destinationCount + 1) * RAIL_SLOT_HEIGHT + 2 * ICON_PADDING;
+  return railHeight + TAB_BAR_GAP + LUCID_BUTTON_SIZE;
 }
