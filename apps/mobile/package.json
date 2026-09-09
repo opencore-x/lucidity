@@ -90,6 +90,7 @@
     "@expo/config-plugins": "^57.0.6",
     "@types/react": "~19.2.10",
     "dotenv": "^17.2.3",
+    "eas-cli": "^23.2.0",
     "eslint": "^9.39.3",
     "eslint-config-expo": "~57.0.0",
     "prettier": "^3.6.2",
