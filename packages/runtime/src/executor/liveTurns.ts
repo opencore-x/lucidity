@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { ExecutorRunInput } from './types.js';
 
 export function abortError(): Error {
@@ -9,7 +10,7 @@ export class LiveTurns {
   private turns = new Map<string, { abort: () => void; steer: (text: string) => Promise<void> }>();
 
   open(input: ExecutorRunInput, steer: (text: string) => Promise<void>) {
-    const id = input.requestId;
+    const id = input.requestId ?? randomUUID();
     if (id && this.turns.has(id)) throw new Error('This request is already running.');
     const controller = new AbortController();
     const abort = () => controller.abort();

@@ -214,6 +214,7 @@ export {
 } from './schemas/notification.js';
 
 export {
+  AgentProviderSchema, SteerRequestSchema, PermissionRequestSchema, ModelsRequestSchema, ControlResponseSchema, ModelsResponseSchema,
   AskRequestSchema,
   BriefingRequestSchema,
   JournalRequestSchema,

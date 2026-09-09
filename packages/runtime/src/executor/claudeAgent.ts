@@ -30,6 +30,7 @@ function message(input: Pick<ExecutorRunInput, 'userPrompt' | 'images'>, priorit
 }
 
 export function claudeAgentOptions(input: ExecutorRunInput, oauthToken?: string): Options {
+  if (input.effort && !['low', 'medium', 'high', 'xhigh', 'max'].includes(input.effort)) throw new Error(`Unsupported Claude effort: ${input.effort}.`);
   const mcpServers = input.mcp
     ? (JSON.parse(readFileSync(input.mcp.configPath, 'utf8')) as { mcpServers: Options['mcpServers'] }).mcpServers
     : {};
@@ -101,6 +102,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       } });
       for await (const event of active) {
         owner.check();
+        if (event.type === 'system' && event.subtype === 'init') yield { type: 'session', sessionId: event.session_id };
         if (event.type === 'user' && event.uuid) pending.delete(event.uuid);
         if (event.type === 'stream_event') {
           const e = event.event;

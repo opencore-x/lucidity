@@ -124,7 +124,8 @@ export function createChatServer(deps: ChatServerDeps): Server {
           ...input,
           signal: ac.signal,
         })) {
-          if (ev.type === 'delta') send({ type: 'delta', text: ev.text });
+          if (ev.type === 'session') send({ type: 'session', sessionId: ev.sessionId });
+          else if (ev.type === 'delta') send({ type: 'delta', text: ev.text });
           else if (ev.type === 'tool_call')
             send({ type: 'tool_call', name: ev.name, phase: ev.phase });
           else

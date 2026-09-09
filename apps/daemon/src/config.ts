@@ -9,6 +9,7 @@ import {
 } from 'node:fs';
 import {
   AGENT_MODES,
+  EFFORT_LEVELS,
   type AgentMode,
   type DaemonConfigView,
   type DaemonConfigPatch,
@@ -19,10 +20,7 @@ import {
   type DeliveryChannel,
 } from './delivery/index.js';
 
-/** Valid `--effort` levels the Claude Code CLI accepts (ascending). Unset in
- *  config leaves the CLI's own default (`high`). Note: "ultracode" is a separate
- *  multi-agent feature, not an effort level, so it is not one of these. */
-export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export { EFFORT_LEVELS };
 export type EffortLevel = (typeof EFFORT_LEVELS)[number];
 
 export const CONFIG_DIR = join(homedir(), '.lucidity');
@@ -68,6 +66,8 @@ export interface Capabilities {
 }
 
 export interface DaemonConfig {
+  chatProvider?: 'claude' | 'codex';
+  codeProvider?: 'claude' | 'codex';
   /** Lucidity API key, `luc_…`. */
   apiKey: string;
   /** API base URL. Default: `http://localhost:3001`. */
@@ -257,8 +257,15 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
       ? (obj['model'] as string)
       : undefined;
 
-  const chatModel = str('chatModel', undefined, 'haiku');
-  const codeModel = str('codeModel', legacyModel, 'opus');
+  const provider = (key: string): 'claude' | 'codex' => {
+    const value = obj[key] ?? 'claude';
+    if (value !== 'claude' && value !== 'codex') throw new Error(`${key} must be claude or codex.`);
+    return value;
+  };
+  const chatProvider = provider('chatProvider');
+  const codeProvider = provider('codeProvider');
+  const chatModel = str('chatModel', undefined, chatProvider === 'codex' ? 'gpt-6-astra' : 'haiku');
+  const codeModel = str('codeModel', legacyModel, codeProvider === 'codex' ? 'gpt-6-astra' : 'opus');
 
   const legacyEffort = parseEffort(obj['effort'], 'effort');
   const chatEffort = parseEffort(obj['chatEffort'], 'chatEffort') ?? 'low';
@@ -347,6 +354,8 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
     apiUrl,
     machineName,
     briefingTime,
+    chatProvider,
+    codeProvider,
     chatModel,
     chatEffort,
     codeModel,
@@ -375,6 +384,8 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
  *  patch (secrets, paths, repo allowlist) is ignored — the wire schema already excludes
  *  them, this is the authoritative second gate. `capabilities` is merged separately. */
 const EDITABLE_KEYS = [
+  'chatProvider',
+  'codeProvider',
   'chatModel',
   'chatEffort',
   'codeModel',
@@ -398,6 +409,8 @@ const EDITABLE_KEYS = [
  */
 export function configView(config: DaemonConfig): DaemonConfigView {
   return {
+    chatProvider: config.chatProvider ?? 'claude',
+    codeProvider: config.codeProvider ?? 'claude',
     chatModel: config.chatModel,
     chatEffort: config.chatEffort,
     codeModel: config.codeModel,
@@ -589,6 +602,8 @@ export function applyPatchInMemory(
   config: DaemonConfig,
   patch: DaemonConfigPatch,
 ): void {
+  if (patch.chatProvider !== undefined) config.chatProvider = patch.chatProvider;
+  if (patch.codeProvider !== undefined) config.codeProvider = patch.codeProvider;
   if (patch.chatModel !== undefined) config.chatModel = patch.chatModel;
   if (patch.chatEffort !== undefined) config.chatEffort = patch.chatEffort;
   if (patch.codeModel !== undefined) config.codeModel = patch.codeModel;

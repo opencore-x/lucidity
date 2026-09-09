@@ -394,12 +394,13 @@ export const HARNESS_REQUEST_KINDS = [
   // Phone ships a per-utterance capture of the Kokoro TTS pipeline so a Claude session can
   // localize where it drops words / collapses pauses (voice diagnostics).
   'voice-diag',
+  'steer',
+  'permission',
+  'models',
 ] as const;
 
-// Reasoning-effort levels the Claude Code CLI accepts (ascending). Mirrored on the
-// daemon (`EFFORT_LEVELS` in its config) — kept here too so the phone's picker and the
-// wire schema share one list; the daemon re-validates authoritatively on write.
-export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+// Union of provider effort levels. Model pickers filter this list by provider capabilities.
+export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
 
 // Model aliases the daemon passes straight to `claude -p --model <alias>`. Only these are
 // known-good on the subscription path, so the phone offers exactly this set (splicing in
@@ -456,7 +457,8 @@ export const EFFORT_OPTIONS = [
   { value: 'medium', label: 'Medium', blurb: 'Quick, some reasoning' },
   { value: 'high', label: 'High', blurb: 'The balanced default' },
   { value: 'xhigh', label: 'Extra', blurb: 'Deeper reasoning' },
-  { value: 'max', label: 'Max', blurb: 'Most thorough, slowest' },
+  { value: 'max', label: 'Max', blurb: 'Very thorough reasoning' },
+  { value: 'ultra', label: 'Ultra', blurb: 'Deepest reasoning on supported Codex models' },
 ] as const;
 
 /** Friendly label for a model alias, versioned — "Opus 4.8" rather than a bare "Opus", so the

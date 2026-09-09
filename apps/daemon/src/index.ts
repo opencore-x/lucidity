@@ -1,11 +1,16 @@
 #!/usr/bin/env node
+import { AgentControls } from './agentControls.js';
+import { CLAUDE_MODEL_OPTIONS, EFFORT_LEVELS } from '@lucidity/shared';
 import { join } from 'node:path';
 import {
-  ClaudeCodeExecutor,
+  ClaudeAgentExecutor,
+  CodexExecutor,
+  ProviderRouter,
+  CLAUDE_AGENT_SDK_VERSION,
+  CODEX_RUNTIME_VERSION,
   createLucidHarness,
   createApiClient,
-  checkCliVersion,
-  probeCliVersion,
+
 } from '@lucidity/runtime';
 import {
   loadConfig,
@@ -113,11 +118,13 @@ async function main(): Promise<void> {
   // (ask/voice) passes the Chat pair explicitly, and coding turns pass the Coding pair
   // explicitly; this default catches only the batch jobs (briefing/weekly/attention),
   // which want depth, not speed. So nothing ever silently falls back to the fast model.
-  const executor = new ClaudeCodeExecutor({
-    defaultModel: config.codeModel,
-    defaultEffort: config.codeEffort,
-    oauthToken: config.oauthToken,
-  });
+  const providers = {
+    claude: new ClaudeAgentExecutor({ oauthToken: config.oauthToken }),
+    codex: new CodexExecutor(),
+  };
+  const controls = new AgentControls(Object.values(providers));
+  const executor = new ProviderRouter(providers, () => ({ provider: config.codeProvider ?? 'claude', model: config.codeModel, effort: config.codeEffort }));
+  const chatExecutor = new ProviderRouter(providers, () => ({ provider: config.chatProvider ?? 'claude', model: config.chatModel, effort: config.chatEffort }));
   const queue = new LaneQueue();
 
   // Chat/ask tool dial (GitHub #98): when the user opts a capability in, wire the
@@ -209,7 +216,7 @@ async function main(): Promise<void> {
   // Interactive chat server (lite local gateway): loopback + token auth.
   const chatServer = createChatServer({
     config,
-    executor,
+    executor: chatExecutor,
     token: ensureChatToken(),
     queue,
     mcp,
@@ -239,6 +246,7 @@ async function main(): Promise<void> {
   const vault = createVault(config.vaultPath);
   const harness = createLucidHarness({
     executor,
+    chatExecutor,
     persona: vault.readPersona(),
     journalSource: createSessionJournalSource(
       join(config.vaultPath, 'sessions'),
@@ -253,6 +261,8 @@ async function main(): Promise<void> {
   const roomClient = startRoomClient({
     config,
     harness,
+    controls,
+    models: async (provider) => provider === 'codex' ? providers.codex.models() : CLAUDE_MODEL_OPTIONS.map((model) => ({ id: model.alias, label: `${model.label} ${model.version}`, efforts: EFFORT_LEVELS.filter((effort) => effort !== 'ultra') })),
     vault,
     signal: roomController.signal,
     turnLogs,
@@ -269,6 +279,7 @@ async function main(): Promise<void> {
             runCodeTurn(req, {
               repos: listAllowlist(config),
               executor,
+              onApproval: (approval) => controls.request(req.id, approval, ctx.signal, ctx.send),
               send: ctx.send,
               signal: ctx.signal,
               model: config.codeModel,
@@ -283,6 +294,8 @@ async function main(): Promise<void> {
       config.repos.length || config.repoRoots.length
         ? (req, ctx) =>
             runConductTurn(req, {
+              onWorkerApproval: (requestId, approval) => controls.request(requestId, approval, ctx.signal, ctx.send),
+              onEnd: (requestId) => controls.end(requestId),
               repos: listAllowlist(config),
               executor,
               send: ctx.send,
@@ -309,13 +322,20 @@ async function main(): Promise<void> {
     // reports whether boot-wired fields changed so the phone can offer a restart.
     getConfig: () => configView(config),
     setConfig: (patch, restart) => {
+      // A provider change is atomic with its default model/effort, even for callers
+      // that only send the provider field.
+      for (const role of ['chat', 'code'] as const) {
+        const providerKey = `${role}Provider` as const;
+        const modelKey = `${role}Model` as const;
+        const effortKey = `${role}Effort` as const;
+        if (patch[providerKey] && patch[providerKey] !== (config[providerKey] ?? 'claude')) {
+          patch[modelKey] ??= patch[providerKey] === 'codex' ? 'gpt-6-astra' : role === 'chat' ? 'haiku' : 'opus';
+          patch[effortKey] ??= role === 'chat' ? 'low' : 'high';
+        }
+      }
       const needsRestart = patchNeedsRestart(config, patch);
       writeConfigPatch(CONFIG_PATH, patch);
       applyPatchInMemory(config, patch);
-      executor.setDefaults({
-        model: config.codeModel,
-        effort: config.codeEffort,
-      });
       return {
         config: configView(config),
         needsRestart,
@@ -367,13 +387,12 @@ async function main(): Promise<void> {
   // The CLI is the daemon's actual engine and it auto-updates underneath us, so record
   // which version answered at boot. Drift is a warning, never a block — see
   // EXPECTED_CLI_VERSION for why (the variadic --disallowedTools regression).
-  const cli = checkCliVersion(await probeCliVersion());
-  if (cli.status !== 'ok') console.error(`[daemon] WARNING: ${cli.message}.`);
+  const runtimeVersions = `Claude Agent SDK ${CLAUDE_AGENT_SDK_VERSION}; Codex ${CODEX_RUNTIME_VERSION}`;
 
   console.error(
     `[daemon] Lucid daemon started. Briefing ${config.briefingTime}${tz} → ${deliverer.name}${weekly}. ` +
       `Next briefing: ${next ? next.toISOString() : 'unknown'}. Chat on 127.0.0.1:${config.chatPort}. ` +
-      `Room dialing ${config.apiUrl}. ${tools}.${shell} ${cli.message}.`,
+      `Room dialing ${config.apiUrl}. ${tools}.${shell} ${runtimeVersions}.`,
   );
 
   const shutdown = () => {
@@ -383,7 +402,9 @@ async function main(): Promise<void> {
     branchWatcher?.stop();
     roomClient.stop();
     roomController.abort();
-    process.exit(0);
+    void Promise.all(Object.values(providers).map((provider) => provider.dispose()));
+    // Give owned children time to interrupt and reach their kill fallback.
+    setTimeout(() => process.exit(0), 2500).unref();
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

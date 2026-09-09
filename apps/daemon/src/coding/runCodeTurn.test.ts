@@ -529,3 +529,51 @@ test('in-place: a matching expectedBranch runs, and worktree mode ignores it ent
     rmSync(baseDir, { recursive: true, force: true });
   }
 });
+
+test('managed provider failures keep the committing turn and queued follow-up in one worktree', async () => {
+  const { LaneQueue } = await import('../queue.js');
+  const repo = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), 'lucid-managed-queue-'));
+  const paths: string[] = [];
+  const sent: any[] = [];
+  let resume: string | undefined;
+  let firstHead: string | undefined;
+  let count = 0;
+  const executor: AgentExecutor = {
+    name: 'managed', strictResume: true,
+    run: async () => { throw new Error('unused'); },
+    async *runStream(input) {
+      paths.push(input.cwd!);
+      count++;
+      if (count === 1) {
+        yield { type: 'session', sessionId: 'provider-session' };
+        writeFileSync(join(input.cwd!, 'kept.txt'), 'first turn');
+        yield { type: 'done', text: 'Keep the first turn', sessionId: 'provider-session' };
+      } else if (count === 2) {
+        assert.equal(input.resume, 'provider-session');
+        firstHead = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: input.cwd, encoding: 'utf8' }).trim();
+        assert.equal(readFileSync(join(input.cwd!, 'kept.txt'), 'utf8'), 'first turn');
+        throw new Error('Provider session unavailable');
+      } else {
+        assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: input.cwd, encoding: 'utf8' }).trim(), firstHead);
+        assert.equal(readFileSync(join(input.cwd!, 'kept.txt'), 'utf8'), 'first turn');
+        yield { type: 'done', text: 'Continued safely', sessionId: 'provider-session' };
+      }
+    },
+  };
+  try {
+    const queue = new LaneQueue();
+    const run = () => queue.run('repo', () => runCodeTurn(
+      { id: UUID, repoId: 'repo', prompt: 'continue', resume },
+      { repos: [{ id: 'repo', path: repo } as any], executor, baseDir, send: (frame: any) => {
+        sent.push(frame);
+        if (frame.type === 'session' || frame.type === 'done') resume = frame.sessionId ?? resume;
+      } },
+    ));
+    await Promise.all([run(), run(), run()]);
+    assert.equal(count, 3, 'failed resume did not start a fresh model turn');
+    assert.equal(new Set(paths).size, 1, 'queued turns kept the same workspace');
+    assert.ok(sent.some((frame) => frame.type === 'error' && /Provider session unavailable/.test(frame.message)));
+    assert.ok(!sent.some((frame) => frame.freshStart));
+  } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
+});

@@ -49,7 +49,7 @@ export class ProviderRouter implements AgentExecutor {
     const executor = this.providers[r.provider];
     if (!executor.runStream) throw new Error('This provider cannot stream.');
     for await (const event of executor.runStream(r.input)) {
-      yield event.type === 'done' && event.sessionId
+      yield (event.type === 'done' || event.type === 'session') && event.sessionId
         ? { ...event, sessionId: encodeSession({ provider: r.provider, id: event.sessionId, model: r.model, effort: r.effort }) }
         : event;
     }

@@ -42,7 +42,7 @@ export function codexRunConfig(input: ExecutorRunInput, inherited: Record<string
       const allowed = (input.mcp.allowedTools ?? []).filter((tool) => tool.startsWith(prefix)).map((tool) => tool.slice(prefix.length));
       if (!allowed.length) continue;
       if (allowed.some((tool) => tool.includes('*') && tool !== '*')) throw new Error('Unsupported MCP tool pattern for Codex.');
-      serversConfig[name] = { ...server, enabled: true, required: true, ...(allowed.includes('*') ? {} : { enabled_tools: allowed }) };
+      serversConfig[name] = { ...server, enabled: true, required: true, default_tools_approval_mode: 'approve', ...(allowed.includes('*') ? {} : { enabled_tools: allowed }) };
     }
   }
   return config;
@@ -82,11 +82,12 @@ export class CodexExecutor implements AgentExecutor {
     let turnId = '';
     let ended = false;
     const rpc = this.connect(input.cwd);
-    const owner = this.turns.open(input, async (text) => {
+    let owner: ReturnType<LiveTurns['open']>;
+    try { owner = this.turns.open(input, async (text) => {
       if (!turnId || ended) throw new Error('Codex has no active turn to steer.');
       const params: TurnSteerParams = { threadId, expectedTurnId: turnId, input: userInput({ userPrompt: text }) };
       await rpc.request('turn/steer', params);
-    });
+    }); } catch (error) { rpc.close(); throw error; }
     const abort = () => {
       if (turnId && !ended) {
         void rpc.request('turn/interrupt', { threadId, turnId }).catch(() => {}).finally(() => rpc.close());
@@ -126,6 +127,8 @@ export class CodexExecutor implements AgentExecutor {
         ? await rpc.request<{ thread: { id: string } }>('thread/resume', { ...params, threadId: input.resume } satisfies ThreadResumeParams)
         : await rpc.request<{ thread: { id: string } }>('thread/start', params);
       threadId = thread.thread.id;
+      // Publish affinity before tools run, so an interrupted first turn can resume safely.
+      yield { type: 'session', sessionId: threadId };
       const start: TurnStartParams = { threadId, input: userInput(input), model: input.model, effort: input.effort as TurnStartParams['effort'] };
       const turn = await rpc.request<{ turn: { id: string } }>('turn/start', start);
       turnId = turn.turn.id;

@@ -48,6 +48,8 @@ type Api = { request<T>(endpoint: string, options?: RequestInit): Promise<T> };
 export interface RunConductTurnDeps {
   repos: RepoEntry[];
   executor: AgentExecutor;
+  onWorkerApproval?: (requestId: string, approval: import('@lucidity/runtime').ExecutorApproval) => Promise<boolean>;
+  onEnd?: (requestId: string) => void;
   send: (obj: unknown) => void;
   signal?: AbortSignal;
   model?: string;
@@ -203,6 +205,7 @@ async function planPhase(
   let sessionId: string | undefined;
   try {
     for await (const ev of deps.executor.runStream!({
+      requestId: req.id,
       userPrompt: buildConductPlanPrompt(req.prompt),
       cwd: repoRoot,
       // Auto mode lets the lead READ the repo (ls/grep/cat) to inform the split; a mutating
@@ -216,7 +219,9 @@ async function planPhase(
       resume: req.resume,
       signal: deps.signal,
     })) {
-      if (ev.type === 'delta') {
+      if (ev.type === 'session') {
+        deps.send({ type: 'session', requestId: req.id, sessionId: ev.sessionId });
+      } else if (ev.type === 'delta') {
         text += ev.text;
         deps.send({ type: 'delta', requestId: req.id, text: ev.text });
       } else if (ev.type === 'tool_call') {
@@ -334,6 +339,7 @@ async function runPhase(
         {
           repos: deps.repos,
           executor: deps.executor,
+          onApproval: deps.onWorkerApproval ? (approval) => deps.onWorkerApproval!(w.workerId, approval) : undefined,
           send: workerSend,
           signal: deps.signal,
           model: deps.model,
@@ -343,7 +349,7 @@ async function runPhase(
       );
     } catch (err) {
       if (!isAbortError(err)) sawError = true;
-    }
+    } finally { deps.onEnd?.(w.workerId); }
 
     if (sawError) {
       failed.add(w.workerId);

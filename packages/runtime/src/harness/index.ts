@@ -26,6 +26,7 @@ export type {
 export interface LucidHarnessDeps {
   /** The model engine. Free = ClaudeCodeExecutor; Pro = a hosted SDK executor. */
   executor: AgentExecutor;
+  chatExecutor?: AgentExecutor;
   /** Persona/system text (SOUL.md or the packaged default). */
   persona: string;
   /** Optional run-log/DB source for journal reads (transport supplies it). */
@@ -88,22 +89,27 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
     });
   }
 
-  function streamFn(): NonNullable<AgentExecutor['runStream']> {
-    if (!executor.runStream) {
+  const chatExecutor = deps.chatExecutor ?? executor;
+
+  function streamFn(engine = executor): NonNullable<AgentExecutor['runStream']> {
+    if (!engine.runStream) {
       throw new Error(
         `Executor "${executor.name}" does not support streaming.`,
       );
     }
-    return executor.runStream.bind(executor);
+    return engine.runStream.bind(engine);
   }
 
   return {
+    strictResume: executor.strictResume,
     async ask(input) {
       const { systemPrompt, userPrompt, images } = askPrompts(input);
-      const result = await executor.run({
+      const result = await chatExecutor.run({
         systemPrompt,
         userPrompt,
         images,
+        requestId: input.requestId,
+        onApproval: input.onApproval,
         model: input.model,
         effort: input.effort,
         timeoutMs: input.timeoutMs,
@@ -121,12 +127,14 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
     },
 
     askStream(input) {
-      const run = streamFn();
+      const run = streamFn(chatExecutor);
       const { systemPrompt, userPrompt, images } = askPrompts(input);
       return run({
         systemPrompt,
         userPrompt,
         images,
+        requestId: input.requestId,
+        onApproval: input.onApproval,
         model: input.model,
         effort: input.effort,
         timeoutMs: input.timeoutMs,
