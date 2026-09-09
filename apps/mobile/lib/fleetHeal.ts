@@ -41,7 +41,7 @@ export function healLanes(workers: Record<string, WorkerLane>): Record<string, W
     const messages = saved.flatMap((m) => {
       if (m.role !== 'lucid') return [m];
       if (m.state === 'queued') return [{ ...m, state: 'incomplete' as const, note: 'This queued message was not sent before Lucidity restarted.' }];
-      if (m.state !== 'streaming' && m.state !== 'queued' && m.state !== 'interrupted') return [m];
+      if (m.state !== 'streaming' && m.state !== 'interrupted') return [m];
       // Nothing was ever streamed into it, so there's no partial answer worth keeping and an
       // empty bubble would just sit there looking broken. The user turn above it stays.
       const hasBody = !!m.text || !!m.tools?.length;
