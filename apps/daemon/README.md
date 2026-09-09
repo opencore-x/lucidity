@@ -1,32 +1,39 @@
 # @lucidity/daemon — Lucid, the local daemon
 
 Lucid is Lucidity's always-on **personal agent**: a small, local, headless daemon that proactively works
-your tasks for you. It runs on your own machine, on your own Claude subscription (no API key, $0 marginal),
-and reaches you through native notifications and an interactive terminal chat.
+your tasks for you. It runs on your own machine using your Claude or ChatGPT subscription,
+and reaches you through the phone, native notifications, and terminal chat.
 
 ```
-cron ─▶ daemon assembles a prompt from your real tasks ─▶ `claude --print` (your Pro/Max plan)
+cron ─▶ daemon assembles a prompt from your real tasks ─▶ Claude Agent SDK / Codex App Server
      ─▶ Lucid's reply ─▶ delivered (macOS notification) + logged + remembered
 ```
 
 It's a thin orchestrator (config, scheduler, per-lane queue, run log, delivery, jobs) on top of
 [`@lucidity/runtime`](../../packages/runtime) (the stateless prompt/executor "brain"). AGPL-3.0.
 
-## How it works (the free-tier model)
+## Providers and subscription usage
 
-The daemon does **not** use an Anthropic API key. It shells out to the official **`claude --print`** CLI,
-which runs on your Claude Pro/Max subscription. The executor sanitizes its environment (unsets
-`ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`) so it always rides the subscription, never a billed key.
+Claude uses the pinned Agent SDK and its bundled runtime. Codex uses its pinned local App Server
+interface, with thread resume, mid-turn correction, interruption, and approval requests.
+Chat and coding have independent provider/model defaults; scheduled work uses the coding default.
+Existing configuration defaults to Claude, and existing conversations keep their original provider.
 
-> ⚠️ Since 2026-06-15, `claude -p` on a subscription draws from a separate monthly Agent SDK credit — it's
-> not unlimited. The daemon is frugal by design (a couple of model calls per day). Set `"reflect": false`
-> to halve the daily cost (skips the post-briefing memory update).
+API-key credentials are removed from child environments. Codex requires a ChatGPT login, and Claude
+uses its subscription login or the configured OAuth token. Authentication/quota failures are surfaced;
+there is no automatic switch to API billing or another provider.
+
+Anthropic **paused** the planned June 15 separate Agent SDK credit change. Agent SDK and `claude -p`
+usage continue to count against included subscription limits, with no separate SDK charge within
+that allowance. API-key billing and optional paid usage are distinct.
+[Anthropic's subscription notice](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan).
+Codex also consumes subscription allowance. `"reflect": false` reduces scheduled model calls.
 
 ## Prerequisites
 
-- **Node 18+** and this monorepo built (`pnpm install` at the root).
-- **Claude Code CLI** installed and logged in (`claude` on your PATH; run `claude` once to authenticate, or
-  `claude setup-token` for a headless host).
+- **Node 22+** and this monorepo built (`pnpm install` at the root).
+- **Claude subscription login** (`claude` to authenticate, or `claude setup-token` for a headless host)
+  and/or **Codex ChatGPT login** (`codex login`). Runtime binaries are pinned package dependencies.
 - **macOS** for notification delivery + the `install` (launchd) command. Other platforms can still use
   `--deliver stdout` and run the scheduler in the foreground.
 - A **Lucidity API key** (`luc_…`) from the app: Settings → API Key.
@@ -42,8 +49,12 @@ Create `~/.lucidity/config.json` (chmod 600 — it holds your key):
   "apiKey": "luc_xxx", // required; from Lucidity → Settings → API Key
   "apiUrl": "http://localhost:3001", // API base URL (default shown)
   "briefingTime": "08:00", // daily briefing, 24h HH:MM
-  "model": "sonnet", // optional; "haiku" to stay frugal
-  "effort": "high", // optional; low | medium | high | xhigh | max (CLI default: high)
+  "chatProvider": "claude", // claude | codex; absent defaults to claude
+  "chatModel": "haiku",
+  "chatEffort": "low",
+  "codeProvider": "codex",
+  "codeModel": "gpt-6-astra", // choose from the authenticated model list on the phone
+  "codeEffort": "high", // available levels depend on provider/model
   "timezone": "Asia/Kolkata", // optional; IANA name (default: system tz)
   "delivery": "macos", // "macos" | "stdout"  (default macos on macOS)
   "vaultPath": "~/.lucidity/vault", // optional; where Lucid's memory files live
@@ -92,8 +103,8 @@ Jobs serialize on a per-lane queue (never two `claude` runs on one lane at once)
 
 `lucidity chat` connects to a loopback HTTP/SSE server the daemon hosts on `127.0.0.1:<chatPort>` (token auth
 via `~/.lucidity/chat-token`). Each turn streams Lucid's reply; the conversation resumes across turns via
-`claude -p --resume`, and Lucid sees your persona + memory + a snapshot of today's tasks. Local-only by design
-(free chat must run where your Claude subscription is); phone chat is a future Pro-tier feature.
+the selected provider, and Lucid sees your persona + memory + a snapshot of today's tasks.
+The phone reaches the same local daemon through Lucidity's authenticated room relay.
 
 ## Coding in your repos (M7)
 
@@ -113,7 +124,7 @@ coding is disabled.**
 
 Each coding turn:
 
-- runs Claude Code in **auto mode** (`claude -p --permission-mode auto`) in the session's **workspace**
+- runs the selected coding provider in the session's **workspace**, with provider-specific permissions
   (below), streaming its tool use to the phone;
 - on completion, commits the files it touched and returns a **diff** to review. (Applying the diff /
   opening a PR from the phone is a follow-up.)
@@ -164,16 +175,23 @@ These are **yours and local** — none of it is committed to the repo.
 
 ## Troubleshooting
 
-- **`Claude Code CLI not found`** — `claude` isn't on PATH. Install Claude Code; under launchd the PATH is
-  baked at `install` time, so re-run `lucidity install` after installing `claude`.
+- **Runtime cannot start** — install workspace dependencies, including optional platform binaries, and rebuild.
+- **Subscription login required** — authenticate the selected provider on this Mac; API keys are not a fallback.
 - **`No config found` / `"apiKey" must start with "luc_"`** — create/fix `~/.lucidity/config.json`.
 - **`Could not reach Lucid…`** (from `lucidity chat`) — the daemon isn't running; `lucidity install` (or run
   `lucidity` in a terminal to host it in the foreground).
 - **Notification shows a generic icon** — `brew install terminal-notifier`, then `lucidity install`.
-- **Out of quota** — `claude -p` hit your subscription's Agent SDK credit; it resets monthly. Consider
-  `"model": "haiku"` and/or `"reflect": false`.
+- **Out of quota** — check the selected provider's subscription limits. Consider a smaller model or
+  `"reflect": false`. Start a new conversation to use another provider; old threads are never transferred automatically.
 
 ## Not included
 
 Phone push (deferred — iOS needs the paid Apple Developer Program), a hosted/Pro executor, and the full notes
 vault. See the plan docs for the roadmap.
+
+## Integration validation
+
+See the [validation record and merge checklist](../../docs/agent-provider-integration-plan.md#validation-record-2026-09-10).
+Sending while a turn runs offers **Queue next message** or **Correct current turn**. Images use the
+normal next-message path. Permission cards offer **Allow once** and **Deny**; stale decisions are rejected.
+Native device checks and live Claude checks after subscription renewal are required before activation.

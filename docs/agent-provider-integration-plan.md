@@ -133,3 +133,73 @@ unlimited background engine.
 - [Codex authentication](https://learn.chatgpt.com/docs/auth)
 - [Codex models](https://learn.chatgpt.com/docs/models)
 - [Codex pricing and limits](https://learn.chatgpt.com/docs/pricing)
+
+## Validation record: 2026-09-10
+
+Implemented on `feat/agent-providers` in an isolated worktree from `origin/main`.
+The existing iPad branch and its uncommitted changes were left alone. The installed
+daemon has not been restarted and no app update has been published.
+
+Runtime pins: Claude Agent SDK **0.3.267**, including its matching bundled CLI;
+Codex **0.153.4**, including generated App Server protocol types. The Codex TS
+SDK's `run` interface lacks the live control surface needed here, so Lucidity
+uses the official App Server protocol with a small owned stdio client.
+
+Completed live Codex checks using ChatGPT login and `gpt-6-astra` at low effort:
+
+- Authenticated model/effort discovery, including Astra and its `ultra` setting.
+- Text streaming and resuming a thread in a new pinned-runtime child process.
+- A shell call and file edit in a temporary workspace; an accepted correction
+  changed the resulting file from ORIGINAL to STEERED during the active turn.
+- Interruption during a shell call, rejection of a late correction, and resuming
+  after interruption with the existing file and conversation intact.
+- A real command approval callback, declined without executing the command.
+- Scoped MCP: an allowed read returned the fixture value; an excluded write tool
+  was unavailable. Only the allowed read appears in the fixture's call log.
+- Inline image input: correctly counted the two panels in the existing icon.
+
+The MCP probe initially exposed Codex's separate tool approval setting. Explicitly
+allowlisted tools now use `default_tools_approval_mode = "approve"`, after filtering
+with `enabled_tools`. Inherited MCP servers/plugins are disabled. This matches
+Lucidity's existing MCP preapproval contract without widening the tool list.
+
+The Claude SDK was started **without a prompt** to inspect authentication only.
+It reported no active token, consistent with the unavailable subscription. The
+adapter checks resolved authentication before supplying a prompt, including
+rejecting API-key helpers or third-party providers loaded through settings.
+No Claude inference was attempted tonight.
+
+Automated verification covers both adapters, session routing, interruption,
+failed resume, control replay, approval expiry/correlation, early session frames,
+phone control acknowledgements, and a committing coding turn followed by queued
+turns in the same worktree (including a provider failure between them).
+
+Local package builds and mobile TypeScript checks pass. Runtime, shared, daemon,
+and mobile tests pass: **520 tests** (135 runtime, 42 shared, 225 daemon, 118 mobile). Direct ESLint on the mobile app reports no errors; existing
+warnings remain. The Expo lint wrapper hit a local globally installed pnpm version
+mismatch, so the same checked-in ESLint configuration was run directly.
+
+Reproducible Codex smoke check (uses subscription allowance):
+
+```sh
+cd packages/runtime
+node --import tsx scripts/smoke-codex.ts
+```
+
+### Morning merge checklist
+
+- [ ] Renew/sign in to Claude, then exercise text, images, scoped MCP, coding,
+  approval allow/deny, interruption, and resume with the pinned SDK.
+- [ ] Verify Claude `priority: now` input during a tool call and immediately before
+  completion. The adapter drains late input, but model-consumption timing still
+  needs live confirmation before treating the correction UX as validated.
+- [ ] On a native device, check provider/model/effort selection, permission cards,
+  queue versus correction, draft retention after rejected correction, and phone
+  reconnect while an approval or model turn is active. Check the worker screen too.
+- [ ] Review GitHub CI and the draft PR, then merge and activate the daemon/app
+  together. Early provider session events and controls require the updated phone.
+
+Remaining limitations: App Server is pinned to its tested protocol release;
+Claude model choices still use Lucidity's existing alias list until Claude model
+discovery is added. Only text corrections are supported; images are queued as a
+new turn. API billing and cross-provider history transfer are intentionally absent.

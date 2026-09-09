@@ -4,7 +4,7 @@ Stateless, shared core for **Lucid** (Lucidity's personal agent): prompt assembl
 Pure and side-effect-light, so it can be driven by the local daemon today and by the API / a desktop app
 later. AGPL-3.0.
 
-It deliberately holds **no I/O or scheduling** — that's the host's job ([`@lucidity/daemon`](../../apps/daemon)).
+Prompt builders are pure; adapters own local model processes. Scheduling belongs to the host ([`@lucidity/daemon`](../../apps/daemon)).
 The runtime just turns data into prompts and runs them through an executor.
 
 ## What it provides
@@ -15,12 +15,22 @@ The runtime just turns data into prompts and runs them through an executor.
 - `buildChatSystemPrompt` — the system prompt for an interactive chat session.
 - `buildMemoryReflectionPrompt` — extract new durable facts after a briefing.
 
-**Executor seam** — the one boundary between the brain and the underlying model engine:
-- `AgentExecutor` interface (`run` + optional streaming `runStream`).
-- `ClaudeCodeExecutor` — the free-tier engine: spawns `claude --print` on the user's Pro/Max subscription,
-  with the environment sanitized so it never bills an `ANTHROPIC_API_KEY`. Parses `--output-format json`,
-  supports `--resume` for multi-turn chat and stream-json for token streaming.
-  (Future: an Anthropic-SDK executor for the Pro tier, a Codex executor — same prompts, different engine.)
+**Executor seam** — the boundary between prompt assembly and the model engine:
+- `AgentExecutor`: buffered/streamed runs, active-turn correction, model discovery, and disposal.
+- `ClaudeAgentExecutor`: pinned Agent SDK 0.3.267 and its bundled runtime, with subscription
+  authentication, streaming input, cancellation, and tool permissions.
+- `CodexExecutor`: pinned Codex 0.153.4 App Server over local stdio, with ChatGPT login,
+  generated protocol types, thread resume, steering, interruption, and scoped MCP tools.
+- `ProviderRouter`: chat/code defaults and provider-bound session handles. Legacy raw IDs belong
+  to Claude. A failed resume surfaces an error and preserves the workspace.
+- `ClaudeCodeExecutor` remains exported for compatibility; the daemon uses the managed adapters.
+
+Both adapters remove API-key credentials from child environments. Subscription usage limits
+still apply; neither adapter silently falls back to API-key billing. Early session events preserve
+conversation affinity even when the first turn is interrupted. Tool approvals expire with the turn.
+
+See [integration and validation](../../docs/agent-provider-integration-plan.md). The opt-in
+`node --import tsx scripts/smoke-codex.ts` check uses subscription allowance and a temporary workspace.
 
 **Memory helpers** (pure) — `parseFacts`, `mergeFacts` (dedupe + recency cap), `renderMemoryFile` for the
 files-as-truth `MEMORY.md`.
