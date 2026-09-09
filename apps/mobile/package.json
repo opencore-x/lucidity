@@ -15,7 +15,8 @@
     "check-types": "tsc --noEmit",
     "lint": "expo lint",
     "check-android": "node scripts/check-android-twins.mjs",
-    "test": "tsx --test --test-force-exit --test-timeout=30000 \"lib/**/*.test.ts\" \"hooks/**/*.test.ts\""
+    "test": "tsx --test --test-force-exit --test-timeout=30000 \"lib/**/*.test.ts\" \"hooks/**/*.test.ts\"",
+    "eas-build-post-install": "cd ../.. && pnpm --filter @lucidity/shared --filter @lucidity/db build"
   },
   "dependencies": {
     "@clerk/clerk-expo": "^2.19.20",
