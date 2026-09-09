@@ -63,7 +63,7 @@ export const useDaemonConfigStore = create<DaemonConfigState>((set, get) => ({
   setProvider: (role, provider) => {
     const previous = get().config;
     const client = getSharedRoomClient();
-    if (!previous || !client) return;
+    if (!previous || !client || (previous[`${role}Provider`] ?? 'claude') === provider) return;
     const patch: DaemonConfigPatch = {
       [`${role}Provider`]: provider,
       [MODEL_KEY[role]]: 'default',

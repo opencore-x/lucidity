@@ -682,7 +682,9 @@ function ModelCard({
         <Spacer />
         <Picker
           selection={provider}
-          onSelectionChange={(value) => onProvider(value as 'claude' | 'codex')}
+          onSelectionChange={(value) => {
+            if (value !== provider) onProvider(value as 'claude' | 'codex');
+          }}
           modifiers={[pickerStyle('menu')]}>
           <Text modifiers={[tag('claude')]}>Claude</Text>
           <Text modifiers={[tag('codex')]}>Codex</Text>
