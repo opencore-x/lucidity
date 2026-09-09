@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { CodexExecutor, codexRunConfig } from './codex.js';
+import { AsyncQueue } from './asyncQueue.js';
+import type { CodexConnection, RpcMessage } from './codexRpc.js';
+
+class FakeCodex implements CodexConnection {
+  events = new AsyncQueue<RpcMessage>();
+  calls: { method: string; params: any }[] = [];
+  closed = false;
+  onRequest?: (message: RpcMessage) => Promise<unknown>;
+  accountType = 'chatgpt';
+  async request<T>(method: string, params: any): Promise<T> {
+    this.calls.push({ method, params });
+    let result: unknown = {};
+    if (method === 'account/read') result = { account: { type: this.accountType } };
+    if (method === 'config/read') result = { config: { mcp_servers: { personal: { command: 'private-server', tool_timeout_sec: null } } } };
+    if (method === 'thread/start' || method === 'thread/resume') result = { thread: { id: 'thread' } };
+    if (method === 'turn/start') {
+      result = { turn: { id: 'turn' } };
+      this.events.push({ method: 'item/agentMessage/delta', params: { threadId: 'thread', turnId: 'turn', delta: 'working' } });
+    }
+    if (method === 'turn/steer') {
+      this.events.push({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn', item: { type: 'agentMessage', text: 'corrected', phase: 'final_answer' } } });
+      this.events.push({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } });
+    }
+    return result as T;
+  }
+  respond() {}
+  close() { this.closed = true; this.events.end(); }
+}
+
+test('Codex resumes the requested thread, steers the expected turn, and uses the final answer', async () => {
+  const connection = new FakeCodex();
+  const executor = new CodexExecutor({ connect: () => connection });
+  const events = [];
+  for await (const event of executor.runStream({ requestId: 'request', userPrompt: 'hello', resume: 'existing', model: 'gpt-6-astra' })) {
+    events.push(event);
+    if (event.type === 'delta') await executor.steer('request', 'correct it');
+  }
+  assert.equal(connection.calls.find((c) => c.method === 'thread/resume')?.params.threadId, 'existing');
+  assert.equal(connection.calls.find((c) => c.method === 'turn/steer')?.params.expectedTurnId, 'turn');
+  assert.equal(events.at(-1)?.type, 'done');
+  assert.equal((events.at(-1) as { text: string }).text, 'corrected');
+  assert.ok(connection.closed);
+  await assert.rejects(executor.steer('request', 'late'), /no longer running/);
+});
+
+test('API-key authentication fails before creating any thread', async () => {
+  const connection = new FakeCodex(); connection.accountType = 'apiKey';
+  const executor = new CodexExecutor({ connect: () => connection });
+  await assert.rejects(executor.run({ userPrompt: 'hello' }), /ChatGPT subscription login/);
+  assert.ok(!connection.calls.some((call) => call.method === 'thread/start'));
+  assert.ok(connection.closed);
+});
+
+test('companion config disables inherited MCP/plugins and does not round-trip null TOML fields', () => {
+  const config = codexRunConfig({ userPrompt: 'hello' }, { mcp_servers: { 'server.with.dot': { command: 'private', tool_timeout_sec: null } }, plugins: { personal: { enabled: true } } });
+  assert.deepEqual(config.mcp_servers, { 'server.with.dot': { command: 'private', enabled: false } });
+  assert.deepEqual(config.plugins, { personal: { enabled: false } });
+  assert.equal(config['features.shell_tool'], false);
+  assert.equal(config['features.multi_agent'], false);
+});
+
+test('planning keeps the filesystem read-only and rejects write approvals', async () => {
+  const connection = new FakeCodex();
+  const executor = new CodexExecutor({ connect: () => connection });
+  for await (const event of executor.runStream({ requestId: 'plan', userPrompt: 'plan', permissionMode: 'plan', onApproval: async () => { throw new Error('must not ask'); } })) {
+    if (event.type !== 'delta') continue;
+    const start = connection.calls.find((call) => call.method === 'thread/start')!.params;
+    assert.equal(start.sandbox, 'read-only');
+    assert.equal(start.approvalPolicy, 'never');
+    assert.equal(start.config['features.apply_patch_freeform'], false);
+    assert.deepEqual(await connection.onRequest!({ id: 1, method: 'item/fileChange/requestApproval', params: { threadId: 'thread', turnId: 'turn' } }), { decision: 'decline' });
+    await executor.steer('plan', 'finish');
+  }
+});
+
+test('cancel interrupts the owning turn, closes its process, and rejects late steering', async () => {
+  const connection = new FakeCodex();
+  const executor = new CodexExecutor({ connect: () => connection });
+  const controller = new AbortController();
+  await assert.rejects(async () => {
+    for await (const event of executor.runStream({ requestId: 'cancel', userPrompt: 'hello', signal: controller.signal })) {
+      if (event.type === 'delta') controller.abort();
+    }
+  }, { name: 'AbortError' });
+  assert.deepEqual(connection.calls.find((call) => call.method === 'turn/interrupt')?.params, { threadId: 'thread', turnId: 'turn' });
+  assert.ok(connection.closed);
+  await assert.rejects(executor.steer('cancel', 'too late'), /no longer running/);
+});
