@@ -175,7 +175,7 @@ phone control acknowledgements, recovery of unsent worker messages after app res
 turns in the same worktree (including a provider failure between them).
 
 Local package builds and mobile TypeScript checks pass. Runtime, shared, daemon,
-and mobile tests pass: **521 tests** (135 runtime, 42 shared, 225 daemon, 119 mobile). Direct ESLint on the mobile app reports no errors; existing
+and mobile tests pass: **529 tests** (139 runtime, 43 shared, 225 daemon, 122 mobile). Direct ESLint on the mobile app reports no errors; existing
 warnings remain. The Expo lint wrapper hit a local globally installed pnpm version
 mismatch, so the same checked-in ESLint configuration was run directly.
 
@@ -189,17 +189,45 @@ node --import tsx scripts/smoke-codex.ts
 ### Morning merge checklist
 
 - [ ] Renew/sign in to Claude, then exercise text, images, scoped MCP, coding,
-  approval allow/deny, interruption, and resume with the pinned SDK.
+      approval allow/deny, interruption, and resume with the pinned SDK.
 - [ ] Verify Claude `priority: now` input during a tool call and immediately before
-  completion. The adapter drains late input, but model-consumption timing still
-  needs live confirmation before treating the correction UX as validated.
+      completion. The adapter drains late input, but model-consumption timing still
+      needs live confirmation before treating the correction UX as validated.
 - [ ] On a native device, check provider/model/effort selection, permission cards,
-  queue versus correction, draft retention after rejected correction, and phone
-  reconnect while an approval or model turn is active. Check the worker screen too.
+      queue versus correction, draft retention after rejected correction, and phone
+      reconnect while an approval or model turn is active. Check the worker screen too.
 - [ ] Review GitHub CI and the draft PR, then merge and activate the daemon/app
-  together. Early provider session events and controls require the updated phone.
+      together. Early provider session events and controls require the updated phone.
 
 Remaining limitations: App Server is pinned to its tested protocol release;
-Claude model choices still use Lucidity's existing alias list until Claude model
-discovery is added. Only text corrections are supported; images are queued as a
+Claude discovery is implemented through `supportedModels()`; its authenticated live
+catalog and inference still need validation after renewal. Only text corrections are supported; images are queued as a
 new turn. API billing and cross-provider history transfer are intentionally absent.
+
+### Follow-up: discovery and upgrade verification
+
+Both providers now return dynamic catalogs through the shared room protocol. Claude
+returns resolved alias IDs and effort capabilities; Codex also returns recommended
+model/effort and upgrade hints. The picker preserves saved IDs missing from a catalog,
+shows discovery errors with Retry, and never invents model versions. Selecting a new
+model preserves supported explicit effort or uses the provider recommendation/default.
+Fresh settings use `default` model / `auto` effort, which the router removes before
+provider calls. Existing explicit settings and legacy coding model/effort are retained.
+There is no task-based automatic model routing.
+
+CI now verifies exact installed package versions, daemon version constants, actual
+bundled native executable versions, and regeneration of the 33 Codex protocol files.
+The check runs without a provider login or inference. Local verification passed with
+Claude SDK 0.3.267 / native 2.1.267 and Codex 0.153.4. The upgrade workflow is documented
+in `packages/runtime/README.md`.
+
+A new live Codex catalog check returned six models, recommended `gpt-6-astra` and
+`medium` effort, and no upgrade hints for this account. One short turn using the
+provider-managed model and effort returned the expected `DEFAULT_OK`. This catalog is
+account/runtime dependent and is not embedded as application constants.
+
+The no-computer mobile experience, npm namespace findings, release packaging and the
+shared service for the future coding desktop app are proposed in
+[`daemon-delivery-plan.md`](daemon-delivery-plan.md). They are delivery follow-ups,
+not a published npm package or completed consumer installer. Android's model sheet
+is still a placeholder and needs explicit parity work before promising Android AI UI.
