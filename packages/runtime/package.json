@@ -15,7 +15,8 @@
     "build": "tsc && cp src/persona/lucid.md dist/persona/lucid.md",
     "dev": "tsc --watch --preserveWatchOutput",
     "check-types": "tsc --noEmit",
-    "test": "tsx --test \"src/**/*.test.ts\""
+    "test": "tsx --test \"src/**/*.test.ts\"",
+    "check-runtime-pins": "node scripts/check-runtime-pins.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.267",

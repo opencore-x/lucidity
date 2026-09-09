@@ -44,3 +44,21 @@ files-as-truth `MEMORY.md`.
 - The persona/identity is **"Lucid"**; the user-facing product brand is **"Lucidity"**.
 - A `memory` seam runs through the prompt builders so the daemon can weave in `MEMORY.md` facts.
 - `pnpm test` runs the (zero-dependency, `node:test`) unit tests for the pure builders + memory helpers.
+
+## Model catalogs and runtime upgrades
+
+Both adapters implement `models()` without an inference prompt. Claude supplies its SDK catalog,
+resolved aliases, and supported efforts. Codex supplies its catalog plus recommended model/effort
+and upgrade hints. Lucidity's `default` model and `auto` effort settings omit provider overrides;
+explicit saved selections are preserved. Recommendations do not implement task-based model routing.
+
+Runtime versions are exact dependencies. `pnpm --filter @lucidity/runtime check-runtime-pins`
+checks installed package versions, the version strings logged by the daemon, the bundled Claude
+and Codex native executables, and byte-for-byte regeneration of the Codex protocol subset. CI
+runs this check without credentials or inference. Global CLI upgrades do not change those binaries.
+
+For an upgrade, change the exact dependency and version constant together, update the lockfile,
+regenerate with `node scripts/generate-codex-protocol.mjs`, and run the pin check, typechecks, tests,
+and authenticated provider smoke checks. Keep changes reviewable in one PR. Never regenerate
+against a PATH-selected Codex. Model availability, shared login state, and provider-side behavior
+can still change independently of the local package pin.

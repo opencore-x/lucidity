@@ -6,6 +6,7 @@ import {
   mkdirSync,
   writeFileSync,
   rmSync,
+  readdirSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, relative } from 'node:path';
@@ -24,7 +25,18 @@ const roots = [
   'ModelListResponse',
   'AgentMessageDeltaNotification',
 ];
+const check = process.argv.includes('--check');
 const seen = new Set();
+const expectedFiles = new Set();
+function typeFiles(dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory()
+      ? typeFiles(join(dir, entry.name))
+      : entry.name.endsWith('.ts')
+        ? [join(dir, entry.name)]
+        : [],
+  );
+}
 function copy(path) {
   if (seen.has(path)) return;
   seen.add(path);
@@ -34,8 +46,16 @@ function copy(path) {
     return `from "${specifier}.js"`;
   });
   const output = join(target, relative(generated, path));
-  mkdirSync(dirname(output), { recursive: true });
-  writeFileSync(output, normalized);
+  expectedFiles.add(output);
+  if (check) {
+    if (readFileSync(output, 'utf8') !== normalized)
+      throw new Error(
+        `Protocol drift: ${output}. Regenerate with the pinned Codex runtime.`,
+      );
+  } else {
+    mkdirSync(dirname(output), { recursive: true });
+    writeFileSync(output, normalized);
+  }
 }
 try {
   execFileSync(
@@ -47,11 +67,17 @@ try {
       '--out',
       generated,
     ],
-    { stdio: 'inherit' },
+    { stdio: 'inherit', timeout: 30_000 },
   );
   for (const name of roots) copy(join(generated, 'v2', name + '.ts'));
+  for (const file of typeFiles(target)) {
+    if (!expectedFiles.has(file)) {
+      if (check) throw new Error(`Stale generated protocol file: ${file}`);
+      rmSync(file);
+    }
+  }
   console.log(
-    `Generated ${seen.size} protocol types from the pinned @openai/codex runtime.`,
+    `${check ? 'Verified' : 'Generated'} ${seen.size} protocol types from the pinned @openai/codex runtime.`,
   );
 } finally {
   rmSync(generated, { recursive: true, force: true });
