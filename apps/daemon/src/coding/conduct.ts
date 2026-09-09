@@ -319,12 +319,14 @@ async function runPhase(
     // so we forward them verbatim — the phone routes them to the worker's lane through the
     // existing code-turn rendering. We only peek to capture the diff size and any error.
     let sawError = false;
+    let wasCancelled = false;
     const workerSend = (obj: unknown) => {
       const o = obj as { type?: string; diff?: string };
       if (o?.type === 'code_result' && typeof o.diff === 'string') {
         diffStats.set(w.workerId, diffStat(o.diff));
       }
       if (o?.type === 'error') sawError = true;
+      if (o?.type === 'cancelled') { wasCancelled = true; sawError = true; }
       deps.send(obj);
     };
 
@@ -353,7 +355,7 @@ async function runPhase(
 
     if (sawError) {
       failed.add(w.workerId);
-      emitStatus(w.workerId, 'failed');
+      emitStatus(w.workerId, 'failed', wasCancelled ? { detail: 'Stopped' } : undefined);
       await sync(w.workerId, 'failed');
     } else {
       emitStatus(w.workerId, 'review', { diffStat: diffStats.get(w.workerId) });

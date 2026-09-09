@@ -6,7 +6,12 @@ test('permission replies are bound to the owning request and expire on abort', a
   const controls = new AgentControls([]);
   const signal = new AbortController();
   const frames: any[] = [];
-  const pending = controls.request('request', { id: 'native', toolName: 'Shell', toolInput: {} }, signal.signal, (frame) => frames.push(frame));
+  const pending = controls.request(
+    'request',
+    { id: 'native', toolName: 'Shell', toolInput: {} },
+    signal.signal,
+    (frame) => frames.push(frame),
+  );
   const id = frames[0].id;
   assert.throws(() => controls.approve('other', id, true), /expired/);
   signal.abort();
@@ -18,9 +23,17 @@ test('permission replies are bound to the owning request and expire on abort', a
 test('replayed control IDs execute once and cannot change their payload', async () => {
   const controls = new AgentControls([]);
   let applied = 0;
-  const action = async () => { applied++; };
-  const results = await Promise.all([controls.once('id', 'same', action), controls.once('id', 'same', action)]);
+  const action = async () => {
+    applied++;
+  };
+  const results = await Promise.all([
+    controls.once('id', 'same', action),
+    controls.once('id', 'same', action),
+  ]);
   assert.equal(applied, 1);
   assert.ok(results.every((result) => result.accepted));
-  assert.equal((await controls.once('id', 'different', action)).accepted, false);
+  assert.equal(
+    (await controls.once('id', 'different', action)).accepted,
+    false,
+  );
 });

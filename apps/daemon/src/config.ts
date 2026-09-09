@@ -265,12 +265,13 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
   const chatProvider = provider('chatProvider');
   const codeProvider = provider('codeProvider');
   const chatModel = str('chatModel', undefined, chatProvider === 'codex' ? 'gpt-6-astra' : 'haiku');
-  const codeModel = str('codeModel', legacyModel, codeProvider === 'codex' ? 'gpt-6-astra' : 'opus');
+  const codeModel = str('codeModel', codeProvider === 'claude' ? legacyModel : undefined, codeProvider === 'codex' ? 'gpt-6-astra' : 'opus');
 
   const legacyEffort = parseEffort(obj['effort'], 'effort');
   const chatEffort = parseEffort(obj['chatEffort'], 'chatEffort') ?? 'low';
   const codeEffort =
     parseEffort(obj['codeEffort'], 'codeEffort') ?? legacyEffort ?? 'high';
+  validateProviderEfforts({ chatProvider, codeProvider, chatEffort, codeEffort });
 
   const timezone =
     typeof obj['timezone'] === 'string' && obj['timezone']
@@ -649,6 +650,28 @@ export function parseEffort(
     );
   }
   return value as EffortLevel;
+}
+
+/** Provider changes are atomic with valid default model/effort pairs. */
+export function normalizeProviderPatch(config: DaemonConfig, patch: DaemonConfigPatch): DaemonConfigPatch {
+  const next = { ...patch };
+  for (const role of ['chat', 'code'] as const) {
+    const provider = next[`${role}Provider`];
+    if (provider && provider !== (config[`${role}Provider`] ?? 'claude')) {
+      next[`${role}Model`] ??= provider === 'codex' ? 'gpt-6-astra' : role === 'chat' ? 'haiku' : 'opus';
+      next[`${role}Effort`] ??= role === 'chat' ? 'low' : 'high';
+    }
+  }
+  validateProviderEfforts({ ...config, ...next });
+  return next;
+}
+
+function validateProviderEfforts(config: Pick<DaemonConfig, 'chatProvider' | 'codeProvider' | 'chatEffort' | 'codeEffort'>): void {
+  for (const role of ['chat', 'code'] as const) {
+    if ((config[`${role}Provider`] ?? 'claude') === 'claude' && config[`${role}Effort`] === 'ultra') {
+      throw new Error(`${role}Effort: ultra requires a supported Codex model.`);
+    }
+  }
 }
 
 /** Parse the optional `capabilities` dial (GitHub #98). Every group defaults OFF —

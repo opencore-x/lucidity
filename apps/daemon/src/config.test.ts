@@ -380,3 +380,14 @@ test('applyPatchInMemory: mutates live + boot-wired fields; capabilities shallow
     },
   );
 });
+
+test('Codex supports ultra and provider changes replace incompatible defaults atomically', async () => {
+  const { normalizeProviderPatch } = await import('./config.js');
+  withConfig({ apiKey: 'luc_test', codeProvider: 'codex', codeEffort: 'ultra' }, (path) => {
+    const config = loadConfig(path);
+    assert.equal(config.codeModel, 'gpt-6-astra');
+    assert.equal(config.codeEffort, 'ultra');
+    assert.deepEqual(normalizeProviderPatch(config, { codeProvider: 'claude' }), { codeProvider: 'claude', codeModel: 'opus', codeEffort: 'high' });
+    assert.throws(() => normalizeProviderPatch(config, { chatEffort: 'ultra' }), /chatEffort/);
+  });
+});

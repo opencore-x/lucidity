@@ -23,7 +23,9 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
         if (this.error) throw this.error;
         return;
       } else {
-        await new Promise<void>((resolve) => { this.wake = resolve; });
+        await new Promise<void>((resolve) => {
+          this.wake = resolve;
+        });
         this.wake = undefined;
       }
     }

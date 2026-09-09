@@ -10,10 +10,10 @@ import {
   CODEX_RUNTIME_VERSION,
   createLucidHarness,
   createApiClient,
-
 } from '@lucidity/runtime';
 import {
   loadConfig,
+  normalizeProviderPatch,
   configView,
   writeConfigPatch,
   persistNormalizedConfig,
@@ -322,17 +322,7 @@ async function main(): Promise<void> {
     // reports whether boot-wired fields changed so the phone can offer a restart.
     getConfig: () => configView(config),
     setConfig: (patch, restart) => {
-      // A provider change is atomic with its default model/effort, even for callers
-      // that only send the provider field.
-      for (const role of ['chat', 'code'] as const) {
-        const providerKey = `${role}Provider` as const;
-        const modelKey = `${role}Model` as const;
-        const effortKey = `${role}Effort` as const;
-        if (patch[providerKey] && patch[providerKey] !== (config[providerKey] ?? 'claude')) {
-          patch[modelKey] ??= patch[providerKey] === 'codex' ? 'gpt-6-astra' : role === 'chat' ? 'haiku' : 'opus';
-          patch[effortKey] ??= role === 'chat' ? 'low' : 'high';
-        }
-      }
+      patch = normalizeProviderPatch(config, patch);
       const needsRestart = patchNeedsRestart(config, patch);
       writeConfigPatch(CONFIG_PATH, patch);
       applyPatchInMemory(config, patch);
@@ -384,9 +374,7 @@ async function main(): Promise<void> {
   const shell = chatAgent
     ? ` Shell: ${config.agentMode === 'danger' ? 'GOD MODE (bypass)' : 'Puny God (auto)'} in ${chatAgent.cwd}.`
     : '';
-  // The CLI is the daemon's actual engine and it auto-updates underneath us, so record
-  // which version answered at boot. Drift is a warning, never a block — see
-  // EXPECTED_CLI_VERSION for why (the variadic --disallowedTools regression).
+  // Package pins keep the SDK, native runtime, and protocol contract aligned.
   const runtimeVersions = `Claude Agent SDK ${CLAUDE_AGENT_SDK_VERSION}; Codex ${CODEX_RUNTIME_VERSION}`;
 
   console.error(

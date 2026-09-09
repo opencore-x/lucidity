@@ -1,10 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { query, type Options, type Query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import {
+  query,
+  type Options,
+  type Query,
+  type SDKUserMessage,
+  type AccountInfo,
+} from '@anthropic-ai/claude-agent-sdk';
 import { stripUnsafeEnv } from './claudeCode.js';
 import { AsyncQueue } from './asyncQueue.js';
 import { LiveTurns } from './liveTurns.js';
-import type { AgentExecutor, ExecutorRunInput, ExecutorStreamEvent, ExecutorResult } from './types.js';
+import type {
+  AgentExecutor,
+  ExecutorRunInput,
+  ExecutorStreamEvent,
+  ExecutorResult,
+} from './types.js';
 
 export const CLAUDE_AGENT_SDK_VERSION = '0.3.267';
 const INTERACTIVE_TOOLS = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode'];
@@ -12,27 +23,60 @@ const WRITE_TOOLS = ['Bash', 'Write', 'Edit', 'NotebookEdit'];
 
 export function claudeSubscriptionEnv(oauthToken?: string): NodeJS.ProcessEnv {
   const env = stripUnsafeEnv(process.env);
-  for (const key of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']) delete env[key];
+  for (const key of [
+    'ANTHROPIC_API_KEY',
+    'ANTHROPIC_AUTH_TOKEN',
+    'ANTHROPIC_BASE_URL',
+    'CLAUDE_CODE_USE_BEDROCK',
+    'CLAUDE_CODE_USE_VERTEX',
+    'CLAUDE_CODE_USE_FOUNDRY',
+  ])
+    delete env[key];
   if (oauthToken) env.CLAUDE_CODE_OAUTH_TOKEN = oauthToken;
   return env;
 }
 
-function message(input: Pick<ExecutorRunInput, 'userPrompt' | 'images'>, priority?: 'now'): SDKUserMessage {
+function message(
+  input: Pick<ExecutorRunInput, 'userPrompt' | 'images'>,
+  priority?: 'now',
+): SDKUserMessage {
   return {
-    type: 'user', uuid: randomUUID(), parent_tool_use_id: null, priority,
-    message: { role: 'user', content: [
-      ...(input.images ?? []).map((img) => ({ type: 'image' as const, source: {
-        type: 'base64' as const, media_type: img.mediaType as 'image/jpeg', data: img.dataBase64,
-      } })),
-      { type: 'text', text: input.userPrompt },
-    ] },
+    type: 'user',
+    uuid: randomUUID(),
+    parent_tool_use_id: null,
+    priority,
+    message: {
+      role: 'user',
+      content: [
+        ...(input.images ?? []).map((img) => ({
+          type: 'image' as const,
+          source: {
+            type: 'base64' as const,
+            media_type: img.mediaType as 'image/jpeg',
+            data: img.dataBase64,
+          },
+        })),
+        { type: 'text', text: input.userPrompt },
+      ],
+    },
   };
 }
 
-export function claudeAgentOptions(input: ExecutorRunInput, oauthToken?: string): Options {
-  if (input.effort && !['low', 'medium', 'high', 'xhigh', 'max'].includes(input.effort)) throw new Error(`Unsupported Claude effort: ${input.effort}.`);
+export function claudeAgentOptions(
+  input: ExecutorRunInput,
+  oauthToken?: string,
+): Options {
+  if (
+    input.effort &&
+    !['low', 'medium', 'high', 'xhigh', 'max'].includes(input.effort)
+  )
+    throw new Error(`Unsupported Claude effort: ${input.effort}.`);
   const mcpServers = input.mcp
-    ? (JSON.parse(readFileSync(input.mcp.configPath, 'utf8')) as { mcpServers: Options['mcpServers'] }).mcpServers
+    ? (
+        JSON.parse(readFileSync(input.mcp.configPath, 'utf8')) as {
+          mcpServers: Options['mcpServers'];
+        }
+      ).mcpServers
     : {};
   return {
     cwd: input.cwd,
@@ -51,14 +95,31 @@ export function claudeAgentOptions(input: ExecutorRunInput, oauthToken?: string)
     strictMcpConfig: true,
     mcpServers,
     permissionMode: input.permissionMode ?? 'default',
-    allowDangerouslySkipPermissions: input.permissionMode === 'bypassPermissions',
-    allowedTools: [...(input.allowedTools ?? []), ...(input.mcp?.allowedTools ?? [])],
-    disallowedTools: [...INTERACTIVE_TOOLS, ...(input.permissionMode ? [] : WRITE_TOOLS)],
+    allowDangerouslySkipPermissions:
+      input.permissionMode === 'bypassPermissions',
+    allowedTools: [
+      ...(input.allowedTools ?? []),
+      ...(input.mcp?.allowedTools ?? []),
+    ],
+    disallowedTools: [
+      ...INTERACTIVE_TOOLS,
+      ...(input.permissionMode ? [] : WRITE_TOOLS),
+    ],
     // Do not allow a subagent to regain file/shell tools in a companion session.
-    tools: input.permissionMode ? undefined : ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'],
+    tools: input.permissionMode
+      ? undefined
+      : ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'],
     canUseTool: async (toolName, toolInput, ctx) => {
-      if (ctx.signal.aborted) return { behavior: 'deny', message: 'Turn ended.' };
-      const allowed = input.onApproval && await input.onApproval({ id: ctx.toolUseID, toolName, toolInput, cwd: input.cwd });
+      if (ctx.signal.aborted)
+        return { behavior: 'deny', message: 'Turn ended.' };
+      const allowed =
+        input.onApproval &&
+        (await input.onApproval({
+          id: ctx.toolUseID,
+          toolName,
+          toolInput,
+          cwd: input.cwd,
+        }));
       return allowed && !ctx.signal.aborted
         ? { behavior: 'allow', updatedInput: toolInput }
         : { behavior: 'deny', message: 'Permission was not granted.' };
@@ -66,65 +127,126 @@ export function claudeAgentOptions(input: ExecutorRunInput, oauthToken?: string)
   };
 }
 
+/** Check resolved authentication after settings load, before sending any prompt. */
+export function requireClaudeSubscription(account: AccountInfo): void {
+  if (
+    account.apiProvider !== 'firstParty' ||
+    !account.tokenSource ||
+    account.tokenSource === 'none' ||
+    (account.apiKeySource && !['none', 'oauth'].includes(account.apiKeySource))
+  ) {
+    throw new Error(
+      'Claude needs subscription authentication. Sign in with Claude Code or configure an OAuth token; API-key billing is disabled.',
+    );
+  }
+}
+
 /** The pinned SDK owns its matching native CLI; no PATH-selected Claude binary. */
 export class ClaudeAgentExecutor implements AgentExecutor {
   readonly name = 'claude-agent-sdk';
   readonly strictResume = true;
   private readonly turns = new LiveTurns();
-  constructor(private readonly options: { oauthToken?: string; query?: typeof query } = {}) {}
+  constructor(
+    private readonly options: {
+      oauthToken?: string;
+      query?: typeof query;
+    } = {},
+  ) {}
 
-  steer(requestId: string, text: string) { return this.turns.steer(requestId, text); }
-  async dispose() { this.turns.dispose(); }
+  steer(requestId: string, text: string) {
+    return this.turns.steer(requestId, text);
+  }
+  async interrupt(requestId: string) {
+    return this.turns.interrupt(requestId);
+  }
+  async dispose() {
+    this.turns.dispose();
+  }
 
   async run(input: ExecutorRunInput): Promise<ExecutorResult> {
-    for await (const event of this.runStream(input)) if (event.type === 'done') return event;
+    for await (const event of this.runStream(input))
+      if (event.type === 'done') return event;
     throw new Error('Claude ended without a result.');
   }
 
-  async *runStream(input: ExecutorRunInput): AsyncIterable<ExecutorStreamEvent> {
+  async *runStream(
+    input: ExecutorRunInput,
+  ): AsyncIterable<ExecutorStreamEvent> {
     const incoming = new AsyncQueue<SDKUserMessage>();
     let active: Query | undefined;
     let ended = false;
+    let ready = false;
     const pending = new Set<string>();
     const owner = this.turns.open(input, async (text) => {
-      if (ended || !active) throw new Error('Claude has no active turn to steer.');
+      if (ended || !active || !ready)
+        throw new Error('Claude has no active turn to steer.');
       const update = message({ userPrompt: text }, 'now');
       pending.add(update.uuid!);
       incoming.push(update);
     });
     const toolNames = new Map<string, string>();
     const initial = message(input);
-    incoming.push(initial);
     try {
       owner.check();
-      active = (this.options.query ?? query)({ prompt: incoming, options: {
-        ...claudeAgentOptions(input, this.options.oauthToken), abortController: owner.controller,
-      } });
+      active = (this.options.query ?? query)({
+        prompt: incoming,
+        options: {
+          ...claudeAgentOptions(input, this.options.oauthToken),
+          abortController: owner.controller,
+        },
+      });
+      requireClaudeSubscription(await active.accountInfo());
+      owner.check();
+      incoming.push(initial);
+      ready = true;
       for await (const event of active) {
         owner.check();
-        if (event.type === 'system' && event.subtype === 'init') yield { type: 'session', sessionId: event.session_id };
+        if (event.type === 'system' && event.subtype === 'init')
+          yield { type: 'session', sessionId: event.session_id };
         if (event.type === 'user' && event.uuid) pending.delete(event.uuid);
         if (event.type === 'stream_event') {
           const e = event.event;
-          if (e.type === 'content_block_delta' && e.delta.type === 'text_delta') yield { type: 'delta', text: e.delta.text };
-          if (e.type === 'content_block_start' && e.content_block.type === 'tool_use') {
+          if (e.type === 'content_block_delta' && e.delta.type === 'text_delta')
+            yield { type: 'delta', text: e.delta.text };
+          if (
+            e.type === 'content_block_start' &&
+            e.content_block.type === 'tool_use'
+          ) {
             toolNames.set(e.content_block.id, e.content_block.name);
-            yield { type: 'tool_call', name: e.content_block.name, phase: 'start' };
+            yield {
+              type: 'tool_call',
+              name: e.content_block.name,
+              phase: 'start',
+            };
           }
-        } else if (event.type === 'user' && Array.isArray(event.message.content)) {
-          for (const block of event.message.content) if (block.type === 'tool_result') {
-            const name = toolNames.get(block.tool_use_id);
-            if (name) { yield { type: 'tool_call', name, phase: 'end' }; toolNames.delete(block.tool_use_id); }
-          }
+        } else if (
+          event.type === 'user' &&
+          Array.isArray(event.message.content)
+        ) {
+          for (const block of event.message.content)
+            if (block.type === 'tool_result') {
+              const name = toolNames.get(block.tool_use_id);
+              if (name) {
+                yield { type: 'tool_call', name, phase: 'end' };
+                toolNames.delete(block.tool_use_id);
+              }
+            }
         } else if (event.type === 'result') {
           if (event.subtype !== 'success' || event.is_error) {
-            throw new Error(`Claude could not complete the turn (${event.subtype}). Check subscription access and usage limits.`);
+            throw new Error(
+              `Claude could not complete the turn (${event.subtype}). Check subscription access and usage limits.`,
+            );
           }
           // A late priority message may become a subsequent loop in this same SDK
           // query. Keep consuming until its echoed user message and result arrive.
           if (pending.size) continue;
           ended = true;
-          yield { type: 'done', text: event.result.trim(), sessionId: event.session_id, costUsd: event.total_cost_usd };
+          yield {
+            type: 'done',
+            text: event.result.trim(),
+            sessionId: event.session_id,
+            costUsd: event.total_cost_usd,
+          };
           return;
         }
       }

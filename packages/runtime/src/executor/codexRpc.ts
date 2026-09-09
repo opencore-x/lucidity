@@ -7,7 +7,13 @@ import { stripUnsafeEnv } from './claudeCode.js';
 const require = createRequire(import.meta.url);
 
 export const CODEX_RUNTIME_VERSION = '0.153.4';
-export interface RpcMessage { id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown; error?: { message: string } }
+export interface RpcMessage {
+  id?: number | string;
+  method?: string;
+  params?: Record<string, unknown>;
+  result?: unknown;
+  error?: { message: string };
+}
 export interface CodexConnection {
   events: AsyncIterable<RpcMessage>;
   request<T>(method: string, params: unknown): Promise<T>;
@@ -18,7 +24,8 @@ export interface CodexConnection {
 
 export function codexSubscriptionEnv(): NodeJS.ProcessEnv {
   const env = stripUnsafeEnv(process.env);
-  for (const key of ['OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL']) delete env[key];
+  for (const key of ['OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL'])
+    delete env[key];
   return env;
 }
 
@@ -29,29 +36,68 @@ export class CodexRpc implements CodexConnection {
   private child: ChildProcessWithoutNullStreams;
   private sequence = 0;
   private closed = false;
-  private pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  private pending = new Map<
+    number,
+    {
+      resolve: (value: unknown) => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
 
   constructor(command?: string, cwd?: string) {
-    const prefix = command ? [] : [require.resolve('@openai/codex/bin/codex.js')];
-    this.child = spawn(command ?? process.execPath, [...prefix, 'app-server', '--listen', 'stdio://', '-c', 'forced_login_method="chatgpt"', '-c', 'model_provider="openai"'], {
-      cwd, env: codexSubscriptionEnv(), stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    const prefix = command
+      ? []
+      : [require.resolve('@openai/codex/bin/codex.js')];
+    this.child = spawn(
+      command ?? process.execPath,
+      [
+        ...prefix,
+        'app-server',
+        '--listen',
+        'stdio://',
+        '-c',
+        'forced_login_method="chatgpt"',
+        '-c',
+        'model_provider="openai"',
+      ],
+      {
+        cwd,
+        env: codexSubscriptionEnv(),
+        stdio: ['pipe', 'pipe', 'pipe'],
+      },
+    );
     // Drain stderr without retaining potentially sensitive prompt/config diagnostics.
     this.child.stderr.on('data', () => {});
     this.child.stdin.on('error', () => {});
-    this.child.on('error', (error) => this.finish(new Error(`Cannot start Codex: ${error.message}`)));
-    this.child.on('close', (code) => this.finish(new Error(`Codex disconnected (exit ${code ?? 'signal'}).`)));
+    this.child.on('error', (error) =>
+      this.finish(new Error(`Cannot start Codex: ${error.message}`)),
+    );
+    this.child.on('close', (code) =>
+      this.finish(new Error(`Codex disconnected (exit ${code ?? 'signal'}).`)),
+    );
     const lines = createInterface({ input: this.child.stdout });
     lines.on('line', (line) => {
       let message: RpcMessage;
-      try { message = JSON.parse(line); } catch { this.finish(new Error('Invalid JSON from Codex.')); return; }
-      if (!message || typeof message !== 'object') { this.finish(new Error('Invalid response from Codex.')); return; }
+      try {
+        message = JSON.parse(line);
+      } catch {
+        this.finish(new Error('Invalid JSON from Codex.'));
+        return;
+      }
+      if (!message || typeof message !== 'object') {
+        this.finish(new Error('Invalid response from Codex.'));
+        return;
+      }
       if (message.method && message.id !== undefined) {
         // Permission callbacks must not block response/notification processing.
-        void Promise.resolve().then(() => this.onRequest?.(message)).then(
-          (result) => this.respond(message.id!, result ?? { decision: 'decline' }),
-          () => this.respond(message.id!, { decision: 'decline' }),
-        );
+        void Promise.resolve()
+          .then(() => this.onRequest?.(message))
+          .then(
+            (result) =>
+              this.respond(message.id!, result ?? { decision: 'decline' }),
+            () => this.respond(message.id!, { decision: 'decline' }),
+          );
       } else if (message.id !== undefined) {
         const pending = this.pending.get(Number(message.id));
         if (!pending) return;
@@ -67,7 +113,9 @@ export class CodexRpc implements CodexConnection {
     if (this.closed) throw new Error('Codex is disconnected.');
     this.child.stdin.write(JSON.stringify(value) + '\n');
   }
-  notify(method: string, params?: unknown): void { this.write({ method, params }); }
+  notify(method: string, params?: unknown): void {
+    this.write({ method, params });
+  }
   respond(id: number | string, result: unknown): void {
     if (!this.closed) this.write({ id, result });
   }
@@ -79,8 +127,14 @@ export class CodexRpc implements CodexConnection {
         this.pending.delete(id);
         reject(new Error(`Codex ${method} timed out.`));
       }, 60_000);
-      this.pending.set(id, { resolve: (value) => resolve(value as T), reject, timer });
-      try { this.write({ id, method, params }); } catch (error) {
+      this.pending.set(id, {
+        resolve: (value) => resolve(value as T),
+        reject,
+        timer,
+      });
+      try {
+        this.write({ id, method, params });
+      } catch (error) {
         clearTimeout(timer);
         this.pending.delete(id);
         reject(error);
@@ -90,20 +144,36 @@ export class CodexRpc implements CodexConnection {
   private finish(error: Error): void {
     if (this.closed) return;
     this.closed = true;
-    for (const entry of this.pending.values()) { clearTimeout(entry.timer); entry.reject(error); }
+    for (const entry of this.pending.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(error);
+    }
     this.pending.clear();
     this.events.end(error);
     this.child.kill('SIGTERM');
-    const kill = setTimeout(() => { if (this.child.exitCode === null) this.child.kill('SIGKILL'); }, 1500);
+    const kill = setTimeout(() => {
+      if (this.child.exitCode === null) this.child.kill('SIGKILL');
+    }, 1500);
     kill.unref();
     this.child.once('close', () => clearTimeout(kill));
   }
-  close(): void { this.finish(new Error('Codex session closed.')); }
+  close(): void {
+    this.finish(new Error('Codex session closed.'));
+  }
 }
 
 export async function initializeCodex(rpc: CodexConnection): Promise<void> {
-  await rpc.request('initialize', { clientInfo: { name: 'lucidity', version: '0.1.0' }, capabilities: { experimentalApi: false } });
+  await rpc.request('initialize', {
+    clientInfo: { name: 'lucidity', version: '0.1.0' },
+    capabilities: { experimentalApi: false },
+  });
   if (rpc instanceof CodexRpc) rpc.notify('initialized');
-  const auth = await rpc.request<{ account: { type: string } | null }>('account/read', { refreshToken: false });
-  if (auth.account?.type !== 'chatgpt') throw new Error('Codex needs ChatGPT subscription login. Run codex login on this Mac.');
+  const auth = await rpc.request<{ account: { type: string } | null }>(
+    'account/read',
+    { refreshToken: false },
+  );
+  if (auth.account?.type !== 'chatgpt')
+    throw new Error(
+      'Codex needs ChatGPT subscription login. Run codex login on this Mac.',
+    );
 }

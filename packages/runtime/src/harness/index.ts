@@ -24,7 +24,7 @@ export type {
 } from './types.js';
 
 export interface LucidHarnessDeps {
-  /** The model engine. Free = ClaudeCodeExecutor; Pro = a hosted SDK executor. */
+  /** Default model engine for batch work; chat can select another provider. */
   executor: AgentExecutor;
   chatExecutor?: AgentExecutor;
   /** Persona/system text (SOUL.md or the packaged default). */
@@ -94,14 +94,14 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
   function streamFn(engine = executor): NonNullable<AgentExecutor['runStream']> {
     if (!engine.runStream) {
       throw new Error(
-        `Executor "${executor.name}" does not support streaming.`,
+        `Executor "${engine.name}" does not support streaming.`,
       );
     }
     return engine.runStream.bind(engine);
   }
 
   return {
-    strictResume: executor.strictResume,
+    strictResume: chatExecutor.strictResume,
     async ask(input) {
       const { systemPrompt, userPrompt, images } = askPrompts(input);
       const result = await chatExecutor.run({

@@ -233,7 +233,7 @@ export function useFleet() {
       onDone: (_full, meta) => {
         if (meta.sessionId) patchWorker(id, { resume: meta.sessionId });
       },
-      onCancelled: () => {},
+      onCancelled: () => patchLastLucid(id, (m) => ({ ...m, state: 'cancelled', approvals: undefined })),
       onError: () => {},
     }),
     [appendDelta, patchLastLucid, patchWorker],
@@ -311,7 +311,7 @@ export function useFleet() {
           // The spawned worker's turn settles via status (it has no onDone) — close its streaming
           // lucid bubble when it leaves 'working'.
           if (status !== 'working') {
-            patchLastLucid(wid, (msg) => ({ ...msg, state: status === 'failed' ? 'error' : 'done' }));
+            patchLastLucid(wid, (msg) => msg.state === 'cancelled' ? msg : ({ ...msg, state: status === 'failed' ? 'error' : 'done' }));
           }
         },
         onWorkerPr: (wid, meta) =>
@@ -409,8 +409,8 @@ export function useFleet() {
   const stopWorker = React.useCallback((workerId: string) => {
     const client = getSharedRoomClient();
     const lane = stateRef.current.workers[workerId];
-    if (!client || !lane?.turnId) return;
-    client.stop(lane.turnId);
+    if (!client || !lane) return;
+    client.stop(lane.turnId ?? workerId);
   }, []);
 
   /** Stop the whole fleet (auto run / integrate) — cancels the conduct turn, which makes the
@@ -426,7 +426,7 @@ export function useFleet() {
   const steerWorker = React.useCallback(async (workerId: string, text: string) => {
     const client = getSharedRoomClient();
     const lane = stateRef.current.workers[workerId];
-    if (!client || !lane?.sending) throw new Error('This worker has no running turn.');
+    if (!client || !lane || (!lane.sending && lane.status !== 'working')) throw new Error('This worker has no running turn.');
     await client.steer(lane.turnId ?? workerId, text);
     setState((s) => {
       const current = s.workers[workerId];

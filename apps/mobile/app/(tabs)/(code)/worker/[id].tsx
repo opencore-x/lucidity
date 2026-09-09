@@ -85,7 +85,7 @@ export default function WorkerScreen() {
       .filter((w) => w.repoId === workerLane?.repoId)
       .findIndex((w) => w.workerId === workerId) + 1;
   const messages = workerLane?.messages ?? EMPTY_MESSAGES;
-  const sending = !!workerLane?.sending;
+  const sending = !!workerLane?.sending || workerLane?.status === 'working';
   const composerRef = React.useRef<LucidComposerHandle>(null);
   const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode, yielded));
   const [diagOpen, setDiagOpen] = React.useState(false);

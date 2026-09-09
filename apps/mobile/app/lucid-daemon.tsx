@@ -25,7 +25,6 @@ import {
 } from '@/lib/ui/modifiers';
 import {
   EFFORT_OPTIONS,
-  claudeModelLabel,
   DELIVERY_CHANNELS,
   type DaemonConfigView,
   type DaemonConfigPatch,

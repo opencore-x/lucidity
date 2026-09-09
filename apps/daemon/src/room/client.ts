@@ -307,6 +307,9 @@ export async function dispatchRequest(
       // Route through `send` so the terminal is logged (shares the turn's seq counter,
       // landing at maxSeq+1) — a later pull then sees a settled turn.
       send({ type: 'cancelled', requestId: req.targetId });
+    } else {
+      // Conductor workers have provider-owned request IDs, separate from the parent lane.
+      await deps.controls?.interrupt(req.targetId);
     }
     return;
   }
