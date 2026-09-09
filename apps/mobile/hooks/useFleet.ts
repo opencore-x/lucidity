@@ -208,6 +208,9 @@ export function useFleet() {
   // bubble, and on the lane, for the board card's "scoped only" check).
   const autoWorkerCb = React.useCallback(
     (id: string): AskCallbacks => ({
+      onSession: (sessionId) => patchWorker(id, { resume: sessionId }),
+      onApproval: (approval) => patchLastLucid(id, (m) => ({ ...m, approvals: [...(m.approvals ?? []).filter((a) => a.id !== approval.id), approval] })),
+      onApprovalResolved: (approvalId) => patchLastLucid(id, (m) => ({ ...m, approvals: m.approvals?.filter((a) => a.id !== approvalId) })),
       onDelta: (t) => appendDelta(id, t),
       onToolCall: (name, phase) => {
         if (phase === 'start') {
@@ -339,6 +342,9 @@ export function useFleet() {
       patchWorker(workerId, { status: 'working', sending: true, detail: undefined });
       pushTurn(workerId, prompt); // a real user bubble + a fresh streaming lucid bubble
       const cb: AskCallbacks = {
+        onSession: (sessionId) => patchWorker(workerId, { resume: sessionId }),
+        onApproval: (approval) => patchLastLucid(workerId, (m) => ({ ...m, approvals: [...(m.approvals ?? []).filter((a) => a.id !== approval.id), approval] })),
+        onApprovalResolved: (approvalId) => patchLastLucid(workerId, (m) => ({ ...m, approvals: m.approvals?.filter((a) => a.id !== approvalId) })),
         onDelta: (t) => appendDelta(workerId, t),
         onToolCall: (name, phase) => {
           if (phase === 'start') {
@@ -417,12 +423,24 @@ export function useFleet() {
     setState((s) => ({ ...s, phase: s.phase === 'running' ? 'done' : s.phase }));
   }, []);
 
+  const steerWorker = React.useCallback(async (workerId: string, text: string) => {
+    const client = getSharedRoomClient();
+    const lane = stateRef.current.workers[workerId];
+    if (!client || !lane?.sending) throw new Error('This worker has no running turn.');
+    await client.steer(lane.turnId ?? workerId, text);
+    setState((s) => {
+      const current = s.workers[workerId];
+      return current ? { ...s, workers: { ...s.workers, [workerId]: { ...current, messages: [...current.messages, { id: uuidv7(), role: 'user', text }] } } } : s;
+    });
+  }, []);
+
   const reset = React.useCallback(() => setState(INITIAL), []);
 
   return {
     state,
     spawn,
     sendToWorker,
+    steerWorker,
     removeWorker,
     stopWorker,
     stopFleet,

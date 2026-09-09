@@ -1,3 +1,4 @@
+import { useAgentModels } from '@/hooks/useAgentModels';
 import * as React from 'react';
 import {
   Host,
@@ -107,6 +108,9 @@ export function GlobalModelSheet() {
   const role = useModelSheetStore((s) => s.role);
 
   const config = useDaemonConfigStore((s) => s.config);
+  const provider = config?.[`${role}Provider`] ?? 'claude';
+  const { models, error } = useAgentModels(provider, isPresented);
+  const setProvider = useDaemonConfigStore((s) => s.setProvider);
   const setModel = useDaemonConfigStore((s) => s.setModel);
   const setEffort = useDaemonConfigStore((s) => s.setEffort);
 
@@ -133,7 +137,13 @@ export function GlobalModelSheet() {
             <Text modifiers={[font({ size: 22, weight: 'bold' }), padding({ bottom: 8 })]}>
               {ROLE_TITLE[role]}
             </Text>
-            {modelOptions(currentModel).map((m) => (
+            <HStack spacing={20}>
+              <Button onPress={() => setProvider(role, 'claude')} label={provider === 'claude' ? '✓ Claude' : 'Claude'} />
+              <Button onPress={() => setProvider(role, 'codex')} label={provider === 'codex' ? '✓ Codex' : 'Codex'} />
+            </HStack>
+            <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED_GRAY)]}>Defaults for new conversations. Open conversations keep their provider.</Text>
+            {error ? <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED_GRAY)]}>{error}</Text> : null}
+            {(provider === 'claude' ? modelOptions(currentModel) : [...(currentModel && !models.some((m) => m.id === currentModel) ? [{ alias: currentModel, label: currentModel, blurb: 'Current' }] : []), ...models.map((m) => ({ alias: m.id, label: m.label, blurb: 'Codex' }))]).map((m) => (
               <OptionRow
                 key={m.alias}
                 label={m.label}
@@ -141,7 +151,7 @@ export function GlobalModelSheet() {
                 selected={m.alias === currentModel}
                 accent={accent}
                 onPress={() => {
-                  setModel(role, m.alias);
+                  setModel(role, m.alias, models.find((model) => model.id === m.alias)?.efforts);
                   close();
                 }}
               />
@@ -171,7 +181,7 @@ export function GlobalModelSheet() {
                     <Text modifiers={[font({ size: 22, weight: 'bold' }), padding({ bottom: 8 })]}>
                       Effort
                     </Text>
-                    {EFFORT_OPTIONS.map((e) => (
+                    {EFFORT_OPTIONS.filter((e) => !models.find((m) => m.id === currentModel)?.efforts.length || models.find((m) => m.id === currentModel)!.efforts.includes(e.value)).map((e) => (
                       <OptionRow
                         key={e.value}
                         label={e.label}

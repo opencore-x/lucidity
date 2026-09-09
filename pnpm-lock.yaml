@@ -330,6 +330,9 @@ importers:
       '@expo/config-plugins':
         specifier: ^57.0.6
         version: 57.0.6(typescript@5.9.2)
+      '@types/node':
+        specifier: ^20.19.35
+        version: 20.19.35
       '@types/react':
         specifier: ~19.2.10
         version: 19.2.14

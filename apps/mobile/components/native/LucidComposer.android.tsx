@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {
+  Alert,
   Animated,
   AppState,
   Easing,
@@ -219,6 +220,7 @@ export const LucidComposer = React.forwardRef<
     placeholder: string;
     onSubmit: (text: string, images?: ComposerImage[]) => void;
     onStop?: () => void;
+    onSteer?: (text: string) => Promise<void>;
     disabled?: boolean;
     voice?: ComposerVoice;
     /** Fires on every text change — typed, prefilled via `setText`, or cleared on send — so a
@@ -229,7 +231,7 @@ export const LucidComposer = React.forwardRef<
     role?: ModelRole;
   }
 >(function LucidComposer(
-  { placeholder, onSubmit, onStop, disabled = false, voice, onChangeText, role = 'chat' },
+  { placeholder, onSubmit, onStop, onSteer, disabled = false, voice, onChangeText, role = 'chat' },
   ref
 ) {
   const { colorScheme } = useColorScheme();
@@ -330,7 +332,9 @@ export const LucidComposer = React.forwardRef<
     },
   }));
 
+  const steeringRef = React.useRef(false);
   const submit = () => {
+    if (steeringRef.current) return;
     if (canStop) {
       onStop?.();
       return;
@@ -338,12 +342,28 @@ export const LucidComposer = React.forwardRef<
     const v = valueRef.current.trim();
     // Send on text OR attachments — an image with no caption is a valid "look at this".
     if ((!v && images.length === 0) || disabled) return;
-    onSubmit(v, images.length ? images : undefined);
-    valueRef.current = '';
-    setValue('');
-    setHasText(false);
-    setImages([]);
-    onChangeTextRef.current?.(''); // sent → the saved draft clears with the field
+    const clear = () => {
+      // A correction can take a moment to acknowledge. Keep anything typed meanwhile.
+      if (valueRef.current.trim() !== v) return;
+      valueRef.current = '';
+      setValue('');
+      setHasText(false);
+      setImages([]);
+      onChangeTextRef.current?.('');
+    };
+    const queue = () => { onSubmit(v, images.length ? images : undefined); clear(); };
+    if (onSteer && v && !images.length) {
+      Alert.alert('A turn is running', 'Queue this message for later, or send it as a correction to the current turn.', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Queue next message', onPress: queue },
+        { text: 'Correct current turn', onPress: () => {
+          steeringRef.current = true;
+          void onSteer(v).then(clear, (error: unknown) => {
+            Alert.alert('Correction not accepted', error instanceof Error ? error.message : 'Try queuing the message instead.');
+          }).finally(() => { steeringRef.current = false; });
+        } },
+      ]);
+    } else queue();
   };
 
   // The mic that opens a session: offered while the field is empty and no reply is streaming.

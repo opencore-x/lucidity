@@ -228,6 +228,7 @@ export default function WorkerScreen() {
           emptyHint=""
           placeholder="Steer this worker…"
           onSubmit={submit}
+          onSteer={(text) => fleet.steerWorker(workerId, text)}
           onStop={() => fleet.stopWorker(workerId)}
           sending={sending}
           composerRef={composerRef}
