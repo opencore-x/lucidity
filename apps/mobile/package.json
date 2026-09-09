@@ -16,7 +16,7 @@
     "lint": "expo lint",
     "check-android": "node scripts/check-android-twins.mjs",
     "test": "tsx --test --test-force-exit --test-timeout=30000 \"lib/**/*.test.ts\" \"hooks/**/*.test.ts\"",
-    "eas-build-post-install": "cd ../.. && pnpm --filter @lucidity/shared --filter @lucidity/db build"
+    "eas-build-post-install": "pnpm --filter @lucidity/shared --filter @lucidity/db build"
   },
   "dependencies": {
     "@clerk/clerk-expo": "^2.19.20",
@@ -90,6 +90,7 @@
   "devDependencies": {
     "@expo/config-plugins": "^57.0.6",
     "@types/react": "~19.2.10",
+    "babel-preset-expo": "57.0.4",
     "dotenv": "^17.2.3",
     "eas-cli": "^23.2.0",
     "eslint": "^9.39.3",
