@@ -46,6 +46,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'Lucidity',
   slug: 'lucidity',
+  // The EAS account that owns the project below. Explicit because a robot token can belong to
+  // several accounts and the CLI otherwise has to ask which one.
+  owner: 'ankitsejwal',
   version: '0.1.0',
   orientation: 'portrait',
   icon: './assets/images/icon.png',
@@ -55,6 +58,24 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // flash a white window behind the (black) splash.
   userInterfaceStyle: 'dark',
   assetBundlePatterns: ['**/*'],
+  // EAS Update. The URL is `eas update:configure`'s own output; it could not write it here
+  // because a dynamic config is not machine-editable.
+  updates: {
+    url: 'https://u.expo.dev/cd406c63-77b9-4afb-ae66-866595e8482e',
+  },
+  // `fingerprint`, NOT the CLI default of `appVersion`, and the difference matters here.
+  //
+  // Runtime version is the compatibility boundary: an update only reaches a build whose runtime
+  // version matches. Under `appVersion` that boundary is the string '0.1.0', which has not moved
+  // in the app's life and does not move when native code changes. This app has custom native
+  // modules that do change (ParakeetStt, and FluidAudio under it), so an update published after a
+  // native change would happily install onto an older binary that cannot run it. That is the one
+  // failure mode OTA has, and the version string cannot see it.
+  //
+  // `fingerprint` hashes the native project instead, so the boundary moves exactly when native
+  // code does: a JS-only change keeps the hash and ships over the air, a native change breaks it
+  // and correctly demands a new build. Which is the behaviour we actually wanted from this.
+  runtimeVersion: { policy: 'fingerprint' },
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.lucidity.app',
@@ -177,5 +198,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     APP_ENV,
     clerkPublishableKey: process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY,
     apiUrl: process.env.EXPO_PUBLIC_API_URL,
+    // Written by hand because `eas init` cannot edit a dynamic config. Every EAS command resolves
+    // the project through this, so a build or an update with it missing targets nothing.
+    eas: { projectId: 'cd406c63-77b9-4afb-ae66-866595e8482e' },
   },
 });
