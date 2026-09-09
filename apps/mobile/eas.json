@@ -17,6 +17,12 @@
       "ios": {
         "simulator": true
       }
+    },
+    "simulator-dev": {
+      "extends": "development",
+      "ios": {
+        "simulator": true
+      }
     }
   },
   "submit": {
