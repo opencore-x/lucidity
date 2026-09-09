@@ -3,7 +3,7 @@ import { uuidv7 } from 'uuidv7';
 import type { FleetPlan, WorkerStatus } from '@lucidity/shared';
 import { getSharedRoomClient, type AskCallbacks } from '@/lib/roomClient';
 import { clampTitle } from '@/hooks/fleetLead';
-import { healLanes } from '@/lib/fleetHeal';
+import { healLanes, queuedWorkerMessages, type QueuedWorkerTurn } from '@/lib/fleetHeal';
 import { loadFleet, saveFleet } from '@/lib/fleetStore';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 
@@ -86,6 +86,10 @@ function lastLine(s: string): string | undefined {
 
 export function useFleet() {
   const [state, setState] = React.useState<FleetState>(INITIAL);
+  // Pending follow-ups stay outside the live transcript until dispatch. Otherwise
+  // the previous worker's deltas would append to the queued assistant bubble.
+  const [queued, setQueued] = React.useState<Record<string, QueuedWorkerTurn[]>>({});
+  const activeFollowups = React.useRef(new Set<string>());
   const stateRef = React.useRef(state);
   stateRef.current = state;
   const hydratedRef = React.useRef(false);
@@ -120,9 +124,12 @@ export function useFleet() {
   // empty initial state overwriting the file in the window before the read lands.
   React.useEffect(() => {
     if (!hydratedRef.current) return;
-    const t = setTimeout(() => void saveFleet({ workers: state.workers }), 600);
+    const workers = Object.fromEntries(Object.entries(state.workers).map(([id, lane]) => [id, {
+      ...lane, messages: [...lane.messages, ...queuedWorkerMessages(queued[id])],
+    }]));
+    const t = setTimeout(() => void saveFleet({ workers }), 600);
     return () => clearTimeout(t);
-  }, [state.workers]);
+  }, [state.workers, queued]);
 
   const patchWorker = React.useCallback((id: string, patch: Partial<WorkerLane>) => {
     setState((s) =>
@@ -192,7 +199,7 @@ export function useFleet() {
       if (li < 0) return s;
       const next = msgs.slice();
       const text = next[li]!.text + t;
-      next[li] = { ...next[li]!, text };
+      next[li] = { ...next[li]!, text, state: 'streaming', note: undefined };
       return {
         ...s,
         workers: {
@@ -209,7 +216,7 @@ export function useFleet() {
   const autoWorkerCb = React.useCallback(
     (id: string): AskCallbacks => ({
       onSession: (sessionId) => patchWorker(id, { resume: sessionId }),
-      onApproval: (approval) => patchLastLucid(id, (m) => ({ ...m, approvals: [...(m.approvals ?? []).filter((a) => a.id !== approval.id), approval] })),
+      onApproval: (approval) => patchLastLucid(id, (m) => ({ ...m, state: 'streaming', note: undefined, approvals: [...(m.approvals ?? []).filter((a) => a.id !== approval.id), approval] })),
       onApprovalResolved: (approvalId) => patchLastLucid(id, (m) => ({ ...m, approvals: m.approvals?.filter((a) => a.id !== approvalId) })),
       onDelta: (t) => appendDelta(id, t),
       onToolCall: (name, phase) => {
@@ -296,6 +303,7 @@ export function useFleet() {
         onDelta: () => {},
         onDone: () => {},
         onError: (m) => {
+          if (activeFollowups.current.has(workerId)) return;
           patchWorker(workerId, { status: 'failed', detail: m });
           patchLastLucid(workerId, (msg) => ({ ...msg, state: 'error', note: m }));
         },
@@ -310,7 +318,7 @@ export function useFleet() {
           });
           // The spawned worker's turn settles via status (it has no onDone) — close its streaming
           // lucid bubble when it leaves 'working'.
-          if (status !== 'working') {
+          if (status !== 'working' && !activeFollowups.current.has(wid)) {
             patchLastLucid(wid, (msg) => msg.state === 'cancelled' ? msg : ({ ...msg, state: status === 'failed' ? 'error' : 'done' }));
           }
         },
@@ -334,7 +342,7 @@ export function useFleet() {
   // Steer a worker by drilling into its chat and talking to it. Continues its Claude session
   // (resume) so it's a real conversation, in its own fleet/<repo>/<workerId> worktree; its frames
   // come back on the code turn's own id.
-  const sendToWorker = React.useCallback(
+  const startWorkerTurn = React.useCallback(
     (repoId: string, workerId: string, prompt: string) => {
       const client = getSharedRoomClient();
       if (!client) return;
@@ -343,7 +351,7 @@ export function useFleet() {
       pushTurn(workerId, prompt); // a real user bubble + a fresh streaming lucid bubble
       const cb: AskCallbacks = {
         onSession: (sessionId) => patchWorker(workerId, { resume: sessionId }),
-        onApproval: (approval) => patchLastLucid(workerId, (m) => ({ ...m, approvals: [...(m.approvals ?? []).filter((a) => a.id !== approval.id), approval] })),
+        onApproval: (approval) => patchLastLucid(workerId, (m) => ({ ...m, state: 'streaming', note: undefined, approvals: [...(m.approvals ?? []).filter((a) => a.id !== approval.id), approval] })),
         onApprovalResolved: (approvalId) => patchLastLucid(workerId, (m) => ({ ...m, approvals: m.approvals?.filter((a) => a.id !== approvalId) })),
         onDelta: (t) => appendDelta(workerId, t),
         onToolCall: (name, phase) => {
@@ -360,6 +368,7 @@ export function useFleet() {
           patchLastLucid(workerId, (m) => ({ ...m, diff, branch }));
         },
         onDone: (_full, meta) => {
+          activeFollowups.current.delete(workerId);
           patchWorker(workerId, {
             status: 'review',
             sending: false,
@@ -370,10 +379,20 @@ export function useFleet() {
           patchLastLucid(workerId, (m) => ({ ...m, state: 'done' }));
         },
         onCancelled: () => {
+          activeFollowups.current.delete(workerId);
           patchWorker(workerId, { sending: false, status: 'review', turnId: undefined });
           patchLastLucid(workerId, (m) => ({ ...m, state: 'cancelled' }));
         },
+        onInterrupted: (message) => {
+          patchLastLucid(workerId, (m) => ({ ...m, state: 'interrupted', note: message }));
+        },
+        onGaveUp: () => {
+          activeFollowups.current.delete(workerId);
+          patchWorker(workerId, { status: 'failed', sending: false, turnId: undefined });
+          patchLastLucid(workerId, (m) => ({ ...m, state: 'incomplete' }));
+        },
         onError: (m) => {
+          activeFollowups.current.delete(workerId);
           patchWorker(workerId, { status: 'failed', sending: false, turnId: undefined, detail: m });
           patchLastLucid(workerId, (msg) => ({ ...msg, state: 'error', note: m }));
         },
@@ -384,6 +403,33 @@ export function useFleet() {
     [appendDelta, patchWorker, pushTurn, patchLastLucid],
   );
 
+  const sendToWorker = React.useCallback((repoId: string, workerId: string, prompt: string, resendId?: string) => {
+    if (!prompt.trim()) return;
+    if (resendId) setState((previous) => {
+      const lane = previous.workers[workerId];
+      return lane ? { ...previous, workers: { ...previous.workers, [workerId]: { ...lane, messages: lane.messages.map((message) => message.id === resendId ? { ...message, resent: true } : message) } } } : previous;
+    });
+    const turn = { id: uuidv7(), repoId, prompt };
+    setQueued((previous) => ({ ...previous, [workerId]: [...(previous[workerId] ?? []), turn] }));
+  }, []);
+
+  const dropQueued = React.useCallback((workerId: string, id: string) => {
+    setQueued((previous) => ({ ...previous, [workerId]: previous[workerId]?.filter((turn) => turn.id !== id) ?? [] }));
+  }, []);
+
+  React.useEffect(() => {
+    if (!getSharedRoomClient()) return;
+    for (const [workerId, turns] of Object.entries(queued)) {
+      const lane = state.workers[workerId];
+      const next = turns[0];
+      if (!next || !lane || lane.sending || lane.status === 'working' || activeFollowups.current.has(workerId)) continue;
+      // Reserve synchronously before React applies state, and read resume only now.
+      activeFollowups.current.add(workerId);
+      setQueued((previous) => ({ ...previous, [workerId]: previous[workerId]?.filter((turn) => turn.id !== next.id) ?? [] }));
+      startWorkerTurn(next.repoId, workerId, next.prompt);
+    }
+  }, [queued, state.workers, startWorkerTurn]);
+
   /**
    * Take a worker off the board — the undo behind a misrouted message, and the long-press
    * "Delete Worker" on its card. Stops whatever it has in flight first, so a worker deleted
@@ -392,6 +438,8 @@ export function useFleet() {
    * it. Its branch/worktree are left for the daemon to reclaim.
    */
   const removeWorker = React.useCallback((workerId: string) => {
+    activeFollowups.current.delete(workerId);
+    setQueued((previous) => { const next = { ...previous }; delete next[workerId]; return next; });
     const client = getSharedRoomClient();
     const lane = stateRef.current.workers[workerId];
     if (lane?.turnId) client?.stop(lane.turnId);
@@ -434,10 +482,12 @@ export function useFleet() {
     });
   }, []);
 
-  const reset = React.useCallback(() => setState(INITIAL), []);
+  const reset = React.useCallback(() => { activeFollowups.current.clear(); setQueued({}); setState(INITIAL); }, []);
 
   return {
     state,
+    queued,
+    dropQueued,
     spawn,
     sendToWorker,
     steerWorker,

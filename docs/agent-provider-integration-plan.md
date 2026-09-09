@@ -171,11 +171,11 @@ No Claude inference was attempted tonight.
 
 Automated verification covers both adapters, session routing, interruption,
 failed resume, control replay, approval expiry/correlation, early session frames,
-phone control acknowledgements, and a committing coding turn followed by queued
+phone control acknowledgements, recovery of unsent worker messages after app restart, and a committing coding turn followed by queued
 turns in the same worktree (including a provider failure between them).
 
 Local package builds and mobile TypeScript checks pass. Runtime, shared, daemon,
-and mobile tests pass: **520 tests** (135 runtime, 42 shared, 225 daemon, 118 mobile). Direct ESLint on the mobile app reports no errors; existing
+and mobile tests pass: **521 tests** (135 runtime, 42 shared, 225 daemon, 119 mobile). Direct ESLint on the mobile app reports no errors; existing
 warnings remain. The Expo lint wrapper hit a local globally installed pnpm version
 mismatch, so the same checked-in ESLint configuration was run directly.
 
