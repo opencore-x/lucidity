@@ -1,87 +1,158 @@
 # @lucidity/mcp-server
 
-MCP server for managing Lucidity tasks and projects from AI clients.
+MCP server for managing Lucidity tasks, projects, milestones, comments, and local
+markdown notes from Codex, Claude Code, Claude Desktop, and other MCP clients.
+The same server runs over stdio for every client; each client needs its own registration.
 
 ## Installation
 
-### 1. Generate API Key
-In the Lucidity mobile app: **Settings > API Key > Generate**
+### 1. Get an API key
 
-### 2. Build the MCP Server
+In the Lucidity app: **Settings > API Key > Generate**. Reuse an existing key when
+adding another client: generating a new key revokes the previous one.
+
+### 2. Build the server and its workspace dependencies
+
+Run from the repository root after installing dependencies with `pnpm install`:
+
 ```bash
-cd packages/mcp-server
-pnpm build
+pnpm exec turbo run build --filter=@lucidity/mcp-server...
 ```
 
-### 3. Link Globally (Development)
+The server depends on `@lucidity/notes` and `@lucidity/runtime`, which also need
+their compiled output. The package is not published to npm. A global link is
+optional; the commands below use an absolute entry path and the current Node
+executable so they also work when a desktop client starts outside the repository.
+
+### 3. Register with your client
+
+Run the following commands from the repository root, replacing the API key.
+
+#### Codex
+
 ```bash
-# From the mcp-server directory
-pnpm link --global
+codex mcp add lucidity \
+  --env LUCIDITY_API_KEY=luc_your_api_key_here \
+  --env LUCIDITY_API_URL=https://api.lucidity.my \
+  -- "$(node -p 'process.execPath')" "$PWD/packages/mcp-server/dist/index.js"
 ```
 
-This makes the `lucidity-mcp` command available globally without publishing to npm.
+Codex stores this registration in `~/.codex/config.toml` (or your configured
+`CODEX_HOME`). Local desktop, CLI, and IDE clients on the same Codex host share
+it. Claude's `~/.claude.json` and `.mcp.json` entries do not register this server
+with Codex.
 
-### 4. Add to Claude Code
-Add the MCP server with `--scope user` to make it available across all projects:
+For manual configuration, add this to your personal Codex `config.toml`, using
+the paths printed by `node -p 'process.execPath'` and your repository location:
+
+```toml
+[mcp_servers.lucidity]
+command = "/absolute/path/to/node"
+args = ["/absolute/path/to/lucidity/packages/mcp-server/dist/index.js"]
+
+[mcp_servers.lucidity.env]
+LUCIDITY_API_KEY = "luc_your_api_key_here"
+LUCIDITY_API_URL = "https://api.lucidity.my"
+# Optional local notes:
+# LUCIDITY_NOTES_PATH = "/absolute/path/to/notes"
+```
+
+Keep the API key in personal configuration, outside version control. If you
+already supply it in the environment that launches Codex, you can instead set
+`env_vars = ["LUCIDITY_API_KEY"]` in `[mcp_servers.lucidity]` and omit the key from
+the `env` table. Desktop clients must actually inherit that environment variable.
+
+Restart the client/server after adding it, then check `/mcp` in Codex CLI and ask
+it to call `get_task_stats`. `codex mcp list` checks registration; a successful
+tool call verifies both server startup and API authentication.
+
+See the [official Codex MCP documentation](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
+for project configuration, tool allowlists, and timeouts. Codex supports this
+server's stdio transport and initialization instructions; no HTTP transport or
+Codex-specific tool schemas are required for local use.
+
+#### Claude Code
 
 ```bash
 claude mcp add lucidity \
   --scope user \
   -e LUCIDITY_API_KEY=luc_your_api_key_here \
   -e LUCIDITY_API_URL=https://api.lucidity.my \
-  -- lucidity-mcp
+  -- "$(node -p 'process.execPath')" "$PWD/packages/mcp-server/dist/index.js"
 ```
 
-For local development against localhost:
-```bash
-claude mcp add lucidity \
-  --scope user \
-  -e LUCIDITY_API_KEY=luc_your_api_key_here \
-  -e LUCIDITY_API_URL=http://localhost:3001 \
-  -- lucidity-mcp
+`--scope user` makes it available across projects. Restart Claude Code after
+registration. For local development, set `LUCIDITY_API_URL=http://localhost:3001`.
+
+#### Claude Desktop
+
+Add an entry to `~/Library/Application Support/Claude/claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "lucidity": {
+      "command": "/absolute/path/to/node",
+      "args": ["/absolute/path/to/lucidity/packages/mcp-server/dist/index.js"],
+      "env": {
+        "LUCIDITY_API_KEY": "luc_your_api_key_here",
+        "LUCIDITY_API_URL": "https://api.lucidity.my"
+      }
+    }
+  }
+}
 ```
 
-**Scope options:**
-- `--scope user` - Available across all projects (recommended)
-- `--scope local` - Available only in current project (default)
-- `--scope project` - Shared with team via `.mcp.json` file
+Merge this entry with any existing servers, then restart Claude Desktop.
 
-### 5. Restart Claude Code
-Close and reopen Claude Code for the changes to take effect.
+## Optional local storage
 
-## Verifying Installation
+- `LUCIDITY_NOTES_PATH`: a markdown vault directory, enabling note operations.
+  Without it, note tools return an explicit configuration error; API tools still work.
+- `LUCIDITY_VAULT_PATH`: Lucid's memory directory, enabling `read_memory`,
+  `remember`, and `forget`. These access `MEMORY.md` and share it with the daemon
+  if configured to the same directory. Omit this to leave memory tools unavailable.
 
-After installation with `--scope user`, the lucidity MCP server works from any directory:
+Use absolute paths (a leading `~/` is also supported). `LUCIDITY_API_KEY` is
+required at startup. `LUCIDITY_API_URL` defaults to `https://api.lucidity.my`.
 
-```bash
-# Check if the command is available
-which lucidity-mcp
+## Daemon integration
 
-# Check user-scoped MCP configuration
-cat ~/.claude.json | grep -A 10 lucidity
-```
+`apps/daemon/src/mcp/config.ts` generates private JSON configuration for Lucid's
+internal Claude Code executor. Its `--mcp-config`, `--strict-mcp-config`, and
+`--allowedTools` settings are Claude-specific. It does not install the server in
+external clients. Register the shared `packages/mcp-server` entry with Codex as
+above; this does not change the daemon's model provider or capability settings.
 
 ## Uninstalling
 
-To remove the global link:
+Remove the registration from the relevant client:
+
 ```bash
-cd packages/mcp-server
-pnpm unlink --global
+codex mcp remove lucidity
+# Or, for Claude Code:
+claude mcp remove lucidity --scope user
 ```
 
-To remove from Claude Code:
-```bash
-claude mcp remove lucidity
-```
+If you previously linked `lucidity-mcp` globally, run `pnpm unlink --global`
+from `packages/mcp-server` to remove that optional link.
 
 ## Tools
 
-- **Tasks:** `list_tasks` `create_task` `update_task` `complete_task` `delete_task` `mark_task_reviewed`
+- **Tasks:** `get_task` `list_tasks` `create_task` `update_task` `complete_task` `delete_task` `mark_task_reviewed`
 - **Projects:** `list_projects` `create_project` `update_project`
-- **Milestones:** `list_milestones` `create_milestone` `update_milestone` `delete_milestone` `get_milestone_progress`
-- **Comments:** `list_comments` `create_comment`
+- **Milestones:** `list_milestones` `create_milestone` `update_milestone` `delete_milestone` `merge_milestones` `get_milestone_progress`
+- **Comments:** `list_comments` `create_comment` `delete_comment`
 - **Queries:** `get_today` `get_week` `search` `get_task_stats` `get_unreviewed_tasks`
+- **Notes:** `list_notes` `read_note` `search_notes` `write_note` `edit_note`
+- **Memory (opt-in):** `read_memory` `remember` `forget`
 
-## Docs
+Tools advertise MCP annotations for reads, writes, destructive operations, and
+access limited to the configured Lucidity account and local vaults. These are
+client guidance; the API and local vault checks still enforce access.
+`complete_task` toggles state, so repeating it can
+undo a completion or advance a recurring task again. `create_comment.source`
+uses the legacy API value `claude` for AI-authored comments from any client,
+including Codex.
 
-See [/docs/mcp-server.md](../../docs/mcp-server.md) for architecture decisions, auth design, and future opportunities.
+See [/docs/mcp-server.md](../../docs/mcp-server.md) for architecture and auth design.

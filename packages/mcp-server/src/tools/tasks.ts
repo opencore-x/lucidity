@@ -86,12 +86,19 @@ export function registerTaskTools(server: McpServer) {
         .optional()
         .describe('Task number within the project (the #N shown in listings)'),
     },
+    {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     async ({ id, project_id, task_number }) => {
       let taskId = id;
 
       if (!taskId) {
         if (!project_id || task_number === undefined) {
           return {
+            isError: true,
             content: [
               {
                 type: 'text' as const,
@@ -107,6 +114,7 @@ export function registerTaskTools(server: McpServer) {
         const found = await apiRequest<{ tasks: Task[] }>(`/api/tasks?${params}`);
         if (!found.tasks.length) {
           return {
+            isError: true,
             content: [
               {
                 type: 'text' as const,
@@ -188,6 +196,12 @@ export function registerTaskTools(server: McpServer) {
         .optional()
         .describe('Number of results to skip (default 0)'),
     },
+    {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     async ({ status, project_id, milestone_id, project, milestone, task_number, root_only, due_before, due_after, created_after, created_before, sort_by, limit, offset }) => {
       const projectFilter = project_id ?? project;
       const milestoneFilter = milestone_id ?? milestone;
@@ -264,6 +278,12 @@ export function registerTaskTools(server: McpServer) {
         .optional()
         .describe('Recurring frequency (requires due_date)'),
     },
+    {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     async ({
       title,
       description,
@@ -326,6 +346,12 @@ export function registerTaskTools(server: McpServer) {
         .optional()
         .describe('New recurring frequency'),
     },
+    {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     async ({
       id,
       title,
@@ -371,6 +397,12 @@ export function registerTaskTools(server: McpServer) {
     {
       id: z.string().describe('Task ID to complete/uncomplete'),
     },
+    {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     async ({ id }) => {
       const task = await apiRequest<Task>(`/api/tasks/${id}/complete`, {
         method: 'PATCH',
@@ -395,6 +427,12 @@ export function registerTaskTools(server: McpServer) {
     {
       id: z.string().describe('Task ID to delete'),
     },
+    {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     async ({ id }) => {
       await apiRequest(`/api/tasks/${id}`, { method: 'DELETE' });
 
@@ -414,6 +452,12 @@ export function registerTaskTools(server: McpServer) {
     'Mark a task as reviewed by AI. Sets reviewedAt timestamp so it won\'t appear in unreviewed lists.',
     {
       id: z.string().describe('Task ID to mark as reviewed'),
+    },
+    {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
     },
     async ({ id }) => {
       const task = await apiRequest<Task>(`/api/tasks/${id}/review`, {

@@ -100,9 +100,15 @@ The MCP server (`@lucidity/mcp-server`) exposes your tasks, projects, milestones
 2. **Build the server** (not yet published to npm):
    ```bash
    pnpm install
-   pnpm --filter @lucidity/mcp-server build
+   pnpm exec turbo run build --filter=@lucidity/mcp-server...
    ```
-3. **Register it with your client.** For Claude Desktop, add to `claude_desktop_config.json`:
+3. **Register it with your client.** For Codex, run from the repository root:
+   ```bash
+   codex mcp add lucidity \
+     --env LUCIDITY_API_KEY=luc_your_key_here \
+     -- "$(node -p 'process.execPath')" "$PWD/packages/mcp-server/dist/index.js"
+   ```
+   For Claude Desktop, add to `claude_desktop_config.json`:
    ```json
    {
      "mcpServers": {
@@ -118,7 +124,7 @@ The MCP server (`@lucidity/mcp-server`) exposes your tasks, projects, milestones
    ```
 4. **Restart the client.** Lucid's tools — `list_tasks`, `create_task`, `complete_task`, `get_today`, `get_week`, `search`, and more — are now available.
 
-`LUCIDITY_API_URL` defaults to `http://localhost:3001`; set it in `env` to point at your Lucidity API — the hosted `https://api.lucidity.my` or a self-hosted instance.
+`LUCIDITY_API_URL` defaults to `https://api.lucidity.my`; set it in `env` for a self-hosted instance or `http://localhost:3001` for local development. Reuse an existing API key when adding another client, since generating one revokes the previous key. See the [MCP installation guide](packages/mcp-server/README.md) for Codex TOML configuration, Claude Code setup, and optional local notes/memory.
 
 ## Tech stack
 
