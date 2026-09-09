@@ -63,19 +63,26 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   updates: {
     url: 'https://u.expo.dev/cd406c63-77b9-4afb-ae66-866595e8482e',
   },
-  // `fingerprint`, NOT the CLI default of `appVersion`, and the difference matters here.
+  // An explicit string, not either of the policies, and the reason is worth keeping.
   //
-  // Runtime version is the compatibility boundary: an update only reaches a build whose runtime
-  // version matches. Under `appVersion` that boundary is the string '0.1.0', which has not moved
-  // in the app's life and does not move when native code changes. This app has custom native
-  // modules that do change (ParakeetStt, and FluidAudio under it), so an update published after a
-  // native change would happily install onto an older binary that cannot run it. That is the one
-  // failure mode OTA has, and the version string cannot see it.
+  // Runtime version is the compatibility boundary: an update only installs onto a build whose
+  // runtime version matches. `appVersion` makes that boundary '0.1.0', which has not moved in the
+  // app's life and does not move when native code changes, so an update published after a native
+  // change would install onto a binary that cannot run it.
   //
-  // `fingerprint` hashes the native project instead, so the boundary moves exactly when native
-  // code does: a JS-only change keeps the hash and ships over the air, a native change breaks it
-  // and correctly demands a new build. Which is the behaviour we actually wanted from this.
-  runtimeVersion: { policy: 'fingerprint' },
+  // `fingerprint` is the right idea and does not work in this repo. It hashes the native project
+  // including source paths, and pnpm stores packages under content-addressed directories
+  // (`node_modules/.pnpm/expo-updates@57.0.21_<hash>/`) that do not match the layout EAS installs
+  // on its workers, which also inject `expo-eas-client` of their own. Build 1137 failed on exactly
+  // that: local computed 17648e10, EAS computed 8721d532. The two can never agree, so every update
+  // would be published against a runtime version no build has.
+  //
+  // So the boundary is named by hand. Bump it whenever NATIVE code changes: a new native module, a
+  // native dependency upgrade, an SDK bump, a config plugin that touches the native project. Do
+  // not bump it for JS, which is the whole point of shipping over the air. Marketing `version`
+  // above is deliberately separate, since a release with no native change should not strand
+  // updates for builds that could have taken them.
+  runtimeVersion: '1',
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.lucidity.app',
