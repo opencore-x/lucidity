@@ -1,5 +1,6 @@
 import { uuidv7 } from 'uuidv7';
 import type {
+  AgentModelOption,
   HarnessStreamEvent,
   HarnessResponse,
   WorkspaceMode,
@@ -142,9 +143,18 @@ export interface RoomSnapshot {
 
 export interface AskCallbacks {
   onControl?: (result: { accepted: boolean; message?: string }) => void;
-  onModels?: (models: { id: string; label: string; efforts: string[] }[]) => void;
+  onModels?: (models: AgentModelOption[]) => void;
   onSession?: (sessionId: string, seq?: number) => void;
-  onApproval?: (approval: { id: string; requestId: string; toolName: string; toolInput?: Record<string, unknown>; cwd?: string }, seq?: number) => void;
+  onApproval?: (
+    approval: {
+      id: string;
+      requestId: string;
+      toolName: string;
+      toolInput?: Record<string, unknown>;
+      cwd?: string;
+    },
+    seq?: number
+  ) => void;
   onApprovalResolved?: (id: string, seq?: number) => void;
   /** A streamed token. `seq` is the frame's daemon-authored sequence number (absent from an
    *  older daemon) — the caller persists it as the turn's high-water mark so a later `pull`
@@ -299,7 +309,10 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
   const t = m.type;
   if (
     typeof m.requestId === 'string' &&
-    (t === 'session' || t === 'approval_request' || t === 'approval_resolved' || t === 'delta' ||
+    (t === 'session' ||
+      t === 'approval_request' ||
+      t === 'approval_resolved' ||
+      t === 'delta' ||
       t === 'done' ||
       t === 'error' ||
       t === 'tool_call' ||
@@ -324,7 +337,9 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
   const k = m.kind;
   if (
     typeof m.requestId === 'string' &&
-    (k === 'control' || k === 'models' || k === 'ask' ||
+    (k === 'control' ||
+      k === 'models' ||
+      k === 'ask' ||
       k === 'briefing' ||
       k === 'journal' ||
       k === 'repos' ||
@@ -1019,22 +1034,45 @@ export class LucidRoomClient {
     );
   }
 
-  listModels(provider: 'claude' | 'codex'): Promise<{ id: string; label: string; efforts: string[] }[]> {
-    if (this.status !== 'open') return Promise.reject(new Error('Connect to Lucid to load models.'));
+  listModels(provider: 'claude' | 'codex'): Promise<AgentModelOption[]> {
+    if (this.status !== 'open')
+      return Promise.reject(new Error('Connect to Lucid to load models.'));
     return new Promise((resolve, reject) => {
-      this.enqueue({ kind: 'models', provider }, { onDelta: () => {}, onDone: () => {}, onError: (message) => reject(new Error(message)), onModels: resolve });
+      this.enqueue(
+        { kind: 'models', provider },
+        {
+          onDelta: () => {},
+          onDone: () => {},
+          onError: (message) => reject(new Error(message)),
+          onModels: resolve,
+        }
+      );
     });
   }
 
-  private control(payload: { kind: 'steer'; targetId: string; prompt: string } | { kind: 'permission'; targetId: string; approvalId: string; decision: 'allow' | 'deny' }): Promise<void> {
-    if (this.status !== 'open') return Promise.reject(new Error('Reconnect to Lucid before sending a live control.'));
+  private control(
+    payload:
+      | { kind: 'steer'; targetId: string; prompt: string }
+      | { kind: 'permission'; targetId: string; approvalId: string; decision: 'allow' | 'deny' }
+  ): Promise<void> {
+    if (this.status !== 'open')
+      return Promise.reject(new Error('Reconnect to Lucid before sending a live control.'));
     return new Promise((resolve, reject) => {
-      this.enqueue(payload, { onDelta: () => {}, onDone: () => {}, onError: (message) => reject(new Error(message)),
-        onControl: (result) => result.accepted ? resolve() : reject(new Error(result.message ?? 'The turn has ended.')) });
+      this.enqueue(payload, {
+        onDelta: () => {},
+        onDone: () => {},
+        onError: (message) => reject(new Error(message)),
+        onControl: (result) =>
+          result.accepted ? resolve() : reject(new Error(result.message ?? 'The turn has ended.')),
+      });
     });
   }
-  steer(targetId: string, prompt: string): Promise<void> { return this.control({ kind: 'steer', targetId, prompt }); }
-  permission(targetId: string, approvalId: string, decision: 'allow' | 'deny'): Promise<void> { return this.control({ kind: 'permission', targetId, approvalId, decision }); }
+  steer(targetId: string, prompt: string): Promise<void> {
+    return this.control({ kind: 'steer', targetId, prompt });
+  }
+  permission(targetId: string, approvalId: string, decision: 'allow' | 'deny'): Promise<void> {
+    return this.control({ kind: 'permission', targetId, approvalId, decision });
+  }
 
   /** Read the daemon's current config for the Daemon Settings screen (buffered reply). */
   getConfig(cb: AskCallbacks['onConfig'], onError?: (m: string) => void): void {
@@ -1289,8 +1327,7 @@ export class LucidRoomClient {
     // A dropped frame is never a lost message: the server committed it before pushing,
     // so the next fetch of the thread still has it. This is only the fast path.
     if (msg.type === 'message' || msg.type === 'typing' || msg.type === 'read') {
-      const conversationId =
-        typeof msg.conversationId === 'string' ? msg.conversationId : null;
+      const conversationId = typeof msg.conversationId === 'string' ? msg.conversationId : null;
       if (conversationId) {
         this.diag('chat', `${msg.type} in ${conversationId.slice(0, 8)}`);
         this.opts.onChatEvent?.(msg as unknown as ChatEvent);

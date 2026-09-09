@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { AgentControls } from './agentControls.js';
-import { CLAUDE_MODEL_OPTIONS, EFFORT_LEVELS } from '@lucidity/shared';
 import { join } from 'node:path';
 import {
   ClaudeAgentExecutor,
@@ -123,8 +122,16 @@ async function main(): Promise<void> {
     codex: new CodexExecutor(),
   };
   const controls = new AgentControls(Object.values(providers));
-  const executor = new ProviderRouter(providers, () => ({ provider: config.codeProvider ?? 'claude', model: config.codeModel, effort: config.codeEffort }));
-  const chatExecutor = new ProviderRouter(providers, () => ({ provider: config.chatProvider ?? 'claude', model: config.chatModel, effort: config.chatEffort }));
+  const executor = new ProviderRouter(providers, () => ({
+    provider: config.codeProvider ?? 'claude',
+    model: config.codeModel,
+    effort: config.codeEffort,
+  }));
+  const chatExecutor = new ProviderRouter(providers, () => ({
+    provider: config.chatProvider ?? 'claude',
+    model: config.chatModel,
+    effort: config.chatEffort,
+  }));
   const queue = new LaneQueue();
 
   // Chat/ask tool dial (GitHub #98): when the user opts a capability in, wire the
@@ -178,7 +185,9 @@ async function main(): Promise<void> {
   // only in the long-lived service (not the cron one-shot) to avoid two processes writing at
   // once; idempotent, so it writes at most once per upgrade.
   if (persistNormalizedConfig(config)) {
-    console.error('[config] migrated to the two-model schema (chatModel/codeModel).');
+    console.error(
+      '[config] migrated to the two-model schema (chatModel/codeModel).',
+    );
   }
 
   // Default mode: run the scheduler in the foreground.
@@ -209,7 +218,8 @@ async function main(): Promise<void> {
   // that makes the briefing and the weekly review better, not another thing to read.
   scheduler.scheduleEveryHours(
     EXTRACTION_INTERVAL_HOURS,
-    () => void runJob('extraction', queue, () => runExtraction(config, executor)),
+    () =>
+      void runJob('extraction', queue, () => runExtraction(config, executor)),
     { timezone: config.timezone },
   );
 
@@ -235,9 +245,13 @@ async function main(): Promise<void> {
   // Nag about procurement requests that have stopped moving. Just after the
   // briefing rather than overnight, so the nudge lands when someone is at a desk
   // and can act on it — a 3am notification is one you scroll past at 9.
-  scheduler.scheduleDaily('09:30', () => void sweepStaleRequests(config.apiKey), {
-    timezone: config.timezone,
-  });
+  scheduler.scheduleDaily(
+    '09:30',
+    () => void sweepStaleRequests(config.apiKey),
+    {
+      timezone: config.timezone,
+    },
+  );
 
   // Room client (free path): dial the hosted relay so the phone can reach Lucid,
   // serving ask/briefing/journal through the shared harness. Best-effort — it
@@ -262,7 +276,7 @@ async function main(): Promise<void> {
     config,
     harness,
     controls,
-    models: async (provider) => provider === 'codex' ? providers.codex.models() : CLAUDE_MODEL_OPTIONS.map((model) => ({ id: model.alias, label: `${model.label} ${model.version}`, efforts: EFFORT_LEVELS.filter((effort) => effort !== 'ultra') })),
+    models: (provider) => providers[provider].models(),
     vault,
     signal: roomController.signal,
     turnLogs,
@@ -279,7 +293,8 @@ async function main(): Promise<void> {
             runCodeTurn(req, {
               repos: listAllowlist(config),
               executor,
-              onApproval: (approval) => controls.request(req.id, approval, ctx.signal, ctx.send),
+              onApproval: (approval) =>
+                controls.request(req.id, approval, ctx.signal, ctx.send),
               send: ctx.send,
               signal: ctx.signal,
               model: config.codeModel,
@@ -294,7 +309,8 @@ async function main(): Promise<void> {
       config.repos.length || config.repoRoots.length
         ? (req, ctx) =>
             runConductTurn(req, {
-              onWorkerApproval: (requestId, approval) => controls.request(requestId, approval, ctx.signal, ctx.send),
+              onWorkerApproval: (requestId, approval) =>
+                controls.request(requestId, approval, ctx.signal, ctx.send),
               onEnd: (requestId) => controls.end(requestId),
               repos: listAllowlist(config),
               executor,
@@ -303,7 +319,10 @@ async function main(): Promise<void> {
               model: config.codeModel,
               effort: config.codeEffort,
               api: config.apiKey
-                ? createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey })
+                ? createApiClient({
+                    apiUrl: config.apiUrl,
+                    apiKey: config.apiKey,
+                  })
                 : undefined,
             })
         : undefined,
@@ -390,7 +409,9 @@ async function main(): Promise<void> {
     branchWatcher?.stop();
     roomClient.stop();
     roomController.abort();
-    void Promise.all(Object.values(providers).map((provider) => provider.dispose()));
+    void Promise.all(
+      Object.values(providers).map((provider) => provider.dispose()),
+    );
     // Give owned children time to interrupt and reach their kill fallback.
     setTimeout(() => process.exit(0), 2500).unref();
   };

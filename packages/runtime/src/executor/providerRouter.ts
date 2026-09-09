@@ -64,7 +64,14 @@ export class ProviderRouter implements AgentExecutor {
       provider,
       model,
       effort,
-      input: { ...input, model, effort, resume: session?.id },
+      input: {
+        ...input,
+        // These are Lucidity settings, not provider model IDs or effort levels.
+        // Omitting overrides also preserves the model on a resumed native thread.
+        model: model === 'default' ? undefined : model,
+        effort: effort === 'auto' ? undefined : effort,
+        resume: session?.id,
+      },
     };
   }
 

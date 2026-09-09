@@ -1,3 +1,9 @@
+import {
+  agentModelChoices,
+  agentEffortChoices,
+  effortForModel,
+  findAgentModel,
+} from '@/lib/agentModels';
 import { useAgentModels } from '@/hooks/useAgentModels';
 import * as React from 'react';
 import { Alert, useWindowDimensions } from 'react-native';
@@ -24,7 +30,6 @@ import {
   labelsHidden,
 } from '@/lib/ui/modifiers';
 import {
-  EFFORT_OPTIONS,
   DELIVERY_CHANNELS,
   type DaemonConfigView,
   type DaemonConfigPatch,
@@ -70,7 +75,14 @@ const RESTART_POLL_TRIES = 12; // ~36s of retries before we ask the user to refr
  *  so an optimistic merge onto the full config view stays type-safe. */
 type LivePatch = Pick<
   DaemonConfigPatch,
-  'chatProvider' | 'codeProvider' | 'chatModel' | 'chatEffort' | 'codeModel' | 'codeEffort' | 'reflect' | 'allowInPlace'
+  | 'chatProvider'
+  | 'codeProvider'
+  | 'chatModel'
+  | 'chatEffort'
+  | 'codeModel'
+  | 'codeEffort'
+  | 'reflect'
+  | 'allowInPlace'
 >;
 
 /** The subset of restart-wired fields the screen edits as a deferred draft (committed on
@@ -199,8 +211,7 @@ export default function LucidDaemonScreen() {
    * Not platform-specific, though the Android emulator is where it turned up — its room drops
    * often enough to hit it on nearly every visit.
    */
-  const failure =
-    error || (!loading && !config ? "Lucid didn't respond." : null);
+  const failure = error || (!loading && !config ? "Lucid didn't respond." : null);
 
   // After a restart-inducing save, the phone's socket stays up but the daemon peer drops
   // and rejoins the room — so poll getConfig until it answers (or we give up and let the
@@ -361,20 +372,34 @@ export default function LucidDaemonScreen() {
               title="Chat & Voice"
               blurb="Powers Ask Lucid and voice — the replies you wait on."
               provider={config.chatProvider ?? 'claude'}
-              onProvider={(provider) => commitLive({ chatProvider: provider, chatModel: provider === 'codex' ? 'gpt-6-astra' : 'haiku', chatEffort: 'low' })}
+              onProvider={(provider) =>
+                commitLive({ chatProvider: provider, chatModel: 'default', chatEffort: 'auto' })
+              }
               model={config.chatModel}
               effort={config.chatEffort}
-              onModel={(a, effort) => commitLive({ chatModel: a, ...(effort ? { chatEffort: effort as DaemonConfigView['chatEffort'] } : {}) })}
+              onModel={(a, effort) =>
+                commitLive({
+                  chatModel: a,
+                  ...(effort ? { chatEffort: effort as DaemonConfigView['chatEffort'] } : {}),
+                })
+              }
               onEffort={(v) => commitLive({ chatEffort: v as DaemonConfigView['chatEffort'] })}
             />
             <ModelCard
               title="Coding"
               blurb="Powers repo coding turns, plus the daily briefing and weekly review."
               provider={config.codeProvider ?? 'claude'}
-              onProvider={(provider) => commitLive({ codeProvider: provider, codeModel: provider === 'codex' ? 'gpt-6-astra' : 'opus', codeEffort: 'high' })}
+              onProvider={(provider) =>
+                commitLive({ codeProvider: provider, codeModel: 'default', codeEffort: 'auto' })
+              }
               model={config.codeModel}
               effort={config.codeEffort}
-              onModel={(a, effort) => commitLive({ codeModel: a, ...(effort ? { codeEffort: effort as DaemonConfigView['codeEffort'] } : {}) })}
+              onModel={(a, effort) =>
+                commitLive({
+                  codeModel: a,
+                  ...(effort ? { codeEffort: effort as DaemonConfigView['codeEffort'] } : {}),
+                })
+              }
               onEffort={(v) => commitLive({ codeEffort: v as DaemonConfigView['chatEffort'] })}
             />
 
@@ -639,20 +664,26 @@ function ModelCard({
   onModel: (alias: string, effort?: string) => void;
   onEffort: (value: string) => void;
 }) {
-  const { models, error } = useAgentModels(provider);
-  const choices = models.some((option) => option.id === model) ? models : [{ id: model, label: model, efforts: [] }, ...models];
-  const efforts = models.find((option) => option.id === model)?.efforts;
+  const { models, error, loading, refresh } = useAgentModels(provider);
+  const choices = agentModelChoices(models, model);
+  const selectedModel = findAgentModel(models, model);
   return (
     <Section
       title={title}
       footer={
         <Text>
-          {blurb} {pairHint(model, effort)} Defaults apply to new conversations; existing conversations keep their provider. {error}
+          {blurb} {pairHint(model, effort)} Defaults apply to new conversations; existing
+          conversations keep their provider. {loading ? 'Loading models…' : error}
         </Text>
       }>
+      {error ? <Button onPress={refresh} label="Retry model discovery" /> : null}
       <HStack>
-        <Text>Provider</Text><Spacer />
-        <Picker selection={provider} onSelectionChange={(value) => onProvider(value as 'claude' | 'codex')} modifiers={[pickerStyle('menu')]}>
+        <Text>Provider</Text>
+        <Spacer />
+        <Picker
+          selection={provider}
+          onSelectionChange={(value) => onProvider(value as 'claude' | 'codex')}
+          modifiers={[pickerStyle('menu')]}>
           <Text modifiers={[tag('claude')]}>Claude</Text>
           <Text modifiers={[tag('codex')]}>Codex</Text>
         </Picker>
@@ -663,13 +694,19 @@ function ModelCard({
         <Picker
           selection={model}
           onSelectionChange={(v) => {
-            const supported = models.find((option) => option.id === v)?.efforts;
-            onModel(String(v), supported?.length && !supported.includes(effort) ? 'high' : undefined);
+            onModel(
+              String(v),
+              effortForModel(
+                findAgentModel(models, String(v)),
+                effort as DaemonConfigView['chatEffort']
+              )
+            );
           }}
           modifiers={[pickerStyle('menu')]}>
           {choices.map((option) => (
             <Text key={option.id} modifiers={[tag(option.id)]}>
               {option.label}
+              {option.isDefault ? ' · Recommended' : ''}
             </Text>
           ))}
         </Picker>
@@ -681,7 +718,7 @@ function ModelCard({
           selection={effort}
           onSelectionChange={(v) => onEffort(String(v))}
           modifiers={[pickerStyle('menu')]}>
-          {EFFORT_OPTIONS.filter((e) => !efforts?.length || efforts.includes(e.value)).map((e) => (
+          {agentEffortChoices(selectedModel, effort).map((e) => (
             <Text key={e.value} modifiers={[tag(e.value)]}>
               {e.label}
             </Text>

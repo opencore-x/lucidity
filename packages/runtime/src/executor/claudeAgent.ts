@@ -15,6 +15,7 @@ import type {
   ExecutorRunInput,
   ExecutorStreamEvent,
   ExecutorResult,
+  ExecutorModel,
 } from './types.js';
 
 export const CLAUDE_AGENT_SDK_VERSION = '0.3.267';
@@ -161,6 +162,48 @@ export class ClaudeAgentExecutor implements AgentExecutor {
   }
   async dispose() {
     this.turns.dispose();
+  }
+
+  /** Start the SDK control channel without ever supplying an inference prompt. */
+  async models(): Promise<ExecutorModel[]> {
+    const incoming = new AsyncQueue<SDKUserMessage>();
+    const abortController = new AbortController();
+    const active = (this.options.query ?? query)({
+      prompt: incoming,
+      options: {
+        ...claudeAgentOptions({ userPrompt: '' }, this.options.oauthToken),
+        abortController,
+      },
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        (async () => {
+          requireClaudeSubscription(await active.accountInfo());
+          return (await active.supportedModels()).map((model) => ({
+            id: model.value,
+            label: model.displayName,
+            description: model.description,
+            resolvedId: model.resolvedModel,
+            efforts:
+              model.supportsEffort === false
+                ? []
+                : (model.supportedEffortLevels ?? []),
+          }));
+        })(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('Claude model discovery timed out.')),
+            15_000,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      incoming.end();
+      abortController.abort();
+      active.close();
+    }
   }
 
   async run(input: ExecutorRunInput): Promise<ExecutorResult> {

@@ -1,49 +1,53 @@
 import * as React from 'react';
-import {
-  CLAUDE_MODEL_OPTIONS,
-  EFFORT_LEVELS,
-  claudeModelLabel,
-} from '@lucidity/shared';
+import type { AgentModelOption } from '@lucidity/shared';
 import { getSharedRoomClient } from '@/lib/roomClient';
 
-export interface AgentModelOption {
-  id: string;
-  label: string;
-  efforts: string[];
-}
-const claudeModels = CLAUDE_MODEL_OPTIONS.map((model) => ({
-  id: model.alias,
-  label: claudeModelLabel(model.alias),
-  efforts: EFFORT_LEVELS.filter((effort) => effort !== 'ultra'),
-}));
-
 export function useAgentModels(provider: 'claude' | 'codex', enabled = true) {
-  const [remote, setRemote] = React.useState<AgentModelOption[]>([]);
-  const [error, setError] = React.useState<string>();
+  const [revision, refresh] = React.useReducer((value: number) => value + 1, 0);
+  const request = React.useMemo(
+    () => ({ provider, enabled, revision }),
+    [provider, enabled, revision]
+  );
+  const [result, setResult] = React.useState<{
+    request: typeof request;
+    models: AgentModelOption[];
+    error?: string;
+  }>();
   React.useEffect(() => {
+    if (!request.enabled) return;
     let disposed = false;
-    setRemote([]);
-    setError(undefined);
-    if (!enabled || provider === 'claude') return;
-    const client = getSharedRoomClient();
-    if (!client) {
-      setError('Connect to Lucid to load Codex models.');
-      return;
-    }
-    void client.listModels(provider).then(
+    const discover = async () => {
+      const client = getSharedRoomClient();
+      if (!client) throw new Error('Connect to Lucid to load models.');
+      return client.listModels(request.provider);
+    };
+    void discover().then(
       (models) => {
-        if (!disposed) setRemote(models);
+        if (!disposed)
+          setResult({
+            request,
+            models,
+            error: models.length ? undefined : 'No models are available for this account.',
+          });
       },
       (reason: unknown) => {
         if (!disposed)
-          setError(
-            reason instanceof Error ? reason.message : 'Could not load models.',
-          );
-      },
+          setResult({
+            request,
+            models: [],
+            error: reason instanceof Error ? reason.message : 'Could not load models.',
+          });
+      }
     );
     return () => {
       disposed = true;
     };
-  }, [provider, enabled]);
-  return { models: provider === 'claude' ? claudeModels : remote, error };
+  }, [request]);
+  const current = result?.request === request ? result : undefined;
+  return {
+    models: current?.models ?? [],
+    error: current?.error,
+    loading: enabled && !current,
+    refresh,
+  };
 }

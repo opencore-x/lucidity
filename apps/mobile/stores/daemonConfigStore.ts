@@ -1,6 +1,7 @@
+import { effortForModel } from '@/lib/agentModels';
 import { create } from 'zustand';
 import { Alert } from 'react-native';
-import type { DaemonConfigView, DaemonConfigPatch } from '@lucidity/shared';
+import type { AgentModelOption, DaemonConfigView, DaemonConfigPatch } from '@lucidity/shared';
 import { getSharedRoomClient } from '@/lib/roomClient';
 
 type Effort = DaemonConfigView['chatEffort'];
@@ -41,7 +42,7 @@ interface DaemonConfigState {
   /** Adopt a config the caller just received (getConfig/setConfig reply) as the new truth. */
   applyServerConfig: (config: DaemonConfigView) => void;
   /** Change a role's model live (no restart). Optimistic; reverts + alerts on failure. */
-  setModel: (role: ModelRole, model: string, efforts?: string[]) => void;
+  setModel: (role: ModelRole, model: string, option?: AgentModelOption) => void;
   setProvider: (role: ModelRole, provider: 'claude' | 'codex') => void;
   /** Change a role's effort live (no restart). Optimistic; reverts + alerts on failure. */
   setEffort: (role: ModelRole, effort: Effort) => void;
@@ -65,19 +66,24 @@ export const useDaemonConfigStore = create<DaemonConfigState>((set, get) => ({
     if (!previous || !client) return;
     const patch: DaemonConfigPatch = {
       [`${role}Provider`]: provider,
-      [MODEL_KEY[role]]: provider === 'codex' ? 'gpt-6-astra' : role === 'chat' ? 'haiku' : 'opus',
-      [EFFORT_KEY[role]]: role === 'chat' ? 'low' : 'high',
+      [MODEL_KEY[role]]: 'default',
+      [EFFORT_KEY[role]]: 'auto',
     };
-    client.setConfig(patch, false, (config) => set({ config, hydrated: true }), (message) => Alert.alert("Couldn't update provider", message));
+    client.setConfig(
+      patch,
+      false,
+      (config) => set({ config, hydrated: true }),
+      (message) => Alert.alert("Couldn't update provider", message)
+    );
   },
 
-  setModel: (role, model, efforts) => {
+  setModel: (role, model, option) => {
     const prev = get().config;
     const key = MODEL_KEY[role];
     if (!prev || prev[key] === model) return;
     const client = getSharedRoomClient();
     if (!client) return;
-    const nextEffort = efforts?.length && !efforts.includes(prev[EFFORT_KEY[role]]) ? 'high' : prev[EFFORT_KEY[role]];
+    const nextEffort = effortForModel(option, prev[EFFORT_KEY[role]]);
     const patch: DaemonConfigPatch = { [key]: model, [EFFORT_KEY[role]]: nextEffort };
     set({ config: { ...prev, [key]: model, [EFFORT_KEY[role]]: nextEffort } }); // optimistic
     client.setConfig(

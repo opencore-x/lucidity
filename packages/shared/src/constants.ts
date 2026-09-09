@@ -217,7 +217,13 @@ export const ORG_HANDLE_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
  * the impersonation surface a user named @support would be — plus the words that
  * would collide with a top-level route.
  */
-export const ORG_HANDLE_RESERVED = [...HANDLE_RESERVED, 'org', 'orgs', 'new', 'join'] as const;
+export const ORG_HANDLE_RESERVED = [
+  ...HANDLE_RESERVED,
+  'org',
+  'orgs',
+  'new',
+  'join',
+] as const;
 
 /** Canonical form of an org handle: trims, lowercases, spaces and underscores to
  *  hyphens, drops anything else, collapses runs. Deriving a handle from a company
@@ -266,11 +272,12 @@ export function deriveProjectKey(name: string): string {
   if (words.length === 0) return '';
 
   const candidate =
-    words.length > 1
-      ? words.map((w) => w[0]!).join('')
-      : words[0]!.slice(0, 4);
+    words.length > 1 ? words.map((w) => w[0]!).join('') : words[0]!.slice(0, 4);
 
-  const key = candidate.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, PROJECT_KEY_MAX_LENGTH);
+  const key = candidate
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, PROJECT_KEY_MAX_LENGTH);
   // Must start with a letter, and two characters is the floor.
   if (!/^[A-Z]/.test(key)) return '';
   return key.length >= PROJECT_KEY_MIN_LENGTH ? key : '';
@@ -400,78 +407,46 @@ export const HARNESS_REQUEST_KINDS = [
 ] as const;
 
 // Union of provider effort levels. Model pickers filter this list by provider capabilities.
-export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
-
-// Model aliases the daemon passes straight to `claude -p --model <alias>`. Only these are
-// known-good on the subscription path, so the phone offers exactly this set (splicing in
-// the live value if a machine is configured to something else). Labels/blurbs are cosmetic.
-//
-// A bare alias (`opus`/`sonnet`/`haiku`) silently follows whatever the CLI currently resolves
-// it to — so `opus` tracks the latest Opus (now Opus 5). To keep an older release selectable
-// even after the alias moves on, we pin it with its full model id (`claude-opus-4-8`), which
-// the CLI accepts verbatim and never re-resolves. `opus` is the coding default (see the
-// daemon's `codeModel`), so a repo turn rides the newest Opus without anyone editing config.
-//
-// `version` is a HAND-MAINTAINED display string, and the one thing here that can go stale on
-// the bare aliases: when Anthropic ships a new Fable/Opus/Sonnet/Haiku the alias drifts until
-// someone edits it here. Update this list at the same time, or drop `version` and go back to
-// the bare name. (The durable fix is to read the resolved id out of the CLI's stream-json
-// init event and report it with the daemon config; that's a feature, not a constant.)
-export const CLAUDE_MODEL_OPTIONS = [
-  {
-    alias: 'fable',
-    label: 'Fable',
-    version: '5.1',
-    blurb: 'Newest, on its own weekly limit',
-  },
-  {
-    alias: 'opus',
-    label: 'Opus',
-    version: '5',
-    blurb: 'For complex tasks',
-  },
-  {
-    alias: 'claude-opus-4-8',
-    label: 'Opus',
-    version: '4.8',
-    blurb: 'Previous Opus',
-  },
-  {
-    alias: 'sonnet',
-    label: 'Sonnet',
-    version: '5',
-    blurb: 'Balanced for everyday work',
-  },
-  {
-    alias: 'haiku',
-    label: 'Haiku',
-    version: '4.5',
-    blurb: 'Fastest for quick answers',
-  },
+export const EFFORT_LEVELS = [
+  'auto',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+  'ultra',
 ] as const;
 
 // Reasoning-effort levels with display labels/blurbs for the phone's picker (values are
-// `EFFORT_LEVELS`). `high` is the CLI default. "Extra" is the friendly name for `xhigh`.
+// `EFFORT_LEVELS`). `auto` leaves the choice to the provider. "Extra" is the friendly name for `xhigh`.
 export const EFFORT_OPTIONS = [
+  {
+    value: 'auto',
+    label: 'Provider default',
+    blurb: 'Use the model’s recommended effort',
+  },
   { value: 'low', label: 'Low', blurb: 'Fastest, least thorough' },
   { value: 'medium', label: 'Medium', blurb: 'Quick, some reasoning' },
-  { value: 'high', label: 'High', blurb: 'The balanced default' },
+  { value: 'high', label: 'High', blurb: 'Thorough reasoning' },
   { value: 'xhigh', label: 'Extra', blurb: 'Deeper reasoning' },
   { value: 'max', label: 'Max', blurb: 'Very thorough reasoning' },
-  { value: 'ultra', label: 'Ultra', blurb: 'Deepest reasoning on supported Codex models' },
+  {
+    value: 'ultra',
+    label: 'Ultra',
+    blurb: 'Deepest reasoning on supported Codex models',
+  },
 ] as const;
 
-/** Friendly label for a model alias, versioned — "Opus 4.8" rather than a bare "Opus", so the
- *  composer says which model is actually answering. Falls back to the raw alias for a machine
- *  configured to something outside the known set. */
+/** A safe fallback when the live provider catalog is unavailable. Never guess a version. */
 export function claudeModelLabel(alias: string): string {
-  const m = CLAUDE_MODEL_OPTIONS.find((o) => o.alias === alias);
-  return m ? `${m.label} ${m.version}` : alias;
+  return alias === 'default' ? 'Provider default' : alias;
 }
 
-/** Friendly label for an effort level; unset (null) reads as the CLI default, "High". */
+/** Friendly label for an effort level; unset (null) reads as "Provider default". */
 export function effortLabel(value: string | null | undefined): string {
-  return EFFORT_OPTIONS.find((e) => e.value === value)?.label ?? 'High';
+  return (
+    EFFORT_OPTIONS.find((e) => e.value === value)?.label ?? 'Provider default'
+  );
 }
 
 // The daemon's user-facing delivery channels (macOS notification vs stdout). Mirror of
@@ -595,7 +570,11 @@ const LOCAL_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
  */
 export function isValidLocalDate(value: string): boolean {
   if (!LOCAL_DATE_RE.test(value)) return false;
-  const [year, month, day] = value.split('-').map(Number) as [number, number, number];
+  const [year, month, day] = value.split('-').map(Number) as [
+    number,
+    number,
+    number,
+  ];
   const parsed = new Date(Date.UTC(year, month - 1, day));
   return (
     parsed.getUTCFullYear() === year &&

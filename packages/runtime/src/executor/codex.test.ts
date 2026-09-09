@@ -176,3 +176,37 @@ test('cancel interrupts the owning turn, closes its process, and rejects late st
     /no longer running/,
   );
 });
+
+test('Codex discovery preserves recommendations across all catalog pages without starting a turn', async () => {
+  const connection = new FakeCodex();
+  const original = connection.request.bind(connection);
+  const cursors: unknown[] = [];
+  connection.request = async <T>(method: string, params: any): Promise<T> => {
+    if (method !== 'model/list') return original<T>(method, params);
+    cursors.push(params.cursor);
+    return {
+      data: [
+        {
+          model: params.cursor ? 'new-model' : 'old-model',
+          displayName: 'Discovered',
+          description: 'From provider',
+          isDefault: Boolean(params.cursor),
+          defaultReasoningEffort: 'low',
+          upgrade: params.cursor ? null : 'new-model',
+          supportedReasoningEfforts: [{ reasoningEffort: 'low' }],
+        },
+      ],
+      nextCursor: params.cursor ? null : 'page2',
+    } as T;
+  };
+  const models = await new CodexExecutor({
+    connect: () => connection,
+  }).models();
+  assert.deepEqual(cursors, [null, 'page2']);
+  assert.equal(models[0]?.upgrade, 'new-model');
+  assert.equal(models[1]?.isDefault, true);
+  assert.equal(models[1]?.defaultEffort, 'low');
+  assert.deepEqual(models[1]?.efforts, ['low']);
+  assert.ok(!connection.calls.some((call) => call.method === 'turn/start'));
+  assert.equal(connection.closed, true);
+});

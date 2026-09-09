@@ -49,3 +49,33 @@ test('legacy handles resolve to Claude, malformed envelopes fail without startin
     { provider: 'codex', id: 'thread' },
   );
 });
+
+test('provider defaults omit overrides for new and resumed turns; explicit choices survive', async () => {
+  const calls: ExecutorRunInput[] = [];
+  const fake: AgentExecutor = {
+    name: 'fake',
+    async run(input) {
+      calls.push(input);
+      return { text: '', sessionId: 'native' };
+    },
+  };
+  const router = new ProviderRouter({ claude: fake, codex: fake }, () => ({
+    provider: 'codex',
+    model: 'default',
+    effort: 'auto',
+  }));
+  const first = await router.run({ userPrompt: 'new' });
+  await router.run({ userPrompt: 'continue', resume: first.sessionId });
+  assert.equal(calls[0]?.model, undefined);
+  assert.equal(calls[0]?.effort, undefined);
+  assert.equal(calls[1]?.model, undefined);
+  assert.equal(calls[1]?.effort, undefined);
+  assert.equal(calls[1]?.resume, 'native');
+  await router.run({
+    userPrompt: 'explicit',
+    model: 'saved-model',
+    effort: 'max',
+  });
+  assert.equal(calls[2]?.model, 'saved-model');
+  assert.equal(calls[2]?.effort, 'max');
+});

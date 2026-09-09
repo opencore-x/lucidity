@@ -153,6 +153,10 @@ export class CodexExecutor implements AgentExecutor {
           ...page.data.map((model) => ({
             id: model.model,
             label: model.displayName,
+            description: model.description,
+            isDefault: model.isDefault,
+            defaultEffort: model.defaultReasoningEffort,
+            ...(model.upgrade ? { upgrade: model.upgrade } : {}),
             efforts: model.supportedReasoningEfforts.map(
               (effort) => effort.reasoningEffort,
             ),

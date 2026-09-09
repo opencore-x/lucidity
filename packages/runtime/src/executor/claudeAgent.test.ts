@@ -145,3 +145,75 @@ test('invalid resolved Claude authentication closes the query before the model l
   assert.equal(iterated, false);
   assert.equal(closed, true);
 });
+
+test('Claude discovery returns SDK metadata without a prompt and closes its child', async () => {
+  let incoming: AsyncIterable<SDKUserMessage> | undefined;
+  let closed = false;
+  const fakeQuery = ((args: Parameters<typeof query>[0]) => {
+    incoming = args.prompt as AsyncIterable<SDKUserMessage>;
+    assert.equal(args.options?.strictMcpConfig, true);
+    assert.deepEqual(args.options?.settingSources, []);
+    return {
+      async accountInfo() {
+        return { apiProvider: 'firstParty', tokenSource: 'claude.ai' };
+      },
+      async supportedModels() {
+        return [
+          {
+            value: 'future',
+            resolvedModel: 'claude-future-9',
+            displayName: 'Future 9',
+            description: 'New',
+            supportedEffortLevels: ['low', 'max'],
+          },
+          {
+            value: 'fast',
+            displayName: 'Fast',
+            description: '',
+            supportsEffort: false,
+            supportedEffortLevels: ['high'],
+          },
+        ];
+      },
+      close() {
+        closed = true;
+      },
+    };
+  }) as unknown as typeof query;
+  const models = await new ClaudeAgentExecutor({ query: fakeQuery }).models();
+  assert.equal(models[0]?.resolvedId, 'claude-future-9');
+  assert.deepEqual(models[0]?.efforts, ['low', 'max']);
+  assert.deepEqual(models[1]?.efforts, []);
+  assert.equal(closed, true);
+  // Ending the empty input queue must produce no user messages.
+  const prompts = [];
+  for await (const prompt of incoming!) prompts.push(prompt);
+  assert.deepEqual(prompts, []);
+});
+
+test('Claude discovery rejects invalid authentication and closes on catalog failure', async () => {
+  for (const tokenSource of ['none', 'claude.ai']) {
+    let called = false;
+    let closed = false;
+    const fakeQuery = (() => ({
+      async accountInfo() {
+        return { apiProvider: 'firstParty', tokenSource };
+      },
+      async supportedModels() {
+        called = true;
+        throw new Error('Catalog unavailable');
+      },
+      close() {
+        closed = true;
+      },
+    })) as unknown as typeof query;
+    await assert.rejects(
+      new ClaudeAgentExecutor({ query: fakeQuery }).models(),
+      tokenSource === 'none'
+        ? /subscription authentication/
+        : /Catalog unavailable/,
+    );
+    assert.equal(called, tokenSource !== 'none');
+    assert.equal(closed, true);
+  }
+});

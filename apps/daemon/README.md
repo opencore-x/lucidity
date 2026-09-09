@@ -18,6 +18,10 @@ Claude uses the pinned Agent SDK and its bundled runtime. Codex uses its pinned 
 interface, with thread resume, mid-turn correction, interruption, and approval requests.
 Chat and coding have independent provider/model defaults; scheduled work uses the coding default.
 Existing configuration defaults to Claude, and existing conversations keep their original provider.
+Both providers expose their authenticated model catalogs to the phone. Fresh model/effort settings
+are `default`/`auto` (provider-managed); saved explicit IDs and efforts remain unchanged. Codex's
+recommended model, effort, and upgrade metadata are shown without automatically replacing a saved
+choice. Claude's SDK currently supplies capabilities but no recommended-default flag.
 
 API-key credentials are removed from child environments. Codex requires a ChatGPT login, and Claude
 uses its subscription login or the configured OAuth token. Authentication/quota failures are surfaced;
@@ -50,11 +54,11 @@ Create `~/.lucidity/config.json` (chmod 600 — it holds your key):
   "apiUrl": "http://localhost:3001", // API base URL (default shown)
   "briefingTime": "08:00", // daily briefing, 24h HH:MM
   "chatProvider": "claude", // claude | codex; absent defaults to claude
-  "chatModel": "haiku",
-  "chatEffort": "low",
+  "chatModel": "default",
+  "chatEffort": "auto",
   "codeProvider": "codex",
-  "codeModel": "gpt-6-astra", // choose from the authenticated model list on the phone
-  "codeEffort": "high", // available levels depend on provider/model
+  "codeModel": "default", // or choose an explicit ID from the live provider catalog
+  "codeEffort": "auto", // or choose a supported effort from the model picker
   "timezone": "Asia/Kolkata", // optional; IANA name (default: system tz)
   "delivery": "macos", // "macos" | "stdout"  (default macos on macOS)
   "vaultPath": "~/.lucidity/vault", // optional; where Lucid's memory files live

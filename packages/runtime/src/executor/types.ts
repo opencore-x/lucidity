@@ -13,11 +13,7 @@ export interface ExecutorApproval {
   toolInput: Record<string, unknown>;
   cwd?: string;
 }
-export interface ExecutorModel {
-  id: string;
-  label: string;
-  efforts: string[];
-}
+export type ExecutorModel = import('@lucidity/shared').AgentModelOption;
 
 export interface ExecutorRunInput {
   /** Lucidity request identity, used for live controls; unrelated to provider session IDs. */

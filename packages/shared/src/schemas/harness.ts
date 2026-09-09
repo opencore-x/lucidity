@@ -403,13 +403,19 @@ export const DaemonConfigPatchSchema = z
 
 export const AgentProviderSchema = z.enum(['claude', 'codex']);
 export const SteerRequestSchema = HarnessRequestBase.extend({
-  kind: z.literal('steer'), targetId: z.uuidv7(), prompt: z.string().trim().min(1).max(8000),
+  kind: z.literal('steer'),
+  targetId: z.uuidv7(),
+  prompt: z.string().trim().min(1).max(8000),
 });
 export const PermissionRequestSchema = HarnessRequestBase.extend({
-  kind: z.literal('permission'), targetId: z.uuidv7(), approvalId: z.uuidv7(), decision: z.enum(['allow', 'deny']),
+  kind: z.literal('permission'),
+  targetId: z.uuidv7(),
+  approvalId: z.uuidv7(),
+  decision: z.enum(['allow', 'deny']),
 });
 export const ModelsRequestSchema = HarnessRequestBase.extend({
-  kind: z.literal('models'), provider: AgentProviderSchema,
+  kind: z.literal('models'),
+  provider: AgentProviderSchema,
 });
 
 // Read the daemon's current config for the Daemon Settings screen.
@@ -435,7 +441,9 @@ export const AttentionRequestSchema = HarnessRequestBase.extend({
 });
 
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
-  SteerRequestSchema, PermissionRequestSchema, ModelsRequestSchema,
+  SteerRequestSchema,
+  PermissionRequestSchema,
+  ModelsRequestSchema,
   AskRequestSchema,
   BriefingRequestSchema,
   JournalRequestSchema,
@@ -647,15 +655,32 @@ export const VoiceDiagAckResponseSchema = HarnessResponseBase.extend({
 });
 
 export const ControlResponseSchema = HarnessResponseBase.extend({
-  kind: z.literal('control'), accepted: z.boolean(), message: z.string().optional(),
+  kind: z.literal('control'),
+  accepted: z.boolean(),
+  message: z.string().optional(),
 });
+/** Provider catalog metadata. Optional fields keep older daemon replies readable. */
+export const AgentModelOptionSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  efforts: z.array(z.string()),
+  resolvedId: z.string().optional(),
+  description: z.string().optional(),
+  isDefault: z.boolean().optional(),
+  defaultEffort: z.string().optional(),
+  upgrade: z.string().optional(),
+});
+export type AgentModelOption = z.infer<typeof AgentModelOptionSchema>;
+
 export const ModelsResponseSchema = HarnessResponseBase.extend({
-  kind: z.literal('models'), provider: AgentProviderSchema,
-  models: z.array(z.object({ id: z.string(), label: z.string(), efforts: z.array(z.string()) })),
+  kind: z.literal('models'),
+  provider: AgentProviderSchema,
+  models: z.array(AgentModelOptionSchema),
 });
 
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
-  ControlResponseSchema, ModelsResponseSchema,
+  ControlResponseSchema,
+  ModelsResponseSchema,
   AskResponseSchema,
   BriefingResponseSchema,
   JournalResponseSchema,
@@ -680,9 +705,17 @@ export const HarnessResponseSchema = z.discriminatedUnion('kind', [
 // kept OUT of this schema (the relay forwards frames verbatim and never validates them
 // through here), so it isn't a member below.
 export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('session'), requestId: z.uuidv7(), sessionId: z.string() }),
+  z.object({
+    type: z.literal('session'),
+    requestId: z.uuidv7(),
+    sessionId: z.string(),
+  }),
   ApprovalRequestSchema,
-  z.object({ type: z.literal('approval_resolved'), requestId: z.uuidv7(), id: z.uuidv7() }),
+  z.object({
+    type: z.literal('approval_resolved'),
+    requestId: z.uuidv7(),
+    id: z.uuidv7(),
+  }),
   z.object({
     type: z.literal('delta'),
     requestId: z.uuidv7(),
@@ -751,7 +784,11 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     detail: z.string().optional(),
     /** This worker's diff size once it has one, for the card's "+N −M". Optional. */
     diffStat: z
-      .object({ added: z.number().int(), removed: z.number().int(), files: z.number().int() })
+      .object({
+        added: z.number().int(),
+        removed: z.number().int(),
+        files: z.number().int(),
+      })
       .optional(),
   }),
   z.object({
