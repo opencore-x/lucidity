@@ -137,7 +137,7 @@ test('planning keeps the filesystem read-only and rejects write approvals', asyn
     )!.params;
     assert.equal(start.sandbox, 'read-only');
     assert.equal(start.approvalPolicy, 'never');
-    assert.equal(start.config['features.apply_patch_freeform'], false);
+    assert.equal(start.config['features.hooks'], false);
     assert.deepEqual(
       await connection.onRequest!({
         id: 1,

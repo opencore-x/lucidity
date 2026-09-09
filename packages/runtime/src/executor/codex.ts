@@ -39,10 +39,23 @@ export function codexRunConfig(
 ): NonNullable<ThreadStartParams['config']> {
   const config: NonNullable<ThreadStartParams['config']> = {
     'features.shell_tool': !!input.permissionMode,
-    'features.apply_patch_freeform':
-      !!input.permissionMode && input.permissionMode !== 'plan',
     'features.apps': false,
     'features.multi_agent': false,
+    'features.multi_agent_v2': false,
+    // Keep inherited integrations outside Lucidity's permission surface disabled.
+    'features.plugins': false,
+    'features.browser_use': false,
+    'features.browser_use_external': false,
+    'features.browser_use_full_cdp_access': false,
+    'features.computer_use': false,
+    'features.in_app_browser': false,
+    'features.image_generation': false,
+    'features.code_mode': false,
+    'features.code_mode_host': false,
+    'features.code_mode_only': false,
+    'features.skill_mcp_dependency_install': false,
+    'features.workspace_dependencies': false,
+    'features.hooks': !!input.permissionMode && input.permissionMode !== 'plan',
     model_provider: 'openai',
   };
   // config/read expands optional fields to null; those cannot round-trip to TOML.
