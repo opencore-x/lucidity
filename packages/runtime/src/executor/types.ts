@@ -10,7 +10,25 @@ export interface ExecutorImage {
   dataBase64: string;
 }
 
+export type AgentProvider = 'claude' | 'codex';
+export interface ExecutorApproval {
+  id: string;
+  toolName: string;
+  toolInput: Record<string, unknown>;
+  cwd?: string;
+}
+export interface ExecutorModel {
+  id: string;
+  label: string;
+  efforts: string[];
+}
+
 export interface ExecutorRunInput {
+  /** Lucidity request identity, used for live controls; unrelated to provider session IDs. */
+  requestId?: string;
+  /** Interactive callers can provide a permission surface. Absent means deny. */
+  onApproval?: (approval: ExecutorApproval) => Promise<boolean>;
+
   /** The main prompt (passed to `claude -p "<userPrompt>"`). */
   userPrompt: string;
   /** System prompt appended to the engine's default (`--append-system-prompt`). */
@@ -85,6 +103,13 @@ export interface ExecutorResult {
 export interface AgentExecutor {
   /** Stable id for logs, e.g. `"claude-code"`. */
   readonly name: string;
+  /** Strict providers report resume failures instead of silently starting memoryless. */
+  readonly strictResume?: boolean;
+  /** Resolves once input is accepted by the provider transport. */
+  steer?(requestId: string, text: string): Promise<void>;
+  models?(): Promise<ExecutorModel[]>;
+  dispose?(): Promise<void>;
+
   run(input: ExecutorRunInput): Promise<ExecutorResult>;
   /** Optional token-streaming variant for interactive chat. */
   runStream?(input: ExecutorRunInput): AsyncIterable<ExecutorStreamEvent>;

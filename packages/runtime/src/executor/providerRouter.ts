@@ -1,0 +1,57 @@
+import type { AgentExecutor, AgentProvider, ExecutorRunInput, ExecutorStreamEvent } from './types.js';
+
+const PREFIX = 'lucidity-session:';
+interface SessionRef { provider: AgentProvider; id: string; model?: string; effort?: string }
+
+export function encodeSession(ref: SessionRef): string {
+  return PREFIX + Buffer.from(JSON.stringify(ref)).toString('base64url');
+}
+
+export function decodeSession(value: string): SessionRef {
+  if (!value.startsWith(PREFIX)) return { provider: 'claude', id: value };
+  try {
+    const ref = JSON.parse(Buffer.from(value.slice(PREFIX.length), 'base64url').toString());
+    if ((ref.provider !== 'claude' && ref.provider !== 'codex') || typeof ref.id !== 'string' || !ref.id ||
+        (ref.model !== undefined && typeof ref.model !== 'string') ||
+        (ref.effort !== undefined && typeof ref.effort !== 'string')) throw new Error();
+    return ref;
+  } catch { throw new Error('Invalid provider session. Start a new conversation.'); }
+}
+
+/** Role-specific defaults with session affinity, shared by chat, coding, and jobs. */
+export class ProviderRouter implements AgentExecutor {
+  readonly name = 'agent-providers';
+  readonly strictResume = true;
+  constructor(
+    private readonly providers: Record<AgentProvider, AgentExecutor>,
+    private readonly defaults: () => { provider: AgentProvider; model?: string; effort?: string },
+  ) {}
+
+  private resolve(input: ExecutorRunInput) {
+    const defaults = this.defaults();
+    const session = input.resume ? decodeSession(input.resume) : undefined;
+    const provider = session?.provider ?? defaults.provider;
+    const switched = provider !== defaults.provider;
+    // Never pass the newly selected provider's model alias into an existing other-provider thread.
+    const model = switched ? session?.model : input.model ?? defaults.model;
+    const effort = switched ? session?.effort : input.effort ?? defaults.effort;
+    return { provider, model, effort, input: { ...input, model, effort, resume: session?.id } };
+  }
+
+  async run(input: ExecutorRunInput) {
+    const r = this.resolve(input);
+    const result = await this.providers[r.provider].run(r.input);
+    return { ...result, sessionId: result.sessionId ? encodeSession({ provider: r.provider, id: result.sessionId, model: r.model, effort: r.effort }) : undefined };
+  }
+
+  async *runStream(input: ExecutorRunInput): AsyncIterable<ExecutorStreamEvent> {
+    const r = this.resolve(input);
+    const executor = this.providers[r.provider];
+    if (!executor.runStream) throw new Error('This provider cannot stream.');
+    for await (const event of executor.runStream(r.input)) {
+      yield event.type === 'done' && event.sessionId
+        ? { ...event, sessionId: encodeSession({ provider: r.provider, id: event.sessionId, model: r.model, effort: r.effort }) }
+        : event;
+    }
+  }
+}
