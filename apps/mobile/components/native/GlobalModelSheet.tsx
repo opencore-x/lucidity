@@ -1,3 +1,10 @@
+import {
+  agentModelChoices,
+  agentEffortChoices,
+  agentModelDescription,
+  findAgentModel,
+} from '@/lib/agentModels';
+import { useAgentModels } from '@/hooks/useAgentModels';
 import * as React from 'react';
 import {
   Host,
@@ -19,13 +26,7 @@ import {
   presentationDetents,
   presentationDragIndicator,
 } from '@/lib/ui/modifiers';
-import {
-  CLAUDE_MODEL_OPTIONS,
-  claudeModelLabel,
-  EFFORT_OPTIONS,
-  effortLabel,
-  type DaemonConfigView,
-} from '@lucidity/shared';
+import { effortLabel, type DaemonConfigView } from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useModelSheetStore } from '@/stores/modelSheetStore';
 import { useDaemonConfigStore, roleModel, roleEffort } from '@/stores/daemonConfigStore';
@@ -39,20 +40,6 @@ const ROLE_TITLE = {
   chat: 'Chat & Voice model',
   code: 'Coding model',
 } as const;
-
-/** The model list, with the live value spliced in when a daemon is set to something outside
- *  the known aliases — so the sheet always shows the current model as selectable/checked. */
-function modelOptions(
-  current: string | undefined
-): { alias: string; label: string; blurb: string }[] {
-  // Versioned labels here too, so the sheet and the composer's pill never disagree about
-  // which model you're on.
-  const known = CLAUDE_MODEL_OPTIONS.map((m) => ({ ...m, label: claudeModelLabel(m.alias) }));
-  if (current && !known.some((m) => m.alias === current)) {
-    return [{ alias: current, label: current, blurb: 'Current' }, ...known];
-  }
-  return known;
-}
 
 /** One selectable row: label + blurb on the left, a checkmark when it's the current value. */
 function OptionRow({
@@ -107,11 +94,17 @@ export function GlobalModelSheet() {
   const role = useModelSheetStore((s) => s.role);
 
   const config = useDaemonConfigStore((s) => s.config);
+  const provider = config?.[`${role}Provider`] ?? 'claude';
+  const { models, error, loading, refresh } = useAgentModels(provider, isPresented);
+  const setProvider = useDaemonConfigStore((s) => s.setProvider);
   const setModel = useDaemonConfigStore((s) => s.setModel);
   const setEffort = useDaemonConfigStore((s) => s.setEffort);
 
   const currentModel = config ? roleModel(config, role) : undefined;
   const currentEffort: Effort | null = config ? roleEffort(config, role) : null;
+
+  const choices = agentModelChoices(models, currentModel);
+  const selectedModel = findAgentModel(models, currentModel ?? 'default');
 
   const groupModifiers = [
     frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: 'topLeading' }),
@@ -133,15 +126,35 @@ export function GlobalModelSheet() {
             <Text modifiers={[font({ size: 22, weight: 'bold' }), padding({ bottom: 8 })]}>
               {ROLE_TITLE[role]}
             </Text>
-            {modelOptions(currentModel).map((m) => (
+            <HStack spacing={20}>
+              <Button
+                onPress={() => setProvider(role, 'claude')}
+                label={provider === 'claude' ? '✓ Claude' : 'Claude'}
+              />
+              <Button
+                onPress={() => setProvider(role, 'codex')}
+                label={provider === 'codex' ? '✓ Codex' : 'Codex'}
+              />
+            </HStack>
+            <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED_GRAY)]}>
+              Defaults for new conversations. Open conversations keep their provider.
+            </Text>
+            {loading ? <Text>Loading models…</Text> : null}
+            {error ? (
+              <>
+                <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED_GRAY)]}>{error}</Text>
+                <Button onPress={refresh} label="Retry" />
+              </>
+            ) : null}
+            {choices.map((m) => (
               <OptionRow
-                key={m.alias}
+                key={m.id}
                 label={m.label}
-                blurb={m.blurb}
-                selected={m.alias === currentModel}
+                blurb={agentModelDescription(m, models)}
+                selected={m.id === currentModel}
                 accent={accent}
                 onPress={() => {
-                  setModel(role, m.alias);
+                  setModel(role, m.id, m);
                   close();
                 }}
               />
@@ -171,12 +184,12 @@ export function GlobalModelSheet() {
                     <Text modifiers={[font({ size: 22, weight: 'bold' }), padding({ bottom: 8 })]}>
                       Effort
                     </Text>
-                    {EFFORT_OPTIONS.map((e) => (
+                    {agentEffortChoices(selectedModel, currentEffort ?? undefined).map((e) => (
                       <OptionRow
                         key={e.value}
                         label={e.label}
                         blurb={e.blurb}
-                        selected={e.value === (currentEffort ?? 'high')}
+                        selected={e.value === (currentEffort ?? 'auto')}
                         accent={accent}
                         onPress={() => {
                           setEffort(role, e.value);

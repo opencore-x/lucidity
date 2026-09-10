@@ -9,6 +9,7 @@ import {
 } from 'node:fs';
 import {
   AGENT_MODES,
+  EFFORT_LEVELS,
   type AgentMode,
   type DaemonConfigView,
   type DaemonConfigPatch,
@@ -19,10 +20,7 @@ import {
   type DeliveryChannel,
 } from './delivery/index.js';
 
-/** Valid `--effort` levels the Claude Code CLI accepts (ascending). Unset in
- *  config leaves the CLI's own default (`high`). Note: "ultracode" is a separate
- *  multi-agent feature, not an effort level, so it is not one of these. */
-export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export { EFFORT_LEVELS };
 export type EffortLevel = (typeof EFFORT_LEVELS)[number];
 
 export const CONFIG_DIR = join(homedir(), '.lucidity');
@@ -68,6 +66,8 @@ export interface Capabilities {
 }
 
 export interface DaemonConfig {
+  chatProvider?: 'claude' | 'codex';
+  codeProvider?: 'claude' | 'codex';
   /** Lucidity API key, `luc_…`. */
   apiKey: string;
   /** API base URL. Default: `http://localhost:3001`. */
@@ -77,17 +77,13 @@ export interface DaemonConfig {
   machineName: string;
   /** Daily briefing time, 24h `HH:MM`. Default: `08:00`. */
   briefingTime: string;
-  /** Model alias for Lucid's real-time conversation — Ask Lucid and voice (and the local
-   *  `lucidity chat` CLI). Tuned for latency, since a human is waiting on it. Default `haiku`. */
+  /** Chat/voice model ID, or `default` to use the provider's current default. */
   chatModel: string;
-  /** Reasoning-effort for the chat/voice model (`--effort`). Default `low` — voice wants
-   *  the first word out fast; higher effort delays it. */
+  /** Chat/voice effort, or `auto` to omit the provider override. */
   chatEffort: EffortLevel;
-  /** Model alias for Lucid's heavy work — repo `code` turns, plus the batch jobs
-   *  (briefing, weekly review, attention board) that a human is not actively waiting on.
-   *  Tuned for depth. Default `opus`. */
+  /** Coding/batch model ID, or `default` to use the provider's current default. */
   codeModel: string;
-  /** Reasoning-effort for the coding/batch model (`--effort`). Default `high`. */
+  /** Coding/batch effort, or `auto` to omit the provider override. */
   codeEffort: EffortLevel;
   /** Optional IANA timezone for scheduling (e.g. `Asia/Kolkata`). Default: system tz. */
   timezone?: string;
@@ -241,8 +237,7 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
 
   // Two role-scoped model/effort pairs. Legacy single-model configs (`model`/`effort`
   // at top level) migrate into the CODE pair — that's where the old default lived and
-  // what a user had deliberately picked for real work — while the CHAT pair takes the
-  // fresh fast defaults, so an upgrade makes voice snappy without asking. A `str` helper
+  // what a user had deliberately picked for real work. Unset pairs defer to the provider. A `str` helper
   // reads a non-empty string field, falling back through a legacy key then a default.
   const str = (
     key: string,
@@ -257,13 +252,31 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
       ? (obj['model'] as string)
       : undefined;
 
-  const chatModel = str('chatModel', undefined, 'haiku');
-  const codeModel = str('codeModel', legacyModel, 'opus');
+  const provider = (key: string): 'claude' | 'codex' => {
+    const value = obj[key] ?? 'claude';
+    if (value !== 'claude' && value !== 'codex')
+      throw new Error(`${key} must be claude or codex.`);
+    return value;
+  };
+  const chatProvider = provider('chatProvider');
+  const codeProvider = provider('codeProvider');
+  const chatModel = str('chatModel', undefined, 'default');
+  const codeModel = str(
+    'codeModel',
+    codeProvider === 'claude' ? legacyModel : undefined,
+    'default',
+  );
 
   const legacyEffort = parseEffort(obj['effort'], 'effort');
-  const chatEffort = parseEffort(obj['chatEffort'], 'chatEffort') ?? 'low';
+  const chatEffort = parseEffort(obj['chatEffort'], 'chatEffort') ?? 'auto';
   const codeEffort =
-    parseEffort(obj['codeEffort'], 'codeEffort') ?? legacyEffort ?? 'high';
+    parseEffort(obj['codeEffort'], 'codeEffort') ?? legacyEffort ?? 'auto';
+  validateProviderEfforts({
+    chatProvider,
+    codeProvider,
+    chatEffort,
+    codeEffort,
+  });
 
   const timezone =
     typeof obj['timezone'] === 'string' && obj['timezone']
@@ -347,6 +360,8 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
     apiUrl,
     machineName,
     briefingTime,
+    chatProvider,
+    codeProvider,
     chatModel,
     chatEffort,
     codeModel,
@@ -375,6 +390,8 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
  *  patch (secrets, paths, repo allowlist) is ignored — the wire schema already excludes
  *  them, this is the authoritative second gate. `capabilities` is merged separately. */
 const EDITABLE_KEYS = [
+  'chatProvider',
+  'codeProvider',
   'chatModel',
   'chatEffort',
   'codeModel',
@@ -398,6 +415,8 @@ const EDITABLE_KEYS = [
  */
 export function configView(config: DaemonConfig): DaemonConfigView {
   return {
+    chatProvider: config.chatProvider ?? 'claude',
+    codeProvider: config.codeProvider ?? 'claude',
     chatModel: config.chatModel,
     chatEffort: config.chatEffort,
     codeModel: config.codeModel,
@@ -589,6 +608,10 @@ export function applyPatchInMemory(
   config: DaemonConfig,
   patch: DaemonConfigPatch,
 ): void {
+  if (patch.chatProvider !== undefined)
+    config.chatProvider = patch.chatProvider;
+  if (patch.codeProvider !== undefined)
+    config.codeProvider = patch.codeProvider;
   if (patch.chatModel !== undefined) config.chatModel = patch.chatModel;
   if (patch.chatEffort !== undefined) config.chatEffort = patch.chatEffort;
   if (patch.codeModel !== undefined) config.codeModel = patch.codeModel;
@@ -634,6 +657,39 @@ export function parseEffort(
     );
   }
   return value as EffortLevel;
+}
+
+/** Provider changes are atomic with valid default model/effort pairs. */
+export function normalizeProviderPatch(
+  config: DaemonConfig,
+  patch: DaemonConfigPatch,
+): DaemonConfigPatch {
+  const next = { ...patch };
+  for (const role of ['chat', 'code'] as const) {
+    const provider = next[`${role}Provider`];
+    if (provider && provider !== (config[`${role}Provider`] ?? 'claude')) {
+      next[`${role}Model`] ??= 'default';
+      next[`${role}Effort`] ??= 'auto';
+    }
+  }
+  validateProviderEfforts({ ...config, ...next });
+  return next;
+}
+
+function validateProviderEfforts(
+  config: Pick<
+    DaemonConfig,
+    'chatProvider' | 'codeProvider' | 'chatEffort' | 'codeEffort'
+  >,
+): void {
+  for (const role of ['chat', 'code'] as const) {
+    if (
+      (config[`${role}Provider`] ?? 'claude') === 'claude' &&
+      config[`${role}Effort`] === 'ultra'
+    ) {
+      throw new Error(`${role}Effort: ultra requires a supported Codex model.`);
+    }
+  }
 }
 
 /** Parse the optional `capabilities` dial (GitHub #98). Every group defaults OFF —

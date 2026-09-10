@@ -14,6 +14,8 @@ import type { AttentionBoardEntry } from '../prompts/briefing.js';
  */
 
 export interface AskInput {
+  requestId?: string;
+  onApproval?: import('../executor/types.js').ExecutorRunInput['onApproval'];
   user: Pick<User, 'name'>;
   /** The one-shot question ("Ask Lucid"). */
   prompt: string;
@@ -81,6 +83,7 @@ export interface JournalSource {
 
 /** The one surface both transports call. */
 export interface LucidHarness {
+  readonly strictResume?: boolean;
   ask(input: AskInput): Promise<HarnessReply>;
   askStream(input: AskInput): AsyncIterable<ExecutorStreamEvent>;
   briefing(input: BriefingInput): Promise<HarnessReply>;

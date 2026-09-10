@@ -1,0 +1,179 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { createRequire } from 'node:module';
+import { AsyncQueue } from './asyncQueue.js';
+import { stripUnsafeEnv } from './claudeCode.js';
+
+const require = createRequire(import.meta.url);
+
+export const CODEX_RUNTIME_VERSION = '0.153.4';
+export interface RpcMessage {
+  id?: number | string;
+  method?: string;
+  params?: Record<string, unknown>;
+  result?: unknown;
+  error?: { message: string };
+}
+export interface CodexConnection {
+  events: AsyncIterable<RpcMessage>;
+  request<T>(method: string, params: unknown): Promise<T>;
+  respond(id: number | string, result: unknown): void;
+  onRequest?: (message: RpcMessage) => Promise<unknown>;
+  close(): void;
+}
+
+export function codexSubscriptionEnv(): NodeJS.ProcessEnv {
+  const env = stripUnsafeEnv(process.env);
+  for (const key of ['OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL'])
+    delete env[key];
+  return env;
+}
+
+/** Bidirectional stdio JSON-RPC. Pending requests fail on timeout or child exit. */
+export class CodexRpc implements CodexConnection {
+  readonly events = new AsyncQueue<RpcMessage>();
+  onRequest?: (message: RpcMessage) => Promise<unknown>;
+  private child: ChildProcessWithoutNullStreams;
+  private sequence = 0;
+  private closed = false;
+  private pending = new Map<
+    number,
+    {
+      resolve: (value: unknown) => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+
+  constructor(command?: string, cwd?: string) {
+    const prefix = command
+      ? []
+      : [require.resolve('@openai/codex/bin/codex.js')];
+    this.child = spawn(
+      command ?? process.execPath,
+      [
+        ...prefix,
+        'app-server',
+        '--listen',
+        'stdio://',
+        '-c',
+        'forced_login_method="chatgpt"',
+        '-c',
+        'model_provider="openai"',
+      ],
+      {
+        cwd,
+        env: codexSubscriptionEnv(),
+        stdio: ['pipe', 'pipe', 'pipe'],
+      },
+    );
+    // Drain stderr without retaining potentially sensitive prompt/config diagnostics.
+    this.child.stderr.on('data', () => {});
+    this.child.stdin.on('error', () => {});
+    this.child.on('error', (error) =>
+      this.finish(new Error(`Cannot start Codex: ${error.message}`)),
+    );
+    this.child.on('close', (code) =>
+      this.finish(new Error(`Codex disconnected (exit ${code ?? 'signal'}).`)),
+    );
+    const lines = createInterface({ input: this.child.stdout });
+    lines.on('line', (line) => {
+      let message: RpcMessage;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        this.finish(new Error('Invalid JSON from Codex.'));
+        return;
+      }
+      if (!message || typeof message !== 'object') {
+        this.finish(new Error('Invalid response from Codex.'));
+        return;
+      }
+      if (message.method && message.id !== undefined) {
+        // Permission callbacks must not block response/notification processing.
+        void Promise.resolve()
+          .then(() => this.onRequest?.(message))
+          .then(
+            (result) =>
+              this.respond(message.id!, result ?? { decision: 'decline' }),
+            () => this.respond(message.id!, { decision: 'decline' }),
+          );
+      } else if (message.id !== undefined) {
+        const pending = this.pending.get(Number(message.id));
+        if (!pending) return;
+        this.pending.delete(Number(message.id));
+        clearTimeout(pending.timer);
+        if (message.error) pending.reject(new Error(message.error.message));
+        else pending.resolve(message.result);
+      } else if (message.method && !this.closed) this.events.push(message);
+    });
+  }
+
+  private write(value: unknown): void {
+    if (this.closed) throw new Error('Codex is disconnected.');
+    this.child.stdin.write(JSON.stringify(value) + '\n');
+  }
+  notify(method: string, params?: unknown): void {
+    this.write({ method, params });
+  }
+  respond(id: number | string, result: unknown): void {
+    if (!this.closed) this.write({ id, result });
+  }
+  request<T>(method: string, params: unknown): Promise<T> {
+    if (this.closed) return Promise.reject(new Error('Codex is disconnected.'));
+    const id = ++this.sequence;
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`Codex ${method} timed out.`));
+      }, 60_000);
+      this.pending.set(id, {
+        resolve: (value) => resolve(value as T),
+        reject,
+        timer,
+      });
+      try {
+        this.write({ id, method, params });
+      } catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(error);
+      }
+    });
+  }
+  private finish(error: Error): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (const entry of this.pending.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(error);
+    }
+    this.pending.clear();
+    this.events.end(error);
+    this.child.kill('SIGTERM');
+    const kill = setTimeout(() => {
+      if (this.child.exitCode === null) this.child.kill('SIGKILL');
+    }, 1500);
+    kill.unref();
+    this.child.once('close', () => clearTimeout(kill));
+  }
+  close(): void {
+    this.finish(new Error('Codex session closed.'));
+  }
+}
+
+export async function initializeCodex(rpc: CodexConnection): Promise<void> {
+  await rpc.request('initialize', {
+    clientInfo: { name: 'lucidity', version: '0.1.0' },
+    capabilities: { experimentalApi: false },
+  });
+  if (rpc instanceof CodexRpc) rpc.notify('initialized');
+  const auth = await rpc.request<{ account: { type: string } | null }>(
+    'account/read',
+    { refreshToken: false },
+  );
+  if (auth.account?.type !== 'chatgpt')
+    throw new Error(
+      'Codex needs ChatGPT subscription login. Run codex login on this Mac.',
+    );
+}

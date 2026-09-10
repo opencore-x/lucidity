@@ -608,3 +608,28 @@ test('sending a message from a parked client claims the room', async () => {
   assert.equal(JSON.parse(sockets[1]!.sent[0]!).id, id);
   client.close();
 });
+
+test('early sessions, approvals, and control acknowledgements route independently of the running turn', async () => {
+  const { client, socket } = await makeClient();
+  socket().open();
+  const seen: string[] = [];
+  const targetId = client.ask('hi', { ...NOOP, onSession: (id) => seen.push(id), onApproval: (a) => seen.push(a.id), onApprovalResolved: (id) => seen.push(`resolved:${id}`) });
+  const approvalId = '0190bd5e-6c3f-7abc-8def-000000000009';
+  socket().message({ type: 'session', requestId: targetId, sessionId: 'provider-bound', seq: 1 });
+  socket().message({ type: 'approval_request', requestId: targetId, id: approvalId, toolName: 'Shell', seq: 2 });
+  const permission = client.permission(targetId, approvalId, 'deny');
+  const control = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(control.kind, 'permission');
+  assert.equal(control.targetId, targetId);
+  socket().message({ type: 'approval_resolved', requestId: targetId, id: approvalId, seq: 3 });
+  socket().message({ kind: 'control', requestId: control.id, accepted: true });
+  await permission;
+  const correction = client.steer(targetId, 'correction');
+  const steering = JSON.parse(socket().sent.at(-1)!);
+  const rejected = assert.rejects(correction, /already completed/);
+  socket().message({ kind: 'control', requestId: steering.id, accepted: false, message: 'already completed' });
+  await rejected;
+  assert.deepEqual(seen, ['provider-bound', approvalId, `resolved:${approvalId}`]);
+  socket().message({ type: 'done', requestId: targetId, text: 'done', seq: 4 });
+  client.close();
+});

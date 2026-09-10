@@ -15,12 +15,14 @@ import {
   FAB_SCRIM,
   HeaderTitle,
   shareConversation,
+  promptFor,
 } from '@/components/native/lucidChat';
 import { SessionActionsMenu } from '@/components/native/SessionActionsMenu';
 import { useGitHubMarkUri, usePullRequestMarkUri } from '@/components/native/GitHubMark';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
 import { BAR_RESERVED } from '@/components/tabbar/constants';
+import { queuedWorkerMessages } from '@/lib/fleetHeal';
 import { useFleetState } from '@/hooks/useFleetContext';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -84,8 +86,12 @@ export default function WorkerScreen() {
     Object.values(fleet.state.workers)
       .filter((w) => w.repoId === workerLane?.repoId)
       .findIndex((w) => w.workerId === workerId) + 1;
-  const messages = workerLane?.messages ?? EMPTY_MESSAGES;
-  const sending = !!workerLane?.sending;
+  const pending = fleet.queued[workerId];
+  const messages = React.useMemo(() => [
+    ...(workerLane?.messages ?? EMPTY_MESSAGES),
+    ...queuedWorkerMessages(pending),
+  ], [workerLane?.messages, pending]);
+  const sending = !!workerLane?.sending || workerLane?.status === 'working';
   const composerRef = React.useRef<LucidComposerHandle>(null);
   const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode, yielded));
   const [diagOpen, setDiagOpen] = React.useState(false);
@@ -228,6 +234,9 @@ export default function WorkerScreen() {
           emptyHint=""
           placeholder="Steer this worker…"
           onSubmit={submit}
+          onSteer={(text) => fleet.steerWorker(workerId, text)}
+          onDropQueued={(id) => fleet.dropQueued(workerId, id)}
+          onResend={(id) => { if (activeRepo) fleet.sendToWorker(activeRepo, workerId, promptFor(messages, id), id); }}
           onStop={() => fleet.stopWorker(workerId)}
           sending={sending}
           composerRef={composerRef}

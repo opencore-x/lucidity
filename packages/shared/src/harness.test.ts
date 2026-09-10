@@ -12,43 +12,79 @@ const ID = '019ea7c7-8446-75fa-b6fc-41c7e7cb7204';
 const ID2 = '019ea7c7-8446-75fa-b6fc-41c7e7cb7205';
 
 test('ask request parses and defaults senderKind to human', () => {
-  const parsed = HarnessRequestSchema.parse({ id: ID, kind: 'ask', prompt: 'what now?' });
+  const parsed = HarnessRequestSchema.parse({
+    id: ID,
+    kind: 'ask',
+    prompt: 'what now?',
+  });
   assert.equal(parsed.kind, 'ask');
   assert.equal(parsed.senderKind, 'human');
 });
 
 test('briefing request needs no payload beyond the envelope', () => {
-  const parsed = HarnessRequestSchema.parse({ id: ID, kind: 'briefing', senderKind: 'agent' });
+  const parsed = HarnessRequestSchema.parse({
+    id: ID,
+    kind: 'briefing',
+    senderKind: 'agent',
+  });
   assert.equal(parsed.kind, 'briefing');
   assert.equal(parsed.senderKind, 'agent');
 });
 
 test('ask request rejects an empty prompt', () => {
-  assert.throws(() => HarnessRequestSchema.parse({ id: ID, kind: 'ask', prompt: '' }));
+  assert.throws(() =>
+    HarnessRequestSchema.parse({ id: ID, kind: 'ask', prompt: '' }),
+  );
 });
 
 test('unknown request kind is rejected', () => {
-  assert.throws(() => HarnessRequestSchema.parse({ id: ID, kind: 'delete-everything' }));
+  assert.throws(() =>
+    HarnessRequestSchema.parse({ id: ID, kind: 'delete-everything' }),
+  );
 });
 
 test('pull request carries the target turn id and defaults sinceSeq to 0', () => {
-  const parsed = HarnessRequestSchema.parse({ id: ID, kind: 'pull', targetId: ID2 });
+  const parsed = HarnessRequestSchema.parse({
+    id: ID,
+    kind: 'pull',
+    targetId: ID2,
+  });
   assert.equal(parsed.kind, 'pull');
   assert.equal(parsed.kind === 'pull' && parsed.targetId, ID2);
   assert.equal(parsed.kind === 'pull' && parsed.sinceSeq, 0);
 });
 
 test('pull request keeps an explicit sinceSeq and rejects a negative one', () => {
-  const parsed = HarnessRequestSchema.parse({ id: ID, kind: 'pull', targetId: ID2, sinceSeq: 7 });
+  const parsed = HarnessRequestSchema.parse({
+    id: ID,
+    kind: 'pull',
+    targetId: ID2,
+    sinceSeq: 7,
+  });
   assert.equal(parsed.kind === 'pull' && parsed.sinceSeq, 7);
-  assert.throws(() => HarnessRequestSchema.parse({ id: ID, kind: 'pull', targetId: ID2, sinceSeq: -1 }));
+  assert.throws(() =>
+    HarnessRequestSchema.parse({
+      id: ID,
+      kind: 'pull',
+      targetId: ID2,
+      sinceSeq: -1,
+    }),
+  );
 });
 
 test('journal response carries entries and an optional cursor', () => {
   const parsed = HarnessResponseSchema.parse({
     requestId: ID,
     kind: 'journal',
-    entries: [{ id: 'r1', kind: 'briefing', title: 'Today', body: '...', createdAt: '2026-06-29T08:00:00Z' }],
+    entries: [
+      {
+        id: 'r1',
+        kind: 'briefing',
+        title: 'Today',
+        body: '...',
+        createdAt: '2026-06-29T08:00:00Z',
+      },
+    ],
     nextBefore: '2026-06-29T08:00:00Z',
   });
   assert.equal(parsed.kind, 'journal');
@@ -56,23 +92,41 @@ test('journal response carries entries and an optional cursor', () => {
 });
 
 test('code request carries repoId + prompt (never a path)', () => {
-  const parsed = HarnessRequestSchema.parse({ id: ID, kind: 'code', repoId: 'lucidity', prompt: 'fix the flaky test' });
+  const parsed = HarnessRequestSchema.parse({
+    id: ID,
+    kind: 'code',
+    repoId: 'lucidity',
+    prompt: 'fix the flaky test',
+  });
   assert.equal(parsed.kind, 'code');
   assert.equal(parsed.kind === 'code' && parsed.repoId, 'lucidity');
 });
 
 test('code request rejects a missing repoId', () => {
-  assert.throws(() => HarnessRequestSchema.parse({ id: ID, kind: 'code', prompt: 'do a thing' }));
+  assert.throws(() =>
+    HarnessRequestSchema.parse({ id: ID, kind: 'code', prompt: 'do a thing' }),
+  );
 });
 
 test('code request carries an optional workspace mode, absent for a pre-#121 phone', () => {
-  const base = { id: ID, kind: 'code' as const, repoId: 'lucidity', prompt: 'continue' };
-  assert.equal(HarnessRequestSchema.parse(base).kind === 'code' && HarnessRequestSchema.parse(base).mode, undefined);
+  const base = {
+    id: ID,
+    kind: 'code' as const,
+    repoId: 'lucidity',
+    prompt: 'continue',
+  };
+  assert.equal(
+    HarnessRequestSchema.parse(base).kind === 'code' &&
+      HarnessRequestSchema.parse(base).mode,
+    undefined,
+  );
 
   const inPlace = HarnessRequestSchema.parse({ ...base, mode: 'in-place' });
   assert.equal(inPlace.kind === 'code' && inPlace.mode, 'in-place');
 
-  assert.throws(() => HarnessRequestSchema.parse({ ...base, mode: 'wherever' }));
+  assert.throws(() =>
+    HarnessRequestSchema.parse({ ...base, mode: 'wherever' }),
+  );
 });
 
 test('code request carries the branch the phone expects, for the daemon to check', () => {
@@ -87,7 +141,7 @@ test('code request carries the branch the phone expects, for the daemon to check
   assert.equal(parsed.kind === 'code' && parsed.expectedBranch, 'feature/wip');
 });
 
-test('repos response carries each repo\'s live branch and in-place stance', () => {
+test("repos response carries each repo's live branch and in-place stance", () => {
   const parsed = HarnessResponseSchema.parse({
     requestId: ID,
     kind: 'repos',
@@ -97,7 +151,10 @@ test('repos response carries each repo\'s live branch and in-place stance', () =
     ],
   });
   assert.equal(parsed.kind === 'repos' && parsed.repos[0]?.branch, 'main');
-  assert.equal(parsed.kind === 'repos' && parsed.repos[1]?.allowInPlace, undefined);
+  assert.equal(
+    parsed.kind === 'repos' && parsed.repos[1]?.allowInPlace,
+    undefined,
+  );
 });
 
 test('approval request/response round-trip with a decision', () => {
@@ -110,9 +167,19 @@ test('approval request/response round-trip with a decision', () => {
     cwd: '/repo',
   });
   assert.equal(req.toolName, 'Bash');
-  const res = ApprovalResponseSchema.parse({ type: 'approval_response', id: ID, decision: 'allow' });
+  const res = ApprovalResponseSchema.parse({
+    type: 'approval_response',
+    id: ID,
+    decision: 'allow',
+  });
   assert.equal(res.decision, 'allow');
-  assert.throws(() => ApprovalResponseSchema.parse({ type: 'approval_response', id: ID, decision: 'maybe' }));
+  assert.throws(() =>
+    ApprovalResponseSchema.parse({
+      type: 'approval_response',
+      id: ID,
+      decision: 'maybe',
+    }),
+  );
 });
 
 test('stream events discriminate delta, tool_call, done, error', () => {
@@ -124,4 +191,25 @@ test('stream events discriminate delta, tool_call, done, error', () => {
   ]) {
     assert.equal(HarnessStreamEventSchema.parse(evt).type, evt.type);
   }
+});
+
+test('model discovery metadata survives the shared wire parser', () => {
+  const model = {
+    id: 'future',
+    label: 'Future',
+    efforts: ['low'],
+    resolvedId: 'future-v2',
+    description: 'Available now',
+    isDefault: true,
+    defaultEffort: 'low',
+    upgrade: 'future-v3',
+  };
+  const parsed = HarnessResponseSchema.parse({
+    kind: 'models',
+    requestId: ID,
+    provider: 'codex',
+    models: [model],
+  });
+  assert.equal(parsed.kind, 'models');
+  if (parsed.kind === 'models') assert.deepEqual(parsed.models, [model]);
 });

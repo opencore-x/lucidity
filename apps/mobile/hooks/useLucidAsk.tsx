@@ -24,6 +24,7 @@ import { useChatEventSink, useTypingExpiry } from '@/hooks/useConversations';
 import type { ComposerImage } from '@/lib/imageAttachments';
 
 export interface AskMessage {
+  approvals?: { id: string; requestId: string; toolName: string; toolInput?: Record<string, unknown>; cwd?: string }[];
   id: string;
   /** 'notice' is a transcript marker rather than a turn: no request, no state, nothing sent to
    *  the daemon. Every streaming and recovery path filters on `role === 'lucid'`, so a notice is
@@ -603,6 +604,11 @@ function useLucidAskState() {
               prev[session] === branch ? prev : { ...prev, [session]: branch }
             );
         },
+        onSession: (sessionId, seq) => {
+          sessionIdsRef.current = { ...sessionIdsRef.current, [session]: sessionId };
+          setSessionIds((prev) => ({ ...prev, [session]: sessionId }));
+          patch((m) => ({ ...m, lastSeq: seq ?? m.lastSeq }));
+        },
         onDone: (full, meta) => {
           flush();
           patch((m) => {
@@ -622,6 +628,7 @@ function useLucidAskState() {
               text: summary,
               log,
               state: 'done',
+              approvals: undefined,
               freshStart: meta.freshStart || undefined,
             };
           });
@@ -644,9 +651,16 @@ function useLucidAskState() {
           }
           settleTurnRef.current(session, lucidId);
         },
+        onApproval: (approval, seq) => {
+          flush();
+          patch((m) => ({ ...prep(m), lastSeq: seq ?? m.lastSeq, approvals: [...(m.approvals ?? []).filter((a) => a.id !== approval.id), approval] }));
+        },
+        onApprovalResolved: (id, seq) => {
+          patch((m) => ({ ...m, lastSeq: seq ?? m.lastSeq, approvals: m.approvals?.filter((a) => a.id !== id) }));
+        },
         onCancelled: () => {
           flush();
-          patch((m) => ({ ...prep(m), state: 'cancelled' }));
+          patch((m) => ({ ...prep(m), state: 'cancelled', approvals: undefined }));
           settleTurnRef.current(session, lucidId);
         },
         // A drop/timeout mid-turn — keep the partial reply and mark it recoverable so the
@@ -1182,6 +1196,14 @@ function useLucidAskState() {
     [openRepo]
   );
 
+  const steer = React.useCallback(async (session: string, text: string): Promise<void> => {
+    const client = clientRef.current;
+    const active = sessions[session]?.findLast((message) => message.role === 'lucid' && (message.state === 'streaming' || message.state === 'interrupted'));
+    if (!client || !active?.requestId) throw new Error('There is no active turn to correct.');
+    await client.steer(active.requestId, text);
+    setSessions((previous) => ({ ...previous, [session]: [...(previous[session] ?? []), { id: `u-${Date.now()}-steer`, role: 'user', text }] }));
+  }, [sessions]);
+
   // A fresh object literal here would re-render every `useLucid()` consumer on every streamed
   // token — including the chat tab you aren't looking at, which stays mounted. The callbacks
   // below are already useCallback-stable, so only real state changes propagate.
@@ -1215,6 +1237,7 @@ function useLucidAskState() {
       briefing,
       reconnect,
       stop,
+      steer,
       dropQueued,
       queuedTurns,
       closeSession,
@@ -1253,6 +1276,7 @@ function useLucidAskState() {
       briefing,
       reconnect,
       stop,
+      steer,
       dropQueued,
       queuedTurns,
       closeSession,

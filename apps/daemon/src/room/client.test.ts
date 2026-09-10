@@ -885,3 +885,12 @@ test('needsRedial → never double-dials or fights a stopped client', () => {
   assert.equal(needsRedial({ stopped: false, readyState: undefined, reconnectPending: true }), false);
   assert.equal(needsRedial({ stopped: true, readyState: undefined, reconnectPending: false }), false);
 });
+
+test('cancel reaches a provider-owned worker without queuing behind its conductor', async () => {
+  const { AgentControls } = await import('../agentControls.js');
+  const { deps } = harness();
+  const cancelled: string[] = [];
+  deps.controls = new AgentControls([{ name: 'worker-provider', run: async () => ({ text: '' }), interrupt: async (id) => { cancelled.push(id); return true; } }]);
+  await dispatchRequest(JSON.stringify({ id: rid(900), kind: 'cancel', targetId: rid(901) }), deps);
+  assert.deepEqual(cancelled, [rid(901)]);
+});

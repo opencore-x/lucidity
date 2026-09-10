@@ -1,3 +1,5 @@
+import type { AgentControls } from '../agentControls.js';
+import type { AgentProvider, ExecutorModel } from '@lucidity/runtime';
 import { WebSocket } from 'ws';
 import { HarnessRequestSchema } from '@lucidity/shared';
 import type {
@@ -44,6 +46,9 @@ import { writeVoiceDiagBundle } from './voiceDiag.js';
 const BOARD_CACHE_MS = 15 * 60 * 1000;
 
 const STREAM_EVENT_TYPES = new Set([
+  'session',
+  'approval_request',
+  'approval_resolved',
   'delta',
   'tool_call',
   'done',
@@ -118,6 +123,8 @@ export interface RepoInfo {
 }
 
 export interface DispatchDeps {
+  controls?: AgentControls;
+  models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
   harness: LucidHarness;
   askContext: () => Promise<AskContext>;
   briefingContext: () => Promise<BriefingContext>;
@@ -187,7 +194,8 @@ function sendStreamEvent(
   ev: ExecutorStreamEvent,
   freshStart = false,
 ): void {
-  if (ev.type === 'delta') send({ type: 'delta', requestId, text: ev.text });
+  if (ev.type === 'session') send({ type: 'session', requestId, sessionId: ev.sessionId });
+  else if (ev.type === 'delta') send({ type: 'delta', requestId, text: ev.text });
   else if (ev.type === 'tool_call')
     send({ type: 'tool_call', requestId, name: ev.name, phase: ev.phase });
   else
@@ -275,6 +283,23 @@ export async function dispatchRequest(
     return;
   }
 
+  if (req.kind === 'steer' || req.kind === 'permission') {
+    const control = req;
+    const result = deps.controls
+      ? await deps.controls.once(req.id, JSON.stringify(req), async () => {
+          if (control.kind === 'steer') await deps.controls!.steer(control.targetId, control.prompt);
+          else deps.controls!.approve(control.targetId, control.approvalId, control.decision === 'allow');
+        })
+      : { accepted: false, message: 'Live controls are unavailable on this daemon.' };
+    send({ kind: 'control', requestId: req.id, ...result });
+    return;
+  }
+  if (req.kind === 'models') {
+    try { send({ kind: 'models', requestId: req.id, provider: req.provider, models: await deps.models?.(req.provider) ?? [] }); }
+    catch (error) { send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'Model discovery failed.' }); }
+    return;
+  }
+
   if (req.kind === 'cancel') {
     const controller = inFlight?.get(req.targetId);
     if (controller) {
@@ -282,6 +307,9 @@ export async function dispatchRequest(
       // Route through `send` so the terminal is logged (shares the turn's seq counter,
       // landing at maxSeq+1) — a later pull then sees a settled turn.
       send({ type: 'cancelled', requestId: req.targetId });
+    } else {
+      // Conductor workers have provider-owned request IDs, separate from the parent lane.
+      await deps.controls?.interrupt(req.targetId);
     }
     return;
   }
@@ -340,6 +368,8 @@ export async function dispatchRequest(
           ...(await askContext()),
           prompt: req.prompt,
           images: req.images,
+          requestId: req.id,
+          onApproval: deps.controls ? (approval: import('@lucidity/runtime').ExecutorApproval) => deps.controls!.request(req.id, approval, signal, send) : undefined,
           signal,
         };
         if (req.stream) {
@@ -368,7 +398,8 @@ export async function dispatchRequest(
                   deadlineMs: deps.resumeDeadlineMs ?? RESUME_FIRST_OUTPUT_MS,
                   // A resume that errors before output (session pruned, or created under a
                   // different cwd) is a dead handle, not a real failure — fall through to fresh.
-                  recoverErrors: true,
+                  recoverErrors: !harness.strictResume,
+                  strict: harness.strictResume,
                 },
               )
             : false;
@@ -584,11 +615,14 @@ export async function dispatchRequest(
     deps.telemetry?.record('dispatch-error', message, req.id);
     send({ type: 'error', requestId: req.id, message });
   } finally {
+    deps.controls?.end(req.id);
     inFlight?.delete(req.id);
   }
 }
 
 export interface RoomClientOptions {
+  controls?: AgentControls;
+  models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
   config: DaemonConfig;
   harness: LucidHarness;
   vault: Vault;
@@ -874,6 +908,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         : data.toString();
       void dispatchRequest(raw, {
         harness,
+        controls: opts.controls,
+        models: opts.models,
         askContext,
         briefingContext,
         send: turnSend,

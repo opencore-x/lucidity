@@ -46,11 +46,11 @@ test('loadConfig: notesPath expands ~ and stays distinct from the memory vaultPa
   });
 });
 
-test('loadConfig: effort pairs default (chat=low, code=high), are honored and validated', () => {
+test('loadConfig: effort pairs defer to the provider by default, are honored and validated', () => {
   withConfig({ apiKey: 'luc_test' }, (path) => {
     const cfg = loadConfig(path);
-    assert.equal(cfg.chatEffort, 'low', 'chat defaults to the fast level');
-    assert.equal(cfg.codeEffort, 'high', 'code defaults to the balanced level');
+    assert.equal(cfg.chatEffort, 'auto', 'chat defers to provider effort');
+    assert.equal(cfg.codeEffort, 'auto', 'code defers to provider effort');
   });
   withConfig(
     { apiKey: 'luc_test', chatEffort: 'medium', codeEffort: 'xhigh' },
@@ -219,23 +219,31 @@ test('configView: redacts secrets — apiKey/oauthToken never leave, only hasOau
       assert.equal('oauthToken' in view, false, 'oauthToken is not exposed');
       assert.equal(view.hasOauthToken, true);
       assert.equal(view.codeEffort, 'xhigh');
-      assert.equal(view.codeModel, 'opus', 'default coding model surfaced');
-      assert.equal(view.chatModel, 'haiku', 'default chat model surfaced');
+      assert.equal(
+        view.codeModel,
+        'default',
+        'provider default coding model surfaced',
+      );
+      assert.equal(
+        view.chatModel,
+        'default',
+        'provider default chat model surfaced',
+      );
     },
   );
 });
 
-test('loadConfig: legacy top-level model/effort migrate into the coding pair; chat takes fast defaults', () => {
+test('loadConfig: legacy top-level model/effort migrate into the coding pair; chat uses provider defaults', () => {
   withConfig({ apiKey: 'luc_test', model: 'sonnet', effort: 'max' }, (path) => {
     const view = configView(loadConfig(path));
     assert.equal(view.codeModel, 'sonnet', 'legacy model → codeModel');
     assert.equal(view.codeEffort, 'max', 'legacy effort → codeEffort');
     assert.equal(
       view.chatModel,
-      'haiku',
-      'chat keeps the fast default, not the legacy model',
+      'default',
+      'chat uses the provider default, preserving the legacy coding model',
     );
-    assert.equal(view.chatEffort, 'low', 'chat keeps the fast default effort');
+    assert.equal(view.chatEffort, 'auto', 'chat uses the provider effort');
   });
 });
 
@@ -250,8 +258,8 @@ test('persistNormalizedConfig: rewrites a legacy config to the two-model schema 
       assert.equal('effort' in raw, false, 'legacy effort dropped');
       assert.equal(raw.codeModel, 'sonnet', 'legacy model → codeModel');
       assert.equal(raw.codeEffort, 'max', 'legacy effort → codeEffort');
-      assert.equal(raw.chatModel, 'haiku');
-      assert.equal(raw.chatEffort, 'low');
+      assert.equal(raw.chatModel, 'default');
+      assert.equal(raw.chatEffort, 'auto');
       assert.equal(raw.agentMode, 'auto', 'unrelated keys preserved');
       assert.equal(raw.apiKey, 'luc_test', 'secret preserved');
       if (process.platform !== 'win32') {
@@ -270,8 +278,8 @@ test('persistNormalizedConfig: rewrites a legacy config to the two-model schema 
 test('configView: defaults + absent timezone/notesPath surface as expected (JSON-safe)', () => {
   withConfig({ apiKey: 'luc_test' }, (path) => {
     const view = configView(loadConfig(path));
-    assert.equal(view.chatEffort, 'low');
-    assert.equal(view.codeEffort, 'high');
+    assert.equal(view.chatEffort, 'auto');
+    assert.equal(view.codeEffort, 'auto');
     assert.equal(view.timezone, null);
     assert.equal(view.notesPath, null);
     assert.equal(view.hasOauthToken, false);
@@ -376,6 +384,26 @@ test('applyPatchInMemory: mutates live + boot-wired fields; capabilities shallow
         cfg.capabilities,
         { tasks: true, memory: false, connected: false },
         'memory/connected preserved',
+      );
+    },
+  );
+});
+
+test('Codex supports ultra and provider changes replace incompatible defaults atomically', async () => {
+  const { normalizeProviderPatch } = await import('./config.js');
+  withConfig(
+    { apiKey: 'luc_test', codeProvider: 'codex', codeEffort: 'ultra' },
+    (path) => {
+      const config = loadConfig(path);
+      assert.equal(config.codeModel, 'default');
+      assert.equal(config.codeEffort, 'ultra');
+      assert.deepEqual(
+        normalizeProviderPatch(config, { codeProvider: 'claude' }),
+        { codeProvider: 'claude', codeModel: 'default', codeEffort: 'auto' },
+      );
+      assert.throws(
+        () => normalizeProviderPatch(config, { chatEffort: 'ultra' }),
+        /chatEffort/,
       );
     },
   );

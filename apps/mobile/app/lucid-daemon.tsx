@@ -1,3 +1,10 @@
+import {
+  agentModelChoices,
+  agentEffortChoices,
+  effortForModel,
+  findAgentModel,
+} from '@/lib/agentModels';
+import { useAgentModels } from '@/hooks/useAgentModels';
 import * as React from 'react';
 import { Alert, useWindowDimensions } from 'react-native';
 import {
@@ -23,9 +30,6 @@ import {
   labelsHidden,
 } from '@/lib/ui/modifiers';
 import {
-  CLAUDE_MODEL_OPTIONS,
-  EFFORT_OPTIONS,
-  claudeModelLabel,
   DELIVERY_CHANNELS,
   type DaemonConfigView,
   type DaemonConfigPatch,
@@ -46,19 +50,13 @@ const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frid
 const WORKSPACE_FOOTER =
   'Where Lucid codes in a repo you haven’t chosen for yet. Solo continues the work you left uncommitted on your computer, on the branch you have checked out, and leaves its changes uncommitted for you to review. Squad puts every task on its own worker, on its own branch, away from your files. Change any single repo from the menu under its name on the Code tab; sessions already open keep the workspace they started in.';
 
-/** The model aliases surfaced in the picker; the daemon accepts any string, so a machine set to
- *  something off-list gets it spliced in so the picker still reflects truth. */
-function modelChoices(current: string): string[] {
-  return Array.from(new Set([...CLAUDE_MODEL_OPTIONS.map((m) => m.alias), current]));
-}
-
 /** A plain-language read on the model+effort duo's character — the "hint line" under each card,
  *  so the pairing (fast/shallow vs slow/deep) is legible without knowing the internals. It
  *  recomputes as either dial moves. */
 function pairHint(model: string, effort: string): string {
   const fastModel = model === 'haiku';
   const slowModel = model === 'opus';
-  const heavy = effort === 'xhigh' || effort === 'max';
+  const heavy = effort === 'xhigh' || effort === 'max' || effort === 'ultra';
   const light = effort === 'low' || effort === 'medium';
   if (fastModel && light) return 'Answers fast — best for a real-time voice back-and-forth.';
   if (slowModel && heavy) return 'The most thorough, but the slowest to start replying.';
@@ -77,7 +75,14 @@ const RESTART_POLL_TRIES = 12; // ~36s of retries before we ask the user to refr
  *  so an optimistic merge onto the full config view stays type-safe. */
 type LivePatch = Pick<
   DaemonConfigPatch,
-  'chatModel' | 'chatEffort' | 'codeModel' | 'codeEffort' | 'reflect' | 'allowInPlace'
+  | 'chatProvider'
+  | 'codeProvider'
+  | 'chatModel'
+  | 'chatEffort'
+  | 'codeModel'
+  | 'codeEffort'
+  | 'reflect'
+  | 'allowInPlace'
 >;
 
 /** The subset of restart-wired fields the screen edits as a deferred draft (committed on
@@ -206,8 +211,7 @@ export default function LucidDaemonScreen() {
    * Not platform-specific, though the Android emulator is where it turned up — its room drops
    * often enough to hit it on nearly every visit.
    */
-  const failure =
-    error || (!loading && !config ? "Lucid didn't respond." : null);
+  const failure = error || (!loading && !config ? "Lucid didn't respond." : null);
 
   // After a restart-inducing save, the phone's socket stays up but the daemon peer drops
   // and rejoins the room — so poll getConfig until it answers (or we give up and let the
@@ -367,17 +371,35 @@ export default function LucidDaemonScreen() {
             <ModelCard
               title="Chat & Voice"
               blurb="Powers Ask Lucid and voice — the replies you wait on."
+              provider={config.chatProvider ?? 'claude'}
+              onProvider={(provider) =>
+                commitLive({ chatProvider: provider, chatModel: 'default', chatEffort: 'auto' })
+              }
               model={config.chatModel}
               effort={config.chatEffort}
-              onModel={(a) => commitLive({ chatModel: a })}
+              onModel={(a, effort) =>
+                commitLive({
+                  chatModel: a,
+                  ...(effort ? { chatEffort: effort as DaemonConfigView['chatEffort'] } : {}),
+                })
+              }
               onEffort={(v) => commitLive({ chatEffort: v as DaemonConfigView['chatEffort'] })}
             />
             <ModelCard
               title="Coding"
               blurb="Powers repo coding turns, plus the daily briefing and weekly review."
+              provider={config.codeProvider ?? 'claude'}
+              onProvider={(provider) =>
+                commitLive({ codeProvider: provider, codeModel: 'default', codeEffort: 'auto' })
+              }
               model={config.codeModel}
               effort={config.codeEffort}
-              onModel={(a) => commitLive({ codeModel: a })}
+              onModel={(a, effort) =>
+                commitLive({
+                  codeModel: a,
+                  ...(effort ? { codeEffort: effort as DaemonConfigView['codeEffort'] } : {}),
+                })
+              }
               onEffort={(v) => commitLive({ codeEffort: v as DaemonConfigView['chatEffort'] })}
             />
 
@@ -624,6 +646,8 @@ export default function LucidDaemonScreen() {
  *  that combines the role blurb with a live {@link pairHint}. Both dials apply live (no restart);
  *  the menus show friendly, versioned labels ("Opus 4.8", "Extra") while writing the raw alias. */
 function ModelCard({
+  provider,
+  onProvider,
   title,
   blurb,
   model,
@@ -631,31 +655,60 @@ function ModelCard({
   onModel,
   onEffort,
 }: {
+  provider: 'claude' | 'codex';
+  onProvider: (provider: 'claude' | 'codex') => void;
   title: string;
   blurb: string;
   model: string;
   effort: string;
-  onModel: (alias: string) => void;
+  onModel: (alias: string, effort?: string) => void;
   onEffort: (value: string) => void;
 }) {
+  const { models, error, loading, refresh } = useAgentModels(provider);
+  const choices = agentModelChoices(models, model);
+  const selectedModel = findAgentModel(models, model);
   return (
     <Section
       title={title}
       footer={
         <Text>
-          {blurb} {pairHint(model, effort)}
+          {blurb} {pairHint(model, effort)} Defaults apply to new conversations; existing
+          conversations keep their provider. {loading ? 'Loading models…' : error}
         </Text>
       }>
+      {error ? <Button onPress={refresh} label="Retry model discovery" /> : null}
+      <HStack>
+        <Text>Provider</Text>
+        <Spacer />
+        <Picker
+          selection={provider}
+          onSelectionChange={(value) => {
+            if (value !== provider) onProvider(value as 'claude' | 'codex');
+          }}
+          modifiers={[pickerStyle('menu')]}>
+          <Text modifiers={[tag('claude')]}>Claude</Text>
+          <Text modifiers={[tag('codex')]}>Codex</Text>
+        </Picker>
+      </HStack>
       <HStack>
         <Text>Model</Text>
         <Spacer />
         <Picker
           selection={model}
-          onSelectionChange={(v) => onModel(String(v))}
+          onSelectionChange={(v) => {
+            onModel(
+              String(v),
+              effortForModel(
+                findAgentModel(models, String(v)),
+                effort as DaemonConfigView['chatEffort']
+              )
+            );
+          }}
           modifiers={[pickerStyle('menu')]}>
-          {modelChoices(model).map((a) => (
-            <Text key={a} modifiers={[tag(a)]}>
-              {claudeModelLabel(a)}
+          {choices.map((option) => (
+            <Text key={option.id} modifiers={[tag(option.id)]}>
+              {option.label}
+              {option.isDefault ? ' · Recommended' : ''}
             </Text>
           ))}
         </Picker>
@@ -667,7 +720,7 @@ function ModelCard({
           selection={effort}
           onSelectionChange={(v) => onEffort(String(v))}
           modifiers={[pickerStyle('menu')]}>
-          {EFFORT_OPTIONS.map((e) => (
+          {agentEffortChoices(selectedModel, effort).map((e) => (
             <Text key={e.value} modifiers={[tag(e.value)]}>
               {e.label}
             </Text>

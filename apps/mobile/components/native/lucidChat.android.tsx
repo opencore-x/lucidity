@@ -5,6 +5,7 @@ import {
   Easing,
   Image as RNImage,
   Keyboard,
+  Alert,
   Modal,
   Pressable,
   ScrollView,
@@ -33,6 +34,7 @@ import { useTabBarStore } from '@/stores/tabBarStore';
 import { COLORS } from '@/lib/theme';
 import { ANDROID_ACCENT, SURFACES } from '@/lib/androidTheme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
+import { getSharedRoomClient } from '@/lib/roomClient';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import type { ComposerImage } from '@/lib/imageAttachments';
 
@@ -676,6 +678,31 @@ function DiffBlock({ diff, dark }: { diff: string; dark: boolean }) {
   );
 }
 
+function ApprovalCard({ approval, dark }: { approval: NonNullable<AskMessage['approvals']>[number]; dark: boolean }) {
+  const [pending, setPending] = React.useState(false);
+  const decide = async (decision: 'allow' | 'deny') => {
+    if (pending) return;
+    setPending(true);
+    try {
+      const client = getSharedRoomClient();
+      if (!client) throw new Error('Connect to Lucid to respond.');
+      await client.permission(approval.requestId, approval.id, decision);
+    } catch (error) {
+      Alert.alert('Permission not sent', error instanceof Error ? error.message : 'Please try again.');
+    } finally { setPending(false); }
+  };
+  const color = dark ? '#FFFFFF' : '#000000';
+  return <View style={{ padding: 12, gap: 8 }}>
+    <Text style={{ color, fontWeight: '600' }}>{`Allow ${approval.toolName}?`}</Text>
+    {approval.cwd ? <Text style={{ color }}>{approval.cwd}</Text> : null}
+    <Text style={{ color, fontFamily: 'monospace', fontSize: 12 }}>{JSON.stringify(approval.toolInput ?? {}, null, 2)}</Text>
+    <View style={{ flexDirection: 'row', gap: 24 }}>
+      <Pressable accessibilityRole="button" disabled={pending} onPress={() => void decide('deny')} style={{ padding: 12 }}><Text style={{ color }}>Deny</Text></Pressable>
+      <Pressable accessibilityRole="button" disabled={pending} onPress={() => void decide('allow')} style={{ padding: 12 }}><Text style={{ color }}>Allow once</Text></Pressable>
+    </View>
+  </View>;
+}
+
 const LucidBubble = React.memo(function LucidBubble({
   msg,
   scheme,
@@ -690,7 +717,7 @@ const LucidBubble = React.memo(function LucidBubble({
   onTap?: () => void;
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
-  const hasBody = !!msg.text || hasTools;
+  const hasBody = !!msg.text || hasTools || !!msg.approvals?.length;
   const working = msg.state === 'streaming';
   // A turn that ended abnormally (connection dropped, cut off, or a real error) — its partial
   // content is rendered normally (markdown), followed by a calm TurnStatus line.
@@ -763,6 +790,7 @@ const LucidBubble = React.memo(function LucidBubble({
       scheme={scheme}
       onTap={onTap}>
       <View style={styles.leadingColumn}>
+        {working ? msg.approvals?.map((approval) => <ApprovalCard key={approval.id} approval={approval} dark={dark} />) : null}
         {msg.freshStart ? (
           // The daemon couldn't resume the prior session and answered fresh — this reply has no
           // memory of earlier turns. Say so plainly rather than let the context loss be silent.
@@ -1043,6 +1071,7 @@ export function ChatSurface({
   emptyNote,
   placeholder,
   onSubmit,
+  onSteer,
   onStop,
   onChangeText,
   sending,
@@ -1067,6 +1096,7 @@ export function ChatSurface({
   /** Required unless `readOnly` — there's no composer to place it in. */
   placeholder?: string;
   onSubmit?: (text: string, images?: ComposerImage[]) => void;
+  onSteer?: (text: string) => Promise<void>;
   onStop?: () => void;
   /**
    * Render the transcript alone: no composer, no queue strip, no interrupt fabs (#326).
@@ -1625,6 +1655,7 @@ export function ChatSurface({
                 ref={composerRef!}
                 placeholder={placeholder ?? ''}
                 onSubmit={onSubmit ?? (() => {})}
+                onSteer={sending ? onSteer : undefined}
                 onChangeText={onChangeText}
                 voice={voice}
                 role={composerRole}

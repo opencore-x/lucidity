@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { healLanes, CUT_OFF_NOTE, LOST_DETAIL } from './fleetHeal.js';
+import { healLanes, queuedWorkerMessages, CUT_OFF_NOTE, LOST_DETAIL } from './fleetHeal.js';
 import type { WorkerLane } from '@/hooks/useFleet';
 
 // What a relaunch does to the board. The daemon outlives the app, so these lanes describe work
@@ -149,4 +149,17 @@ test('a lane off disk without its chat degrades instead of throwing', () => {
   const out = healLanes(broken);
   assert.deepEqual(out['w-1']!.messages, []);
   assert.equal(out['w-1']!.title, 'CSV export');
+});
+
+test('queued worker input survives a restart as an explicit unsent message without losing provider affinity', () => {
+  const original = lane({ resume: 'provider-session', messages: [{ id: 'live', role: 'lucid', text: 'working', state: 'streaming' }] });
+  const queued = queuedWorkerMessages([{ id: 'next', repoId: 'repo-1', prompt: 'next change' }]);
+  const snapshot = JSON.parse(JSON.stringify({ 'w-1': { ...original, messages: [...original.messages, ...queued] } }));
+  const restored = healLanes(snapshot)['w-1']!;
+  assert.equal(original.messages.length, 1, 'the active reply buffer did not absorb the queued bubble');
+  assert.equal(restored.resume, 'provider-session');
+  assert.equal(restored.messages.at(-2)!.text, 'next change');
+  assert.equal(restored.messages.at(-1)!.state, 'incomplete');
+  assert.match(restored.messages.at(-1)!.note!, /not sent/);
+  assert.ok(!restored.messages.some((message) => message.state === 'queued' || message.state === 'streaming'));
 });

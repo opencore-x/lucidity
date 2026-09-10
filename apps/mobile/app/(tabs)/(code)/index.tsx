@@ -150,6 +150,7 @@ export default function CodeScreen() {
     reconnect,
     stop,
     dropQueued,
+    steer,
     closeSession,
     clearSession,
     cloneRepo,
@@ -636,6 +637,7 @@ export default function CodeScreen() {
                 : 'Pick a repo…'
             }
             onSubmit={submit}
+            onSteer={activeRepo && !showBoard ? (text) => steer(activeRepo, text) : undefined}
             onChangeText={(t) => {
               if (activeRepo != null) draftsRef.current[activeRepo] = t;
             }}

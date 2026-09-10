@@ -43,7 +43,7 @@ function daemonEntry(): string {
   return join(dirname(fileURLToPath(import.meta.url)), 'index.js');
 }
 
-/** PATH baked into the LaunchAgent so `node` and `claude` resolve under launchd. */
+/** PATH for user tools under launchd. Provider runtimes come from pinned packages. */
 function buildPath(nodeBin: string, claudeBin: string | null): string {
   const dirs = [
     dirname(nodeBin),
@@ -156,9 +156,7 @@ export function installAgent(): void {
   const nodeBin = process.execPath;
   const entry = daemonEntry();
   const claudeBin = which('claude');
-  if (!claudeBin) {
-    console.error('[install] warning: `claude` not found on PATH now; baking common dirs into the agent PATH. Ensure Claude Code is installed before the first scheduled run.');
-  }
+
 
   mkdirSync(dirname(PLIST_PATH), { recursive: true });
   mkdirSync(LOGS_DIR, { recursive: true });

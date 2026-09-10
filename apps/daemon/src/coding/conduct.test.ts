@@ -500,3 +500,24 @@ test('integrate phase: a worker that never committed is left waiting, not delive
     rmSync(baseDir, { recursive: true, force: true });
   }
 });
+
+test('an individually interrupted worker is never delivered as a completed PR', async () => {
+  const repo = initRepo();
+  const baseDir = tmpBase();
+  try {
+    const events: any[] = [];
+    let opened = false;
+    await runConductTurn(
+      { id: IDS[0]!, repoId: 'osm', phase: 'run', prompt: 'test', plan: plan(), ephemeral: true },
+      {
+        repos: [{ id: 'osm', path: repo }], executor: fakeExecutor(''), baseDir,
+        send: (event) => events.push(event),
+        runWorker: async (req, deps) => { deps.send({ type: 'cancelled', requestId: req.id }); },
+        openPr: async () => { opened = true; return { url: 'unexpected' }; },
+      },
+    );
+    assert.equal(opened, false);
+    assert.equal(events.filter((event) => event.type === 'worker_status' && event.detail === 'Stopped').length, 2);
+    assert.equal(events.find((event) => event.type === 'fleet_done').delivered, 0);
+  } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
+});

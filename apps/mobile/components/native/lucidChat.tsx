@@ -9,6 +9,7 @@ import {
   ScrollView as RNScrollView,
   useWindowDimensions,
   Keyboard,
+  Alert,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { speakAloud, speakAndDiagnose, stopAloud, useAloudSpeaking } from '@/lib/voice/tts/speaker';
@@ -86,6 +87,7 @@ import type { ModelRole } from '@/stores/daemonConfigStore';
 import { useTabBarStore } from '@/stores/tabBarStore';
 import { COLORS } from '@/lib/theme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
+import { getSharedRoomClient } from '@/lib/roomClient';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { scheduleOnUI } from 'react-native-worklets';
@@ -721,6 +723,32 @@ function DiffBlock({ diff, dark }: { diff: string; dark: boolean }) {
   );
 }
 
+function ApprovalCard({ approval }: { approval: NonNullable<AskMessage['approvals']>[number] }) {
+  const [pending, setPending] = React.useState(false);
+  const decide = async (decision: 'allow' | 'deny') => {
+    if (pending) return;
+    setPending(true);
+    try {
+      const client = getSharedRoomClient();
+      if (!client) throw new Error('Connect to Lucid to respond.');
+      await client.permission(approval.requestId, approval.id, decision);
+    } catch (error) {
+      Alert.alert('Permission not sent', error instanceof Error ? error.message : 'Please try again.');
+    } finally { setPending(false); }
+  };
+  return (
+    <VStack alignment="leading" spacing={8} modifiers={[padding({ all: 12 }), fullWidthLeading]}>
+      <UIText modifiers={[font({ size: 16, weight: 'semibold' })]}>{`Allow ${approval.toolName}?`}</UIText>
+      {approval.cwd ? <UIText modifiers={[font({ size: 12 }), foregroundStyle(MUTED)]}>{approval.cwd}</UIText> : null}
+      <UIText modifiers={[font({ size: 12, design: 'monospaced' })]}>{JSON.stringify(approval.toolInput ?? {}, null, 2)}</UIText>
+      <HStack spacing={24} modifiers={[disabled(pending)]}>
+        <Button label="Deny" onPress={() => void decide('deny')} />
+        <Button label="Allow once" onPress={() => void decide('allow')} />
+      </HStack>
+    </VStack>
+  );
+}
+
 const LucidBubble = React.memo(function LucidBubble({
   msg,
   dark,
@@ -731,7 +759,7 @@ const LucidBubble = React.memo(function LucidBubble({
   onResend?: (lucidId: string) => void;
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
-  const hasBody = !!msg.text || hasTools;
+  const hasBody = !!msg.text || hasTools || !!msg.approvals?.length;
   const working = msg.state === 'streaming';
   // A turn that ended abnormally (connection dropped, cut off, or a real error) — its partial
   // content is rendered normally (markdown), followed by a calm TurnStatus line.
@@ -806,6 +834,7 @@ const LucidBubble = React.memo(function LucidBubble({
   return (
     <CopyContextMenu text={copyText} speakText={msg.text || undefined} dark={dark}>
       <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading]}>
+        {working ? msg.approvals?.map((approval) => <ApprovalCard key={approval.id} approval={approval} />) : null}
         {msg.freshStart ? (
           // The daemon couldn't resume the prior session and answered fresh — this reply has no
           // memory of earlier turns. Say so plainly rather than let the context loss be silent.
@@ -1105,6 +1134,7 @@ export function ChatSurface({
   emptyNote,
   placeholder,
   onSubmit,
+  onSteer,
   onStop,
   onChangeText,
   sending,
@@ -1129,6 +1159,7 @@ export function ChatSurface({
   /** Required unless `readOnly` — there's no composer to place it in. */
   placeholder?: string;
   onSubmit?: (text: string, images?: ComposerImage[]) => void;
+  onSteer?: (text: string) => Promise<void>;
   onStop?: () => void;
   /**
    * Render the transcript alone: no composer, no queue strip, no interrupt fabs (#326).
@@ -1645,6 +1676,7 @@ export function ChatSurface({
                 ref={composerRef!}
                 placeholder={placeholder ?? ''}
                 onSubmit={onSubmit ?? (() => {})}
+                onSteer={sending ? onSteer : undefined}
                 onChangeText={onChangeText}
                 voice={voice}
                 role={composerRole}
