@@ -120,15 +120,17 @@ From the repository root, install workspace dependencies and run:
 ```sh
 npm run pack:npm
 npm run verify:npm
+npm run verify:npm -- --local
 ```
 
-This builds the agent and its workspace dependencies, bundles the internal
-libraries and their separate Zod 3 dependency, writes the publishable archive to `dist/npm/`, and verifies the CLI
-and MCP server from a separate installation. Publish that
+This builds the agent and its workspace dependencies, vendors the internal
+libraries as local file dependencies with a private Zod 3 copy for MCP, writes the publishable archive to `dist/npm/`, and verifies the CLI
+and MCP server from isolated global and local installations. Publish that
 archive with `npm publish dist/npm/opencorelabs-lucidity-0.2.0.tgz --access public`.
 The private workspace packages do not need separate npm publications.
 
-The package workflow installs the same archive on Windows, macOS, and Linux using
-Node.js 22. It verifies CLI/imports, platform-specific provider binaries, Codex
+The package workflow globally and locally installs the same archive on Windows, macOS, and Linux using
+Node.js 22. It verifies CLI/imports, platform-specific provider binaries (and absence
+of foreign-platform binaries), Codex
 app-server initialization, and both MCP entry points without running inference.
 This is distinct from authenticated physical-device acceptance.

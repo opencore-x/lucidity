@@ -130,6 +130,17 @@ Traps that have each cost real debugging time. They share a shape: the code look
 correct, typecheck and lint pass, and the symptom points somewhere else entirely. Read
 this before concluding something is broken.
 
+**A passing local npm install does not prove the global CLI installs.** Our first
+portable 0.2.0 archive passed local installation on all three desktop platforms,
+but `npm install -g` left empty external dependency directories and the daemon
+could not load. Moving external dependency declarations to the public manifest
+fixed imports, but npm's global bundle loader then lost optional flags and fetched
+foreign-OS provider binaries too. Private libraries now ship under `vendor/` as
+local file dependencies, avoiding that loader. The public manifest owns external
+dependencies; MCP's separate Zod 3 uses a private package-import mapping. Source
+workspace manifests keep their normal dependencies. Package CI must exercise both
+local and global installs, including absence of foreign-OS provider binaries.
+
 **SwiftUI fields can display text newer than their `onTextChange` callback.** Native
 acceptance on iOS 26.5 / Expo UI 57 found a 28-character password submitted as 25
 characters and a project title missing its last character. `useNativeTextChange`

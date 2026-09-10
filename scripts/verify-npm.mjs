@@ -9,10 +9,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const manifest = JSON.parse(readFileSync(join(root, 'npm/package.json'), 'utf8'));
-const published = process.argv[2] === '--published';
+const args = process.argv.slice(2);
+const local = args.includes('--local');
+const published = args.includes('--published');
 const spec = published
   ? `${manifest.name}@${manifest.version}`
-  : resolve(process.argv[2] ?? join(root, `dist/npm/opencorelabs-lucidity-${manifest.version}.tgz`));
+  : resolve(args.find((arg) => !arg.startsWith('--')) ?? join(root, `dist/npm/opencorelabs-lucidity-${manifest.version}.tgz`));
 const consumer = realpathSync(mkdtempSync(join(tmpdir(), 'lucidity-npm-smoke-')));
 const npm = process.env.npm_execpath;
 if (!npm?.endsWith('npm-cli.js')) throw new Error('Run this script with npm run verify:npm.');
@@ -46,8 +48,10 @@ try {
     console.log(`Registry verified: ${metadata.name}@${metadata.version}; archive integrity matches.`);
   }
   const registryOptions = ['--registry=https://registry.npmjs.org/', '--cache', join(consumer, '.npm-cache'), '--prefer-online'];
-  execFileSync(process.execPath, [npm, 'install', '--prefix', consumer, spec, ...registryOptions, '--ignore-scripts', '--package-lock=false', '--no-audit', '--no-fund'], { stdio: 'inherit' });
-  const installed = join(consumer, 'node_modules/@opencorelabs/lucidity');
+  execFileSync(process.execPath, [npm, 'install', ...(local ? [] : ['--global']), '--prefix', consumer, spec, ...registryOptions, '--ignore-scripts', '--package-lock=false', '--no-audit', '--no-fund'], { stdio: 'inherit' });
+  const modules = join(consumer, !local && process.platform !== 'win32' ? 'lib/node_modules' : 'node_modules');
+  const bin = local ? join(modules, '.bin') : process.platform === 'win32' ? consumer : join(consumer, 'bin');
+  const installed = join(modules, '@opencorelabs/lucidity');
   const installedManifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'));
   assert.equal(installedManifest.name, manifest.name);
   assert.equal(installedManifest.version, manifest.version);
@@ -63,9 +67,9 @@ try {
     cwd: consumer, encoding: 'utf8', timeout: 10_000,
   }).trim(), manifest.version);
 
-  assert.ok(existsSync(join(consumer, 'node_modules/.bin/lucidity')));
-  assert.ok(existsSync(join(consumer, 'node_modules/.bin/lucidity-daemon')));
-  assert.ok(existsSync(join(consumer, 'node_modules/.bin/lucidity-mcp')));
+  for (const name of ['lucidity', 'lucidity-daemon', 'lucidity-mcp']) {
+    assert.ok(existsSync(join(bin, `${name}${process.platform === 'win32' ? '.cmd' : ''}`)));
+  }
   assert.ok(existsSync(join(installed, 'dist/assets/lucid-icon.png')));
 
   for (const name of ['shared', 'runtime', 'notes', 'mcp-server']) {
@@ -75,18 +79,28 @@ try {
   assert.match(runtime.loadDefaultPersona(), /Lucid/);
 
   const runtimeRequire = createRequire(require.resolve('@lucidity/runtime'));
-  const runtimeManifest = JSON.parse(readFileSync(join(dirname(runtimeRequire.resolve('@lucidity/runtime')), '../package.json'), 'utf8'));
+  // External dependencies belong to the public manifest in the distribution;
+  // compare its provider pins against the source runtime's requirements.
+  const runtimeManifest = JSON.parse(readFileSync(join(root, 'packages/runtime/package.json'), 'utf8'));
+  for (const name of ['@anthropic-ai/claude-agent-sdk', '@openai/codex']) {
+    assert.equal(installedManifest.dependencies[name], runtimeManifest.dependencies[name]);
+  }
   const sdkEntry = runtimeRequire.resolve('@anthropic-ai/claude-agent-sdk');
   const sdkRequire = createRequire(sdkEntry);
   const sdkManifest = JSON.parse(readFileSync(join(dirname(sdkEntry), 'package.json'), 'utf8'));
   const musl = process.platform === 'linux' && !process.report.getReport().header.glibcVersionRuntime ? '-musl' : '';
   const nativeName = `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}${musl}`;
   const nativeManifestPath = sdkRequire.resolve(`${nativeName}/package.json`);
+  // Bundled global installs once lost npm's optional/platform flags and fetched
+  // every provider binary. A foreign OS must remain absent, even if our own runs.
+  const foreignPlatform = process.platform === 'linux' ? 'win32' : 'linux';
+  assert.throws(() => sdkRequire.resolve(`@anthropic-ai/claude-agent-sdk-${foreignPlatform}-x64/package.json`), { code: 'MODULE_NOT_FOUND' });
   assert.equal(JSON.parse(readFileSync(nativeManifestPath, 'utf8')).version, runtimeManifest.dependencies['@anthropic-ai/claude-agent-sdk']);
   const versionOptions = { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] };
   const claudeVersion = execFileSync(join(dirname(nativeManifestPath), process.platform === 'win32' ? 'claude.exe' : 'claude'), ['--version'], versionOptions).trim();
   assert.equal(claudeVersion, `${sdkManifest.claudeCodeVersion} (Claude Code)`);
   const codexEntry = runtimeRequire.resolve('@openai/codex/bin/codex.js');
+  assert.throws(() => createRequire(codexEntry).resolve(`@openai/codex-${foreignPlatform}-x64/package.json`), { code: 'MODULE_NOT_FOUND' });
   const codexVersion = execFileSync(process.execPath, [codexEntry, '--version'], versionOptions).trim();
   assert.equal(codexVersion, `codex-cli ${runtimeManifest.dependencies['@openai/codex']}`);
   // Exercise the actual packaged app-server transport without login or inference.
@@ -113,6 +127,7 @@ try {
   }
 
   const mcpRequire = createRequire(require.resolve('@lucidity/mcp-server'));
+  assert.match(JSON.parse(readFileSync(join(dirname(mcpRequire.resolve('#lucidity-zod')), 'package.json'), 'utf8')).version, /^3\./);
   const { Client } = await import(pathToFileURL(mcpRequire.resolve('@modelcontextprotocol/sdk/client/index.js')).href);
   const { StdioClientTransport } = await import(pathToFileURL(mcpRequire.resolve('@modelcontextprotocol/sdk/client/stdio.js')).href);
   for (const args of [[cli, 'mcp'], [join(installed, 'bin/mcp.js')]]) {
@@ -150,7 +165,7 @@ try {
       await client.close();
     }
   }
-  console.log(`Verified ${manifest.name}@${manifest.version} from ${published ? 'the public npm registry' : 'the local archive'}: clean install, CLI, daemon imports, bundled libraries, assets, and both MCP entry points.`);
+  console.log(`Verified ${manifest.name}@${manifest.version} from ${published ? 'the public npm registry' : 'the local archive'}: clean ${local ? 'local' : 'global'} install, CLI, daemon imports, bundled libraries, assets, and both MCP entry points.`);
 } finally {
   rmSync(consumer, { recursive: true, force: true });
 }
