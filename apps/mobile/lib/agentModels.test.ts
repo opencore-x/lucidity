@@ -35,6 +35,29 @@ test('saved IDs survive alias resolution and missing/offline catalogs without su
   );
 });
 
+test('a native default row keeps its live description, resolved ID, and effort capabilities', () => {
+  const catalog = [
+    {
+      id: 'default',
+      label: 'Default (recommended)',
+      description: 'The current subscription default',
+      resolvedId: 'future-model',
+      efforts: ['low', 'max'],
+      isDefault: true,
+    },
+  ];
+  const choices = agentModelChoices(catalog);
+  assert.equal(choices.length, 1);
+  assert.equal(choices[0]?.label, 'Provider default');
+  assert.equal(choices[0]?.description, catalog[0]!.description);
+  assert.equal(choices[0]?.resolvedId, 'future-model');
+  assert.equal(effortForModel(findAgentModel(catalog, 'default'), 'max'), 'max');
+  assert.deepEqual(
+    agentEffortChoices(choices[0]).map((e) => e.value),
+    ['auto', 'low', 'max']
+  );
+});
+
 test('effort selection preserves valid choices and uses recommendations when invalid', () => {
   assert.equal(effortForModel(models[0], 'max'), 'max');
   assert.equal(effortForModel(models[0], 'auto'), 'auto');

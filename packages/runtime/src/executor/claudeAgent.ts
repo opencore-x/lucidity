@@ -197,6 +197,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
             label: model.displayName,
             description: model.description,
             resolvedId: model.resolvedModel,
+            isDefault: model.value === 'default',
             efforts:
               model.supportsEffort === false
                 ? []

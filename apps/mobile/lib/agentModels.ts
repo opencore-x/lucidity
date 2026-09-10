@@ -16,11 +16,15 @@ export function agentModelChoices(
   const recommended = findAgentModel(models, 'default');
   const choices: AgentModelOption[] = [
     {
+      ...recommended,
       id: 'default',
       label: 'Provider default',
-      description: recommended
-        ? `Recommended: ${recommended.label}`
-        : 'Let the provider choose its default model',
+      description:
+        recommended?.id === 'default'
+          ? recommended.description
+          : recommended
+            ? `Recommended: ${recommended.label}`
+            : 'Let the provider choose its default model',
       efforts: recommended?.efforts ?? [],
       defaultEffort: recommended?.defaultEffort,
     },

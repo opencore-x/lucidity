@@ -173,6 +173,13 @@ test('Claude discovery returns SDK metadata without a prompt and closes its chil
             supportsEffort: false,
             supportedEffortLevels: ['high'],
           },
+          {
+            value: 'default',
+            displayName: 'Default (recommended)',
+            description: 'The current subscription default',
+            resolvedModel: 'claude-future-9',
+            supportedEffortLevels: ['low', 'max'],
+          },
         ];
       },
       close() {
@@ -184,6 +191,9 @@ test('Claude discovery returns SDK metadata without a prompt and closes its chil
   assert.equal(models[0]?.resolvedId, 'claude-future-9');
   assert.deepEqual(models[0]?.efforts, ['low', 'max']);
   assert.deepEqual(models[1]?.efforts, []);
+  assert.equal(models[0]?.isDefault, false);
+  assert.equal(models[2]?.isDefault, true);
+  assert.equal(models[2]?.resolvedId, 'claude-future-9');
   assert.equal(closed, true);
   // Ending the empty input queue must produce no user messages.
   const prompts = [];
