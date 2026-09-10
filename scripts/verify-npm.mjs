@@ -91,11 +91,16 @@ try {
   const musl = process.platform === 'linux' && !process.report.getReport().header.glibcVersionRuntime ? '-musl' : '';
   const nativeName = `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}${musl}`;
   const nativeManifestPath = sdkRequire.resolve(`${nativeName}/package.json`);
+  // Bundled global installs once lost npm's optional/platform flags and fetched
+  // every provider binary. A foreign OS must remain absent, even if our own runs.
+  const foreignPlatform = process.platform === 'linux' ? 'win32' : 'linux';
+  assert.throws(() => sdkRequire.resolve(`@anthropic-ai/claude-agent-sdk-${foreignPlatform}-x64/package.json`), { code: 'MODULE_NOT_FOUND' });
   assert.equal(JSON.parse(readFileSync(nativeManifestPath, 'utf8')).version, runtimeManifest.dependencies['@anthropic-ai/claude-agent-sdk']);
   const versionOptions = { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] };
   const claudeVersion = execFileSync(join(dirname(nativeManifestPath), process.platform === 'win32' ? 'claude.exe' : 'claude'), ['--version'], versionOptions).trim();
   assert.equal(claudeVersion, `${sdkManifest.claudeCodeVersion} (Claude Code)`);
   const codexEntry = runtimeRequire.resolve('@openai/codex/bin/codex.js');
+  assert.throws(() => createRequire(codexEntry).resolve(`@openai/codex-${foreignPlatform}-x64/package.json`), { code: 'MODULE_NOT_FOUND' });
   const codexVersion = execFileSync(process.execPath, [codexEntry, '--version'], versionOptions).trim();
   assert.equal(codexVersion, `codex-cli ${runtimeManifest.dependencies['@openai/codex']}`);
   // Exercise the actual packaged app-server transport without login or inference.
@@ -122,6 +127,7 @@ try {
   }
 
   const mcpRequire = createRequire(require.resolve('@lucidity/mcp-server'));
+  assert.match(JSON.parse(readFileSync(join(dirname(mcpRequire.resolve('#lucidity-zod')), 'package.json'), 'utf8')).version, /^3\./);
   const { Client } = await import(pathToFileURL(mcpRequire.resolve('@modelcontextprotocol/sdk/client/index.js')).href);
   const { StdioClientTransport } = await import(pathToFileURL(mcpRequire.resolve('@modelcontextprotocol/sdk/client/stdio.js')).href);
   for (const args of [[cli, 'mcp'], [join(installed, 'bin/mcp.js')]]) {
