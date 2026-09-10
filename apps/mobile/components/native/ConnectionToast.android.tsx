@@ -3,7 +3,6 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import Animated, { FadeInDown, FadeOutUp } from 'react-native-reanimated';
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { ANDROID_ACCENT } from '@/lib/androidTheme';
-import { hostLabel, hostLabelAtStart } from '@/lib/hostLabel';
 import type { ConnState } from './connState';
 
 // Shared with the iOS file rather than copied — see connState.ts. Re-exported here too so the
@@ -43,7 +42,6 @@ const GAP = 8;
  */
 export function ConnectionToast({
   state,
-  machine,
   topInset,
   onReconnect,
 }: {
@@ -53,7 +51,7 @@ export function ConnectionToast({
   onReconnect: () => void;
   colorScheme: 'dark' | 'light';
 }) {
-  if (state === 'healthy') return null;
+  if (state === 'healthy' || state === 'daemonOffline') return null;
 
   let label: string;
   let icon: React.ReactNode;
@@ -66,19 +64,14 @@ export function ConnectionToast({
     icon = <SfIcon name="iphone.and.arrow.forward" size={16} color={WARN} />;
     useHere = true;
   } else if (state === 'connecting') {
-    label = `Connecting to ${machine ?? 'Lucid'}…`;
+    label = 'Connecting to Lucidity…';
     icon = <ActivityIndicator size="small" color={BAR_FG} />;
-  } else if (state === 'daemonOffline') {
-    // Our socket's up but the daemon isn't — a phone retry can't help; it must come
-    // back where the daemon runs. So: name it, no refresh icon.
-    label = `${hostLabelAtStart(machine)} is offline — start the Lucid daemon`;
-    icon = <SfIcon name="exclamationmark.triangle.fill" size={16} color={WARN} />;
   } else if (state === 'unauthorized') {
     label = 'Not signed in — sign in again';
     icon = <SfIcon name="person.crop.circle.badge.exclamationmark" size={16} color={WARN} />;
     retry = true;
   } else {
-    label = `Can’t reach Lucid — same Wi‑Fi as ${hostLabel(machine)}?`;
+    label = 'Cannot reach Lucidity — check your phone’s connection';
     icon = <SfIcon name="wifi.slash" size={16} color={DANGER} />;
     retry = true;
   }

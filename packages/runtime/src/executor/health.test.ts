@@ -4,7 +4,14 @@ import { HealthAwareExecutor, providerFailure } from './health.js';
 
 test('catalog success checks sign-in but never claims inference allowance', async () => {
   let inference = 0;
-  const executor = new HealthAwareExecutor({ name: 'fixture', models: async () => [], run: async () => { inference++; return { text: 'ok' }; } });
+  const executor = new HealthAwareExecutor({
+    name: 'fixture',
+    models: async () => [],
+    run: async () => {
+      inference++;
+      return { text: 'ok' };
+    },
+  });
   const changes: string[] = [];
   executor.subscribe(() => changes.push(executor.health().auth));
   await executor.models();
@@ -16,7 +23,13 @@ test('catalog success checks sign-in but never claims inference allowance', asyn
 });
 test('login and quota failures have safe structured health and explicit recheck', async () => {
   let failure = 'OAuth token expired SECRET';
-  const executor = new HealthAwareExecutor({ name: 'fixture', models: async () => [], run: async () => { throw new Error(failure); } });
+  const executor = new HealthAwareExecutor({
+    name: 'fixture',
+    models: async () => [],
+    run: async () => {
+      throw new Error(failure);
+    },
+  });
   await assert.rejects(executor.run({ userPrompt: 'fixture' }));
   assert.equal(executor.health().problem, 'login');
   assert.ok(!JSON.stringify(executor.health()).includes('SECRET'));
@@ -26,12 +39,24 @@ test('login and quota failures have safe structured health and explicit recheck'
   await executor.models();
   assert.equal(executor.health().auth, 'authenticated');
   assert.equal(executor.health().allowance, 'unknown');
-  assert.equal(providerFailure(new Error('process exited')).problem, 'unavailable');
+  assert.equal(
+    providerFailure(new Error('process exited')).problem,
+    'unavailable',
+  );
 });
 test('user cancellation does not turn provider sign-in into a failure', async () => {
   const controller = new AbortController();
-  const executor = new HealthAwareExecutor({ name: 'fixture', models: async () => [], run: async () => { controller.abort(); throw new Error('stopped'); } });
+  const executor = new HealthAwareExecutor({
+    name: 'fixture',
+    models: async () => [],
+    run: async () => {
+      controller.abort();
+      throw new Error('stopped');
+    },
+  });
   await executor.models();
-  await assert.rejects(executor.run({ userPrompt: 'fixture', signal: controller.signal }));
+  await assert.rejects(
+    executor.run({ userPrompt: 'fixture', signal: controller.signal }),
+  );
   assert.equal(executor.health().auth, 'authenticated');
 });

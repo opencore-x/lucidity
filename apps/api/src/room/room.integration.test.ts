@@ -12,7 +12,12 @@ const computers = {
   observe: async (userId: string, id: string, name: string) => {
     const old = savedComputers.get(userId);
     const now = new Date().toISOString();
-    const computer = { id, name, pairedAt: old?.id === id ? old.pairedAt : now, lastSeenAt: now };
+    const computer = {
+      id,
+      name,
+      pairedAt: old?.id === id ? old.pairedAt : now,
+      lastSeenAt: now,
+    };
     savedComputers.set(userId, computer);
     return computer;
   },
@@ -30,11 +35,16 @@ let port: number;
 before(async () => {
   const app = new Hono();
   const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
-  const fakeAuth = async (c: { req: { query: (k: string) => string | undefined } }) => {
+  const fakeAuth = async (c: {
+    req: { query: (k: string) => string | undefined };
+  }) => {
     const id = c.req.query('userId');
     return id ? { id } : null;
   };
-  app.get('/api/room', createRoomHandler(upgradeWebSocket, fakeAuth as never, computers));
+  app.get(
+    '/api/room',
+    createRoomHandler(upgradeWebSocket, fakeAuth as never, computers),
+  );
 
   port = await new Promise<number>((resolve) => {
     server = serve({ fetch: app.fetch, port: 0 }, (info) => resolve(info.port));
@@ -51,15 +61,21 @@ function connect(
   userId: string,
   device?: { id: string; takeover?: boolean },
 ) {
-  const q = device ? `&device=${device.id}${device.takeover ? '&takeover=1' : ''}` : '';
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/api/room?role=${role}&userId=${userId}${q}`);
+  const q = device
+    ? `&device=${device.id}${device.takeover ? '&takeover=1' : ''}`
+    : '';
+  const ws = new WebSocket(
+    `ws://127.0.0.1:${port}/api/room?role=${role}&userId=${userId}${q}`,
+  );
   const inbox: string[] = [];
   ws.on('message', (d) => inbox.push(d.toString()));
   const open = new Promise<void>((res, rej) => {
     ws.on('open', () => res());
     ws.on('error', rej);
   });
-  const closed = new Promise<number>((res) => ws.on('close', (code) => res(code)));
+  const closed = new Promise<number>((res) =>
+    ws.on('close', (code) => res(code)),
+  );
   return { ws, inbox, open, closed };
 }
 
@@ -84,10 +100,18 @@ test('bridges phone <-> daemon over a real socket, opaquely', async () => {
   await Promise.all([daemon.open, phone.open]);
 
   phone.ws.send('cipher-up');
-  await waitFor(() => daemon.inbox.includes('cipher-up'), 3000, 'daemon receives');
+  await waitFor(
+    () => daemon.inbox.includes('cipher-up'),
+    3000,
+    'daemon receives',
+  );
 
   daemon.ws.send('cipher-down');
-  await waitFor(() => phone.inbox.includes('cipher-down'), 3000, 'phone receives');
+  await waitFor(
+    () => phone.inbox.includes('cipher-down'),
+    3000,
+    'phone receives',
+  );
 
   phone.ws.close();
   daemon.ws.close();
@@ -99,12 +123,20 @@ test('a reconnecting phone re-pairs and bridging resumes', async () => {
   await Promise.all([daemon.open, phone1.open]);
 
   phone1.ws.close();
-  await waitFor(() => phone1.ws.readyState === WebSocket.CLOSED, 3000, 'phone1 closed');
+  await waitFor(
+    () => phone1.ws.readyState === WebSocket.CLOSED,
+    3000,
+    'phone1 closed',
+  );
 
   const phone2 = connect('phone', 'u2');
   await phone2.open;
   phone2.ws.send('after-reconnect');
-  await waitFor(() => daemon.inbox.includes('after-reconnect'), 3000, 'daemon receives post-reconnect');
+  await waitFor(
+    () => daemon.inbox.includes('after-reconnect'),
+    3000,
+    'daemon receives post-reconnect',
+  );
 
   phone2.ws.close();
   daemon.ws.close();
@@ -117,15 +149,27 @@ test('replays a turn buffered while the phone was absent to a (re)joining phone,
   const daemon = connect('daemon', 'u3');
   await daemon.open;
 
-  daemon.ws.send(JSON.stringify({ type: 'delta', requestId: 'r1', text: 'Hel', seq: 1 }));
-  daemon.ws.send(JSON.stringify({ type: 'delta', requestId: 'r1', text: 'lo', seq: 2 }));
-  daemon.ws.send(JSON.stringify({ type: 'done', requestId: 'r1', text: 'Hello', seq: 3 }));
+  daemon.ws.send(
+    JSON.stringify({ type: 'delta', requestId: 'r1', text: 'Hel', seq: 1 }),
+  );
+  daemon.ws.send(
+    JSON.stringify({ type: 'delta', requestId: 'r1', text: 'lo', seq: 2 }),
+  );
+  daemon.ws.send(
+    JSON.stringify({ type: 'done', requestId: 'r1', text: 'Hello', seq: 3 }),
+  );
 
   const phone = connect('phone', 'u3');
   await phone.open;
-  await waitFor(() => phone.inbox.some((m) => m.includes('"type":"done"')), 3000, 'done replayed');
+  await waitFor(
+    () => phone.inbox.some((m) => m.includes('"type":"done"')),
+    3000,
+    'done replayed',
+  );
 
-  const frames = phone.inbox.map((m) => JSON.parse(m)).filter((f) => f.requestId === 'r1');
+  const frames = phone.inbox
+    .map((m) => JSON.parse(m))
+    .filter((f) => f.requestId === 'r1');
   assert.deepEqual(
     frames.map((f) => f.text),
     ['Hel', 'lo', 'Hello'],
@@ -151,12 +195,19 @@ test('a second device is told and closed while the first keeps the room (#221)',
   const sim = connect('phone', 'u4', { id: 'sim-2' });
   await sim.open;
   assert.equal(await sim.closed, 4410);
-  assert.deepEqual(JSON.parse(sim.inbox[0]!), { type: 'device_conflict', outcome: 'rejected' });
+  assert.deepEqual(JSON.parse(sim.inbox[0]!), {
+    type: 'device_conflict',
+    outcome: 'rejected',
+  });
 
   // The phone never noticed: still open, still bridged.
   assert.equal(phone.ws.readyState, WebSocket.OPEN);
   phone.ws.send('still-mine');
-  await waitFor(() => daemon.inbox.includes('still-mine'), 3000, 'phone still bridged');
+  await waitFor(
+    () => daemon.inbox.includes('still-mine'),
+    3000,
+    'phone still bridged',
+  );
 
   // "Use here" on the simulator: now it claims the room and the phone is told why it lost it.
   const simAgain = connect('phone', 'u4', { id: 'sim-2', takeover: true });
@@ -174,7 +225,11 @@ test('a second device is told and closed while the first keeps the room (#221)',
   assert.equal(await phone.closed, 4409);
 
   simAgain.ws.send('mine-now');
-  await waitFor(() => daemon.inbox.includes('mine-now'), 3000, 'sim bridged after takeover');
+  await waitFor(
+    () => daemon.inbox.includes('mine-now'),
+    3000,
+    'sim bridged after takeover',
+  );
 
   simAgain.ws.close();
   daemon.ws.close();
@@ -197,32 +252,156 @@ test('never paired is distinct from asleep and computer identity is account scop
   await waitFor(() => phone.inbox.some((f) => JSON.parse(f).computer === null));
   const daemon = connect('daemon', 'computer-owner');
   await daemon.open;
-  const runtime = { protocol: 1, features: ['ask'], permissions: [], defaults: { chat: 'claude', code: 'codex' },
-    providers: { claude: { auth: 'login_required', allowance: 'unknown', problem: 'login' }, codex: { auth: 'authenticated', allowance: 'unknown' } } };
-  daemon.ws.send(JSON.stringify({ type: 'computer_hello', id: 'installed-1', name: 'Studio', runtime }));
-  await waitFor(() => phone.inbox.some((f) => JSON.parse(f).computer?.id === 'installed-1'));
-  assert.ok(!stranger.inbox.some((f) => JSON.parse(f).computer?.id === 'installed-1'));
+  const runtime = {
+    protocol: 1,
+    features: ['ask'],
+    permissions: [],
+    defaults: { chat: 'claude', code: 'codex' },
+    providers: {
+      claude: {
+        auth: 'login_required',
+        allowance: 'unknown',
+        problem: 'login',
+      },
+      codex: { auth: 'authenticated', allowance: 'unknown' },
+    },
+  };
+  daemon.ws.send(
+    JSON.stringify({
+      type: 'computer_hello',
+      id: 'installed-1',
+      name: 'Studio',
+      runtime,
+    }),
+  );
+  await waitFor(() =>
+    phone.inbox.some((f) => JSON.parse(f).computer?.id === 'installed-1'),
+  );
+  assert.ok(
+    !stranger.inbox.some((f) => JSON.parse(f).computer?.id === 'installed-1'),
+  );
   daemon.ws.close();
-  await waitFor(() => phone.inbox.some((f) => { const p = JSON.parse(f); return p.type === 'presence' && p.daemonConnected === false && p.computer?.name === 'Studio'; }));
-  const last = phone.inbox.map((f) => JSON.parse(f)).filter((f) => f.type === 'presence').at(-1);
+  await waitFor(() =>
+    phone.inbox.some((f) => {
+      const p = JSON.parse(f);
+      return (
+        p.type === 'presence' &&
+        p.daemonConnected === false &&
+        p.computer?.name === 'Studio'
+      );
+    }),
+  );
+  const last = phone.inbox
+    .map((f) => JSON.parse(f))
+    .filter((f) => f.type === 'presence')
+    .at(-1);
   assert.equal(last.runtime, null);
   assert.ok(last.computer.lastSeenAt);
   phone.ws.close();
   const rejoined = connect('phone', 'computer-owner');
   await rejoined.open;
-  await waitFor(() => rejoined.inbox.some((f) => JSON.parse(f).computer?.id === 'installed-1'));
-  rejoined.ws.close(); stranger.ws.close();
+  await waitFor(() =>
+    rejoined.inbox.some((f) => JSON.parse(f).computer?.id === 'installed-1'),
+  );
+  rejoined.ws.close();
+  stranger.ws.close();
 });
 
 test('phone metadata cannot establish pairing and absent computer never requests replay', async () => {
   const phone = connect('phone', 'no-spoof');
   await phone.open;
-  phone.ws.send(JSON.stringify({ type: 'computer_hello', id: 'spoof', name: 'Fake', runtime: {} }));
-  phone.ws.send(JSON.stringify({ id: 'request-absent', kind: 'ask', prompt: 'fixture' }));
-  await waitFor(() => phone.inbox.some((f) => JSON.parse(f).requestId === 'request-absent'));
-  const error = phone.inbox.map((f) => JSON.parse(f)).find((f) => f.requestId === 'request-absent');
+  phone.ws.send(
+    JSON.stringify({
+      type: 'computer_hello',
+      id: 'spoof',
+      name: 'Fake',
+      runtime: {},
+    }),
+  );
+  phone.ws.send(
+    JSON.stringify({ id: 'request-absent', kind: 'ask', prompt: 'fixture' }),
+  );
+  await waitFor(() =>
+    phone.inbox.some((f) => JSON.parse(f).requestId === 'request-absent'),
+  );
+  const error = phone.inbox
+    .map((f) => JSON.parse(f))
+    .find((f) => f.requestId === 'request-absent');
   assert.equal(error.retryable, false);
   assert.doesNotMatch(error.message, /few seconds/);
   assert.equal(await computers.get('no-spoof'), null);
+  phone.ws.close();
+});
+
+test('a second client observes an active turn but cannot execute or resolve approvals', async () => {
+  const daemon = connect('daemon', 'observers');
+  const controller = connect('phone', 'observers', { id: 'controller' });
+  await Promise.all([daemon.open, controller.open]);
+  const observer = new WebSocket(
+    `ws://127.0.0.1:${port}/api/room?role=phone&userId=observers&device=observer&observe=1`,
+  );
+  const inbox: Record<string, unknown>[] = [];
+  observer.on('message', (data) => inbox.push(JSON.parse(data.toString())));
+  await new Promise<void>((resolve) => observer.on('open', resolve));
+  await waitFor(() =>
+    inbox.some((frame) => frame.type === 'presence' && frame.readOnly === true),
+  );
+  daemon.ws.send(
+    JSON.stringify({
+      type: 'delta',
+      requestId: 'active',
+      seq: 1,
+      text: 'saved output',
+    }),
+  );
+  daemon.ws.send(
+    JSON.stringify({
+      type: 'approval_request',
+      requestId: 'active',
+      id: 'approval',
+      toolName: 'Bash',
+    }),
+  );
+  await waitFor(() => inbox.some((frame) => frame.type === 'approval_request'));
+  assert.ok(
+    controller.inbox.some((frame) => JSON.parse(frame).type === 'delta'),
+  );
+  observer.send(
+    JSON.stringify({
+      id: 'forbidden',
+      kind: 'permission',
+      targetId: 'active',
+      approvalId: 'approval',
+      decision: 'allow',
+    }),
+  );
+  await waitFor(() => inbox.some((frame) => frame.requestId === 'forbidden'));
+  assert.ok(
+    !daemon.inbox.some((frame) => JSON.parse(frame).id === 'forbidden'),
+  );
+  observer.send(
+    JSON.stringify({ id: 'read', kind: 'pull', targetId: 'active' }),
+  );
+  await waitFor(() =>
+    daemon.inbox.some((frame) => JSON.parse(frame).id === 'read'),
+  );
+  observer.close();
+  controller.ws.close();
+  daemon.ws.close();
+});
+
+test('offline pull errors correlate with the original turn and defer only output recovery', async () => {
+  const phone = connect('phone', 'offline-recovery');
+  await phone.open;
+  phone.ws.send(
+    JSON.stringify({ id: 'pull-id', kind: 'pull', targetId: 'original-id' }),
+  );
+  await waitFor(() =>
+    phone.inbox.some((frame) => JSON.parse(frame).requestId === 'original-id'),
+  );
+  const error = phone.inbox
+    .map((frame) => JSON.parse(frame))
+    .find((frame) => frame.requestId === 'original-id');
+  assert.equal(error.retryable, true);
   phone.ws.close();
 });

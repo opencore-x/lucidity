@@ -659,7 +659,11 @@ function TotalElapsedLabel({ secs }: { secs: number }) {
     <HStack modifiers={[fullWidthLeading]}>
       <Spacer />
       <UIText
-        modifiers={[foregroundStyle(MUTED), font({ size: 11, design: 'monospaced' }), opacity(0.28)]}>
+        modifiers={[
+          foregroundStyle(MUTED),
+          font({ size: 11, design: 'monospaced' }),
+          opacity(0.28),
+        ]}>
         {formatElapsed(secs)}
       </UIText>
     </HStack>
@@ -733,14 +737,26 @@ function ApprovalCard({ approval }: { approval: NonNullable<AskMessage['approval
       if (!client) throw new Error('Connect to Lucid to respond.');
       await client.permission(approval.requestId, approval.id, decision);
     } catch (error) {
-      Alert.alert('Permission not sent', error instanceof Error ? error.message : 'Please try again.');
-    } finally { setPending(false); }
+      Alert.alert(
+        'Permission not sent',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    } finally {
+      setPending(false);
+    }
   };
   return (
     <VStack alignment="leading" spacing={8} modifiers={[padding({ all: 12 }), fullWidthLeading]}>
-      <UIText modifiers={[font({ size: 16, weight: 'semibold' })]}>{`Allow ${approval.toolName}?`}</UIText>
-      {approval.cwd ? <UIText modifiers={[font({ size: 12 }), foregroundStyle(MUTED)]}>{approval.cwd}</UIText> : null}
-      <UIText modifiers={[font({ size: 12, design: 'monospaced' })]}>{JSON.stringify(approval.toolInput ?? {}, null, 2)}</UIText>
+      <UIText
+        modifiers={[
+          font({ size: 16, weight: 'semibold' }),
+        ]}>{`Allow ${approval.toolName}?`}</UIText>
+      {approval.cwd ? (
+        <UIText modifiers={[font({ size: 12 }), foregroundStyle(MUTED)]}>{approval.cwd}</UIText>
+      ) : null}
+      <UIText modifiers={[font({ size: 12, design: 'monospaced' })]}>
+        {JSON.stringify(approval.toolInput ?? {}, null, 2)}
+      </UIText>
       <HStack spacing={24} modifiers={[disabled(pending)]}>
         <Button label="Deny" onPress={() => void decide('deny')} />
         <Button label="Allow once" onPress={() => void decide('allow')} />
@@ -834,7 +850,9 @@ const LucidBubble = React.memo(function LucidBubble({
   return (
     <CopyContextMenu text={copyText} speakText={msg.text || undefined} dark={dark}>
       <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading]}>
-        {working ? msg.approvals?.map((approval) => <ApprovalCard key={approval.id} approval={approval} />) : null}
+        {working
+          ? msg.approvals?.map((approval) => <ApprovalCard key={approval.id} approval={approval} />)
+          : null}
         {msg.freshStart ? (
           // The daemon couldn't resume the prior session and answered fresh — this reply has no
           // memory of earlier turns. Say so plainly rather than let the context loss be silent.
@@ -1129,6 +1147,9 @@ function QueueStrip({
  * render as glass pills that prefill the composer on tap.
  */
 export function ChatSurface({
+  draftKey,
+  provider,
+  supportsImages,
   messages,
   emptyHint,
   emptyNote,
@@ -1152,6 +1173,9 @@ export function ChatSurface({
   readOnly = false,
   composerRole = 'chat',
 }: {
+  supportsImages?: boolean;
+  provider?: 'claude' | 'codex';
+  draftKey?: string;
   messages: AskMessage[];
   emptyHint: string;
   /** Teaching note above `emptyHint` on an empty transcript. Absent → nothing to teach. */
@@ -1360,8 +1384,7 @@ export function ChatSurface({
       // The fabs hide on any *user-driven* scroll motion and return on `idle`. `animating` is a
       // programmatic scroll (e.g. the bottom anchor pinning a new message), so it must NOT hide
       // them — otherwise every incoming reply would flick them away.
-      const scrolling =
-        phase === 'tracking' || phase === 'interacting' || phase === 'decelerating';
+      const scrolling = phase === 'tracking' || phase === 'interacting' || phase === 'decelerating';
       setFabHidden(scrolling);
       // The tab bar goes with them, the way iOS 26 minimizes a native one under a moving scroll
       // view. Only from a surface actually docked under the bar (`bottomInset`) — the read-only
@@ -1680,6 +1703,9 @@ export function ChatSurface({
                 onChangeText={onChangeText}
                 voice={voice}
                 role={composerRole}
+                draftKey={draftKey}
+                provider={provider}
+                supportsImages={supportsImages}
               />
             </VStack>
           </VStack>

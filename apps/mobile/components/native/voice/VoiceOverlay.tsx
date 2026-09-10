@@ -1,5 +1,9 @@
+import { useModelSheetStore } from '@/stores/modelSheetStore';
+import { sessionProvider, claudeModelLabel } from '@lucidity/shared';
+import { Text as RNText, Modal, View, Pressable, StyleSheet, Alert } from 'react-native';
+import { useComputerAvailability } from '@/stores/computerStore';
+import { useRouter } from 'expo-router';
 import * as React from 'react';
-import { Modal, View, Pressable, StyleSheet, Alert } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Host, HStack, VStack, Image, Button, Spacer, Text } from '@expo/ui/swift-ui';
 import {
@@ -18,7 +22,6 @@ import {
   animation,
   Animation,
 } from '@/lib/ui/modifiers';
-import { claudeModelLabel } from '@lucidity/shared';
 import { RecordingWaveform, VOICE_BOX } from '../LucidComposer';
 import { BottomGlow, type GlowState } from './BottomGlow';
 import { ChatBeam } from '../ChatBeam';
@@ -147,6 +150,9 @@ const FAST_VOICE_MODEL = 'haiku';
  * like Lucid arrived *on* your page rather than replacing it.
  */
 export function VoiceOverlay() {
+  const { sessions, sessionIds, ask, stop } = useLucid();
+  const availability = useComputerAvailability('ask', sessionProvider(sessionIds['']));
+  const router = useRouter();
   const open = useVoiceOverlayStore((s) => s.voiceOpen);
   const closeVoice = useVoiceOverlayStore((s) => s.closeVoice);
   const openSheet = useVoiceOverlayStore((s) => s.openSheet);
@@ -154,7 +160,6 @@ export function VoiceOverlay() {
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const insets = useSafeAreaInsets();
 
-  const { sessions, ask, stop } = useLucid();
   const messages = sessions[''] ?? EMPTY_MESSAGES;
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
 
@@ -168,7 +173,7 @@ export function VoiceOverlay() {
   const { data: allProjects = [] } = useProjects();
   const orgProjects = React.useMemo(
     () => allProjects.filter((p) => p.organizationId === firstOrg?.id && !p.isArchived),
-    [allProjects, firstOrg?.id],
+    [allProjects, firstOrg?.id]
   );
   const openRequest = useRequestSheetStore((s) => s.openNew);
   const speakNextRef = React.useRef(false);
@@ -194,7 +199,7 @@ export function VoiceOverlay() {
       if (intent) {
         const parsed = parseRequest(
           intent.remainder,
-          orgProjects.map((p) => ({ id: p.id, name: p.name, key: p.key })),
+          orgProjects.map((p) => ({ id: p.id, name: p.name, key: p.key }))
         );
         closeVoice();
         openRequest(firstOrg!.id, {
@@ -208,7 +213,7 @@ export function VoiceOverlay() {
       speakNextRef.current = true;
       ask(t, { spoken: true });
     },
-    [firstOrg, orgProjects, closeVoice, openRequest, ask],
+    [firstOrg, orgProjects, closeVoice, openRequest, ask]
   );
 
   const voice = useVoiceInput({
@@ -315,8 +320,7 @@ export function VoiceOverlay() {
   // Your own words, live, in the same band Lucid's replies use. Held through `stopping` as well as
   // `recording` so the text doesn't blink out the instant you stop talking — `partial` clears
   // itself once the turn commits, which is the right moment for the band to go quiet.
-  const heard =
-    voice.recording || voice.stopping ? transcriptLines(voice.partial) : EMPTY_LINES;
+  const heard = voice.recording || voice.stopping ? transcriptLines(voice.partial) : EMPTY_LINES;
   // Before any audio starts there's nothing to caption, so the line reports the stage instead.
   // Crucially this covers `preparing` too: the reply has finished streaming but Kokoro is still
   // synthesising, which used to show nothing at all — several silent seconds reading as a stall.
@@ -358,8 +362,6 @@ export function VoiceOverlay() {
   // but the user can't see which model voice is on — so if a turn drags, say so. When they're
   // already on a fast model there's nothing to switch to; we just set expectations, once.
   const chatModel = useDaemonConfigStore((s) => s.config?.chatModel);
-  const setModel = useDaemonConfigStore((s) => s.setModel);
-  const setEffort = useDaemonConfigStore((s) => s.setEffort);
   const slowNudgeSeen = useEnvStore((s) => s.slowVoiceNudgeSeen);
   const setSlowNudgeSeen = useEnvStore((s) => s.setSlowVoiceNudgeSeen);
   const onFastModel = !chatModel || chatModel === FAST_VOICE_MODEL;
@@ -385,9 +387,9 @@ export function VoiceOverlay() {
   }, [showFastHint, setSlowNudgeSeen]);
 
   const switchToFastVoice = React.useCallback(() => {
-    setModel('chat', FAST_VOICE_MODEL);
-    setEffort('chat', 'low');
-  }, [setModel, setEffort]);
+    closeVoice();
+    useModelSheetStore.getState().open('chat');
+  }, [closeVoice]);
 
   return (
     <Modal
@@ -416,6 +418,19 @@ export function VoiceOverlay() {
         {/* Explicit width, not `matchContents`: a content-sized Host collapses the waveform's
             `frame(maxWidth: Infinity)` to its intrinsic width, which left the bars bunched
             mid-screen instead of spanning the row. */}
+        {!availability.canSend ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              closeVoice();
+              router.push('/connect-computer');
+            }}
+            style={{ padding: 20 }}>
+            <RNText selectable style={{ color: '#8E8E93', textAlign: 'center' }}>
+              {availability.title}. {availability.detail}
+            </RNText>
+          </Pressable>
+        ) : null}
         {/* The band above the waveform: Lucid's spoken lines while it talks (paced by the voice),
             your own words while you talk, the slow-turn model nudge, or nothing. Its height is
             reserved even when empty so the waveform holds still between states rather than
@@ -437,7 +452,7 @@ export function VoiceOverlay() {
                       lineLimit(2),
                       multilineTextAlignment('center'),
                     ]}>
-                    {`Lucid’s on ${claudeModelLabel(chatModel!)} — tap for a faster voice`}
+                    {`Lucid’s on ${claudeModelLabel(chatModel!)} — review the voice model`}
                   </Text>
                 </Button>
               ) : (

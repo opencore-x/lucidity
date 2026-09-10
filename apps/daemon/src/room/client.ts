@@ -2,7 +2,12 @@ import { computerId, computerRuntime } from './computer.js';
 import type { AgentControls } from '../agentControls.js';
 import type { AgentProvider, ExecutorModel } from '@lucidity/runtime';
 import { WebSocket } from 'ws';
-import { HarnessRequestSchema, computerAvailability, type ComputerRuntime, type ProviderHealth } from '@lucidity/shared';
+import {
+  HarnessRequestSchema,
+  computerAvailability,
+  type ComputerRuntime,
+  type ProviderHealth,
+} from '@lucidity/shared';
 import { decodeSession } from '@lucidity/runtime';
 import type {
   WorkspaceMode,
@@ -125,6 +130,7 @@ export interface RepoInfo {
 }
 
 export interface DispatchDeps {
+  recordAcceptance?: boolean;
   runtime?: () => ComputerRuntime;
   controls?: AgentControls;
   models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
@@ -197,8 +203,10 @@ function sendStreamEvent(
   ev: ExecutorStreamEvent,
   freshStart = false,
 ): void {
-  if (ev.type === 'session') send({ type: 'session', requestId, sessionId: ev.sessionId });
-  else if (ev.type === 'delta') send({ type: 'delta', requestId, text: ev.text });
+  if (ev.type === 'session')
+    send({ type: 'session', requestId, sessionId: ev.sessionId });
+  else if (ev.type === 'delta')
+    send({ type: 'delta', requestId, text: ev.text });
   else if (ev.type === 'tool_call')
     send({ type: 'tool_call', requestId, name: ev.name, phase: ev.phase });
   else
@@ -243,11 +251,37 @@ export async function dispatchRequest(
   if (!parsed.success) return;
   const req = parsed.data;
   deps.telemetry?.record('request', req.kind, req.id);
-  if (deps.runtime && !['pull', 'cancel', 'permission', 'steer'].includes(req.kind)) {
-    const provider = 'resume' in req && req.resume ? decodeSession(req.resume).provider : undefined;
-    const availability = computerAvailability({ type: 'presence', daemonConnected: true, runtime: deps.runtime() }, 'online', req.kind, provider);
+  if (
+    deps.runtime &&
+    !['pull', 'cancel', 'permission', 'steer'].includes(req.kind)
+  ) {
+    let provider: AgentProvider | undefined;
+    try {
+      provider =
+        'resume' in req && req.resume
+          ? decodeSession(req.resume).provider
+          : undefined;
+    } catch {
+      send({
+        type: 'error',
+        requestId: req.id,
+        message:
+          'This conversation has an invalid provider session. Start a new conversation.',
+      });
+      return;
+    }
+    const availability = computerAvailability(
+      { type: 'presence', daemonConnected: true, runtime: deps.runtime() },
+      'online',
+      req.kind,
+      provider,
+    );
     if (!availability.canSend) {
-      send({ type: 'error', requestId: req.id, message: `${availability.title}. ${availability.detail}` });
+      send({
+        type: 'error',
+        requestId: req.id,
+        message: `${availability.title}. ${availability.detail}`,
+      });
       return;
     }
   }
@@ -298,16 +332,38 @@ export async function dispatchRequest(
     const control = req;
     const result = deps.controls
       ? await deps.controls.once(req.id, JSON.stringify(req), async () => {
-          if (control.kind === 'steer') await deps.controls!.steer(control.targetId, control.prompt);
-          else deps.controls!.approve(control.targetId, control.approvalId, control.decision === 'allow');
+          if (control.kind === 'steer')
+            await deps.controls!.steer(control.targetId, control.prompt);
+          else
+            deps.controls!.approve(
+              control.targetId,
+              control.approvalId,
+              control.decision === 'allow',
+            );
         })
-      : { accepted: false, message: 'Live controls are unavailable on this daemon.' };
+      : {
+          accepted: false,
+          message: 'Live controls are unavailable on this daemon.',
+        };
     send({ kind: 'control', requestId: req.id, ...result });
     return;
   }
   if (req.kind === 'models') {
-    try { send({ kind: 'models', requestId: req.id, provider: req.provider, models: await deps.models?.(req.provider) ?? [] }); }
-    catch (error) { send({ type: 'error', requestId: req.id, message: error instanceof Error ? error.message : 'Model discovery failed.' }); }
+    try {
+      send({
+        kind: 'models',
+        requestId: req.id,
+        provider: req.provider,
+        models: (await deps.models?.(req.provider)) ?? [],
+      });
+    } catch (error) {
+      send({
+        type: 'error',
+        requestId: req.id,
+        message:
+          error instanceof Error ? error.message : 'Model discovery failed.',
+      });
+    }
     return;
   }
 
@@ -360,6 +416,35 @@ export async function dispatchRequest(
     return;
   }
 
+  if (
+    deps.recordAcceptance &&
+    ['ask', 'code', 'conduct', 'briefing', 'attention', 'clone'].includes(
+      req.kind,
+    )
+  ) {
+    const previous = deps.turnLogs.read(req.id);
+    if (previous.exists || inFlight?.has(req.id)) {
+      for (const frame of previous.frames) deps.sendRaw(frame);
+      return;
+    }
+    // Record intent before any model call or workspace change. A restart can recover output,
+    // but cannot mistake a previously accepted request for fresh work.
+    const accepted = deps.turnLogs.append(req.id, {
+      type: 'accepted',
+      requestId: req.id,
+    });
+    if (!deps.turnLogs.read(req.id).exists) {
+      send({
+        type: 'error',
+        requestId: req.id,
+        message:
+          'Cannot save the request safely on this computer. Check available disk space and retry.',
+      });
+      return;
+    }
+    deps.sendRaw(accepted);
+  }
+
   // Own abort controller per request, combined with the daemon-shutdown signal, so a
   // `cancel` message (stop button) can kill just this run without affecting others.
   const ownController = new AbortController();
@@ -380,7 +465,10 @@ export async function dispatchRequest(
           prompt: req.prompt,
           images: req.images,
           requestId: req.id,
-          onApproval: deps.controls ? (approval: import('@lucidity/runtime').ExecutorApproval) => deps.controls!.request(req.id, approval, signal, send) : undefined,
+          onApproval: deps.controls
+            ? (approval: import('@lucidity/runtime').ExecutorApproval) =>
+                deps.controls!.request(req.id, approval, signal, send)
+            : undefined,
           signal,
         };
         if (req.stream) {
@@ -715,7 +803,10 @@ export function needsRedial(state: {
   reconnectPending: boolean;
 }): boolean {
   if (state.stopped || state.reconnectPending) return false;
-  return state.readyState !== WebSocket.OPEN && state.readyState !== WebSocket.CONNECTING;
+  return (
+    state.readyState !== WebSocket.OPEN &&
+    state.readyState !== WebSocket.CONNECTING
+  );
 }
 
 // Client-side liveness watchdog (#146). The `ws` package auto-answers the server's
@@ -799,7 +890,9 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   } = opts;
   const log = opts.logger ?? ((m: string) => console.error(`[room] ${m}`));
   const identity = opts.computerId ?? computerId();
-  const url = roomUrl(config.apiUrl, config.machineName) + `&device=${encodeURIComponent(identity)}`;
+  const url =
+    roomUrl(config.apiUrl, config.machineName) +
+    `&device=${encodeURIComponent(identity)}`;
   const askContext = () => loadAskContext(config, vault);
   const briefingContext = () => loadBriefingContext(config, vault);
   const turnLogs = opts.turnLogs ?? new TurnLogStore();
@@ -823,8 +916,13 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     if (socket && socket.readyState === WebSocket.OPEN)
       socket.send(JSON.stringify(obj));
   };
-  const publishComputer = () => sendRaw({ type: 'computer_hello', id: identity,
-    name: config.machineName, runtime: computerRuntime(opts) });
+  const publishComputer = () =>
+    sendRaw({
+      type: 'computer_hello',
+      id: identity,
+      name: config.machineName,
+      runtime: computerRuntime(opts),
+    });
   const unsubscribeHealth = opts.onProviderHealth?.(publishComputer);
   // The turn-aware send: a recoverable stream frame is logged (and stamped with `seq`)
   // before it goes on the wire; everything else (buffered `kind` replies, control frames)
@@ -889,7 +987,9 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       try {
         connect();
       } catch (err) {
-        log(`re-dial failed: ${err instanceof Error ? err.message : String(err)}`);
+        log(
+          `re-dial failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
         scheduleReconnect();
       }
     }, delay);
@@ -912,7 +1012,10 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       publishComputer();
       // Authentication checks only; these do not send an inference prompt.
       for (const provider of ['claude', 'codex'] as const)
-        void opts.models?.(provider).catch(() => {}).finally(publishComputer);
+        void opts
+          .models?.(provider)
+          .catch(() => {})
+          .finally(publishComputer);
       // Watch our own liveness (#146): a half-open socket never fires 'close', so without
       // this ping loop a dropped network leaves the daemon falsely "connected" and offline
       // to the phone. A terminate() from the watchdog surfaces as 'close' → reconnect.
@@ -930,6 +1033,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         : data.toString();
       void dispatchRequest(raw, {
         harness,
+        recordAcceptance: true,
         runtime: opts.providerHealth ? () => computerRuntime(opts) : undefined,
         controls: opts.controls,
         models: opts.models,
@@ -950,7 +1054,13 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         listRepos,
         listPrs: (repoId, mode) => resolvePrs(repoId, mode, config),
         getConfig,
-        setConfig: setConfig ? (patch, restart) => { const result = setConfig(patch, restart); publishComputer(); return result; } : undefined,
+        setConfig: setConfig
+          ? (patch, restart) => {
+              const result = setConfig(patch, restart);
+              publishComputer();
+              return result;
+            }
+          : undefined,
         requestRestart,
         telemetry,
         machine: config.machineName,
@@ -987,7 +1097,13 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
 
   // The sweep that makes "out of the room forever" unreachable, whatever the socket did.
   const redialWatchdog = setInterval(() => {
-    if (!needsRedial({ stopped, readyState: socket?.readyState, reconnectPending: !!reconnectTimer }))
+    if (
+      !needsRedial({
+        stopped,
+        readyState: socket?.readyState,
+        reconnectPending: !!reconnectTimer,
+      })
+    )
       return;
     log('watchdog: no live socket and nothing pending — re-dialing');
     scheduleReconnect(); // records its own 'reconnect' telemetry

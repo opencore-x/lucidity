@@ -894,3 +894,54 @@ test('cancel reaches a provider-owned worker without queuing behind its conducto
   await dispatchRequest(JSON.stringify({ id: rid(900), kind: 'cancel', targetId: rid(901) }), deps);
   assert.deepEqual(cancelled, [rid(901)]);
 });
+
+test('an accepted coding request is never executed twice across a reconnect', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-accepted-'));
+  try {
+    const logs = new TurnLogStore({ dir });
+    const { deps } = harness({}, logs);
+    let runs = 0;
+    deps.recordAcceptance = true;
+    deps.codeHandler = async () => {
+      runs++;
+    };
+    const request = JSON.stringify({
+      id: rid(999),
+      kind: 'code',
+      repoId: 'repo',
+      prompt: 'edit fixture',
+    });
+    await dispatchRequest(request, deps);
+    await dispatchRequest(request, {
+      ...deps,
+      turnLogs: new TurnLogStore({ dir }),
+      inFlight: new Map(),
+    });
+    assert.equal(runs, 1);
+    assert.equal(logs.read(rid(999)).frames[0]?.type, 'accepted');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the daemon refuses unready provider work even if a client bypasses its UI gate', async () => {
+  const { deps, sent } = harness();
+  let runs = 0;
+  deps.codeHandler = async () => { runs++; };
+  deps.runtime = () => ({
+    protocol: 1, features: ['code'], permissions: ['coding'],
+    defaults: { chat: 'claude', code: 'codex' },
+    providers: {
+      claude: { auth: 'login_required', allowance: 'unknown', problem: 'login' },
+      codex: { auth: 'authenticated', allowance: 'exhausted', problem: 'allowance' },
+    },
+  });
+  await dispatchRequest(JSON.stringify({ id: rid(1001), kind: 'code', repoId: 'repo', prompt: 'edit fixture' }), deps);
+  assert.equal(runs, 0);
+  assert.match(JSON.stringify(sent), /Codex allowance/);
+  sent.length = 0;
+  // Legacy handles are Claude even when the current coding default is Codex.
+  await dispatchRequest(JSON.stringify({ id: rid(1002), kind: 'code', repoId: 'repo', prompt: 'continue', resume: 'legacy-session' }), deps);
+  assert.equal(runs, 0);
+  assert.match(JSON.stringify(sent), /Claude needs sign-in/);
+});

@@ -678,7 +678,13 @@ function DiffBlock({ diff, dark }: { diff: string; dark: boolean }) {
   );
 }
 
-function ApprovalCard({ approval, dark }: { approval: NonNullable<AskMessage['approvals']>[number]; dark: boolean }) {
+function ApprovalCard({
+  approval,
+  dark,
+}: {
+  approval: NonNullable<AskMessage['approvals']>[number];
+  dark: boolean;
+}) {
   const [pending, setPending] = React.useState(false);
   const decide = async (decision: 'allow' | 'deny') => {
     if (pending) return;
@@ -688,19 +694,40 @@ function ApprovalCard({ approval, dark }: { approval: NonNullable<AskMessage['ap
       if (!client) throw new Error('Connect to Lucid to respond.');
       await client.permission(approval.requestId, approval.id, decision);
     } catch (error) {
-      Alert.alert('Permission not sent', error instanceof Error ? error.message : 'Please try again.');
-    } finally { setPending(false); }
+      Alert.alert(
+        'Permission not sent',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    } finally {
+      setPending(false);
+    }
   };
   const color = dark ? '#FFFFFF' : '#000000';
-  return <View style={{ padding: 12, gap: 8 }}>
-    <Text style={{ color, fontWeight: '600' }}>{`Allow ${approval.toolName}?`}</Text>
-    {approval.cwd ? <Text style={{ color }}>{approval.cwd}</Text> : null}
-    <Text style={{ color, fontFamily: 'monospace', fontSize: 12 }}>{JSON.stringify(approval.toolInput ?? {}, null, 2)}</Text>
-    <View style={{ flexDirection: 'row', gap: 24 }}>
-      <Pressable accessibilityRole="button" disabled={pending} onPress={() => void decide('deny')} style={{ padding: 12 }}><Text style={{ color }}>Deny</Text></Pressable>
-      <Pressable accessibilityRole="button" disabled={pending} onPress={() => void decide('allow')} style={{ padding: 12 }}><Text style={{ color }}>Allow once</Text></Pressable>
+  return (
+    <View style={{ padding: 12, gap: 8 }}>
+      <Text style={{ color, fontWeight: '600' }}>{`Allow ${approval.toolName}?`}</Text>
+      {approval.cwd ? <Text style={{ color }}>{approval.cwd}</Text> : null}
+      <Text style={{ color, fontFamily: 'monospace', fontSize: 12 }}>
+        {JSON.stringify(approval.toolInput ?? {}, null, 2)}
+      </Text>
+      <View style={{ flexDirection: 'row', gap: 24 }}>
+        <Pressable
+          accessibilityRole="button"
+          disabled={pending}
+          onPress={() => void decide('deny')}
+          style={{ padding: 12 }}>
+          <Text style={{ color }}>Deny</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          disabled={pending}
+          onPress={() => void decide('allow')}
+          style={{ padding: 12 }}>
+          <Text style={{ color }}>Allow once</Text>
+        </Pressable>
+      </View>
     </View>
-  </View>;
+  );
 }
 
 const LucidBubble = React.memo(function LucidBubble({
@@ -790,7 +817,11 @@ const LucidBubble = React.memo(function LucidBubble({
       scheme={scheme}
       onTap={onTap}>
       <View style={styles.leadingColumn}>
-        {working ? msg.approvals?.map((approval) => <ApprovalCard key={approval.id} approval={approval} dark={dark} />) : null}
+        {working
+          ? msg.approvals?.map((approval) => (
+              <ApprovalCard key={approval.id} approval={approval} dark={dark} />
+            ))
+          : null}
         {msg.freshStart ? (
           // The daemon couldn't resume the prior session and answered fresh — this reply has no
           // memory of earlier turns. Say so plainly rather than let the context loss be silent.
@@ -1066,6 +1097,9 @@ function QueueStrip({
  * as Material chips that prefill the composer on tap.
  */
 export function ChatSurface({
+  draftKey,
+  provider,
+  supportsImages,
   messages,
   emptyHint,
   emptyNote,
@@ -1089,6 +1123,9 @@ export function ChatSurface({
   readOnly = false,
   composerRole = 'chat',
 }: {
+  supportsImages?: boolean;
+  provider?: 'claude' | 'codex';
+  draftKey?: string;
   messages: AskMessage[];
   emptyHint: string;
   /** Teaching note above `emptyHint` on an empty transcript. Absent → nothing to teach. */
@@ -1181,7 +1218,9 @@ export function ChatSurface({
     : Math.max(
         BOTTOM_RESERVE_MIN,
         fabStackHeight + composerHeight + BOTTOM_STACK_SPACING + BOTTOM_RESERVE_GAP
-      ) + bottomInset + barExtra;
+      ) +
+      bottomInset +
+      barExtra;
 
   // ---------------------------------------------------------------------------
   // keyboard
@@ -1659,6 +1698,9 @@ export function ChatSurface({
                 onChangeText={onChangeText}
                 voice={voice}
                 role={composerRole}
+                draftKey={draftKey}
+                provider={provider}
+                supportsImages={supportsImages}
               />
             </Animated.View>
           </View>

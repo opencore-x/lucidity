@@ -1,3 +1,4 @@
+import { sessionProvider } from '@lucidity/shared';
 import * as React from 'react';
 import { Alert, Linking, Pressable, Text, View } from 'react-native';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -87,10 +88,10 @@ export default function WorkerScreen() {
       .filter((w) => w.repoId === workerLane?.repoId)
       .findIndex((w) => w.workerId === workerId) + 1;
   const pending = fleet.queued[workerId];
-  const messages = React.useMemo(() => [
-    ...(workerLane?.messages ?? EMPTY_MESSAGES),
-    ...queuedWorkerMessages(pending),
-  ], [workerLane?.messages, pending]);
+  const messages = React.useMemo(
+    () => [...(workerLane?.messages ?? EMPTY_MESSAGES), ...queuedWorkerMessages(pending)],
+    [workerLane?.messages, pending]
+  );
   const sending = !!workerLane?.sending || workerLane?.status === 'working';
   const composerRef = React.useRef<LucidComposerHandle>(null);
   const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode, yielded));
@@ -229,6 +230,9 @@ export default function WorkerScreen() {
       <ChatBeam thinking={sending} scheme={scheme} />
       <View style={{ flex: 1 }}>
         <ChatSurface
+          draftKey={`worker:${id}`}
+          supportsImages={false}
+          provider={sessionProvider(workerLane?.resume)}
           composerRole="code"
           messages={messages}
           emptyHint=""
@@ -236,7 +240,9 @@ export default function WorkerScreen() {
           onSubmit={submit}
           onSteer={(text) => fleet.steerWorker(workerId, text)}
           onDropQueued={(id) => fleet.dropQueued(workerId, id)}
-          onResend={(id) => { if (activeRepo) fleet.sendToWorker(activeRepo, workerId, promptFor(messages, id), id); }}
+          onResend={(id) => {
+            if (activeRepo) fleet.sendToWorker(activeRepo, workerId, promptFor(messages, id), id);
+          }}
           onStop={() => fleet.stopWorker(workerId)}
           sending={sending}
           composerRef={composerRef}

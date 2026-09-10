@@ -119,7 +119,9 @@ async function main(): Promise<void> {
   // explicitly; this default catches only the batch jobs (briefing/weekly/attention),
   // which want depth, not speed. So nothing ever silently falls back to the fast model.
   const providers = {
-    claude: new HealthAwareExecutor(new ClaudeAgentExecutor({ oauthToken: config.oauthToken })),
+    claude: new HealthAwareExecutor(
+      new ClaudeAgentExecutor({ oauthToken: config.oauthToken }),
+    ),
     codex: new HealthAwareExecutor(new CodexExecutor()),
   };
   const controls = new AgentControls(Object.values(providers));
@@ -278,9 +280,14 @@ async function main(): Promise<void> {
     harness,
     controls,
     models: (provider) => providers[provider].models(),
-    providerHealth: () => ({ claude: providers.claude.health(), codex: providers.codex.health() }),
+    providerHealth: () => ({
+      claude: providers.claude.health(),
+      codex: providers.codex.health(),
+    }),
     onProviderHealth: (changed) => {
-      const off = Object.values(providers).map((provider) => provider.subscribe(changed));
+      const off = Object.values(providers).map((provider) =>
+        provider.subscribe(changed),
+      );
       return () => off.forEach((unsubscribe) => unsubscribe());
     },
     vault,

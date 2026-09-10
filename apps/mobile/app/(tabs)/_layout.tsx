@@ -2,7 +2,7 @@ import * as React from 'react';
 import { View } from 'react-native';
 import { Tabs } from 'expo-router/js-tabs';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LucidProvider, useLucid } from '@/hooks/useLucidAsk';
+import { useLucid } from '@/hooks/useLucidAsk';
 import { useFleetAttentionStore, fleetHasNews } from '@/stores/fleetAttentionStore';
 import { LucidTabBar } from '@/components/tabbar/LucidTabBar';
 import { RealBottomInsetProvider } from '@/components/tabbar/barInset';
@@ -71,11 +71,7 @@ export default function TabLayout() {
   // once. Code defaults off, so without it a developer never learns the switch exists.
   if (!hasOnboarded) return <Redirect href="/welcome" />;
 
-  return (
-    <LucidProvider>
-      <TabShell />
-    </LucidProvider>
-  );
+  return <TabShell />;
 }
 
 /**

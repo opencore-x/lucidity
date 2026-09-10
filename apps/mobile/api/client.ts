@@ -1,3 +1,4 @@
+import { useApiNetworkStore } from '@/stores/apiNetworkStore';
 import { Platform } from 'react-native';
 import { API_URL } from '@/stores/envStore';
 
@@ -33,14 +34,22 @@ export function setTokenGetter(getter: TokenGetter) {
 export async function apiFetch(endpoint: string, options: RequestInit = {}): Promise<Response> {
   const token = tokenGetter ? await tokenGetter() : null;
 
-  return fetch(`${getApiUrl()}${endpoint}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token && { Authorization: `Bearer ${token}` }),
-      ...options.headers,
-    },
-  });
+  try {
+    const response = await fetch(`${getApiUrl()}${endpoint}`, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token && { Authorization: `Bearer ${token}` }),
+        ...options.headers,
+      },
+    });
+    useApiNetworkStore.setState({ status: 'online', checkedAt: Date.now() });
+    return response;
+  } catch (error) {
+    if (!options.signal?.aborted)
+      useApiNetworkStore.setState({ status: 'offline', checkedAt: Date.now() });
+    throw error;
+  }
 }
 
 /**

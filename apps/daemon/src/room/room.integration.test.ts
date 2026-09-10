@@ -119,6 +119,7 @@ test(
     );
 
     const client = startRoomClient({
+      computerId: 'fixture-computer',
       config: baseConfig(port),
       harness: fakeHarness,
       vault: fakeVault,
@@ -159,7 +160,7 @@ test(
       },
     };
 
-    // Every frame for rid(1) — the 3 live ones, then the 3 the pull replays under the same id.
+    // Every frame for rid(1) — the 4 live ones, then the 4 the pull replays under the same id.
     const frames: Record<string, unknown>[] = [];
     wss.on('connection', (ws: WebSocket) => {
       ws.on('message', (data) => {
@@ -167,7 +168,7 @@ test(
         if (msg.requestId !== rid(1)) return;
         frames.push(msg);
         // The live turn is logged once its `done` lands → pull it back from scratch.
-        if (msg.type === 'done' && frames.length === 3) {
+        if (msg.type === 'done' && frames.length === 4) {
           ws.send(
             JSON.stringify({
               id: rid(2),
@@ -184,6 +185,7 @@ test(
     });
 
     const client = startRoomClient({
+      computerId: 'fixture-computer',
       config: baseConfig(port),
       harness: streamHarness,
       vault: fakeVault,
@@ -191,14 +193,14 @@ test(
       turnLogs: store,
     });
     try {
-      // Wait for the 3 live frames plus the 3 replayed ones.
+      // Wait for the 4 live frames plus the 4 replayed ones.
       await new Promise<void>((resolve, reject) => {
         const t = setTimeout(
           () => reject(new Error('timeout waiting for stream + replay')),
           4000,
         );
         const iv = setInterval(() => {
-          if (frames.length >= 6) {
+          if (frames.length >= 8) {
             clearInterval(iv);
             clearTimeout(t);
             resolve();
@@ -206,20 +208,21 @@ test(
         }, 10);
       });
 
-      const first3 = frames.slice(0, 3);
-      const replay3 = frames.slice(3, 6);
+      const first4 = frames.slice(0, 4);
+      const replay4 = frames.slice(4, 8);
       assert.deepEqual(
-        first3.map((f) => [f.type, f.seq]),
+        first4.map((f) => [f.type, f.seq]),
         [
-          ['delta', 1],
+          ['accepted', 1],
           ['delta', 2],
-          ['done', 3],
+          ['delta', 3],
+          ['done', 4],
         ],
         'live frames are stamped with a monotonic seq starting at 1',
       );
       assert.deepEqual(
-        replay3,
-        first3,
+        replay4,
+        first4,
         'a pull replays the logged frames verbatim, same seqs',
       );
     } finally {
@@ -279,6 +282,7 @@ test(
     });
 
     const client = startRoomClient({
+      computerId: 'fixture-computer',
       config: baseConfig(port),
       harness: gatedHarness,
       vault: fakeVault,
@@ -305,9 +309,10 @@ test(
       assert.deepEqual(
         store.read(rid(1)).frames.map((f) => [f.type, f.text, f.seq]),
         [
-          ['delta', 'first', 1],
-          ['delta', 'second', 2],
-          ['done', 'firstsecond', 3],
+          ['accepted', undefined, 1],
+          ['delta', 'first', 2],
+          ['delta', 'second', 3],
+          ['done', 'firstsecond', 4],
         ],
         'the full turn — including the tail produced after the reconnect — is in the log with a monotonic seq',
       );
@@ -371,6 +376,7 @@ test(
     });
 
     const client = startRoomClient({
+      computerId: 'fixture-computer',
       config: baseConfig(port),
       harness: fakeHarness,
       vault: fakeVault,

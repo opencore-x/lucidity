@@ -37,7 +37,6 @@ import { API_KEY_FOOTER } from '@/lib/apiKeyCopy';
 
 const MUTED_GRAY = '#8E8E93';
 
-
 /**
  * A grouped-list navigation row: a tinted leading icon in a fixed-width column, a
  * primary-colored label, and a trailing chevron. `plain` button style so the label
@@ -207,7 +206,7 @@ export default function SettingsScreen() {
             label="Daemon"
             accent={accent}
             chevron={chevron}
-            onPress={() => router.push('/lucid-daemon')}
+            onPress={() => router.push('/connect-computer')}
           />
         </Section>
 
