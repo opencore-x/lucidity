@@ -70,7 +70,8 @@ shipping the corresponding phone update.
 This feature prepares **0.2.0** for the mobile, daemon and runtime workspace
 packages. The mobile package version is the single source for Expo's visible
 version and the Settings fallback; new iOS and Android binaries therefore display
-0.2.0. Build numbers still come from the release commit count, with separate
+0.2.0. EAS cloud builds use remote build numbers with automatic increments.
+Local Xcode/Gradle builds use the release commit count, with separate
 `IOS_BUILD_NUMBER` and `ANDROID_VERSION_CODE` overrides for repeat uploads. Check
 the latest accepted store build before uploading and use a higher override if
 needed. Run prebuild before creating a new binary; an existing archive retains its
