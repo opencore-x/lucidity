@@ -5,7 +5,7 @@ import type { AgentExecutor, ExecutorApproval } from '@lucidity/runtime';
 export class AgentControls {
   private pending = new Map<
     string,
-    { requestId: string; settle: (allow: boolean) => void }
+    { requestId: string; settle: (allow: boolean) => void; publish: () => void }
   >();
   private receipts = new Map<
     string,
@@ -62,17 +62,25 @@ export class AgentControls {
       };
       const abort = () => settle(false);
       const timer = setTimeout(abort, 5 * 60_000);
-      this.pending.set(id, { requestId, settle });
+      const publish = () =>
+        send({
+          type: 'approval_request',
+          id,
+          requestId,
+          toolName: approval.toolName,
+          toolInput: approval.toolInput,
+          cwd: approval.cwd,
+        });
+      this.pending.set(id, { requestId, settle, publish });
       signal?.addEventListener('abort', abort, { once: true });
-      send({
-        type: 'approval_request',
-        id,
-        requestId,
-        toolName: approval.toolName,
-        toolInput: approval.toolInput,
-        cwd: approval.cwd,
-      });
+      publish();
     });
+  }
+
+  /** Reconfirm live approvals after a pull, beyond the phone's saved sequence. */
+  publishPending(requestId: string): void {
+    for (const approval of this.pending.values())
+      if (approval.requestId === requestId) approval.publish();
   }
 
   approve(requestId: string, approvalId: string, allow: boolean): void {

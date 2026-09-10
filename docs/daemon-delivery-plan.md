@@ -54,7 +54,9 @@ Evidence:
   before new work and retrieves logged output on reconnect. Durable pairing is
   stored by the API, rather than inferred from current presence.
 - Android now has a working provider/model/effort sheet. The route audit still finds
-  28 pre-existing direct SwiftUI imports; native acceptance is pending. See the
+  28 pre-existing direct SwiftUI imports covered by a Metro compatibility shim.
+  iOS/Android simulator checks now cover optional setup, drafts, provider controls,
+  reconnects and core reading; full native CRUD remains pending. See the
   validation record before making Android parity claims.
 
 ## Required phone experience before public launch

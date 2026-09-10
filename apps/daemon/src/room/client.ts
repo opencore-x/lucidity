@@ -400,6 +400,11 @@ export async function dispatchRequest(
     for (const frame of state.frames) {
       if (frame.seq > req.sinceSeq) sendRaw(frame);
     }
+    // A phone may already have every logged frame while the turn waits for its
+    // decision. Reconfirm that live approval with a new sequence so reconnect
+    // restores its controls instead of waiting forever for another model token.
+    if (!state.terminated && inFlight?.has(req.targetId))
+      deps.controls?.publishPending(req.targetId);
     // Open log (no terminal) with no live run owning it → the subprocess died (the daemon
     // restarted mid-turn). Settle it with a synthesized, persisted terminal so the phone
     // stops waiting and a repeat pull is idempotent. If it's still in `inFlight`, live

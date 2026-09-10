@@ -14,6 +14,7 @@ import {
 } from './client.js';
 import { TurnLogStore } from '../turnLog.js';
 import { createAttentionPublisher } from '../attention.js';
+import { AgentControls } from '../agentControls.js';
 
 // A shared turn-log store on a throwaway dir. Most tests inject their own `send`, which
 // bypasses the WAL entirely, so this stays empty for them; the `pull` tests build their
@@ -354,6 +355,49 @@ test('pull for an open turn that is still in-flight replays without a terminal',
     false,
     'a live turn is left open for its own frames to continue',
   );
+});
+
+test('pull beyond the last frame republishes only live approvals without rerunning work', async () => {
+  const store = tmpStore();
+  const target = rid(144);
+  const { deps, sent } = harness({}, store);
+  const controls = new AgentControls([]);
+  deps.controls = controls;
+  const abort = new AbortController();
+  deps.inFlight?.set(target, abort);
+  const pending = controls.request(
+    target,
+    { id: 'native', toolName: 'Shell', toolInput: {} },
+    abort.signal,
+    (frame) =>
+      sent.push(store.append(target, frame as Record<string, unknown>)),
+  );
+  try {
+    const first = store.read(target).frames[0];
+    assert.ok(first);
+    sent.length = 0;
+    const pull = () =>
+      dispatchRequest(
+        JSON.stringify({
+          id: rid(145),
+          kind: 'pull',
+          targetId: target,
+          sinceSeq: store.read(target).maxSeq,
+        }),
+        deps,
+      );
+    await pull();
+    assert.deepEqual(JSON.parse(JSON.stringify(sent)), [
+      { ...first, seq: first.seq + 1 },
+    ]);
+    controls.approve(target, first.id as string, true);
+    assert.equal(await pending, true);
+    sent.length = 0;
+    await pull();
+    assert.deepEqual(sent, [], 'a resolved approval must never reappear');
+  } finally {
+    abort.abort();
+  }
 });
 
 test('ask (stream) with a dead --resume that HANGS → first-output deadline retries fresh', async () => {

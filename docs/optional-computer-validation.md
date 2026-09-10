@@ -70,7 +70,7 @@ shipping the corresponding phone update.
 
 Use the pinned package manager: `corepack pnpm` (10.28.1).
 
-- All 633 local tests and repository typechecks pass. The API socket fixtures exercise real
+- All 692 local tests and repository typechecks pass. The API socket fixtures exercise real
   local WebSockets with injected authentication and an account-scoped computer store.
 - Runtime pin verification passes: Claude SDK 0.3.267 / bundled runtime 2.1.267;
   Codex 0.153.4 and all 33 generated protocol types. No inference is needed for this.
@@ -80,38 +80,58 @@ Use the pinned package manager: `corepack pnpm` (10.28.1).
   additional `--platform all` attempt reached web static rendering and failed in
   SecureStore (`setValueWithKeyAsync is not a function`); web is outside this native
   feature acceptance. Export does not exercise native screens.
-- Real Postgres authorization/migration tests are supplied by CI. Locally that suite
-  is skipped because `TEST_DATABASE_URL` is absent and Docker is not running. A new
-  case exercises the actual computer store's account isolation and pairing-date upsert.
+- Real Postgres authorization/migration tests pass locally against a dedicated
+  Postgres 16 database (133 API tests), as well as in CI on the previous head.
+  The computer store test covers account isolation and pairing-date upsert.
 
-| Acceptance case | Automated/source coverage | Native acceptance |
+Native checks used an iPhone 17 Pro Max simulator (iOS 26.5) and an Android API 36.1
+emulator. The iOS Debug app was rebuilt with Xcode; the existing Android debug native
+shell loaded this branch's Metro bundle. The daemon was rebuilt from this worktree.
+An isolated real API, migrated Postgres database, and built daemon room client ran on
+loopback. Clerk hooks were replaced only in a temporary Metro fixture with a seeded
+API-key account. Providers were synthetic; no subscription inference or scheduled
+jobs ran. This validates native UI and transport behavior, not production sign-in or
+real provider authentication. Temporary Metro overrides are excluded from the PR.
+
+| Acceptance case | Native evidence | Remaining coverage |
 | --- | --- | --- |
-| New account, setup skipped, never paired | Shared state tests; both welcome screens; hosted API hooks stay independent; no execution queued | Pending on iOS and Android |
-| Paired but asleep / phone network loss | Persisted API identity fixtures; separate network states; rejected sends stay out of transport queue | Pending; check name/date, editable draft, restart and cancellation |
-| Missing/expired login; exhausted allowance | Synthetic executor failures, subscription checks, provider affinity tests; repair UI | Pending with real subscriptions |
-| Ready / partial feature support / older service | Feature and permission tests; legacy and unknown-major gates; compatible settings/model reads | Pending with separately installed versions |
-| Reconnect during active work / approval | Daemon accepted-work deduplication and durable sequence replay; phone no-resend tests; observed approval reducer | Pending through background/foreground and process restart |
-| Multiple clients | Real socket observer/read-only/control tests; no cross-account pairing visibility | Pending on two devices |
-| Core task/project/collaboration CRUD and journal | Existing API routes/hooks independent of room; existing DB route suite runs in CI | Pending on both platforms |
+| Setup skipped / never paired | Both welcome screens and skip action; Android unpaired Send offers editing/details and records no execution | Fresh production Clerk account |
+| Paired but asleep | Android name/last seen; both platforms retain drafts across process restart; explicit queue prompt on both; Android queue/cancel/reconnect records zero execution | iOS queue marker persistence after a settled disk write; image drafts and physical backgrounding |
+| Provider attention | iOS synthetic Claude login and exhausted allowance preserve draft; Android provider/model/High effort selection persists across restart; unknown allowance is stated explicitly | Real login expiry/quota and packaged provider binaries |
+| Ready, compatibility and model controls | Explicit native sends through the built daemon; Android Claude/Codex catalog and effort selection; synthetic legacy service shows Computer update required | Full iOS settings interaction matrix |
+| Approval and active-turn reconnect | Real socket drop exposed and fixed lost approval controls; Android approval returned, was accepted once, and produced a durable completion; interrupted stream recovery checked on both platforms | OS suspension and killed-process active-turn recovery |
+| Multiple clients | Both devices display output; observer Send and approval rejected; explicit Use here transfers control | Two physical devices and packaged service |
+| Core data with computer offline | Project/task/journal records created through the real API; project/task/journal read on both native platforms without a computer; iOS task status changed to Completed and verified in Postgres | Full native create/edit/delete and collaboration matrix; speech capture |
 
-## Native limitations found in the audit
+The native run found and fixed three recovery issues: a pending approval was hidden
+after its already-seen frame was skipped on reconnect; observed work could be treated
+as the local composer's active turn after takeover; and the reply animation could
+stop during interruption and leave recovered text visually blank. Pull now
+republishes only live pending approvals with a fresh sequence, local composer/steering
+controls exclude observed turns, and text animation restarts on resumed streaming
+while interrupted/settled replies display their saved text immediately. The approval
+regression test verifies resolution prevents an approval from being republished.
+The empty chat hint now reflects availability.
 
-No iOS simulator or Android device/emulator was booted/connected, so no taps,
-permissions, keyboard, backgrounding, voice, or native CRUD flows are claimed as tested.
+## Remaining native and release limitations
 
 `check-android` reports 28 routes with direct SwiftUI imports, versus 29 at the base
-`99048c6d`. The new connection/history routes are platform-neutral, and computer
-settings now uses a platform-selected component. Android's formerly null global model
-sheet now implements provider/model/effort, discovery retry, saved model IDs, and
-availability guards. Android computer settings exposes connection/provider controls;
-the existing full iOS service configuration form has not been ported.
+`99048c6d`. These are source-audit warnings requiring route-specific acceptance:
+Metro already maps untwinned SwiftUI imports to React Native shims on Android.
+They do not by themselves prove a native crash. The connection screen, provider
+sheet, chat, project/task reading and journal were exercised on Android. Android computer settings exposes
+connection/provider controls; the full iOS service configuration form is not ported.
 
-The remaining route audit failures include task/project/journal and coding routes.
-They predate this feature and are release blockers for claiming full Android native
-acceptance. A JavaScript bundle can succeed while one of those routes fails at runtime;
-matching filenames and TypeScript success are not parity evidence.
+Full native core CRUD is not claimed. An iOS project composer send attempt entered
+the voice flow, and the journal correction route did not expose its text editor in
+the simulator accessibility tree. Android task-row and journal long-press attempts
+did not open their editors. These existing core interactions need separate
+visual/gesture verification; API CRUD and authorization passing do not establish
+native usability. Native speech capture, image attachments, physical-device
+backgrounding, older separately installed service versions, and complete phone
+network loss remain release checks.
 
-No provider live smoke calls were repeated for this UI/availability change. Both
-providers' authenticated smoke evidence is recorded in the merged provider plan;
-run the remaining native scenarios before activation. No hosted AI, billing fallback,
-automatic provider switching, or cross-provider session transfer is included.
+The published npm 0.1.0 service predates this protocol. Production activation still
+requires the additive API migration/deploy, a service release containing this branch,
+and a compatible phone build, in that order. This work did not restart the installed
+production daemon, publish a package, merge the draft PR, or deploy production.

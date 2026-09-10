@@ -1281,6 +1281,7 @@ function useLucidAskState() {
       const client = clientRef.current;
       const active = sessions[session]?.findLast(
         (message) =>
+          !message.observed &&
           message.role === 'lucid' &&
           (message.state === 'streaming' || message.state === 'interrupted')
       );

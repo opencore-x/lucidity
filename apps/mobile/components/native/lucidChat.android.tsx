@@ -234,8 +234,8 @@ const REVEAL_DIVISOR = 5;
  * Smoothly reveal `target` a frame at a time while a reply streams, decoupling the on-screen
  * cadence from the lumpy arrival of tokens. Only a reply that is already streaming when this bubble
  * mounts animates — a settled/historical bubble shows its full text at once, so reopening a
- * transcript never re-types it. Once the turn settles, the loop drains whatever is left, syncs the
- * final text exactly (covers onDone swapping in the full transcript), and stops.
+ * transcript never re-types it. Interrupted and settled replies show all saved text immediately;
+ * resuming a stream restarts the reveal loop.
  */
 function useRevealedText(target: string, streaming: boolean): string {
   const animatedRef = React.useRef(streaming);
@@ -247,7 +247,7 @@ function useRevealedText(target: string, streaming: boolean): string {
   targetRef.current = target;
   streamingRef.current = streaming;
 
-  // The animating reply: one rAF loop for its whole lifetime, driven off refs.
+  // Restart the reveal loop when an interrupted turn resumes streaming.
   React.useEffect(() => {
     if (!animatedRef.current) return;
     let raf = 0;
@@ -269,7 +269,7 @@ function useRevealedText(target: string, streaming: boolean): string {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [streaming]);
 
   // A non-animating bubble mirrors its target verbatim whenever it changes.
   React.useEffect(() => {
@@ -280,7 +280,7 @@ function useRevealedText(target: string, streaming: boolean): string {
     }
   }, [target]);
 
-  return shown;
+  return streaming ? shown : target;
 }
 
 /** A read-only sheet that renders a message as fully selectable text, so any word or line can be
