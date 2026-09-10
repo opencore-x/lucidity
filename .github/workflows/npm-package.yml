@@ -46,6 +46,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
+        install-mode: [global, local]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -57,4 +58,4 @@ jobs:
         with:
           name: lucidity-npm
           path: dist/npm
-      - run: npm run verify:npm
+      - run: npm run verify:npm -- ${{ matrix.install-mode == 'local' && '--local' || '' }}

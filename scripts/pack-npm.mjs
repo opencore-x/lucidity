@@ -101,7 +101,13 @@ try {
     const { path, scripts, devDependencies, ...packageManifest } = pkg;
     writeJson(join(bundled, 'package.json'), {
       ...packageManifest,
-      dependencies: dependencies(pkg),
+      // The public package owns external dependencies. npm treats dependency
+      // edges from a bundled package as bundled too when a global installation
+      // keeps them at this level. Leaving those edges here creates empty
+      // directories instead of downloading the platform-specific packages.
+      // Retain only dependencies whose bytes actually belong to the bundle.
+      dependencies: Object.fromEntries(Object.entries(dependencies(pkg)).filter(([name]) =>
+        versions[name] || nested.some((dependency) => dependency.owner === pkg.name && dependency.name === name))),
       files: ['dist', 'src', 'LICENSE', 'README.md'],
     });
   }
