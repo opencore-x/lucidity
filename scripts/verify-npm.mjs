@@ -56,6 +56,13 @@ try {
   const help = execFileSync(process.execPath, [cli, '--help'], { cwd: consumer, encoding: 'utf8' });
   assert.match(help, /Run the MCP server over stdio/);
   assert.equal(execFileSync(process.execPath, [cli, '--version'], { cwd: consumer, encoding: 'utf8' }).trim(), manifest.version);
+  const { cliEntry } = await import(pathToFileURL(join(installed, 'dist/install.js')).href);
+  // This is the entry written by the macOS installer. A shortcut straight to
+  // dist/index.js treats --version as foreground startup instead of answering.
+  assert.equal(execFileSync(process.execPath, [cliEntry(), '--version'], {
+    cwd: consumer, encoding: 'utf8', timeout: 10_000,
+  }).trim(), manifest.version);
+
   assert.ok(existsSync(join(consumer, 'node_modules/.bin/lucidity')));
   assert.ok(existsSync(join(consumer, 'node_modules/.bin/lucidity-daemon')));
   assert.ok(existsSync(join(consumer, 'node_modules/.bin/lucidity-mcp')));
