@@ -144,6 +144,13 @@ and project sheets returned `null` while row taps and TypeScript checks passed.
 They now provide the core Android editors. Inspect the platform twin before
 investigating gesture dispatch or treating a matching filename as feature parity.
 
+**An EAS build number can differ from the signed binary's number.** With local version
+management, the CLI recorded 1178 from Git while the cloud archive contained
+`CFBundleVersion=1`: uploaded sources had no Git history, and app config fell back to
+1 on reevaluation. EAS now owns cloud build counters and increments production/pilot
+builds remotely. Local Xcode/Gradle scripts retain their Git-derived numbers. Check
+Info.plist or APK metadata in the artifact; dashboard metadata alone is insufficient.
+
 **Keep this section fed.** When something costs you real time — especially when you were
 confidently wrong about it — add an entry. That's what earns a place here: non-obvious from
 the file you were editing, invisible to typecheck, and it misled you. Config that looks dead

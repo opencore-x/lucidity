@@ -1,7 +1,7 @@
 {
   "cli": {
     "version": ">= 23.2.0",
-    "appVersionSource": "local"
+    "appVersionSource": "remote"
   },
   "build": {
     "development": {
@@ -15,7 +15,8 @@
       "environment": "production",
       "env": {
         "APP_ENV": "production"
-      }
+      },
+      "autoIncrement": true
     },
     "pilot-android": {
       "extends": "production",

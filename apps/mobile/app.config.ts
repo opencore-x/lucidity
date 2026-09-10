@@ -22,12 +22,11 @@ if (APP_ENV !== 'production') {
   dotenv.config({ path: path.resolve(__dirname, '../..', '.env.local'), override: true });
 }
 
-// CFBundleVersion on iOS, versionCode on Android. Both stores refuse a build number they have
-// already seen for a version, so this has to move on its own: the commit count is monotonic on
-// main and maps a crash log back to a commit. Deriving both platforms from the same number is
-// the point, so "build 1104" names one commit rather than two unrelated counters. Only prebuild
-// writes either into the native project, which scripts/testflight.sh and scripts/play.sh both
-// run before every release build.
+// Local Xcode/Gradle builds derive their build number from Git unless explicitly overridden.
+// EAS cloud builds use remote version management and autoIncrement in eas.json. The cloud
+// upload has no Git history: its app.config.ts evaluation can fall back to 1 even when the
+// EAS dashboard recorded the local commit count. Inspect the signed artifact before upload.
+// Local release scripts run prebuild before archiving so their native versions stay in sync.
 const commitCount = (() => {
   try {
     return execSync('git rev-list --count HEAD', {
