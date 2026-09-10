@@ -177,6 +177,6 @@ export async function initializeCodex(rpc: CodexConnection): Promise<void> {
   );
   if (auth.account?.type !== 'chatgpt')
     throw new Error(
-      'Codex needs ChatGPT subscription login. Run codex login on this Mac.',
+      'Codex needs ChatGPT subscription login. Run codex login on this computer.',
     );
 }

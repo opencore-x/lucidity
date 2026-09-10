@@ -1,0 +1,39 @@
+{
+  "name": "@opencorelabs/lucidity",
+  "version": "0.2.0",
+  "description": "Lucidity's local personal agent, command-line interface, and MCP server",
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/opencore-x/lucidity#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/opencore-x/lucidity.git"
+  },
+  "bugs": "https://github.com/opencore-x/lucidity/issues",
+  "bin": {
+    "lucidity": "bin/lucidity.js",
+    "lucidity-daemon": "bin/lucidity.js",
+    "lucidity-mcp": "bin/mcp.js"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "src",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "keywords": [
+    "lucidity",
+    "mcp",
+    "personal-agent",
+    "tasks",
+    "cli"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}

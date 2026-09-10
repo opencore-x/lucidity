@@ -11,7 +11,19 @@
     "preview": {
       "distribution": "internal"
     },
-    "production": {},
+    "production": {
+      "environment": "production",
+      "env": {
+        "APP_ENV": "production"
+      }
+    },
+    "pilot-android": {
+      "extends": "production",
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      }
+    },
     "simulator": {
       "extends": "preview",
       "ios": {
@@ -26,6 +38,13 @@
     }
   },
   "submit": {
-    "production": {}
+    "production": {
+      "ios": {
+        "ascAppId": "6809219961"
+      },
+      "android": {
+        "track": "internal"
+      }
+    }
   }
 }
