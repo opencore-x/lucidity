@@ -1,7 +1,9 @@
+import { computerId, computerRuntime } from './computer.js';
 import type { AgentControls } from '../agentControls.js';
 import type { AgentProvider, ExecutorModel } from '@lucidity/runtime';
 import { WebSocket } from 'ws';
-import { HarnessRequestSchema } from '@lucidity/shared';
+import { HarnessRequestSchema, computerAvailability, type ComputerRuntime, type ProviderHealth } from '@lucidity/shared';
+import { decodeSession } from '@lucidity/runtime';
 import type {
   WorkspaceMode,
   PrInfo,
@@ -123,6 +125,7 @@ export interface RepoInfo {
 }
 
 export interface DispatchDeps {
+  runtime?: () => ComputerRuntime;
   controls?: AgentControls;
   models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
   harness: LucidHarness;
@@ -240,6 +243,14 @@ export async function dispatchRequest(
   if (!parsed.success) return;
   const req = parsed.data;
   deps.telemetry?.record('request', req.kind, req.id);
+  if (deps.runtime && !['pull', 'cancel', 'permission', 'steer'].includes(req.kind)) {
+    const provider = 'resume' in req && req.resume ? decodeSession(req.resume).provider : undefined;
+    const availability = computerAvailability({ type: 'presence', daemonConnected: true, runtime: deps.runtime() }, 'online', req.kind, provider);
+    if (!availability.canSend) {
+      send({ type: 'error', requestId: req.id, message: `${availability.title}. ${availability.detail}` });
+      return;
+    }
+  }
 
   // The phone shipped its flight-recorder ledger (#314). Join it to the turn log and write a
   // correlated incident bundle. Runs no model, so it's handled before the AbortController setup.
@@ -621,6 +632,9 @@ export async function dispatchRequest(
 }
 
 export interface RoomClientOptions {
+  computerId?: string;
+  providerHealth?: () => { claude: ProviderHealth; codex: ProviderHealth };
+  onProviderHealth?: (listener: () => void) => () => void;
   controls?: AgentControls;
   models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
   config: DaemonConfig;
@@ -784,7 +798,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     requestRestart,
   } = opts;
   const log = opts.logger ?? ((m: string) => console.error(`[room] ${m}`));
-  const url = roomUrl(config.apiUrl, config.machineName);
+  const identity = opts.computerId ?? computerId();
+  const url = roomUrl(config.apiUrl, config.machineName) + `&device=${encodeURIComponent(identity)}`;
   const askContext = () => loadAskContext(config, vault);
   const briefingContext = () => loadBriefingContext(config, vault);
   const turnLogs = opts.turnLogs ?? new TurnLogStore();
@@ -808,6 +823,9 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     if (socket && socket.readyState === WebSocket.OPEN)
       socket.send(JSON.stringify(obj));
   };
+  const publishComputer = () => sendRaw({ type: 'computer_hello', id: identity,
+    name: config.machineName, runtime: computerRuntime(opts) });
+  const unsubscribeHealth = opts.onProviderHealth?.(publishComputer);
   // The turn-aware send: a recoverable stream frame is logged (and stamped with `seq`)
   // before it goes on the wire; everything else (buffered `kind` replies, control frames)
   // passes through verbatim, unlogged.
@@ -891,6 +909,10 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       attempt = 0;
       telemetry.record('open', url);
       log(`connected to ${url}`);
+      publishComputer();
+      // Authentication checks only; these do not send an inference prompt.
+      for (const provider of ['claude', 'codex'] as const)
+        void opts.models?.(provider).catch(() => {}).finally(publishComputer);
       // Watch our own liveness (#146): a half-open socket never fires 'close', so without
       // this ping loop a dropped network leaves the daemon falsely "connected" and offline
       // to the phone. A terminate() from the watchdog surfaces as 'close' → reconnect.
@@ -908,6 +930,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         : data.toString();
       void dispatchRequest(raw, {
         harness,
+        runtime: opts.providerHealth ? () => computerRuntime(opts) : undefined,
         controls: opts.controls,
         models: opts.models,
         askContext,
@@ -927,7 +950,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         listRepos,
         listPrs: (repoId, mode) => resolvePrs(repoId, mode, config),
         getConfig,
-        setConfig,
+        setConfig: setConfig ? (patch, restart) => { const result = setConfig(patch, restart); publishComputer(); return result; } : undefined,
         requestRestart,
         telemetry,
         machine: config.machineName,
@@ -975,6 +998,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     if (stopped) return;
     stopped = true;
     clearInterval(redialWatchdog);
+    unsubscribeHealth?.();
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;

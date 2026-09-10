@@ -232,6 +232,13 @@
       "when": 1786334651806,
       "tag": "0032_minor_ken_ellis",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1789042994837,
+      "tag": "0033_powerful_selene",
+      "breakpoints": true
     }
   ]
 }

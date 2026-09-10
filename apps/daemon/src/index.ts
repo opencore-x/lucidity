@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { HealthAwareExecutor } from '@lucidity/runtime';
 import { AgentControls } from './agentControls.js';
 import { join } from 'node:path';
 import {
@@ -118,8 +119,8 @@ async function main(): Promise<void> {
   // explicitly; this default catches only the batch jobs (briefing/weekly/attention),
   // which want depth, not speed. So nothing ever silently falls back to the fast model.
   const providers = {
-    claude: new ClaudeAgentExecutor({ oauthToken: config.oauthToken }),
-    codex: new CodexExecutor(),
+    claude: new HealthAwareExecutor(new ClaudeAgentExecutor({ oauthToken: config.oauthToken })),
+    codex: new HealthAwareExecutor(new CodexExecutor()),
   };
   const controls = new AgentControls(Object.values(providers));
   const executor = new ProviderRouter(providers, () => ({
@@ -277,6 +278,11 @@ async function main(): Promise<void> {
     harness,
     controls,
     models: (provider) => providers[provider].models(),
+    providerHealth: () => ({ claude: providers.claude.health(), codex: providers.codex.health() }),
+    onProviderHealth: (changed) => {
+      const off = Object.values(providers).map((provider) => provider.subscribe(changed));
+      return () => off.forEach((unsubscribe) => unsubscribe());
+    },
     vault,
     signal: roomController.signal,
     turnLogs,

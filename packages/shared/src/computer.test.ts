@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ComputerHelloSchema, computerAvailability, type ComputerPresence } from './computer.js';
+const now = '2026-09-10T12:00:00.000Z';
+const ready: ComputerPresence = { type: 'presence', daemonConnected: true,
+  computer: { id: 'c1', name: 'Desk', pairedAt: now, lastSeenAt: now },
+  runtime: { protocol: 1, features: ['ask', 'code', 'models', 'getConfig'], permissions: ['coding'],
+    defaults: { chat: 'claude', code: 'codex' },
+    providers: { claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'available' } } } };
+test('unpaired, unknown, offline and phone network are distinct', () => {
+  assert.equal(computerAvailability(null, 'online').state, 'checking');
+  assert.equal(computerAvailability({ type: 'presence', daemonConnected: false }, 'online').state, 'checking');
+  assert.equal(computerAvailability({ type: 'presence', daemonConnected: false, computer: null }, 'online').state, 'never_paired');
+  const asleep = computerAvailability({ ...ready, daemonConnected: false }, 'online');
+  assert.equal(asleep.state, 'offline'); assert.match(asleep.title, /Desk/); assert.match(asleep.detail, /2026-09-10/);
+  assert.equal(computerAvailability(ready, 'offline').state, 'network');
+});
+test('features gate independently, including permissions and old protocol', () => {
+  assert.equal(computerAvailability(ready, 'online', 'ask').canSend, true);
+  assert.match(computerAvailability(ready, 'online', 'ask').detail, /unknown/);
+  assert.equal(computerAvailability(ready, 'online', 'conduct').state, 'update');
+  assert.equal(computerAvailability({ ...ready, runtime: null }, 'online').state, 'update');
+  assert.equal(computerAvailability({ ...ready, runtime: { ...ready.runtime!, protocol: 2 } }, 'online').state, 'update');
+  assert.equal(computerAvailability({ ...ready, runtime: { ...ready.runtime!, permissions: [] } }, 'online', 'code').state, 'permission');
+  assert.equal(computerAvailability({ ...ready, runtime: { ...ready.runtime!, permissions: [] } }, 'online', 'ask').canSend, true);
+});
+test('provider health does not change provider affinity or prevent config/model repair', () => {
+  for (const health of [
+    { auth: 'unknown', allowance: 'unknown' },
+    { auth: 'checking', allowance: 'unknown' },
+    { auth: 'login_required', allowance: 'unknown', problem: 'login' },
+    { auth: 'authenticated', allowance: 'exhausted', problem: 'allowance' },
+  ] as const) {
+    const presence: ComputerPresence = { ...ready, runtime: { ...ready.runtime!, providers: { ...ready.runtime!.providers, claude: health } } };
+    assert.equal(computerAvailability(presence, 'online', 'ask').state, 'provider');
+    assert.equal(computerAvailability(presence, 'online', 'ask', 'codex').canSend, true);
+    assert.equal(computerAvailability(presence, 'online', 'getConfig').canSend, true);
+    assert.equal(computerAvailability(presence, 'online', 'models').canSend, true);
+  }
+});
+test('hello is bounded and strips unknown metadata rather than storing it', () => {
+  const hello = { type: 'computer_hello', id: 'c1', name: 'Desk', runtime: ready.runtime, secret: 'not stored' };
+  assert.ok(ComputerHelloSchema.safeParse(hello).success);
+  assert.equal('secret' in ComputerHelloSchema.parse(hello), false);
+  assert.equal(ComputerHelloSchema.safeParse({ ...hello, name: 'a'.repeat(121) }).success, false);
+});

@@ -5,6 +5,18 @@ import { createNodeWebSocket } from '@hono/node-ws';
 import { Hono } from 'hono';
 import { WebSocket } from 'ws';
 import { createRoomHandler } from './index.js';
+import type { Computer } from '@lucidity/shared';
+const savedComputers = new Map<string, Computer>();
+const computers = {
+  get: async (userId: string) => savedComputers.get(userId) ?? null,
+  observe: async (userId: string, id: string, name: string) => {
+    const old = savedComputers.get(userId);
+    const now = new Date().toISOString();
+    const computer = { id, name, pairedAt: old?.id === id ? old.pairedAt : now, lastSeenAt: now };
+    savedComputers.set(userId, computer);
+    return computer;
+  },
+};
 
 /**
  * Drives the REAL room endpoint over actual WebSockets — upgrade, onOpen/
@@ -22,7 +34,7 @@ before(async () => {
     const id = c.req.query('userId');
     return id ? { id } : null;
   };
-  app.get('/api/room', createRoomHandler(upgradeWebSocket, fakeAuth as never));
+  app.get('/api/room', createRoomHandler(upgradeWebSocket, fakeAuth as never, computers));
 
   port = await new Promise<number>((resolve) => {
     server = serve({ fetch: app.fetch, port: 0 }, (info) => resolve(info.port));
@@ -176,4 +188,41 @@ test('an unauthenticated socket (no userId) is closed', async () => {
     setTimeout(() => reject(new Error('no close')), 3000);
   });
   assert.equal(closeCode, 4401);
+});
+
+test('never paired is distinct from asleep and computer identity is account scoped', async () => {
+  const phone = connect('phone', 'computer-owner');
+  const stranger = connect('phone', 'computer-other');
+  await Promise.all([phone.open, stranger.open]);
+  await waitFor(() => phone.inbox.some((f) => JSON.parse(f).computer === null));
+  const daemon = connect('daemon', 'computer-owner');
+  await daemon.open;
+  const runtime = { protocol: 1, features: ['ask'], permissions: [], defaults: { chat: 'claude', code: 'codex' },
+    providers: { claude: { auth: 'login_required', allowance: 'unknown', problem: 'login' }, codex: { auth: 'authenticated', allowance: 'unknown' } } };
+  daemon.ws.send(JSON.stringify({ type: 'computer_hello', id: 'installed-1', name: 'Studio', runtime }));
+  await waitFor(() => phone.inbox.some((f) => JSON.parse(f).computer?.id === 'installed-1'));
+  assert.ok(!stranger.inbox.some((f) => JSON.parse(f).computer?.id === 'installed-1'));
+  daemon.ws.close();
+  await waitFor(() => phone.inbox.some((f) => { const p = JSON.parse(f); return p.type === 'presence' && p.daemonConnected === false && p.computer?.name === 'Studio'; }));
+  const last = phone.inbox.map((f) => JSON.parse(f)).filter((f) => f.type === 'presence').at(-1);
+  assert.equal(last.runtime, null);
+  assert.ok(last.computer.lastSeenAt);
+  phone.ws.close();
+  const rejoined = connect('phone', 'computer-owner');
+  await rejoined.open;
+  await waitFor(() => rejoined.inbox.some((f) => JSON.parse(f).computer?.id === 'installed-1'));
+  rejoined.ws.close(); stranger.ws.close();
+});
+
+test('phone metadata cannot establish pairing and absent computer never requests replay', async () => {
+  const phone = connect('phone', 'no-spoof');
+  await phone.open;
+  phone.ws.send(JSON.stringify({ type: 'computer_hello', id: 'spoof', name: 'Fake', runtime: {} }));
+  phone.ws.send(JSON.stringify({ id: 'request-absent', kind: 'ask', prompt: 'fixture' }));
+  await waitFor(() => phone.inbox.some((f) => JSON.parse(f).requestId === 'request-absent'));
+  const error = phone.inbox.map((f) => JSON.parse(f)).find((f) => f.requestId === 'request-absent');
+  assert.equal(error.retryable, false);
+  assert.doesNotMatch(error.message, /few seconds/);
+  assert.equal(await computers.get('no-spoof'), null);
+  phone.ws.close();
 });

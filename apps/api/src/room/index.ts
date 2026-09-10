@@ -2,6 +2,8 @@ import type { Context } from 'hono';
 import type { WSContext, UpgradeWebSocket } from 'hono/ws';
 import type { WebSocket as NodeWebSocket } from 'ws';
 import { RoomRegistry, type Role, type RoomStats } from './registry.js';
+import { ComputerHelloSchema, type Computer, type ComputerRuntime } from '@lucidity/shared';
+import { computerStore, type ComputerStore } from './computers.js';
 
 /**
  * Resolves a handshake to a userId (or null to reject). The default uses the
@@ -98,12 +100,6 @@ function requestIdOf(data: string | ArrayBuffer | Uint8Array): string | null {
 /** Push the current daemon presence to a user's phone, if one is connected. Called
  *  when the phone joins (so it learns immediately) and whenever the daemon
  *  joins/leaves (so the phone updates live). Server-originated — not forwarded. */
-function pushPresence(userId: string): void {
-  const phone = registry.peer(userId, 'phone');
-  if (!phone) return;
-  const { daemonConnected, machine } = registry.presence(userId);
-  phone.send(JSON.stringify({ type: 'presence', daemonConnected, machine }));
-}
 
 /**
  * Build the `/api/room` handler. Authentication runs at the handshake (before the
@@ -114,7 +110,19 @@ function pushPresence(userId: string): void {
 export function createRoomHandler(
   upgradeWebSocket: UpgradeWebSocket<NodeWebSocket>,
   authenticate: RoomAuthenticator = defaultAuthenticate,
+  computers: ComputerStore = computerStore,
 ) {
+  // Runtime health is live only. Durable computer identity belongs to the authenticated account.
+  const runtimes = new Map<string, ComputerRuntime>();
+  const pushPresence = async (userId: string) => {
+    let computer: Computer | null | undefined;
+    try { computer = await computers.get(userId); } catch { /* unknown, never "unpaired" */ }
+    const phone = registry.peer(userId, 'phone');
+    if (!phone) return;
+    const { daemonConnected, machine } = registry.presence(userId);
+    try { phone.send(JSON.stringify({ type: 'presence', daemonConnected, machine,
+      computer, runtime: daemonConnected ? runtimes.get(userId) ?? null : null })); } catch { /* closed */ }
+  };
   return upgradeWebSocket(async (c) => {
     const user = await authenticate(c);
     const userId = user?.id ?? null; // null → closed in onOpen with a policy code
@@ -129,6 +137,20 @@ export function createRoomHandler(
 
     // Captured so a late close from a superseded connection can't evict the live one.
     let joined: WSContext<NodeWebSocket> | null = null;
+    let identity = { id: deviceId?.slice(0, 128) || 'legacy', name: machine?.trim().slice(0, 120) || 'Your computer' };
+    let lastObserved = 0;
+    let writes = Promise.resolve();
+    const observe = (force = false) => {
+      if (!userId || role !== 'daemon' || registry.peer(userId, role) !== joined) return;
+      if (!force && Date.now() - lastObserved < 60_000) return;
+      lastObserved = Date.now();
+      const current = { ...identity };
+      writes = writes.then(async () => {
+        if (registry.peer(userId, 'daemon') !== joined) return;
+        await computers.observe(userId, current.id, current.name);
+        await pushPresence(userId);
+      }).catch(() => { lastObserved = 0; });
+    };
 
     return {
       onOpen(_evt, ws) {
@@ -146,6 +168,11 @@ export function createRoomHandler(
         if (!registry.join(userId, role, ws, { machine, deviceId, takeover })) return;
         joined = ws;
         trackForHeartbeat(ws.raw);
+        if (role === 'daemon') {
+          runtimes.delete(userId);
+          observe(true);
+          ws.raw?.on('pong', () => observe());
+        }
         // Buffer replay (#88): a (re)joining phone first receives any frames from
         // turns that ran while its socket was gone — including the terminal `done`
         // that carries the full answer — then live forwarding resumes. The phone
@@ -153,14 +180,28 @@ export function createRoomHandler(
         if (role === 'phone') registry.replayTo(userId, ws);
         // Presence transparency: a joining phone learns the daemon's state
         // immediately; a joining daemon updates whatever phone is watching.
-        pushPresence(userId);
+        void pushPresence(userId);
       },
 
       onMessage(evt, ws) {
-        if (!userId || !role) return;
+        if (!userId || !role || registry.peer(userId, role) !== ws) return;
         const raw = ws.raw as Aliveable | undefined;
         if (raw) raw.isAlive = true;
         const data = evt.data as string | ArrayBuffer | Uint8Array;
+        // Only the active authenticated daemon may publish computer metadata.
+        if (role === 'daemon' && typeof data === 'string' && data.length < 32_768) {
+          try {
+            const hello = ComputerHelloSchema.safeParse(JSON.parse(data));
+            if (hello.success) {
+              identity = { id: hello.data.id, name: hello.data.name };
+              runtimes.set(userId, hello.data.runtime);
+              observe(true);
+              void pushPresence(userId);
+              return;
+            }
+          } catch { /* ordinary opaque frame */ }
+        }
+        observe();
         // Keepalive control frame: already marked alive above; echo a pong so the SENDER
         // has proof of life (RN can't see protocol pongs). Never forwarded to the peer —
         // it's a routing/control header, not content, so E2E opacity holds.
@@ -180,9 +221,10 @@ export function createRoomHandler(
               JSON.stringify({
                 type: 'error',
                 requestId,
-                retryable: true, // daemon likely mid-reconnect → the phone resends once shortly
+                retryable: false,
+                code: 'computer_offline',
                 message:
-                  'Your Mac (the Lucid daemon) isn’t connected right now — it should be back in a few seconds.',
+                  'Your computer is not connected. Connect a computer to run AI work. Your saved output is still available; new requests are not queued automatically.',
               }),
             );
           }
@@ -191,15 +233,17 @@ export function createRoomHandler(
 
       onClose() {
         if (userId && role && joined) {
+          if (role === 'daemon' && registry.peer(userId, role) === joined) runtimes.delete(userId);
           registry.leave(userId, role, joined);
-          pushPresence(userId); // daemon dropped → tell the phone it's offline
+          void pushPresence(userId); // daemon dropped → tell the phone it's offline
         }
       },
 
       onError() {
         if (userId && role && joined) {
+          if (role === 'daemon' && registry.peer(userId, role) === joined) runtimes.delete(userId);
           registry.leave(userId, role, joined);
-          pushPresence(userId);
+          void pushPresence(userId);
         }
       },
     };
