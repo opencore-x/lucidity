@@ -1,5 +1,5 @@
 import { View } from 'react-native';
-import { useBarReserve } from '@/components/tabbar/barInset';
+import { useBarReserve } from '@/components/tabbar/chrome';
 
 /**
  * Android twin of the SwiftUI `ListBottomInset`.

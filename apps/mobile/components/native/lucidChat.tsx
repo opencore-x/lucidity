@@ -74,6 +74,8 @@ import {
   toolLineLabel,
   turnStatusText,
   promptFor,
+  useCodeColumn,
+  TRANSCRIPT_INSET,
   type ToolMark,
   type EmptyNote,
 } from './lucidChatShared';
@@ -86,7 +88,6 @@ import {
 import type { ModelRole } from '@/stores/daemonConfigStore';
 import { useTabBarStore } from '@/stores/tabBarStore';
 import { COLORS } from '@/lib/theme';
-import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import type { ComposerImage } from '@/lib/imageAttachments';
@@ -1425,13 +1426,12 @@ export function ChatSurface({
     []
   );
 
-  const { width: windowWidth } = useWindowDimensions();
-  const largeScreen = useIsLargeScreen();
-  // On a wide iPad canvas, inset the transcript and composer into a centered readable column
-  // rather than letting text, diffs, and the input run the full ~1366pt width. `gutter` is the
-  // symmetric side inset that centers a READABLE_CONTENT_WIDTH column; it's 0 on a phone (and on
-  // a narrow Split View tile, where useIsLargeScreen() is false), so this is a no-op there.
-  const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
+  // On a wide iPad canvas, inset the transcript and composer into a centered column rather than
+  // letting text, diffs, and the input run the full ~1366pt width. `gutter` is the symmetric side
+  // inset that centers that column; it's 0 on a phone (and on a narrow Split View tile, where
+  // useIsLargeScreen() is false), so this is a no-op there. The board's pile reads the same hook
+  // for the column width it has to draw itself into.
+  const { gutter } = useCodeColumn();
 
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
@@ -1464,7 +1464,7 @@ export function ChatSurface({
             alignment="leading"
             modifiers={[
               frame({ maxWidth: Infinity }),
-              padding({ horizontal: 16 + gutter, top: topInset + 16 }),
+              padding({ horizontal: TRANSCRIPT_INSET + gutter, top: topInset + 16 }),
               scrollTargetLayout(),
               // Without this the tap only lands on the bubbles themselves — the gaps between them
               // and the tall reserved band below the last message (what the composer floats over)

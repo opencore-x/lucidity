@@ -33,13 +33,11 @@ import type { ModelRole } from '@/stores/daemonConfigStore';
 import { useTabBarStore } from '@/stores/tabBarStore';
 import { COLORS } from '@/lib/theme';
 import { ANDROID_ACCENT, SURFACES } from '@/lib/androidTheme';
-import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import type { ComposerImage } from '@/lib/imageAttachments';
 
-import { BAR_RESERVED } from '@/components/tabbar/constants';
-import { useBarReserve } from '@/components/tabbar/barInset';
+import { useChromeInsets } from '@/components/tabbar/chrome';
 import {
   MUTED,
   FAB_ICON_SIZE,
@@ -54,6 +52,8 @@ import {
   toolLineLabel,
   turnStatusText,
   promptFor,
+  useCodeColumn,
+  TRANSCRIPT_INSET,
   type ToolMark,
   type EmptyNote,
 } from './lucidChatShared';
@@ -1207,14 +1207,13 @@ export function ChatSurface({
   // With no composer or fabs docked there's nothing to reserve space for — keeping the 154pt
   // floor would leave a dead band under the last message in the read-only sheet.
 
-  const barReserve = useBarReserve();
-
-  // Callers pass `BAR_RESERVED`, which is the bar's height ABOVE the home indicator. On iOS the
-  // SwiftUI Host reads UIKit's safe area and supplies the rest; the Android shim's Host is a
-  // plain View and supplies nothing, and the scene's own inset is zeroed by the tab shell on
-  // purpose. So the missing half is added here, once, rather than at each of the two routes
-  // that mount this surface. `useBarReserve` returns BAR_RESERVED too, hence the subtraction.
-  const barExtra = bottomInset > 0 ? barReserve - BAR_RESERVED : 0;
+  // Callers pass the chrome's own footprint, which is its height ABOVE the home indicator. On
+  // iOS the SwiftUI Host reads UIKit's safe area and supplies the rest; the Android shim's Host
+  // is a plain View and supplies nothing, and the scene's own inset is zeroed by the tab shell on
+  // purpose. So the missing half is added here, once, rather than at each of the two routes that
+  // mount this surface.
+  const { safeAreaExtra } = useChromeInsets();
+  const barExtra = bottomInset > 0 ? safeAreaExtra : 0;
   const bottomReserve = readOnly
     ? BOTTOM_RESERVE_GAP
     : Math.max(
@@ -1515,12 +1514,9 @@ export function ChatSurface({
   // layout
   // ---------------------------------------------------------------------------
 
-  const { width: windowWidth } = useWindowDimensions();
-  const largeScreen = useIsLargeScreen();
-  // On a wide canvas, inset the transcript and composer into a centered readable column rather
-  // than letting text, diffs, and the input run the full width. 0 on a phone, so this is a no-op
-  // there.
-  const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
+  // On a wide canvas, inset the transcript and composer into a centered column rather than
+  // letting text, diffs, and the input run the full width. 0 on a phone, so this is a no-op there.
+  const { gutter } = useCodeColumn();
   const accent = ANDROID_ACCENT[scheme];
 
   return (
@@ -1531,7 +1527,7 @@ export function ChatSurface({
         contentContainerStyle={[
           styles.transcript,
           {
-            paddingHorizontal: 16 + gutter,
+            paddingHorizontal: TRANSCRIPT_INSET + gutter,
             paddingTop: topInset + 16,
             // The keyboard's share of the reserve, on top of the floating stack's own (see
             // `bottomReserve`). SwiftUI insets its scroll view's safe area for the keyboard and

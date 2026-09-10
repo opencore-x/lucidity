@@ -13,11 +13,9 @@ import {
   LUCID_BUTTON_SIZE,
   PILL_BORDER_RADIUS,
   PILL_HEIGHT,
-  PILL_WIDTH,
   TAB_BAR_GAP,
-  TOTAL_WIDTH,
-  computeSlotGeometry,
-} from './constants';
+} from './theme';
+import { computeSlotGeometry, useBarMetrics } from './barGeometry';
 
 /**
  * An inert copy of the tab bar, for the editor to show what an arrangement actually looks like.
@@ -49,22 +47,27 @@ export function TabBarPreview({
   // Laid out at the bar's true size and then scaled to fit the card, so every proportion — slot
   // width, icon size, the gap to the capsule — stays exactly what it will be on the device.
   // Measuring at preview size instead would silently redesign the thing being previewed.
-  const scale = width > 0 ? Math.min(1, width / TOTAL_WIDTH) : 1;
+  // The real bar's live measurements, so the preview keeps matching it through a rotation or a
+  // Split View resize rather than previewing the width the app happened to launch at.
+  const { totalWidth, pillWidth } = useBarMetrics();
+  const scale = width > 0 ? Math.min(1, width / totalWidth) : 1;
 
   const slotKeys = React.useMemo(() => [...destinations.map((d) => d.key), null], [destinations]);
   const { tabZoneWidth, triggerReservedWidth } = React.useMemo(
-    () => computeSlotGeometry(slotKeys),
-    [slotKeys]
+    () => computeSlotGeometry(slotKeys, pillWidth),
+    [slotKeys, pillWidth]
   );
 
   return (
     // Both dimensions are explicit because `transform: scale` is paint, not layout — the bar below
-    // still measures a full TOTAL_WIDTH × PILL_HEIGHT, so without this the card would size itself
+    // still measures a full `totalWidth` × PILL_HEIGHT, so without this the card would size itself
     // to the unscaled bar and overflow its row. `overflow: hidden` clips what the scale pulls in.
     <View style={[styles.card, { width, height: PILL_HEIGHT * scale + CARD_V_PADDING * 2 }]}>
       <View style={styles.stage}>
-        <View style={[styles.bar, { transform: [{ scale }] }]}>
-          <GlassMaterial borderRadius={PILL_BORDER_RADIUS} style={styles.pill}>
+        <View style={[styles.bar, { width: totalWidth, transform: [{ scale }] }]}>
+          <GlassMaterial
+            borderRadius={PILL_BORDER_RADIUS}
+            style={[styles.pill, { width: pillWidth }]}>
             <View style={styles.iconsRow}>
               {destinations.map((d) => {
                 const Icon = d.icon;
@@ -110,7 +113,7 @@ const CARD_V_PADDING = 14;
 
 const styles = StyleSheet.create({
   // No fill and no radius — just a clipping box. `overflow: hidden` is still load-bearing: the bar
-  // inside measures a full TOTAL_WIDTH and is only scaled down in paint, so without the clip it
+  // inside measures a full `totalWidth` and is only scaled down in paint, so without the clip it
   // would spill past the card's bounds.
   card: {
     overflow: 'hidden',
@@ -123,13 +126,11 @@ const styles = StyleSheet.create({
   // Full-size and centred in the stage, then scaled about its own centre — which is why the stage
   // needs no offset correction.
   bar: {
-    width: TOTAL_WIDTH,
     height: PILL_HEIGHT,
     flexDirection: 'row',
     alignItems: 'flex-end',
   },
   pill: {
-    width: PILL_WIDTH,
     height: PILL_HEIGHT,
     marginRight: TAB_BAR_GAP,
   },

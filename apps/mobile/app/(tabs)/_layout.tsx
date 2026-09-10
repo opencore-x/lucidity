@@ -5,7 +5,12 @@ import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area
 import { useLucid } from '@/hooks/useLucidAsk';
 import { useFleetAttentionStore, fleetHasNews } from '@/stores/fleetAttentionStore';
 import { LucidTabBar } from '@/components/tabbar/LucidTabBar';
-import { RealBottomInsetProvider } from '@/components/tabbar/barInset';
+import { LucidSidebar } from '@/components/tabbar/LucidSidebar';
+import {
+  RealBottomInsetProvider,
+  useChromeInsets,
+  useChromeMode,
+} from '@/components/tabbar/chrome';
 import { LucidAccessory } from '@/components/native/LucidAccessory';
 import { VoiceOverlay } from '@/components/native/voice/VoiceOverlay';
 import { TranscriptSheet } from '@/components/native/voice/TranscriptSheet';
@@ -87,6 +92,10 @@ function TabShell() {
   // Published by whichever chat screen is focused with a reply in flight; null the rest of the time.
   const stopChat = useChatStopStore((s) => s.onStop);
   const { sessions, viewing, needsAttention } = useLucid();
+  // Bottom bar on a phone, leading rail on a tablet. See `useChromeMode` for why the choice is
+  // width AND height, and why it is not a platform test.
+  const chromeMode = useChromeMode();
+  const chrome = useChromeInsets();
 
   // The accessory's visibility was the parent's job under NativeTabs and still is: it shows only
   // while you're OFF a transcript (`viewing === null`), where it's a status line and a
@@ -117,50 +126,74 @@ function TabShell() {
           footprint needs it, so it is published separately. See `barInset.tsx`. */}
       <RealBottomInsetProvider value={realInsets.bottom}>
         <SafeAreaInsetsContext.Provider value={sceneInsets}>
-        <Tabs
-          // No per-scene frame-shortening: every scene runs full-height so its content scrolls
-          // behind the translucent bar, and each screen reserves the bar's footprint itself (see
-          // the note on `sceneInsets`). Shortening the frame used to be how the SwiftUI `Host`
-          // screens kept their last row above the bar, but it also meant nothing ever rendered
-          // behind the glass — the bar read as a solid band.
-          screenOptions={{ headerShown: false }}
-          tabBar={(props) => (
-            <LucidTabBar
-              state={props.state}
-              navigation={props.navigation}
-              insets={realInsets}
-              // Only the env toggle hides this, and that's deliberate. The old FAB also hid
-              // itself on Code (which has its own composer) and while the overlay was up, but
-              // the capsule is structural now — anything that hides it per-route or per-state
-              // resizes the row next to it. The overlay's scrim already covers the bar, and
-              // Code's composer is a different control for a different session.
+          <Tabs
+            // No per-scene frame-shortening: every scene runs full-height so its content scrolls
+            // behind the translucent bar, and each screen reserves the bar's footprint itself (see
+            // the note on `sceneInsets`). Shortening the frame used to be how the SwiftUI `Host`
+            // screens kept their last row above the bar, but it also meant nothing ever rendered
+            // behind the glass — the bar read as a solid band.
+            screenOptions={{
+              headerShown: false,
+              // The rail floats over the scenes exactly as the bar does, so nothing is shortened
+              // for it — the screens leave it room themselves, and this is where they all do it at
+              // once. `sceneStyle` lands on the container react-navigation already wraps each
+              // scene in, so it reaches the SwiftUI screens too: a `Host` reads UIKit's safe area
+              // rather than RN's and cannot be told about the chrome, but it is still laid out
+              // inside this box and simply comes out narrower. That is the whole reason this is
+              // one line here instead of a leading inset threaded through ten screens.
               //
-              // It does change JOB, though: while a chat reply streams the capsule becomes that
-              // turn's stop button. Voice is genuinely redundant there (a streaming screen has its
-              // own composer mic) and a reachable interrupt is not, so for those seconds the slot
-              // is worth more as stop. The bar renders the capsule for either reason.
-              showLucid={voiceMode}
-              onLucidPress={openVoice}
-              stopAction={stopChat}
-              accessory={showAccessory ? <LucidAccessory /> : null}
-            />
-          )}>
-          <Tabs.Screen name="(dashboard)" />
-          {/* Still registered even though Chat took its slot in `SLOT_ROUTES`. The bar
-              builds itself from that constant rather than from the navigator's route
-              list, so a screen with no slot simply has no button — but it has to stay
-              declared here or the MenuPanel's `/projects` row would navigate nowhere.
-              That's also why `/projects` was added to `OVERFLOW_ICONS`: it's a menu-only
-              destination now, so the chevron circle wears its icon when you're on it. */}
-          <Tabs.Screen name="(projects)" />
-          <Tabs.Screen name="(chat)" />
-          <Tabs.Screen name="(code)" />
-          <Tabs.Screen name="(search)" />
-          {/* Only slotted on the bar for someone actually in an organization, but
+              // Padding rather than margin, so the scene still PAINTS full width and its
+              // background bleeds under the glass — the same bleed the bottom bar gets, and
+              // without it the rail would sit on a bare strip down the side of the screen.
+              //
+              // Zero unless there is a rail, so the phone layout is untouched.
+              sceneStyle: { paddingLeft: chrome.left },
+            }}
+            tabBar={(props) => {
+              // Both chromes take the same props, spread from one object rather than written out
+              // twice: they are two layouts of one design, and a prop that reached only one of
+              // them would show up as the rail quietly lacking a feature the bar has.
+              const chromeProps = {
+                state: props.state,
+                navigation: props.navigation,
+                insets: realInsets,
+                // Only the env toggle hides this, and that's deliberate. The old FAB also hid
+                // itself on Code (which has its own composer) and while the overlay was up, but
+                // the capsule is structural now — anything that hides it per-route or per-state
+                // resizes the row next to it. The overlay's scrim already covers the bar, and
+                // Code's composer is a different control for a different session.
+                //
+                // It does change JOB, though: while a chat reply streams the capsule becomes that
+                // turn's stop button. Voice is genuinely redundant there (a streaming screen has
+                // its own composer mic) and a reachable interrupt is not, so for those seconds the
+                // slot is worth more as stop. Both chromes render the capsule for either reason.
+                showLucid: voiceMode,
+                onLucidPress: openVoice,
+                stopAction: stopChat,
+                accessory: showAccessory ? <LucidAccessory /> : null,
+              };
+              return chromeMode === 'rail' ? (
+                <LucidSidebar {...chromeProps} />
+              ) : (
+                <LucidTabBar {...chromeProps} />
+              );
+            }}>
+            <Tabs.Screen name="(dashboard)" />
+            {/* Still registered even though nothing gives Projects a slot by default. The
+              bar builds itself from `useTabSlots` — the person's stored arrangement over
+              the catalog — rather than from the navigator's route list, so a screen with
+              no slot simply has no button. It has to stay declared here or the MenuPanel's
+              `/projects` row would navigate nowhere. Being off the bar is also what puts it
+              in `overflow`, so the chevron circle wears its icon when you're on it. */}
+            <Tabs.Screen name="(projects)" />
+            <Tabs.Screen name="(chat)" />
+            <Tabs.Screen name="(code)" />
+            <Tabs.Screen name="(search)" />
+            {/* Only slotted on the bar for someone actually in an organization, but
               registered unconditionally: the navigator's route list can't depend on a
               query, and a screen with no slot simply has no button. */}
-          <Tabs.Screen name="(team)" />
-        </Tabs>
+            <Tabs.Screen name="(team)" />
+          </Tabs>
         </SafeAreaInsetsContext.Provider>
       </RealBottomInsetProvider>
       <VoiceOverlay />

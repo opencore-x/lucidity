@@ -47,7 +47,7 @@ import { COLORS } from '@/lib/theme';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { layout } from '@/lib/layout';
 import { hostLabelAtStart } from '@/lib/hostLabel';
-import { BAR_RESERVED } from '@/components/tabbar/constants';
+import { useChromeInsets } from '@/components/tabbar/chrome';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useSpeakReply } from '@/hooks/useSpeakReply';
@@ -122,6 +122,7 @@ export default function CodeScreen() {
   const dark = colorScheme === 'dark';
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
+  const chrome = useChromeInsets();
   const headerHeight = insets.top + 44; // standard (non-large) iOS nav bar
   const voiceMode = useEnvStore((s) => s.voiceMode);
   const router = useRouter();
@@ -656,7 +657,7 @@ export default function CodeScreen() {
             // of a bar whose top edge is at `insets.bottom + 44` and drew straight over it. The
             // bar's own `paddingBottom` is the same expression (see LucidTabBar), so this is the
             // two of them agreeing rather than a nudge.
-            bottomInset={BAR_RESERVED}
+            bottomInset={chrome.bottom}
             voice={
               voiceMode && activeRepo && focused
                 ? {

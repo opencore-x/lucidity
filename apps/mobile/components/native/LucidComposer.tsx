@@ -37,6 +37,9 @@ import {
   aspectRatio,
   font,
   foregroundStyle,
+  // Aliased: this component already takes an `onSubmit` PROP, and the modifier of the same name
+  // would shadow it silently.
+  onSubmit as onSubmitModifier,
 } from '@/lib/ui/modifiers';
 import { claudeModelLabel, effortLabel } from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -585,6 +588,22 @@ export const LucidComposer = React.forwardRef<
           modifiers={[
             textFieldStyle('plain'),
             frame({ maxWidth: Infinity, minHeight: CONTROL_BOX }),
+            // Hardware Return sends, so an iPad with a keyboard behaves like a Mac instead of
+            // leaving you typing one endless line.
+            //
+            // This leans on SwiftUI splitting the two Returns for us rather than us reading the
+            // shift key, which `onSubmit` cannot report. On a field with `axis="vertical"` the
+            // soft keyboard's Return is a newline and does not submit, while a hardware Return
+            // is a submit, and Shift+Return stays a newline because that is what the platform
+            // means by it everywhere else. If that split holds, this is the whole feature.
+            //
+            // UNVERIFIED on a device. The thing to check is the phone, not the iPad: if the soft
+            // keyboard's Return starts sending, touch users lose the ability to write a second
+            // line at all, and this comes straight back out in favour of a SwiftUI `.onKeyPress`
+            // in a view of our own, which can read modifiers directly.
+            //
+            // Length is constant, per the rule about modifier arrays and RNHostView.
+            onSubmitModifier(submit),
           ]}
         />
       )}
