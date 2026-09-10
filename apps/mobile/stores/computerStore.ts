@@ -28,8 +28,19 @@ export const useComputerStore = create<ComputerState>((set, get) => ({
       const computer = ComputerSchema.parse(
         JSON.parse(await FileSystem.readAsStringAsync(pathFor(account)))
       );
-      if (get().account === account && !get().presence)
-        set({ presence: { type: 'presence', daemonConnected: false, computer, runtime: null } });
+      const current = get().presence;
+      // The initial relay frame can beat the disk read and omit identity. Preserve
+      // the cached pairing in that case, but never replace verified null/new identity.
+      if (get().account === account && current?.computer === undefined)
+        set({
+          presence: {
+            type: 'presence',
+            daemonConnected: false,
+            runtime: null,
+            ...current,
+            computer,
+          },
+        });
     } catch {
       /* no verified cached pairing */
     }
