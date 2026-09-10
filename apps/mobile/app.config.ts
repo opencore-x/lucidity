@@ -18,7 +18,9 @@ dotenv.config({ path: path.resolve(__dirname, '../..', envFile), override: true 
 // `EXPO_PUBLIC_API_URL=http://localhost:3001` in `.env.local` points it at the same API the Mac
 // is running. Note a shell variable will NOT do instead: `override: true` above means the shared
 // file beats the environment, which is exactly the trap CLAUDE.md records.
-dotenv.config({ path: path.resolve(__dirname, '../..', '.env.local'), override: true });
+if (APP_ENV !== 'production') {
+  dotenv.config({ path: path.resolve(__dirname, '../..', '.env.local'), override: true });
+}
 
 // CFBundleVersion on iOS, versionCode on Android. Both stores refuse a build number they have
 // already seen for a version, so this has to move on its own: the commit count is monotonic on

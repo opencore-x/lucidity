@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const manifest = JSON.parse(readFileSync(join(root, 'npm/package.json'), 'utf8'));
+const published = process.argv[2] === '--published';
+const spec = published
+  ? `${manifest.name}@${manifest.version}`
+  : resolve(process.argv[2] ?? join(root, `dist/npm/opencorelabs-lucidity-${manifest.version}.tgz`));
+const consumer = realpathSync(mkdtempSync(join(tmpdir(), 'lucidity-npm-smoke-')));
+const npm = process.env.npm_execpath;
+if (!npm?.endsWith('npm-cli.js')) throw new Error('Run this script with npm run verify:npm.');
+
+async function publishedMetadata() {
+  // npm scans new publications before making them installable. A successful
+  // publish can therefore precede public metadata by several minutes.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return JSON.parse(execFileSync(process.execPath, [npm, 'view', spec, '--json', '--registry=https://registry.npmjs.org/', '--cache', join(consumer, '.npm-cache'), '--prefer-online', '--fetch-retries=0', '--fetch-timeout=15000'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }));
+    } catch (error) {
+      let code;
+      try { code = JSON.parse(error.stdout).error?.code; } catch { /* Preserve unexpected failures below. */ }
+      if (code !== 'E404' || attempt >= 30) throw error;
+      console.log(`Registry metadata is not available yet; waiting 30 seconds for npm publication processing (${attempt + 1}/30).`);
+      await delay(30_000);
+    }
+  }
+}
+
+try {
+  if (published) {
+    const metadata = await publishedMetadata();
+    const expected = JSON.parse(readFileSync(join(root, 'dist/npm/pack-report.json'), 'utf8'));
+    assert.equal(metadata.name, manifest.name);
+    assert.equal(metadata.version, manifest.version);
+    assert.equal(metadata.dist.integrity, expected.integrity, 'Published archive must match the verified local archive');
+    console.log(`Registry verified: ${metadata.name}@${metadata.version}; archive integrity matches.`);
+  }
+  const registryOptions = ['--registry=https://registry.npmjs.org/', '--cache', join(consumer, '.npm-cache'), '--prefer-online'];
+  execFileSync(process.execPath, [npm, 'install', '--prefix', consumer, spec, ...registryOptions, '--ignore-scripts', '--package-lock=false', '--no-audit', '--no-fund'], { stdio: 'inherit' });
+  const installed = join(consumer, 'node_modules/@opencorelabs/lucidity');
+  const installedManifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'));
+  assert.equal(installedManifest.name, manifest.name);
+  assert.equal(installedManifest.version, manifest.version);
+  const cli = join(installed, 'bin/lucidity.js');
+  const require = createRequire(join(installed, 'package.json'));
+  const help = execFileSync(process.execPath, [cli, '--help'], { cwd: consumer, encoding: 'utf8' });
+  assert.match(help, /Run the MCP server over stdio/);
+  assert.equal(execFileSync(process.execPath, [cli, '--version'], { cwd: consumer, encoding: 'utf8' }).trim(), manifest.version);
+  assert.ok(existsSync(join(consumer, 'node_modules/.bin/lucidity')));
+  assert.ok(existsSync(join(consumer, 'node_modules/.bin/lucidity-daemon')));
+  assert.ok(existsSync(join(consumer, 'node_modules/.bin/lucidity-mcp')));
+  assert.ok(existsSync(join(installed, 'dist/assets/lucid-icon.png')));
+
+  for (const name of ['shared', 'runtime', 'notes', 'mcp-server']) {
+    assert.ok(require.resolve(`@lucidity/${name}`).startsWith(consumer), `${name} must resolve inside the installation`);
+  }
+  const runtime = await import(pathToFileURL(require.resolve('@lucidity/runtime')).href);
+  assert.match(runtime.loadDefaultPersona(), /Lucid/);
+
+  const runtimeRequire = createRequire(require.resolve('@lucidity/runtime'));
+  const runtimeManifest = JSON.parse(readFileSync(join(dirname(runtimeRequire.resolve('@lucidity/runtime')), '../package.json'), 'utf8'));
+  const sdkEntry = runtimeRequire.resolve('@anthropic-ai/claude-agent-sdk');
+  const sdkRequire = createRequire(sdkEntry);
+  const sdkManifest = JSON.parse(readFileSync(join(dirname(sdkEntry), 'package.json'), 'utf8'));
+  const musl = process.platform === 'linux' && !process.report.getReport().header.glibcVersionRuntime ? '-musl' : '';
+  const nativeName = `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}${musl}`;
+  const nativeManifestPath = sdkRequire.resolve(`${nativeName}/package.json`);
+  assert.equal(JSON.parse(readFileSync(nativeManifestPath, 'utf8')).version, runtimeManifest.dependencies['@anthropic-ai/claude-agent-sdk']);
+  const versionOptions = { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] };
+  const claudeVersion = execFileSync(join(dirname(nativeManifestPath), process.platform === 'win32' ? 'claude.exe' : 'claude'), ['--version'], versionOptions).trim();
+  assert.equal(claudeVersion, `${sdkManifest.claudeCodeVersion} (Claude Code)`);
+  const codexEntry = runtimeRequire.resolve('@openai/codex/bin/codex.js');
+  const codexVersion = execFileSync(process.execPath, [codexEntry, '--version'], versionOptions).trim();
+  assert.equal(codexVersion, `codex-cli ${runtimeManifest.dependencies['@openai/codex']}`);
+  // Exercise the actual packaged app-server transport without login or inference.
+  const { CodexRpc } = await import(pathToFileURL(join(dirname(require.resolve('@lucidity/runtime')), 'executor/codexRpc.js')).href);
+  const rpc = new CodexRpc(undefined, consumer);
+  try {
+    await rpc.request('initialize', { clientInfo: { name: 'lucidity-package-check', version: manifest.version }, capabilities: { experimentalApi: false } });
+    rpc.notify('initialized');
+    await rpc.request('account/read', { refreshToken: false });
+  } finally {
+    rpc.close();
+  }
+  console.log(`Provider binaries and Codex RPC verified on ${process.platform}/${process.arch}: ${claudeVersion}; ${codexVersion}.`);
+
+
+  // The read-only status command loads the real daemon and its entire import
+  // graph without starting the scheduler, writing config, or invoking an agent.
+  const status = spawnSync(process.execPath, [cli, 'status'], { cwd: consumer, encoding: 'utf8', timeout: 10_000 });
+  if (process.platform === 'darwin') {
+    assert.equal(status.status, 0, status.stderr);
+    assert.match(status.stderr, /plist:/);
+  } else {
+    assert.match(status.stderr, /currently support macOS/);
+  }
+
+  const mcpRequire = createRequire(require.resolve('@lucidity/mcp-server'));
+  const { Client } = await import(pathToFileURL(mcpRequire.resolve('@modelcontextprotocol/sdk/client/index.js')).href);
+  const { StdioClientTransport } = await import(pathToFileURL(mcpRequire.resolve('@modelcontextprotocol/sdk/client/stdio.js')).href);
+  for (const args of [[cli, 'mcp'], [join(installed, 'bin/mcp.js')]]) {
+    const client = new Client({ name: 'lucidity-release-check', version: '1.0.0' });
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args,
+      cwd: consumer,
+      env: {
+        LUCIDITY_API_KEY: 'luc_test_key_not_a_real_credential',
+        LUCIDITY_API_URL: 'http://127.0.0.1:1',
+        LUCIDITY_NOTES_PATH: consumer,
+        LUCIDITY_VAULT_PATH: consumer,
+      },
+      stderr: 'pipe',
+    });
+    let stderr = '';
+    transport.stderr?.on('data', (chunk) => { stderr += chunk.toString(); });
+    const timeout = setTimeout(() => { void client.close(); }, 15_000);
+    try {
+      await client.connect(transport);
+      assert.equal(client.getServerVersion()?.name, 'lucidity');
+      const { tools } = await client.listTools();
+      for (const name of ['get_task', 'list_tasks', 'get_task_stats', 'write_note', 'read_memory']) {
+        assert.ok(tools.some((tool) => tool.name === name), `MCP tool missing: ${name}`);
+      }
+      const result = await client.callTool({ name: 'remember', arguments: { fact: 'Release verification uses an isolated vault.' } });
+      assert.notEqual(result.isError, true);
+      assert.match(readFileSync(join(consumer, 'MEMORY.md'), 'utf8'), /isolated vault/);
+      console.log(`MCP entry verified: ${args.map((arg) => arg.replace(installed, '<package>')).join(' ')} (${tools.length} tools)`);
+    } catch (error) {
+      throw new Error(`Packaged MCP verification failed. ${stderr}`, { cause: error });
+    } finally {
+      clearTimeout(timeout);
+      await client.close();
+    }
+  }
+  console.log(`Verified ${manifest.name}@${manifest.version} from ${published ? 'the public npm registry' : 'the local archive'}: clean install, CLI, daemon imports, bundled libraries, assets, and both MCP entry points.`);
+} finally {
+  rmSync(consumer, { recursive: true, force: true });
+}
