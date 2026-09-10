@@ -163,11 +163,35 @@ allowlisted tools now use `default_tools_approval_mode = "approve"`, after filte
 with `enabled_tools`. Inherited MCP servers/plugins are disabled. This matches
 Lucidity's existing MCP preapproval contract without widening the tool list.
 
-The Claude SDK was started **without a prompt** to inspect authentication only.
-It reported no active token, consistent with the unavailable subscription. The
-adapter checks resolved authentication before supplying a prompt, including
-rejecting API-key helpers or third-party providers loaded through settings.
-No Claude inference was attempted tonight.
+Completed live Claude checks after signing in to the renewed Max subscription,
+using Agent SDK **0.3.267**, bundled Claude **2.1.267**, and the catalog's Haiku
+option for synthetic inference in temporary workspaces:
+
+- Authenticated discovery returned six model entries, including a native `default`
+  row with its resolved model, description, and supported effort levels. The phone
+  now preserves this metadata instead of replacing it with an empty default row.
+- Streaming text, inline image input (two glass panels), and resumption in a new
+  SDK child retained the remembered test marker and native session ID.
+- Real Write approval callbacks: denial prevented the file; approval created it.
+- `priority: now` during Bash interrupted the current tool and applied a correction;
+  the resulting file contained STEERED. A correction during the final text stream
+  also completed with the corrected answer. Late controls after completion reject.
+- Interrupting a short shell command stopped the turn before its following write.
+  A new SDK child resumed the same session and read the existing corrected file.
+- Scoped MCP allowed the fixture read and denied the excluded write; the server
+  call log contained only the read. Missing session handles failed without fallback.
+
+Live validation found two adapter issues that are fixed with regression tests.
+Saved subscription logins report `Claude Max` with token-source fields omitted;
+that authenticated form is now accepted. A session-local dummy API-key helper
+instead reported helper credential sources and remains rejected before any prompt.
+The SDK also throws a plain process error on abort; the adapter now translates it
+into Lucidity's cancellation or timeout response while preserving unrelated errors.
+
+The cancellation fixture originally used `sleep 60`, which the pinned Claude
+runtime rejects before tool approval. It now uses an approved `sleep 4` and
+interrupts it after 250 ms. These checks consume subscription allowance; they do
+not establish native phone UI behavior or activate the installed daemon.
 
 Automated verification covers both adapters, session routing, interruption,
 failed resume, control replay, approval expiry/correlation, early session frames,
@@ -175,34 +199,37 @@ phone control acknowledgements, recovery of unsent worker messages after app res
 turns in the same worktree (including a provider failure between them).
 
 Local package builds and mobile TypeScript checks pass. Runtime, shared, daemon,
-and mobile tests pass: **529 tests** (139 runtime, 43 shared, 225 daemon, 122 mobile). Direct ESLint on the mobile app reports no errors; existing
-warnings remain. The Expo lint wrapper hit a local globally installed pnpm version
+and mobile tests pass: **532 tests** (141 runtime, 43 shared, 225 daemon, 123 mobile).
+Direct ESLint on the mobile app reports no errors; existing warnings remain. The Expo lint wrapper hit a local globally installed pnpm version
 mismatch, so the same checked-in ESLint configuration was run directly.
 
-Reproducible Codex smoke check (uses subscription allowance):
+Reproducible provider smoke checks (use subscription allowance):
 
 ```sh
 cd packages/runtime
 node --import tsx scripts/smoke-codex.ts
+node --import tsx scripts/smoke-claude.ts
 ```
+
+The Claude script accepts case names to repeat an individual check, for example
+`node --import tsx scripts/smoke-claude.ts tool-steer-stop-resume`. It retains
+synthetic fixture files and an event report in the printed temporary workspace.
 
 ### Morning merge checklist
 
-- [ ] Renew/sign in to Claude, then exercise text, images, scoped MCP, coding,
-      approval allow/deny, interruption, and resume with the pinned SDK.
-- [ ] Verify Claude `priority: now` input during a tool call and immediately before
-      completion. The adapter drains late input, but model-consumption timing still
-      needs live confirmation before treating the correction UX as validated.
+- [x] Sign in to Claude and exercise text, images, scoped MCP, coding, approval
+      allow/deny, interruption, and resume with the pinned SDK.
+- [x] Verify Claude `priority: now` input during a tool call and during the final
+      answer stream; both completed with the corrected result.
 - [ ] On a native device, check provider/model/effort selection, permission cards,
       queue versus correction, draft retention after rejected correction, and phone
       reconnect while an approval or model turn is active. Check the worker screen too.
 - [ ] Review GitHub CI and the draft PR, then merge and activate the daemon/app
       together. Early provider session events and controls require the updated phone.
 
-Remaining limitations: App Server is pinned to its tested protocol release;
-Claude discovery is implemented through `supportedModels()`; its authenticated live
-catalog and inference still need validation after renewal. Only text corrections are supported; images are queued as a
-new turn. API billing and cross-provider history transfer are intentionally absent.
+Remaining limitations: App Server is pinned to its tested protocol release. Native
+phone validation remains pending. Only text corrections are supported; images are
+queued as a new turn. API billing and cross-provider history transfer are intentionally absent.
 
 ### Follow-up: discovery and upgrade verification
 

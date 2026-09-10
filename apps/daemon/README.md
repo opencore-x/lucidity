@@ -21,7 +21,7 @@ Existing configuration defaults to Claude, and existing conversations keep their
 Both providers expose their authenticated model catalogs to the phone. Fresh model/effort settings
 are `default`/`auto` (provider-managed); saved explicit IDs and efforts remain unchanged. Codex's
 recommended model, effort, and upgrade metadata are shown without automatically replacing a saved
-choice. Claude's SDK currently supplies capabilities but no recommended-default flag.
+choice. Claude's native default entry supplies its current model description and effort capabilities.
 
 API-key credentials are removed from child environments. Codex requires a ChatGPT login, and Claude
 uses its subscription login or the configured OAuth token. Authentication/quota failures are surfaced;
@@ -198,4 +198,5 @@ vault. See the plan docs for the roadmap.
 See the [validation record and merge checklist](../../docs/agent-provider-integration-plan.md#validation-record-2026-09-10).
 Sending while a turn runs offers **Queue next message** or **Correct current turn**. Images use the
 normal next-message path. Permission cards offer **Allow once** and **Deny**; stale decisions are rejected.
-Native device checks and live Claude checks after subscription renewal are required before activation.
+Live Claude and Codex adapter checks passed. Native device checks with the updated app and daemon
+remain required before activation. See the validation record for tested behavior and runtime pins.

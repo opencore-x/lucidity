@@ -30,7 +30,9 @@ still apply; neither adapter silently falls back to API-key billing. Early sessi
 conversation affinity even when the first turn is interrupted. Tool approvals expire with the turn.
 
 See [integration and validation](../../docs/agent-provider-integration-plan.md). The opt-in
-`node --import tsx scripts/smoke-codex.ts` check uses subscription allowance and a temporary workspace.
+`node --import tsx scripts/smoke-codex.ts` and `node --import tsx scripts/smoke-claude.ts` checks
+use subscription allowance and temporary workspaces. The Claude script accepts case names to rerun
+individual checks and retains its synthetic fixtures and event report for inspection.
 
 **Memory helpers** (pure) — `parseFacts`, `mergeFacts` (dedupe + recency cap), `renderMemoryFile` for the
 files-as-truth `MEMORY.md`.
@@ -48,8 +50,8 @@ files-as-truth `MEMORY.md`.
 ## Model catalogs and runtime upgrades
 
 Both adapters implement `models()` without an inference prompt. Claude supplies its SDK catalog,
-resolved aliases, and supported efforts. Codex supplies its catalog plus recommended model/effort
-and upgrade hints. Lucidity's `default` model and `auto` effort settings omit provider overrides;
+resolved aliases, a native default entry, and supported efforts. Codex supplies its catalog plus
+recommended model/effort and upgrade hints. Lucidity's `default` model and `auto` effort settings omit provider overrides;
 explicit saved selections are preserved. Recommendations do not implement task-based model routing.
 
 Runtime versions are exact dependencies. `pnpm --filter @lucidity/runtime check-runtime-pins`
