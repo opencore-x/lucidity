@@ -12,6 +12,25 @@ cron ─▶ daemon assembles a prompt from your real tasks ─▶ Claude Agent S
 It's a thin orchestrator (config, scheduler, per-lane queue, run log, delivery, jobs) on top of
 [`@lucidity/runtime`](../../packages/runtime) (the stateless prompt/executor "brain"). AGPL-3.0.
 
+## Optional computer connection
+
+Tasks, projects, collaboration and journal storage use the hosted API independently
+of this service. The phone's **Connect a computer** screen explains the additional AI
+and workspace features, with account-scoped computer name/last seen, provider health,
+and per-feature compatibility. The installation UUID is stored in
+`~/.lucidity/computer-id`; the authenticated relay persists the latest computer per
+account. The protocol advertises actual handlers and workspace permissions.
+
+The daemon writes an acceptance receipt before new AI/clone work. Reconnect retrieves
+logged output; it does not rerun an uncertain coding request. A phone may explicitly
+save a queued draft for an offline computer and manually review/send it later.
+See [behavior, release order and native acceptance](../../docs/optional-computer-validation.md).
+
+The public developer CLI `@opencorelabs/lucidity@0.1.0` requires Node.js 22+;
+`npm install -g @opencorelabs/lucidity` and `lucidity --help` are available. That
+published artifact predates this optional-computer protocol. The checkout instructions
+below describe building the current source and are not a signed consumer installer.
+
 ## Providers and subscription usage
 
 Claude uses the pinned Agent SDK and its bundled runtime. Codex uses its pinned local App Server

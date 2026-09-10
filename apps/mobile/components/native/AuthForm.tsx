@@ -22,6 +22,7 @@ import {
   disabled,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
+import { useNativeTextChange } from '@/hooks/useNativeTextChange';
 
 const MUTED_GRAY = '#8E8E93';
 const DESTRUCTIVE_RED = '#FF3B30';
@@ -86,6 +87,7 @@ export function AuthTextField({
   // The field owns its native state so `initialText` has somewhere to land — a field
   // with no `text` prop manages its own and there is no way to seed it.
   const text = useNativeState(initialText ?? '');
+  useNativeTextChange(text, onTextChange);
   const inner = [frame({ maxWidth: Infinity, minHeight: FIELD_MIN_HEIGHT }), ...modifiers];
 
   return (
@@ -99,14 +101,12 @@ export function AuthTextField({
         <SecureField
           text={text}
           placeholder={placeholder}
-          onTextChange={onTextChange}
           modifiers={inner}
         />
       ) : (
         <TextField
           text={text}
           placeholder={placeholder}
-          onTextChange={onTextChange}
           modifiers={[textFieldStyle('plain'), ...inner]}
         />
       )}

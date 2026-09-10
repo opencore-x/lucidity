@@ -1,3 +1,4 @@
+import { useComputerAvailability } from '@/stores/computerStore';
 import {
   agentModelChoices,
   agentEffortChoices,
@@ -25,6 +26,7 @@ import {
   buttonStyle,
   presentationDetents,
   presentationDragIndicator,
+  disabled,
 } from '@/lib/ui/modifiers';
 import { effortLabel, type DaemonConfigView } from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -95,7 +97,12 @@ export function GlobalModelSheet() {
 
   const config = useDaemonConfigStore((s) => s.config);
   const provider = config?.[`${role}Provider`] ?? 'claude';
-  const { models, error, loading, refresh } = useAgentModels(provider, isPresented);
+  const availability = useComputerAvailability('models');
+  const writable = useComputerAvailability('setConfig');
+  const { models, error, loading, refresh } = useAgentModels(
+    provider,
+    isPresented && availability.canSend
+  );
   const setProvider = useDaemonConfigStore((s) => s.setProvider);
   const setModel = useDaemonConfigStore((s) => s.setModel);
   const setEffort = useDaemonConfigStore((s) => s.setEffort);
@@ -126,7 +133,12 @@ export function GlobalModelSheet() {
             <Text modifiers={[font({ size: 22, weight: 'bold' }), padding({ bottom: 8 })]}>
               {ROLE_TITLE[role]}
             </Text>
-            <HStack spacing={20}>
+            {!availability.canSend ? (
+              <Text>
+                {availability.title}. {availability.detail}
+              </Text>
+            ) : null}
+            <HStack spacing={20} modifiers={[disabled(!writable.canSend || !config)]}>
               <Button
                 onPress={() => setProvider(role, 'claude')}
                 label={provider === 'claude' ? '✓ Claude' : 'Claude'}
@@ -154,6 +166,7 @@ export function GlobalModelSheet() {
                 selected={m.id === currentModel}
                 accent={accent}
                 onPress={() => {
+                  if (!writable.canSend || !config) return;
                   setModel(role, m.id, m);
                   close();
                 }}
@@ -192,6 +205,7 @@ export function GlobalModelSheet() {
                         selected={e.value === (currentEffort ?? 'auto')}
                         accent={accent}
                         onPress={() => {
+                          if (!writable.canSend || !config) return;
                           setEffort(role, e.value);
                           back();
                         }}

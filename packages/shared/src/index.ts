@@ -400,3 +400,5 @@ export type {
 
 export { AgentModelOptionSchema } from './schemas/harness.js';
 export type { AgentModelOption } from './schemas/harness.js';
+
+export * from './computer.js';

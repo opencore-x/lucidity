@@ -54,6 +54,7 @@ export interface JoinOptions {
   deviceId?: string;
   /** "The human is on THIS device now" — take the room from whoever holds it. */
   takeover?: boolean;
+  observe?: boolean;
 }
 
 /** Close code for a peer turned away because another device holds the room. Distinct from
@@ -66,7 +67,12 @@ export const CLOSE_OTHER_DEVICE = 4410;
  *  the join that triggered it. */
 function notify(socket: PeerSocket, outcome: DeviceConflict['outcome']): void {
   try {
-    socket.send(JSON.stringify({ type: 'device_conflict', outcome } satisfies DeviceConflict));
+    socket.send(
+      JSON.stringify({
+        type: 'device_conflict',
+        outcome,
+      } satisfies DeviceConflict),
+    );
   } catch {
     // the peer is already gone — the close below is a formality
   }
@@ -139,7 +145,8 @@ function readRouting(data: string | ArrayBuffer | Uint8Array): Routing | null {
   if (typeof obj.requestId !== 'string') return null;
   const type = obj.type;
   const terminal =
-    (typeof type === 'string' && TERMINAL_TYPES.has(type)) || typeof obj.kind === 'string';
+    (typeof type === 'string' && TERMINAL_TYPES.has(type)) ||
+    typeof obj.kind === 'string';
   return { requestId: obj.requestId, terminal };
 }
 
@@ -154,6 +161,7 @@ interface Turn {
 
 export class RoomRegistry {
   private readonly rooms = new Map<string, RoomPeers>();
+  private readonly observers = new Map<string, Set<PeerSocket>>();
   // Per-user buffered turns, keyed by requestId. Decoupled from `rooms` on purpose:
   // a turn must survive the phone leaving (that's the whole point) and even the
   // daemon leaving right after a `done`, so it can still be replayed on rejoin.
@@ -170,7 +178,8 @@ export class RoomRegistry {
     this.now = opts.now ?? Date.now;
     this.ttlMs = opts.ttlMs ?? DEFAULT_TTL_MS;
     this.maxTurnsPerUser = opts.maxTurnsPerUser ?? DEFAULT_MAX_TURNS_PER_USER;
-    this.maxFramesPerTurn = opts.maxFramesPerTurn ?? DEFAULT_MAX_FRAMES_PER_TURN;
+    this.maxFramesPerTurn =
+      opts.maxFramesPerTurn ?? DEFAULT_MAX_FRAMES_PER_TURN;
     this.maxBytesPerTurn = opts.maxBytesPerTurn ?? DEFAULT_MAX_BYTES_PER_TURN;
   }
 
@@ -199,13 +208,31 @@ export class RoomRegistry {
    * room. The loser is always told in-band before its socket closes; close codes alone don't
    * survive the trip (the phone usually observes 1005).
    */
-  join(userId: string, role: Role, socket: PeerSocket, opts: JoinOptions = {}): boolean {
+  join(
+    userId: string,
+    role: Role,
+    socket: PeerSocket,
+    opts: JoinOptions = {},
+  ): boolean {
     const r = this.room(userId);
     const existing = r[role];
     if (existing && existing !== socket) {
       const incumbentDevice = r.devices?.[role];
       const otherDevice =
-        !!opts.deviceId && !!incumbentDevice && opts.deviceId !== incumbentDevice;
+        !!opts.deviceId &&
+        !!incumbentDevice &&
+        opts.deviceId !== incumbentDevice;
+      if (otherDevice && !opts.takeover && role === 'phone' && opts.observe) {
+        const observers = this.observers.get(userId) ?? new Set<PeerSocket>();
+        // Bound passive connections just like the replay buffers.
+        if (observers.size >= 8) {
+          socket.close(4410, 'too many observers');
+          return false;
+        }
+        observers.add(socket);
+        this.observers.set(userId, observers);
+        return true;
+      }
       if (otherDevice && !opts.takeover) {
         notify(socket, 'rejected');
         socket.close(CLOSE_OTHER_DEVICE, 'another device is connected');
@@ -230,6 +257,8 @@ export class RoomRegistry {
    * are intentionally NOT dropped here — they outlive the sockets (see `turns`).
    */
   leave(userId: string, role: Role, socket: PeerSocket): void {
+    this.observers.get(userId)?.delete(socket);
+    if (!this.observers.get(userId)?.size) this.observers.delete(userId);
     const r = this.rooms.get(userId);
     if (!r) return;
     if (r[role] === socket) {
@@ -244,6 +273,17 @@ export class RoomRegistry {
    *  server-originated frame (e.g. presence) to one side without forwarding. */
   peer(userId: string, role: Role): PeerSocket | undefined {
     return this.rooms.get(userId)?.[role];
+  }
+
+  isObserver(userId: string, socket: PeerSocket): boolean {
+    return this.observers.get(userId)?.has(socket) ?? false;
+  }
+  phones(userId: string): PeerSocket[] {
+    const controller = this.peer(userId, 'phone');
+    return [
+      ...(controller ? [controller] : []),
+      ...(this.observers.get(userId) ?? []),
+    ];
   }
 
   /** Daemon presence + machine name for a user's phone to render. */
@@ -262,7 +302,11 @@ export class RoomRegistry {
    * delivered to a live phone evicts the turn. Everything else (binary, non-JSON,
    * uncorrelated) passes through byte-for-byte and is never buffered.
    */
-  forward(userId: string, from: Role, data: string | ArrayBuffer | Uint8Array): boolean {
+  forward(
+    userId: string,
+    from: Role,
+    data: string | ArrayBuffer | Uint8Array,
+  ): boolean {
     const r = this.rooms.get(userId);
     const other = from === 'phone' ? r?.daemon : r?.phone;
 
@@ -274,6 +318,14 @@ export class RoomRegistry {
       return true;
     }
 
+    // Every client can observe; only the controller may mutate active work.
+    for (const observer of this.observers.get(userId) ?? []) {
+      try {
+        observer.send(data);
+      } catch {
+        this.observers.get(userId)?.delete(observer);
+      }
+    }
     // Daemon→phone.
     const routing = readRouting(data);
     if (!routing) {
@@ -307,7 +359,8 @@ export class RoomRegistry {
         continue;
       }
       for (const f of turn.frames) phone.send(f);
-      if (turn.terminated) userTurns.delete(requestId);
+      if (turn.terminated && !this.isObserver(userId, phone))
+        userTurns.delete(requestId);
     }
     if (userTurns.size === 0) this.turns.delete(userId);
   }
@@ -346,7 +399,9 @@ export class RoomRegistry {
     // frames only while under the per-turn caps, so a long turn stays bounded. A
     // replay can then be missing some middle deltas but never the final answer.
     const store =
-      routing.terminal || (turn.frames.length < this.maxFramesPerTurn && turn.bytes < this.maxBytesPerTurn);
+      routing.terminal ||
+      (turn.frames.length < this.maxFramesPerTurn &&
+        turn.bytes < this.maxBytesPerTurn);
     if (store) {
       turn.frames.push(data);
       turn.bytes += data.length;

@@ -33,13 +33,11 @@ import type { ModelRole } from '@/stores/daemonConfigStore';
 import { useTabBarStore } from '@/stores/tabBarStore';
 import { COLORS } from '@/lib/theme';
 import { ANDROID_ACCENT, SURFACES } from '@/lib/androidTheme';
-import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import type { ComposerImage } from '@/lib/imageAttachments';
 
-import { BAR_RESERVED } from '@/components/tabbar/constants';
-import { useBarReserve } from '@/components/tabbar/barInset';
+import { useChromeInsets } from '@/components/tabbar/chrome';
 import {
   MUTED,
   FAB_ICON_SIZE,
@@ -54,6 +52,8 @@ import {
   toolLineLabel,
   turnStatusText,
   promptFor,
+  useCodeColumn,
+  TRANSCRIPT_INSET,
   type ToolMark,
   type EmptyNote,
 } from './lucidChatShared';
@@ -234,8 +234,8 @@ const REVEAL_DIVISOR = 5;
  * Smoothly reveal `target` a frame at a time while a reply streams, decoupling the on-screen
  * cadence from the lumpy arrival of tokens. Only a reply that is already streaming when this bubble
  * mounts animates — a settled/historical bubble shows its full text at once, so reopening a
- * transcript never re-types it. Once the turn settles, the loop drains whatever is left, syncs the
- * final text exactly (covers onDone swapping in the full transcript), and stops.
+ * transcript never re-types it. Interrupted and settled replies show all saved text immediately;
+ * resuming a stream restarts the reveal loop.
  */
 function useRevealedText(target: string, streaming: boolean): string {
   const animatedRef = React.useRef(streaming);
@@ -247,7 +247,7 @@ function useRevealedText(target: string, streaming: boolean): string {
   targetRef.current = target;
   streamingRef.current = streaming;
 
-  // The animating reply: one rAF loop for its whole lifetime, driven off refs.
+  // Restart the reveal loop when an interrupted turn resumes streaming.
   React.useEffect(() => {
     if (!animatedRef.current) return;
     let raf = 0;
@@ -269,7 +269,7 @@ function useRevealedText(target: string, streaming: boolean): string {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [streaming]);
 
   // A non-animating bubble mirrors its target verbatim whenever it changes.
   React.useEffect(() => {
@@ -280,7 +280,7 @@ function useRevealedText(target: string, streaming: boolean): string {
     }
   }, [target]);
 
-  return shown;
+  return streaming ? shown : target;
 }
 
 /** A read-only sheet that renders a message as fully selectable text, so any word or line can be
@@ -678,7 +678,13 @@ function DiffBlock({ diff, dark }: { diff: string; dark: boolean }) {
   );
 }
 
-function ApprovalCard({ approval, dark }: { approval: NonNullable<AskMessage['approvals']>[number]; dark: boolean }) {
+function ApprovalCard({
+  approval,
+  dark,
+}: {
+  approval: NonNullable<AskMessage['approvals']>[number];
+  dark: boolean;
+}) {
   const [pending, setPending] = React.useState(false);
   const decide = async (decision: 'allow' | 'deny') => {
     if (pending) return;
@@ -688,19 +694,40 @@ function ApprovalCard({ approval, dark }: { approval: NonNullable<AskMessage['ap
       if (!client) throw new Error('Connect to Lucid to respond.');
       await client.permission(approval.requestId, approval.id, decision);
     } catch (error) {
-      Alert.alert('Permission not sent', error instanceof Error ? error.message : 'Please try again.');
-    } finally { setPending(false); }
+      Alert.alert(
+        'Permission not sent',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    } finally {
+      setPending(false);
+    }
   };
   const color = dark ? '#FFFFFF' : '#000000';
-  return <View style={{ padding: 12, gap: 8 }}>
-    <Text style={{ color, fontWeight: '600' }}>{`Allow ${approval.toolName}?`}</Text>
-    {approval.cwd ? <Text style={{ color }}>{approval.cwd}</Text> : null}
-    <Text style={{ color, fontFamily: 'monospace', fontSize: 12 }}>{JSON.stringify(approval.toolInput ?? {}, null, 2)}</Text>
-    <View style={{ flexDirection: 'row', gap: 24 }}>
-      <Pressable accessibilityRole="button" disabled={pending} onPress={() => void decide('deny')} style={{ padding: 12 }}><Text style={{ color }}>Deny</Text></Pressable>
-      <Pressable accessibilityRole="button" disabled={pending} onPress={() => void decide('allow')} style={{ padding: 12 }}><Text style={{ color }}>Allow once</Text></Pressable>
+  return (
+    <View style={{ padding: 12, gap: 8 }}>
+      <Text style={{ color, fontWeight: '600' }}>{`Allow ${approval.toolName}?`}</Text>
+      {approval.cwd ? <Text style={{ color }}>{approval.cwd}</Text> : null}
+      <Text style={{ color, fontFamily: 'monospace', fontSize: 12 }}>
+        {JSON.stringify(approval.toolInput ?? {}, null, 2)}
+      </Text>
+      <View style={{ flexDirection: 'row', gap: 24 }}>
+        <Pressable
+          accessibilityRole="button"
+          disabled={pending}
+          onPress={() => void decide('deny')}
+          style={{ padding: 12 }}>
+          <Text style={{ color }}>Deny</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          disabled={pending}
+          onPress={() => void decide('allow')}
+          style={{ padding: 12 }}>
+          <Text style={{ color }}>Allow once</Text>
+        </Pressable>
+      </View>
     </View>
-  </View>;
+  );
 }
 
 const LucidBubble = React.memo(function LucidBubble({
@@ -790,7 +817,11 @@ const LucidBubble = React.memo(function LucidBubble({
       scheme={scheme}
       onTap={onTap}>
       <View style={styles.leadingColumn}>
-        {working ? msg.approvals?.map((approval) => <ApprovalCard key={approval.id} approval={approval} dark={dark} />) : null}
+        {working
+          ? msg.approvals?.map((approval) => (
+              <ApprovalCard key={approval.id} approval={approval} dark={dark} />
+            ))
+          : null}
         {msg.freshStart ? (
           // The daemon couldn't resume the prior session and answered fresh — this reply has no
           // memory of earlier turns. Say so plainly rather than let the context loss be silent.
@@ -1066,6 +1097,10 @@ function QueueStrip({
  * as Material chips that prefill the composer on tap.
  */
 export function ChatSurface({
+  draftKey,
+  feature,
+  provider,
+  supportsImages,
   messages,
   emptyHint,
   emptyNote,
@@ -1089,6 +1124,10 @@ export function ChatSurface({
   readOnly = false,
   composerRole = 'chat',
 }: {
+  supportsImages?: boolean;
+  feature?: 'ask' | 'code' | 'conduct';
+  provider?: 'claude' | 'codex';
+  draftKey?: string;
   messages: AskMessage[];
   emptyHint: string;
   /** Teaching note above `emptyHint` on an empty transcript. Absent → nothing to teach. */
@@ -1168,20 +1207,21 @@ export function ChatSurface({
   // With no composer or fabs docked there's nothing to reserve space for — keeping the 154pt
   // floor would leave a dead band under the last message in the read-only sheet.
 
-  const barReserve = useBarReserve();
-
-  // Callers pass `BAR_RESERVED`, which is the bar's height ABOVE the home indicator. On iOS the
-  // SwiftUI Host reads UIKit's safe area and supplies the rest; the Android shim's Host is a
-  // plain View and supplies nothing, and the scene's own inset is zeroed by the tab shell on
-  // purpose. So the missing half is added here, once, rather than at each of the two routes
-  // that mount this surface. `useBarReserve` returns BAR_RESERVED too, hence the subtraction.
-  const barExtra = bottomInset > 0 ? barReserve - BAR_RESERVED : 0;
+  // Callers pass the chrome's own footprint, which is its height ABOVE the home indicator. On
+  // iOS the SwiftUI Host reads UIKit's safe area and supplies the rest; the Android shim's Host
+  // is a plain View and supplies nothing, and the scene's own inset is zeroed by the tab shell on
+  // purpose. So the missing half is added here, once, rather than at each of the two routes that
+  // mount this surface.
+  const { safeAreaExtra } = useChromeInsets();
+  const barExtra = bottomInset > 0 ? safeAreaExtra : 0;
   const bottomReserve = readOnly
     ? BOTTOM_RESERVE_GAP
     : Math.max(
         BOTTOM_RESERVE_MIN,
         fabStackHeight + composerHeight + BOTTOM_STACK_SPACING + BOTTOM_RESERVE_GAP
-      ) + bottomInset + barExtra;
+      ) +
+      bottomInset +
+      barExtra;
 
   // ---------------------------------------------------------------------------
   // keyboard
@@ -1474,12 +1514,9 @@ export function ChatSurface({
   // layout
   // ---------------------------------------------------------------------------
 
-  const { width: windowWidth } = useWindowDimensions();
-  const largeScreen = useIsLargeScreen();
-  // On a wide canvas, inset the transcript and composer into a centered readable column rather
-  // than letting text, diffs, and the input run the full width. 0 on a phone, so this is a no-op
-  // there.
-  const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
+  // On a wide canvas, inset the transcript and composer into a centered column rather than
+  // letting text, diffs, and the input run the full width. 0 on a phone, so this is a no-op there.
+  const { gutter } = useCodeColumn();
   const accent = ANDROID_ACCENT[scheme];
 
   return (
@@ -1490,7 +1527,7 @@ export function ChatSurface({
         contentContainerStyle={[
           styles.transcript,
           {
-            paddingHorizontal: 16 + gutter,
+            paddingHorizontal: TRANSCRIPT_INSET + gutter,
             paddingTop: topInset + 16,
             // The keyboard's share of the reserve, on top of the floating stack's own (see
             // `bottomReserve`). SwiftUI insets its scroll view's safe area for the keyboard and
@@ -1659,6 +1696,10 @@ export function ChatSurface({
                 onChangeText={onChangeText}
                 voice={voice}
                 role={composerRole}
+                feature={feature}
+                draftKey={draftKey}
+                provider={provider}
+                supportsImages={supportsImages}
               />
             </Animated.View>
           </View>

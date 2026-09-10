@@ -13,3 +13,4 @@ export * from './connections.js';
 export * from './conversations.js';
 export * from './journal.js';
 export * from './proposals.js';
+export * from './computers.js';

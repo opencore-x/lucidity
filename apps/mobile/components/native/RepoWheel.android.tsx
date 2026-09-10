@@ -17,7 +17,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 import * as Haptics from 'expo-haptics';
-import { useBarReserve } from '@/components/tabbar/barInset';
+import { useBarReserve } from '@/components/tabbar/chrome';
 import { ANDROID_ACCENT } from '@/lib/androidTheme';
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import {

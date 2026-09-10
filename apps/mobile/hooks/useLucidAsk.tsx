@@ -1,9 +1,12 @@
+import { observeTurn } from '@/lib/observedTurn';
+import { useComputerStore, useComputerAvailability } from '@/stores/computerStore';
+import { useComputerDraftStore, restoreRejectedDraft } from '@/stores/computerDraftStore';
 import * as React from 'react';
-import { AppState } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import Constants from 'expo-constants';
 import { useAuth } from '@clerk/clerk-expo';
 import type { WorkspaceMode } from '@lucidity/shared';
-import { withSpokenReplyNudge } from '@lucidity/shared';
+import { sessionProvider, withSpokenReplyNudge } from '@lucidity/shared';
 import { useEnvStore, PROD_API_URL } from '@/stores/envStore';
 import {
   LucidRoomClient,
@@ -24,7 +27,14 @@ import { useChatEventSink, useTypingExpiry } from '@/hooks/useConversations';
 import type { ComposerImage } from '@/lib/imageAttachments';
 
 export interface AskMessage {
-  approvals?: { id: string; requestId: string; toolName: string; toolInput?: Record<string, unknown>; cwd?: string }[];
+  observed?: boolean;
+  approvals?: {
+    id: string;
+    requestId: string;
+    toolName: string;
+    toolInput?: Record<string, unknown>;
+    cwd?: string;
+  }[];
   id: string;
   /** 'notice' is a transcript marker rather than a turn: no request, no state, nothing sent to
    *  the daemon. Every streaming and recovery path filters on `role === 'lucid'`, so a notice is
@@ -185,7 +195,9 @@ function healOrphanedTurns(
  * streaming while you're on another tab.
  */
 function useLucidAskState() {
-  const { getToken } = useAuth();
+  const { getToken, userId: accountId } = useAuth();
+  const canReadConfig = useComputerAvailability('getConfig').canSend;
+  const canReadRepos = useComputerAvailability('repos').canSend;
   const getTokenRef = React.useRef(getToken);
   getTokenRef.current = getToken;
 
@@ -241,7 +253,9 @@ function useLucidAskState() {
   const runningRef = React.useRef<Record<string, string>>({});
   // `makeCallbacks` is defined above the queue machinery it has to notify, so the terminal
   // callbacks reach it through a ref rather than a direct call. Assigned once `settleTurn` exists.
-  const settleTurnRef = React.useRef<(session: string, lucidId: string) => void>(() => {});
+  const settleTurnRef = React.useRef<
+    (session: string, lucidId: string, continueQueue?: boolean) => void
+  >(() => {});
   // Also read at DISPATCH time, not send time — see `dispatchNext`. `onDone` writes this ref
   // directly (not just the state) so the next queued turn sees the handle the turn just produced.
   const sessionIdsRef = React.useRef(sessionIds);
@@ -330,12 +344,26 @@ function useLucidAskState() {
   );
 
   React.useEffect(() => {
-    if (!url) return;
+    if (!accountId) return;
+    void useComputerStore.getState().activate(accountId);
+    void useComputerDraftStore.getState().activate(accountId);
+    void useDaemonConfigStore.getState().activate(accountId);
+  }, [accountId]);
+
+  React.useEffect(() => {
+    if (!url || !accountId) return;
     const client = new LucidRoomClient({
       url,
       getToken: () => getTokenRef.current(),
       recorderStore: fileFlightRecorderStore, // durable ledger (#314); the client stays expo-agnostic
+      onObservedEvent: (event, seq) =>
+        setSessions((previous) => ({
+          ...previous,
+          [CHAT_SESSION]: observeTurn(previous[CHAT_SESSION] ?? [], event, seq),
+        })),
+      onComputer: (presence) => useComputerStore.getState().receive(accountId, presence),
       onStatus: (s) => {
+        useComputerStore.getState().connection(accountId, s);
         setStatus(s);
         if (s !== 'open') setDaemonConnected(false); // stale once our socket drops
         if (s === 'open') setYielded(null); // we hold the room again
@@ -368,7 +396,7 @@ function useLucidAskState() {
       setSharedRoomClient(null);
       client.close();
     };
-  }, [url]);
+  }, [url, accountId]);
 
   // Re-dial when the app returns to the foreground (the #1 real drop: backgrounded long
   // enough that the socket went stale). We can't trust `status` here — a background freeze
@@ -392,19 +420,14 @@ function useLucidAskState() {
     return () => sub.remove();
   }, []);
 
-  // Load the daemon's allowlisted repos (for the picker) once the socket is open AND the
-  // Mac's daemon is actually present in the room — re-fetching whenever it (re)joins. Gating
-  // on presence (not just an open socket) fixes the empty-wheel race: the phone usually opens
-  // its socket before the daemon has (re)connected, and a `repos` request sent then just
-  // errors with no retry, leaving the picker blank until a manual reconnect/relaunch.
+  // Presence arrives before the capability handshake. Fetch when each read becomes
+  // available, including a late hello from a computer already connected to the relay.
   React.useEffect(() => {
-    if (status === 'open' && daemonConnected) {
-      clientRef.current?.listRepos(setRepos);
-      // Hydrate the shared daemon-config cache (model/effort) that backs the composer pill and
-      // the Daemon Settings screen — same open+connected gate as repos, re-fetched on rejoin.
-      useDaemonConfigStore.getState().hydrate();
-    }
-  }, [status, daemonConnected]);
+    if (canReadRepos) clientRef.current?.listRepos(setRepos);
+  }, [canReadRepos]);
+  React.useEffect(() => {
+    if (canReadConfig) useDaemonConfigStore.getState().hydrate();
+  }, [canReadConfig]);
 
   // Diagnostics accessors for the dev transparency panel — stable identities that read
   // the live client on demand (the panel polls; we never re-render the screen per event).
@@ -653,10 +676,18 @@ function useLucidAskState() {
         },
         onApproval: (approval, seq) => {
           flush();
-          patch((m) => ({ ...prep(m), lastSeq: seq ?? m.lastSeq, approvals: [...(m.approvals ?? []).filter((a) => a.id !== approval.id), approval] }));
+          patch((m) => ({
+            ...prep(m),
+            lastSeq: seq ?? m.lastSeq,
+            approvals: [...(m.approvals ?? []).filter((a) => a.id !== approval.id), approval],
+          }));
         },
         onApprovalResolved: (id, seq) => {
-          patch((m) => ({ ...m, lastSeq: seq ?? m.lastSeq, approvals: m.approvals?.filter((a) => a.id !== id) }));
+          patch((m) => ({
+            ...m,
+            lastSeq: seq ?? m.lastSeq,
+            approvals: m.approvals?.filter((a) => a.id !== id),
+          }));
         },
         onCancelled: () => {
           flush();
@@ -674,13 +705,13 @@ function useLucidAskState() {
         onGaveUp: () => {
           flush();
           patch((m) => (m.state === 'interrupted' ? { ...m, state: 'incomplete' } : m));
-          settleTurnRef.current(session, lucidId);
+          settleTurnRef.current(session, lucidId, false);
         },
         // A genuine daemon error — keep any partial text, surface the message as a note.
         onError: (msg) => {
           flush();
-          patch((m) => ({ ...m, state: 'error', note: msg }));
-          settleTurnRef.current(session, lucidId);
+          patch((m) => ({ ...m, state: 'error', note: msg, approvals: undefined }));
+          settleTurnRef.current(session, lucidId, false);
         },
       };
     },
@@ -703,7 +734,14 @@ function useLucidAskState() {
       const next = queueRef.current[session]?.[0];
       if (!next) return;
       const client = clientRef.current;
-      if (!client) return; // offline — leave it queued; the reconnect effect below drains it
+      if (
+        !client ||
+        !client.availability(
+          session === CHAT_SESSION ? 'ask' : 'code',
+          sessionProvider(sessionIdsRef.current[session])
+        ).canSend
+      )
+        return;
 
       queueRef.current[session] = queueRef.current[session]!.slice(1);
       runningRef.current[session] = next.lucidId;
@@ -734,10 +772,10 @@ function useLucidAskState() {
 
   // A turn reached a terminal state — free the lane and start whatever is behind it. Guarded on
   // the id so a late frame from an already-settled turn can't pull the next one forward twice.
-  const settleTurn = React.useCallback((session: string, lucidId: string) => {
+  const settleTurn = React.useCallback((session: string, lucidId: string, continueQueue = true) => {
     if (runningRef.current[session] !== lucidId) return;
     delete runningRef.current[session];
-    dispatchNextRef.current(session);
+    if (continueQueue) dispatchNextRef.current(session);
   }, []);
   settleTurnRef.current = settleTurn;
 
@@ -793,6 +831,7 @@ function useLucidAskState() {
     const now = Date.now();
     for (const [session, msgs] of Object.entries(sessionsRef.current)) {
       for (const m of msgs) {
+        if (m.observed) continue;
         if (m.role !== 'lucid' || !m.requestId) continue;
         const hasBody = !!m.text || !!(m.tools && m.tools.length);
         // Ankit's principle — if the user can SEE a turn with no answer, so can the code, and it
@@ -840,7 +879,17 @@ function useLucidAskState() {
   // would ever retry it, so without this a message sent while disconnected sits queued forever.
   React.useEffect(() => {
     if (status !== 'open' || !daemonConnected) return;
-    for (const session of Object.keys(queueRef.current)) dispatchNextRef.current(session);
+    for (const session of Object.keys(queueRef.current)) {
+      const lastReply = (sessionsRef.current[session] ?? []).findLast(
+        (message) => message.role === 'lucid' && message.state !== 'queued'
+      );
+      if (
+        !lastReply ||
+        lastReply.resent ||
+        !['interrupted', 'incomplete', 'error'].includes(lastReply.state ?? '')
+      )
+        dispatchNextRef.current(session);
+    }
   }, [status, daemonConnected]);
 
   // The Lucid pod: ask the general Chat session, resuming its prior Claude session so
@@ -853,6 +902,18 @@ function useLucidAskState() {
       const p = prompt.trim();
       const { wire, echo } = splitImages(options?.images);
       if (!client || (!p && !wire)) return;
+      const available = client.availability(
+        'ask',
+        sessionProvider(sessionIdsRef.current[CHAT_SESSION])
+      );
+      if (!available.canSend) {
+        restoreRejectedDraft('chat', { text: p, images: options?.images }, accountId);
+        Alert.alert(
+          available.title,
+          `${available.detail} Your message is saved as an editable draft in Connect a computer.`
+        );
+        return;
+      }
       // Image-only turns display an empty bubble (just the photos) but send a caption so the
       // wire's non-empty-prompt rule holds and Lucid has something to answer.
       const toSend = p || IMAGE_ONLY_ASK_PROMPT;
@@ -862,11 +923,23 @@ function useLucidAskState() {
       runTurn(
         CHAT_SESSION,
         p,
-        (cb, { resume }) => clientRef.current!.ask(sent, cb, resume, wire),
+        (cb, { resume }) =>
+          clientRef.current!.ask(
+            sent,
+            {
+              ...cb,
+              onError: (message) => {
+                restoreRejectedDraft('chat', { text: p, images: options?.images }, accountId);
+                cb.onError(message);
+              },
+            },
+            resume,
+            wire
+          ),
         echo
       );
     },
-    [runTurn]
+    [runTurn, accountId]
   );
 
   // Re-read the daemon's repo list (ids, live branches, in-place stance). Called on connect,
@@ -894,6 +967,12 @@ function useLucidAskState() {
       const p = prompt.trim();
       const { wire, echo } = splitImages(images);
       if (!client || (!p && !wire) || !repoId) return;
+      const available = client.availability('code', sessionProvider(sessionIdsRef.current[repoId]));
+      if (!available.canSend) {
+        restoreRejectedDraft(`code:${repoId}`, { text: p, images }, accountId);
+        Alert.alert(available.title, available.detail);
+        return;
+      }
       const toSend = p || IMAGE_ONLY_CODE_PROMPT;
       runTurn(
         repoId,
@@ -905,6 +984,7 @@ function useLucidAskState() {
             {
               ...cb,
               onError: (m) => {
+                restoreRejectedDraft(`code:${repoId}`, { text: p, images }, accountId);
                 refreshRepos();
                 cb.onError(m);
               },
@@ -919,7 +999,7 @@ function useLucidAskState() {
         echo
       );
     },
-    [runTurn, modeFor, refreshRepos]
+    [runTurn, modeFor, refreshRepos, accountId]
   );
 
   // Re-send the prompt behind a settled turn (the Resend affordance on a cut-off reply, shown
@@ -963,7 +1043,7 @@ function useLucidAskState() {
       if (!client) return;
       runTurn(session, '📋 Briefing', (cb) => client.briefing(cb));
     },
-    [runTurn]
+    [runTurn, accountId]
   );
 
   // The connection toast's only action, on every state it offers one — so it always means "use
@@ -1196,13 +1276,27 @@ function useLucidAskState() {
     [openRepo]
   );
 
-  const steer = React.useCallback(async (session: string, text: string): Promise<void> => {
-    const client = clientRef.current;
-    const active = sessions[session]?.findLast((message) => message.role === 'lucid' && (message.state === 'streaming' || message.state === 'interrupted'));
-    if (!client || !active?.requestId) throw new Error('There is no active turn to correct.');
-    await client.steer(active.requestId, text);
-    setSessions((previous) => ({ ...previous, [session]: [...(previous[session] ?? []), { id: `u-${Date.now()}-steer`, role: 'user', text }] }));
-  }, [sessions]);
+  const steer = React.useCallback(
+    async (session: string, text: string): Promise<void> => {
+      const client = clientRef.current;
+      const active = sessions[session]?.findLast(
+        (message) =>
+          !message.observed &&
+          message.role === 'lucid' &&
+          (message.state === 'streaming' || message.state === 'interrupted')
+      );
+      if (!client || !active?.requestId) throw new Error('There is no active turn to correct.');
+      await client.steer(active.requestId, text);
+      setSessions((previous) => ({
+        ...previous,
+        [session]: [
+          ...(previous[session] ?? []),
+          { id: `u-${Date.now()}-steer`, role: 'user', text },
+        ],
+      }));
+    },
+    [sessions]
+  );
 
   // A fresh object literal here would re-render every `useLucid()` consumer on every streamed
   // token — including the chat tab you aren't looking at, which stays mounted. The callbacks
@@ -1210,6 +1304,7 @@ function useLucidAskState() {
   return React.useMemo(
     () => ({
       sessions,
+      sessionIds,
       status,
       closeCode,
       yielded,
@@ -1250,6 +1345,7 @@ function useLucidAskState() {
     }),
     [
       sessions,
+      sessionIds,
       status,
       closeCode,
       yielded,

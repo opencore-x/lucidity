@@ -1,9 +1,12 @@
 import * as React from 'react';
+import { useWindowDimensions } from 'react-native';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
 import type { WorkspaceMode } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { ATTENTION_YELLOW } from '@/lib/theme';
+import { useChromeInsets } from '@/components/tabbar/chrome';
+import { CODE_CONTENT_WIDTH, useIsLargeScreen } from '@/lib/responsive';
 
 /**
  * The platform-neutral half of the Lucid chat surface.
@@ -36,6 +39,32 @@ export const FAB_DIAMETER = 56;
  *  bleed-through. Unread on Android, where the fab is an opaque tonal circle and has nothing to
  *  see through. */
 export const FAB_SCRIM = { light: '#FFFFFF80', dark: '#00000099' } as const;
+
+/** The side inset the Code transcript keeps between its column and the edges of the surface. */
+export const TRANSCRIPT_INSET = 16;
+
+/**
+ * How wide the Code transcript's column actually is, and the symmetric gutter that centres it.
+ *
+ * Measured off the SCENE, not the window. On a wide canvas the tab chrome is a rail down the
+ * leading edge and `(tabs)/_layout` pads every scene container by `chrome.left`, so the window is
+ * wider than anything laid out inside it. Centring on the window put the column off-centre by half
+ * the rail and left it that much narrower than CODE_CONTENT_WIDTH.
+ *
+ * `content` is for a child that has to draw a real number instead of flexing: the Fleet pile is an
+ * SVG silhouette, and on iOS it hangs inside an `RNHostView matchContents` whose width follows its
+ * own content, so measuring the column is not available to it. `width - 32` was that number before
+ * this, and it was the window's width — on an iPad it drew the cards several hundred points wider
+ * than the column they sit in.
+ */
+export function useCodeColumn(): { gutter: number; content: number } {
+  const { width } = useWindowDimensions();
+  const largeScreen = useIsLargeScreen();
+  const { left } = useChromeInsets();
+  const scene = Math.max(0, width - left);
+  const gutter = largeScreen ? Math.max(0, (scene - CODE_CONTENT_WIDTH) / 2) : 0;
+  return { gutter, content: Math.max(0, scene - 2 * (TRANSCRIPT_INSET + gutter)) };
+}
 
 /** owner/name → name. The header (and the working accessory) show the short repo.
  *  (Param is `repoId`, not `id` — that name is taken by the scroll-target modifier on iOS.) */

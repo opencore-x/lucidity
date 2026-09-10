@@ -1,3 +1,4 @@
+import { useBarReserve } from '@/components/tabbar/chrome';
 import * as React from 'react';
 import { View, ActivityIndicator, Alert, ActionSheetIOS, useWindowDimensions } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
@@ -47,6 +48,7 @@ import { useMilestoneFilterStore } from '@/stores/milestoneFilterStore';
 const MUTED_GRAY = '#8E8E93';
 
 export default function MilestonesScreen() {
+  const composerBottomInset = useBarReserve();
   const router = useRouter();
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
@@ -286,6 +288,7 @@ export default function MilestonesScreen() {
 
             {pendingProjectId ? (
               <TaskComposer
+                bottomInset={composerBottomInset}
                 placeholder="Milestone name…"
                 onSubmit={handleSubmitMilestone}
                 onClose={() => setPendingProjectId(null)}

@@ -64,6 +64,7 @@ export function TaskComposer({
   onClose,
   surface = false,
   persistent = false,
+  bottomInset = 0,
   onChangeText,
 }: {
   placeholder: string;
@@ -71,6 +72,8 @@ export function TaskComposer({
   /** Dismiss the bar. Never called when `persistent`, there is nothing to dismiss. */
   onClose?: () => void;
   surface?: boolean;
+  /** Clearance for tab chrome while the software keyboard is hidden. */
+  bottomInset?: number;
   /** Stay mounted and clear after a send instead of closing. See the note above. */
   persistent?: boolean;
   /** Every change to the value: typed, dictated, or cleared by a send. The chat uses it to
@@ -152,7 +155,7 @@ export function TaskComposer({
   // How far the bar has to rise to clear the keyboard.
   const [lift, setLift] = React.useState(0);
   const rootRef = React.useRef<View>(null);
-  const bottomOffset = BOTTOM_GAP + lift;
+  const bottomOffset = BOTTOM_GAP + Math.max(lift, bottomInset);
 
   /**
    * Measure the overlap rather than lifting by the keyboard's height.
@@ -170,9 +173,11 @@ export function TaskComposer({
    */
   const measureLift = React.useCallback((keyboardTop: number) => {
     rootRef.current?.measureInWindow((_x, y, _w, h) => {
-      setLift((applied) => Math.max(0, y + h + BOTTOM_GAP + applied - keyboardTop));
+      setLift((applied) =>
+        Math.max(0, y + h + BOTTOM_GAP + Math.max(applied, bottomInset) - keyboardTop)
+      );
     });
-  }, []);
+  }, [bottomInset]);
 
   React.useEffect(() => {
     // Android has no `will` events, so this is `did` on both edges.

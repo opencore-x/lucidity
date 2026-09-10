@@ -1,3 +1,4 @@
+import { useBarReserve } from '@/components/tabbar/chrome';
 import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { TaskComposer } from '@/components/native/TaskComposer';
@@ -97,6 +98,7 @@ function ProjectRow({ row, onPress }: { row: ProjectRowData; onPress: () => void
  * Delete (confirm first — cascades to all tasks). Inbox has no swipe actions.
  */
 export default function ProjectsScreen() {
+  const composerBottomInset = useBarReserve();
   const router = useRouter();
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
@@ -374,6 +376,7 @@ export default function ProjectsScreen() {
             </List>
             {composing ? (
               <TaskComposer
+                bottomInset={composerBottomInset}
                 placeholder="Add project…"
                 onSubmit={handleSubmitProject}
                 onClose={() => setComposing(false)}

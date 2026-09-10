@@ -21,6 +21,9 @@ The runtime just turns data into prompts and runs them through an executor.
   authentication, streaming input, cancellation, and tool permissions.
 - `CodexExecutor`: pinned Codex 0.153.4 App Server over local stdio, with ChatGPT login,
   generated protocol types, thread resume, steering, interruption, and scoped MCP tools.
+- `HealthAwareExecutor`: observes authentication and inference failures on the same adapters
+  used for interactive and scheduled work. Catalog success leaves allowance unknown;
+  successful inference establishes recent availability. Health checks do not run inference.
 - `ProviderRouter`: chat/code defaults and provider-bound session handles. Legacy raw IDs belong
   to Claude. A failed resume surfaces an error and preserves the workspace.
 - `ClaudeCodeExecutor` remains exported for compatibility; the daemon uses the managed adapters.

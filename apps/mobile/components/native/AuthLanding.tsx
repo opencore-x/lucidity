@@ -67,7 +67,7 @@ export function AuthLanding({ initialStep }: { initialStep?: AuthStep }) {
         <View style={styles.hero}>
           <Image source={HERO} style={styles.mark} />
           <Text style={styles.wordmark}>Lucidity</Text>
-          <Text style={styles.tagline}>Your personal assistant, on your own hardware.</Text>
+          <Text style={styles.tagline}>Your tasks, projects, and ideas. One place.</Text>
         </View>
 
         {/* Vertical-only match: a plain `matchContents` sizes both axes, which collapses

@@ -1,7 +1,7 @@
 import * as React from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Gesture } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
   interpolate,
@@ -11,40 +11,37 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { ChevronsUpDown, Square, type LucideIcon } from 'lucide-react-native';
-import { usePathname, useRouter } from 'expo-router';
+import { ChevronsUpDown, type LucideIcon } from 'lucide-react-native';
+import { usePathname } from 'expo-router';
 import { useTabSlots, type TabDestination } from '@/hooks/useTabSlots';
+import { findDestination, useDestinationNavigator } from './navigation';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useTabBarStore } from '@/stores/tabBarStore';
 import GlassMaterial from './GlassMaterial';
-import { GlowOverlay } from './GlowOverlay';
 import TabBarPill, { type PillTab } from './TabBarPill';
-import { LucidMark } from './LucidMark';
+import { LucidCapsule } from './LucidCapsule';
 import { selectionTick } from './haptics';
 import {
-  COLORS,
-  ICON_SIZE,
-  ICON_STROKE_WIDTH,
   LUCID_BUTTON_SIZE,
   MENU_BORDER_RADIUS,
-  MENU_DRAG_THRESHOLD,
-  menuHeight,
   PILL_BORDER_RADIUS,
   PILL_HEIGHT,
-  PILL_WIDTH,
   SPRING_BOUNCY,
   SPRING_MENU_CLOSE,
   SPRING_MENU_OPEN,
-  TAB_BAR_BOTTOM_PADDING,
   TAB_BAR_GAP,
   TAB_BAR_HORIZONTAL_PADDING,
+  ACCESSORY_HEIGHT,
+} from './theme';
+import {
+  MENU_DRAG_THRESHOLD,
+  menuHeight,
+  useBarMetrics,
+  TAB_BAR_BOTTOM_PADDING,
   TABS_START,
   type SlotGeometry,
-  ACCESSORY_HEIGHT,
-  BACKDROP_HEIGHT,
   BAR_SAFE_AREA_OVERLAP,
-  liquidGlassTransform,
-} from './constants';
+} from './barGeometry';
 
 /**
  * The custom tab bar (GH #96), ported from SchroederNathan/linear-tab-bar.
@@ -77,14 +74,13 @@ const CIRCLE_TAB: PillTab = { icon: ChevronsUpDown, label: 'More' };
 /**
  * Which slot the bar should light, given where you're standing.
  *
- * Order matters and is the whole subtlety. A path is more specific than a route name — `/today`
- * lives inside the `(dashboard)` stack, so standing on it leaves `(dashboard)` focused, and a
- * name-first check would light Dash while you were plainly somewhere else. So: paths first, names
- * only as the fallback for the four destinations that share the bare `/`.
+ * The matching rule itself is shared with the rail (`findDestination`); what is the bar's own is
+ * the answer for a destination that is not on it. The circle takes that case — it wears that
+ * destination's icon and the highlight, so the bar always says where you are rather than lighting
+ * nothing (or, worse, lighting the tab you drilled out of).
  *
- * The circle is the answer whenever the destination you're on isn't on the bar — it wears that
- * destination's icon and takes the highlight, so the bar always says where you are rather than
- * lighting nothing (or, worse, lighting the tab you drilled out of).
+ * On/off-bar is decided by position in the concatenation rather than by searching twice; see
+ * `findDestination` for why the two are equivalent.
  */
 function resolveActiveSlot(
   pathname: string,
@@ -93,31 +89,11 @@ function resolveActiveSlot(
   offBar: readonly TabDestination[],
   circleIndex: number
 ): { activeTab: number; overflowIcon?: LucideIcon } {
-  const byPath = onBar.findIndex((d) => d.href === pathname);
-  if (byPath >= 0) return { activeTab: byPath };
-
-  const offBarByPath = offBar.find((d) => d.href === pathname);
-  if (offBarByPath) return { activeTab: circleIndex, overflowIcon: offBarByPath.icon };
-
-  // Only reached for the destinations whose path is bare `/`, where the route name is the one
-  // handle there is. Guarded on `!d.href` so a named-screen group (Chat, Projects) can't win here
-  // on a path that already failed to match it above.
-  if (activeName) {
-    const byName = onBar.findIndex((d) => d.route === activeName && !d.href);
-    if (byName >= 0) return { activeTab: byName };
-
-    const offBarByName = offBar.find((d) => d.route === activeName);
-    if (offBarByName) return { activeTab: circleIndex, overflowIcon: offBarByName.icon };
-  }
-
-  return { activeTab: circleIndex };
+  const found = findDestination(pathname, activeName, [...onBar, ...offBar]);
+  if (found < 0) return { activeTab: circleIndex };
+  if (found < onBar.length) return { activeTab: found };
+  return { activeTab: circleIndex, overflowIcon: offBar[found - onBar.length]?.icon };
 }
-
-const LUCID_HALF = LUCID_BUTTON_SIZE / 2;
-const GLOW_SIZE = 120;
-/** A shade under a tab glyph: it's a solid fill rather than a stroke, so matching ICON_SIZE would
- *  read heavier than everything around it. */
-const STOP_GLYPH_SIZE = ICON_SIZE - 4;
 
 export function LucidTabBar({
   state,
@@ -149,13 +125,15 @@ export function LucidTabBar({
   // Full focused path (`/notes`), not just the top-level tab name — the menu-only destinations are
   // pushed inside the dashboard stack, so the tab name alone can't tell them apart from Dash.
   const pathname = usePathname();
-  const router = useRouter();
 
   // Which slots are on the bar, and the geometry that follows from how many there are. Everything
   // downstream — glow seeding, drag hit-testing, the icons' collapse — reads this rather than a
   // module constant, because the bar is whatever arrangement the person chose.
   const { destinations, geometry, overflow } = useTabSlots();
-  const { circleIndex, centerXs: slotCenterXs } = geometry;
+  const { circleIndex, centerXs: slotCenterXs, pillWidth } = geometry;
+  // Only the backdrop's height is needed here; the pill's width arrives already baked into the
+  // geometry above, so there is one live-width path rather than two that can disagree.
+  const { backdropHeight } = useBarMetrics();
   const tabs = React.useMemo<PillTab[]>(
     () => [...destinations.map((d) => ({ icon: d.icon, label: d.label })), CIRCLE_TAB],
     [destinations]
@@ -191,55 +169,14 @@ export function LucidTabBar({
     setIsMenuOpen(false);
   }, [menuProgress, menuTarget]);
 
-  // One entry point for every way you can reach a destination — a slot tap, a drag committed on the
-  // pill, or a menu row — so the two kinds stay one concept at every call site.
-  //
-  // A tab group is switched by route NAME, because its segment is stripped from the URL:
-  // `(code)/index.tsx` and `(search)/index.tsx` are both `/`, so there is no path that means "the
-  // Code tab". Anything else has a real path and is navigated to.
-  const goToDestination = useCallback(
-    (d: TabDestination) => {
-      // Unconditional and first: a destination committed by the pill's pan (rather than a slot tap)
-      // used to leave `isMenuOpen` true, so the screen-tall dismiss backdrop stayed mounted over
-      // the screen it had just navigated to and ate every touch — the app looked frozen but
-      // rendered fine. Every early return below is a path that would have stranded it.
-      closeMenu();
-
-      const route = d.route ? state.routes.find((r) => r.name === d.route) : undefined;
-      if (!route) {
-        // `navigate` rather than `push`: hopping Today → Notes → Today would otherwise stack three
-        // deep, so back needed as many presses as you'd made hops — which reads as a dead button.
-        if (!d.href || pathname === d.href) return;
-        router.navigate(d.href as Parameters<typeof router.navigate>[0]);
-        return;
-      }
-
-      const event = navigation.emit({
-        type: 'tabPress',
-        target: route.key,
-        canPreventDefault: true,
-      });
-      if (event.defaultPrevented) return;
-
-      if (state.routes[state.index]?.key === route.key) {
-        // Already the focused tab, where `navigate` is a no-op. Today/Milestones/Notes are pushed
-        // *inside* the dashboard stack, so parking on one leaves `(dashboard)` focused and tapping
-        // Dash did nothing at all, forever — the "it never navigates back to Dashboard" report.
-        // Popping the nested stack is what a stock tab bar does with a press on the active tab.
-        //
-        // The action is written out rather than built with `StackActions.popToTop()` because
-        // expo-router re-exports `StackRouter` but not `StackActions`. `target` pins it to this
-        // tab's own stack, so an untargeted dispatch can't bubble up and pop the root instead.
-        const nestedKey = route.state?.key;
-        if (nestedKey && (route.state?.index ?? 0) > 0) {
-          navigation.dispatch({ type: 'POP_TO_TOP', target: nestedKey });
-        }
-        return;
-      }
-      navigation.navigate(route.name);
-    },
-    [navigation, state.routes, state.index, closeMenu, router, pathname]
-  );
+  // `closeMenu` is the bar's `onBeforeNavigate`: it runs ahead of every early return inside the
+  // navigator, which is what stops a destination committed by the pill's pan from leaving the
+  // screen-tall dismiss backdrop mounted over the screen it just navigated to.
+  const goToDestination = useDestinationNavigator({
+    state,
+    navigation,
+    onBeforeNavigate: closeMenu,
+  });
 
   const setActiveTab = useCallback(
     (index: number) => {
@@ -267,7 +204,7 @@ export function LucidTabBar({
     const mp = menuProgress.get();
     if (mp > 0.01) {
       return {
-        width: PILL_WIDTH,
+        width: pillWidth,
         height: interpolate(mp, [0, 0.1, 1], [PILL_HEIGHT, PILL_HEIGHT, expandedHeight]),
         marginRight: TAB_BAR_GAP,
         borderRadius: interpolate(mp, [0, 0.8], [PILL_BORDER_RADIUS, MENU_BORDER_RADIUS], 'clamp'),
@@ -276,7 +213,7 @@ export function LucidTabBar({
       };
     }
     return {
-      width: PILL_WIDTH,
+      width: pillWidth,
       height: PILL_HEIGHT,
       marginRight: TAB_BAR_GAP,
       borderRadius: PILL_BORDER_RADIUS,
@@ -286,30 +223,7 @@ export function LucidTabBar({
 
   const gestures = usePillGestures(setActiveTab, menuTarget, toggleMenu, geometry);
 
-  // The capsule wears two jobs. Read the current one through a ref so the identity handed to the
-  // gesture hook never changes: it memoizes on that callback, and rebuilding the gesture mid-turn
-  // would drop a touch already in flight (the very touch that's trying to stop the reply).
   const stopping = stopAction != null;
-  const stopRef = useRef(stopAction);
-  useEffect(() => {
-    stopRef.current = stopAction;
-  }, [stopAction]);
-  const onCapsulePress = useCallback(() => {
-    const stop = stopRef.current;
-    if (stop) stop();
-    else onLucidPress();
-  }, [onLucidPress]);
-  const lucid = useLucidButtonGestures(onCapsulePress);
-
-  // Cross-fade rather than swap: the glyph changes under a thumb that may already be resting there,
-  // and an instant flip reads as the Lucid button having done something strange. Slow enough to
-  // register as a state change, quick enough not to feel like a transition you're waiting on.
-  const stopProgress = useSharedValue(0);
-  useEffect(() => {
-    stopProgress.set(withTiming(stopping ? 1 : 0, { duration: 200 }));
-  }, [stopping, stopProgress]);
-  const markStyle = useAnimatedStyle(() => ({ opacity: 1 - stopProgress.get() }));
-  const stopStyle = useAnimatedStyle(() => ({ opacity: stopProgress.get() }));
 
   // The pill's 0ms long-press latches a hovered slot the instant you touch down — including a
   // touch that lands on a menu row (the row's own tap is cancelled by that long-press, so it never
@@ -374,7 +288,7 @@ export function LucidTabBar({
         },
         // Only while the menu is open, so the bar doesn't sit under a full-screen box the rest of
         // the time and steal touches from whatever's behind it.
-        isMenuOpen && { height: BACKDROP_HEIGHT, justifyContent: 'flex-end' },
+        isMenuOpen && { height: backdropHeight, justifyContent: 'flex-end' },
         hideStyle,
       ]}>
       {isMenuOpen ? (
@@ -404,6 +318,7 @@ export function LucidTabBar({
           tabs={tabs}
           circleIndex={circleIndex}
           slotCenterXs={slotCenterXs}
+          pillWidth={pillWidth}
           onSelectDestination={goToDestination}
           triggerReservedWidth={geometry.triggerReservedWidth}
           activeTab={activeTab}
@@ -424,41 +339,10 @@ export function LucidTabBar({
 
         {/* Shown for stop even with voice off — otherwise the one build that most needs a reachable
             interrupt (no capsule, no composer mic) would have none. Nothing reflows either way:
-            PILL_WIDTH is a constant that already reserves the capsule's slot, so an absent capsule
+            the pill's width already reserves the capsule's slot, so an absent capsule
             leaves a gap rather than widening the pill. */}
         {showLucid || stopping ? (
-          <GestureDetector gesture={lucid.gesture}>
-            <Animated.View
-              accessibilityRole="button"
-              accessibilityLabel={stopping ? 'Stop reply' : 'Ask Lucid'}
-              style={lucid.style}>
-              <GlassMaterial borderRadius={LUCID_HALF} style={styles.lucid}>
-                <View style={styles.lucidInner}>
-                  {/* Stacked and cross-faded rather than branched, so neither glyph shifts as the
-                      other arrives — both are centred in the same box. */}
-                  <Animated.View style={[styles.glyph, markStyle]} pointerEvents="none">
-                    <LucidMark
-                      size={ICON_SIZE}
-                      color={COLORS.iconDefault}
-                      strokeWidth={ICON_STROKE_WIDTH}
-                    />
-                  </Animated.View>
-                  {/* Both layers are inert: the capsule is a single target owned by the
-                      GestureDetector above, and an opacity-0 layer still occupies its box. */}
-                  <Animated.View style={[styles.glyph, stopStyle]} pointerEvents="none">
-                    <Square size={STOP_GLYPH_SIZE} color={COLORS.stopRed} fill={COLORS.stopRed} />
-                  </Animated.View>
-                </View>
-              </GlassMaterial>
-              <GlowOverlay
-                size={GLOW_SIZE}
-                id="lucidGlow"
-                touchX={lucid.touchX}
-                touchY={lucid.touchY}
-                glowProgress={lucid.glowProgress}
-              />
-            </Animated.View>
-          </GestureDetector>
+          <LucidCapsule onLucidPress={onLucidPress} stopAction={stopAction} />
         ) : null}
       </View>
     </Animated.View>
@@ -474,11 +358,11 @@ function usePillGestures(
   // that's actually on screen. Turning a slot off re-spaces the others and this has to follow.
   geometry: SlotGeometry
 ) {
-  const { circleIndex, slotCount, starts: slotStarts } = geometry;
+  const { circleIndex, slotCount, starts: slotStarts, pillWidth } = geometry;
   const pillPressed = useSharedValue(0);
   const overflowX = useSharedValue(0);
   const overflowY = useSharedValue(0);
-  const touchX = useSharedValue(PILL_WIDTH / 2);
+  const touchX = useSharedValue(pillWidth / 2);
   const touchY = useSharedValue(PILL_HEIGHT / 2);
   const glowProgress = useSharedValue(0);
   const hoveredTab = useSharedValue(-1);
@@ -499,13 +383,13 @@ function usePillGestures(
   const detectAnyTab = useCallback(
     (x: number) => {
       'worklet';
-      if (x < TABS_START || x > PILL_WIDTH) return -1;
+      if (x < TABS_START || x > pillWidth) return -1;
       for (let i = slotCount - 1; i >= 0; i--) {
         if (x >= slotStarts[i]) return i;
       }
       return -1;
     },
-    [slotCount, slotStarts]
+    [slotCount, slotStarts, pillWidth]
   );
 
   const panGesture = useMemo(() => {
@@ -542,7 +426,7 @@ function usePillGestures(
 
         let ovX = 0;
         if (e.x < 0) ovX = e.x;
-        else if (e.x > PILL_WIDTH) ovX = e.x - PILL_WIDTH;
+        else if (e.x > pillWidth) ovX = e.x - pillWidth;
 
         let ovY = 0;
         if (e.y < 0) ovY = e.y;
@@ -624,6 +508,7 @@ function usePillGestures(
     pendingTab,
     applyPendingTab,
     circleIndex,
+    pillWidth,
   ]);
 
   return {
@@ -636,66 +521,6 @@ function usePillGestures(
     hoveredTab,
     panGesture,
   };
-}
-
-/** Lucid's detached capsule — same press/deform treatment as the reference's search button. */
-function useLucidButtonGestures(onPress: () => void) {
-  const pressed = useSharedValue(0);
-  const overflowX = useSharedValue(0);
-  const overflowY = useSharedValue(0);
-  const touchX = useSharedValue(LUCID_HALF);
-  const touchY = useSharedValue(PILL_HEIGHT / 2);
-  const glowProgress = useSharedValue(0);
-
-  const gesture = useMemo(() => {
-    const tap = Gesture.Tap()
-      .onBegin(() => {
-        touchX.set(LUCID_HALF);
-        touchY.set(PILL_HEIGHT / 2);
-        pressed.set(withTiming(1, { duration: 80 }));
-        cancelAnimation(glowProgress);
-        glowProgress.set(1);
-      })
-      .onFinalize(() => {
-        pressed.set(withTiming(0, { duration: 150 }));
-        glowProgress.set(withTiming(2, { duration: 300 }));
-        scheduleOnRN(selectionTick);
-        scheduleOnRN(onPress);
-      });
-
-    const pan = Gesture.Pan()
-      .minDistance(10)
-      .onUpdate((e) => {
-        touchX.set(e.x);
-        touchY.set(e.y);
-        let ovX = 0;
-        if (e.x < 0) ovX = e.x;
-        else if (e.x > LUCID_BUTTON_SIZE) ovX = e.x - LUCID_BUTTON_SIZE;
-        let ovY = 0;
-        if (e.y < 0) ovY = e.y;
-        else if (e.y > PILL_HEIGHT) ovY = e.y - PILL_HEIGHT;
-        overflowX.set(ovX);
-        overflowY.set(ovY);
-      })
-      .onEnd(() => {
-        overflowX.set(withSpring(0, SPRING_BOUNCY));
-        overflowY.set(withSpring(0, SPRING_BOUNCY));
-      });
-
-    return Gesture.Simultaneous(tap, pan);
-  }, [pressed, overflowX, overflowY, touchX, touchY, glowProgress, onPress]);
-
-  const style = useAnimatedStyle(() =>
-    liquidGlassTransform(
-      pressed.get(),
-      overflowX.get(),
-      overflowY.get(),
-      LUCID_HALF,
-      PILL_HEIGHT / 2
-    )
-  );
-
-  return { gesture, style, touchX, touchY, glowProgress };
 }
 
 const styles = StyleSheet.create({

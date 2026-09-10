@@ -1,3 +1,4 @@
+import { useBarReserve } from '@/components/tabbar/chrome';
 import * as React from 'react';
 import {
   View,
@@ -133,6 +134,7 @@ function ProjectResultRow({
  * (`hideWhenScrolling: false`) — it's still the fastest thing on the screen.
  */
 export default function TasksScreen() {
+  const composerBottomInset = useBarReserve();
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const { scrollModifier, headerTitle } = useCollapsingTitle('Tasks');
@@ -567,6 +569,7 @@ export default function TasksScreen() {
 
             {composing ? (
               <TaskComposer
+                bottomInset={composerBottomInset}
                 placeholder="Add task…"
                 onSubmit={handleSubmitTask}
                 onClose={() => setComposing(false)}

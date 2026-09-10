@@ -1,3 +1,4 @@
+import { LucidProvider } from '@/hooks/useLucidAsk';
 import { NAV_THEME } from '@/lib/theme';
 import { ApiProvider } from '@/providers/ApiProvider';
 import { ClerkProvider, useAuth } from '@clerk/clerk-expo';
@@ -105,7 +106,7 @@ export default function RootLayout() {
 SplashScreen.preventAutoHideAsync();
 
 function Routes() {
-  const { isSignedIn, isLoaded } = useAuth();
+  const { isSignedIn, isLoaded, userId } = useAuth();
 
   // Set up quick actions for signed-in users
   useQuickActions();
@@ -126,7 +127,7 @@ function Routes() {
     return null;
   }
 
-  return (
+  const screens = (
     <>
       <Stack>
         {/* Screens only shown when the user is NOT signed in */}
@@ -142,6 +143,8 @@ function Routes() {
           {/* The one-time welcome. Registered here and REDIRECTED to below —
               `Stack.Protected` decides whether a route exists, not which one you land
               on, so gating alone left it reachable and never shown. */}
+          <Stack.Screen name="connect-computer" options={{ title: 'Connect a computer' }} />
+          <Stack.Screen name="ask-lucid" options={{ title: 'Ask Lucid' }} />
           <Stack.Screen name="welcome" options={{ headerShown: false }} />
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="project/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
@@ -157,7 +160,7 @@ function Routes() {
           />
           <Stack.Screen
             name="lucid-daemon"
-            options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'Lucid Daemon' }}
+            options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'Computer settings' }}
           />
           <Stack.Screen
             name="tab-bar"
@@ -220,6 +223,7 @@ function Routes() {
       {isSignedIn && <GlobalModelSheet />}
     </>
   );
+  return isSignedIn ? <LucidProvider key={userId}>{screens}</LucidProvider> : screens;
 }
 
 const SIGN_IN_SCREEN_OPTIONS = {

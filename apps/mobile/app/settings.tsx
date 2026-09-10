@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Alert, useWindowDimensions } from 'react-native';
 import Constants from 'expo-constants';
+import { version as packageVersion } from '../package.json';
 import {
   Host,
   List,
@@ -36,7 +37,6 @@ import { Monogram } from '@/components/native/Monogram';
 import { API_KEY_FOOTER } from '@/lib/apiKeyCopy';
 
 const MUTED_GRAY = '#8E8E93';
-
 
 /**
  * A grouped-list navigation row: a tinted leading icon in a fixed-width column, a
@@ -151,7 +151,7 @@ export default function SettingsScreen() {
   const orbsUnlocked = useEnvStore((s) => s.orbsUnlocked);
   const setOrbsUnlocked = useEnvStore((s) => s.setOrbsUnlocked);
 
-  const appVersion = Constants.expoConfig?.version ?? '1.0.0';
+  const appVersion = Constants.expoConfig?.version ?? packageVersion;
   // Tap the version row five times to reveal the hidden Thinking Orbs gallery (the classic
   // build-number easter egg). Counter is a ref so taps don't re-render; the unlock flag is what sticks.
   const orbTaps = React.useRef(0);
@@ -207,7 +207,7 @@ export default function SettingsScreen() {
             label="Daemon"
             accent={accent}
             chevron={chevron}
-            onPress={() => router.push('/lucid-daemon')}
+            onPress={() => router.push('/connect-computer')}
           />
         </Section>
 

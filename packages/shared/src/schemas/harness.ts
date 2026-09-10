@@ -706,6 +706,11 @@ export const HarnessResponseSchema = z.discriminatedUnion('kind', [
 // through here), so it isn't a member below.
 export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
   z.object({
+    // Durable receipt written before execution; recovery only pulls saved output.
+    type: z.literal('accepted'),
+    requestId: z.uuidv7(),
+  }),
+  z.object({
     type: z.literal('session'),
     requestId: z.uuidv7(),
     sessionId: z.string(),

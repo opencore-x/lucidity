@@ -151,8 +151,8 @@ export function WelcomeScreen() {
             title="Do you write code?"
             footer={
               <UIText>
-                Lucid can work in your repos on a Mac. Off just means it is not on the tab bar — it
-                stays in the menu behind the chevron either way.
+                With a connected computer, Lucid can work in your approved repos. Off just means it
+                is not on the tab bar — it stays in the menu behind the chevron either way.
               </UIText>
             }>
             <Toggle label="Show Code" isOn={codeOn} onIsOnChange={() => toggleSlot(CODE_KEY)} />
@@ -180,12 +180,23 @@ export function WelcomeScreen() {
             </Button>
           </Section>
 
+          <Section
+            title="Optional computer"
+            footer={
+              <UIText>
+                Tasks, projects, collaboration, and journal storage work through Lucidity without a
+                computer. Connect one for AI conversations, local files, coding, and scheduled agent
+                work.
+              </UIText>
+            }>
+            <Button label="Connect a computer" onPress={() => router.push('/connect-computer')} />
+          </Section>
           <Section>
             <Button onPress={handleDone} modifiers={[buttonStyle('plain')]}>
               <HStack modifiers={[contentShape(shapes.rectangle())]}>
                 <Spacer />
                 <UIText modifiers={[font({ size: 17, weight: 'semibold' })]}>
-                  {joinPending ? 'One moment…' : 'Start using Lucidity'}
+                  {joinPending ? 'One moment…' : 'Use Lucidity now'}
                 </UIText>
                 <Spacer />
               </HStack>

@@ -2,6 +2,7 @@ import { ExpoConfig, ConfigContext } from 'expo/config';
 import { execSync } from 'child_process';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
+import { version } from './package.json';
 
 const APP_ENV = process.env.APP_ENV || 'development';
 
@@ -46,7 +47,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'Lucidity',
   slug: 'lucidity',
-  version: '0.1.0',
+  // The EAS account that owns this project.
+  owner: 'ankitsejwal',
+  version,
   orientation: 'portrait',
   icon: './assets/images/icon.png',
   scheme: 'lucidity',
@@ -55,6 +58,31 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // flash a white window behind the (black) splash.
   userInterfaceStyle: 'dark',
   assetBundlePatterns: ['**/*'],
+  // EAS Update. The URL is `eas update:configure`'s own output; it could not write it here
+  // because a dynamic config is not machine-editable.
+  updates: {
+    url: 'https://u.expo.dev/cd406c63-77b9-4afb-ae66-866595e8482e',
+  },
+  // An explicit string, not either of the policies, and the reason is worth keeping.
+  //
+  // Runtime version is the compatibility boundary: an update only installs onto a build whose
+  // runtime version matches. `appVersion` ties that boundary to the marketing version, which
+  // can change independently of native code. Keeping it unchanged across native changes could
+  // install an update onto a binary that cannot run it.
+  //
+  // `fingerprint` is the right idea and does not work in this repo. It hashes the native project
+  // including source paths, and pnpm stores packages under content-addressed directories
+  // (`node_modules/.pnpm/expo-updates@57.0.21_<hash>/`) that do not match the layout EAS installs
+  // on its workers, which also inject `expo-eas-client` of their own. Build 1137 failed on exactly
+  // that: local computed 17648e10, EAS computed 8721d532. The two can never agree, so every update
+  // would be published against a runtime version no build has.
+  //
+  // So the boundary is named by hand. Bump it whenever NATIVE code changes: a new native module, a
+  // native dependency upgrade, an SDK bump, a config plugin that touches the native project. Do
+  // not bump it for JS, which is the whole point of shipping over the air. Marketing `version`
+  // above is deliberately separate, since a release with no native change should not strand
+  // updates for builds that could have taken them.
+  runtimeVersion: '1',
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.lucidity.app',
@@ -177,5 +205,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     APP_ENV,
     clerkPublishableKey: process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY,
     apiUrl: process.env.EXPO_PUBLIC_API_URL,
+    // Written by hand because `eas init` cannot edit a dynamic config. Every EAS command resolves
+    // the project through this, so a build or an update with it missing targets nothing.
+    eas: { projectId: 'cd406c63-77b9-4afb-ae66-866595e8482e' },
   },
 });

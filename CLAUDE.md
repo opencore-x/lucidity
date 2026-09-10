@@ -130,6 +130,20 @@ Traps that have each cost real debugging time. They share a shape: the code look
 correct, typecheck and lint pass, and the symptom points somewhere else entirely. Read
 this before concluding something is broken.
 
+**SwiftUI fields can display text newer than their `onTextChange` callback.** Native
+acceptance on iOS 26.5 / Expo UI 57 found a 28-character password submitted as 25
+characters and a project title missing its last character. `useNativeTextChange`
+observes the bound native state through its worklet listener; fields that only save
+on blur or submit read `textState.get()` directly. Check the persisted value, not
+just what the field displays. A plain image button also needs an explicit content
+shape: the task composer's 28pt Send image ignored center taps until it used the
+same 44pt rectangular touch target as the microphone.
+
+**An Android editor that never opens may still be a placeholder.** The global task
+and project sheets returned `null` while row taps and TypeScript checks passed.
+They now provide the core Android editors. Inspect the platform twin before
+investigating gesture dispatch or treating a matching filename as feature parity.
+
 **Keep this section fed.** When something costs you real time — especially when you were
 confidently wrong about it — add an entry. That's what earns a place here: non-obvious from
 the file you were editing, invisible to typecheck, and it misled you. Config that looks dead
@@ -1048,6 +1062,26 @@ packages` coming back empty is not a failed install — it is a quickboot snapsh
 the install being restored over it. Boot with `-no-snapshot` so writes land in
 `userdata-qemu.img`, and take a named snapshot of a good state (`adb emu avd snapshot save
 signed-in`) so it can be restored in seconds instead of signing in again.
+
+**"A SwiftUI `Host` reads UIKit's safe area, not RN's" is true, and it does NOT mean each screen
+has to inset itself.** The two are different questions and conflating them turns a one-line change
+into a ten-screen sweep. What a `Host` cannot be *told* is an inset: inflating RN's safe-area
+context reaches nothing inside it, which is why the floating bottom bar needed `ListBottomInset`
+and why `BAR_RESERVED` is added by hand in a dozen places. What a `Host` obeys perfectly well is
+its own FRAME, because it is an RN view like any other. So a chrome that wants room on an edge can
+take it by making the scene container smaller instead of by announcing an inset, and every screen
+inside comes out narrower having been told nothing. react-navigation exposes exactly that container
+as the `sceneStyle` screen option (`elements/Screen.js`: `<Background style={[styles.container,
+style]}>` wrapping a `flex: 1` content `View`), so one `sceneStyle` in `(tabs)/_layout.tsx` insets
+every tab screen, SwiftUI ones included. That is how the iPad rail leaves itself room. Two details
+that make it safe: it styles a view that is ALREADY in the hierarchy rather than adding one, so the
+`subviews[0]` walk in `RNSScrollViewFinder.mm` that drives the native large-title collapse is
+untouched (see the wrapper gotcha above, which is about adding a view, not about styling one); and
+use `padding` rather than `margin` so the scene still paints full width and its background bleeds
+under the floating glass. The reserved value must also be a CONSTANT, never animated: ten screens
+relayouting on every frame of a spring is the arrangement where a `Host` slides its contents over
+the section below it, which is why the rail reserves its collapsed width only and its expanded
+state floats over content instead.
 
 **A daemon fix on `main` is not necessarily a daemon fix that is RUNNING.** launchd loads
 `apps/daemon/dist/index.js`, nothing rebuilds it, and a stale `dist` reports nothing — the daemon

@@ -11,7 +11,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import * as Haptics from 'expo-haptics';
 import { Host, Button, Image } from '@expo/ui/swift-ui';
 import { buttonStyle, frame, glassEffect } from '@/lib/ui/modifiers';
-import { BAR_RESERVED } from '@/components/tabbar/constants';
+import { useChromeInsets } from '@/components/tabbar/chrome';
 import {
   arcStyle,
   BUSY_YELLOW,
@@ -74,10 +74,18 @@ function Item({
   // shrinks toward it. Default centre-pivot rotation swings the left edge by
   // (w/2)·sinθ (~±96px at the 40° edges) — the hidden second curve.
   return (
-    <Animated.View style={[{ height: ITEM_H, justifyContent: 'center', transformOrigin: 'left center' }, style]}>
-      <Pressable onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }} hitSlop={8}>
-        {dotColor ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dotColor }} /> : null}
-        <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: FONT_SIZE, fontWeight: '600', letterSpacing: -0.2 }}>
+    <Animated.View
+      style={[{ height: ITEM_H, justifyContent: 'center', transformOrigin: 'left center' }, style]}>
+      <Pressable
+        onPress={onPress}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}
+        hitSlop={8}>
+        {dotColor ? (
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dotColor }} />
+        ) : null}
+        <Text
+          numberOfLines={1}
+          style={{ color: '#FFFFFF', fontSize: FONT_SIZE, fontWeight: '600', letterSpacing: -0.2 }}>
           {label}
         </Text>
       </Pressable>
@@ -132,6 +140,7 @@ export function RepoWheel({
   const { height } = Dimensions.get('window');
   const pad = height / 2 - ITEM_H / 2;
   const insets = useSafeAreaInsets();
+  const chrome = useChromeInsets();
 
   // Sort toggle (Random / A–Z) hidden for now — restore this state + memo and the segmented
   // control in the header below to bring it back.
@@ -144,7 +153,18 @@ export function RepoWheel({
 
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000000' }]}>
-      <View style={{ position: 'absolute', top: 62, left: 0, right: 0, zIndex: 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', paddingHorizontal: 20 }}>
+      <View
+        style={{
+          position: 'absolute',
+          top: 62,
+          left: 0,
+          right: 0,
+          zIndex: 2,
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'flex-end',
+          paddingHorizontal: 20,
+        }}>
         {/* Sort toggle (Random / A–Z) hidden for now:
         <View style={{ flexDirection: 'row', backgroundColor: '#1C1C1E', borderRadius: 18, padding: 3 }}>
           {(['random', 'az'] as const).map((s) => (
@@ -184,10 +204,16 @@ export function RepoWheel({
       {/* Liquid-glass dismiss — bottom-right for one-handed reach. Chevron-down instead of ✕.
           Lifted clear of the tab bar: it floats over the wheel at bottom:0, and its right-side
           Lucid FAB sits exactly where this button would land at insets.bottom + 20, hiding it.
-          BAR_RESERVED is the bar's footprint above the home indicator, so this clears its top edge.
+          `chrome.bottom` is the bar's footprint above the home indicator, so this clears its top edge.
           Hidden when there are no open tabs: the wheel is the root, so there's nowhere to dismiss to. */}
       {dismissible ? (
-        <View style={{ position: 'absolute', right: 20, bottom: insets.bottom + BAR_RESERVED + 52, zIndex: 3 }}>
+        <View
+          style={{
+            position: 'absolute',
+            right: 20,
+            bottom: insets.bottom + chrome.bottom + 52,
+            zIndex: 3,
+          }}>
           <Host matchContents colorScheme="dark">
             <Button
               onPress={onClose}

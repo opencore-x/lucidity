@@ -1,7 +1,7 @@
 {
   "name": "@lucidity/mobile",
   "main": "expo-router/entry",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "scripts": {
     "dev": "expo start -c",
     "android": "expo start -c --android",
@@ -15,7 +15,8 @@
     "check-types": "tsc --noEmit",
     "lint": "expo lint",
     "check-android": "node scripts/check-android-twins.mjs",
-    "test": "tsx --test --test-force-exit --test-timeout=30000 \"lib/**/*.test.ts\" \"hooks/**/*.test.ts\""
+    "test": "tsx --test --test-force-exit --test-timeout=30000 \"lib/**/*.test.ts\" \"hooks/**/*.test.ts\"",
+    "eas-build-post-install": "pnpm --filter @lucidity/shared --filter @lucidity/db build"
   },
   "dependencies": {
     "@clerk/clerk-expo": "^2.19.20",
@@ -64,6 +65,7 @@
     "expo-splash-screen": "~57.0.5",
     "expo-status-bar": "~57.0.1",
     "expo-system-ui": "~57.0.1",
+    "expo-updates": "~57.0.21",
     "expo-web-browser": "~57.0.2",
     "lucide-react-native": "^0.563.0",
     "markdown-it": "^10.0.0",
@@ -89,7 +91,9 @@
     "@expo/config-plugins": "^57.0.6",
     "@types/node": "^20.19.35",
     "@types/react": "~19.2.10",
+    "babel-preset-expo": "57.0.4",
     "dotenv": "^17.2.3",
+    "eas-cli": "^23.2.0",
     "eslint": "^9.39.3",
     "eslint-config-expo": "~57.0.0",
     "prettier": "^3.6.2",

@@ -155,8 +155,8 @@ export function WelcomeScreen() {
           </View>
         </View>
         <Text style={styles.footer}>
-          Lucid can work in your repos on a Mac. Off just means it is not on the tab bar, it stays
-          in the menu behind the chevron either way.
+          With a connected computer, Lucid can work in your approved repos. Off just means it is not
+          on the tab bar, it stays in the menu behind the chevron either way.
         </Text>
 
         <Text style={styles.sectionTitle}>Notifications</Text>
@@ -184,12 +184,23 @@ export function WelcomeScreen() {
           Activity whether or not you allow these.
         </Text>
 
+        <Text style={styles.sectionTitle}>OPTIONAL COMPUTER</Text>
+        <Text style={styles.footer}>
+          Tasks, projects, collaboration, and journal storage work through Lucidity without a
+          computer. Connect one for AI conversations, local files, coding, and scheduled agent work.
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          style={styles.row}
+          onPress={() => router.push('/connect-computer')}>
+          <Text style={styles.rowTitle}>Connect a computer</Text>
+        </Pressable>
         <Pressable
           style={styles.cta}
           android_ripple={{ color: '#00000022' }}
           accessibilityRole="button"
           onPress={handleDone}>
-          <Text style={styles.ctaText}>{joinPending ? 'One moment…' : 'Start using Lucidity'}</Text>
+          <Text style={styles.ctaText}>{joinPending ? 'One moment…' : 'Use Lucidity now'}</Text>
         </Pressable>
       </ScrollView>
     </>
