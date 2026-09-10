@@ -115,6 +115,64 @@ test('Claude validates the resolved account and rejects keys, missing login, and
     );
 });
 
+test('Claude normalizes native abort errors and timeouts while preserving other failures', async () => {
+  for (const mode of ['interrupt', 'timeout', 'failure']) {
+    let closed = false;
+    const nativeError = new Error('Claude Code process aborted by user');
+    const fakeQuery = ((args: Parameters<typeof query>[0]) => {
+      const signal = args.options!.abortController!.signal;
+      return Object.assign(
+        (async function* (): AsyncGenerator<SDKMessage> {
+          yield {
+            type: 'stream_event',
+            event: {
+              type: 'content_block_delta',
+              delta: { type: 'text_delta', text: 'working' },
+            },
+          } as SDKMessage;
+          if (mode !== 'failure' && !signal.aborted)
+            await new Promise<void>((resolve) =>
+              signal.addEventListener('abort', () => resolve(), { once: true }),
+            );
+          throw nativeError;
+        })(),
+        {
+          async accountInfo() {
+            return {
+              apiProvider: 'firstParty',
+              subscriptionType: 'Claude Max',
+            };
+          },
+          close() {
+            closed = true;
+          },
+        },
+      );
+    }) as typeof query;
+    const executor = new ClaudeAgentExecutor({ query: fakeQuery });
+    await assert.rejects(
+      async () => {
+        for await (const event of executor.runStream({
+          userPrompt: 'start',
+          requestId: mode,
+          timeoutMs: mode === 'timeout' ? 10 : 1000,
+        })) {
+          if (event.type === 'delta' && mode === 'interrupt')
+            assert.equal(await executor.interrupt(mode), true);
+        }
+      },
+      (error: Error) =>
+        mode === 'interrupt'
+          ? error.name === 'AbortError'
+          : mode === 'timeout'
+            ? /timed out/.test(error.message)
+            : error === nativeError,
+    );
+    assert.equal(closed, true);
+    assert.equal(await executor.interrupt(mode), false);
+  }
+});
+
 test('invalid resolved Claude authentication closes the query before the model loop starts', async () => {
   let iterated = false;
   let closed = false;

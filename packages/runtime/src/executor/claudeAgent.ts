@@ -308,6 +308,11 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       }
       owner.check();
       throw new Error('Claude disconnected before completing the turn.');
+    } catch (error) {
+      // The SDK can reject with a plain process error when our controller aborts.
+      // Preserve the shared cancellation/timeout contract for daemon callers.
+      owner.check();
+      throw error;
     } finally {
       ended = true;
       incoming.end();
