@@ -215,7 +215,7 @@ The Claude script accepts case names to repeat an individual check, for example
 `node --import tsx scripts/smoke-claude.ts tool-steer-stop-resume`. It retains
 synthetic fixture files and an event report in the printed temporary workspace.
 
-### Morning merge checklist
+### Merge and activation checklist (updated 2026-09-10)
 
 - [x] Sign in to Claude and exercise text, images, scoped MCP, coding, approval
       allow/deny, interruption, and resume with the pinned SDK.
@@ -224,8 +224,10 @@ synthetic fixture files and an event report in the printed temporary workspace.
 - [ ] On a native device, check provider/model/effort selection, permission cards,
       queue versus correction, draft retention after rejected correction, and phone
       reconnect while an approval or model turn is active. Check the worker screen too.
-- [ ] Review GitHub CI and the draft PR, then merge and activate the daemon/app
-      together. Early provider session events and controls require the updated phone.
+- [x] Review GitHub CI and merge PR #322 (merge `99048c6d`, reviewed head `b97443ac`).
+- [ ] Activate a compatible daemon/app after native acceptance. Merging did not
+      restart the installed service or publish a phone update. Early provider
+      session events and controls require the updated phone.
 
 Remaining limitations: App Server is pinned to its tested protocol release. Native
 phone validation remains pending. Only text corrections are supported; images are
