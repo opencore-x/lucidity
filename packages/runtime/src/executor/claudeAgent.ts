@@ -130,10 +130,22 @@ export function claudeAgentOptions(
 
 /** Check resolved authentication after settings load, before sending any prompt. */
 export function requireClaudeSubscription(account: AccountInfo): void {
+  // The pinned CLI omits tokenSource/apiKeySource for a saved claude.ai login.
+  // That branch reports a subscription label. API/Console credentials instead
+  // report sources; an arbitrary non-empty token source is not proof of OAuth.
+  const oauthSource = [
+    'claude.ai',
+    'oauth',
+    'CLAUDE_CODE_OAUTH_TOKEN',
+    'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR',
+  ].includes(account.tokenSource ?? '');
+  const subscription = /^Claude (Pro|Max|Teams?|Enterprise)$/i.test(
+    account.subscriptionType ?? '',
+  );
   if (
     account.apiProvider !== 'firstParty' ||
-    !account.tokenSource ||
-    account.tokenSource === 'none' ||
+    (!oauthSource && !subscription) ||
+    (account.tokenSource !== undefined && !oauthSource) ||
     (account.apiKeySource && !['none', 'oauth'].includes(account.apiKeySource))
   ) {
     throw new Error(

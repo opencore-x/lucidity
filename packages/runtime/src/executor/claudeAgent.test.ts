@@ -217,3 +217,42 @@ test('Claude discovery rejects invalid authentication and closes on catalog fail
     assert.equal(closed, true);
   }
 });
+
+test('saved subscription logins omit token sources; API and ambiguous auth still fail closed', () => {
+  for (const subscriptionType of [
+    'Claude Pro',
+    'Claude Max',
+    'Claude Team',
+    'Claude Enterprise',
+  ])
+    requireClaudeSubscription({ apiProvider: 'firstParty', subscriptionType });
+  requireClaudeSubscription({
+    apiProvider: 'firstParty',
+    tokenSource: 'CLAUDE_CODE_OAUTH_TOKEN',
+  });
+  for (const account of [
+    { apiProvider: 'firstParty' as const },
+    { apiProvider: 'firstParty' as const, subscriptionType: 'Claude API' },
+    { apiProvider: 'firstParty' as const, tokenSource: 'anthropic-profile' },
+    {
+      apiProvider: 'firstParty' as const,
+      subscriptionType: 'Claude Max',
+      tokenSource: 'none',
+    },
+    {
+      apiProvider: 'firstParty' as const,
+      subscriptionType: 'Claude Max',
+      apiKeySource: 'apiKeyHelper',
+    },
+    {
+      apiProvider: 'firstParty' as const,
+      subscriptionType: 'Claude Max',
+      tokenSource: 'apiKeyHelper',
+      apiKeySource: 'apiKeyHelper',
+    },
+  ])
+    assert.throws(
+      () => requireClaudeSubscription(account),
+      /subscription authentication/,
+    );
+});
