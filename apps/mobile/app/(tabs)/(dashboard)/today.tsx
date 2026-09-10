@@ -1,3 +1,4 @@
+import { useBarReserve } from '@/components/tabbar/chrome';
 import * as React from 'react';
 import { View, ActivityIndicator } from 'react-native';
 import { Stack } from 'expo-router';
@@ -35,6 +36,7 @@ const OVERDUE_RED = '#EF4444';
 const DUE_TODAY_AMBER = '#F59E0B';
 
 export default function TodayScreen() {
+  const composerBottomInset = useBarReserve();
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const { scrollModifier, headerTitle } = useCollapsingTitle('Today');
@@ -286,6 +288,7 @@ export default function TodayScreen() {
             </List>
             {composing ? (
               <TaskComposer
+                bottomInset={composerBottomInset}
                 placeholder="Add task…"
                 onSubmit={handleSubmitTask}
                 onClose={() => setComposing(false)}

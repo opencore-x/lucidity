@@ -1,5 +1,6 @@
+import { useNativeTextChange } from '@/hooks/useNativeTextChange';
 import * as React from 'react';
-import { Alert } from 'react-native';
+import { Alert, Keyboard } from 'react-native';
 import {
   HStack,
   VStack,
@@ -78,6 +79,7 @@ export function TaskComposer({
   onClose,
   surface = false,
   persistent = false,
+  bottomInset = 0,
   onChangeText,
 }: {
   placeholder: string;
@@ -85,6 +87,8 @@ export function TaskComposer({
   /** Dismiss the bar. Never called when `persistent` — there's nothing to dismiss. */
   onClose?: () => void;
   surface?: boolean;
+  /** Clearance for tab chrome while the software keyboard is hidden. */
+  bottomInset?: number;
   /** Stay mounted and clear after a send instead of closing. See the note above. */
   persistent?: boolean;
   /** Every change to the value — typed, dictated, or cleared by a send. The chat uses it to
@@ -93,6 +97,15 @@ export function TaskComposer({
 }) {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
+  const [keyboardUp, setKeyboardUp] = React.useState(Keyboard.isVisible());
+  React.useEffect(() => {
+    const show = Keyboard.addListener('keyboardWillShow', () => setKeyboardUp(true));
+    const hide = Keyboard.addListener('keyboardWillHide', () => setKeyboardUp(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
   const textState = useNativeState('');
   const valueRef = React.useRef('');
   const voiceMode = useEnvStore((s) => s.voiceMode);
@@ -138,6 +151,13 @@ export function TaskComposer({
     busyRef.current = busy;
   }, [busy]);
 
+  useNativeTextChange(textState, (text) => {
+    valueRef.current = text;
+    setHasText(text.trim().length > 0);
+    onChangeTextRef.current?.(text);
+    if (!busyRef.current) baseRef.current = text;
+  });
+
   React.useEffect(() => {
     if (voice.error) Alert.alert('Voice', voice.error);
   }, [voice.error]);
@@ -156,7 +176,7 @@ export function TaskComposer({
     // be emptied (or unmounted), so a capture left running would keep the mic hot with nowhere to
     // put the words.
     if (busyRef.current) voice.cancel();
-    const v = valueRef.current.trim();
+    const v = textState.get().trim();
     if (v) onSubmit(v);
     if (!persistent) {
       onClose?.();
@@ -204,7 +224,7 @@ export function TaskComposer({
         // rounded ends; cornerRadius keeps it soft for a single line too. interactive:
         // the glass springs/shimmers and tracks touch (press-hold-swipe) like a live material.
         glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'roundedRectangle', cornerRadius: 22 }),
-        padding({ leading: 8, trailing: 8, bottom: 6 }),
+        padding({ leading: 8, trailing: 8, bottom: 6 + (keyboardUp ? 0 : bottomInset) }),
       ]}>
       {/* Stacked like LucidComposer: the field owns the full width and grows upward, and the ✕ / ▲
           controls sit on their own row beneath it — so a wrapped title never runs behind them. */}
@@ -216,13 +236,6 @@ export function TaskComposer({
         autoFocus={!persistent}
         placeholder={placeholder}
         axis="vertical"
-        onTextChange={(t) => {
-          valueRef.current = t;
-          setHasText(t.trim().length > 0);
-          onChangeTextRef.current?.(t);
-          // Typing after dictating extends what you'd append to, not the pre-dictation text.
-          if (!busyRef.current) baseRef.current = t;
-        }}
         onFocusChange={(focused) => {
           // Blur is "tapped away, abandon this" — EXCEPT while a capture is live, where the field
           // losing focus is at least as likely to be the mic button or the audio session as it is
@@ -266,6 +279,7 @@ export function TaskComposer({
               systemName="arrow.up.circle.fill"
               size={28}
               color={hasText ? ICON_BLUE : MUTED_GRAY}
+              modifiers={micHitSlop()}
             />
           </Button>
         )}

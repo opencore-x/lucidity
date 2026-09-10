@@ -1,3 +1,4 @@
+import { useNativeTextChange } from '@/hooks/useNativeTextChange';
 import { useRouter } from 'expo-router';
 import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
 import { useComputerDraftStore } from '@/stores/computerDraftStore';
@@ -291,6 +292,11 @@ export const LucidComposer = React.forwardRef<
     store.put(draftKey, { ...store.drafts[draftKey], text, images });
     onChangeText?.(text);
   };
+  useNativeTextChange(textState, (text) => {
+    valueRef.current = text;
+    setHasText(text.trim().length > 0);
+    onChangeTextRef.current?.(text);
+  });
   React.useEffect(() => {
     if (!draftsHydrated) return;
     const draft = useComputerDraftStore.getState().drafts[draftKey];
@@ -580,11 +586,6 @@ export const LucidComposer = React.forwardRef<
           text={textState}
           placeholder={placeholder}
           axis="vertical"
-          onTextChange={(t) => {
-            valueRef.current = t;
-            setHasText(t.trim().length > 0);
-            onChangeTextRef.current?.(t);
-          }}
           modifiers={[
             textFieldStyle('plain'),
             frame({ maxWidth: Infinity, minHeight: CONTROL_BOX }),

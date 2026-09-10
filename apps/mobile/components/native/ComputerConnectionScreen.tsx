@@ -85,7 +85,7 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
       </Text>
       {button('Use Lucidity now', () => {
         useNavPrefsStore.getState().completeOnboarding();
-        router.replace('/');
+        router.replace('/(tabs)/(dashboard)');
       })}
       <View style={{ gap: 8 }}>
         <Text selectable style={{ color, fontSize: 17, fontWeight: '600' }}>
