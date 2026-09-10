@@ -61,10 +61,17 @@ export const useComputerDraftStore = create<DraftState>((set, get) => ({
   },
 }));
 
-/** A rejected send must not overwrite a newer draft the user already started. */
-export function restoreRejectedDraft(key: string, draft: ComputerDraft) {
-  const store = useComputerDraftStore.getState();
-  const current = store.drafts[key];
-  if (!current?.text && !current?.images?.length)
-    store.put(key, { ...draft, restoredAt: ++restoreRevision });
+/** Restore after the submit handler clears its field, without replacing newer edits/accounts. */
+export function restoreRejectedDraft(
+  key: string,
+  draft: ComputerDraft,
+  account = useComputerDraftStore.getState().account
+) {
+  queueMicrotask(() => {
+    const store = useComputerDraftStore.getState();
+    if (store.account !== account) return;
+    const current = store.drafts[key];
+    if (!current?.text && !current?.images?.length)
+      store.put(key, { ...draft, restoredAt: ++restoreRevision });
+  });
 }

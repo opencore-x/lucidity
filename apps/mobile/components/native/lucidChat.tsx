@@ -1148,6 +1148,7 @@ function QueueStrip({
  */
 export function ChatSurface({
   draftKey,
+  feature,
   provider,
   supportsImages,
   messages,
@@ -1174,6 +1175,7 @@ export function ChatSurface({
   composerRole = 'chat',
 }: {
   supportsImages?: boolean;
+  feature?: 'ask' | 'code' | 'conduct';
   provider?: 'claude' | 'codex';
   draftKey?: string;
   messages: AskMessage[];
@@ -1703,6 +1705,7 @@ export function ChatSurface({
                 onChangeText={onChangeText}
                 voice={voice}
                 role={composerRole}
+                feature={feature}
                 draftKey={draftKey}
                 provider={provider}
                 supportsImages={supportsImages}

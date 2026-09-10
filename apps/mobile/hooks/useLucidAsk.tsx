@@ -907,7 +907,7 @@ function useLucidAskState() {
         sessionProvider(sessionIdsRef.current[CHAT_SESSION])
       );
       if (!available.canSend) {
-        restoreRejectedDraft('chat', { text: p, images: options?.images });
+        restoreRejectedDraft('chat', { text: p, images: options?.images }, accountId);
         Alert.alert(
           available.title,
           `${available.detail} Your message is saved as an editable draft in Connect a computer.`
@@ -929,7 +929,7 @@ function useLucidAskState() {
             {
               ...cb,
               onError: (message) => {
-                restoreRejectedDraft('chat', { text: p, images: options?.images });
+                restoreRejectedDraft('chat', { text: p, images: options?.images }, accountId);
                 cb.onError(message);
               },
             },
@@ -939,7 +939,7 @@ function useLucidAskState() {
         echo
       );
     },
-    [runTurn]
+    [runTurn, accountId]
   );
 
   // Re-read the daemon's repo list (ids, live branches, in-place stance). Called on connect,
@@ -969,7 +969,7 @@ function useLucidAskState() {
       if (!client || (!p && !wire) || !repoId) return;
       const available = client.availability('code', sessionProvider(sessionIdsRef.current[repoId]));
       if (!available.canSend) {
-        restoreRejectedDraft(`code:${repoId}`, { text: p, images });
+        restoreRejectedDraft(`code:${repoId}`, { text: p, images }, accountId);
         Alert.alert(available.title, available.detail);
         return;
       }
@@ -984,7 +984,7 @@ function useLucidAskState() {
             {
               ...cb,
               onError: (m) => {
-                restoreRejectedDraft(`code:${repoId}`, { text: p, images });
+                restoreRejectedDraft(`code:${repoId}`, { text: p, images }, accountId);
                 refreshRepos();
                 cb.onError(m);
               },
@@ -999,7 +999,7 @@ function useLucidAskState() {
         echo
       );
     },
-    [runTurn, modeFor, refreshRepos]
+    [runTurn, modeFor, refreshRepos, accountId]
   );
 
   // Re-send the prompt behind a settled turn (the Resend affordance on a cut-off reply, shown
@@ -1043,7 +1043,7 @@ function useLucidAskState() {
       if (!client) return;
       runTurn(session, '📋 Briefing', (cb) => client.briefing(cb));
     },
-    [runTurn]
+    [runTurn, accountId]
   );
 
   // The connection toast's only action, on every state it offers one — so it always means "use

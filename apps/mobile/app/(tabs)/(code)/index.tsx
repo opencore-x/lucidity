@@ -595,7 +595,10 @@ export default function CodeScreen() {
           <ChatSurface
             draftKey={`code:${activeRepo ?? 'none'}`}
             supportsImages={!showBoard}
-            provider={activeRepo ? sessionProvider(sessionIds[activeRepo]) : undefined}
+            feature={showBoard ? 'conduct' : 'code'}
+            provider={
+              activeRepo && !showBoard ? sessionProvider(sessionIds[activeRepo]) : undefined
+            }
             composerRole="code"
             messages={showBoard ? EMPTY_MESSAGES : messages}
             transcriptOverride={

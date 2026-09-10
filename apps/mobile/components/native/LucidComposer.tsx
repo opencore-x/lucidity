@@ -213,6 +213,7 @@ export type ComposerVoice = {
 export const LucidComposer = React.forwardRef<
   LucidComposerHandle,
   {
+    feature?: 'ask' | 'code' | 'conduct';
     provider?: 'claude' | 'codex';
     supportsImages?: boolean;
     draftKey?: string;
@@ -240,6 +241,7 @@ export const LucidComposer = React.forwardRef<
     voice,
     onChangeText,
     role = 'chat',
+    feature = role === 'chat' ? 'ask' : 'code',
     provider,
     supportsImages = true,
     draftKey = role === 'chat' ? 'chat' : 'code',
@@ -247,7 +249,7 @@ export const LucidComposer = React.forwardRef<
   ref
 ) {
   const router = useRouter();
-  const availability = useComputerAvailability(role === 'chat' ? 'ask' : 'code', provider);
+  const availability = useComputerAvailability(feature, provider);
   const computer = useComputerStore((s) => s.presence?.computer);
   const queuedFor = useComputerDraftStore((s) => s.drafts[draftKey]?.queuedFor);
   const draftsHydrated = useComputerDraftStore((s) => s.hydrated);
@@ -389,9 +391,7 @@ export const LucidComposer = React.forwardRef<
       );
       return;
     }
-    const current =
-      getSharedRoomClient()?.availability(role === 'chat' ? 'ask' : 'code', provider) ??
-      availability;
+    const current = getSharedRoomClient()?.availability(feature, provider) ?? availability;
     if (!current.canSend) {
       Alert.alert(current.title, current.detail, [
         { text: 'Keep editing', style: 'cancel' },

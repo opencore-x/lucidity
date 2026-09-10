@@ -1,6 +1,6 @@
 import { sessionProvider } from '@lucidity/shared';
 import { useComputerStore } from '@/stores/computerStore';
-import { useComputerDraftStore } from '@/stores/computerDraftStore';
+import { useComputerDraftStore, restoreRejectedDraft } from '@/stores/computerDraftStore';
 import { Alert } from 'react-native';
 import * as React from 'react';
 import { uuidv7 } from 'uuidv7';
@@ -273,6 +273,7 @@ export function useFleet() {
   // independent, a spawn is just a run with a single-worker plan; the lanes accumulate here.
   const spawn = React.useCallback(
     (repoId: string, brief: string, title?: string): string | null => {
+      const draftAccount = useComputerDraftStore.getState().account;
       const client = getSharedRoomClient();
       if (!client) {
         setState((s) => ({ ...s, phase: 'error', error: 'Not connected to Lucid.' }));
@@ -280,7 +281,7 @@ export function useFleet() {
       }
       const available = client.availability('conduct');
       if (!available.canSend) {
-        useComputerDraftStore.getState().put(`code:${repoId}`, { text: brief });
+        restoreRejectedDraft(`code:${repoId}`, { text: brief });
         Alert.alert(available.title, available.detail);
         return null;
       }
@@ -331,6 +332,7 @@ export function useFleet() {
         onDone: () => {},
         onError: (m) => {
           if (activeFollowups.current.has(workerId)) return;
+          restoreRejectedDraft(`code:${repoId}`, { text: brief }, draftAccount);
           patchWorker(workerId, { status: 'failed', detail: m });
           patchLastLucid(workerId, (msg) => ({ ...msg, state: 'error', note: m }));
         },
@@ -376,6 +378,7 @@ export function useFleet() {
   // come back on the code turn's own id.
   const startWorkerTurn = React.useCallback(
     (repoId: string, workerId: string, prompt: string) => {
+      const draftAccount = useComputerDraftStore.getState().account;
       const client = getSharedRoomClient();
       if (!client) return;
       const resume = stateRef.current.workers[workerId]?.resume;
@@ -434,6 +437,7 @@ export function useFleet() {
           patchLastLucid(workerId, (m) => ({ ...m, state: 'incomplete' }));
         },
         onError: (m) => {
+          restoreRejectedDraft(`worker:${workerId}`, { text: prompt }, draftAccount);
           activeFollowups.current.delete(workerId);
           patchWorker(workerId, { status: 'failed', sending: false, turnId: undefined, detail: m });
           patchLastLucid(workerId, (msg) => ({ ...msg, state: 'error', note: m }));
@@ -462,7 +466,7 @@ export function useFleet() {
         sessionProvider(stateRef.current.workers[workerId]?.resume)
       );
       if (!available?.canSend) {
-        useComputerDraftStore.getState().put(`worker:${workerId}`, { text: prompt });
+        restoreRejectedDraft(`worker:${workerId}`, { text: prompt });
         Alert.alert(
           available?.title ?? 'Cannot reach Lucidity',
           available?.detail ?? 'Your draft is saved.'
