@@ -66,6 +66,23 @@ by the publishing owner; this feature did not republish or modify packaging. Rel
 testing must verify that a later packaged service includes this contract before
 shipping the corresponding phone update.
 
+This feature prepares **0.2.0** for the mobile, daemon and runtime workspace
+packages. The mobile package version is the single source for Expo's visible
+version and the Settings fallback; new iOS and Android binaries therefore display
+0.2.0. Build numbers still come from the release commit count, with separate
+`IOS_BUILD_NUMBER` and `ANDROID_VERSION_CODE` overrides for repeat uploads. Check
+the latest accepted store build before uploading and use a higher override if
+needed. Run prebuild before creating a new binary; an existing archive retains its
+original version. Changing the source does not update an installed test build.
+
+The separately owned npm packaging should release `@opencorelabs/lucidity@0.2.0`
+after integrating this branch and validating the archive. Its public package
+manifest is separate from the daemon workspace manifest; bumping the latter does
+not change `lucidity --version` in the published 0.1.0 CLI. The test-platform/EAS
+setup currently lives on `feat/ipad-sidebar` and must be integrated before building
+from that release configuration. Protocol `1` and exact provider dependency pins
+are independent of this product version and remain unchanged.
+
 ## Validation evidence
 
 Use the pinned package manager: `corepack pnpm` (10.28.1).
@@ -76,6 +93,10 @@ Use the pinned package manager: `corepack pnpm` (10.28.1).
   Codex 0.153.4 and all 33 generated protocol types. No inference is needed for this.
 - Repository lint passes (0 errors, 90 warnings); existing React Compiler and native hook
   warnings remain. Lint success does not establish native interaction correctness.
+- The 0.2.0 follow-up passes 144 runtime and 126 mobile tests, mobile typechecking
+  and lint, and runtime/daemon builds. Development and production Expo configs
+  resolve 0.2.0; introspection confirms the iOS version, and the built runtime's
+  Codex initialization reads 0.2.0 from its package manifest.
 - iOS and Android Expo exports pass independently, producing Hermes bundles. The
   additional `--platform all` attempt reached web static rendering and failed in
   SecureStore (`setValueWithKeyAsync is not a function`); web is outside this native

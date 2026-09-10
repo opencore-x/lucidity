@@ -2,6 +2,7 @@ import { ExpoConfig, ConfigContext } from 'expo/config';
 import { execSync } from 'child_process';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
+import { version } from './package.json';
 
 const APP_ENV = process.env.APP_ENV || 'development';
 
@@ -46,7 +47,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'Lucidity',
   slug: 'lucidity',
-  version: '0.1.0',
+  version,
   orientation: 'portrait',
   icon: './assets/images/icon.png',
   scheme: 'lucidity',

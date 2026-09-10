@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Alert, useWindowDimensions } from 'react-native';
 import Constants from 'expo-constants';
+import { version as packageVersion } from '../package.json';
 import {
   Host,
   List,
@@ -150,7 +151,7 @@ export default function SettingsScreen() {
   const orbsUnlocked = useEnvStore((s) => s.orbsUnlocked);
   const setOrbsUnlocked = useEnvStore((s) => s.setOrbsUnlocked);
 
-  const appVersion = Constants.expoConfig?.version ?? '1.0.0';
+  const appVersion = Constants.expoConfig?.version ?? packageVersion;
   // Tap the version row five times to reveal the hidden Thinking Orbs gallery (the classic
   // build-number easter egg). Counter is a ref so taps don't re-render; the unlock flag is what sticks.
   const orbTaps = React.useRef(0);

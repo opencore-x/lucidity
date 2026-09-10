@@ -5,6 +5,9 @@ import { AsyncQueue } from './asyncQueue.js';
 import { stripUnsafeEnv } from './claudeCode.js';
 
 const require = createRequire(import.meta.url);
+const { version: lucidityVersion } = require('../../package.json') as {
+  version: string;
+};
 
 export const CODEX_RUNTIME_VERSION = '0.153.4';
 export interface RpcMessage {
@@ -164,7 +167,7 @@ export class CodexRpc implements CodexConnection {
 
 export async function initializeCodex(rpc: CodexConnection): Promise<void> {
   await rpc.request('initialize', {
-    clientInfo: { name: 'lucidity', version: '0.1.0' },
+    clientInfo: { name: 'lucidity', version: lucidityVersion },
     capabilities: { experimentalApi: false },
   });
   if (rpc instanceof CodexRpc) rpc.notify('initialized');
