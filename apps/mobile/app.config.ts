@@ -66,9 +66,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // An explicit string, not either of the policies, and the reason is worth keeping.
   //
   // Runtime version is the compatibility boundary: an update only installs onto a build whose
-  // runtime version matches. `appVersion` makes that boundary '0.1.0', which has not moved in the
-  // app's life and does not move when native code changes, so an update published after a native
-  // change would install onto a binary that cannot run it.
+  // runtime version matches. `appVersion` ties that boundary to the marketing version, which
+  // can change independently of native code. Keeping it unchanged across native changes could
+  // install an update onto a binary that cannot run it.
   //
   // `fingerprint` is the right idea and does not work in this repo. It hashes the native project
   // including source paths, and pnpm stores packages under content-addressed directories
