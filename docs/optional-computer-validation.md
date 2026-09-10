@@ -1,7 +1,8 @@
 # Optional computer: implementation and acceptance
 
-Prepared 2026-09-10. This feature is source work for a draft PR; it has not activated
-an installed service, applied a production migration, or released a phone update.
+Prepared 2026-09-10; integrated native acceptance updated 2026-09-11. This change
+has not activated an installed service, applied a production migration, or released
+a phone update.
 
 ## Behavior
 
@@ -79,11 +80,13 @@ The separately owned npm packaging should release `@opencorelabs/lucidity@0.2.0`
 after integrating this branch and validating the archive. Its public package
 manifest is separate from the daemon workspace manifest; bumping the latter does
 not change `lucidity --version` in the published 0.1.0 CLI. The test-platform/EAS
-setup currently lives on `feat/ipad-sidebar` and must be integrated before building
-from that release configuration. Protocol `1` and exact provider dependency pins
+setup and iPad navigation from PR #319 are now integrated with this branch, with
+all original commits preserved. Protocol `1` and exact provider dependency pins
 are independent of this product version and remain unchanged.
 
 ## Validation evidence
+
+### Initial optional-computer transport run
 
 Use the pinned package manager: `corepack pnpm` (10.28.1).
 
@@ -134,25 +137,63 @@ while interrupted/settled replies display their saved text immediately. The appr
 regression test verifies resolution prevents an approval from being republished.
 The empty chat hint now reflects availability.
 
+## Integrated native acceptance — 2026-09-11
+
+The combined PR #319 / #323 code was rebuilt as **0.2.0 (1173)** for iOS and
+Android, then loaded the final JavaScript changes from Metro. Xcode simulator and
+Gradle debug builds both passed. The iPhone 17 Pro Max (iOS 26.5) and Android API
+36.1 emulator completed the app's actual email/password and verification-code
+screens using a temporary account in the configured Clerk development instance.
+No Clerk hooks were bypassed in this run. All app requests used an isolated real
+API and migrated Postgres database on loopback, with no computer connected.
+
+- Both platforms created projects and tasks, loaded the saved records, and changed
+  task completion. iOS edited a task title and project name, then deleted a project
+  and verified its tasks were removed. Android edited a task title, deleted the
+  task, renamed its project, and exercised owner-only project deletion.
+- Both platforms corrected a seeded journal capture and reread the correction.
+  The original transcript remained intact. iOS deleted the capture through its
+  native context menu. This checks journal storage/editing, not microphone capture.
+- Native typing exposed lost final characters in SwiftUI field callbacks. Auth and
+  composer text now observe bound native state; submit/blur reads the native value.
+  Exact titles were checked in Postgres. The task Send button has a full 44pt touch
+  target, verified with a center tap. Tab-level composers reserve navigation space
+  while the software keyboard is hidden.
+- Android's task and project editors were empty placeholders. They now provide
+  core text editing, task status, subtask navigation, and deletion through existing
+  query/mutation hooks. Unknown project access stays read-only; project deletion
+  is owner-only. A seeded view-only project membership displayed disabled text and
+  status controls with no Save/Delete actions in the Android task editor. These
+  are core editors, not full ports of the iOS advanced forms.
+- An iPad Pro 11-inch (M5) simulator completed optional setup and displayed the
+  project list beside the navigation rail. Its session used the existing Clerk
+  development-ticket flow; password/MFA UI acceptance was on the two phones.
+- The combined code passes 692 local tests, including 133 API tests against a
+  separate real Postgres database. Repository typechecks and lint pass (0 lint
+  errors). CI also passes on the native-fix commit. Native tests are needed here:
+  types and unit tests did not reveal placeholder Android editors or touch targets.
+
+Temporary account credentials, diagnostic logging, local environment files, and
+Metro routing overrides are excluded from the change. Screenshots and build/test
+logs are retained locally under `/private/tmp/lucidity-integrated-acceptance`.
+
 ## Remaining native and release limitations
 
-`check-android` reports 28 routes with direct SwiftUI imports, versus 29 at the base
-`99048c6d`. These are source-audit warnings requiring route-specific acceptance:
-Metro already maps untwinned SwiftUI imports to React Native shims on Android.
-They do not by themselves prove a native crash. The connection screen, provider
-sheet, chat, project/task reading and journal were exercised on Android. Android computer settings exposes
-connection/provider controls; the full iOS service configuration form is not ported.
+The earlier synthetic provider checks remain the evidence for optional-computer
+recovery, permissions, approvals, and compatibility. This integrated run does not
+claim real provider quota/expiry testing, OAuth-provider login, microphone capture,
+image attachments, physical-device backgrounding, complete network loss, or
+production-store acceptance. iPad Split View/resizing and the hardware/soft Return
+matrix remain release checks. Android advanced task fields and project sharing
+controls still need their dedicated UI work; computer settings does not yet port
+the entire iOS service configuration form.
 
-Full native core CRUD is not claimed. An iOS project composer send attempt entered
-the voice flow, and the journal correction route did not expose its text editor in
-the simulator accessibility tree. Android task-row and journal long-press attempts
-did not open their editors. These existing core interactions need separate
-visual/gesture verification; API CRUD and authorization passing do not establish
-native usability. Native speech capture, image attachments, physical-device
-backgrounding, older separately installed service versions, and complete phone
-network loss remain release checks.
+`check-android` reports source-audit warnings for untwinned SwiftUI routes. Metro
+maps these to React Native shims, so an import warning alone does not prove a native
+crash or feature parity. The native scenarios above identify what was exercised.
 
-The published npm 0.1.0 service predates this protocol. Production activation still
-requires the additive API migration/deploy, a service release containing this branch,
-and a compatible phone build, in that order. This work did not restart the installed
-production daemon, publish a package, merge the draft PR, or deploy production.
+The published npm 0.1.0 service predates this protocol. Activation requires the
+additive API migration/deploy, a service release containing this branch, and a
+compatible phone build, in that order. Building and merging this change does not
+publish a new npm package or upload a TestFlight/Play build. The installed daemon
+was not restarted against an incompatible production API.
