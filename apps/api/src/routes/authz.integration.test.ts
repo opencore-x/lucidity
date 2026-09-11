@@ -1,3 +1,4 @@
+import { registerComputerPairingTests } from '../test/computerPairing.js';
 import test, { before, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -1182,3 +1183,5 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
     });
   });
 });
+
+registerComputerPairingTests();

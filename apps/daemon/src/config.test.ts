@@ -79,6 +79,17 @@ test('loadConfig: capabilities default to all-off (opt-in dial)', () => {
   });
 });
 
+test('loadConfig: scheduled work preserves legacy behavior and honors setup opt-out', () => {
+  withConfig({ apiKey: 'luc_test' }, (path) => {
+    assert.equal(loadConfig(path).scheduledWork, true);
+  });
+  for (const scheduledWork of [true, false]) {
+    withConfig({ apiKey: 'luc_test', scheduledWork }, (path) => {
+      assert.equal(loadConfig(path).scheduledWork, scheduledWork);
+    });
+  }
+});
+
 test('loadConfig: capabilities honor explicit true and ignore unknown keys', () => {
   withConfig(
     {

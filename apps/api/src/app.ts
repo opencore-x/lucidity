@@ -13,6 +13,8 @@ import projectRouter from './routes/projects.js';
 import projectMemberRouter from './routes/projectMembers.js';
 import milestoneRouter from './routes/milestones.js';
 import apiKeyRouter from './routes/apiKey.js';
+import { createComputerPairingRouter } from './routes/computerPairing.js';
+import computerApprovalRouter from './routes/computerApproval.js';
 import commentRouter from './routes/comments.js';
 import timeSessionRouter from './routes/timeSessions.js';
 import { taskQueryRouter, searchRouter } from './routes/taskQueries.js';
@@ -68,6 +70,8 @@ export function createApp() {
   app.route('/invite', inviteLandingRouter);
 
   app.route('/api/auth/api-key', apiKeyRouter);
+  app.route('/api/auth/computers', createComputerPairingRouter());
+  app.route('/connect-computer', computerApprovalRouter);
   app.route('/api/tasks', commentRouter); // :taskId/comments/* must be before /:id
   app.route('/api/tasks', timeSessionRouter); // :taskId/timer/*, :taskId/time-sessions/* before /:id
   app.route('/api/tasks', taskQueryRouter); // Must be before taskRouter so /today, /week match first
