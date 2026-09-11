@@ -80,11 +80,16 @@ window.addEventListener('load', async () => {
 
 const router = new Hono();
 router.get('/', (c) => {
+  c.header('Cache-Control', 'no-store');
+  c.header('Referrer-Policy', 'no-referrer');
+  if (new URL(c.req.url).hostname === 'api.lucidity.my') {
+    // Browsers carry the original URL fragment through a redirect whose target
+    // has no fragment, keeping existing pairing links usable on the public host.
+    return c.redirect('https://lucidity.my/connect-computer', 307);
+  }
   const key = process.env.CLERK_PUBLISHABLE_KEY ?? '';
   const origin = clerkFrontend(key);
   const nonce = randomBytes(18).toString('base64');
-  c.header('Cache-Control', 'no-store');
-  c.header('Referrer-Policy', 'no-referrer');
   c.header('X-Content-Type-Options', 'nosniff');
   c.header(
     'Content-Security-Policy',

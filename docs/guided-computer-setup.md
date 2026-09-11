@@ -14,7 +14,7 @@ phone or narrow window, the rail collapses above the content. Motion is decorati
 and respects reduced-motion preferences.
 
 1. **Welcome:** explain what connecting adds. No setup jargon or credentials.
-2. **Connect:** open the account approval page on the existing API host. A signed-in
+2. **Connect:** open the account approval page at `lucidity.my`. A signed-in
    person confirms the computer name and matching code. Signing in never approves
    automatically. Keep the local page open and show waiting, expiration and retry.
 3. **Choose AI:** check the actual pinned providers without inference. Reuse an
@@ -124,20 +124,34 @@ Render deployed the API through its existing `main` branch integration. The owne
 chose the light appearance for the hosted approval page, including on devices that
 prefer dark mode.
 
-[Connect a computer](https://api.lucidity.my/connect-computer) now loads the real
+[Connect a computer](https://lucidity.my/connect-computer) loads the real
 Clerk sign-in form on desktop and mobile, without browser errors or mobile overflow.
 Live checks verify request creation, secret-protected polling/cancellation, and
 rejection of unauthenticated approval and unapproved credentials. An oversized
 request exposed a 500 response during activation; the follow-up regression covers
 JSON 413 responses for both fixed-length and streamed bodies.
 
-The owner completed a live sign-in and approved a temporary pairing. Its credential
+The owner completed a live sign-in on the original API host and approved a temporary pairing. Its credential
 authenticated successfully, then proof-based cancellation revoked it and the API
 rejected it with 401. The installed daemon was not replaced. Clerk remains in
 development mode; separate signup, OAuth/MFA and management-screen revocation
 acceptance remain pending. Public
 npm `0.2.0` still lacks `setup`; use a reviewed source build until a new package is
 released. The API deployment does not update an installed daemon or mobile app.
+
+### Public domain
+
+The setup UI uses `https://lucidity.my/connect-computer`; the homepage redirects
+there as well. The existing `api.lucidity.my/connect-computer` URL redirects to
+the public page, with browsers preserving the pairing code in the fragment.
+Daemon API calls and saved configurations continue to use `https://api.lucidity.my`.
+Explicit development or custom API origins use their own approval page.
+
+Both domains point to the existing Render service. For Cloudflare DNS, use a
+DNS-only CNAME for `@` pointing to `lucidity-r6p0.onrender.com`, plus `www` with
+the same target for Render's automatic redirect to the apex. Verify DNS and TLS
+on Render before deploying the canonical redirect. `/` on the API host retains
+its JSON health response. The domain change needs no database migration.
 
 ## Preview and rollout notes
 

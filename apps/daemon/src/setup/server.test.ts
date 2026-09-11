@@ -138,7 +138,10 @@ it('authenticates local requests, resumes pairing, verifies approval and writes 
         ?.includes("frame-ancestors 'none'"),
     );
     const started = await (await call('begin')).json();
-    assert.ok(started.approvalUrl);
+    assert.equal(
+      started.approvalUrl,
+      'https://lucidity.my/connect-computer#code=ABCDEF012345ABCDEF012345',
+    );
     assert.equal(started.key, undefined);
     assert.equal(
       (
@@ -170,6 +173,7 @@ it('authenticates local requests, resumes pairing, verifies approval and writes 
       200,
     );
     const config = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
+    assert.equal(config.apiUrl, 'https://api.lucidity.my');
     assert.match(config.apiKey, /^luc_pc_[a-f0-9]{64}$/);
     assert.equal(config.scheduledWork, false);
     assert.equal(config.capabilities.tasks, true);
