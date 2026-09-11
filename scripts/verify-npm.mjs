@@ -59,6 +59,18 @@ try {
   const require = createRequire(join(installed, 'package.json'));
   const help = execFileSync(process.execPath, [cli, '--help'], { cwd: consumer, encoding: 'utf8' });
   assert.match(help, /Run the MCP server over stdio/);
+  assert.match(help, /Open guided computer setup/);
+  const { createSetupServer } = await import(pathToFileURL(join(installed, 'dist/setup/server.js')).href);
+  const setup = await createSetupServer({ directory: join(consumer, 'setup-check') });
+  try {
+    const response = await fetch(setup.origin);
+    assert.equal(response.status, 200);
+    assert.match(await response.text(), /Let’s get connected/);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+  } finally {
+    setup.server.closeAllConnections();
+    await new Promise((resolve) => setup.server.close(resolve));
+  }
   assert.equal(execFileSync(process.execPath, [cli, '--version'], { cwd: consumer, encoding: 'utf8' }).trim(), manifest.version);
   const { cliEntry } = await import(pathToFileURL(join(installed, 'dist/install.js')).href);
   // This is the entry written by the macOS installer. A shortcut straight to

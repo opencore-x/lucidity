@@ -162,7 +162,11 @@ export async function createSetupServer(options: SetupOptions = {}) {
       throw new Error(
         'Saved setup is invalid. Your existing configuration has not been changed.',
       );
-    if (parsed.data.apiUrl === apiUrl) pending = parsed.data;
+    if (parsed.data.apiUrl !== apiUrl)
+      throw new Error(
+        'A connection is pending for a different Lucidity server. Finish or cancel it using that server before starting again.',
+      );
+    pending = parsed.data;
   }
   const api = async (path: string, body: unknown) => {
     const response = await (options.fetch ?? fetch)(

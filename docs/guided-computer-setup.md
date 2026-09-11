@@ -70,3 +70,74 @@ the CLI that uses it. Configure Clerk for the API-hosted approval origin and tes
 ordinary signup, OAuth redirects and MFA there. Complete production Clerk migration
 before ongoing company use. Keep the npm release at 0.2.0 until this source is
 reviewed, packaged and validated; `setup` is not in the already published version.
+
+## Initial implementation evidence
+
+The initial slice is implemented in `feat/guided-computer-setup`. These are actual
+browser captures; the account and provider responses in the local flow are fixtures.
+
+![Desktop welcome](images/guided-setup/welcome-desktop.png)
+
+[Mobile layout](images/guided-setup/welcome-mobile.png) ·
+[Dark theme](images/guided-setup/welcome-dark.png) ·
+[Choose AI](images/guided-setup/providers.png) ·
+[Permissions](images/guided-setup/preferences.png)
+
+Validated on macOS with Node 22:
+
+- Repository type checks and lint pass (91 existing mobile warnings, no errors).
+  All 705 tests pass, including the API integration suite against disposable local
+  Postgres; no API tests were skipped.
+- Pairing tests cover human authentication, account isolation, concurrent approval,
+  expiration, cancellation, and preservation of the legacy API key. Real WebSocket
+  tests check immediate daemon messages, targeted revocation, and revocation during
+  authentication, without making unrelated live clients disconnect.
+- The local setup tests cover Host/Origin/session-token checks, an exclusive setup
+  lock, resumption, approval before config creation, preservation of existing config,
+  and refusal to overwrite a pending setup for a different API origin. Legacy
+  scheduled work stays enabled; new setup honors an explicit opt-out.
+- Isolated Chrome completed welcome → connection → provider → preferences → saved
+  config against the real local server with fixture account/provider responses.
+  Checked 1440×1000 and 390×844 layouts, no horizontal overflow, light/dark themes,
+  reduced motion, keyboard activation of the primary action, and refusal to continue
+  with an unavailable provider. No browser script errors occurred.
+- The actual Clerk sign-in component loaded in Chrome using the configured public
+  development key. This is **not** a completed live login/approval check. Both actual
+  pinned Claude and Codex providers reported authenticated on the developer's Mac;
+  these checks did not run inference.
+- A clean global npm install of the unpublished archive passed on macOS, including
+  the installed setup page, CLI commands, provider binaries, and both MCP entry
+  points (32 tools each). CI runs this
+  on Windows, macOS, and Linux with both global and local npm installs.
+
+Still required before release: real Clerk signup/login, OAuth redirects and MFA on
+the approval host, approval/revocation through that live session, then physical
+Windows + Android and Mac + iPhone/iPad acceptance. Mobile-sized Chrome coverage is
+not physical device coverage. No mobile binaries or production API changes are
+included in this slice.
+
+## Preview and rollout notes
+
+Build the source with `corepack pnpm --filter @lucidity/daemon... build` and run
+`node npm/bin/lucidity.js setup`. The preview requires a fresh configuration
+location: setup intentionally refuses to replace an existing `~/.lucidity/config.json`.
+Developers can use the exported `createSetupServer({directory, apiUrl})` with a
+disposable directory and a local API for isolated acceptance, without changing
+home-directory settings. Test-only fetch/provider injection never applies in the CLI.
+
+The first release still requires Node 22+ and an npm installation. Missing provider
+sign-in is explained with an official CLI login next step; starting that browser
+login automatically is a subsequent increment. Setup saves the separate computer
+credential locally, builds the normal daemon config, and uses the existing internal
+MCP wiring. External Claude/Codex MCP registration remains optional, separate work.
+
+New setup writes task access and scheduled work off unless selected. Folder/repo
+access stays off. `scheduledWork` is a master config switch in this slice; the mobile
+settings editor does not yet expose it. Existing config defaults preserve previous
+schedules. Credentials currently use restricted-permission local files; migration to
+OS credential vaults and Windows ACL acceptance remain on the delivery task.
+
+After finishing, the CLI starts the existing daemon in the foreground. The final
+screen says that Lucidity is starting and asks the user to confirm readiness on the
+phone; it does not equate saved config with a live connection. Windows background
+startup and signed installers remain necessary for the intended everyday experience.

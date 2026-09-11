@@ -152,6 +152,10 @@ it('authenticates local requests, resumes pairing, verifies approval and writes 
     );
     setup.server.closeAllConnections();
     await new Promise<void>((r) => setup.server.close(() => r()));
+    await assert.rejects(
+      () => createSetupServer({ ...options, apiUrl: 'https://other.example' }),
+      /different Lucidity server/,
+    );
     setup = await createSetupServer(options);
     assert.equal((await (await call('state')).json()).code, started.code);
     approved = true;

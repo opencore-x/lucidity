@@ -6,7 +6,9 @@ if (token) { sessionStorage.setItem('luciditySetupSession', token); history.repl
 token = token || sessionStorage.getItem('luciditySetupSession');
 const content = document.getElementById('stage');
 const error = document.getElementById('error');
-let state = {}, selected, timer, busy = false, revision = 0;
+let state = {}, selected = sessionStorage.getItem('luciditySetupProvider'), timer, busy = false, revision = 0;
+let choices = {tasks:false, scheduledWork:false};
+try { choices = {...choices, ...JSON.parse(sessionStorage.getItem('luciditySetupChoices') || '{}')}; } catch {}
 const escape = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function showError(e) { error.textContent = e.message || 'Something went wrong. Please try again.'; error.hidden = false; }
 async function request(path, body) {
@@ -28,7 +30,7 @@ function welcome() {
 }
 function connect() {
   render(1, '<p class="eyebrow">Connect your account</p><h1>Same you.<br>New possibilities.</h1><p class="lead">Open Lucidity in a new tab, sign in, and confirm this computer. We’ll take care of the connection.</p><div class="card"><strong>' + escape(state.name) + '</strong><p class="code">' + escape(state.code.match(/.{1,4}/g).join(' ')) + '</p></div><div class="actions"><a class="primary" href="' + escape(state.approvalUrl) + '" target="_blank" rel="noopener noreferrer">Connect my account <span aria-hidden="true">↗</span></a></div><p class="status" style="margin-top:22px" role="status"><span class="dot"></span>Waiting for your approval</p><p class="fine">Keep this window open. The request expires in 10 minutes.</p><button class="secondary" id="new">Start a new request</button>');
-  button('new', async () => { state = await request('begin', {restart:true}); connect(); });
+  button('new', async () => { revision++; clearTimeout(timer); state = await request('begin', {restart:true}); connect(); });
   poll();
 }
 async function poll() {
@@ -43,26 +45,29 @@ async function poll() {
   timer = setTimeout(poll, 3000);
 }
 async function providers() {
-  render(2, '<p class="eyebrow">Choose your AI</p><h1>A familiar<br>helping hand.</h1><p class="lead">Use the subscription you already have. Your conversations stay with the provider you choose.</p><p class="fine">Connected as ' + escape(state.account.email) + '</p><div id="providers"><p class="status" role="status"><span class="dot"></span>Checking this computer…</p></div><div class="actions"><button class="primary" id="continue" disabled>Continue <span aria-hidden="true">→</span></button><button class="secondary" id="refresh">Check again</button></div><p class="fine" style="margin-top:18px">Checking sign-in does not use a model or confirm remaining allowance.</p>');
+  render(2, '<p class="eyebrow">Choose your AI</p><h1>A familiar<br>helping hand.</h1><p class="lead">Use the subscription you already have. Lucid will use this provider for chat and coding.</p><p class="fine">Connected as ' + escape(state.account.email) + '</p><div id="providers"><p class="status" role="status"><span class="dot"></span>Checking this computer…</p></div><div class="actions"><button class="primary" id="continue" disabled>Continue <span aria-hidden="true">→</span></button><button class="secondary" id="refresh">Check again</button></div><p class="fine" style="margin-top:18px">Checking sign-in does not use a model or confirm remaining allowance.</p>');
   button('refresh', refreshProviders);
   button('continue', async () => preferences());
-  await refreshProviders();
+  try { await refreshProviders(); } catch(e) { showError(e); }
 }
 async function refreshProviders() {
+  const expected = revision;
   const result = await request('providers');
+  if(expected !== revision) return;
   const box = document.getElementById('providers'); box.innerHTML = '';
   for (const p of result.providers) {
     const ready = p.auth === 'authenticated';
     const card = document.createElement('button'); card.className = 'card choice'; card.type = 'button';
     card.setAttribute('aria-pressed', String(selected === p.id));
     card.innerHTML = '<span class="badge ' + (ready ? 'good' : '') + '">' + (ready ? 'Signed in' : 'Needs attention') + '</span><strong>' + escape(p.label) + '</strong><p>' + (ready ? 'Your existing login is ready to use.' : escape(p.message)) + '</p>';
-    card.onclick = () => { selected = p.id; box.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed','false')); card.setAttribute('aria-pressed','true'); document.getElementById('continue').disabled = !ready; };
+    card.onclick = () => { selected = p.id; sessionStorage.setItem('luciditySetupProvider', selected); box.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed','false')); card.setAttribute('aria-pressed','true'); document.getElementById('continue').disabled = !ready; };
     box.append(card);
     if(selected === p.id) document.getElementById('continue').disabled = !ready;
   }
 }
 function preferences() {
   render(3, '<p class="eyebrow">Make it yours</p><h1>A little help.<br>On your terms.</h1><p class="lead">Choose what Lucid can help with.</p><label class="card checkrow"><input type="checkbox" id="tasks"><span><strong>Help with my tasks</strong><p>Let Lucid read and change your tasks, projects and comments when you ask.</p></span></label><label class="card checkrow"><input type="checkbox" id="schedules"><span><strong>A daily rhythm</strong><p>Enable the 8am briefing, weekly review, journal processing and reminders. AI jobs use your provider allowance.</p></span></label><p class="fine">Local folders and repositories stay private until you grant access.</p><div class="notice">For this preview, keep the terminal open while using AI. Closing your browser is fine. Background startup comes next.</div><div class="actions"><button class="primary" id="finish">Finish setup <span aria-hidden="true">→</span></button><button class="secondary" id="back">Back</button></div>');
+  for(const [id, field] of [['tasks','tasks'],['schedules','scheduledWork']]) { const input=document.getElementById(id); input.checked=choices[field] === true; input.onchange=()=>{choices[field]=input.checked;sessionStorage.setItem('luciditySetupChoices',JSON.stringify(choices));}; }
   button('back', providers);
   button('finish', async () => {
     await request('finish', {provider:selected,tasks:document.getElementById('tasks').checked,scheduledWork:document.getElementById('schedules').checked});
@@ -70,7 +75,7 @@ function preferences() {
     document.getElementById('cancel').hidden = true;
   });
 }
-button('cancel', async () => { clearTimeout(timer); await request('cancel'); render(0,'<h1>See you when<br>you’re ready.</h1><p class="lead">Setup has stopped. You can keep using Lucidity on your phone and connect this computer later.</p>'); document.getElementById('cancel').hidden = true; });
+button('cancel', async () => { revision++; clearTimeout(timer); await request('cancel'); render(0,'<h1>See you when<br>you’re ready.</h1><p class="lead">Setup has stopped. You can keep using Lucidity on your phone and connect this computer later.</p>'); document.getElementById('cancel').hidden = true; });
 (async () => {
   try { state = await request('state'); if(state.existing) { render(0,'<p class="eyebrow">Already at home</p><h1>This computer<br>is set up.</h1><p class="lead">Your existing settings have been kept. Start Lucidity from your terminal, or use its settings on your phone.</p>'); } else if(state.code) connect(); else welcome(); }
   catch(e) { showError(e); }

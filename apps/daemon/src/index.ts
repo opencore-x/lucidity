@@ -200,14 +200,17 @@ async function main(): Promise<void> {
 
   // Default mode: run the scheduler in the foreground.
   const scheduler = new Scheduler();
-  const briefingJob = config.scheduledWork !== false ? scheduler.scheduleDaily(
-    config.briefingTime,
-    () =>
-      void runJob('briefing', queue, () =>
-        runBriefing(config, executor, deliverer, attention),
-      ),
-    { timezone: config.timezone },
-  ) : undefined;
+  const briefingJob =
+    config.scheduledWork !== false
+      ? scheduler.scheduleDaily(
+          config.briefingTime,
+          () =>
+            void runJob('briefing', queue, () =>
+              runBriefing(config, executor, deliverer, attention),
+            ),
+          { timezone: config.timezone },
+        )
+      : undefined;
   if (config.scheduledWork !== false && config.weeklyReview) {
     scheduler.scheduleWeekly(
       config.weeklyReviewDay,
@@ -224,12 +227,14 @@ async function main(): Promise<void> {
   // shouldn't wait for tomorrow's briefing to be read, and the batch is capped, so a quiet
   // week catching up costs the same as a busy one. It delivers nothing — this is the step
   // that makes the briefing and the weekly review better, not another thing to read.
-  if (config.scheduledWork !== false) scheduler.scheduleEveryHours(
-    EXTRACTION_INTERVAL_HOURS,
-    () =>
-      void runJob('extraction', queue, () => runExtraction(config, executor)),
-    { timezone: config.timezone },
-  );
+  if (config.scheduledWork !== false) {
+    scheduler.scheduleEveryHours(
+      EXTRACTION_INTERVAL_HOURS,
+      () =>
+        void runJob('extraction', queue, () => runExtraction(config, executor)),
+      { timezone: config.timezone },
+    );
+  }
 
   // Interactive chat server (lite local gateway): loopback + token auth.
   const chatServer = createChatServer({
@@ -253,13 +258,15 @@ async function main(): Promise<void> {
   // Nag about procurement requests that have stopped moving. Just after the
   // briefing rather than overnight, so the nudge lands when someone is at a desk
   // and can act on it — a 3am notification is one you scroll past at 9.
-  if (config.scheduledWork !== false) scheduler.scheduleDaily(
-    '09:30',
-    () => void sweepStaleRequests(config.apiKey),
-    {
-      timezone: config.timezone,
-    },
-  );
+  if (config.scheduledWork !== false) {
+    scheduler.scheduleDaily(
+      '09:30',
+      () => void sweepStaleRequests(config.apiKey),
+      {
+        timezone: config.timezone,
+      },
+    );
+  }
 
   // Room client (free path): dial the hosted relay so the phone can reach Lucid,
   // serving ask/briefing/journal through the shared harness. Best-effort — it
