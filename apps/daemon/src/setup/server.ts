@@ -195,7 +195,12 @@ export async function createSetupServer(options: SetupOptions = {}) {
       ? {
           name: pending.name,
           code: pending.code,
-          approvalUrl: apiUrl + '/connect-computer#code=' + pending.code,
+          approvalUrl:
+            (apiUrl === 'https://api.lucidity.my'
+              ? 'https://lucidity.my'
+              : apiUrl) +
+            '/connect-computer#code=' +
+            pending.code,
         }
       : {};
   const removePending = () => {
