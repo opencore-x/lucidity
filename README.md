@@ -6,6 +6,11 @@
 
 **Status:** Active development, building in public. Some of what's described below works today; some is documented design that hasn't shipped yet. See [Shipped](#shipped) and [On the roadmap](#on-the-roadmap) for the honest split.
 
+**Company pilot:** mobile **0.2.0 (1180)** and computer agent **0.2.0** are available
+for a small supervised trial. Start with the [teammate setup guide](docs/company-pilot.md)
+and [readiness checklist](docs/pilot-readiness.md), including the remaining Android,
+Windows, and production-authentication work.
+
 ---
 
 ## What Lucidity is
@@ -35,9 +40,9 @@ Tasks are the entry point, not the destination. The next pillar is a **markdown 
 
 - **Files are the source of truth.** A note is a plain `.md` file in a folder; the database is only a derived, regenerable index. If the two ever disagree, the files win.
 - **Your notes never have to leave your device.** Most task apps are cloud-by-default; the vault is local-first by design.
-- **Agents are filesystem-native.** `claude --print "summarise my notes"` over the folder just works — the folder *is* the API.
+- **Agents are filesystem-native.** `claude --print "summarise my notes"` over the folder just works — the folder _is_ the API.
 
-A note linking to a note linking to a task linking to a project *is* the life-graph. That's the direction. (Design stage — see the roadmap.)
+A note linking to a note linking to a task linking to a project _is_ the life-graph. That's the direction. (Design stage — see the roadmap.)
 
 ## What Lucidity isn't
 
@@ -57,7 +62,8 @@ Lucidity's own roadmap, milestones, and bug list live inside Lucidity. The autho
 - Native bottom tabs (Today, Week, Search)
 - Optimistic updates, dark mode, keyboard handling
 - Clerk auth + API key auth
-- MCP server (`@lucidity/mcp-server`) for BYOAI
+- Published CLI, local daemon, and MCP server (`@opencorelabs/lucidity`) for BYOAI
+- Optional computer setup on iOS and Android; core mobile data uses the hosted API
 - Web app with Kanban, theme toggle, settings _(being superseded by a desktop app — see roadmap)_
 
 ## On the roadmap
@@ -66,7 +72,6 @@ Lucidity's own roadmap, milestones, and bug list live inside Lucidity. The autho
 - Desktop app (Tauri/Electron) — direct vault access; runs the daemon in-process and hosts the CLI; supersedes the web app
 - `lucidity` CLI over the vault
 - Daily briefing (pull via MCP)
-- Local always-on daemon (free self-host tier)
 - Server-side scheduled actions (paid tier)
 - Agent-mediated comms with trust gradients
 - Bring-your-own-sync (iCloud / Google Drive / Git), plus hosted vault sync (Pro)
@@ -96,21 +101,23 @@ buildBriefingPrompt(userId) → { messages, tools, schema }
 
 The MCP server (`@lucidity/mcp-server`) exposes your tasks, projects, milestones, and today/week views to any MCP-capable client — Claude Desktop, Claude Code, Codex, Cursor. You bring the AI plan you already pay for; Lucidity brings the context.
 
-1. **Generate an API key** in the app (Settings → API keys) — it looks like `luc_…`.
-2. **Build the server** (not yet published to npm):
+1. **Copy your API key** in the app (Settings → API Key) — it looks like `luc_…`.
+   Generate one if needed; replacing an existing key revokes it for other clients.
+2. **Install the published package** with Node.js 22 or newer:
    ```bash
-   pnpm install
-   pnpm --filter @lucidity/mcp-server build
+   npm install -g @opencorelabs/lucidity@0.2.0
+   lucidity --version
    ```
 3. **Register it with your client.** For Claude Desktop, add to `claude_desktop_config.json`:
    ```json
    {
      "mcpServers": {
        "lucidity": {
-         "command": "node",
-         "args": ["/absolute/path/to/lucidity/packages/mcp-server/dist/index.js"],
+         "command": "npx",
+         "args": ["-y", "@opencorelabs/lucidity@0.2.0", "mcp"],
          "env": {
-           "LUCIDITY_API_KEY": "luc_your_key_here"
+           "LUCIDITY_API_KEY": "luc_your_key_here",
+           "LUCIDITY_API_URL": "https://api.lucidity.my"
          }
        }
      }
@@ -118,25 +125,27 @@ The MCP server (`@lucidity/mcp-server`) exposes your tasks, projects, milestones
    ```
 4. **Restart the client.** Lucid's tools — `list_tasks`, `create_task`, `complete_task`, `get_today`, `get_week`, `search`, and more — are now available.
 
-`LUCIDITY_API_URL` defaults to `http://localhost:3001`; set it in `env` to point at your Lucidity API — the hosted `https://api.lucidity.my` or a self-hosted instance.
+The example explicitly selects the hosted API. Set `LUCIDITY_API_URL` to your own
+API URL for a self-hosted instance. See the [package guide](npm/README.md) for
+computer setup, provider login, and additional MCP configuration.
 
 ## Tech stack
 
 <details>
 <summary>Expand</summary>
 
-| Layer | Technology |
-|---|---|
-| Mobile | Expo (React Native), Expo Router v6 |
-| Web | TanStack Start + TanStack Router (Vite) |
-| Backend | Hono on Node.js |
-| Database | PostgreSQL (Neon) + Drizzle ORM |
-| Server state | TanStack React Query |
-| UI state | Zustand |
-| Styling | NativeWind (Tailwind for RN) |
-| Auth | Clerk + API keys |
-| MCP | Official MCP SDK |
-| Monorepo | Turborepo + pnpm workspaces |
+| Layer        | Technology                              |
+| ------------ | --------------------------------------- |
+| Mobile       | Expo (React Native), Expo Router v6     |
+| Web          | TanStack Start + TanStack Router (Vite) |
+| Backend      | Hono on Node.js                         |
+| Database     | PostgreSQL (Neon) + Drizzle ORM         |
+| Server state | TanStack React Query                    |
+| UI state     | Zustand                                 |
+| Styling      | NativeWind (Tailwind for RN)            |
+| Auth         | Clerk + API keys                        |
+| MCP          | Official MCP SDK                        |
+| Monorepo     | Turborepo + pnpm workspaces             |
 
 </details>
 
