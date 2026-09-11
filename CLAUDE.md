@@ -130,6 +130,14 @@ Traps that have each cost real debugging time. They share a shape: the code look
 correct, typecheck and lint pass, and the symptom points somewhere else entirely. Read
 this before concluding something is broken.
 
+**EAS can produce a signed app after Expo Doctor fails.** The first 0.2.0 pilot
+builds compiled with Expo 57.0.8 / React Native 0.86.0 while Doctor reported the
+Hermes V1 memory regression affecting Reanimated/Worklets. We only inspected that
+phase after submitting the builds. Run Doctor before requesting release builds
+and inspect its failures separately from build success. Expo 57.0.9 / RN 0.86.2
+or newer includes the memory fix; the pilot now uses Expo 57.0.21 / RN 0.86.3.
+Runtime changes require new native builds; an OTA update cannot replace Hermes.
+
 **A passing local npm install does not prove the global CLI installs.** Our first
 portable 0.2.0 archive passed local installation on all three desktop platforms,
 but `npm install -g` left empty external dependency directories and the daemon
