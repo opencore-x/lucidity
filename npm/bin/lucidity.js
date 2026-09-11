@@ -12,6 +12,7 @@ if (args.includes('--version') || args.includes('-v')) {
 Usage: lucidity [command] [options]
 
 Commands:
+  setup                       Open guided computer setup in your browser
   mcp                         Run the MCP server over stdio
   install                     Install and start the macOS background agent
   uninstall                   Remove the macOS background agent

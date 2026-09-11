@@ -66,6 +66,8 @@ export interface Capabilities {
 }
 
 export interface DaemonConfig {
+  /** Master switch for proactive jobs. Existing installations retain their behavior. */
+  scheduledWork?: boolean;
   chatProvider?: 'claude' | 'codex';
   codeProvider?: 'claude' | 'codex';
   /** Lucidity API key, `luc_…`. */
@@ -359,6 +361,7 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
     apiKey,
     apiUrl,
     machineName,
+    scheduledWork: obj['scheduledWork'] !== false,
     briefingTime,
     chatProvider,
     codeProvider,

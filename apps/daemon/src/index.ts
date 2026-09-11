@@ -46,6 +46,7 @@ import { listAllowlist } from './coding/discover.js';
 import { resolveRepo } from './coding/repos.js';
 import { watchBranches } from './coding/branchWatch.js';
 import { sweepStaleRequests } from './sweepStale.js';
+import { runSetup } from './setup/server.js';
 
 const KNOWN_JOBS = ['briefing', 'weekly-review', 'extraction'] as const;
 
@@ -84,6 +85,10 @@ function parseArgs(argv: string[]): CliArgs {
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  if (args.command === 'setup') {
+    if (!(await runSetup())) return;
+    args.command = undefined;
+  }
 
   // Service-management commands (manage the launchd agent; handled before config
   // so `status`/`uninstall` work even without a valid config).
@@ -195,15 +200,15 @@ async function main(): Promise<void> {
 
   // Default mode: run the scheduler in the foreground.
   const scheduler = new Scheduler();
-  const briefingJob = scheduler.scheduleDaily(
+  const briefingJob = config.scheduledWork !== false ? scheduler.scheduleDaily(
     config.briefingTime,
     () =>
       void runJob('briefing', queue, () =>
         runBriefing(config, executor, deliverer, attention),
       ),
     { timezone: config.timezone },
-  );
-  if (config.weeklyReview) {
+  ) : undefined;
+  if (config.scheduledWork !== false && config.weeklyReview) {
     scheduler.scheduleWeekly(
       config.weeklyReviewDay,
       config.weeklyReviewTime,
@@ -219,7 +224,7 @@ async function main(): Promise<void> {
   // shouldn't wait for tomorrow's briefing to be read, and the batch is capped, so a quiet
   // week catching up costs the same as a busy one. It delivers nothing — this is the step
   // that makes the briefing and the weekly review better, not another thing to read.
-  scheduler.scheduleEveryHours(
+  if (config.scheduledWork !== false) scheduler.scheduleEveryHours(
     EXTRACTION_INTERVAL_HOURS,
     () =>
       void runJob('extraction', queue, () => runExtraction(config, executor)),
@@ -248,7 +253,7 @@ async function main(): Promise<void> {
   // Nag about procurement requests that have stopped moving. Just after the
   // briefing rather than overnight, so the nudge lands when someone is at a desk
   // and can act on it — a 3am notification is one you scroll past at 9.
-  scheduler.scheduleDaily(
+  if (config.scheduledWork !== false) scheduler.scheduleDaily(
     '09:30',
     () => void sweepStaleRequests(config.apiKey),
     {
@@ -393,7 +398,7 @@ async function main(): Promise<void> {
       : null;
 
   const tz = config.timezone ? ` ${config.timezone}` : '';
-  const next = briefingJob.nextRun();
+  const next = briefingJob?.nextRun();
   const weekly = config.weeklyReview
     ? `; weekly review ${config.weeklyReviewTime} (day ${config.weeklyReviewDay})`
     : '';
@@ -411,7 +416,7 @@ async function main(): Promise<void> {
 
   console.error(
     `[daemon] Lucid daemon started. Briefing ${config.briefingTime}${tz} → ${deliverer.name}${weekly}. ` +
-      `Next briefing: ${next ? next.toISOString() : 'unknown'}. Chat on 127.0.0.1:${config.chatPort}. ` +
+      `Scheduled work: ${config.scheduledWork !== false ? 'on' : 'off'}. Next briefing: ${next ? next.toISOString() : 'none'}. Chat on 127.0.0.1:${config.chatPort}. ` +
       `Room dialing ${config.apiUrl}. ${tools}.${shell} ${runtimeVersions}.`,
   );
 

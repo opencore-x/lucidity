@@ -59,3 +59,4 @@ export function createDb(databaseUrl: string): NeonHttpDatabase<typeof schema> {
   return drizzle(client, { schema });
 }
 export * from './schema/computers.js';
+export * from './schema/computerCredentials.js';

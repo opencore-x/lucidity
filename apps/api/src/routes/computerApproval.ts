@@ -1,0 +1,103 @@
+import { randomBytes } from 'node:crypto';
+import { Hono } from 'hono';
+import {
+  setupPage,
+  setupIllustration,
+  escapeSetupHtml,
+} from '@lucidity/shared';
+
+export function clerkFrontend(key: string): string {
+  if (!/^pk_(test|live)_[A-Za-z0-9_=\-]+$/.test(key))
+    throw new Error('Invalid Clerk publishable key');
+  const domain = Buffer.from(key.split('_')[2]!, 'base64')
+    .toString()
+    .replace(/\$$/, '');
+  if (!/^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$/i.test(domain))
+    throw new Error('Invalid Clerk frontend');
+  return `https://${domain}`;
+}
+
+export const approvalScript = `
+const box = document.getElementById('body');
+const error = document.getElementById('error');
+const code = new URLSearchParams(location.hash.slice(1)).get('code') || '';
+const showError = e => { error.textContent = e.message || 'Could not connect. Please try again.'; error.hidden = false; };
+const escape = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function request(path, body, method = 'POST') {
+  const token = await Clerk.session.getToken();
+  if (!token) throw new Error('Please sign in again.');
+  const r = await fetch('/api/auth/computers' + path, { method, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (r.status === 204) return;
+  const value = await r.json();
+  if (!r.ok) throw new Error(value.error || 'Please try again.');
+  return value;
+}
+async function manage() {
+  const computers = await request('', undefined, 'GET');
+  box.innerHTML = '<p class="eyebrow">Your connections</p><h1>Make yourself<br>at home.</h1><p class="lead">Manage the computers you have authorized. Disconnecting one leaves your other credentials intact.</p><div class="manage"></div>';
+  const list = box.querySelector('.manage');
+  if (!computers.length) list.innerHTML = '<div class="card">No computers connected yet.</div>';
+  for (const computer of computers) {
+    const card = document.createElement('div'); card.className = 'card';
+    card.innerHTML = '<div><strong>' + escape(computer.name) + '</strong><p>Connected ' + escape(new Date(computer.createdAt).toLocaleDateString()) + '</p></div><button class="secondary">Disconnect</button>';
+    card.querySelector('button').onclick = async () => {
+      if (!confirm('Disconnect ' + computer.name + '? Its AI connection will stop.')) return;
+      try { await request('/' + computer.id, undefined, 'DELETE'); await manage(); } catch(e) { showError(e); }
+    }; list.append(card);
+  }
+}
+let accountId;
+async function renderAccount() {
+  if (!Clerk.user || !Clerk.session) return;
+  if (accountId === Clerk.user.id) return;
+  accountId = Clerk.user.id;
+  document.getElementById('sign-in').hidden = true;
+  document.getElementById('account').textContent = Clerk.user.primaryEmailAddress?.emailAddress || 'Signed in';
+  try {
+    if (!code) return await manage();
+    const candidate = await request('/inspect', {code});
+    box.innerHTML = '<p class="eyebrow">One last check</p><h1>Is this your<br>computer?</h1><p class="lead">Only connect a computer you started setting up. Match this code with the one on its setup screen.</p><div class="card"><strong>' + escape(candidate.name) + '</strong><p class="code">' + escape(candidate.code.match(/.{1,4}/g).join(' ')) + '</p></div><p class="fine">This gives your computer access to your Lucidity account. You can disconnect it here at any time.</p><div class="actions"><button class="primary" id="approve">Connect this computer <span aria-hidden="true">→</span></button><button class="secondary" id="deny">This isn’t mine</button></div>';
+    for (const action of ['approve','deny']) box.querySelector('#' + action).onclick = async () => {
+      box.querySelectorAll('button').forEach(b => b.disabled = true); error.hidden = true;
+      try {
+        await request('/' + action, {code});
+        box.innerHTML = action === 'approve' ? '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Account connected</p><h1>Back to your<br>computer.</h1><p class="lead">Your account is connected. Return to the setup window to choose your AI and finish.</p><a href="/connect-computer">Manage connected computers</a>' : '<h1>Request declined.</h1><p class="lead">This computer has not been given access.</p>';
+      } catch(e) { showError(e); box.querySelectorAll('button').forEach(b => b.disabled = false); }
+    };
+    box.querySelector('h1').tabIndex = -1; box.querySelector('h1').focus();
+  } catch(e) { box.innerHTML = '<h1>Let’s try that again.</h1><p class="lead">Start a new connection from the setup window on your computer.</p>'; showError(e); }
+}
+window.addEventListener('load', async () => {
+  try {
+    if (!window.Clerk) throw new Error('Sign-in could not load. Check your connection and reload this page.');
+    await Clerk.load({ui:{ClerkUI:window.__internal_ClerkUICtor}});
+    if (!Clerk.user) { box.innerHTML = '<p class="eyebrow">Your Lucidity account</p><h1>A familiar place.<br>A new connection.</h1><p class="lead">Sign in with the same account you use on your phone.</p>'; Clerk.mountSignIn(document.getElementById('sign-in'), {forceRedirectUrl:location.href, signUpForceRedirectUrl:location.href}); }
+    Clerk.addListener(() => { void renderAccount(); });
+    await renderAccount();
+  } catch(e) { showError(e); }
+});
+`;
+
+const router = new Hono();
+router.get('/', (c) => {
+  const key = process.env.CLERK_PUBLISHABLE_KEY ?? '';
+  const origin = clerkFrontend(key);
+  const nonce = randomBytes(18).toString('base64');
+  c.header('Cache-Control', 'no-store');
+  c.header('Referrer-Policy', 'no-referrer');
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header(
+    'Content-Security-Policy',
+    `default-src 'self'; script-src 'nonce-${nonce}' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data: https:; connect-src 'self' ${origin} https://*.clerk.com https://*.clerk.accounts.dev; frame-src ${origin} https://*.clerk.com https://*.clerk.accounts.dev https://challenges.cloudflare.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
+  );
+  const body = `<main class="frame"><aside class="rail"><span class="tiny">Connect a computer</span><h2>A little setup.<br>A lot of possibility.</h2>${setupIllustration}<p class="rail-note">Your tasks stay with you. Your computer brings the AI.</p></aside><section class="content"><div id="body"><p class="eyebrow">A secure connection</p><h1>Welcome back.</h1><p class="lead">Getting your sign-in ready…</p></div><div id="sign-in"></div><p id="account" class="fine"></p><div id="error" class="notice error" role="alert" hidden></div></section></main>`;
+  return c.html(
+    setupPage(
+      body,
+      approvalScript,
+      nonce,
+      `<script nonce="${nonce}" defer crossorigin="anonymous" src="${origin}/npm/@clerk/ui@1/dist/ui.browser.js"></script><script nonce="${nonce}" defer crossorigin="anonymous" data-clerk-publishable-key="${escapeSetupHtml(key)}" src="${origin}/npm/@clerk/clerk-js@6/dist/clerk.browser.js"></script>`,
+    ),
+  );
+});
+export default router;
