@@ -1,6 +1,6 @@
 # Guided computer setup
 
-Task #441. The desired experience is **install → connect your account → choose AI
+Task #441. [Brand artwork and colour direction](brand-direction.md). The desired experience is **install → connect your account → choose AI
 → make it yours → ready**. Core mobile use remains independent of this flow.
 
 ## Interaction
