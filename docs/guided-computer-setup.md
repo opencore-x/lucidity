@@ -120,7 +120,9 @@ not physical device coverage. No mobile binaries are included in this slice.
 PR #329 merged as `fb7a38b7`. Production migration `0034_red_sinister_six`
 was applied through Drizzle after all 34 previous migration hashes and timestamps
 were verified. The resulting 35 journal entries match the source migrations.
-Render deployed the API through its existing `main` branch integration.
+Render deployed the API through its existing `main` branch integration. The owner
+chose the light appearance for the hosted approval page, including on devices that
+prefer dark mode.
 
 [Connect a computer](https://api.lucidity.my/connect-computer) now loads the real
 Clerk sign-in form on desktop and mobile, without browser errors or mobile overflow.
@@ -129,8 +131,11 @@ rejection of unauthenticated approval and unapproved credentials. An oversized
 request exposed a 500 response during activation; the follow-up regression covers
 JSON 413 responses for both fixed-length and streamed bodies.
 
-Clerk remains in development mode. A completed human sign-in, approval/revocation,
-OAuth and MFA acceptance remain distinct from these public endpoint checks. Public
+The owner completed a live sign-in and approved a temporary pairing. Its credential
+authenticated successfully, then proof-based cancellation revoked it and the API
+rejected it with 401. The installed daemon was not replaced. Clerk remains in
+development mode; separate signup, OAuth/MFA and management-screen revocation
+acceptance remain pending. Public
 npm `0.2.0` still lacks `setup`; use a reviewed source build until a new package is
 released. The API deployment does not update an installed daemon or mobile app.
 
