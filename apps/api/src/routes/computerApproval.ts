@@ -97,6 +97,7 @@ router.get('/', (c) => {
       approvalScript,
       nonce,
       `<script nonce="${nonce}" defer crossorigin="anonymous" src="${origin}/npm/@clerk/ui@1/dist/ui.browser.js"></script><script nonce="${nonce}" defer crossorigin="anonymous" data-clerk-publishable-key="${escapeSetupHtml(key)}" src="${origin}/npm/@clerk/clerk-js@6/dist/clerk.browser.js"></script>`,
+      'light',
     ),
   );
 });
