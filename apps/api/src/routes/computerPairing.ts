@@ -34,7 +34,14 @@ const hash = z.string().regex(/^[a-f0-9]{64}$/);
 async function read<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
   if (!c.req.header('Content-Type')?.startsWith('application/json'))
     throw badRequestError('Expected JSON.');
-  const result = schema.safeParse(await c.req.json().catch(() => null));
+  const result = schema.safeParse(
+    await c.req.json().catch((error: unknown) => {
+      if (error instanceof SyntaxError) return null;
+      // Let body-limit recognize its stream error and produce the same 413 as
+      // a request with Content-Length. Malformed JSON alone is a 400.
+      throw error;
+    }),
+  );
   if (!result.success) throw badRequestError('Invalid connection request.');
   return result.data;
 }
@@ -47,11 +54,26 @@ export function createComputerPairingRouter(
   // trusting forwarded IP headers or retaining unbounded attacker-controlled keys.
   let allowance = 30,
     updated = Date.now();
-  router.use('*', bodyLimit({ maxSize: 2048 }));
   router.use('*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
     await next();
   });
+  router.use(
+    '*',
+    bodyLimit({
+      maxSize: 2048,
+      // The app's error handler intentionally hides unknown exceptions. Return
+      // JSON directly so Hono's default HTTPException does not become a 500.
+      onError: (c) =>
+        c.json(
+          {
+            error: 'Connection request is too large.',
+            code: 'PAYLOAD_TOO_LARGE',
+          },
+          413,
+        ),
+    }),
+  );
   router.post('/begin', async (c) => {
     const now = Date.now();
     allowance = Math.min(30, allowance + (now - updated) / 2000);

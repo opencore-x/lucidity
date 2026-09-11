@@ -29,8 +29,8 @@ including credential management and diagnostics. Phone-native QR approval, signe
 installers, OS credential-vault migration, guided provider browser login, Windows
 background installation and updates are subsequent increments. The existing
 Electron auth spike will eventually host this experience; it must adopt the same
-service rather than start another scheduler. This PR does not publish or activate
-the new API or desktop package.
+service rather than start another scheduler. API activation and package publication
+are separate steps; the current deployment status is recorded below.
 
 ## Connection contract
 
@@ -113,8 +113,26 @@ Validated on macOS with Node 22:
 Still required before release: real Clerk signup/login, OAuth redirects and MFA on
 the approval host, approval/revocation through that live session, then physical
 Windows + Android and Mac + iPhone/iPad acceptance. Mobile-sized Chrome coverage is
-not physical device coverage. No mobile binaries or production API changes are
-included in this slice.
+not physical device coverage. No mobile binaries are included in this slice.
+
+## Hosted API activation — 12 September 2026
+
+PR #329 merged as `fb7a38b7`. Production migration `0034_red_sinister_six`
+was applied through Drizzle after all 34 previous migration hashes and timestamps
+were verified. The resulting 35 journal entries match the source migrations.
+Render deployed the API through its existing `main` branch integration.
+
+[Connect a computer](https://api.lucidity.my/connect-computer) now loads the real
+Clerk sign-in form on desktop and mobile, without browser errors or mobile overflow.
+Live checks verify request creation, secret-protected polling/cancellation, and
+rejection of unauthenticated approval and unapproved credentials. An oversized
+request exposed a 500 response during activation; the follow-up regression covers
+JSON 413 responses for both fixed-length and streamed bodies.
+
+Clerk remains in development mode. A completed human sign-in, approval/revocation,
+OAuth and MFA acceptance remain distinct from these public endpoint checks. Public
+npm `0.2.0` still lacks `setup`; use a reviewed source build until a new package is
+released. The API deployment does not update an installed daemon or mobile app.
 
 ## Preview and rollout notes
 

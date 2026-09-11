@@ -76,6 +76,37 @@ export function registerComputerPairingTests() {
       assert.equal(JSON.stringify(r.body).includes(key), false);
       return { ...r.body, secret, key };
     };
+    it('returns JSON 413 for oversized fixed-length and streamed requests', async () => {
+      const body = JSON.stringify({ name: 'x'.repeat(2100) });
+      for (const contentLength of [true, false]) {
+        const response = await app.request('/computers/begin', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(contentLength
+              ? { 'Content-Length': String(Buffer.byteLength(body)) }
+              : {}),
+          },
+          body,
+        });
+        assert.equal(response.status, 413);
+        assert.equal(response.headers.get('Cache-Control'), 'no-store');
+        assert.deepEqual(await response.json(), {
+          error: 'Connection request is too large.',
+          code: 'PAYLOAD_TOO_LARGE',
+        });
+      }
+      const malformed = await app.request('/computers/begin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{',
+      });
+      assert.equal(malformed.status, 400);
+      assert.equal(
+        (await malformed.json()).error,
+        'Invalid connection request.',
+      );
+    });
     it('requires a human session and rejects API-key approval', async () => {
       const p = await begin();
       assert.equal((await call('/inspect', { code: p.code })).status, 401);
