@@ -23,11 +23,7 @@ function memoryFile(root: string): string {
 function readFacts(root: string): string[] {
   const file = memoryFile(root);
   if (!existsSync(file)) return [];
-  try {
-    return parseFacts(readFileSync(file, 'utf8'));
-  } catch {
-    return [];
-  }
+  return parseFacts(readFileSync(file, 'utf8'));
 }
 
 /** Full-file rewrite, matching the daemon's vault.writeMemoryFacts + post-briefing
@@ -54,29 +50,29 @@ export function forgetFacts(existing: string[], match: string): { facts: string[
   return { facts: kept, removed: existing.length - kept.length };
 }
 
-function text(body: string) {
-  return { content: [{ type: 'text' as const, text: body }] };
+function text(body: string, isError = false) {
+  return { content: [{ type: 'text' as const, text: body }], isError };
 }
 
 /** Runs `fn` with the resolved vault root, turning a missing config or filesystem
- *  error into a plain message rather than crashing the server. */
+ *  error into an MCP tool error rather than crashing the server. */
 function withMemory(fn: (root: string) => string) {
   const root = getVaultPath();
   if (!root) {
-    return text('Memory is not available in this session (no vault is configured).');
+    return text('Memory is not available in this session (no vault is configured).', true);
   }
   try {
     return text(fn(root));
   } catch (err) {
-    return text(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    return text(`Error: ${err instanceof Error ? err.message : String(err)}`, true);
   }
 }
 
 /**
  * Lucid's durable long-term memory (the vault `MEMORY.md`). Registered only when
  * `LUCIDITY_VAULT_PATH` is set (i.e. the daemon runs this server with the `memory`
- * capability on) — the standalone/Claude-Desktop server has no vault and no memory
- * tools. Facts are the same bullet-list the daily reflection maintains, so what
+ * capability on). Standalone clients can opt in with the same variable.
+ * Facts are the same bullet-list the daily reflection maintains, so what
  * chat remembers and forgets flows straight into future briefings.
  */
 export function registerMemoryTools(server: McpServer) {
@@ -84,6 +80,12 @@ export function registerMemoryTools(server: McpServer) {
     'read_memory',
     "Read Lucid's durable long-term memory — the facts it remembers about the user across sessions. Returns the current bullet list.",
     {},
+    {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     async () =>
       withMemory((root) => {
         const facts = readFacts(root);
@@ -97,6 +99,12 @@ export function registerMemoryTools(server: McpServer) {
     'Save a durable fact to long-term memory so it persists across future sessions and briefings. Use for stable facts about the user or their work, not transient chatter. Deduplicated automatically.',
     {
       fact: z.string().describe('A single durable fact to remember (one sentence).'),
+    },
+    {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
     },
     async ({ fact }) =>
       withMemory((root) => {
@@ -113,6 +121,12 @@ export function registerMemoryTools(server: McpServer) {
     'Remove durable facts from long-term memory. Every remembered fact containing the match text (case-insensitive) is dropped. Use to correct or clear stale/wrong facts so they stop resurfacing in briefings.',
     {
       match: z.string().describe('Text to match; each remembered fact containing it (case-insensitive) is removed.'),
+    },
+    {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
     },
     async ({ match }) =>
       withMemory((root) => {
