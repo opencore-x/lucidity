@@ -26,10 +26,11 @@ logged output; it does not rerun an uncertain coding request. A phone may explic
 save a queued draft for an offline computer and manually review/send it later.
 See [behavior, release order and native acceptance](../../docs/optional-computer-validation.md).
 
-The public developer CLI `@opencorelabs/lucidity@0.1.0` requires Node.js 22+;
-`npm install -g @opencorelabs/lucidity` and `lucidity --help` are available. That
-published artifact predates this optional-computer protocol. The checkout instructions
-below describe building the current source and are not a signed consumer installer.
+The public CLI `@opencorelabs/lucidity@0.3.0` requires Node.js 22+ and includes this
+protocol, guided account pairing, and automatic Claude Code/Codex MCP setup. Run
+`npm install -g @opencorelabs/lucidity@0.3.0`, then `lucidity setup`; see the
+[package guide](../../npm/README.md). The checkout/manual configuration instructions
+below are for development and advanced setups. A signed consumer installer is later work.
 
 ## Providers and subscription usage
 

@@ -7,11 +7,13 @@ the daemon's existing internal MCP wiring.
 
 ## User flow
 
-1. Install a Lucidity version that includes this feature and run `lucidity setup`.
+1. Install `@opencorelabs/lucidity@0.3.0` or newer and run `lucidity setup`.
 2. Sign in at `lucidity.my` and approve the computer, then choose an authenticated
    provider for Lucidity's own AI work.
 3. Under **Make it yours**, select **Use Lucidity in Claude Code**, **Use Lucidity
-   in Codex**, or both. Each is optional and initially unchecked.
+   in Codex**, or both. These independent choices are optional and initially unchecked.
+   Having both a Claude subscription and a ChatGPT/Codex subscription is supported;
+   each client keeps its own login and account.
 4. Finish setup. The result for each selected app appears separately. Open a new
    session in that app and accept any tool permissions it requests.
 
@@ -69,9 +71,8 @@ are cleared. It does not change client tool-approval policies.
   executable. An old entry at another path is treated as a conflict to preserve
   intentional custom settings.
 - This covers Claude Code and Codex's shared local configuration. Claude Desktop's
-  separate configuration, cloud/web clients, signed installers, and publication
-  of the updated npm package are separate work. PR #321's tool metadata and manual
-  MCP documentation remain independent.
+  separate configuration, cloud/web clients, and signed installers remain separate
+  work. The 0.3.0 package also includes the MCP tool metadata from PR #321.
 
 ## Validation
 

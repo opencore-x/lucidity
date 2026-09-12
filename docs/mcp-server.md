@@ -363,7 +363,7 @@ LUCIDITY_API_KEY=luc_... npx @modelcontextprotocol/inspector node packages/mcp-s
 - **`update_project` / `delete_project` tools** — Not included in v1 since they're less common from AI clients, but the API endpoints exist
 - **`get_task` tool** — Fetch a single task with its subtasks
 - **Subtask tools** — `list_subtasks`, `create_subtask` for managing task hierarchies
-- **npm publish** — Package is structured for it (`bin` field, no workspace deps). Just needs `private: false` and a publish workflow.
+- **Distribution** — The MCP server ships inside `@opencorelabs/lucidity`; its private workspace package does not need a separate publication. See the [package guide](../npm/README.md).
 
 ### Medium-term
 

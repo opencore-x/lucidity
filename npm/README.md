@@ -9,8 +9,8 @@ on your machine for scheduled briefings and interactive chat.
 Requires Node.js 22 or newer.
 
 ```sh
-npm install -g @opencorelabs/lucidity
-lucidity --help
+npm install -g @opencorelabs/lucidity@0.3.0
+lucidity setup
 ```
 
 The package includes the CLI, daemon, MCP server, and their internal libraries.
@@ -20,6 +20,7 @@ It also provides the `lucidity-daemon` and `lucidity-mcp` commands.
 
 After connecting your account with `lucidity setup`, select **Use Lucidity in
 Claude Code** and/or **Use Lucidity in Codex** to add the tools automatically.
+You can select both; each client keeps its own account and subscription.
 For an already configured computer, run `lucidity setup` again for the app choices,
 or run `lucidity setup-mcp` to connect detected clients. No token copying is needed.
 Open a new client session afterward and approve any tool permissions it requests.
@@ -76,40 +77,25 @@ background installation, `status`, and `uninstall` currently support macOS only.
 Closing the terminal or sleeping the computer makes its AI features unavailable.
 Core mobile data remains available through the hosted API.
 
-Create `.lucidity/config.json` inside your user home folder. On Windows this is
-`%USERPROFILE%\.lucidity\config.json`; on macOS it is `~/.lucidity/config.json`.
-Obtain your own API key from Lucidity's Settings → API Key and keep it private.
-For a Codex pilot:
+Run `lucidity setup` to open the guided page. Sign in at `lucidity.my` and approve
+this computer, then select an authenticated provider. If you use both Claude and
+Codex, keep both provider logins on the computer; Lucid uses the provider selected
+for each conversation. The optional client checkboxes can connect Lucidity's MCP
+tools to both apps regardless of that default.
 
-```json
-{
-  "apiKey": "luc_your_api_key_here",
-  "apiUrl": "https://api.lucidity.my",
-  "chatProvider": "codex",
-  "codeProvider": "codex",
-  "delivery": "stdout",
-  "reflect": false,
-  "weeklyReview": false
-}
-```
+Review task access and scheduled work, which start off, then finish setup to start
+the foreground agent. No API key or JSON editing is needed. The connection is saved
+under your user profile in `.lucidity/config.json`; keep it private.
 
-Use `"claude"` for both provider fields if you authenticated Claude instead. Model
-selection stays within the chosen provider; Lucidity does not fall back to API
-billing or automatically switch providers. Provider subscription allowance still
-applies, including scheduled work such as the daily briefing.
+Keep the terminal open on Windows. Use Ctrl+C to stop the agent and
+`lucidity --deliver stdout` to start it again. On the phone, use the same Lucidity
+account and open **Connect a computer** to see the computer and provider status.
+AI uses the selected provider's subscription allowance; Lucidity does not switch
+providers or fall back to API billing automatically.
 
-On macOS, restrict the config file with `chmod 600 ~/.lucidity/config.json`.
-On Windows, keep it in your private user profile rather than a shared folder.
-Run the agent in a terminal:
-
-```sh
-lucidity --deliver stdout
-```
-
-Open **Connect a computer** on the phone signed into the same Lucidity account.
-It should display this computer and the selected provider's health. Use Ctrl+C to
-stop the foreground agent. Restart it manually after changing a setting that
-requires a service restart.
+Existing configured users can run `lucidity setup-mcp claude codex` to register both
+clients without pairing again or starting another daemon. Manual configuration for
+advanced or self-hosted setups remains in the daemon guide.
 
 On macOS, `lucidity install` registers and starts a background agent at login.
 Use `lucidity status`, `lucidity chat`, and `lucidity uninstall` to manage it.
@@ -135,7 +121,7 @@ npm run verify:npm -- --local
 This builds the agent and its workspace dependencies, vendors the internal
 libraries as local file dependencies with a private Zod 3 copy for MCP, writes the publishable archive to `dist/npm/`, and verifies the CLI
 and MCP server from isolated global and local installations. Publish that
-archive with `npm publish dist/npm/opencorelabs-lucidity-0.2.0.tgz --access public`.
+archive with `npm publish dist/npm/opencorelabs-lucidity-0.3.0.tgz --access public`.
 The private workspace packages do not need separate npm publications.
 
 The package workflow globally and locally installs the same archive on Windows, macOS, and Linux using
