@@ -12,6 +12,8 @@ if (args.includes('--version') || args.includes('-v')) {
 Usage: lucidity [command] [options]
 
 Commands:
+  setup                       Open guided computer setup in your browser
+  setup-mcp [claude] [codex]   Connect Lucidity tools to your AI apps
   mcp                         Run the MCP server over stdio
   install                     Install and start the macOS background agent
   uninstall                   Remove the macOS background agent

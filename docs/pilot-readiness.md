@@ -1,6 +1,6 @@
 # Company pilot readiness: 0.2.0
 
-Assessment as of **11 September 2026**: ready for **3–5 supervised volunteers
+Assessment as of **12 September 2026**: ready for **3–5 supervised volunteers
 using disposable projects**, with Android and Windows receiving first priority.
 It is not yet ready to be the company's primary task tracker. Use the
 [teammate guide](company-pilot.md) for installation and the first session.
@@ -20,8 +20,9 @@ It is not yet ready to be the company's primary task tracker. Use the
 Both mobile binaries were built from
 `1f11ff8ed796d97d68ad88516fb5afe62b3c5fda`, merged through PR #327 as
 `dc7bca875e4b8c041d2373e0d2f024163e280e88`. Release preparation and packaging
-fixes in PRs #324–#326 are also merged. No daemon rebuild or further upload is
-needed merely to begin this limited pilot.
+fixes in PRs #324–#326 are also merged. The owner has since selected Play internal testing for Android distribution,
+so a signed App Bundle and the first enabled Play test release are required
+before inviting new Android testers. The APK remains historical validation evidence.
 
 ## First real-device session
 
@@ -69,9 +70,15 @@ or a different platform's success.
 
 ## Distribution and later maintenance
 
-- **Android access:** the signed APK is ready for direct pilot installation. Play
-  internal testing still needs its publishing credentials and first configured
-  upload; validate that route if company device policy prevents APK installation.
+- **Android access:** use Google Play internal testing for new testers and updates.
+  Expo signing credentials exist, but no Google service account is assigned for
+  Play submissions as of 12 September. Prepare a signed AAB, configure the initial
+  Play release and tester list, and validate installation through the opt-in link.
+  See [Play setup](play-internal-testing.md). Do not send APKs as the onboarding route.
+- **Guided computer/MCP setup:** implemented and validated for Claude Code/Codex,
+  including Windows/macOS/Linux local/global installation checks. The hosted
+  approval page is live at `lucidity.my`. Public npm 0.2.0 does not contain these
+  setup commands; a separately versioned npm release is still required.
 - **Apple access:** internal TestFlight is ready. For colleagues without an
   App Store Connect tester role, set up an external group, supply beta review
   information, submit build 1180 for review, and then distribute access. Apple's

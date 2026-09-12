@@ -7,7 +7,8 @@
 **Status:** Active development, building in public. Some of what's described below works today; some is documented design that hasn't shipped yet. See [Shipped](#shipped) and [On the roadmap](#on-the-roadmap) for the honest split.
 
 **Company pilot:** mobile **0.2.0 (1180)** and computer agent **0.2.0** are available
-for a small supervised trial. Start with the [teammate setup guide](docs/company-pilot.md)
+for a small supervised trial. New Android testers will use Google Play internal
+testing once its first release is enabled; APK sharing is no longer the pilot route. Start with the [teammate setup guide](docs/company-pilot.md)
 and [readiness checklist](docs/pilot-readiness.md), including the remaining Android,
 Windows, and production-authentication work.
 
@@ -108,7 +109,11 @@ The MCP server (`@lucidity/mcp-server`) exposes your tasks, projects, milestones
    npm install -g @opencorelabs/lucidity@0.2.0
    lucidity --version
    ```
-3. **Register it with your client.** For Claude Desktop, add to `claude_desktop_config.json`:
+3. **Register it with your client.** For Codex:
+   ```sh
+   codex mcp add lucidity --env LUCIDITY_API_KEY=luc_your_key_here -- npx -y @opencorelabs/lucidity@0.2.0 mcp
+   ```
+   For Claude Desktop, add to `claude_desktop_config.json`:
    ```json
    {
      "mcpServers": {
@@ -128,6 +133,12 @@ The MCP server (`@lucidity/mcp-server`) exposes your tasks, projects, milestones
 The example explicitly selects the hosted API. Set `LUCIDITY_API_URL` to your own
 API URL for a self-hosted instance. See the [package guide](npm/README.md) for
 computer setup, provider login, and additional MCP configuration.
+
+The next package release adds [guided computer setup](docs/guided-computer-setup.md)
+and [automatic Claude Code/Codex registration](docs/automatic-client-mcp.md).
+Those commands are implemented in this repository but are not included in npm
+0.2.0. See the [source MCP guide](packages/mcp-server/README.md) for development
+and custom client configuration.
 
 ## Tech stack
 

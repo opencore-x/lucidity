@@ -20,13 +20,13 @@ function getVaultPath(): string | null {
   return p && p.trim() ? expandHome(p.trim()) : null;
 }
 
-function text(body: string) {
-  return { content: [{ type: 'text' as const, text: body }] };
+function text(body: string, isError = false) {
+  return { content: [{ type: 'text' as const, text: body }], isError };
 }
 
 /**
  * Runs `fn` against the configured vault, turning a missing config or any
- * filesystem/validation error into a plain text message rather than crashing
+ * filesystem/validation error into an MCP tool error rather than crashing
  * the server — so the task tools keep working even when notes aren't set up.
  */
 async function withVault(fn: (root: string) => string | Promise<string>) {
@@ -35,12 +35,13 @@ async function withVault(fn: (root: string) => string | Promise<string>) {
     return text(
       'Notes are not configured. Set the LUCIDITY_NOTES_PATH environment variable ' +
         'to your markdown vault folder and restart the MCP server.',
+      true,
     );
   }
   try {
     return text(await fn(root));
   } catch (err) {
-    return text(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    return text(`Error: ${err instanceof Error ? err.message : String(err)}`, true);
   }
 }
 
@@ -54,6 +55,12 @@ export function registerNoteTools(server: McpServer) {
         .optional()
         .describe('Limit to a subfolder (relative to the vault root)'),
       limit: z.number().optional().describe('Max notes to return (default 50)'),
+    },
+    {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
     },
     async ({ folder, limit }) =>
       withVault((root) => {
@@ -75,6 +82,12 @@ export function registerNoteTools(server: McpServer) {
           'Note path relative to the vault root (e.g. "Projects/ideas.md")',
         ),
     },
+    {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     async ({ path }) =>
       withVault((root) => {
         const note = readNote(root, path);
@@ -88,6 +101,12 @@ export function registerNoteTools(server: McpServer) {
     {
       query: z.string().describe('Text to search for'),
       limit: z.number().optional().describe('Max results (default 20)'),
+    },
+    {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
     },
     async ({ query, limit }) =>
       withVault((root) => {
@@ -111,6 +130,12 @@ export function registerNoteTools(server: McpServer) {
         .enum(['create', 'append', 'overwrite'])
         .optional()
         .describe('Write mode (default: create)'),
+    },
+    {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
     },
     async ({ path, content, mode }) =>
       withVault((root) => {
@@ -136,6 +161,12 @@ export function registerNoteTools(server: McpServer) {
         .boolean()
         .optional()
         .describe('Replace every occurrence of oldString (default: false)'),
+    },
+    {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
     },
     async ({ path, oldString, newString, replaceAll }) =>
       withVault((root) => {

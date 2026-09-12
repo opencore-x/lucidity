@@ -1,6 +1,6 @@
 # Lucidity company pilot
 
-For the first small group of teammates, checked **11 September 2026**. Use
+For the first small group of teammates, checked **12 September 2026**. Use
 **mobile 0.2.0 (1180)** and, if you want AI, **computer agent 0.2.0**.
 
 Start with disposable personal projects. Authentication still uses a development
@@ -11,15 +11,17 @@ tests already completed.
 
 ## Install on your phone
 
-| Device        | Installation                                                                                                                                                                                      | Requirements                                                                                          |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Android       | Download the signed APK from the [1180 build page](https://expo.dev/accounts/ankitsejwal/projects/lucidity/builds/168bf790-b9bf-4ed2-9018-86ad8af6dffa), or obtain that APK from the pilot owner. | 64-bit ARM phone; APK minimum Android 7 / API 24. Physical-device compatibility still needs checking. |
-| iPhone / iPad | Install **Lucidity 0.2.0 (1180)** through TestFlight after the pilot owner gives you tester access.                                                                                               | iOS / iPadOS 17+. Internal TestFlight testing is active; external tester access is still pending.     |
+| Device        | Installation                                                                                                                                           | Requirements                                                                                      |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| Android       | Join Google Play internal testing using the opt-in link from the pilot owner, then install from Play Store. The first store release is being prepared. | Use the Google account enrolled in the test. Physical-device compatibility still needs checking.  |
+| iPhone / iPad | Install **Lucidity 0.2.0 (1180)** through TestFlight after the pilot owner gives you tester access.                                                    | iOS / iPadOS 17+. Internal TestFlight testing is active; external tester access is still pending. |
 
 Builds 1178 and 1179 are superseded. These are standalone apps: no Expo Go,
-development server, or computer installation is needed. If your company-managed
-Android phone blocks APK installation, tell the pilot owner; a Play testing track
-is not available yet.
+development server, or computer installation is needed. New Android testers should
+wait for the Play opt-in link rather than install an APK. After joining with the
+enrolled Google account, install and update Lucidity through Play Store. See the
+[owner's Play setup guide](play-internal-testing.md) for release and tester setup.
+There is no active Play opt-in link to distribute until the initial release is enabled.
 
 1. Sign up with your own email account and finish email verification.
 2. On **Your computer is optional**, choose **Use Lucidity now**.
@@ -39,6 +41,14 @@ but not invitations, visibility, or member management. Start with personal work;
 shared-project testing will be guided separately.
 
 ## Optional: connect your Windows PC or Mac
+
+For new teammates, prefer the upcoming guided-setup package release. Once it is
+published, run `lucidity setup`, approve the computer at `lucidity.my`, choose a
+provider, and optionally select automatic MCP registration for Claude Code/Codex.
+Existing configured users can use `lucidity setup-mcp`. These commands are in the
+repository but **not** in the currently published npm 0.2.0 package.
+
+The manual instructions below remain valid for a supervised test using 0.2.0.
 
 Skip this section if you only want the core mobile app. The pilot owner should
 help the first Windows tester through this setup: installation passed Windows CI,

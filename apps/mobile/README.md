@@ -6,8 +6,10 @@ capabilities.
 
 ## Try the company pilot
 
-Use **0.2.0 (1180)**, distributed as a signed Android APK and through internal
-TestFlight. Follow the [teammate setup guide](../../docs/company-pilot.md).
+The verified mobile baseline is **0.2.0 (1180)**. iOS uses internal TestFlight;
+new Android testers will use Google Play internal testing after its first store
+release is enabled. Follow the [teammate setup guide](../../docs/company-pilot.md)
+and [Play setup guide](../../docs/play-internal-testing.md).
 See [release evidence and remaining work](../../docs/pilot-readiness.md) before
 using it for ongoing company work. Android's advanced editing and sharing controls
 are still incomplete.

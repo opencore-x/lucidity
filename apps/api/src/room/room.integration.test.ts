@@ -5,6 +5,8 @@ import { createNodeWebSocket } from '@hono/node-ws';
 import { Hono } from 'hono';
 import { WebSocket } from 'ws';
 import { createRoomHandler } from './index.js';
+import { disconnectCredential } from './credentialSockets.js';
+import { createHash } from 'node:crypto';
 import type { Computer } from '@lucidity/shared';
 const savedComputers = new Map<string, Computer>();
 const computers = {
@@ -39,6 +41,10 @@ before(async () => {
     req: { query: (k: string) => string | undefined };
   }) => {
     const id = c.req.query('userId');
+    if (id === 'revoked-during-auth')
+      disconnectCredential(
+        createHash('sha256').update('luc_pc_racing').digest('hex'),
+      );
     return id ? { id } : null;
   };
   app.get(
@@ -60,12 +66,14 @@ function connect(
   role: 'phone' | 'daemon',
   userId: string,
   device?: { id: string; takeover?: boolean },
+  key?: string,
 ) {
   const q = device
     ? `&device=${device.id}${device.takeover ? '&takeover=1' : ''}`
     : '';
   const ws = new WebSocket(
     `ws://127.0.0.1:${port}/api/room?role=${role}&userId=${userId}${q}`,
+    key ? { headers: { Authorization: `Bearer ${key}` } } : undefined,
   );
   const inbox: string[] = [];
   ws.on('message', (d) => inbox.push(d.toString()));
@@ -78,6 +86,40 @@ function connect(
   );
   return { ws, inbox, open, closed };
 }
+
+test('computer credential forwards the first frame and revocation closes only its socket', async () => {
+  const key = 'luc_pc_socket_test';
+  const phone = connect('phone', 'credential-owner');
+  await phone.open;
+  const other = connect(
+    'daemon',
+    'other-credential-owner',
+    undefined,
+    'luc_pc_other',
+  );
+  await other.open;
+  const daemon = connect('daemon', 'credential-owner', undefined, key);
+  daemon.ws.on('open', () => daemon.ws.send('first-frame'));
+  await daemon.open;
+  await waitFor(() => phone.inbox.includes('first-frame'));
+  disconnectCredential(createHash('sha256').update(key).digest('hex'));
+  assert.equal(await daemon.closed, 4401);
+  assert.equal(other.ws.readyState, WebSocket.OPEN);
+  assert.equal(phone.ws.readyState, WebSocket.OPEN);
+  phone.ws.close();
+  other.ws.close();
+});
+
+test('revocation during authentication rejects the stale handshake', async () => {
+  const daemon = connect(
+    'daemon',
+    'revoked-during-auth',
+    undefined,
+    'luc_pc_racing',
+  );
+  await daemon.open;
+  assert.equal(await daemon.closed, 4401);
+});
 
 function waitFor(cond: () => boolean, ms = 3000, label = '') {
   return new Promise<void>((resolve, reject) => {

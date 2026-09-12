@@ -1,0 +1,181 @@
+# Guided computer setup
+
+Task #441. [Brand artwork and colour direction](brand-direction.md). The desired experience is **install → connect your account → choose AI
+→ make it yours → ready**. Core mobile use remains independent of this flow.
+
+## Interaction
+
+`lucidity setup` opens a private page on this computer in the default browser.
+An uncluttered two-column composition gives the left side to Lucidity's identity,
+a small progress rail and a phone/computer illustration. The right side contains
+one decision at a time. Use warm neutral surfaces, generous space, a restrained
+blue accent, strong typography, clear focus rings, and light/dark themes. On a
+phone or narrow window, the rail collapses above the content. Motion is decorative
+and respects reduced-motion preferences.
+
+1. **Welcome:** explain what connecting adds. No setup jargon or credentials.
+2. **Connect:** open the account approval page at `lucidity.my`. A signed-in
+   person confirms the computer name and matching code. Signing in never approves
+   automatically. Keep the local page open and show waiting, expiration and retry.
+3. **Choose AI:** check the actual pinned providers without inference. Reuse an
+   existing subscription login; provide a specific next step when login is needed.
+   Authentication is not proof of available inference allowance.
+4. **Make it yours:** task access and scheduled work are explicit choices. Repository
+   access remains off. Explain foreground lifetime on Windows before finishing.
+5. **Ready:** distinguish saved configuration from a connected, running agent.
+
+The first implementation is the browser-based connection and configuration slice,
+including credential management and diagnostics. Phone-native QR approval, signed
+installers, OS credential-vault migration, guided provider browser login, Windows
+background installation and updates are subsequent increments. The existing
+Electron auth spike will eventually host this experience; it must adopt the same
+service rather than start another scheduler. API activation and package publication
+are separate steps; the current deployment status is recorded below.
+
+## Connection contract
+
+Provider authentication and Lucidity account authorization are separate. Pairing
+approval requires a Clerk-authenticated human, never an existing MCP/API key.
+The computer creates random credentials locally; only their hashes reach the
+server. A short-lived pairing has an independent secret for polling and a public
+verification code. The browser never receives the computer credential. Approval
+atomically binds that credential to the signed-in account. Repeated approval,
+expiration and polling with the wrong secret cannot change that binding.
+
+Computer credentials live in a separate personal table. Existing single-key
+Settings/MCP behavior remains compatible; adding or revoking a computer never
+rotates that existing key. Credential revocation must close its live room socket.
+The current relay still permits one controlling computer per account; additional
+credentials do not promise simultaneous execution on multiple computers.
+
+The local setup server binds only to loopback, validates Host and Origin, requires
+a random session token on every operation, sets no-store and a restrictive CSP,
+limits request bodies, and never puts credentials in logs or the UI. New setup
+must not overwrite an existing configuration. Pending credentials are stored with
+restricted permissions so a lost browser response can be recovered. Setup expires
+and can be cancelled. Production URLs require HTTPS; explicit loopback URLs are
+allowed for development.
+
+## Validation and release
+
+Exercise real routes against disposable Postgres for expiration, concurrent/repeated
+approval, authentication, revocation and isolation from the existing API key.
+Test the local server's origin/host/token checks, config preservation and retry.
+Inspect rendered UI at desktop/mobile sizes, in both themes, with keyboard-only
+navigation and reduced motion. Distinguish fixture-driven browser tests from real
+Clerk/provider and physical Windows/Android acceptance.
+
+Apply the additive migration and deploy the API approval page before distributing
+the CLI that uses it. Configure Clerk for the API-hosted approval origin and test
+ordinary signup, OAuth redirects and MFA there. Complete production Clerk migration
+before ongoing company use. Keep the npm release at 0.2.0 until this source is
+reviewed, packaged and validated; `setup` is not in the already published version.
+
+## Initial implementation evidence
+
+The initial slice is implemented in `feat/guided-computer-setup`. These are actual
+browser captures; the account and provider responses in the local flow are fixtures.
+
+![Desktop welcome](images/guided-setup/welcome-desktop.png)
+
+[Mobile layout](images/guided-setup/welcome-mobile.png) ·
+[Dark theme](images/guided-setup/welcome-dark.png) ·
+[Choose AI](images/guided-setup/providers.png) ·
+[Permissions](images/guided-setup/preferences.png)
+
+Validated on macOS with Node 22:
+
+- Repository type checks and lint pass (91 existing mobile warnings, no errors).
+  All 705 tests pass, including the API integration suite against disposable local
+  Postgres; no API tests were skipped.
+- Pairing tests cover human authentication, account isolation, concurrent approval,
+  expiration, cancellation, and preservation of the legacy API key. Real WebSocket
+  tests check immediate daemon messages, targeted revocation, and revocation during
+  authentication, without making unrelated live clients disconnect.
+- The local setup tests cover Host/Origin/session-token checks, an exclusive setup
+  lock, resumption, approval before config creation, preservation of existing config,
+  and refusal to overwrite a pending setup for a different API origin. Legacy
+  scheduled work stays enabled; new setup honors an explicit opt-out.
+- Isolated Chrome completed welcome → connection → provider → preferences → saved
+  config against the real local server with fixture account/provider responses.
+  Checked 1440×1000 and 390×844 layouts, no horizontal overflow, light/dark themes,
+  reduced motion, keyboard activation of the primary action, and refusal to continue
+  with an unavailable provider. No browser script errors occurred.
+- The actual Clerk sign-in component loaded in Chrome using the configured public
+  development key. This is **not** a completed live login/approval check. Both actual
+  pinned Claude and Codex providers reported authenticated on the developer's Mac;
+  these checks did not run inference.
+- A clean global npm install of the unpublished archive passed on macOS, including
+  the installed setup page, CLI commands, provider binaries, and both MCP entry
+  points (32 tools each). CI runs this
+  on Windows, macOS, and Linux with both global and local npm installs.
+
+Still required before release: real Clerk signup/login, OAuth redirects and MFA on
+the approval host, approval/revocation through that live session, then physical
+Windows + Android and Mac + iPhone/iPad acceptance. Mobile-sized Chrome coverage is
+not physical device coverage. No mobile binaries are included in this slice.
+
+## Hosted API activation — 12 September 2026
+
+PR #329 merged as `fb7a38b7`. Production migration `0034_red_sinister_six`
+was applied through Drizzle after all 34 previous migration hashes and timestamps
+were verified. The resulting 35 journal entries match the source migrations.
+Render deployed the API through its existing `main` branch integration. The owner
+chose the light appearance for the hosted approval page, including on devices that
+prefer dark mode.
+
+[Connect a computer](https://lucidity.my/connect-computer) loads the real
+Clerk sign-in form on desktop and mobile, without browser errors or mobile overflow.
+Live checks verify request creation, secret-protected polling/cancellation, and
+rejection of unauthenticated approval and unapproved credentials. An oversized
+request exposed a 500 response during activation; the follow-up regression covers
+JSON 413 responses for both fixed-length and streamed bodies.
+
+The owner completed a live sign-in on the original API host and approved a temporary pairing. Its credential
+authenticated successfully, then proof-based cancellation revoked it and the API
+rejected it with 401. The installed daemon was not replaced. Clerk remains in
+development mode; separate signup, OAuth/MFA and management-screen revocation
+acceptance remain pending. Public
+npm `0.2.0` still lacks `setup`; use a reviewed source build until a new package is
+released. The API deployment does not update an installed daemon or mobile app.
+
+### Public domain
+
+The setup UI uses `https://lucidity.my/connect-computer`; the homepage redirects
+there as well. The existing `api.lucidity.my/connect-computer` URL redirects to
+the public page, with browsers preserving the pairing code in the fragment.
+Daemon API calls and saved configurations continue to use `https://api.lucidity.my`.
+Explicit development or custom API origins use their own approval page.
+
+Both domains point to the existing Render service. For Cloudflare DNS, use a
+DNS-only CNAME for `@` pointing to `lucidity-r6p0.onrender.com`, plus `www` with
+the same target for Render's automatic redirect to the apex. Verify DNS and TLS
+on Render before deploying the canonical redirect. `/` on the API host retains
+its JSON health response. The domain change needs no database migration.
+
+## Preview and rollout notes
+
+Build the source with `corepack pnpm --filter @lucidity/daemon... build` and run
+`node npm/bin/lucidity.js setup`. The preview requires a fresh configuration
+location: setup intentionally refuses to replace an existing `~/.lucidity/config.json`.
+Developers can use the exported `createSetupServer({directory, apiUrl})` with a
+disposable directory and a local API for isolated acceptance, without changing
+home-directory settings. Test-only fetch/provider injection never applies in the CLI.
+
+The first release still requires Node 22+ and an npm installation. Missing provider
+sign-in is explained with an official CLI login next step; starting that browser
+login automatically is a subsequent increment. Setup saves the separate computer
+credential locally, builds the normal daemon config, and uses the existing internal
+MCP wiring. Optional registration for independent Claude Code/Codex sessions is now part of
+local setup; see [automatic client MCP setup](automatic-client-mcp.md).
+
+New setup writes task access and scheduled work off unless selected. Folder/repo
+access stays off. `scheduledWork` is a master config switch in this slice; the mobile
+settings editor does not yet expose it. Existing config defaults preserve previous
+schedules. Credentials currently use restricted-permission local files; migration to
+OS credential vaults and Windows ACL acceptance remain on the delivery task.
+
+After finishing, the CLI starts the existing daemon in the foreground. The final
+screen says that Lucidity is starting and asks the user to confirm readiness on the
+phone; it does not equate saved config with a live connection. Windows background
+startup and signed installers remain necessary for the intended everyday experience.

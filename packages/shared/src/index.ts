@@ -1,4 +1,5 @@
 // Constants
+export { setupPage, setupStyles, setupMark, setupIllustration, escapeSetupHtml } from './setupAppearance.js';
 export {
   TASK_STATUS,
   TASK_STATUS_VALUES,

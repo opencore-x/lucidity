@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { verifyClientMcp } from './client-mcp-npm.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const manifest = JSON.parse(readFileSync(join(root, 'npm/package.json'), 'utf8'));
@@ -59,6 +60,18 @@ try {
   const require = createRequire(join(installed, 'package.json'));
   const help = execFileSync(process.execPath, [cli, '--help'], { cwd: consumer, encoding: 'utf8' });
   assert.match(help, /Run the MCP server over stdio/);
+  assert.match(help, /Open guided computer setup/);
+  const { createSetupServer } = await import(pathToFileURL(join(installed, 'dist/setup/server.js')).href);
+  const setup = await createSetupServer({ directory: join(consumer, 'setup-check') });
+  try {
+    const response = await fetch(setup.origin);
+    assert.equal(response.status, 200);
+    assert.match(await response.text(), /Let’s get connected/);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+  } finally {
+    setup.server.closeAllConnections();
+    await new Promise((resolve) => setup.server.close(resolve));
+  }
   assert.equal(execFileSync(process.execPath, [cli, '--version'], { cwd: consumer, encoding: 'utf8' }).trim(), manifest.version);
   const { cliEntry } = await import(pathToFileURL(join(installed, 'dist/install.js')).href);
   // This is the entry written by the macOS installer. A shortcut straight to
@@ -130,6 +143,7 @@ try {
   assert.match(JSON.parse(readFileSync(join(dirname(mcpRequire.resolve('#lucidity-zod')), 'package.json'), 'utf8')).version, /^3\./);
   const { Client } = await import(pathToFileURL(mcpRequire.resolve('@modelcontextprotocol/sdk/client/index.js')).href);
   const { StdioClientTransport } = await import(pathToFileURL(mcpRequire.resolve('@modelcontextprotocol/sdk/client/stdio.js')).href);
+  await verifyClientMcp({ installed, consumer, Client, StdioClientTransport });
   for (const args of [[cli, 'mcp'], [join(installed, 'bin/mcp.js')]]) {
     const client = new Client({ name: 'lucidity-release-check', version: '1.0.0' });
     const transport = new StdioClientTransport({

@@ -8,6 +8,7 @@ import {
   type ComputerRuntime,
 } from '@lucidity/shared';
 import { computerStore, type ComputerStore } from './computers.js';
+import { trackCredential, credentialEpoch } from './credentialSockets.js';
 
 /**
  * Resolves a handshake to a userId (or null to reject). The default uses the
@@ -154,6 +155,7 @@ export function createRoomHandler(
     }
   };
   return upgradeWebSocket(async (c) => {
+    const epoch = credentialEpoch();
     const user = await authenticate(c);
     const userId = user?.id ?? null; // null → closed in onOpen with a policy code
     const role = roleFromQuery(c.req.query('role'));
@@ -204,6 +206,16 @@ export function createRoomHandler(
         if (!role) {
           ws.close(4400, 'role query must be "phone" or "daemon"');
           return;
+        }
+        const credential = c.req.header('Authorization')?.slice(7);
+        if (credential?.startsWith('luc_pc_')) {
+          trackCredential(credential, ws.raw);
+          // A revocation during authentication requires a fresh handshake. Keep
+          // onOpen synchronous so the daemon's immediate hello is never dropped.
+          if (epoch !== credentialEpoch()) {
+            ws.close(4401, 'Computer disconnected');
+            return;
+          }
         }
         // Turned away because another device holds the room: `join` has already told it so
         // and closed it, so it never becomes this room's peer — no replay, no presence, and
