@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { verifyClientMcp } from './client-mcp-npm.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const manifest = JSON.parse(readFileSync(join(root, 'npm/package.json'), 'utf8'));
@@ -142,6 +143,7 @@ try {
   assert.match(JSON.parse(readFileSync(join(dirname(mcpRequire.resolve('#lucidity-zod')), 'package.json'), 'utf8')).version, /^3\./);
   const { Client } = await import(pathToFileURL(mcpRequire.resolve('@modelcontextprotocol/sdk/client/index.js')).href);
   const { StdioClientTransport } = await import(pathToFileURL(mcpRequire.resolve('@modelcontextprotocol/sdk/client/stdio.js')).href);
+  await verifyClientMcp({ installed, consumer, Client, StdioClientTransport });
   for (const args of [[cli, 'mcp'], [join(installed, 'bin/mcp.js')]]) {
     const client = new Client({ name: 'lucidity-release-check', version: '1.0.0' });
     const transport = new StdioClientTransport({

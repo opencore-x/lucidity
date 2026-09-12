@@ -47,6 +47,7 @@ import { resolveRepo } from './coding/repos.js';
 import { watchBranches } from './coding/branchWatch.js';
 import { sweepStaleRequests } from './sweepStale.js';
 import { runSetup } from './setup/server.js';
+import { runClientSetup } from './mcp/clients.js';
 
 const KNOWN_JOBS = ['briefing', 'weekly-review', 'extraction'] as const;
 
@@ -85,6 +86,10 @@ function parseArgs(argv: string[]): CliArgs {
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  if (args.command === 'setup-mcp') {
+    await runClientSetup(process.argv.slice(3));
+    return;
+  }
   if (args.command === 'setup') {
     if (!(await runSetup())) return;
     args.command = undefined;

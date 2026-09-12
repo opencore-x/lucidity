@@ -18,6 +18,15 @@ It also provides the `lucidity-daemon` and `lucidity-mcp` commands.
 
 ## MCP server
 
+After connecting your account with `lucidity setup`, select **Use Lucidity in
+Claude Code** and/or **Use Lucidity in Codex** to add the tools automatically.
+For an already configured computer, run `lucidity setup` again for the app choices,
+or run `lucidity setup-mcp` to connect detected clients. No token copying is needed.
+Open a new client session afterward and approve any tool permissions it requests.
+See [automatic setup and recovery](https://github.com/opencore-x/lucidity/blob/main/docs/automatic-client-mcp.md).
+
+### Manual setup for other MCP clients
+
 Generate an API key in the Lucidity app under **Settings → API Key**. Configure
 your MCP client to launch `lucidity mcp` with that key in `LUCIDITY_API_KEY`.
 For clients using JSON configuration:
