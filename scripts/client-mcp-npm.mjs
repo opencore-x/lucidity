@@ -58,10 +58,12 @@ export async function verifyClientMcp({ installed, consumer, Client, StdioClient
         await client.connect(transport);
         const { tools } = await client.listTools();
         assert.ok(tools.some(t => t.name === 'list_tasks'));
+        assert.equal(tools.find(t => t.name === 'list_tasks').annotations?.readOnlyHint, true);
         assert.ok(!tools.some(t => t.name === 'remember'));
         const tasks = await client.callTool({ name: 'list_tasks', arguments: {} });
         assert.notEqual(tasks.isError, true);
         const notes = await client.callTool({ name: 'list_notes', arguments: {} });
+        assert.equal(notes.isError, true);
         assert.match(JSON.stringify(notes), /Notes are not configured/);
         assert.ok(!stderr.includes(activeKey));
         if (pass === 1) {
