@@ -1,5 +1,10 @@
+import { useRouter } from 'expo-router';
+import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
+import { useComputerDraftStore } from '@/stores/computerDraftStore';
+import { getSharedRoomClient } from '@/lib/roomClient';
 import * as React from 'react';
 import {
+  Alert,
   Animated,
   AppState,
   Easing,
@@ -216,9 +221,14 @@ export type ComposerVoice = {
 export const LucidComposer = React.forwardRef<
   LucidComposerHandle,
   {
+    feature?: 'ask' | 'code' | 'conduct';
+    provider?: 'claude' | 'codex';
+    supportsImages?: boolean;
+    draftKey?: string;
     placeholder: string;
     onSubmit: (text: string, images?: ComposerImage[]) => void;
     onStop?: () => void;
+    onSteer?: (text: string) => Promise<void>;
     disabled?: boolean;
     voice?: ComposerVoice;
     /** Fires on every text change — typed, prefilled via `setText`, or cleared on send — so a
@@ -229,9 +239,29 @@ export const LucidComposer = React.forwardRef<
     role?: ModelRole;
   }
 >(function LucidComposer(
-  { placeholder, onSubmit, onStop, disabled = false, voice, onChangeText, role = 'chat' },
+  {
+    placeholder,
+    onSubmit,
+    onStop,
+    onSteer,
+    disabled = false,
+    voice,
+    onChangeText,
+    role = 'chat',
+    feature = role === 'chat' ? 'ask' : 'code',
+    provider,
+    supportsImages = true,
+    draftKey = role === 'chat' ? 'chat' : 'code',
+  },
   ref
 ) {
+  const router = useRouter();
+  const availability = useComputerAvailability(feature, provider);
+  const computer = useComputerStore((s) => s.presence?.computer);
+  const queuedFor = useComputerDraftStore((s) => s.drafts[draftKey]?.queuedFor);
+  const draftsHydrated = useComputerDraftStore((s) => s.hydrated);
+  const draftAccount = useComputerDraftStore((s) => s.account);
+  const draftRestored = useComputerDraftStore((s) => s.drafts[draftKey]?.restoredAt);
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const dark = scheme === 'dark';
@@ -261,7 +291,28 @@ export const LucidComposer = React.forwardRef<
   const hasContent = hasText || images.length > 0;
   // Held in a ref so the imperative handle's stable closures always call the latest callback.
   const onChangeTextRef = React.useRef(onChangeText);
-  onChangeTextRef.current = onChangeText;
+  onChangeTextRef.current = (text) => {
+    const store = useComputerDraftStore.getState();
+    store.put(draftKey, { ...store.drafts[draftKey], text, images });
+    onChangeText?.(text);
+  };
+  React.useEffect(() => {
+    if (!draftsHydrated) return;
+    const draft = useComputerDraftStore.getState().drafts[draftKey];
+    const text = draft?.text ?? '';
+    valueRef.current = text;
+    setValue(text);
+    setHasText(text.trim().length > 0);
+    setImages(draft?.images ?? []);
+  }, [draftKey, draftsHydrated, draftAccount, draftRestored]);
+  const queueDraft = () => {
+    if (computer)
+      useComputerDraftStore
+        .getState()
+        .put(draftKey, { text: valueRef.current, images, queuedFor: computer.id });
+  };
+  const cancelQueuedDraft = () =>
+    useComputerDraftStore.getState().put(draftKey, { text: valueRef.current, images });
 
   /** Where a programmatic write wants the caret, applied by the effect below once the commit
    *  carrying that text has actually reached the field. */
@@ -275,9 +326,17 @@ export const LucidComposer = React.forwardRef<
 
   const addImages = (picked: ComposerImage[]) => {
     if (!picked.length) return;
-    setImages((prev) => [...prev, ...picked].slice(0, MAX_IMAGES));
+    const next = [...images, ...picked].slice(0, MAX_IMAGES);
+    setImages(next);
+    const store = useComputerDraftStore.getState();
+    store.put(draftKey, { ...store.drafts[draftKey], text: valueRef.current, images: next });
   };
-  const removeImage = (uri: string) => setImages((prev) => prev.filter((i) => i.uri !== uri));
+  const removeImage = (uri: string) => {
+    const next = images.filter((i) => i.uri !== uri);
+    setImages(next);
+    const store = useComputerDraftStore.getState();
+    store.put(draftKey, { ...store.drafts[draftKey], text: valueRef.current, images: next });
+  };
 
   // Remaining free slots (per-turn cap). Drives the picker limit and greys the trigger.
   const remaining = MAX_IMAGES - images.length;
@@ -292,7 +351,7 @@ export const LucidComposer = React.forwardRef<
         Math.min(THUMB, Math.floor((windowWidth - 32 - (images.length - 1) * 8) / images.length))
       )
     : THUMB;
-  const attachDisabled = disabled || remaining <= 0;
+  const attachDisabled = disabled || !supportsImages || remaining <= 0;
 
   // Whether the attach menu offers Paste — the menu is declarative, so the clipboard state has to
   // live in React rather than be probed in a tap handler. Refreshed on mount, on any foregrounded
@@ -330,7 +389,9 @@ export const LucidComposer = React.forwardRef<
     },
   }));
 
+  const steeringRef = React.useRef(false);
   const submit = () => {
+    if (steeringRef.current) return;
     if (canStop) {
       onStop?.();
       return;
@@ -338,12 +399,71 @@ export const LucidComposer = React.forwardRef<
     const v = valueRef.current.trim();
     // Send on text OR attachments — an image with no caption is a valid "look at this".
     if ((!v && images.length === 0) || disabled) return;
-    onSubmit(v, images.length ? images : undefined);
-    valueRef.current = '';
-    setValue('');
-    setHasText(false);
-    setImages([]);
-    onChangeTextRef.current?.(''); // sent → the saved draft clears with the field
+    if (images.length && !supportsImages) {
+      Alert.alert(
+        'Images are not supported here yet',
+        'Remove the attachments or keep this draft for a compatible chat.'
+      );
+      return;
+    }
+    const current = getSharedRoomClient()?.availability(feature, provider) ?? availability;
+    if (!current.canSend) {
+      Alert.alert(current.title, current.detail, [
+        { text: 'Keep editing', style: 'cancel' },
+        ...(current.state === 'offline' && computer
+          ? [{ text: 'Queue for this computer', onPress: queueDraft }]
+          : []),
+        { text: 'Connection details', onPress: () => router.push('/connect-computer') },
+      ]);
+      return;
+    }
+    if (queuedFor && queuedFor !== computer?.id) {
+      Alert.alert(
+        'Computer changed',
+        'Cancel this queued draft and review it before sending to another computer.'
+      );
+      return;
+    }
+    const clear = () => {
+      // A correction can take a moment to acknowledge. Keep anything typed meanwhile.
+      if (valueRef.current.trim() !== v) return;
+      valueRef.current = '';
+      setValue('');
+      setHasText(false);
+      setImages([]);
+      onChangeTextRef.current?.('');
+      useComputerDraftStore.getState().put(draftKey, { text: '' });
+    };
+    const queue = () => {
+      onSubmit(v, images.length ? images : undefined);
+      clear();
+    };
+    if (onSteer && v && !images.length) {
+      Alert.alert(
+        'A turn is running',
+        'Queue this message for later, or send it as a correction to the current turn.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Queue next message', onPress: queue },
+          {
+            text: 'Correct current turn',
+            onPress: () => {
+              steeringRef.current = true;
+              void onSteer(v)
+                .then(clear, (error: unknown) => {
+                  Alert.alert(
+                    'Correction not accepted',
+                    error instanceof Error ? error.message : 'Try queuing the message instead.'
+                  );
+                })
+                .finally(() => {
+                  steeringRef.current = false;
+                });
+            },
+          },
+        ]
+      );
+    } else queue();
   };
 
   // The mic that opens a session: offered while the field is empty and no reply is streaming.
@@ -374,6 +494,26 @@ export const LucidComposer = React.forwardRef<
           backgroundColor: SURFACES[scheme].cardRaised,
         },
       ]}>
+      <Pressable accessibilityRole="button" onPress={() => router.push('/connect-computer')}>
+        <Text selectable style={{ color: accent, fontSize: 13 }}>
+          {availability.title}
+        </Text>
+        {!availability.canSend ? (
+          <Text selectable style={{ color: MUTED_GRAY, fontSize: 12 }}>
+            {availability.detail}
+          </Text>
+        ) : null}
+      </Pressable>
+      {queuedFor ? (
+        <View style={{ gap: 6 }}>
+          <Text selectable style={{ color: MUTED_GRAY }}>
+            Queued draft · review and tap Send when ready. It will not send automatically.
+          </Text>
+          <Pressable accessibilityRole="button" onPress={cancelQueuedDraft}>
+            <Text style={{ color: accent }}>Cancel queue · keep draft</Text>
+          </Pressable>
+        </View>
+      ) : null}
       {images.length > 0 ? (
         // Attached-photo strip above the field: each thumbnail carries a corner ✕ to drop it.
         <View style={styles.thumbRow}>
@@ -477,7 +617,7 @@ export const LucidComposer = React.forwardRef<
               sheet. Muted, inert placeholder until config loads or when the daemon is offline. */}
           <Pressable
             onPress={() => {
-              if (daemonConfig) openModelSheet(role);
+              openModelSheet(role);
             }}
             accessibilityRole="button"
             accessibilityLabel="Model and effort"

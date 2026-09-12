@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto';
 import { db } from './db.js';
-import { apiKeys, users, eq, and, sql } from '@lucidity/db';
+import {
+  apiKeys,
+  computerCredentials,
+  users,
+  eq,
+  and,
+  sql,
+} from '@lucidity/db';
 
 const LAST_USED_THROTTLE_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -10,6 +17,27 @@ export function hashApiKey(rawKey: string): string {
 
 export async function getUserByApiKey(rawKey: string) {
   const hash = hashApiKey(rawKey);
+
+  if (rawKey.startsWith('luc_pc_')) {
+    const [row] = await db
+      .select({ user: users, credential: computerCredentials })
+      .from(computerCredentials)
+      .innerJoin(users, eq(computerCredentials.userId, users.id))
+      .where(eq(computerCredentials.keyHash, hash));
+    if (!row) return null;
+    if (
+      !row.credential.lastUsedAt ||
+      Date.now() - row.credential.lastUsedAt.getTime() > LAST_USED_THROTTLE_MS
+    ) {
+      void db
+        .update(computerCredentials)
+        .set({ lastUsedAt: new Date() })
+        .where(eq(computerCredentials.id, row.credential.id))
+        .execute()
+        .catch(() => {});
+    }
+    return row.user;
+  }
 
   const result = await db
     .select({

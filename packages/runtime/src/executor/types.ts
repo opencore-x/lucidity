@@ -1,8 +1,4 @@
-/**
- * A base64 image attached to a run (a vision input). Sent to `claude -p` as a
- * stream-json content block — exactly like a pasted image in interactive Claude
- * Code — and never written to disk, so the conversational deny-list stays intact.
- */
+/** An inline image input. Adapters send it without writing a temporary file. */
 export interface ExecutorImage {
   /** IANA media type Anthropic vision accepts: `image/jpeg | image/png | image/gif | image/webp`. */
   mediaType: string;
@@ -10,18 +6,26 @@ export interface ExecutorImage {
   dataBase64: string;
 }
 
+export type AgentProvider = 'claude' | 'codex';
+export interface ExecutorApproval {
+  id: string;
+  toolName: string;
+  toolInput: Record<string, unknown>;
+  cwd?: string;
+}
+export type ExecutorModel = import('@lucidity/shared').AgentModelOption;
+
 export interface ExecutorRunInput {
-  /** The main prompt (passed to `claude -p "<userPrompt>"`). */
+  /** Lucidity request identity, used for live controls; unrelated to provider session IDs. */
+  requestId?: string;
+  /** Interactive callers can provide a permission surface. Absent means deny. */
+  onApproval?: (approval: ExecutorApproval) => Promise<boolean>;
+
+  /** The main user prompt. */
   userPrompt: string;
-  /** System prompt appended to the engine's default (`--append-system-prompt`). */
+  /** Instructions appended to the engine's defaults. */
   systemPrompt?: string;
-  /**
-   * Vision inputs. When present the run switches to `--input-format stream-json`
-   * and the prompt + images are sent as one user message with content blocks
-   * (image blocks first, then the text), just like a pasted image in interactive
-   * Claude Code. Nothing touches the filesystem, so a conversational run keeps its
-   * file/shell deny-list. Absent (the common case) → today's plain-text stdin path.
-   */
+  /** Inline vision inputs, sent with the text as one user message. */
   images?: ExecutorImage[];
   /** Model alias or full id (`--model`). Falls back to the executor default. */
   model?: string;
@@ -50,7 +54,7 @@ export interface ExecutorRunInput {
   resume?: string;
   /** Working directory for the run (the target repo for a coding turn, M7). */
   cwd?: string;
-  /** Permission mode (`--permission-mode`), e.g. `"auto"` for agentic coding runs (M7). */
+  /** Compatibility policy names; each adapter maps them to native permissions. */
   permissionMode?:
     | 'default'
     | 'acceptEdits'
@@ -63,6 +67,7 @@ export interface ExecutorRunInput {
 
 /** Streaming event from {@link AgentExecutor.runStream}. */
 export type ExecutorStreamEvent =
+  | { type: 'session'; sessionId: string }
   | { type: 'delta'; text: string }
   | { type: 'tool_call'; name: string; phase: 'start' | 'end' }
   | { type: 'done'; text: string; sessionId?: string; costUsd?: number };
@@ -76,15 +81,19 @@ export interface ExecutorResult {
   costUsd?: number;
 }
 
-/**
- * The one seam between Lucid's brain (prompt assembly) and the underlying model
- * engine. Free tier = {@link import('./claudeCode.js').ClaudeCodeExecutor}
- * (`claude --print` on the user's subscription). Later: an Anthropic-SDK executor
- * (Pro) and a Codex executor (platform-risk hedge) — same prompts, different engine.
- */
+/** Shared model-engine boundary for local subscription adapters and other hosts. */
 export interface AgentExecutor {
   /** Stable id for logs, e.g. `"claude-code"`. */
   readonly name: string;
+  /** Strict providers report resume failures instead of silently starting memoryless. */
+  readonly strictResume?: boolean;
+  /** Resolves once input is accepted by the provider transport. */
+  steer?(requestId: string, text: string): Promise<void>;
+  /** Interrupt a turn owned by this adapter, including conductor workers. */
+  interrupt?(requestId: string): Promise<boolean>;
+  models?(): Promise<ExecutorModel[]>;
+  dispose?(): Promise<void>;
+
   run(input: ExecutorRunInput): Promise<ExecutorResult>;
   /** Optional token-streaming variant for interactive chat. */
   runStream?(input: ExecutorRunInput): AsyncIterable<ExecutorStreamEvent>;

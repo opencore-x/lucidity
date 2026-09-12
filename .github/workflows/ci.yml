@@ -56,6 +56,8 @@ jobs:
 
       # Turbo builds shared/db (their .d.ts) before typechecking the packages that import them,
       # then only re-runs the packages an actual change touched.
+      - run: pnpm --filter @lucidity/runtime check-runtime-pins
+
       - run: pnpm check-types
 
       - run: pnpm lint

@@ -48,6 +48,8 @@ type Api = { request<T>(endpoint: string, options?: RequestInit): Promise<T> };
 export interface RunConductTurnDeps {
   repos: RepoEntry[];
   executor: AgentExecutor;
+  onWorkerApproval?: (requestId: string, approval: import('@lucidity/runtime').ExecutorApproval) => Promise<boolean>;
+  onEnd?: (requestId: string) => void;
   send: (obj: unknown) => void;
   signal?: AbortSignal;
   model?: string;
@@ -203,6 +205,7 @@ async function planPhase(
   let sessionId: string | undefined;
   try {
     for await (const ev of deps.executor.runStream!({
+      requestId: req.id,
       userPrompt: buildConductPlanPrompt(req.prompt),
       cwd: repoRoot,
       // Auto mode lets the lead READ the repo (ls/grep/cat) to inform the split; a mutating
@@ -216,7 +219,9 @@ async function planPhase(
       resume: req.resume,
       signal: deps.signal,
     })) {
-      if (ev.type === 'delta') {
+      if (ev.type === 'session') {
+        deps.send({ type: 'session', requestId: req.id, sessionId: ev.sessionId });
+      } else if (ev.type === 'delta') {
         text += ev.text;
         deps.send({ type: 'delta', requestId: req.id, text: ev.text });
       } else if (ev.type === 'tool_call') {
@@ -314,12 +319,14 @@ async function runPhase(
     // so we forward them verbatim — the phone routes them to the worker's lane through the
     // existing code-turn rendering. We only peek to capture the diff size and any error.
     let sawError = false;
+    let wasCancelled = false;
     const workerSend = (obj: unknown) => {
       const o = obj as { type?: string; diff?: string };
       if (o?.type === 'code_result' && typeof o.diff === 'string') {
         diffStats.set(w.workerId, diffStat(o.diff));
       }
       if (o?.type === 'error') sawError = true;
+      if (o?.type === 'cancelled') { wasCancelled = true; sawError = true; }
       deps.send(obj);
     };
 
@@ -334,6 +341,7 @@ async function runPhase(
         {
           repos: deps.repos,
           executor: deps.executor,
+          onApproval: deps.onWorkerApproval ? (approval) => deps.onWorkerApproval!(w.workerId, approval) : undefined,
           send: workerSend,
           signal: deps.signal,
           model: deps.model,
@@ -343,11 +351,11 @@ async function runPhase(
       );
     } catch (err) {
       if (!isAbortError(err)) sawError = true;
-    }
+    } finally { deps.onEnd?.(w.workerId); }
 
     if (sawError) {
       failed.add(w.workerId);
-      emitStatus(w.workerId, 'failed');
+      emitStatus(w.workerId, 'failed', wasCancelled ? { detail: 'Stopped' } : undefined);
       await sync(w.workerId, 'failed');
     } else {
       emitStatus(w.workerId, 'review', { diffStat: diffStats.get(w.workerId) });

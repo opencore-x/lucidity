@@ -1,0 +1,225 @@
+import { z } from 'zod';
+
+/** Additive v1 contract. Feature names, not app release numbers, gate operations. */
+export const COMPUTER_PROTOCOL = 1;
+export const ComputerSchema = z.object({
+  id: z.string().min(1).max(128),
+  name: z.string().min(1).max(120),
+  pairedAt: z.string().datetime(),
+  lastSeenAt: z.string().datetime(),
+});
+export type Computer = z.infer<typeof ComputerSchema>;
+export const ProviderHealthSchema = z.object({
+  auth: z.enum(['unknown', 'checking', 'authenticated', 'login_required']),
+  allowance: z.enum(['unknown', 'available', 'exhausted']),
+  // Only safe, actionable descriptions; never raw provider errors or credentials.
+  problem: z.enum(['login', 'allowance', 'unavailable']).optional(),
+  checkedAt: z.string().datetime().optional(),
+});
+export type ProviderHealth = z.infer<typeof ProviderHealthSchema>;
+export type ComputerProvider = 'claude' | 'codex';
+export const ComputerRuntimeSchema = z.object({
+  protocol: z.number().int().positive(),
+  features: z.array(z.string().max(80)).max(64),
+  permissions: z.array(z.string().max(80)).max(64),
+  providers: z.object({
+    claude: ProviderHealthSchema,
+    codex: ProviderHealthSchema,
+  }),
+  defaults: z.object({
+    chat: z.enum(['claude', 'codex']),
+    code: z.enum(['claude', 'codex']),
+  }),
+});
+export type ComputerRuntime = z.infer<typeof ComputerRuntimeSchema>;
+export const ComputerHelloSchema = z.object({
+  type: z.literal('computer_hello'),
+  id: z.string().min(1).max(128),
+  name: z.string().trim().min(1).max(120),
+  runtime: ComputerRuntimeSchema,
+});
+export const ComputerPresenceSchema = z.object({
+  type: z.literal('presence'),
+  readOnly: z.boolean().optional(),
+  daemonConnected: z.boolean(),
+  machine: z.string().nullable().optional(),
+  // Undefined means an older relay or failed lookup; null means verified never paired.
+  computer: ComputerSchema.nullable().optional(),
+  runtime: ComputerRuntimeSchema.nullable().optional(),
+});
+export type ComputerPresence = z.infer<typeof ComputerPresenceSchema>;
+export type ComputerFeature =
+  | 'ask'
+  | 'code'
+  | 'conduct'
+  | 'briefing'
+  | 'attention'
+  | 'models'
+  | 'steer'
+  | 'permission'
+  | 'pull'
+  | 'repos'
+  | 'prs'
+  | 'clone'
+  | 'getConfig'
+  | 'setConfig'
+  | 'journal'
+  | 'incident'
+  | 'voice-diag'
+  | 'cancel';
+export type Availability = {
+  state:
+    | 'checking'
+    | 'network'
+    | 'never_paired'
+    | 'offline'
+    | 'update'
+    | 'permission'
+    | 'provider'
+    | 'ready';
+  title: string;
+  detail: string;
+  canSend: boolean;
+};
+export const INFERENCE_FEATURES = new Set<string>([
+  'ask',
+  'code',
+  'conduct',
+  'briefing',
+  'attention',
+]);
+export function computerAvailability(
+  presence: ComputerPresence | null,
+  network: 'checking' | 'online' | 'offline',
+  feature: string = 'ask',
+  provider?: ComputerProvider,
+): Availability {
+  const blocked = (
+    state: Availability['state'],
+    title: string,
+    detail: string,
+  ): Availability => ({ state, title, detail, canSend: false });
+  if (network === 'offline')
+    return blocked(
+      'network',
+      'Cannot reach Lucidity',
+      'Check your phone’s connection. Computer and provider status cannot be refreshed. Your draft and saved output stay here.',
+    );
+  if (network === 'checking' || !presence)
+    return blocked(
+      'checking',
+      'Checking connection…',
+      'Your draft stays editable while Lucidity checks availability.',
+    );
+  if (!presence.daemonConnected) {
+    if (presence.computer === null)
+      return blocked(
+        'never_paired',
+        'Connect a computer',
+        'Optional: add AI conversations, local files, coding, and scheduled agent work. Tasks, projects, collaboration, and journal storage work through Lucidity without a computer.',
+      );
+    if (!presence.computer)
+      return blocked(
+        'checking',
+        'Computer status unknown',
+        'Reconnect to check whether a computer has been connected to this account.',
+      );
+    return blocked(
+      'offline',
+      `${presence.computer.name} is offline`,
+      `Last seen ${presence.computer.lastSeenAt}. Open Lucidity on that computer when you want to run AI work. Your draft and saved output stay here.`,
+    );
+  }
+  if (
+    presence.readOnly &&
+    !['pull', 'getConfig', 'models', 'repos', 'prs', 'journal'].includes(
+      feature,
+    )
+  )
+    return blocked(
+      'permission',
+      'Observing another device',
+      'Saved and live output are available here. Choose Use here before sending requests or approval decisions.',
+    );
+  const runtime = presence.runtime;
+  if (
+    !runtime ||
+    runtime.protocol !== COMPUTER_PROTOCOL ||
+    !runtime.features.includes(feature)
+  )
+    return blocked(
+      'update',
+      'Computer update required',
+      `Update Lucidity on ${presence.computer?.name ?? presence.machine ?? 'your computer'} to use this feature. Other compatible features remain available.`,
+    );
+  if (
+    ['code', 'conduct', 'repos', 'prs'].includes(feature) &&
+    !runtime.permissions.includes('coding')
+  )
+    return blocked(
+      'permission',
+      'Workspace access required',
+      'Add an approved repository on your computer before using coding features.',
+    );
+  if (feature === 'clone' && !runtime.permissions.includes('clone'))
+    return blocked(
+      'permission',
+      'Workspace access required',
+      'Configure a workspace folder on your computer before cloning repositories.',
+    );
+  if (INFERENCE_FEATURES.has(feature)) {
+    const selected =
+      provider ?? runtime.defaults[feature === 'ask' ? 'chat' : 'code'];
+    const health = runtime.providers[selected];
+    const label = selected === 'claude' ? 'Claude' : 'Codex';
+    if (health.auth === 'login_required' || health.problem === 'login')
+      return blocked(
+        'provider',
+        `${label} needs sign-in`,
+        `Sign in to ${label} on your computer, then retry the provider check. Your provider choice and draft are kept.`,
+      );
+    if (health.allowance === 'exhausted' || health.problem === 'allowance')
+      return blocked(
+        'provider',
+        `${label} allowance used up`,
+        `Check your ${label} subscription limits on your computer. Retry after allowance resets. Your provider choice and draft are kept.`,
+      );
+    if (health.auth !== 'authenticated' || health.problem)
+      return blocked(
+        'provider',
+        `${label} needs a check`,
+        `Check ${label} on your computer, then retry. Lucidity has not confirmed that this provider is ready.`,
+      );
+    return {
+      state: 'ready',
+      title: `${label} connected`,
+      detail:
+        health.allowance === 'available'
+          ? 'Ready to send. Provider limits can change.'
+          : 'Sign-in checked. Remaining inference allowance is unknown; sending uses your subscription.',
+      canSend: true,
+    };
+  }
+  return {
+    state: 'ready',
+    title: 'Computer connected',
+    detail: 'This feature is available.',
+    canSend: true,
+  };
+}
+
+/** Session affinity can be read in RN without importing Node Buffer. Legacy IDs are Claude. */
+export function sessionProvider(resume?: string): ComputerProvider | undefined {
+  if (!resume) return undefined;
+  if (!resume.startsWith('lucidity-session:')) return 'claude';
+  try {
+    const encoded = resume
+      .slice('lucidity-session:'.length)
+      .replace(/-/g, '+')
+      .replace(/_/g, '/');
+    const session = JSON.parse(atob(encoded));
+    return session.provider === 'codex' ? 'codex' : 'claude';
+  } catch {
+    return undefined;
+  }
+}

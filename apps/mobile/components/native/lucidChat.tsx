@@ -9,6 +9,7 @@ import {
   ScrollView as RNScrollView,
   useWindowDimensions,
   Keyboard,
+  Alert,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { speakAloud, speakAndDiagnose, stopAloud, useAloudSpeaking } from '@/lib/voice/tts/speaker';
@@ -73,6 +74,8 @@ import {
   toolLineLabel,
   turnStatusText,
   promptFor,
+  useCodeColumn,
+  TRANSCRIPT_INSET,
   type ToolMark,
   type EmptyNote,
 } from './lucidChatShared';
@@ -85,7 +88,7 @@ import {
 import type { ModelRole } from '@/stores/daemonConfigStore';
 import { useTabBarStore } from '@/stores/tabBarStore';
 import { COLORS } from '@/lib/theme';
-import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
+import { getSharedRoomClient } from '@/lib/roomClient';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { scheduleOnUI } from 'react-native-worklets';
@@ -238,8 +241,8 @@ const REVEAL_DIVISOR = 5;
  * Smoothly reveal `target` a frame at a time while a reply streams, decoupling the on-screen
  * cadence from the lumpy arrival of tokens. Only a reply that is already streaming when this bubble
  * mounts animates — a settled/historical bubble shows its full text at once, so reopening a
- * transcript never re-types it. Once the turn settles, the loop drains whatever is left, syncs the
- * final text exactly (covers onDone swapping in the full transcript), and stops.
+ * transcript never re-types it. Interrupted and settled replies show all saved text immediately;
+ * resuming a stream restarts the reveal loop.
  */
 function useRevealedText(target: string, streaming: boolean): string {
   const animatedRef = React.useRef(streaming);
@@ -251,7 +254,7 @@ function useRevealedText(target: string, streaming: boolean): string {
   targetRef.current = target;
   streamingRef.current = streaming;
 
-  // The animating reply: one rAF loop for its whole lifetime, driven off refs.
+  // Restart the reveal loop when an interrupted turn resumes streaming.
   React.useEffect(() => {
     if (!animatedRef.current) return;
     let raf = 0;
@@ -273,7 +276,7 @@ function useRevealedText(target: string, streaming: boolean): string {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [streaming]);
 
   // A non-animating bubble mirrors its target verbatim whenever it changes.
   React.useEffect(() => {
@@ -284,7 +287,7 @@ function useRevealedText(target: string, streaming: boolean): string {
     }
   }, [target]);
 
-  return shown;
+  return streaming ? shown : target;
 }
 
 /** A read-only sheet that renders a message as fully selectable text, so any word or line
@@ -657,7 +660,11 @@ function TotalElapsedLabel({ secs }: { secs: number }) {
     <HStack modifiers={[fullWidthLeading]}>
       <Spacer />
       <UIText
-        modifiers={[foregroundStyle(MUTED), font({ size: 11, design: 'monospaced' }), opacity(0.28)]}>
+        modifiers={[
+          foregroundStyle(MUTED),
+          font({ size: 11, design: 'monospaced' }),
+          opacity(0.28),
+        ]}>
         {formatElapsed(secs)}
       </UIText>
     </HStack>
@@ -721,6 +728,44 @@ function DiffBlock({ diff, dark }: { diff: string; dark: boolean }) {
   );
 }
 
+function ApprovalCard({ approval }: { approval: NonNullable<AskMessage['approvals']>[number] }) {
+  const [pending, setPending] = React.useState(false);
+  const decide = async (decision: 'allow' | 'deny') => {
+    if (pending) return;
+    setPending(true);
+    try {
+      const client = getSharedRoomClient();
+      if (!client) throw new Error('Connect to Lucid to respond.');
+      await client.permission(approval.requestId, approval.id, decision);
+    } catch (error) {
+      Alert.alert(
+        'Permission not sent',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <VStack alignment="leading" spacing={8} modifiers={[padding({ all: 12 }), fullWidthLeading]}>
+      <UIText
+        modifiers={[
+          font({ size: 16, weight: 'semibold' }),
+        ]}>{`Allow ${approval.toolName}?`}</UIText>
+      {approval.cwd ? (
+        <UIText modifiers={[font({ size: 12 }), foregroundStyle(MUTED)]}>{approval.cwd}</UIText>
+      ) : null}
+      <UIText modifiers={[font({ size: 12, design: 'monospaced' })]}>
+        {JSON.stringify(approval.toolInput ?? {}, null, 2)}
+      </UIText>
+      <HStack spacing={24} modifiers={[disabled(pending)]}>
+        <Button label="Deny" onPress={() => void decide('deny')} />
+        <Button label="Allow once" onPress={() => void decide('allow')} />
+      </HStack>
+    </VStack>
+  );
+}
+
 const LucidBubble = React.memo(function LucidBubble({
   msg,
   dark,
@@ -731,7 +776,7 @@ const LucidBubble = React.memo(function LucidBubble({
   onResend?: (lucidId: string) => void;
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
-  const hasBody = !!msg.text || hasTools;
+  const hasBody = !!msg.text || hasTools || !!msg.approvals?.length;
   const working = msg.state === 'streaming';
   // A turn that ended abnormally (connection dropped, cut off, or a real error) — its partial
   // content is rendered normally (markdown), followed by a calm TurnStatus line.
@@ -806,6 +851,9 @@ const LucidBubble = React.memo(function LucidBubble({
   return (
     <CopyContextMenu text={copyText} speakText={msg.text || undefined} dark={dark}>
       <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading]}>
+        {working
+          ? msg.approvals?.map((approval) => <ApprovalCard key={approval.id} approval={approval} />)
+          : null}
         {msg.freshStart ? (
           // The daemon couldn't resume the prior session and answered fresh — this reply has no
           // memory of earlier turns. Say so plainly rather than let the context loss be silent.
@@ -1100,11 +1148,16 @@ function QueueStrip({
  * render as glass pills that prefill the composer on tap.
  */
 export function ChatSurface({
+  draftKey,
+  feature,
+  provider,
+  supportsImages,
   messages,
   emptyHint,
   emptyNote,
   placeholder,
   onSubmit,
+  onSteer,
   onStop,
   onChangeText,
   sending,
@@ -1122,6 +1175,10 @@ export function ChatSurface({
   readOnly = false,
   composerRole = 'chat',
 }: {
+  supportsImages?: boolean;
+  feature?: 'ask' | 'code' | 'conduct';
+  provider?: 'claude' | 'codex';
+  draftKey?: string;
   messages: AskMessage[];
   emptyHint: string;
   /** Teaching note above `emptyHint` on an empty transcript. Absent → nothing to teach. */
@@ -1129,6 +1186,7 @@ export function ChatSurface({
   /** Required unless `readOnly` — there's no composer to place it in. */
   placeholder?: string;
   onSubmit?: (text: string, images?: ComposerImage[]) => void;
+  onSteer?: (text: string) => Promise<void>;
   onStop?: () => void;
   /**
    * Render the transcript alone: no composer, no queue strip, no interrupt fabs (#326).
@@ -1329,8 +1387,7 @@ export function ChatSurface({
       // The fabs hide on any *user-driven* scroll motion and return on `idle`. `animating` is a
       // programmatic scroll (e.g. the bottom anchor pinning a new message), so it must NOT hide
       // them — otherwise every incoming reply would flick them away.
-      const scrolling =
-        phase === 'tracking' || phase === 'interacting' || phase === 'decelerating';
+      const scrolling = phase === 'tracking' || phase === 'interacting' || phase === 'decelerating';
       setFabHidden(scrolling);
       // The tab bar goes with them, the way iOS 26 minimizes a native one under a moving scroll
       // view. Only from a surface actually docked under the bar (`bottomInset`) — the read-only
@@ -1369,13 +1426,12 @@ export function ChatSurface({
     []
   );
 
-  const { width: windowWidth } = useWindowDimensions();
-  const largeScreen = useIsLargeScreen();
-  // On a wide iPad canvas, inset the transcript and composer into a centered readable column
-  // rather than letting text, diffs, and the input run the full ~1366pt width. `gutter` is the
-  // symmetric side inset that centers a READABLE_CONTENT_WIDTH column; it's 0 on a phone (and on
-  // a narrow Split View tile, where useIsLargeScreen() is false), so this is a no-op there.
-  const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
+  // On a wide iPad canvas, inset the transcript and composer into a centered column rather than
+  // letting text, diffs, and the input run the full ~1366pt width. `gutter` is the symmetric side
+  // inset that centers that column; it's 0 on a phone (and on a narrow Split View tile, where
+  // useIsLargeScreen() is false), so this is a no-op there. The board's pile reads the same hook
+  // for the column width it has to draw itself into.
+  const { gutter } = useCodeColumn();
 
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
@@ -1408,7 +1464,7 @@ export function ChatSurface({
             alignment="leading"
             modifiers={[
               frame({ maxWidth: Infinity }),
-              padding({ horizontal: 16 + gutter, top: topInset + 16 }),
+              padding({ horizontal: TRANSCRIPT_INSET + gutter, top: topInset + 16 }),
               scrollTargetLayout(),
               // Without this the tap only lands on the bubbles themselves — the gaps between them
               // and the tall reserved band below the last message (what the composer floats over)
@@ -1645,9 +1701,14 @@ export function ChatSurface({
                 ref={composerRef!}
                 placeholder={placeholder ?? ''}
                 onSubmit={onSubmit ?? (() => {})}
+                onSteer={sending ? onSteer : undefined}
                 onChangeText={onChangeText}
                 voice={voice}
                 role={composerRole}
+                feature={feature}
+                draftKey={draftKey}
+                provider={provider}
+                supportsImages={supportsImages}
               />
             </VStack>
           </VStack>

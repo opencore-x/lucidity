@@ -19,9 +19,8 @@ import {
   ICON_STROKE_WIDTH,
   PILL_BORDER_RADIUS,
   PILL_HEIGHT,
-  PILL_WIDTH,
   TRIGGER_CHEVRON_SIZE,
-} from './constants';
+} from './theme';
 
 /**
  * One slot in the pill (GH #96). Ported from the reference.
@@ -42,7 +41,8 @@ interface TabIconProps {
   index: number;
   icon: LucideIcon;
   /** Only the circle slot passes this, and only on a menu-only route: the destination's icon, which
-   *  the trigger wears beside its chevron in a widened capsule. See TabBarPill / OVERFLOW_ICONS. */
+   *  the trigger wears beside its chevron in a widened capsule. See TabBarPill and
+   *  resolveActiveSlot in LucidTabBar. */
   overflowIcon?: LucideIcon;
   label: string;
   isActive: boolean;
@@ -52,6 +52,9 @@ interface TabIconProps {
   /** This slot's centre x — the glow seeds here and the icon collapses toward the pill centre from
    *  here. A prop rather than a constant lookup because the row re-spaces when a slot is hidden. */
   centerX: number;
+  /** The pill's live width, so the collapse-to-centre lands on the centre the slots were actually
+   *  spaced against. Comes off `SlotGeometry` rather than a constant — it moves on a rotation. */
+  pillWidth: number;
   triggerWidth: number;
   pillPressed: SharedValue<number>;
   touchX: SharedValue<number>;
@@ -70,6 +73,7 @@ export default function TabIcon({
   menuProgress,
   isCircle,
   centerX,
+  pillWidth,
   triggerWidth,
   pillPressed,
   touchX,
@@ -128,7 +132,7 @@ export default function TabIcon({
   const iconAnimatedStyle = useAnimatedStyle(() => {
     const mp = menuProgress.get();
     if (mp > 0.01) {
-      const toCenter = PILL_WIDTH / 2 - centerX;
+      const toCenter = pillWidth / 2 - centerX;
       return {
         opacity: interpolate(mp, [0.15, 0.5], [1, 0], 'clamp'),
         transform: [

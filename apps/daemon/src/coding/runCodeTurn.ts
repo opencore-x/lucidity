@@ -50,6 +50,7 @@ export interface CodeTurnRequest {
 export interface RunCodeTurnDeps {
   repos: RepoEntry[];
   executor: AgentExecutor;
+  onApproval?: import('@lucidity/runtime').ExecutorRunInput['onApproval'];
   /** Serialize + send one wire message to the phone. */
   send: (obj: unknown) => void;
   signal?: AbortSignal;
@@ -226,7 +227,7 @@ export async function runCodeTurn(
   // which is really a dead-hang escape. A `deps` override wins outright (tests).
   const firstOutputMs =
     deps.firstOutputDeadlineMs ??
-    (req.resume && claudeSessionExists(ws.path, req.resume, deps.claudeHome)
+    (executor.strictResume || (req.resume && claudeSessionExists(ws.path, req.resume, deps.claudeHome))
       ? RESUME_CODE_LIVE_FIRST_OUTPUT_MS
       : RESUME_CODE_FIRST_OUTPUT_MS);
 
@@ -237,7 +238,9 @@ export async function runCodeTurn(
   // Route one run event to the phone. A `done` also snapshots the diff, and — in worktree
   // mode only — commits it.
   const handle = async (ev: ExecutorStreamEvent): Promise<void> => {
-    if (ev.type === 'delta') {
+    if (ev.type === 'session') {
+      deps.send({ type: 'session', requestId: req.id, sessionId: ev.sessionId });
+    } else if (ev.type === 'delta') {
       send({ type: 'delta', requestId: req.id, text: ev.text });
     } else if (ev.type === 'tool_call') {
       send({
@@ -300,6 +303,8 @@ export async function runCodeTurn(
     // backstop; a coding turn is idle-guarded here instead (see CODE_TURN_MAX_MS).
     runStream({
       userPrompt: req.prompt,
+      requestId: req.id,
+      onApproval: deps.onApproval,
       images: req.images,
       cwd: ws.path,
       permissionMode: 'auto',
@@ -326,7 +331,8 @@ export async function runCodeTurn(
           idleMs,
           // A resume that errors before output (session pruned, or created under a now-gone
           // cwd) is a dead handle — fall through to a fresh turn in the same worktree.
-          recoverErrors: true,
+          recoverErrors: !executor.strictResume,
+          strict: executor.strictResume,
         })
       : false;
     if (!resumed && !signal?.aborted) {
@@ -338,6 +344,7 @@ export async function runCodeTurn(
         signal,
         deadlineMs: idleMs,
         idleMs,
+        strict: executor.strictResume,
       });
     }
   } catch (err) {

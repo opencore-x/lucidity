@@ -43,7 +43,13 @@ function daemonEntry(): string {
   return join(dirname(fileURLToPath(import.meta.url)), 'index.js');
 }
 
-/** PATH baked into the LaunchAgent so `node` and `claude` resolve under launchd. */
+/** Preserve the npm command dispatcher when installing the user-facing shortcut. */
+export function cliEntry(): string {
+  const packaged = join(dirname(daemonEntry()), '..', 'bin', 'lucidity.js');
+  return existsSync(packaged) ? packaged : daemonEntry();
+}
+
+/** PATH for user tools under launchd. Provider runtimes come from pinned packages. */
 function buildPath(nodeBin: string, claudeBin: string | null): string {
   const dirs = [
     dirname(nodeBin),
@@ -156,9 +162,7 @@ export function installAgent(): void {
   const nodeBin = process.execPath;
   const entry = daemonEntry();
   const claudeBin = which('claude');
-  if (!claudeBin) {
-    console.error('[install] warning: `claude` not found on PATH now; baking common dirs into the agent PATH. Ensure Claude Code is installed before the first scheduled run.');
-  }
+
 
   mkdirSync(dirname(PLIST_PATH), { recursive: true });
   mkdirSync(LOGS_DIR, { recursive: true });
@@ -168,8 +172,8 @@ export function installAgent(): void {
   // Replace any prior instance, then load (race-tolerant).
   reload(`gui/${uid()}`);
 
-  // Link the `lucid` CLI onto PATH.
-  linkCli(nodeBin, entry);
+  // The service runs dist/index.js; the command keeps npm's help/version/MCP routing.
+  linkCli(nodeBin, cliEntry());
 
   console.error(`[install] LaunchAgent installed and started.
   label:  ${LABEL}

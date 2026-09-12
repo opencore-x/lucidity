@@ -1,0 +1,71 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
+import {
+  COMPUTER_PROTOCOL,
+  type ComputerRuntime,
+  type ProviderHealth,
+} from '@lucidity/shared';
+import type { RoomClientOptions } from './client.js';
+import { listAllowlist } from '../coding/discover.js';
+
+/** Installation identity survives process restarts and never contains a hardware identifier. */
+export function computerId(
+  path = join(homedir(), '.lucidity', 'computer-id'),
+): string {
+  try {
+    const value = readFileSync(path, 'utf8').trim();
+    if (/^[a-f0-9-]{36}$/.test(value)) return value;
+  } catch {
+    /* first run */
+  }
+  mkdirSync(dirname(path), { recursive: true });
+  const id = randomUUID();
+  try {
+    writeFileSync(path, id, { mode: 0o600, flag: 'wx' });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      const value = readFileSync(path, 'utf8').trim();
+      if (/^[a-f0-9-]{36}$/.test(value)) return value;
+    }
+    throw error;
+  }
+  return id;
+}
+const unknown: ProviderHealth = { auth: 'unknown', allowance: 'unknown' };
+export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
+  return {
+    protocol: COMPUTER_PROTOCOL,
+    features: [
+      'ask',
+      'briefing',
+      'journal',
+      'repos',
+      'prs',
+      'pull',
+      'cancel',
+      'incident',
+      'voice-diag',
+      ...(opts.models ? ['models'] : []),
+      ...(opts.controls ? ['permission', 'steer'] : []),
+      ...(opts.codeHandler ? ['code'] : []),
+      ...(opts.conductHandler ? ['conduct'] : []),
+      ...(opts.cloneHandler ? ['clone'] : []),
+      ...(opts.attention ? ['attention'] : []),
+      ...(opts.getConfig ? ['getConfig'] : []),
+      ...(opts.setConfig ? ['setConfig'] : []),
+    ],
+    permissions: [
+      ...(listAllowlist(opts.config).length ? ['coding'] : []),
+      ...(opts.config.workspaceRoot ? ['clone'] : []),
+      ...(opts.config.capabilities.tasks ? ['tasks'] : []),
+      ...(opts.config.capabilities.memory ? ['memory'] : []),
+    ],
+    defaults: {
+      chat: opts.config.chatProvider ?? 'claude',
+      code: opts.config.codeProvider ?? 'claude',
+    },
+    providers: opts.providerHealth?.() ?? { claude: unknown, codex: unknown },
+  };
+}

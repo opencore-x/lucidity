@@ -83,7 +83,7 @@ export function AuthLanding({ initialStep }: { initialStep?: AuthStep }) {
 
       <Image source={HERO} style={styles.mark} />
       <Text style={styles.wordmark}>Lucidity</Text>
-      <Text style={styles.tagline}>Your personal assistant, on your own hardware.</Text>
+      <Text style={styles.tagline}>Your tasks, projects, and ideas. One place.</Text>
 
       <View style={styles.gap} />
 

@@ -1,3 +1,4 @@
+import { registerComputerPairingTests } from '../test/computerPairing.js';
 import test, { before, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -34,6 +35,19 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
     alice = as(app, ALICE);
     bob = as(app, BOB);
     carol = as(app, CAROL);
+  });
+
+  test('opens setup on the public homepage and keeps the API health endpoint', async () => {
+    const { createApp } = await import('../app.js');
+    const { app } = createApp();
+    const homepage = await app.request('https://lucidity.my/');
+    assert.equal(homepage.status, 302);
+    assert.equal(homepage.headers.get('Location'), '/connect-computer');
+    for (const origin of ['https://api.lucidity.my', 'http://localhost:3001']) {
+      const response = await app.request(origin + '/');
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { status: 'ok' });
+    }
   });
 
   /**
@@ -160,7 +174,31 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
     });
   });
 
-  test('an unauthenticated request is refused', async () => {
+  test('computer records persist per account and keep the pairing date on reconnect', async () => {
+      const { computerStore } = await import('../room/computers.js');
+      assert.equal(await computerStore.get(ALICE.id), null);
+      assert.equal(await computerStore.get(BOB.id), null);
+      const paired = await computerStore.observe(ALICE.id, 'desk-1', 'Desk');
+      const reconnected = await computerStore.observe(
+        ALICE.id,
+        'desk-1',
+        'Renamed desk',
+      );
+      assert.equal(reconnected.pairedAt, paired.pairedAt);
+      assert.ok(reconnected.lastSeenAt >= paired.lastSeenAt);
+      assert.deepEqual(await computerStore.get(ALICE.id), reconnected);
+      assert.equal(await computerStore.get(BOB.id), null);
+      const replacement = await computerStore.observe(
+        ALICE.id,
+        'laptop-2',
+        'Laptop',
+      );
+      assert.equal(replacement.id, 'laptop-2');
+      assert.ok(replacement.pairedAt >= paired.pairedAt);
+      assert.deepEqual(await computerStore.get(ALICE.id), replacement);
+    });
+
+    test('an unauthenticated request is refused', async () => {
     const { createApp } = await import('../app.js');
     const { app } = createApp();
     const res = await app.request('/api/projects');
@@ -1158,3 +1196,5 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
     });
   });
 });
+
+registerComputerPairingTests();

@@ -102,6 +102,8 @@ export async function consumeResumed<T>(
      * swallowed into a silent no-op. A throw AFTER output began always propagates either way.
      */
     recoverErrors?: boolean;
+    /** Managed providers never turn a failed resume into a new conversation. */
+    strict?: boolean;
   },
 ): Promise<boolean> {
   const attempt = new AbortController();
@@ -132,11 +134,13 @@ export async function consumeResumed<T>(
     // unactionable dead-handle error. (3) Anything else — a genuine error, or any error after
     // output began — propagates (retrying a turn that already streamed would double it, and a
     // fresh attempt's pre-output error is the real failure to report).
+    if (opts.strict && attempt.signal.aborted && !opts.signal?.aborted) throw new Error('The agent stopped responding. The conversation and workspace were preserved.');
     const deadResumeHandle = !!opts.recoverErrors && !sawOutput;
     if (!attempt.signal.aborted && !deadResumeHandle) throw err;
   } finally {
     if (timer) clearTimeout(timer);
     opts.signal?.removeEventListener('abort', link);
   }
+  if (opts.strict && !sawOutput && !opts.signal?.aborted) throw new Error('The agent produced no output. The conversation was preserved.');
   return sawOutput;
 }

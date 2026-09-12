@@ -1,5 +1,4 @@
 import * as React from 'react';
-import { useWindowDimensions } from 'react-native';
 import { VStack, HStack, Image, Spacer, Text as UIText, RNHostView } from '@expo/ui/swift-ui';
 import {
   frame,
@@ -15,6 +14,7 @@ import {
 import type { WorkerLane } from '@/hooks/useFleet';
 import { COLORS } from '@/lib/theme';
 import { ACCENT, MUTED } from '@/components/native/lucidChat';
+import { useCodeColumn } from '@/components/native/lucidChatShared';
 import { FleetPile } from '@/components/native/FleetPile';
 
 const MIN_SLOTS = 4; // pad the pile with grey "ready" slots up to this many
@@ -59,11 +59,15 @@ export function FleetBoard({
   onSwitchSolo?: () => void;
 }) {
   const fg = COLORS[scheme].foreground;
-  const { width } = useWindowDimensions();
   const lanes = Object.values(workers);
   const ghosts = Math.max(0, MIN_SLOTS - lanes.length);
-  // The transcript column is inset 16pt each side by ChatSurface — the pile spans what's left.
-  const pileWidth = width - 32;
+  // The pile draws an SVG silhouette, so it needs a real number rather than a flex rule, and it
+  // cannot measure the column it sits in: `RNHostView matchContents` sizes the host to the RN
+  // content, so a width read back from layout would be the pile's own. So ask ChatSurface's own
+  // hook what the column comes to. This used to be `useWindowDimensions().width - 32`, which knew
+  // about the 16pt inset and nothing else — on an iPad it ignored both the centring gutter and the
+  // rail's leading inset and drew every card several hundred points past the column's right edge.
+  const { content: pileWidth } = useCodeColumn();
 
   return (
     <VStack

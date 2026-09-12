@@ -34,6 +34,7 @@ class FakeSocket {
   }
   open(): void {
     this.onopen?.();
+    presence(this, true);
   }
   message(obj: unknown): void {
     this.onmessage?.({ data: JSON.stringify(obj) });
@@ -98,7 +99,44 @@ function autoIncidents(socket: FakeSocket): Record<string, unknown>[] {
     .filter((m) => m.kind === 'incident' && String(m.reason ?? '').startsWith('auto:'));
 }
 const presence = (socket: FakeSocket, daemonConnected: boolean) =>
-  socket.message({ type: 'presence', daemonConnected, machine: 'Mac' });
+  socket.message({
+    type: 'presence',
+    daemonConnected,
+    machine: 'Mac',
+    computer: {
+      id: 'c1',
+      name: 'Mac',
+      pairedAt: '2026-09-10T00:00:00.000Z',
+      lastSeenAt: '2026-09-10T00:00:00.000Z',
+    },
+    runtime: {
+      protocol: 1,
+      features: [
+        'ask',
+        'code',
+        'conduct',
+        'getConfig',
+        'setConfig',
+        'models',
+        'steer',
+        'permission',
+        'pull',
+        'incident',
+        'voice-diag',
+        'repos',
+        'prs',
+        'briefing',
+        'attention',
+        'clone',
+      ],
+      permissions: ['coding', 'clone'],
+      defaults: { chat: 'claude', code: 'codex' },
+      providers: {
+        claude: { auth: 'authenticated', allowance: 'unknown' },
+        codex: { auth: 'authenticated', allowance: 'unknown' },
+      },
+    },
+  });
 
 function turn(client: LucidRoomClient, id: string): TurnRecord | undefined {
   return client.getLedger().find((t) => t.requestId === id);
@@ -120,13 +158,21 @@ test('happy path: a socket ask streams to done in the ledger', async () => {
   client.close();
 });
 
-test('a send before the socket opens is queued, then flushed to sent on open', async () => {
+test('a send before the socket opens fails without queuing or replaying', async () => {
   const { client, socket } = await makeClient();
-  const id = client.ask('hi', NOOP); // status is 'connecting' → routed to the outbox
-  assert.equal(turn(client, id)!.state, 'queued');
-  assert.equal(turn(client, id)!.transport, 'outbox');
-  socket().open(); // onopen flushes the outbox
-  assert.equal(turn(client, id)!.state, 'sent');
+  let error = '';
+  const id = client.ask('hi', {
+    ...NOOP,
+    onError: (message) => {
+      error = message;
+    },
+  });
+  await tick();
+  assert.match(error, /Cannot reach Lucidity/);
+  assert.equal(turn(client, id), undefined);
+  assert.equal(client.snapshot().outbox, 0);
+  socket().open();
+  assert.ok(!socket().sent.some((frame) => JSON.parse(frame).kind === 'ask'));
   client.close();
 });
 
@@ -171,7 +217,10 @@ test('snapshot.lastTurnDropped flips true on an abandoned turn, clears on a newe
 });
 
 test('a drop from a previous socket stops staining the dot once we reconnect', async () => {
-  const { client, socket, sockets } = await makeClient({ firstTokenTimeoutMs: 10, lostGraceMs: 10 });
+  const { client, socket, sockets } = await makeClient({
+    firstTokenTimeoutMs: 10,
+    lostGraceMs: 10,
+  });
   socket().open();
   client.ask('hi', NOOP);
   await tick(50);
@@ -269,7 +318,8 @@ test('a session-reset auto-files an incident when the Mac is reachable', async (
 
 test('no auto-incident when the daemon is not in the room (undeliverable)', async () => {
   const { client, socket } = await makeClient();
-  socket().open(); // daemon presence never announced → daemonConnected stays false
+  socket().open();
+  presence(socket(), false);
   const id = client.ask('hi', NOOP);
   socket().message({ type: 'done', requestId: id, text: 'x', seq: 1, freshStart: true });
   assert.equal(autoIncidents(socket()).length, 0);
@@ -558,7 +608,10 @@ test('a device conflict parks the client instead of redialing', async () => {
 
   // The close the relay sends right after — the one that used to start the duel.
   socket().drop(1005);
-  assert.equal(client.getDiagLog().some((e: RoomDiagEvent) => e.kind === 'reconnect'), false);
+  assert.equal(
+    client.getDiagLog().some((e: RoomDiagEvent) => e.kind === 'reconnect'),
+    false
+  );
 
   // Nor does any of the automatic recovery machinery bring it back.
   client.resumeForeground();
@@ -591,20 +644,96 @@ test('useHere reclaims the room with a takeover claim, once', async () => {
   client.close();
 });
 
-test('sending a message from a parked client claims the room', async () => {
-  const { client, socket, sockets, urls } = await makeClient();
+test('a parked client requires explicit takeover before a new request', async () => {
+  const { client, socket, sockets } = await makeClient();
   socket().open();
   socket().message({ type: 'device_conflict', outcome: 'rejected' });
   socket().drop(1005);
-
-  // Typing and hitting send is the human saying "here" — otherwise the prompt would sit in the
-  // outbox with nothing on screen to explain why nothing happened.
-  const id = client.ask('are you there', NOOP);
+  client.ask('are you there', NOOP);
   await tick();
-  assert.equal(sockets.length, 2);
-  assert.match(urls[1]!, /takeover=1/);
+  assert.equal(sockets.length, 1);
+  assert.equal(client.snapshot().outbox, 0);
+  client.close();
+});
 
-  sockets[1]!.open(); // the outbox flushes onto the reclaimed socket
-  assert.equal(JSON.parse(sockets[1]!.sent[0]!).id, id);
+test('early sessions, approvals, and control acknowledgements route independently of the running turn', async () => {
+  const { client, socket } = await makeClient();
+  socket().open();
+  const seen: string[] = [];
+  const targetId = client.ask('hi', {
+    ...NOOP,
+    onSession: (id) => seen.push(id),
+    onApproval: (a) => seen.push(a.id),
+    onApprovalResolved: (id) => seen.push(`resolved:${id}`),
+  });
+  const approvalId = '0190bd5e-6c3f-7abc-8def-000000000009';
+  socket().message({ type: 'session', requestId: targetId, sessionId: 'provider-bound', seq: 1 });
+  socket().message({
+    type: 'approval_request',
+    requestId: targetId,
+    id: approvalId,
+    toolName: 'Shell',
+    seq: 2,
+  });
+  const permission = client.permission(targetId, approvalId, 'deny');
+  const control = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(control.kind, 'permission');
+  assert.equal(control.targetId, targetId);
+  socket().message({ type: 'approval_resolved', requestId: targetId, id: approvalId, seq: 3 });
+  socket().message({ kind: 'control', requestId: control.id, accepted: true });
+  await permission;
+  const correction = client.steer(targetId, 'correction');
+  const steering = JSON.parse(socket().sent.at(-1)!);
+  const rejected = assert.rejects(correction, /already completed/);
+  socket().message({
+    kind: 'control',
+    requestId: steering.id,
+    accepted: false,
+    message: 'already completed',
+  });
+  await rejected;
+  assert.deepEqual(seen, ['provider-bound', approvalId, `resolved:${approvalId}`]);
+  socket().message({ type: 'done', requestId: targetId, text: 'done', seq: 4 });
+  client.close();
+});
+
+test('never paired and legacy daemons reject a prompt before it enters the transport', async () => {
+  const { client, socket } = await makeClient();
+  socket().open();
+  for (const state of [
+    { type: 'presence', daemonConnected: false, computer: null },
+    { type: 'presence', daemonConnected: true, machine: 'Old computer' },
+  ]) {
+    socket().message(state);
+    let error = '';
+    client.ask('keep this draft', {
+      ...NOOP,
+      onError: (value) => {
+        error = value;
+      },
+    });
+    await tick();
+    assert.ok(error);
+  }
+  assert.equal(client.snapshot().outbox, 0);
+  assert.ok(!socket().sent.some((frame) => JSON.parse(frame).kind === 'ask'));
+  client.close();
+});
+
+test('even a legacy retryable error never replays uncertain coding work', async () => {
+  const { client, socket } = await makeClient();
+  socket().open();
+  let error = '';
+  const id = client.code('repo', 'edit the file', {
+    ...NOOP,
+    onError: (value) => {
+      error = value;
+    },
+  });
+  socket().message({ type: 'error', requestId: id, retryable: true, message: 'offline' });
+  assert.equal(error, 'offline');
+  assert.equal(client.snapshot().pending, 0);
+  await tick(2700);
+  assert.equal(socket().sent.filter((frame) => JSON.parse(frame).kind === 'code').length, 1);
   client.close();
 });

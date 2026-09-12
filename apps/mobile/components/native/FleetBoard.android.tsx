@@ -3,7 +3,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
   type LayoutChangeEvent,
 } from 'react-native';
@@ -11,6 +10,7 @@ import type { WorkerLane } from '@/hooks/useFleet';
 import { SURFACES } from '@/lib/androidTheme';
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { FleetPile } from '@/components/native/FleetPile';
+import { useCodeColumn } from '@/components/native/lucidChatShared';
 
 const MIN_SLOTS = 4; // pad the pile with grey "ready" slots up to this many
 
@@ -72,17 +72,17 @@ export function FleetBoard({
   onSwitchSolo?: () => void;
 }) {
   const surface = SURFACES[scheme];
-  const { width } = useWindowDimensions();
   const lanes = Object.values(workers);
   const ghosts = Math.max(0, MIN_SLOTS - lanes.length);
 
-  // The pile draws an SVG silhouette, so it needs a real number rather than a flex rule. iOS
-  // derives it as `width - 32` from ChatSurface's 16pt column inset; measuring instead survives
-  // anything that changes that inset without touching this file: the large-screen reading
-  // gutter ChatSurface adds on a tablet, which `width - 32` gets wrong on both platforms, and
-  // whatever the Android shim's own padding turns out to be. The window figure is only the value
-  // for the first frame, before layout has an answer.
-  const [pileWidth, setPileWidth] = React.useState(width - 32);
+  // The pile draws an SVG silhouette, so it needs a real number rather than a flex rule. Measuring
+  // survives anything that changes ChatSurface's inset without touching this file, and whatever
+  // the Android shim's own padding turns out to be. iOS cannot do this — its pile hangs inside an
+  // `RNHostView matchContents`, which sizes to its content — so it computes the column from
+  // `useCodeColumn` instead, and that is what seeds the first frame here too, before layout has an
+  // answer.
+  const { content: columnWidth } = useCodeColumn();
+  const [pileWidth, setPileWidth] = React.useState(columnWidth);
   const onPileLayout = React.useCallback((e: LayoutChangeEvent) => {
     const w = Math.round(e.nativeEvent.layout.width);
     // The wrapper stretches to the column, so its width never depends on the pile's, so this

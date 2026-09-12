@@ -1,5 +1,13 @@
+import {
+  ComputerPresenceSchema,
+  computerAvailability,
+  sessionProvider,
+  type ComputerPresence,
+  type ComputerProvider,
+} from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
 import type {
+  AgentModelOption,
   HarnessStreamEvent,
   HarnessResponse,
   WorkspaceMode,
@@ -141,6 +149,20 @@ export interface RoomSnapshot {
 }
 
 export interface AskCallbacks {
+  onControl?: (result: { accepted: boolean; message?: string }) => void;
+  onModels?: (models: AgentModelOption[]) => void;
+  onSession?: (sessionId: string, seq?: number) => void;
+  onApproval?: (
+    approval: {
+      id: string;
+      requestId: string;
+      toolName: string;
+      toolInput?: Record<string, unknown>;
+      cwd?: string;
+    },
+    seq?: number
+  ) => void;
+  onApprovalResolved?: (id: string, seq?: number) => void;
   /** A streamed token. `seq` is the frame's daemon-authored sequence number (absent from an
    *  older daemon) — the caller persists it as the turn's high-water mark so a later `pull`
    *  resumes from the right offset after a relaunch. */
@@ -241,6 +263,8 @@ export type ChatEvent =
     };
 
 export interface RoomClientOptions {
+  onComputer?: (presence: ComputerPresence) => void;
+  onObservedEvent?: (event: HarnessStreamEvent, seq?: number) => void;
   /** ws(s)://host/api/room?role=phone */
   url: string;
   getToken: () => Promise<string | null>;
@@ -294,7 +318,11 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
   const t = m.type;
   if (
     typeof m.requestId === 'string' &&
-    (t === 'delta' ||
+    (t === 'accepted' ||
+      t === 'session' ||
+      t === 'approval_request' ||
+      t === 'approval_resolved' ||
+      t === 'delta' ||
       t === 'done' ||
       t === 'error' ||
       t === 'tool_call' ||
@@ -319,7 +347,9 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
   const k = m.kind;
   if (
     typeof m.requestId === 'string' &&
-    (k === 'ask' ||
+    (k === 'control' ||
+      k === 'models' ||
+      k === 'ask' ||
       k === 'briefing' ||
       k === 'journal' ||
       k === 'repos' ||
@@ -408,7 +438,6 @@ export function collapseHeartbeats(events: readonly RoomDiagEvent[]): RoomDiagEv
 }
 
 const MAX_RECONNECT_ATTEMPTS = 6;
-const RETRY_DELAY_MS = 2_500; // room says daemon offline → wait for it to re-dial, then resend once
 
 // How long a "gave up" request (timeout or disconnect) stays recoverable before we
 // truly forget it. The daemon keeps running `claude -p` independent of the phone's
@@ -423,6 +452,23 @@ const RETRY_DELAY_MS = 2_500; // room says daemon offline → wait for it to re-
 const LOST_GRACE_MS = 30 * 60 * 1000;
 
 export class LucidRoomClient {
+  private computerPresence: ComputerPresence | null = null;
+  availability(feature = 'ask', provider?: ComputerProvider) {
+    return computerAvailability(
+      this.computerPresence,
+      this.status === 'open' && !this.isSocketLikelyDead()
+        ? 'online'
+        : this.status === 'idle'
+          ? 'checking'
+          : 'offline',
+      feature,
+      provider
+    );
+  }
+  getComputerPresence() {
+    return this.computerPresence;
+  }
+
   private ws: WebSocket | null = null;
   private status: RoomStatus = 'idle';
   private readonly pending = new Map<string, AskCallbacks>();
@@ -1014,6 +1060,46 @@ export class LucidRoomClient {
     );
   }
 
+  listModels(provider: 'claude' | 'codex'): Promise<AgentModelOption[]> {
+    if (this.status !== 'open')
+      return Promise.reject(new Error('Connect to Lucid to load models.'));
+    return new Promise((resolve, reject) => {
+      this.enqueue(
+        { kind: 'models', provider },
+        {
+          onDelta: () => {},
+          onDone: () => {},
+          onError: (message) => reject(new Error(message)),
+          onModels: resolve,
+        }
+      );
+    });
+  }
+
+  private control(
+    payload:
+      | { kind: 'steer'; targetId: string; prompt: string }
+      | { kind: 'permission'; targetId: string; approvalId: string; decision: 'allow' | 'deny' }
+  ): Promise<void> {
+    if (this.status !== 'open')
+      return Promise.reject(new Error('Reconnect to Lucid before sending a live control.'));
+    return new Promise((resolve, reject) => {
+      this.enqueue(payload, {
+        onDelta: () => {},
+        onDone: () => {},
+        onError: (message) => reject(new Error(message)),
+        onControl: (result) =>
+          result.accepted ? resolve() : reject(new Error(result.message ?? 'The turn has ended.')),
+      });
+    });
+  }
+  steer(targetId: string, prompt: string): Promise<void> {
+    return this.control({ kind: 'steer', targetId, prompt });
+  }
+  permission(targetId: string, approvalId: string, decision: 'allow' | 'deny'): Promise<void> {
+    return this.control({ kind: 'permission', targetId, approvalId, decision });
+  }
+
   /** Read the daemon's current config for the Daemon Settings screen (buffered reply). */
   getConfig(cb: AskCallbacks['onConfig'], onError?: (m: string) => void): void {
     this.enqueue(
@@ -1062,7 +1148,6 @@ export class LucidRoomClient {
     if (!this.pending.has(requestId)) return;
     const payload = JSON.stringify({ id: uuidv7(), kind: 'cancel', targetId: requestId });
     if (this.ws && this.status === 'open') this.ws.send(payload);
-    else this.outbox.push(payload);
   }
 
   /** The composer's stop button. Tells the daemon to abort AND settles the turn locally the
@@ -1083,6 +1168,15 @@ export class LucidRoomClient {
 
   private enqueue(body: Record<string, unknown>, cb: AskCallbacks, timeoutMs?: number): string {
     const id = uuidv7();
+    const availability = this.availability(
+      String(body.kind),
+      sessionProvider(typeof body.resume === 'string' ? body.resume : undefined) ??
+        (body.provider as ComputerProvider | undefined)
+    );
+    if (!availability.canSend) {
+      queueMicrotask(() => cb.onError(`${availability.title}. ${availability.detail}`));
+      return id;
+    }
     this.pending.set(id, cb);
     this.buffers.set(id, '');
     this.armTimeout(id, timeoutMs);
@@ -1091,37 +1185,30 @@ export class LucidRoomClient {
     this.sent.set(id, { payload, timeoutMs });
     const kind = typeof body.kind === 'string' ? body.kind : undefined;
     this.diag('send', kind, id);
-    // Don't trust a stale 'open': a `ws.send` on a frozen socket iOS never closed vanishes,
-    // and the payload — kept in `sent` but never `outbox` — is orphaned, surfacing later as
-    // "Lucid didn't respond." Route it to the outbox and force a fresh dial so `onopen`
-    // flushes it onto a live socket instead of into the void.
-    let transport: 'socket' | 'outbox';
-    let stale = false;
-    if (this.ws && this.status === 'open' && !this.isSocketLikelyDead()) {
+    // Fresh execution never enters an outbox. Reconnection only pulls saved output.
+    if (!this.ws || this.status !== 'open' || this.isSocketLikelyDead()) {
+      this.finish(id);
+      queueMicrotask(() =>
+        cb.onError(
+          'Connection changed. Your request was not queued. Review your draft before sending again.'
+        )
+      );
+      return id;
+    }
+    try {
       this.ws.send(payload);
-      transport = 'socket';
-    } else {
-      // A losable event made legible: a send while the socket only looked open would have
-      // been orphaned before the fix — count it so a lost message shows up in diagnostics.
-      if (this.status === 'open') {
-        this.diag('stale-send', 'socket looked open but was dead', id);
-        stale = true;
-      }
-      this.outbox.push(payload);
-      transport = 'outbox';
-      // A user send is a retry intent: reconnect if auto-reconnect gave up OR the socket
-      // only looked open (dead-frozen); otherwise connect from a clean idle/closed state.
-      // Parked behind another device, typing and sending IS the human saying "here" — without
-      // this the message would sit in the outbox forever with nothing on screen to say why.
-      if (this.yielded) this.useHere();
-      else if (this.status === 'open' || this.status === 'closed') this.reconnect();
-      else void this.connect();
+    } catch {
+      this.finish(id);
+      queueMicrotask(() =>
+        cb.onError('The request could not be sent. Review your draft before sending again.')
+      );
+      return id;
     }
     // Ledger: record how the prompt actually left the phone (#314). The recorder ignores
     // untracked kinds (repos/prs/config), so only real prompt turns land in the window.
     if (kind) {
       const resume = typeof body.resume === 'string' ? body.resume : undefined;
-      this.recorder.send(id, kind, transport, stale, resume);
+      this.recorder.send(id, kind, 'socket', false, resume);
     }
     return id;
   }
@@ -1214,6 +1301,12 @@ export class LucidRoomClient {
 
     // Server-pushed daemon presence (not tied to a request).
     if (msg.type === 'presence') {
+      const parsed = ComputerPresenceSchema.safeParse(msg);
+      if (parsed.success) {
+        this.computerPresence = parsed.data;
+        this.opts.onComputer?.(parsed.data);
+        if (parsed.data.readOnly) this.opts.onYield?.('rejected');
+      }
       const connected = msg.daemonConnected === true;
       const m = typeof msg.machine === 'string' ? msg.machine : null;
       this.daemonConnected = connected;
@@ -1267,8 +1360,7 @@ export class LucidRoomClient {
     // A dropped frame is never a lost message: the server committed it before pushing,
     // so the next fetch of the thread still has it. This is only the fast path.
     if (msg.type === 'message' || msg.type === 'typing' || msg.type === 'read') {
-      const conversationId =
-        typeof msg.conversationId === 'string' ? msg.conversationId : null;
+      const conversationId = typeof msg.conversationId === 'string' ? msg.conversationId : null;
       if (conversationId) {
         this.diag('chat', `${msg.type} in ${conversationId.slice(0, 8)}`);
         this.opts.onChatEvent?.(msg as unknown as ChatEvent);
@@ -1310,7 +1402,11 @@ export class LucidRoomClient {
 
   private dispatchStream(ev: HarnessStreamEvent, seq?: number): void {
     const cb = this.pending.get(ev.requestId);
-    if (!cb) return;
+    if (!cb) {
+      if (!this.getLedger().some((record) => record.requestId === ev.requestId))
+        this.opts.onObservedEvent?.(ev, seq);
+      return;
+    }
     // Proof of life — this request wasn't actually dead. An `error` frame is NOT proof of life,
     // though: it's about to give up (unrecoverable pull) or defer (retryable). Recovering on it
     // logged a phantom `recovered` right before `gaveUp` (the same-millisecond artifact in the
@@ -1327,7 +1423,14 @@ export class LucidRoomClient {
       ev.type === 'clone_result'
     )
       this.recorder.frame(ev.requestId, seq);
-    if (ev.type === 'delta') {
+    if (ev.type === 'session') {
+      cb.onSession?.(ev.sessionId, seq);
+    } else if (ev.type === 'approval_request') {
+      this.clearTimeout(ev.requestId);
+      cb.onApproval?.(ev, seq);
+    } else if (ev.type === 'approval_resolved') {
+      cb.onApprovalResolved?.(ev.id, seq);
+    } else if (ev.type === 'delta') {
       this.clearTimeout(ev.requestId); // first/any token → not unreachable
       this.buffers.set(ev.requestId, (this.buffers.get(ev.requestId) ?? '') + ev.text);
       cb.onDelta(ev.text, seq);
@@ -1388,28 +1491,8 @@ export class LucidRoomClient {
           this.recorder.pullDeferred(ev.requestId, 'daemon offline');
           return;
         }
-        // Otherwise resend the ORIGINAL request once — but ONLY for a turn that has produced no
-        // output yet. Re-running one that already streamed (or is being recovered by a pull)
-        // would duplicate work, and a coding turn's edits. `seenSeq > 0` proves output arrived.
-        const rec = this.sent.get(ev.requestId);
-        const hasOutput = (this.seenSeq.get(ev.requestId) ?? 0) > 0;
-        if (rec && !this.retried.has(ev.requestId) && !hasOutput) {
-          // Keep the turn "streaming" so the UI doesn't flash an error.
-          this.retried.add(ev.requestId);
-          this.clearTimeout(ev.requestId);
-          this.diag('retry', undefined, ev.requestId);
-          this.recorder.retry(ev.requestId);
-          setTimeout(() => {
-            if (!this.pending.has(ev.requestId)) return; // finished/cancelled meanwhile
-            this.armTimeout(ev.requestId, rec.timeoutMs);
-            if (this.ws && this.status === 'open') this.ws.send(rec.payload);
-            else {
-              this.outbox.push(rec.payload);
-              void this.connect();
-            }
-          }, RETRY_DELAY_MS);
-          return;
-        }
+        // An undeliverable or uncertain request is never replayed as fresh work.
+        // Only pull retrieves already-produced output. The user can explicitly send again.
       }
       // A pull that came back unrecoverable (no log / >24h) settles as a cut-off reply — keep
       // the partial text and offer Resend — rather than flashing a red error.
@@ -1440,6 +1523,10 @@ export class LucidRoomClient {
     if (resp.kind === 'ask' || resp.kind === 'briefing') {
       const sessionId = 'sessionId' in resp ? resp.sessionId : undefined;
       cb.onDone(resp.text, { sessionId, costUsd: resp.costUsd });
+    } else if (resp.kind === 'control') {
+      cb.onControl?.(resp);
+    } else if (resp.kind === 'models') {
+      cb.onModels?.(resp.models);
     } else if (resp.kind === 'repos') {
       cb.onRepos?.(resp.repos);
     } else if (resp.kind === 'prs') {
@@ -1473,7 +1560,7 @@ export class LucidRoomClient {
       this.markLost(
         id,
         cb,
-        "Lucid didn't respond. Is the Lucid daemon running on your computer and signed in to the same account?"
+        'The reply was interrupted. Saved output will be checked when the computer is available; this request will not run again automatically.'
       );
     }, ms);
     this.timers.set(id, timer);
@@ -1573,7 +1660,7 @@ export class LucidRoomClient {
     const active = this.pending.get(targetId) ?? cb;
     // Mark it recoverable (spinner, not a red error). A no-op if it's already 'lost' (a
     // same-session drop already did this), so the existing grace timer stands.
-    this.markLost(targetId, active, 'Reconnecting to finish Lucid’s reply…');
+    this.markLost(targetId, active, 'Checking saved output when the computer is available…');
     const payload = JSON.stringify({
       id: uuidv7(),
       stream: true,
@@ -1632,7 +1719,7 @@ export class LucidRoomClient {
  *  in a loop — #221). Omit it and the relay falls back to plain last-writer-wins. */
 export function roomWsUrl(apiUrl: string, deviceId?: string): string {
   const base = apiUrl.replace(/\/+$/, '').replace(/^http/, 'ws');
-  return `${base}/api/room?role=phone${deviceId ? `&device=${encodeURIComponent(deviceId)}` : ''}`;
+  return `${base}/api/room?role=phone&observe=1${deviceId ? `&device=${encodeURIComponent(deviceId)}` : ''}`;
 }
 
 // The live room client, published by LucidProvider so screens mounted OUTSIDE the

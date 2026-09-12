@@ -1,3 +1,7 @@
+import { useModelSheetStore } from '@/stores/modelSheetStore';
+import { sessionProvider, claudeModelLabel } from '@lucidity/shared';
+import { useComputerAvailability } from '@/stores/computerStore';
+import { useRouter } from 'expo-router';
 import * as React from 'react';
 import { Alert, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,7 +14,6 @@ import Animated, {
   withTiming,
   cancelAnimation,
 } from 'react-native-reanimated';
-import { claudeModelLabel } from '@lucidity/shared';
 
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { ANDROID_ACCENT, SURFACES } from '@/lib/androidTheme';
@@ -208,6 +211,9 @@ const FAST_VOICE_MODEL = 'haiku';
  * until that sheet is real; the shortcut belongs back here on the day it is.
  */
 export function VoiceOverlay() {
+  const { sessions, sessionIds, ask, stop } = useLucid();
+  const availability = useComputerAvailability('ask', sessionProvider(sessionIds['']));
+  const router = useRouter();
   const open = useVoiceOverlayStore((s) => s.voiceOpen);
   const closeVoice = useVoiceOverlayStore((s) => s.closeVoice);
   const openSheet = useVoiceOverlayStore((s) => s.openSheet);
@@ -217,7 +223,6 @@ export function VoiceOverlay() {
   const accent = ANDROID_ACCENT[scheme];
   const insets = useSafeAreaInsets();
 
-  const { sessions, ask, stop } = useLucid();
   const messages = sessions[''] ?? EMPTY_MESSAGES;
   const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
 
@@ -385,8 +390,6 @@ export function VoiceOverlay() {
   // but the user can't see which model voice is on, so if a turn drags, say so. When they're
   // already on a fast model there's nothing to switch to; we just set expectations, once.
   const chatModel = useDaemonConfigStore((s) => s.config?.chatModel);
-  const setModel = useDaemonConfigStore((s) => s.setModel);
-  const setEffort = useDaemonConfigStore((s) => s.setEffort);
   const slowNudgeSeen = useEnvStore((s) => s.slowVoiceNudgeSeen);
   const setSlowNudgeSeen = useEnvStore((s) => s.setSlowVoiceNudgeSeen);
   const onFastModel = !chatModel || chatModel === FAST_VOICE_MODEL;
@@ -412,9 +415,9 @@ export function VoiceOverlay() {
   }, [showFastHint, setSlowNudgeSeen]);
 
   const switchToFastVoice = React.useCallback(() => {
-    setModel('chat', FAST_VOICE_MODEL);
-    setEffort('chat', 'low');
-  }, [setModel, setEffort]);
+    closeVoice();
+    useModelSheetStore.getState().open('chat');
+  }, [closeVoice]);
 
   return (
     <Modal
@@ -441,6 +444,19 @@ export function VoiceOverlay() {
       <View
         pointerEvents="box-none"
         style={[styles.dock, { paddingBottom: insets.bottom + DOCK_GAP }]}>
+        {!availability.canSend ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              closeVoice();
+              router.push('/connect-computer');
+            }}
+            style={{ padding: 20 }}>
+            <Text selectable style={{ color: '#8E8E93', textAlign: 'center' }}>
+              {availability.title}. {availability.detail}
+            </Text>
+          </Pressable>
+        ) : null}
         {/* The band above the waveform: Lucid's spoken lines while it talks (paced by the voice),
             your own words while you talk, the slow-turn model nudge, or nothing. Its height is
             reserved even when empty so the waveform holds still between states rather than hopping
@@ -465,7 +481,7 @@ export function VoiceOverlay() {
               android_ripple={{ color: '#8E8E9333' }}
               style={styles.nudgeButton}>
               <Text style={[styles.nudge, { color: accent }]} numberOfLines={2}>
-                {`Lucid’s on ${claudeModelLabel(chatModel!)}, tap for a faster voice`}
+                {`Lucid’s on ${claudeModelLabel(chatModel!)}, review the voice model`}
               </Text>
             </Pressable>
           </View>

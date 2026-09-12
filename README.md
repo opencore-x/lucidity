@@ -84,11 +84,11 @@ buildBriefingPrompt(userId) → { messages, tools, schema }
         ▼         ▼                     ▼
     MCP tool  Local daemon         Server endpoint
     (free)    (free, BYOAI)        (Pro tier — price TBD)
-              via Claude Code      via Anthropic API
-              subprocess
+              Claude Agent SDK     Hosted provider
+              / Codex App Server
 ```
 
-- **Free / self-host**: MCP + local daemon on your always-on hardware (Mac mini, VPS, Docker host). Uses your existing Claude Pro/Max plan.
+- **Free / self-host**: MCP + local daemon on your always-on hardware (Mac mini, VPS, Docker host). Uses your existing Claude or ChatGPT subscription.
 - **Pro tier** (price TBD): Lucidity-hosted always-on agent for users without local always-on infra.
 - **Clients**: mobile, a desktop app, and a `lucidity` CLI. The desktop app — replacing the web app — has real filesystem access: it reads the vault directly, runs the daemon in-process, and hosts the CLI.
 

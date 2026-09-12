@@ -14,6 +14,7 @@ import {
 } from './client.js';
 import { TurnLogStore } from '../turnLog.js';
 import { createAttentionPublisher } from '../attention.js';
+import { AgentControls } from '../agentControls.js';
 
 // A shared turn-log store on a throwaway dir. Most tests inject their own `send`, which
 // bypasses the WAL entirely, so this stays empty for them; the `pull` tests build their
@@ -354,6 +355,49 @@ test('pull for an open turn that is still in-flight replays without a terminal',
     false,
     'a live turn is left open for its own frames to continue',
   );
+});
+
+test('pull beyond the last frame republishes only live approvals without rerunning work', async () => {
+  const store = tmpStore();
+  const target = rid(144);
+  const { deps, sent } = harness({}, store);
+  const controls = new AgentControls([]);
+  deps.controls = controls;
+  const abort = new AbortController();
+  deps.inFlight?.set(target, abort);
+  const pending = controls.request(
+    target,
+    { id: 'native', toolName: 'Shell', toolInput: {} },
+    abort.signal,
+    (frame) =>
+      sent.push(store.append(target, frame as Record<string, unknown>)),
+  );
+  try {
+    const first = store.read(target).frames[0];
+    assert.ok(first);
+    sent.length = 0;
+    const pull = () =>
+      dispatchRequest(
+        JSON.stringify({
+          id: rid(145),
+          kind: 'pull',
+          targetId: target,
+          sinceSeq: store.read(target).maxSeq,
+        }),
+        deps,
+      );
+    await pull();
+    assert.deepEqual(JSON.parse(JSON.stringify(sent)), [
+      { ...first, seq: first.seq + 1 },
+    ]);
+    controls.approve(target, first.id as string, true);
+    assert.equal(await pending, true);
+    sent.length = 0;
+    await pull();
+    assert.deepEqual(sent, [], 'a resolved approval must never reappear');
+  } finally {
+    abort.abort();
+  }
 });
 
 test('ask (stream) with a dead --resume that HANGS → first-output deadline retries fresh', async () => {
@@ -884,4 +928,64 @@ test('needsRedial → leaves a live or dialing socket alone', () => {
 test('needsRedial → never double-dials or fights a stopped client', () => {
   assert.equal(needsRedial({ stopped: false, readyState: undefined, reconnectPending: true }), false);
   assert.equal(needsRedial({ stopped: true, readyState: undefined, reconnectPending: false }), false);
+});
+
+test('cancel reaches a provider-owned worker without queuing behind its conductor', async () => {
+  const { AgentControls } = await import('../agentControls.js');
+  const { deps } = harness();
+  const cancelled: string[] = [];
+  deps.controls = new AgentControls([{ name: 'worker-provider', run: async () => ({ text: '' }), interrupt: async (id) => { cancelled.push(id); return true; } }]);
+  await dispatchRequest(JSON.stringify({ id: rid(900), kind: 'cancel', targetId: rid(901) }), deps);
+  assert.deepEqual(cancelled, [rid(901)]);
+});
+
+test('an accepted coding request is never executed twice across a reconnect', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-accepted-'));
+  try {
+    const logs = new TurnLogStore({ dir });
+    const { deps } = harness({}, logs);
+    let runs = 0;
+    deps.recordAcceptance = true;
+    deps.codeHandler = async () => {
+      runs++;
+    };
+    const request = JSON.stringify({
+      id: rid(999),
+      kind: 'code',
+      repoId: 'repo',
+      prompt: 'edit fixture',
+    });
+    await dispatchRequest(request, deps);
+    await dispatchRequest(request, {
+      ...deps,
+      turnLogs: new TurnLogStore({ dir }),
+      inFlight: new Map(),
+    });
+    assert.equal(runs, 1);
+    assert.equal(logs.read(rid(999)).frames[0]?.type, 'accepted');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the daemon refuses unready provider work even if a client bypasses its UI gate', async () => {
+  const { deps, sent } = harness();
+  let runs = 0;
+  deps.codeHandler = async () => { runs++; };
+  deps.runtime = () => ({
+    protocol: 1, features: ['code'], permissions: ['coding'],
+    defaults: { chat: 'claude', code: 'codex' },
+    providers: {
+      claude: { auth: 'login_required', allowance: 'unknown', problem: 'login' },
+      codex: { auth: 'authenticated', allowance: 'exhausted', problem: 'allowance' },
+    },
+  });
+  await dispatchRequest(JSON.stringify({ id: rid(1001), kind: 'code', repoId: 'repo', prompt: 'edit fixture' }), deps);
+  assert.equal(runs, 0);
+  assert.match(JSON.stringify(sent), /Codex allowance/);
+  sent.length = 0;
+  // Legacy handles are Claude even when the current coding default is Codex.
+  await dispatchRequest(JSON.stringify({ id: rid(1002), kind: 'code', repoId: 'repo', prompt: 'continue', resume: 'legacy-session' }), deps);
+  assert.equal(runs, 0);
+  assert.match(JSON.stringify(sent), /Claude needs sign-in/);
 });

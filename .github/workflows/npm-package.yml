@@ -1,0 +1,61 @@
+name: npm package
+
+on:
+  pull_request:
+    paths:
+      - 'npm/**'
+      - 'scripts/*npm.mjs'
+      - 'apps/daemon/**'
+      - 'packages/runtime/**'
+      - 'packages/shared/**'
+      - 'packages/notes/**'
+      - 'packages/mcp-server/**'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/npm-package.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/daemon...
+      - run: npm run pack:npm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lucidity-npm
+          path: dist/npm/*
+          retention-days: 7
+          if-no-files-found: error
+  install:
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        install-mode: [global, local]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: lucidity-npm
+          path: dist/npm
+      - run: npm run verify:npm -- ${{ matrix.install-mode == 'local' && '--local' || '' }}

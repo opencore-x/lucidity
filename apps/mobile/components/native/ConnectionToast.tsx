@@ -2,7 +2,6 @@ import * as React from 'react';
 import Animated, { FadeInDown, FadeOutUp } from 'react-native-reanimated';
 import { Button, Host, HStack, Image, ProgressView, Text as UIText } from '@expo/ui/swift-ui';
 import { buttonStyle, glassEffect, padding, font } from '@/lib/ui/modifiers';
-import { hostLabel, hostLabelAtStart } from '@/lib/hostLabel';
 import type { ConnState } from './connState';
 
 // The state machine lives in `connState.ts` so the Android twin can share it rather than keep a
@@ -27,7 +26,6 @@ const GAP = 8;
  */
 export function ConnectionToast({
   state,
-  machine,
   topInset,
   onReconnect,
   colorScheme,
@@ -38,7 +36,7 @@ export function ConnectionToast({
   onReconnect: () => void;
   colorScheme: 'dark' | 'light';
 }) {
-  if (state === 'healthy') return null;
+  if (state === 'healthy' || state === 'daemonOffline') return null;
 
   let label: string;
   let icon: React.ReactNode;
@@ -51,19 +49,14 @@ export function ConnectionToast({
     icon = <Image systemName="iphone.and.arrow.forward" size={13} color={WARN} />;
     useHere = true;
   } else if (state === 'connecting') {
-    label = `Connecting to ${machine ?? 'Lucid'}…`;
+    label = 'Connecting to Lucidity…';
     icon = <ProgressView />;
-  } else if (state === 'daemonOffline') {
-    // Our socket's up but the daemon isn't — a phone retry can't help; it must come
-    // back where the daemon runs. So: name it, no refresh icon.
-    label = `${hostLabelAtStart(machine)} is offline — start the Lucid daemon`;
-    icon = <Image systemName="exclamationmark.triangle.fill" size={13} color={WARN} />;
   } else if (state === 'unauthorized') {
     label = 'Not signed in — sign in again';
     icon = <Image systemName="person.crop.circle.badge.exclamationmark" size={13} color={WARN} />;
     retry = true;
   } else {
-    label = `Can’t reach Lucid — same Wi‑Fi as ${hostLabel(machine)}?`;
+    label = 'Cannot reach Lucidity — check your phone’s connection';
     icon = <Image systemName="wifi.slash" size={13} color={DANGER} />;
     retry = true;
   }
@@ -73,13 +66,36 @@ export function ConnectionToast({
       entering={FadeInDown.duration(220)}
       exiting={FadeOutUp.duration(180)}
       pointerEvents="box-none"
-      style={{ position: 'absolute', top: topInset + GAP, left: 16, right: 16, alignItems: 'center' }}>
+      style={{
+        position: 'absolute',
+        top: topInset + GAP,
+        left: 16,
+        right: 16,
+        alignItems: 'center',
+      }}>
       <Host matchContents colorScheme={colorScheme}>
-        <HStack spacing={6} modifiers={[padding({ horizontal: 12, vertical: 7 }), glassEffect({ glass: { variant: 'regular' }, shape: 'capsule' })]}>
+        <HStack
+          spacing={6}
+          modifiers={[
+            padding({ horizontal: 12, vertical: 7 }),
+            glassEffect({ glass: { variant: 'regular' }, shape: 'capsule' }),
+          ]}>
           {icon}
           <UIText modifiers={[font({ size: 12 })]}>{label}</UIText>
-          {useHere ? <Button label="Use here" onPress={onReconnect} modifiers={[buttonStyle('borderless')]} /> : null}
-          {retry ? <Button systemImage="arrow.clockwise" onPress={onReconnect} modifiers={[buttonStyle('borderless')]} /> : null}
+          {useHere ? (
+            <Button
+              label="Use here"
+              onPress={onReconnect}
+              modifiers={[buttonStyle('borderless')]}
+            />
+          ) : null}
+          {retry ? (
+            <Button
+              systemImage="arrow.clockwise"
+              onPress={onReconnect}
+              modifiers={[buttonStyle('borderless')]}
+            />
+          ) : null}
         </HStack>
       </Host>
     </Animated.View>

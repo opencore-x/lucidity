@@ -1,3 +1,4 @@
+import { sessionProvider } from '@lucidity/shared';
 import * as React from 'react';
 import { Alert, Platform, View } from 'react-native';
 import type { WorkspaceMode } from '@lucidity/shared';
@@ -46,7 +47,7 @@ import { COLORS } from '@/lib/theme';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { layout } from '@/lib/layout';
 import { hostLabelAtStart } from '@/lib/hostLabel';
-import { BAR_RESERVED } from '@/components/tabbar/constants';
+import { useChromeInsets } from '@/components/tabbar/chrome';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useSpeakReply } from '@/hooks/useSpeakReply';
@@ -121,6 +122,7 @@ export default function CodeScreen() {
   const dark = colorScheme === 'dark';
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
+  const chrome = useChromeInsets();
   const headerHeight = insets.top + 44; // standard (non-large) iOS nav bar
   const voiceMode = useEnvStore((s) => s.voiceMode);
   const router = useRouter();
@@ -131,6 +133,7 @@ export default function CodeScreen() {
     closeCode,
     yielded,
     daemonConnected,
+    sessionIds,
     machine,
     repos,
     prs,
@@ -150,6 +153,7 @@ export default function CodeScreen() {
     reconnect,
     stop,
     dropQueued,
+    steer,
     closeSession,
     clearSession,
     cloneRepo,
@@ -204,11 +208,6 @@ export default function CodeScreen() {
       done: fleet.state.phase === 'done',
     });
   }, [boardWorkers, fleet.state.phase]);
-  // Per-session composer drafts. The composer is a single shared instance across coding
-  // sessions, so without this the text you type in one repo bleeds into the next. `onChangeText`
-  // keeps each repo's live draft in this ref (no re-render); the seeding effect below restores
-  // the right one whenever the session on screen changes.
-  const draftsRef = React.useRef<Record<string, string>>({});
   const [showWheel, setShowWheel] = React.useState(false);
   const [cloneOpen, setCloneOpen] = React.useState(false);
   const [prSheetOpen, setPrSheetOpen] = React.useState(false);
@@ -265,15 +264,6 @@ export default function CodeScreen() {
   React.useEffect(() => {
     setShowWheel(false);
   }, [focusNonce]);
-
-  // Seed the composer with the on-screen session's saved draft — on every switch, and when the
-  // composer remounts after the wheel closes. `focus: false` leaves the keyboard state untouched.
-  React.useEffect(() => {
-    if (wheelVisible || activeRepo == null) return;
-    composerRef.current?.setText(draftsRef.current[activeRepo] ?? '', {
-      focus: false,
-    });
-  }, [activeRepo, wheelVisible]);
 
   const activeRow = React.useMemo(
     () => repos.find((r) => r.id === activeRepo),
@@ -604,6 +594,12 @@ export default function CodeScreen() {
         // fades its own content out as it passes beneath the bar.
         <View style={{ flex: 1 }}>
           <ChatSurface
+            draftKey={`code:${activeRepo ?? 'none'}`}
+            supportsImages={!showBoard}
+            feature={showBoard ? 'conduct' : 'code'}
+            provider={
+              activeRepo && !showBoard ? sessionProvider(sessionIds[activeRepo]) : undefined
+            }
             composerRole="code"
             messages={showBoard ? EMPTY_MESSAGES : messages}
             transcriptOverride={
@@ -636,9 +632,7 @@ export default function CodeScreen() {
                 : 'Pick a repo…'
             }
             onSubmit={submit}
-            onChangeText={(t) => {
-              if (activeRepo != null) draftsRef.current[activeRepo] = t;
-            }}
+            onSteer={activeRepo && !showBoard ? (text) => steer(activeRepo, text) : undefined}
             onStop={() => {
               if (activeRepo) stop(activeRepo);
             }}
@@ -663,7 +657,7 @@ export default function CodeScreen() {
             // of a bar whose top edge is at `insets.bottom + 44` and drew straight over it. The
             // bar's own `paddingBottom` is the same expression (see LucidTabBar), so this is the
             // two of them agreeing rather than a nudge.
-            bottomInset={BAR_RESERVED}
+            bottomInset={chrome.bottom}
             voice={
               voiceMode && activeRepo && focused
                 ? {
@@ -719,7 +713,6 @@ export default function CodeScreen() {
                       composerRef.current?.setText('', { focus: false });
                     }}
                     onClose={() => {
-                      delete draftsRef.current[activeRepo];
                       closeSession(activeRepo);
                     }}
                   />

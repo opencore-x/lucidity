@@ -1,4 +1,5 @@
 // Constants
+export { setupPage, setupStyles, setupMark, setupIllustration, escapeSetupHtml } from './setupAppearance.js';
 export {
   TASK_STATUS,
   TASK_STATUS_VALUES,
@@ -25,7 +26,6 @@ export {
   WORKSPACE_MODES,
   EFFORT_LEVELS,
   EFFORT_OPTIONS,
-  CLAUDE_MODEL_OPTIONS,
   claudeModelLabel,
   effortLabel,
   DELIVERY_CHANNELS,
@@ -214,6 +214,12 @@ export {
 } from './schemas/notification.js';
 
 export {
+  AgentProviderSchema,
+  SteerRequestSchema,
+  PermissionRequestSchema,
+  ModelsRequestSchema,
+  ControlResponseSchema,
+  ModelsResponseSchema,
   AskRequestSchema,
   BriefingRequestSchema,
   JournalRequestSchema,
@@ -392,3 +398,8 @@ export type {
   VoiceDiagReportRequest,
   VoiceDiagAckResponse,
 } from './types.js';
+
+export { AgentModelOptionSchema } from './schemas/harness.js';
+export type { AgentModelOption } from './schemas/harness.js';
+
+export * from './computer.js';

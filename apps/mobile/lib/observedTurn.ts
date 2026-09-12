@@ -1,0 +1,65 @@
+import type { HarnessStreamEvent } from '@lucidity/shared';
+import type { AskMessage } from '@/hooks/useLucidAsk';
+
+/** Passive output is history, never a new prompt or a resumable local conversation. */
+export function observeTurn(
+  messages: AskMessage[],
+  event: HarnessStreamEvent,
+  seq?: number
+): AskMessage[] {
+  if (
+    ![
+      'delta',
+      'session',
+      'tool_call',
+      'done',
+      'error',
+      'cancelled',
+      'approval_request',
+      'approval_resolved',
+      'code_result',
+    ].includes(event.type)
+  )
+    return messages;
+  const id = `observed-${event.requestId}`;
+  const previous = messages.find((message) => message.id === id);
+  if (!previous && ['error', 'cancelled', 'approval_resolved'].includes(event.type))
+    return messages;
+  if (seq && previous?.lastSeq && seq <= previous.lastSeq) return messages;
+  let message: AskMessage = {
+    ...previous,
+    id,
+    role: 'lucid',
+    text: previous?.text ?? '',
+    state: previous?.state ?? 'streaming',
+    observed: true,
+    requestId: event.requestId,
+    lastSeq: seq ?? previous?.lastSeq,
+    note: 'Work started on another device. This view does not resend it.',
+  };
+  if (event.type === 'delta') message.text += event.text;
+  if (event.type === 'done')
+    message = { ...message, text: event.text || message.text, state: 'done', approvals: undefined };
+  if (event.type === 'error')
+    message = { ...message, state: 'error', note: event.message, approvals: undefined };
+  if (event.type === 'cancelled')
+    message = { ...message, state: 'cancelled', approvals: undefined };
+  if (event.type === 'code_result')
+    message = { ...message, diff: event.diff, branch: event.branch };
+  if (event.type === 'approval_request')
+    message.approvals = [
+      ...(message.approvals ?? []).filter((approval) => approval.id !== event.id),
+      {
+        id: event.id,
+        requestId: event.requestId,
+        toolName: event.toolName,
+        toolInput: event.toolInput,
+        cwd: event.cwd,
+      },
+    ];
+  if (event.type === 'approval_resolved')
+    message.approvals = message.approvals?.filter((approval) => approval.id !== event.id);
+  return previous
+    ? messages.map((current) => (current.id === id ? message : current))
+    : [...messages, message];
+}
