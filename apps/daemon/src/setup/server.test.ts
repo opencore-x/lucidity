@@ -52,6 +52,7 @@ it('browser script parses', () => {
 it('authenticates local requests, resumes pairing, verifies approval and writes choices', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'lucidity-setup-flow-'));
   let approved = false;
+  const configuredClients: string[][] = [];
   const fixtureFetch: typeof fetch = async (input, init) => {
     const path = String(input).split('/').pop();
     const value =
@@ -80,6 +81,15 @@ it('authenticates local requests, resumes pairing, verifies approval and writes 
   const options = {
     directory: dir,
     fetch: fixtureFetch,
+    clients: {
+      inspect: async () => [],
+      configure: async (ids: Array<'claude' | 'codex'>) => {
+        assert.equal(approved, true);
+        assert.equal(existsSync(join(dir, 'config.json')), true);
+        configuredClients.push(ids);
+        throw new Error('Fixture client write failure');
+      },
+    },
     providers: async () => [
       {
         id: 'codex' as const,
@@ -139,6 +149,10 @@ it('authenticates local requests, resumes pairing, verifies approval and writes 
     );
     const started = await (await call('begin')).json();
     assert.equal(
+      (await call('configure-clients', { clients: ['codex'] })).status,
+      400,
+    );
+    assert.equal(
       started.approvalUrl,
       'https://lucidity.my/connect-computer#code=ABCDEF012345ABCDEF012345',
     );
@@ -149,10 +163,12 @@ it('authenticates local requests, resumes pairing, verifies approval and writes 
           provider: 'codex',
           tasks: true,
           scheduledWork: false,
+          clients: ['codex'],
         })
       ).status,
       400,
     );
+    assert.equal(configuredClients.length, 0);
     setup.server.closeAllConnections();
     await new Promise<void>((r) => setup.server.close(() => r()));
     await assert.rejects(
@@ -162,16 +178,17 @@ it('authenticates local requests, resumes pairing, verifies approval and writes 
     setup = await createSetupServer(options);
     assert.equal((await (await call('state')).json()).code, started.code);
     approved = true;
-    assert.equal(
-      (
-        await call('finish', {
-          provider: 'codex',
-          tasks: true,
-          scheduledWork: false,
-        })
-      ).status,
-      200,
-    );
+    const finished = await call('finish', {
+      provider: 'codex',
+      tasks: true,
+      scheduledWork: false,
+      clients: ['codex'],
+    });
+    assert.equal(finished.status, 200);
+    const outcome = await finished.json();
+    assert.equal(outcome.clients[0].status, 'error');
+    assert.ok(!JSON.stringify(outcome).includes('luc_pc_'));
+    assert.deepEqual(configuredClients, [['codex']]);
     const config = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8'));
     assert.equal(config.apiUrl, 'https://api.lucidity.my');
     assert.match(config.apiKey, /^luc_pc_[a-f0-9]{64}$/);
@@ -188,11 +205,19 @@ it('authenticates local requests, resumes pairing, verifies approval and writes 
 it('a configured computer stays unchanged and is not paired again', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'lucidity-setup-existing-'));
   const original = '{"apiKey":"private-existing"}\n';
+  const configuredClients: string[][] = [];
   writeFileSync(join(dir, 'config.json'), original);
   const setup = await createSetupServer({
     directory: dir,
     fetch: async () => {
       throw new Error('Unexpected network call');
+    },
+    clients: {
+      inspect: async () => [],
+      configure: async (ids) => {
+        configuredClients.push(ids);
+        return [];
+      },
     },
   });
   try {
@@ -206,6 +231,25 @@ it('a configured computer stays unchanged and is not paired again', async () => 
       body: '{}',
     });
     assert.equal(r.status, 400);
+    const connect = (clients: string[], headers: Record<string, string> = {}) =>
+      fetch(setup.origin + '/api/configure-clients', {
+        method: 'POST',
+        headers: {
+          Origin: setup.origin,
+          'X-Setup-Token': setup.token,
+          'Content-Type': 'application/json',
+          ...headers,
+        },
+        body: JSON.stringify({ clients }),
+      });
+    assert.equal(
+      (await connect(['codex'], { Origin: 'https://evil.test' })).status,
+      403,
+    );
+    assert.equal((await connect(['arbitrary-command'])).status, 400);
+    assert.equal(configuredClients.length, 0);
+    assert.equal((await connect(['claude', 'codex'])).status, 200);
+    assert.deepEqual(configuredClients, [['claude', 'codex']]);
     assert.equal(readFileSync(join(dir, 'config.json'), 'utf8'), original);
   } finally {
     setup.server.closeAllConnections();

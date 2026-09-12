@@ -24,6 +24,13 @@ import {
 } from '@lucidity/runtime';
 import { CONFIG_DIR } from '../config.js';
 import { localSetupPage } from './page.js';
+import {
+  createClientSetup,
+  CLIENT_IDS,
+  type ClientStatus,
+} from '../mcp/clients.js';
+
+const clientChoices = z.array(z.enum(CLIENT_IDS)).max(2).default([]);
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const pendingSchema = z.object({
@@ -139,6 +146,7 @@ export interface SetupOptions {
   directory?: string;
   fetch?: typeof globalThis.fetch;
   providers?: typeof checkSetupProviders;
+  clients?: ReturnType<typeof createClientSetup>;
   onFinish?: (start: boolean) => void;
 }
 export async function createSetupServer(options: SetupOptions = {}) {
@@ -148,6 +156,7 @@ export async function createSetupServer(options: SetupOptions = {}) {
   const dir = options.directory ?? CONFIG_DIR;
   const pendingPath = join(dir, 'setup-pending.json');
   const configPath = join(dir, 'config.json');
+  const clients = options.clients ?? createClientSetup({ configPath });
   const token = randomBytes(32).toString('hex');
   const nonce = randomBytes(18).toString('base64');
   let pending: Pending | undefined;
@@ -274,10 +283,20 @@ export async function createSetupServer(options: SetupOptions = {}) {
         );
         return send(res, 200, { providers: await providerCheck });
       }
+      if (req.url === '/api/clients')
+        return send(res, 200, { clients: await clients.inspect() });
       if (mutation)
         return send(res, 409, { error: 'A setup step is already running.' });
       mutation = true;
       try {
+        if (req.url === '/api/configure-clients') {
+          if (!existsSync(configPath))
+            throw new Error('Finish connecting your account first.');
+          const selected = z
+            .object({ clients: clientChoices })
+            .parse(input).clients;
+          return send(res, 200, { clients: await clients.configure(selected) });
+        }
         if (req.url === '/api/begin') {
           if (existsSync(configPath))
             throw new Error(
@@ -322,6 +341,7 @@ export async function createSetupServer(options: SetupOptions = {}) {
               provider: z.enum(['claude', 'codex']),
               tasks: z.boolean(),
               scheduledWork: z.boolean(),
+              clients: clientChoices,
             })
             .parse(input);
           if (!pending) throw new Error('Connect your account first.');
@@ -363,8 +383,24 @@ export async function createSetupServer(options: SetupOptions = {}) {
             repos: [],
           });
           removePending();
+          let clientResults: ClientStatus[] = [];
+          if (preferences.clients.length) {
+            try {
+              clientResults = await clients.configure(preferences.clients);
+            } catch {
+              // Pairing has succeeded. A client-config failure must not send the
+              // user back through pairing or revoke the saved credential.
+              clientResults = preferences.clients.map((id) => ({
+                id,
+                label: id === 'claude' ? 'Claude Code' : 'Codex',
+                status: 'error',
+                message:
+                  'Your account is connected. Run lucidity setup-mcp to finish adding your tools.',
+              }));
+            }
+          }
           finished = true;
-          send(res, 200, { ok: true });
+          send(res, 200, { ok: true, clients: clientResults });
           setTimeout(() => {
             server.close();
             options.onFinish?.(true);

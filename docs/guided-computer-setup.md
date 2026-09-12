@@ -166,7 +166,8 @@ The first release still requires Node 22+ and an npm installation. Missing provi
 sign-in is explained with an official CLI login next step; starting that browser
 login automatically is a subsequent increment. Setup saves the separate computer
 credential locally, builds the normal daemon config, and uses the existing internal
-MCP wiring. External Claude/Codex MCP registration remains optional, separate work.
+MCP wiring. Optional registration for independent Claude Code/Codex sessions is now part of
+local setup; see [automatic client MCP setup](automatic-client-mcp.md).
 
 New setup writes task access and scheduled work off unless selected. Folder/repo
 access stays off. `scheduledWork` is a master config switch in this slice; the mobile

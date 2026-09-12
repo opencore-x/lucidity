@@ -7,7 +7,7 @@ token = token || sessionStorage.getItem('luciditySetupSession');
 const content = document.getElementById('stage');
 const error = document.getElementById('error');
 let state = {}, selected = sessionStorage.getItem('luciditySetupProvider'), timer, busy = false, revision = 0;
-let choices = {tasks:false, scheduledWork:false};
+let choices = {tasks:false, scheduledWork:false, clients:[]};
 try { choices = {...choices, ...JSON.parse(sessionStorage.getItem('luciditySetupChoices') || '{}')}; } catch {}
 const escape = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function showError(e) { error.textContent = e.message || 'Something went wrong. Please try again.'; error.hidden = false; }
@@ -65,19 +65,53 @@ async function refreshProviders() {
     if(selected === p.id) document.getElementById('continue').disabled = !ready;
   }
 }
-function preferences() {
-  render(3, '<p class="eyebrow">Make it yours</p><h1>A little help.<br>On your terms.</h1><p class="lead">Choose what Lucid can help with.</p><label class="card checkrow"><input type="checkbox" id="tasks"><span><strong>Help with my tasks</strong><p>Let Lucid read and change your tasks, projects and comments when you ask.</p></span></label><label class="card checkrow"><input type="checkbox" id="schedules"><span><strong>A daily rhythm</strong><p>Enable the 8am briefing, weekly review, journal processing and reminders. AI jobs use your provider allowance.</p></span></label><p class="fine">Local folders and repositories stay private until you grant access.</p><div class="notice">For this preview, keep the terminal open while using AI. Closing your browser is fine. Background startup comes next.</div><div class="actions"><button class="primary" id="finish">Finish setup <span aria-hidden="true">→</span></button><button class="secondary" id="back">Back</button></div>');
+function clientResults(rows) {
+  return rows.map(c => '<div class="card"><span class="badge ' + (c.status === 'configured' ? 'good' : '') + '">' + (c.status === 'configured' ? 'Added' : 'Needs attention') + '</span><strong>' + escape(c.label) + '</strong><p>' + escape(c.message) + '</p></div>').join('');
+}
+async function clientChoices() {
+  const expected = revision;
+  const result = await request('clients');
+  if(expected !== revision) return;
+  const box = document.getElementById('clients');
+  box.innerHTML = '';
+  for(const c of result.clients) {
+    const available = c.status === 'available';
+    const card = document.createElement('label'); card.className = 'card checkrow';
+    card.innerHTML = '<input type="checkbox" value="' + escape(c.id) + '" ' + (!available ? 'disabled ' : '') + '><span><strong>Use Lucidity in ' + escape(c.label) + '</strong><p>' + escape(c.message) + '</p></span>';
+    const input = card.querySelector('input');
+    input.checked = c.status === 'configured' || (available && Array.isArray(choices.clients) && choices.clients.includes(c.id));
+    input.onchange = () => { choices.clients = selectedClients(); sessionStorage.setItem('luciditySetupChoices', JSON.stringify(choices)); };
+    box.append(card);
+  }
+}
+function selectedClients() { return Array.from(document.querySelectorAll('#clients input:checked:not(:disabled)')).map(input => input.value); }
+const clientSection = '<h2>Bring your tasks along.</h2><p>Access your Lucidity tasks, projects and comments in your own AI conversations. We’ll add the connection for you.</p><div id="clients"><p class="status" role="status">Checking your apps…</p></div><p class="fine">Your AI app may ask you to approve its tools. Local files and memories are not shared by this connection.</p>';
+async function existingClients() {
+  render(3, '<p class="eyebrow">Already connected</p><h1>Lucidity, wherever<br>you think.</h1><p class="lead">Add Lucidity to the AI apps you use on this computer. Your account is already connected.</p>' + clientSection + '<div class="actions"><button class="primary" id="add-clients">Connect selected apps <span aria-hidden="true">→</span></button><button class="secondary" id="refresh-clients">Check again</button></div><div id="client-results" aria-live="polite"></div>');
+  button('refresh-clients', clientChoices);
+  button('add-clients', async () => {
+    const selected = selectedClients();
+    if(!selected.length) throw new Error('Choose an available app to connect.');
+    const result = await request('configure-clients', {clients:selected});
+    document.getElementById('client-results').innerHTML = clientResults(result.clients);
+    await clientChoices();
+  });
+  await clientChoices();
+}
+async function preferences() {
+  render(3, '<p class="eyebrow">Make it yours</p><h1>A little help.<br>On your terms.</h1><p class="lead">Choose what Lucid can help with.</p><label class="card checkrow"><input type="checkbox" id="tasks"><span><strong>Help with my tasks</strong><p>Let Lucid read and change your tasks, projects and comments when you ask.</p></span></label><label class="card checkrow"><input type="checkbox" id="schedules"><span><strong>A daily rhythm</strong><p>Enable the 8am briefing, weekly review, journal processing and reminders. AI jobs use your provider allowance.</p></span></label><p class="fine">Local folders and repositories stay private until you grant access.</p>' + clientSection + '<div class="notice">For this preview, keep the terminal open while using AI. Closing your browser is fine. Background startup comes next.</div><div class="actions"><button class="primary" id="finish">Finish setup <span aria-hidden="true">→</span></button><button class="secondary" id="back">Back</button></div>');
   for(const [id, field] of [['tasks','tasks'],['schedules','scheduledWork']]) { const input=document.getElementById(id); input.checked=choices[field] === true; input.onchange=()=>{choices[field]=input.checked;sessionStorage.setItem('luciditySetupChoices',JSON.stringify(choices));}; }
   button('back', providers);
   button('finish', async () => {
-    await request('finish', {provider:selected,tasks:document.getElementById('tasks').checked,scheduledWork:document.getElementById('schedules').checked});
-    render(4, '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Setup complete</p><h1>A clearer day<br>starts here.</h1><p class="lead">Your account and preferences are saved. Lucidity is starting on this computer.</p><div class="card"><strong>Open Lucidity on your phone</strong><p>Go to Connect a computer. Once it shows this computer as ready, send your first message.</p></div><p class="fine">You can close this browser window. Keep the terminal open for AI to remain available.</p>');
+    const result = await request('finish', {provider:selected,tasks:document.getElementById('tasks').checked,scheduledWork:document.getElementById('schedules').checked,clients:selectedClients()});
+    render(4, '<div class="seal" aria-hidden="true">✓</div><p class="eyebrow">Setup complete</p><h1>A clearer day<br>starts here.</h1><p class="lead">Your account and preferences are saved. Lucidity is starting on this computer.</p><div class="card"><strong>Open Lucidity on your phone</strong><p>Go to Connect a computer. Once it shows this computer as ready, send your first message.</p></div>' + clientResults(result.clients || []) + '<p class="fine">You can close this browser window. Keep the terminal open for AI to remain available.</p>');
     document.getElementById('cancel').hidden = true;
   });
+  try { await clientChoices(); } catch(e) { document.getElementById('clients').textContent = 'Could not check your apps. You can add them later with lucidity setup-mcp.'; }
 }
 button('cancel', async () => { revision++; clearTimeout(timer); await request('cancel'); render(0,'<h1>See you when<br>you’re ready.</h1><p class="lead">Setup has stopped. You can keep using Lucidity on your phone and connect this computer later.</p>'); document.getElementById('cancel').hidden = true; });
 (async () => {
-  try { state = await request('state'); if(state.existing) { render(0,'<p class="eyebrow">Already at home</p><h1>This computer<br>is set up.</h1><p class="lead">Your existing settings have been kept. Start Lucidity from your terminal, or use its settings on your phone.</p>'); } else if(state.code) connect(); else welcome(); }
+  try { state = await request('state'); if(state.existing) { await existingClients(); } else if(state.code) connect(); else welcome(); }
   catch(e) { showError(e); }
 })();
 `;
