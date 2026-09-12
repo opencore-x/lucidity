@@ -6,6 +6,12 @@
 
 **Status:** Active development, building in public. Some of what's described below works today; some is documented design that hasn't shipped yet. See [Shipped](#shipped) and [On the roadmap](#on-the-roadmap) for the honest split.
 
+**Company pilot:** mobile **0.2.0 (1180)** and computer agent **0.2.0** are available
+for a small supervised trial. New Android testers will use Google Play internal
+testing once its first release is enabled; APK sharing is no longer the pilot route. Start with the [teammate setup guide](docs/company-pilot.md)
+and [readiness checklist](docs/pilot-readiness.md), including the remaining Android,
+Windows, and production-authentication work.
+
 ---
 
 ## What Lucidity is
@@ -57,7 +63,8 @@ Lucidity's own roadmap, milestones, and bug list live inside Lucidity. The autho
 - Native bottom tabs (Today, Week, Search)
 - Optimistic updates, dark mode, keyboard handling
 - Clerk auth + API key auth
-- MCP server (`@lucidity/mcp-server`) for BYOAI
+- Published CLI, local daemon, and MCP server (`@opencorelabs/lucidity`) for BYOAI
+- Optional computer setup on iOS and Android; core mobile data uses the hosted API
 - Web app with Kanban, theme toggle, settings _(being superseded by a desktop app — see roadmap)_
 
 ## On the roadmap
@@ -66,7 +73,6 @@ Lucidity's own roadmap, milestones, and bug list live inside Lucidity. The autho
 - Desktop app (Tauri/Electron) — direct vault access; runs the daemon in-process and hosts the CLI; supersedes the web app
 - `lucidity` CLI over the vault
 - Daily briefing (pull via MCP)
-- Local always-on daemon (free self-host tier)
 - Server-side scheduled actions (paid tier)
 - Agent-mediated comms with trust gradients
 - Bring-your-own-sync (iCloud / Google Drive / Git), plus hosted vault sync (Pro)
@@ -96,29 +102,27 @@ buildBriefingPrompt(userId) → { messages, tools, schema }
 
 The MCP server (`@lucidity/mcp-server`) exposes your tasks, projects, milestones, and today/week views to any MCP-capable client — Claude Desktop, Claude Code, Codex, Cursor. You bring the AI plan you already pay for; Lucidity brings the context.
 
-1. **Generate an API key** in the app (Settings → API keys) — it looks like `luc_…`.
-2. **Build the server from source** (or use the published [npm package](npm/README.md)):
+1. **Copy your API key** in the app (Settings → API Key) — it looks like `luc_…`.
+   Generate one if needed; replacing an existing key revokes it for other clients.
+2. **Install the published package** with Node.js 22 or newer:
    ```bash
-   pnpm install
-   pnpm exec turbo run build --filter=@lucidity/mcp-server...
+   npm install -g @opencorelabs/lucidity@0.2.0
+   lucidity --version
    ```
-3. **Register it with your client.** For Codex, run from the repository root:
-   ```bash
-   codex mcp add lucidity \
-     --env LUCIDITY_API_KEY=luc_your_key_here \
-     -- "$(node -p 'process.execPath')" "$PWD/packages/mcp-server/dist/index.js"
+3. **Register it with your client.** For Codex:
+   ```sh
+   codex mcp add lucidity --env LUCIDITY_API_KEY=luc_your_key_here -- npx -y @opencorelabs/lucidity@0.2.0 mcp
    ```
    For Claude Desktop, add to `claude_desktop_config.json`:
    ```json
    {
      "mcpServers": {
        "lucidity": {
-         "command": "node",
-         "args": [
-           "/absolute/path/to/lucidity/packages/mcp-server/dist/index.js"
-         ],
+         "command": "npx",
+         "args": ["-y", "@opencorelabs/lucidity@0.2.0", "mcp"],
          "env": {
-           "LUCIDITY_API_KEY": "luc_your_key_here"
+           "LUCIDITY_API_KEY": "luc_your_key_here",
+           "LUCIDITY_API_URL": "https://api.lucidity.my"
          }
        }
      }
@@ -126,7 +130,15 @@ The MCP server (`@lucidity/mcp-server`) exposes your tasks, projects, milestones
    ```
 4. **Restart the client.** Lucid's tools — `list_tasks`, `create_task`, `complete_task`, `get_today`, `get_week`, `search`, and more — are now available.
 
-`LUCIDITY_API_URL` defaults to `https://api.lucidity.my`; set it in `env` for a self-hosted instance or `http://localhost:3001` for local development. Reuse an existing API key when adding another client, since generating one revokes the previous key. See the [MCP installation guide](packages/mcp-server/README.md) for Codex TOML configuration, Claude Code setup, and optional local notes/memory.
+The example explicitly selects the hosted API. Set `LUCIDITY_API_URL` to your own
+API URL for a self-hosted instance. See the [package guide](npm/README.md) for
+computer setup, provider login, and additional MCP configuration.
+
+The next package release adds [guided computer setup](docs/guided-computer-setup.md)
+and [automatic Claude Code/Codex registration](docs/automatic-client-mcp.md).
+Those commands are implemented in this repository but are not included in npm
+0.2.0. See the [source MCP guide](packages/mcp-server/README.md) for development
+and custom client configuration.
 
 ## Tech stack
 
