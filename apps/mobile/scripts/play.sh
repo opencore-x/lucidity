@@ -7,9 +7,9 @@
 #                                       # of the two you can actually sideload onto a phone
 #   pnpm android:release --no-prebuild  # reuse android/ as it stands, go straight to gradle
 #
-# There is deliberately no --upload, unlike scripts/testflight.sh. No Play Console app exists yet
-# and there is no service account to authenticate one, so the first .aab has to be uploaded by
-# hand. MANUAL STEPS at the bottom of this file says exactly how, including generating the key.
+# This local build script has no --upload option. The company pilot uses EAS production AABs
+# and Google Play internal testing; see docs/play-internal-testing.md for the current owner and
+# tester workflow. EAS Submit can upload once the Play app and service account are configured.
 #
 # Signing: the `release` config in android/app/build.gradle comes from
 # plugins/withAndroidRelease.js and reads LUCIDITY_UPLOAD_* out of ~/.gradle/gradle.properties.
@@ -118,7 +118,7 @@ elif printf '%s' "$SIGNER" | grep -q 'CN=Android Debug'; then
   echo "" >&2
   echo "  Play will reject it. Anyone who sideloads the matching .apk cannot later" >&2
   echo "  upgrade to a properly signed build without uninstalling first, losing" >&2
-  echo "  their data with it. Generate an upload key and set the four" >&2
+  echo "  their data with it. Use the existing upload key and set the four" >&2
   echo "  LUCIDITY_UPLOAD_* properties in ~/.gradle/gradle.properties, then re-run." >&2
   echo "  MANUAL STEPS at the bottom of $0 has the commands." >&2
   echo "  ==========================================================================" >&2
@@ -131,73 +131,27 @@ fi
 # ============================================================================================
 # MANUAL STEPS
 #
-# None of this is automatable from here: two of the three steps need a browser and a payment,
-# and the first one produces a secret that must not pass through a script's argv.
+# The maintained Play owner, submission, and tester instructions are in
+# docs/play-internal-testing.md at the repository root. For the company pilot prefer:
 #
-# ---------------------------------------------------------------------------------------------
-# 1. Generate the upload key. Once, ever.
+#   eas build --platform android --profile production
 #
-#      mkdir -p ~/.keystores
-#      keytool -genkeypair -v \
-#        -keystore ~/.keystores/lucidity-upload.jks \
-#        -storetype PKCS12 \
-#        -alias lucidity-upload \
-#        -keyalg RSA -keysize 4096 -validity 10000 \
-#        -dname "CN=Lucidity, O=OpenCore, C=IN"
+# EAS already holds the Android signing keystore and auto-increments the remote version code.
+# Do not create a replacement upload key for an existing app. If a local build is necessary,
+# retrieve the existing keystore securely through EAS Credentials and configure these properties
+# in ~/.gradle/gradle.properties (never in source control):
 #
-#    keytool prompts for the password twice. PKCS12 uses one password for the store and the key,
-#    so use the same string for both LUCIDITY_UPLOAD_STORE_PASSWORD and
-#    LUCIDITY_UPLOAD_KEY_PASSWORD below. -validity 10000 is about 27 years; Play requires a key
-#    valid past 22 Oct 2033, so anything much shorter gets rejected at upload with a message
-#    about the certificate expiry rather than about the validity flag.
+#   LUCIDITY_UPLOAD_STORE_FILE=<absolute path to existing keystore>
+#   LUCIDITY_UPLOAD_STORE_PASSWORD=<existing store password>
+#   LUCIDITY_UPLOAD_KEY_ALIAS=<existing alias>
+#   LUCIDITY_UPLOAD_KEY_PASSWORD=<existing key password>
 #
-#    Then, in ~/.gradle/gradle.properties (create it if absent, it is not the repo's
-#    android/gradle.properties and must never become it):
+# Restrict the properties file and keystore to their owner. This local script takes its version
+# code from app.config.ts, so check the highest code in both EAS and Play before selecting
+# ANDROID_VERSION_CODE=<next unused code> pnpm android:release. The local git commit count is
+# not coordinated with EAS remote version management.
 #
-#      LUCIDITY_UPLOAD_STORE_FILE=/Users/<you>/.keystores/lucidity-upload.jks
-#      LUCIDITY_UPLOAD_STORE_PASSWORD=<the password>
-#      LUCIDITY_UPLOAD_KEY_ALIAS=lucidity-upload
-#      LUCIDITY_UPLOAD_KEY_PASSWORD=<the same password>
-#
-#      chmod 600 ~/.gradle/gradle.properties
-#
-#    Back up the .jks somewhere off this machine. Losing it is recoverable (Play holds the app
-#    signing key and support can reset an upload key) but it is a support ticket and a wait,
-#    which is not what you want on the day you need to ship a fix.
-#
-# ---------------------------------------------------------------------------------------------
-# 2. Create the Play Console app. Once, ever.
-#
-#    a. play.google.com/console, register as a developer. There is a one-time $25 fee and an
-#       identity verification step that can take days, so start it before you need it.
-#    b. "Create app": app name, default language, type App, Free. The app name does not have to
-#       be globally unique (the App Store name is "Lucidity.my" only because "Lucidity" was
-#       taken there); the package name does. Ours is com.lucidity.app and it is fixed by
-#       app.config.ts, so if Play says it is taken that is a real problem, not a naming
-#       preference.
-#    c. Leave Play App Signing on. It is the default for new apps and means Google holds the app
-#       signing key while the key from step 1 is only the upload key.
-#    d. Fill in the declarations that gate a release even on a test track: privacy policy URL,
-#       app access (Lucidity needs a sign-in, so provide test credentials or Google cannot get
-#       past the auth landing), ads, content rating questionnaire, target audience, data safety.
-#       The data safety form is the long one, and it must match what the app actually sends:
-#       account data to our API, and note the microphone. Speech is transcribed on-device by
-#       Parakeet, so no audio leaves the phone, but "collects audio" and "processes on device"
-#       are separate answers on that form and getting it wrong is a policy violation.
-#
-# ---------------------------------------------------------------------------------------------
-# 3. Upload the first bundle.
-#
-#    Testing > Internal testing > Create new release, drag in
-#    android/app/build/outputs/bundle/release/app-release.aab, write release notes, Save,
-#    Review release, Start rollout to internal testing.
-#
-#    Internal testing does not go through review, so it is live in minutes. Add testers under the
-#    same screen as an email list, then send them the opt-in link. A tester has to accept the
-#    invitation on that link before Play will show them the app at all, which is the usual reason
-#    a new tester says they cannot find it.
-#
-#    After that first upload Play knows our versionCode, and every later one must be higher.
-#    app.config.ts derives it from `git rev-list --count HEAD` so it moves on its own; if you
-#    ever need to re-upload the same commit, ANDROID_VERSION_CODE=<n> pnpm android:release.
+# Upload the verified signed AAB to the internal testing track using Play Console or EAS Submit
+# with the configured Google service account. Verify release availability and the real tester
+# opt-in page before inviting anyone. APK sharing is not the company onboarding route.
 # ============================================================================================
