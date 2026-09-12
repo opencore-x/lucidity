@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { registerTaskTools } from './tools/tasks.js';
@@ -10,8 +11,12 @@ import { registerCommentTools } from './tools/comments.js';
 import { registerNoteTools } from './tools/notes.js';
 import { registerMemoryTools } from './tools/memory.js';
 
+const { version } = JSON.parse(
+  readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+) as { version: string };
+
 const server = new McpServer(
-  { name: 'lucidity', version: '0.1.0' },
+  { name: 'lucidity', version },
   {
     instructions:
       'Manage Lucidity tasks, projects, milestones, comments, and local notes. ' +

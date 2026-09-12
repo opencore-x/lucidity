@@ -68,8 +68,8 @@ Clerk/provider and physical Windows/Android acceptance.
 Apply the additive migration and deploy the API approval page before distributing
 the CLI that uses it. Configure Clerk for the API-hosted approval origin and test
 ordinary signup, OAuth redirects and MFA there. Complete production Clerk migration
-before ongoing company use. Keep the npm release at 0.2.0 until this source is
-reviewed, packaged and validated; `setup` is not in the already published version.
+before ongoing company use. Guided setup and automatic client registration are
+included in the 0.3.0 package; the earlier 0.2.0 package does not contain `setup`.
 
 ## Initial implementation evidence
 
@@ -135,9 +135,9 @@ The owner completed a live sign-in on the original API host and approved a tempo
 authenticated successfully, then proof-based cancellation revoked it and the API
 rejected it with 401. The installed daemon was not replaced. Clerk remains in
 development mode; separate signup, OAuth/MFA and management-screen revocation
-acceptance remain pending. Public
-npm `0.2.0` still lacks `setup`; use a reviewed source build until a new package is
-released. The API deployment does not update an installed daemon or mobile app.
+acceptance remain pending. npm `0.3.0` includes `setup`; users of the earlier
+`0.2.0` package need to upgrade. The API deployment does not update an installed
+daemon or mobile app.
 
 ### Public domain
 

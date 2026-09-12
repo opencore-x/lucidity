@@ -164,6 +164,7 @@ try {
     try {
       await client.connect(transport);
       assert.equal(client.getServerVersion()?.name, 'lucidity');
+      assert.equal(client.getServerVersion()?.version, manifest.version);
       const { tools } = await client.listTools();
       for (const name of ['get_task', 'list_tasks', 'get_task_stats', 'write_note', 'read_memory']) {
         assert.ok(tools.some((tool) => tool.name === name), `MCP tool missing: ${name}`);

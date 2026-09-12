@@ -6,7 +6,7 @@
 
 **Status:** Active development, building in public. Some of what's described below works today; some is documented design that hasn't shipped yet. See [Shipped](#shipped) and [On the roadmap](#on-the-roadmap) for the honest split.
 
-**Company pilot:** mobile **0.2.0 (1180)** and computer agent **0.2.0** are available
+**Company pilot:** mobile **0.2.0 (1180)** and computer agent **0.3.0** are available
 for a small supervised trial. New Android testers will use Google Play internal
 testing once its first release is enabled; APK sharing is no longer the pilot route. Start with the [teammate setup guide](docs/company-pilot.md)
 and [readiness checklist](docs/pilot-readiness.md), including the remaining Android,
@@ -102,43 +102,28 @@ buildBriefingPrompt(userId) → { messages, tools, schema }
 
 The MCP server (`@lucidity/mcp-server`) exposes your tasks, projects, milestones, and today/week views to any MCP-capable client — Claude Desktop, Claude Code, Codex, Cursor. You bring the AI plan you already pay for; Lucidity brings the context.
 
-1. **Copy your API key** in the app (Settings → API Key) — it looks like `luc_…`.
-   Generate one if needed; replacing an existing key revokes it for other clients.
-2. **Install the published package** with Node.js 22 or newer:
-   ```bash
-   npm install -g @opencorelabs/lucidity@0.2.0
-   lucidity --version
-   ```
-3. **Register it with your client.** For Codex:
-   ```sh
-   codex mcp add lucidity --env LUCIDITY_API_KEY=luc_your_key_here -- npx -y @opencorelabs/lucidity@0.2.0 mcp
-   ```
-   For Claude Desktop, add to `claude_desktop_config.json`:
-   ```json
-   {
-     "mcpServers": {
-       "lucidity": {
-         "command": "npx",
-         "args": ["-y", "@opencorelabs/lucidity@0.2.0", "mcp"],
-         "env": {
-           "LUCIDITY_API_KEY": "luc_your_key_here",
-           "LUCIDITY_API_URL": "https://api.lucidity.my"
-         }
-       }
-     }
-   }
-   ```
-4. **Restart the client.** Lucid's tools — `list_tasks`, `create_task`, `complete_task`, `get_today`, `get_week`, `search`, and more — are now available.
+With Node.js 22 or newer, install Lucidity and open guided setup:
 
-The example explicitly selects the hosted API. Set `LUCIDITY_API_URL` to your own
-API URL for a self-hosted instance. See the [package guide](npm/README.md) for
-computer setup, provider login, and additional MCP configuration.
+```sh
+npm install -g @opencorelabs/lucidity@0.3.0
+lucidity setup
+```
 
-The next package release adds [guided computer setup](docs/guided-computer-setup.md)
-and [automatic Claude Code/Codex registration](docs/automatic-client-mcp.md).
-Those commands are implemented in this repository but are not included in npm
-0.2.0. See the [source MCP guide](packages/mcp-server/README.md) for development
-and custom client configuration.
+Sign in at `lucidity.my`, approve this computer, and choose an authenticated provider.
+Select **Use Lucidity in Claude Code**, **Use Lucidity in Codex**, or both. These are
+independent choices: each app keeps its own account and subscription, and no token
+copying is needed. Open a new session in each chosen client after setup.
+
+Already connected your computer? Run `lucidity setup-mcp claude codex` to register
+both clients, or omit one name to choose a single app. Existing client settings are
+preserved; conflicting Lucidity entries are reported for you to review.
+
+See [automatic setup and recovery](docs/automatic-client-mcp.md),
+[guided computer setup](docs/guided-computer-setup.md), and the
+[package guide](npm/README.md). Claude Desktop and other MCP clients use the
+[manual configuration](npm/README.md#manual-setup-for-other-mcp-clients).
+Development and self-hosted setups are covered in the
+[source MCP guide](packages/mcp-server/README.md).
 
 ## Tech stack
 

@@ -64,8 +64,8 @@ Replace the placeholder only after verifying the real opt-in page:
 > Sign up in Lucidity with the same email and verify it. Choose **Use Lucidity now**
 > to start with tasks and projects. Updates will come through Play Store.
 > Please start with sample tasks and send me any confusing screens or errors.
-> We will connect your Windows PC separately for AI after the guided setup package
-> is released; your PC is not needed for the core phone features.
+> To add AI later, we can follow the guided Windows setup in the company pilot
+> guide together. Your PC is not needed for the core phone features.
 
 References: [Play testing tracks](https://support.google.com/googleplay/android-developer/answer/9845334)
 and [Expo Android submission](https://docs.expo.dev/submit/android/).

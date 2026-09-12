@@ -1,7 +1,7 @@
 # Lucidity company pilot
 
 For the first small group of teammates, checked **12 September 2026**. Use
-**mobile 0.2.0 (1180)** and, if you want AI, **computer agent 0.2.0**.
+**mobile 0.2.0 (1180)** and, if you want AI, **computer agent 0.3.0**.
 
 Start with disposable personal projects. Authentication still uses a development
 environment, and several Android collaboration controls are unfinished. Keep your
@@ -42,84 +42,49 @@ shared-project testing will be guided separately.
 
 ## Optional: connect your Windows PC or Mac
 
-For new teammates, prefer the upcoming guided-setup package release. Once it is
-published, run `lucidity setup`, approve the computer at `lucidity.my`, choose a
-provider, and optionally select automatic MCP registration for Claude Code/Codex.
-Existing configured users can use `lucidity setup-mcp`. These commands are in the
-repository but **not** in the currently published npm 0.2.0 package.
-
-The manual instructions below remain valid for a supervised test using 0.2.0.
-
 Skip this section if you only want the core mobile app. The pilot owner should
-help the first Windows tester through this setup: installation passed Windows CI,
-but a real Windows-to-Android AI conversation has not yet been verified.
+help the first Windows tester: installation and client registration passed Windows
+CI, but a physical Windows-to-Android AI conversation still needs verification.
 
 Install Node.js 22 or newer, then run in your terminal:
 
 ```sh
 node --version
-npm install -g @opencorelabs/lucidity@0.2.0
+npm install -g @opencorelabs/lucidity@0.3.0
 lucidity --version
+lucidity setup
 ```
 
-The last command should print `0.2.0`. Keep npm's optional dependencies enabled;
-they contain the provider binaries for your computer.
+The version command should print `0.3.0`. Keep npm's optional dependencies enabled;
+they contain the provider binaries for your computer. On Windows, install Git for
+Windows, including Git Bash, for Claude and local coding tools.
 
-Sign in to your chosen provider on that computer using your own subscription:
-Claude Code for Claude, or `codex login` with ChatGPT authentication for Codex.
-See [provider setup](../apps/daemon/README.md#providers-and-subscription-usage).
-Windows users also need Git for Windows, including Git Bash, for Claude and local
-coding tools.
+1. Sign in at `lucidity.my` using the same Lucidity account as the phone and approve
+   your computer. Setup saves a separate computer credential without copying a key.
+2. Choose an authenticated provider. Use your own Claude Code subscription login or
+   `codex login` with ChatGPT authentication. You can keep both provider logins on
+   the computer and choose the provider for each conversation.
+3. Under **Make it yours**, optionally select **Use Lucidity in Claude Code**,
+   **Use Lucidity in Codex**, or both. These independent choices register Lucidity's
+   tools in the selected clients; both clients keep their own accounts.
+4. Review task access and scheduled work. Both start off. Finish setup, then open a
+   new session in any selected AI client and review its tool permissions.
+5. Keep the agent's terminal open. On the phone, open **Connect a computer**, confirm
+   the name and provider status, and send a short greeting.
 
-In Lucidity, open **Settings → API Key** and copy your personal key. Reuse your
-existing key if you already have one: generating a replacement revokes the old
-one, including any computer or MCP client using it.
+For an existing connection, `lucidity setup` opens the client choices without pairing
+again or starting another daemon. `lucidity setup-mcp claude codex` registers both
+clients directly. See [setup and recovery](automatic-client-mcp.md) for conflicts.
 
-Create a `.lucidity` folder in your user home and save `config.json` inside it:
+AI consumes your chosen provider's allowance. Lucidity does not automatically switch
+providers or fall back to API billing. Use Ctrl+C to stop the foreground agent and
+`lucidity --deliver stdout` to restart it. Windows currently needs this terminal;
+automatic background startup and the `install`, `status`, and `uninstall` commands
+support macOS only. On Mac, stop the foreground process before using
+`lucidity install` to start at login. Sleeping either computer makes its AI unavailable.
 
-- Windows: `%USERPROFILE%\.lucidity\config.json` (ensure the filename does not end
-  in `.txt`).
-- Mac: `~/.lucidity/config.json`.
-
-For Codex, paste this configuration and replace the placeholder with your key:
-
-```json
-{
-  "apiKey": "luc_your_api_key_here",
-  "apiUrl": "https://api.lucidity.my",
-  "chatProvider": "codex",
-  "codeProvider": "codex",
-  "delivery": "stdout",
-  "reflect": false,
-  "weeklyReview": false
-}
-```
-
-Use `"claude"` for both provider fields if you signed in with Claude instead.
-Keep this file private. On Mac, run `chmod 600 ~/.lucidity/config.json`.
-
-Start the computer agent:
-
-```sh
-lucidity --deliver stdout
-```
-
-Keep the terminal open. On the phone, signed into the account that owns the API
-key, open **Connect a computer**. Confirm the computer name and provider status,
-then send a short greeting. This configuration starts with chat; local repository
-access and chat tool permissions require explicit setup in the
-[daemon guide](../apps/daemon/README.md).
-
-AI uses your provider allowance. The example disables reflection and the weekly
-review, but **the daily briefing still runs at 08:00 while the agent is running**.
-Stop the foreground agent with Ctrl+C after a test if you do not want scheduled
-work. Lucidity does not automatically switch providers or fall back to API billing.
-
-Windows currently needs this foreground terminal; automatic background startup
-and the `install`, `status`, and `uninstall` commands support macOS only. On Mac,
-stop the foreground process before using `lucidity install` to start the agent
-at login. Use `lucidity status` to inspect it and `lucidity uninstall` to stop and
-remove the background service. Sleeping either computer makes its AI unavailable.
+Advanced/manual configuration remains in the [daemon guide](../apps/daemon/README.md).
+Keep the saved connection file private; do not paste it into a shared repository.
 
 ## If something does not work
 
@@ -129,7 +94,7 @@ remove the background service. Sleeping either computer makes its AI unavailable
 | Computer is offline                            | Wake it and start `lucidity --deliver stdout`; confirm phone and computer use the same Lucidity account.                                |
 | Provider needs attention                       | Refresh the chosen provider's login on the computer and check its allowance. A successful login alone does not prove allowance remains. |
 | Computer disappears after replacing an API key | Update `config.json` with the new key and restart the agent.                                                                            |
-| A feature requires an update                   | Confirm mobile 0.2.0 (1180) and `lucidity --version` 0.2.0.                                                                             |
+| A feature requires an update                   | Confirm mobile 0.2.0 (1180) and `lucidity --version` 0.3.0.                                                                             |
 | A response stops during a network change       | Check saved history and the current turn before sending again; record any duplicate or lost response.                                   |
 
 Send the pilot owner a short report with:

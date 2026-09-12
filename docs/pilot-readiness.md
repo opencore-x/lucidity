@@ -77,8 +77,8 @@ or a different platform's success.
   See [Play setup](play-internal-testing.md). Do not send APKs as the onboarding route.
 - **Guided computer/MCP setup:** implemented and validated for Claude Code/Codex,
   including Windows/macOS/Linux local/global installation checks. The hosted
-  approval page is live at `lucidity.my`. Public npm 0.2.0 does not contain these
-  setup commands; a separately versioned npm release is still required.
+  approval page is live at `lucidity.my`. These commands are included in npm
+  0.3.0; upgrade from the earlier 0.2.0 package using the [pilot guide](company-pilot.md).
 - **Apple access:** internal TestFlight is ready. For colleagues without an
   App Store Connect tester role, set up an external group, supply beta review
   information, submit build 1180 for review, and then distribute access. Apple's
