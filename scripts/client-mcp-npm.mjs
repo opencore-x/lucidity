@@ -33,7 +33,10 @@ export async function verifyClientMcp({ installed, consumer, Client, StdioClient
     const claudeText = readFileSync(join(claudeHome, '.claude.json'), 'utf8');
     const codexText = readFileSync(join(codexHome, 'config.toml'), 'utf8');
     assert.ok(!claudeText.includes(activeKey) && !codexText.includes(activeKey));
-    assert.match(codexText, /# Preserve me/);
+    // The official CLI may normalize TOML comments/formatting; server settings
+    // and client preferences must survive regardless of that representation.
+    assert.match(codexText, /\[mcp_servers.other\]/);
+    assert.match(codexText, /args = \["unrelated.js"\]/);
     const saved = JSON.parse(claudeText).mcpServers.lucidity;
     assert.equal(JSON.parse(claudeText).mcpServers.other.args[0], 'unrelated.js');
     assert.deepEqual((await setup.configure(['claude', 'codex'])).map(c => c.status), ['configured', 'configured']);
@@ -61,9 +64,14 @@ export async function verifyClientMcp({ installed, consumer, Client, StdioClient
         const notes = await client.callTool({ name: 'list_notes', arguments: {} });
         assert.match(JSON.stringify(notes), /Notes are not configured/);
         assert.ok(!stderr.includes(activeKey));
+        if (pass === 1) {
+          activeKey = 'luc_revoked';
+          const denied = await client.callTool({ name: 'list_tasks', arguments: {} });
+          assert.equal(denied.isError, true, 'Revocation must not fall back to inherited credentials');
+        }
       } finally { clearTimeout(timeout); await client.close(); }
     }
-    assert.equal(calls, 2);
+    assert.equal(calls, 3);
     console.log('Standalone Claude Code/Codex registration verified: settings preserved, no copied secrets, MCP handshake and authenticated fixture requests, credential rotation, no local vault access.');
   } finally {
     api.closeAllConnections();

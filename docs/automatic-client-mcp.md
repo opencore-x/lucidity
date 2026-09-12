@@ -55,6 +55,7 @@ are cleared. It does not change client tool-approval policies.
 
 - Already identical entries are kept without a write. Unrelated settings and
   servers remain in place; the native CLI handles its configuration format.
+  Codex's CLI can normalize TOML formatting and comments when adding a server.
 - A different or disabled server named `lucidity` is reported as a conflict and
   left untouched. Review it in the client's MCP settings. If intentionally
   replacing it, remove that entry there and rerun setup. Project-specific entries
@@ -75,7 +76,7 @@ are cleared. It does not change client tool-approval policies.
 ## Validation
 
 Regression tests use the actual pinned official CLIs with temporary configurations:
-new registration, existing settings/comments, repeat runs, conflicts/disabled
+new registration, existing settings, repeat runs, conflicts/disabled
 entries, malformed files, missing clients, concurrent setup, credential rotation,
 and local-server origin/token/approval checks. Browser validation uses fixture
 account/provider responses, with real local setup and real client registration.
