@@ -17,7 +17,7 @@ longer the onboarding route. The app's Android package is `com.lucidity.app`.
    verified AAB, and add release notes. Complete any console-required setup, review
    the release, and start the internal test rollout.
 4. In **Internal testing → Testers**, create/select an email list. Add
-   `arpitgupta363@gmail.com`, select that list for the track, and save.
+   the tester’s Google-account email, select that list for the track, and save.
 5. Copy the opt-in link from that page after the release is available. Send this
    link to the tester; do not send APKs or developer-console invitations. The
    tester must open the link using the Google account enrolled in the list,
@@ -59,8 +59,8 @@ limitations are documented in [pilot readiness](pilot-readiness.md).
 
 Replace the placeholder only after verifying the real opt-in page:
 
-> Hi Arpit, please join Lucidity's Android pilot: [Play testing opt-in link].
-> Open it with arpitgupta363@gmail.com, join the test, then install from Play Store.
+> Hi, please join Lucidity's Android pilot: [Play testing opt-in link].
+> Open it with your enrolled Google account, join the test, then install from Play Store.
 > Sign up in Lucidity with the same email and verify it. Choose **Use Lucidity now**
 > to start with tasks and projects. Updates will come through Play Store.
 > Please start with sample tasks and send me any confusing screens or errors.
