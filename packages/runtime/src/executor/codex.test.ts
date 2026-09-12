@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { CodexExecutor, codexRunConfig } from './codex.js';
 import { AsyncQueue } from './asyncQueue.js';
 import type { CodexConnection, RpcMessage } from './codexRpc.js';
+import type { ExecutorRunInput } from './types.js';
 
 class FakeCodex implements CodexConnection {
   events = new AsyncQueue<RpcMessage>();
@@ -100,6 +101,115 @@ test('API-key authentication fails before creating any thread', async () => {
   );
   assert.ok(!connection.calls.some((call) => call.method === 'thread/start'));
   assert.ok(connection.closed);
+});
+
+test('daemon permission modes select the reviewer and sandbox for new and resumed Codex threads', async (t) => {
+  const modes: {
+    mode: ExecutorRunInput['permissionMode'];
+    reviewer: string;
+    policy: string;
+    sandbox: string;
+  }[] = [
+    {
+      mode: 'auto',
+      reviewer: 'auto_review',
+      policy: 'on-request',
+      sandbox: 'workspace-write',
+    },
+    {
+      mode: 'default',
+      reviewer: 'user',
+      policy: 'on-request',
+      sandbox: 'workspace-write',
+    },
+    {
+      mode: 'acceptEdits',
+      reviewer: 'user',
+      policy: 'on-request',
+      sandbox: 'workspace-write',
+    },
+    { mode: 'plan', reviewer: 'user', policy: 'never', sandbox: 'read-only' },
+    {
+      mode: undefined,
+      reviewer: 'user',
+      policy: 'never',
+      sandbox: 'read-only',
+    },
+    {
+      mode: 'bypassPermissions',
+      reviewer: 'user',
+      policy: 'never',
+      sandbox: 'danger-full-access',
+    },
+  ];
+  for (const resume of [undefined, 'existing']) {
+    for (const { mode, reviewer, policy, sandbox } of modes) {
+      await t.test(
+        `${mode ?? 'off'}: ${resume ? 'resume' : 'start'}`,
+        async () => {
+          const connection = new FakeCodex();
+          const executor = new CodexExecutor({ connect: () => connection });
+          for await (const event of executor.runStream({
+            requestId: 'permissions',
+            userPrompt: 'hello',
+            permissionMode: mode,
+            resume,
+          })) {
+            if (event.type === 'delta')
+              await executor.steer('permissions', 'finish');
+          }
+          const params = connection.calls.find(
+            (call) =>
+              call.method === (resume ? 'thread/resume' : 'thread/start'),
+          )!.params;
+          assert.equal(params.approvalsReviewer, reviewer);
+          assert.equal(params.approvalPolicy, policy);
+          assert.equal(params.sandbox, sandbox);
+          if (resume) assert.equal(params.threadId, resume);
+          assert.ok(connection.closed);
+        },
+      );
+    }
+  }
+});
+
+test('Auto mode still honors human approval decisions when Codex forwards a request', async (t) => {
+  for (const decision of [true, false, undefined]) {
+    await t.test(`human decision: ${decision ?? 'no handler'}`, async () => {
+      const connection = new FakeCodex();
+      const executor = new CodexExecutor({ connect: () => connection });
+      const approvals: unknown[] = [];
+      for await (const event of executor.runStream({
+        requestId: 'approval',
+        userPrompt: 'hello',
+        permissionMode: 'auto',
+        onApproval:
+          decision === undefined
+            ? undefined
+            : async (approval) => {
+                approvals.push(approval);
+                return decision;
+              },
+      })) {
+        if (event.type !== 'delta') continue;
+        for (const method of [
+          'item/commandExecution/requestApproval',
+          'item/fileChange/requestApproval',
+        ]) {
+          const result = await connection.onRequest!({
+            id: 1,
+            method,
+            params: { threadId: 'thread', turnId: 'turn' },
+          });
+          assert.deepEqual(result, {
+            decision: decision ? 'accept' : 'decline',
+          });
+        }
+        assert.equal(approvals.length, decision === undefined ? 0 : 2);
+        await executor.steer('approval', 'finish');
+      }
+    });
+  }
 });
 
 test('companion config disables inherited MCP/plugins and does not round-trip null TOML fields', () => {

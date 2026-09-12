@@ -32,6 +32,10 @@ Both adapters remove API-key credentials from child environments. Subscription u
 still apply; neither adapter silently falls back to API-key billing. Early session events preserve
 conversation affinity even when the first turn is interrupted. Tool approvals expire with the turn.
 
+Codex maps `permissionMode: 'auto'` to `on-request` approvals with the `auto_review`
+reviewer and a `workspace-write` sandbox, including when resuming an existing thread.
+Requests forwarded to Lucidity still require an explicit approval response.
+
 See [integration and validation](../../docs/agent-provider-integration-plan.md). The opt-in
 `node --import tsx scripts/smoke-codex.ts` and `node --import tsx scripts/smoke-claude.ts` checks
 use subscription allowance and temporary workspaces. The Claude script accepts case names to rerun
