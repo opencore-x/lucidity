@@ -25,6 +25,12 @@ export function registerCommentTools(server: McpServer) {
     {
       task_id: z.string().describe('Task ID to list comments for'),
     },
+    {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     async ({ task_id }) => {
       const comments = await apiRequest<Comment[]>(
         `/api/tasks/${task_id}/comments`,
@@ -55,7 +61,13 @@ export function registerCommentTools(server: McpServer) {
       source: z
         .enum(['user', 'claude'])
         .optional()
-        .describe("Comment source: 'user' (default) or 'claude' for AI-generated comments"),
+        .describe("Comment source: 'user' (default) for human-authored text; 'claude' is the legacy API value for AI-generated comments from any client, including Codex"),
+    },
+    {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
     },
     async ({ task_id, content, source }) => {
       const body: Record<string, unknown> = { content };
@@ -86,6 +98,12 @@ export function registerCommentTools(server: McpServer) {
     {
       task_id: z.string().describe('Task ID the comment belongs to'),
       comment_id: z.string().describe('Comment ID to delete'),
+    },
+    {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
     },
     async ({ task_id, comment_id }) => {
       await apiRequest(`/api/tasks/${task_id}/comments/${comment_id}`, {

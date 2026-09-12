@@ -58,6 +58,12 @@ export function registerProjectTools(server: McpServer) {
         .optional()
         .describe('Include archived projects (default: false)'),
     },
+    {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     async ({ include_archived }) => {
       const [allProjects, orgs] = await Promise.all([
         apiRequest<Project[]>('/api/projects'),
@@ -107,6 +113,12 @@ export function registerProjectTools(server: McpServer) {
         .optional()
         .describe('AI review depth: deep (dev projects), light (default), none (skip)'),
     },
+    {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     async ({ name, color, description, organization, ai_review_depth }) => {
       const body: Record<string, unknown> = { name };
       if (color) body['color'] = color;
@@ -155,6 +167,12 @@ export function registerProjectTools(server: McpServer) {
         .enum(['deep', 'light', 'none'])
         .optional()
         .describe('AI review depth: deep, light, or none'),
+    },
+    {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
     },
     async ({ id, name, color, description, is_archived, ai_review_depth }) => {
       const body: Record<string, unknown> = {};

@@ -54,6 +54,12 @@ export function registerQueryTools(server: McpServer) {
     'get_today',
     "Get today's tasks including overdue items. Shows non-completed root tasks due today or earlier.",
     {},
+    {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     async () => {
       const tasks = await apiRequest<Task[]>('/api/tasks/today');
 
@@ -98,6 +104,12 @@ export function registerQueryTools(server: McpServer) {
     'get_week',
     "Get this week's tasks (Monday to Sunday). Shows non-completed root tasks grouped by day.",
     {},
+    {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     async () => {
       const tasks = await apiRequest<Task[]>('/api/tasks/week');
 
@@ -158,6 +170,12 @@ export function registerQueryTools(server: McpServer) {
     {
       query: z.string().describe('Search query'),
     },
+    {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     async ({ query }) => {
       const result = await apiRequest<{ tasks: SearchTask[]; projects: Project[] }>(
         `/api/search?q=${encodeURIComponent(query)}`,
@@ -205,6 +223,12 @@ export function registerQueryTools(server: McpServer) {
         .optional()
         .describe('Scope stats to a specific project ID'),
     },
+    {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     async ({ project_id }) => {
       const qs = project_id ? `?project_id=${project_id}` : '';
       const stats = await apiRequest<{
@@ -237,6 +261,12 @@ export function registerQueryTools(server: McpServer) {
         .number()
         .optional()
         .describe('Max results to return (default 50)'),
+    },
+    {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
     },
     async ({ project_id, limit }) => {
       const params = new URLSearchParams();

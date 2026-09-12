@@ -43,6 +43,12 @@ export function registerMilestoneTools(server: McpServer) {
     {
       project_id: z.string().optional().describe('Filter by project ID'),
     },
+    {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     async ({ project_id }) => {
       const qs = project_id ? `?project_id=${project_id}` : '';
       const milestones = await apiRequest<Milestone[]>(`/api/milestones${qs}`);
@@ -77,6 +83,12 @@ export function registerMilestoneTools(server: McpServer) {
         .optional()
         .describe('Due date in ISO 8601 format (e.g. 2025-06-30)'),
     },
+    {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     async ({ project_id, name, description, due_date }) => {
       const body: Record<string, unknown> = { projectId: project_id, name };
       if (description) body['description'] = description;
@@ -110,6 +122,12 @@ export function registerMilestoneTools(server: McpServer) {
         .optional()
         .describe('New due date in ISO 8601 format'),
     },
+    {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     async ({ id, name, description, due_date }) => {
       const body: Record<string, unknown> = {};
       if (name) body['name'] = name;
@@ -138,6 +156,12 @@ export function registerMilestoneTools(server: McpServer) {
     {
       id: z.string().describe('Milestone ID to delete'),
     },
+    {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     async ({ id }) => {
       await apiRequest(`/api/milestones/${id}`, { method: 'DELETE' });
 
@@ -163,6 +187,12 @@ export function registerMilestoneTools(server: McpServer) {
         .array(z.string())
         .min(1)
         .describe('Milestone IDs to merge in and delete'),
+    },
+    {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
     },
     async ({ target_milestone_id, source_milestone_ids }) => {
       const result = await apiRequest<{
@@ -193,6 +223,12 @@ export function registerMilestoneTools(server: McpServer) {
     'Get completion progress for a milestone. Shows task counts by status and a visual progress bar.',
     {
       id: z.string().describe('Milestone ID'),
+    },
+    {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
     },
     async ({ id }) => {
       const progress = await apiRequest<MilestoneProgress>(

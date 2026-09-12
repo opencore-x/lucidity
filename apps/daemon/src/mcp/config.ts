@@ -5,7 +5,8 @@ import { CONFIG_DIR, type DaemonConfig } from '../config.js';
 
 const require = createRequire(import.meta.url);
 
-/** The scoped-MCP wiring passed to the executor for a chat/ask turn. */
+/** Scoped MCP wiring for the daemon's Claude/Codex chat turns.
+ * Client registration is handled separately by guided setup. */
 export interface McpWiring {
   /** Path to the hermetic MCP config JSON (`--mcp-config`). */
   configPath: string;

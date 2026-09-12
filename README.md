@@ -35,9 +35,9 @@ Tasks are the entry point, not the destination. The next pillar is a **markdown 
 
 - **Files are the source of truth.** A note is a plain `.md` file in a folder; the database is only a derived, regenerable index. If the two ever disagree, the files win.
 - **Your notes never have to leave your device.** Most task apps are cloud-by-default; the vault is local-first by design.
-- **Agents are filesystem-native.** `claude --print "summarise my notes"` over the folder just works — the folder *is* the API.
+- **Agents are filesystem-native.** `claude --print "summarise my notes"` over the folder just works — the folder _is_ the API.
 
-A note linking to a note linking to a task linking to a project *is* the life-graph. That's the direction. (Design stage — see the roadmap.)
+A note linking to a note linking to a task linking to a project _is_ the life-graph. That's the direction. (Design stage — see the roadmap.)
 
 ## What Lucidity isn't
 
@@ -97,18 +97,26 @@ buildBriefingPrompt(userId) → { messages, tools, schema }
 The MCP server (`@lucidity/mcp-server`) exposes your tasks, projects, milestones, and today/week views to any MCP-capable client — Claude Desktop, Claude Code, Codex, Cursor. You bring the AI plan you already pay for; Lucidity brings the context.
 
 1. **Generate an API key** in the app (Settings → API keys) — it looks like `luc_…`.
-2. **Build the server** (not yet published to npm):
+2. **Build the server from source** (or use the published [npm package](npm/README.md)):
    ```bash
    pnpm install
-   pnpm --filter @lucidity/mcp-server build
+   pnpm exec turbo run build --filter=@lucidity/mcp-server...
    ```
-3. **Register it with your client.** For Claude Desktop, add to `claude_desktop_config.json`:
+3. **Register it with your client.** For Codex, run from the repository root:
+   ```bash
+   codex mcp add lucidity \
+     --env LUCIDITY_API_KEY=luc_your_key_here \
+     -- "$(node -p 'process.execPath')" "$PWD/packages/mcp-server/dist/index.js"
+   ```
+   For Claude Desktop, add to `claude_desktop_config.json`:
    ```json
    {
      "mcpServers": {
        "lucidity": {
          "command": "node",
-         "args": ["/absolute/path/to/lucidity/packages/mcp-server/dist/index.js"],
+         "args": [
+           "/absolute/path/to/lucidity/packages/mcp-server/dist/index.js"
+         ],
          "env": {
            "LUCIDITY_API_KEY": "luc_your_key_here"
          }
@@ -118,25 +126,25 @@ The MCP server (`@lucidity/mcp-server`) exposes your tasks, projects, milestones
    ```
 4. **Restart the client.** Lucid's tools — `list_tasks`, `create_task`, `complete_task`, `get_today`, `get_week`, `search`, and more — are now available.
 
-`LUCIDITY_API_URL` defaults to `http://localhost:3001`; set it in `env` to point at your Lucidity API — the hosted `https://api.lucidity.my` or a self-hosted instance.
+`LUCIDITY_API_URL` defaults to `https://api.lucidity.my`; set it in `env` for a self-hosted instance or `http://localhost:3001` for local development. Reuse an existing API key when adding another client, since generating one revokes the previous key. See the [MCP installation guide](packages/mcp-server/README.md) for Codex TOML configuration, Claude Code setup, and optional local notes/memory.
 
 ## Tech stack
 
 <details>
 <summary>Expand</summary>
 
-| Layer | Technology |
-|---|---|
-| Mobile | Expo (React Native), Expo Router v6 |
-| Web | TanStack Start + TanStack Router (Vite) |
-| Backend | Hono on Node.js |
-| Database | PostgreSQL (Neon) + Drizzle ORM |
-| Server state | TanStack React Query |
-| UI state | Zustand |
-| Styling | NativeWind (Tailwind for RN) |
-| Auth | Clerk + API keys |
-| MCP | Official MCP SDK |
-| Monorepo | Turborepo + pnpm workspaces |
+| Layer        | Technology                              |
+| ------------ | --------------------------------------- |
+| Mobile       | Expo (React Native), Expo Router v6     |
+| Web          | TanStack Start + TanStack Router (Vite) |
+| Backend      | Hono on Node.js                         |
+| Database     | PostgreSQL (Neon) + Drizzle ORM         |
+| Server state | TanStack React Query                    |
+| UI state     | Zustand                                 |
+| Styling      | NativeWind (Tailwind for RN)            |
+| Auth         | Clerk + API keys                        |
+| MCP          | Official MCP SDK                        |
+| Monorepo     | Turborepo + pnpm workspaces             |
 
 </details>
 
