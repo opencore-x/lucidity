@@ -35,9 +35,9 @@ Tasks are the entry point, not the destination. The next pillar is a **markdown 
 
 - **Files are the source of truth.** A note is a plain `.md` file in a folder; the database is only a derived, regenerable index. If the two ever disagree, the files win.
 - **Your notes never have to leave your device.** Most task apps are cloud-by-default; the vault is local-first by design.
-- **Agents are filesystem-native.** `claude --print "summarise my notes"` over the folder just works — the folder *is* the API.
+- **Agents are filesystem-native.** `claude --print "summarise my notes"` over the folder just works — the folder _is_ the API.
 
-A note linking to a note linking to a task linking to a project *is* the life-graph. That's the direction. (Design stage — see the roadmap.)
+A note linking to a note linking to a task linking to a project _is_ the life-graph. That's the direction. (Design stage — see the roadmap.)
 
 ## What Lucidity isn't
 
@@ -97,7 +97,7 @@ buildBriefingPrompt(userId) → { messages, tools, schema }
 The MCP server (`@lucidity/mcp-server`) exposes your tasks, projects, milestones, and today/week views to any MCP-capable client — Claude Desktop, Claude Code, Codex, Cursor. You bring the AI plan you already pay for; Lucidity brings the context.
 
 1. **Generate an API key** in the app (Settings → API keys) — it looks like `luc_…`.
-2. **Build the server** (not yet published to npm):
+2. **Build the server from source** (or use the published [npm package](npm/README.md)):
    ```bash
    pnpm install
    pnpm exec turbo run build --filter=@lucidity/mcp-server...
@@ -114,7 +114,9 @@ The MCP server (`@lucidity/mcp-server`) exposes your tasks, projects, milestones
      "mcpServers": {
        "lucidity": {
          "command": "node",
-         "args": ["/absolute/path/to/lucidity/packages/mcp-server/dist/index.js"],
+         "args": [
+           "/absolute/path/to/lucidity/packages/mcp-server/dist/index.js"
+         ],
          "env": {
            "LUCIDITY_API_KEY": "luc_your_key_here"
          }
@@ -131,18 +133,18 @@ The MCP server (`@lucidity/mcp-server`) exposes your tasks, projects, milestones
 <details>
 <summary>Expand</summary>
 
-| Layer | Technology |
-|---|---|
-| Mobile | Expo (React Native), Expo Router v6 |
-| Web | TanStack Start + TanStack Router (Vite) |
-| Backend | Hono on Node.js |
-| Database | PostgreSQL (Neon) + Drizzle ORM |
-| Server state | TanStack React Query |
-| UI state | Zustand |
-| Styling | NativeWind (Tailwind for RN) |
-| Auth | Clerk + API keys |
-| MCP | Official MCP SDK |
-| Monorepo | Turborepo + pnpm workspaces |
+| Layer        | Technology                              |
+| ------------ | --------------------------------------- |
+| Mobile       | Expo (React Native), Expo Router v6     |
+| Web          | TanStack Start + TanStack Router (Vite) |
+| Backend      | Hono on Node.js                         |
+| Database     | PostgreSQL (Neon) + Drizzle ORM         |
+| Server state | TanStack React Query                    |
+| UI state     | Zustand                                 |
+| Styling      | NativeWind (Tailwind for RN)            |
+| Auth         | Clerk + API keys                        |
+| MCP          | Official MCP SDK                        |
+| Monorepo     | Turborepo + pnpm workspaces             |
 
 </details>
 

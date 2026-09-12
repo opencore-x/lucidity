@@ -7,7 +7,7 @@ This document covers the Lucidity MCP (Model Context Protocol) server — its ar
 The MCP server lets AI clients (Codex, Claude Desktop, Claude Code, Cursor) manage tasks and projects via natural language. It runs as a local stdio process and proxies API tools to the Hono REST API using API key authentication. Note and optional memory tools access configured local directories.
 
 The shared server lives in `packages/mcp-server`. `apps/daemon/src/mcp/config.ts`
-only generates configuration for the daemon's internal Claude Code executor; it
+only generates configuration for the daemon's internal provider executors; it
 does not register the server in external clients. See the
 [installation guide](../packages/mcp-server/README.md) for each client's setup.
 
@@ -76,33 +76,33 @@ These are Clerk-auth-only (can't use an API key to manage API keys):
 
 ## Available Tools
 
-| Tool              | API Endpoint                    | Description                                                    |
-| ----------------- | ------------------------------- | -------------------------------------------------------------- |
-| `list_tasks`      | GET `/api/tasks`                | List tasks with filtering, pagination, and date range support  |
-| `create_task`     | POST `/api/tasks`               | Create task with title, project, due date, etc.                |
-| `update_task`     | PATCH `/api/tasks/:id`          | Update any task fields                                         |
-| `complete_task`   | PATCH `/api/tasks/:id/complete` | Toggle completion (handles recurring)                          |
-| `delete_task`     | DELETE `/api/tasks/:id`         | Delete task and subtasks                                       |
-| `list_projects`   | GET `/api/projects`             | List projects, optionally include archived                     |
-| `create_project`  | POST `/api/projects`            | Create project with name and color                             |
-| `get_today`       | GET `/api/tasks/today`          | Today's tasks + overdue, with summary                          |
-| `get_week`        | GET `/api/tasks/week`           | This week's tasks grouped by day                               |
-| `search`          | GET `/api/search?q=...`         | Search tasks and projects by keyword                           |
-| `get_task_stats`  | GET `/api/tasks/stats`          | Aggregate counts (total, pending, in progress, completed, overdue) |
+| Tool             | API Endpoint                    | Description                                                        |
+| ---------------- | ------------------------------- | ------------------------------------------------------------------ |
+| `list_tasks`     | GET `/api/tasks`                | List tasks with filtering, pagination, and date range support      |
+| `create_task`    | POST `/api/tasks`               | Create task with title, project, due date, etc.                    |
+| `update_task`    | PATCH `/api/tasks/:id`          | Update any task fields                                             |
+| `complete_task`  | PATCH `/api/tasks/:id/complete` | Toggle completion (handles recurring)                              |
+| `delete_task`    | DELETE `/api/tasks/:id`         | Delete task and subtasks                                           |
+| `list_projects`  | GET `/api/projects`             | List projects, optionally include archived                         |
+| `create_project` | POST `/api/projects`            | Create project with name and color                                 |
+| `get_today`      | GET `/api/tasks/today`          | Today's tasks + overdue, with summary                              |
+| `get_week`       | GET `/api/tasks/week`           | This week's tasks grouped by day                                   |
+| `search`         | GET `/api/search?q=...`         | Search tasks and projects by keyword                               |
+| `get_task_stats` | GET `/api/tasks/stats`          | Aggregate counts (total, pending, in progress, completed, overdue) |
 
 ### `list_tasks` Parameters
 
 Server-side filtering and pagination — no more fetching all tasks:
 
-| Param        | Type    | Description                                    |
-| ------------ | ------- | ---------------------------------------------- |
+| Param        | Type    | Description                                        |
+| ------------ | ------- | -------------------------------------------------- |
 | `status`     | string  | Filter by status (pending, in_progress, completed) |
-| `project_id` | string  | Filter by project                              |
-| `root_only`  | boolean | Exclude subtasks (where `parentTaskId IS NULL`) |
-| `due_before` | string  | Tasks due on or before this date (ISO 8601)    |
-| `due_after`  | string  | Tasks due on or after this date (ISO 8601)     |
-| `limit`      | number  | Max results (default 50, max 200)              |
-| `offset`     | number  | Skip N results (default 0)                     |
+| `project_id` | string  | Filter by project                                  |
+| `root_only`  | boolean | Exclude subtasks (where `parentTaskId IS NULL`)    |
+| `due_before` | string  | Tasks due on or before this date (ISO 8601)        |
+| `due_after`  | string  | Tasks due on or after this date (ISO 8601)         |
+| `limit`      | number  | Max results (default 50, max 200)                  |
+| `offset`     | number  | Skip N results (default 0)                         |
 
 Response includes `total` and `hasMore` for pagination.
 
@@ -136,6 +136,7 @@ Example: `list_tasks()` returned 65,382 characters for 100 tasks.
 #### 1. API Layer: Pagination + Filtering
 
 **Before:**
+
 ```typescript
 // GET /api/tasks
 router.get('/', async (c) => {
@@ -145,6 +146,7 @@ router.get('/', async (c) => {
 ```
 
 **After:**
+
 ```typescript
 // GET /api/tasks?status=pending&limit=50&offset=0
 router.get('/', async (c) => {
@@ -155,40 +157,46 @@ router.get('/', async (c) => {
 
   const [tasks, countResult] = await Promise.all([
     db.select().from(tasks).where(conditions).limit(limit).offset(offset),
-    db.select({ count: sql`count(*)` }).from(tasks).where(conditions)
+    db
+      .select({ count: sql`count(*)` })
+      .from(tasks)
+      .where(conditions),
   ]);
 
   return c.json({
     tasks,
     total: countResult[0].count,
-    hasMore: offset + tasks.length < total
+    hasMore: offset + tasks.length < total,
   });
 });
 ```
 
 **Added endpoints:**
+
 - `GET /api/tasks/stats` — Single SQL query with `COUNT(*) FILTER (WHERE ...)` instead of fetching all tasks
 - Query params: `status`, `project_id`, `root_only`, `due_before`, `due_after`, `limit`, `offset`
 
 #### 2. MCP Layer: Remove JSON Dumps
 
 **Before:**
+
 ```typescript
 return {
   content: [
     { type: 'text', text: 'Created task: [ ] Buy milk [019c...]' },
-    { type: 'text', text: JSON.stringify(task, null, 2) } // ← 200+ lines of JSON!
-  ]
+    { type: 'text', text: JSON.stringify(task, null, 2) }, // ← 200+ lines of JSON!
+  ],
 };
 ```
 
 **After:**
+
 ```typescript
 return {
   content: [
-    { type: 'text', text: 'Created task: [ ] Buy milk [019c...]' }
+    { type: 'text', text: 'Created task: [ ] Buy milk [019c...]' },
     // JSON dump removed — keep only human-readable summary
-  ]
+  ],
 };
 ```
 
@@ -202,12 +210,12 @@ Applied to: `list_tasks`, `create_task`, `update_task`, `complete_task`, `list_p
 
 ### Performance Impact
 
-| Metric | Before | After | Improvement |
-|--------|--------|-------|-------------|
-| `list_tasks()` response size | 65,382 chars | ~800 chars | **98.8% reduction** |
-| Get task counts | Fetch all tasks + filter | Single SQL query | **500x faster** |
-| Fetch 10 pending tasks | Fetch all 100, filter client-side | `?status=pending&limit=10` | **10x faster** |
-| API response structure | `Task[]` | `{ tasks, total, hasMore }` | Better DX |
+| Metric                       | Before                            | After                       | Improvement         |
+| ---------------------------- | --------------------------------- | --------------------------- | ------------------- |
+| `list_tasks()` response size | 65,382 chars                      | ~800 chars                  | **98.8% reduction** |
+| Get task counts              | Fetch all tasks + filter          | Single SQL query            | **500x faster**     |
+| Fetch 10 pending tasks       | Fetch all 100, filter client-side | `?status=pending&limit=10`  | **10x faster**      |
+| API response structure       | `Task[]`                          | `{ tasks, total, hasMore }` | Better DX           |
 
 **Before/After Example:**
 
@@ -328,12 +336,12 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
 
 ### Environment Variables
 
-| Variable           | Required | Default                 | Description                            |
-| ------------------ | -------- | ----------------------- | -------------------------------------- |
-| `LUCIDITY_API_KEY` | Yes      | —                       | API key generated from Settings screen |
-| `LUCIDITY_API_URL` | No       | `https://api.lucidity.my` | Lucidity API base URL                  |
-| `LUCIDITY_NOTES_PATH` | No | — | Local markdown vault for note tools |
-| `LUCIDITY_VAULT_PATH` | No | — | Lucid memory directory (`MEMORY.md`); registers memory tools when set |
+| Variable              | Required | Default                   | Description                                                           |
+| --------------------- | -------- | ------------------------- | --------------------------------------------------------------------- |
+| `LUCIDITY_API_KEY`    | Yes      | —                         | API key generated from Settings screen                                |
+| `LUCIDITY_API_URL`    | No       | `https://api.lucidity.my` | Lucidity API base URL                                                 |
+| `LUCIDITY_NOTES_PATH` | No       | —                         | Local markdown vault for note tools                                   |
+| `LUCIDITY_VAULT_PATH` | No       | —                         | Lucid memory directory (`MEMORY.md`); registers memory tools when set |
 
 ## Development
 

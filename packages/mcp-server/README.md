@@ -6,6 +6,12 @@ The same server runs over stdio for every client; each client needs its own regi
 
 ## Installation
 
+The server is included in the public `@opencorelabs/lucidity` package. Most users
+should follow the [package guide](../../npm/README.md). The internal workspace
+package `@lucidity/mcp-server` is not published separately.
+
+### Build from source or configure a custom client
+
 ### 1. Get an API key
 
 In the Lucidity app: **Settings > API Key > Generate**. Reuse an existing key when
@@ -20,7 +26,7 @@ pnpm exec turbo run build --filter=@lucidity/mcp-server...
 ```
 
 The server depends on `@lucidity/notes` and `@lucidity/runtime`, which also need
-their compiled output. The package is not published to npm. A global link is
+their compiled output. This workspace package is not published separately. A global link is
 optional; the commands below use an absolute entry path and the current Node
 executable so they also work when a desktop client starts outside the repository.
 
@@ -118,11 +124,11 @@ required at startup. `LUCIDITY_API_URL` defaults to `https://api.lucidity.my`.
 
 ## Daemon integration
 
-`apps/daemon/src/mcp/config.ts` generates private JSON configuration for Lucid's
-internal Claude Code executor. Its `--mcp-config`, `--strict-mcp-config`, and
-`--allowedTools` settings are Claude-specific. It does not install the server in
-external clients. Register the shared `packages/mcp-server` entry with Codex as
-above; this does not change the daemon's model provider or capability settings.
+`apps/daemon/src/mcp/config.ts` generates private MCP configuration for Lucid's
+internal provider executors. The Claude and Codex adapters apply the corresponding
+tool restrictions. This module does not install the server in external clients;
+that is a separate setup operation. Registering an external client does not
+change the daemon's model provider or capability settings.
 
 ## Uninstalling
 

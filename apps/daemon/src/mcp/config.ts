@@ -5,8 +5,8 @@ import { CONFIG_DIR, type DaemonConfig } from '../config.js';
 
 const require = createRequire(import.meta.url);
 
-/** Claude Code wiring for the daemon's chat/ask turns, not a client installer.
- * Standalone clients (including Codex) register @lucidity/mcp-server separately. */
+/** Scoped MCP wiring for the daemon's Claude/Codex chat turns.
+ * Client registration is handled separately by guided setup. */
 export interface McpWiring {
   /** Path to the hermetic MCP config JSON (`--mcp-config`). */
   configPath: string;
