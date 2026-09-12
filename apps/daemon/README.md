@@ -153,8 +153,9 @@ Each coding turn:
 - on completion, commits the files it touched and returns a **diff** to review. (Applying the diff /
   opening a PR from the phone is a follow-up.)
 
-> Auto mode auto-approves the common edit/build case and blocks genuinely risky actions (force-push, `rm -rf`,
-> pushing to `main`, etc.); escalating the rare block to the phone for approval is a follow-up.
+> Auto mode uses Claude's automatic permission handling or Codex's automatic approval reviewer.
+> Codex keeps its workspace sandbox and reviews eligible requests to cross that boundary automatically,
+> for both new and resumed conversations. Requests forwarded to the phone still need your decision.
 
 ### Where a turn works: worktree, or your checkout
 

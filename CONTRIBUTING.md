@@ -32,6 +32,25 @@ When filing:
 
 Do not file security issues in the public tracker. See [`SECURITY.md`](SECURITY.md).
 
+## Maintaining the changelog
+
+Update [`CHANGELOG.md`](CHANGELOG.md) alongside each user-visible feature or fix.
+
+- Add a concise entry under **Unreleased**, grouped under Added, Changed, Fixed,
+  Removed, or Security as appropriate. Describe the effect for users and name
+  the affected component: daemon, CLI, MCP, iOS, Android, web, or API.
+- Include any required migration, update, or restart. Internal refactors and
+  routine dependency changes only need entries when they affect users.
+- When a component ships, move its entries into a section with its actual
+  version or deployment identifier and release date (`YYYY-MM-DD`). Link the
+  release notes when available, and leave other components' pending entries
+  under Unreleased.
+- A tested build, merged commit, or local hotfix is not a public release. Record
+  local activation explicitly when relevant; do not imply that everyone has
+  received the change.
+- Use the matching changelog entries as the starting point for release notes.
+  Backfill older releases only from verified release records.
+
 ## Licensing of contributions
 
 When PRs do open up, contributions will be accepted under the license that

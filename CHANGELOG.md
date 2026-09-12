@@ -1,0 +1,48 @@
+# Changelog
+
+User-visible changes to Lucidity, newest first. Each release names the component
+it ships; daemon, mobile, web, and API releases can happen independently.
+
+## Unreleased
+
+These changes are prepared but have not shipped in a public release.
+
+### Fixed
+
+- **Daemon / Codex:** Auto mode uses automatic approval review for both new and
+  resumed conversations, reducing manual permission prompts while retaining the
+  workspace sandbox. This fix is active in the local installation; it still
+  needs an npm release. Applying the daemon update requires a daemon restart,
+  with no iOS app restart needed.
+- **iOS / Android:** The computer connection screen recognizes existing setups,
+  shows connection details, and keeps setup instructions under “Set up another
+  computer.” This prevents an already connected computer from appearing to need
+  setup again. Awaiting an app update.
+
+## CLI, daemon & MCP 0.3.0 — 2026-09-12
+
+Published as `@opencorelabs/lucidity@0.3.0`.
+[Release notes](https://github.com/opencore-x/lucidity/releases/tag/npm-v0.3.0).
+This release does not change the iOS or Android app version.
+
+### Added
+
+- Guided computer setup with `lucidity setup`: connect your Lucidity account,
+  choose an AI provider, and save a dedicated, revocable computer credential.
+- Optional MCP setup for Claude Code, Codex, or both. Existing connections can
+  use `lucidity setup-mcp claude codex`; each client keeps its own subscription
+  and settings.
+
+### Changed
+
+- Client setup preserves conflicting MCP entries and reports what needs review.
+  Open a new client session after configuration to load the connection.
+- MCP tools provide improved approval metadata and error reporting. Both MCP
+  entry points report the published package version.
+
+### Requirements
+
+- Node.js 22 or newer. On Windows, the daemon currently runs in a foreground
+  terminal.
+
+Earlier releases have not yet been backfilled into this changelog.

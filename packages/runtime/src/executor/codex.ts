@@ -268,7 +268,10 @@ export class CodexExecutor implements AgentExecutor {
             : input.permissionMode && input.permissionMode !== 'plan'
               ? 'on-request'
               : 'never',
-        approvalsReviewer: 'user',
+        // Apply the daemon's Auto mode on both new and resumed threads instead
+        // of overriding it with a human reviewer on every turn.
+        approvalsReviewer:
+          input.permissionMode === 'auto' ? 'auto_review' : 'user',
         sandbox:
           input.permissionMode === 'bypassPermissions'
             ? 'danger-full-access'

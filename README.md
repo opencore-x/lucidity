@@ -6,6 +6,8 @@
 
 **Status:** Active development, building in public. Some of what's described below works today; some is documented design that hasn't shipped yet. See [Shipped](#shipped) and [On the roadmap](#on-the-roadmap) for the honest split.
 
+See the [changelog](CHANGELOG.md) for release history and changes awaiting release.
+
 **Company pilot:** mobile **0.2.0 (1180)** and computer agent **0.3.0** are available
 for a small supervised trial. New Android testers will use Google Play internal
 testing once its first release is enabled; APK sharing is no longer the pilot route. Start with the [teammate setup guide](docs/company-pilot.md)
