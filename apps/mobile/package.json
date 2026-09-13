@@ -11,6 +11,7 @@
     "ios:prod": "APP_ENV=production expo run:ios --device --configuration Release",
     "ios:testflight": "./scripts/testflight.sh",
     "android:release": "./scripts/play.sh",
+    "android:release:internal": "eas workflow:run .eas/workflows/play-internal.yml --wait",
     "clean": "rm -rf .expo node_modules",
     "check-types": "tsc --noEmit",
     "lint": "expo lint",
