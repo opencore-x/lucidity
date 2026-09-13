@@ -100,12 +100,13 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
   const hasComputer = Boolean(presence?.computer || presence?.machine || presence?.daemonConnected);
   const neverPaired = presence?.computer === null && !presence.daemonConnected;
   const connected = status === 'open' && Boolean(presence?.daemonConnected);
+  const connectionPending = status === 'idle' || status === 'connecting';
   const phoneOnline = apiStatus === 'online' && status === 'open';
-  const phoneOffline = apiStatus === 'offline' || (status !== 'open' && status !== 'idle');
+  const phoneOffline = apiStatus === 'offline' || (status !== 'open' && !connectionPending);
   const machine = presence?.computer?.name ?? presence?.machine ?? 'Your computer';
   const connectionLabel = connected
     ? 'Connected'
-    : status === 'idle'
+    : connectionPending
       ? 'Checking…'
       : status !== 'open'
         ? 'Connection unavailable'
@@ -270,11 +271,13 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
         <Text selectable style={{ ...mutedText, fontSize: 15, lineHeight: 22 }}>
           {neverPaired
             ? 'Add AI chat, coding, and access to your local workspaces. Tasks and projects work without a computer.'
-            : availability.canSend
-              ? 'Your computer is linked. Pick up a conversation whenever you’re ready.'
-              : availability.state === 'offline'
-                ? 'Open Lucidity on your computer to reconnect. Your conversations and drafts are saved.'
-                : availability.detail}
+            : connectionPending
+              ? 'Checking your computer’s connection…'
+              : availability.canSend
+                ? 'Your computer is linked. Pick up a conversation whenever you’re ready.'
+                : availability.state === 'offline'
+                  ? 'Open Lucidity on your computer to reconnect. Your conversations and drafts are saved.'
+                  : availability.detail}
         </Text>
         <Pressable
           accessibilityRole="button"
@@ -469,7 +472,7 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
             </Text>
             <Text selectable style={mutedText}>
               AI connection ·{' '}
-              {status === 'open' ? 'Connected' : status === 'idle' ? 'Checking…' : 'Unavailable'}
+              {status === 'open' ? 'Connected' : connectionPending ? 'Checking…' : 'Unavailable'}
             </Text>
             {presence?.computer ? (
               <Text selectable style={mutedText}>
