@@ -33,7 +33,9 @@
       }
     },
     "simulator": {
-      "extends": "preview",
+      "extends": "production",
+      "distribution": "internal",
+      "autoIncrement": false,
       "ios": {
         "simulator": true
       }

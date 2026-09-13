@@ -33,6 +33,10 @@ runs the iOS development app. EAS development and simulator profiles are in
 [eas.json](eas.json). The `ios` and `android` package scripts start Metro and open
 a client; they do not compile a new native binary.
 
+The EAS `simulator` profile creates a standalone iOS preview using production
+services without incrementing the store build number. Use `simulator-dev` for a
+development build that connects to Metro.
+
 [app.config.ts](app.config.ts) reads environment files from the monorepo root:
 development loads `.env` followed by `.env.local`; `APP_ENV=production` loads
 `.env.production`. Configure `EXPO_PUBLIC_API_URL` and
@@ -42,6 +46,21 @@ variables are bundled into the app. See the root
 [repository instructions](../../CLAUDE.md) for backend setup and native gotchas.
 
 ## Validation and releases
+
+The app icon, launch screens, and sign-in artwork are generated from the original
+[shared brand SVGs](../../packages/shared/assets/brand/README.md), also used by the
+connect-computer page. Run `corepack pnpm --filter @lucidity/mobile brand:sync` after
+changing that artwork; `brand:check` verifies the committed PNGs match the sources.
+The chalk mark sits on a violet aurora gradient for the app icon and on transparency
+for launch and sign-in. The gradient uses the sign-in backdrop's palette and soft
+light pools. Android keeps it in a separate adaptive-icon background so themed icons
+can use the transparent monochrome mark. Android assets include padding for their
+circular masks. A small leftward optical offset balances the head in icons and on
+sign-in (6 points); the wordmark stays centered with its original arrow and aspect ratio.
+
+Icon and native launch-screen changes need a new app build; an OTA update only
+updates the in-app artwork. Verify launch screens in a preview or production build,
+as described in the [Expo splash-screen guide](https://docs.expo.dev/develop/user-interface/splash-screen-and-app-icon/).
 
 For a signed Android build and automatic Google Play internal-test submission, run
 `pnpm --filter @lucidity/mobile android:release:internal` from the repository root.

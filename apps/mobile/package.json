@@ -3,6 +3,8 @@
   "main": "expo-router/entry",
   "version": "0.2.0",
   "scripts": {
+    "brand:sync": "node scripts/sync-brand-assets.mjs",
+    "brand:check": "node scripts/sync-brand-assets.mjs --check",
     "dev": "expo start -c",
     "android": "expo start -c --android",
     "ios": "expo start -c --ios",
@@ -98,6 +100,7 @@
     "eslint": "^9.39.3",
     "eslint-config-expo": "~57.0.0",
     "prettier": "^3.6.2",
+    "sharp": "0.34.5",
     "tsx": "^4.23.9",
     "typescript": "~5.9.2"
   },

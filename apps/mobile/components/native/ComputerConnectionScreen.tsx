@@ -1,253 +1,568 @@
-import { useApiNetworkStore } from '@/stores/apiNetworkStore';
-import { apiFetch } from '@/api/client';
-import { useNavPrefsStore } from '@/stores/navPrefsStore';
 import * as React from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Code2,
+  History,
+  Laptop,
+  MessageCircle,
+  Plus,
+  RefreshCw,
+  Settings2,
+  Smartphone,
+  Sparkles,
+  Terminal,
+  X,
+} from 'lucide-react-native';
+import type { ComputerProvider, ProviderHealth } from '@lucidity/shared';
+import { apiFetch } from '@/api/client';
 import { useColorScheme } from '@/hooks/useColorScheme';
+import { useApiNetworkStore } from '@/stores/apiNetworkStore';
+import { useNavPrefsStore } from '@/stores/navPrefsStore';
 import { useComputerStore, useComputerAvailability } from '@/stores/computerStore';
 import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
 import { useModelSheetStore } from '@/stores/modelSheetStore';
 import { getSharedRoomClient } from '@/lib/roomClient';
+import { READABLE_CONTENT_WIDTH } from '@/lib/responsive';
+
+function providerSummary(health: ProviderHealth) {
+  if (health.auth === 'login_required' || health.problem === 'login')
+    return {
+      label: 'Sign in needed',
+      attention: true,
+      detail: 'Sign in on your computer, then check again.',
+    };
+  if (health.allowance === 'exhausted' || health.problem === 'allowance')
+    return {
+      label: 'Limit reached',
+      attention: true,
+      detail: 'Check your subscription limits. Try again after they reset.',
+    };
+  if (health.problem === 'unavailable')
+    return {
+      label: 'Unavailable',
+      attention: true,
+      detail: 'Open the provider on your computer to resolve the problem, then check again.',
+    };
+  if (health.auth === 'checking') return { label: 'Checking…', attention: false, detail: null };
+  if (health.auth === 'authenticated')
+    return { label: 'Signed in', attention: false, detail: null };
+  return {
+    label: 'Not checked',
+    attention: false,
+    detail: 'Check the provider to confirm sign-in.',
+  };
+}
 
 /** Shared RN screen: setup and health are equally reachable on iOS and Android. */
 export function ComputerConnectionScreen({ settings = false }: { settings?: boolean }) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { colorScheme } = useColorScheme();
   const dark = colorScheme === 'dark';
-  const color = dark ? '#F5F5F5' : '#202124';
-  const muted = dark ? '#B6B6BE' : '#5F6368';
-  const accent = dark ? '#90BFFF' : '#005DC0';
-  const insets = useSafeAreaInsets();
+  const c = {
+    bg: dark ? '#09090B' : '#F5F5F8',
+    surface: dark ? '#18181C' : '#FFFFFF',
+    border: dark ? '#29292F' : '#E5E5EC',
+    text: dark ? '#F8F6EF' : '#202124',
+    muted: dark ? '#A1A1AC' : '#626270',
+    accent: dark ? '#B6A1FF' : '#6541C1',
+    tint: dark ? '#29213F' : '#F0EAFE',
+    good: dark ? '#83D8AC' : '#24734A',
+    goodBg: dark ? '#183128' : '#E6F5ED',
+    warning: dark ? '#F0C17A' : '#946014',
+    warningBg: dark ? '#342A1D' : '#FFF3DD',
+  };
   const presence = useComputerStore((s) => s.presence);
   const status = useComputerStore((s) => s.status);
   const apiStatus = useApiNetworkStore((s) => s.status);
+  const availability = useComputerAvailability();
+  const configAvailability = useComputerAvailability('getConfig');
+  const modelAvailability = useComputerAvailability('models');
+  const config = useDaemonConfigStore((s) => s.config);
+  const [checking, setChecking] = React.useState<ComputerProvider | null>(null);
+  const [showSetup, setShowSetup] = React.useState(false);
+  const [showDetails, setShowDetails] = React.useState(false);
+  const [retrying, setRetrying] = React.useState(false);
+
   React.useEffect(() => {
     const controller = new AbortController();
     void apiFetch('/api/users/me', { signal: controller.signal }).catch(() => {});
     return () => controller.abort();
   }, []);
-  const availability = useComputerAvailability();
-  const configAvailability = useComputerAvailability('getConfig');
-  const modelAvailability = useComputerAvailability('models');
-  const config = useDaemonConfigStore((s) => s.config);
-  const [checking, setChecking] = React.useState<string | null>(null);
-  const [showSetup, setShowSetup] = React.useState(false);
+
   // Existing API-key setups also count; older relays may only send machine/presence.
   const hasComputer = Boolean(presence?.computer || presence?.machine || presence?.daemonConnected);
-  const connected = status === 'open' && presence?.daemonConnected;
-  const button = (label: string, onPress: () => void, disabled = false) => (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={{ paddingVertical: 12, opacity: disabled ? 0.45 : 1 }}>
-      <Text style={{ color: accent, fontSize: 16 }}>{label}</Text>
-    </Pressable>
-  );
-  const refreshProvider = async (provider: 'claude' | 'codex') => {
+  const neverPaired = presence?.computer === null && !presence.daemonConnected;
+  const connected = status === 'open' && Boolean(presence?.daemonConnected);
+  const connectionPending = status === 'idle' || status === 'connecting';
+  const phoneOnline = apiStatus === 'online' && status === 'open';
+  const phoneOffline = apiStatus === 'offline' || (status !== 'open' && !connectionPending);
+  const machine = presence?.computer?.name ?? presence?.machine ?? 'Your computer';
+  const connectionLabel = connected
+    ? 'Connected'
+    : connectionPending
+      ? 'Checking…'
+      : status !== 'open'
+        ? 'Connection unavailable'
+        : hasComputer
+          ? 'Offline'
+          : 'Not connected';
+  const close = React.useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/(tabs)/(dashboard)');
+  }, [router]);
+  const enterApp = () => {
+    useNavPrefsStore.getState().completeOnboarding();
+    router.replace('/(tabs)/(dashboard)');
+  };
+  const refreshProvider = async (provider: ComputerProvider) => {
+    if (checking) return;
     if (!modelAvailability.canSend) {
       Alert.alert(modelAvailability.title, modelAvailability.detail);
       return;
     }
     setChecking(provider);
     try {
-      await getSharedRoomClient()?.listModels(provider);
+      const client = getSharedRoomClient();
+      if (!client) throw new Error('Connection unavailable');
+      await client.listModels(provider);
     } catch {
-      /* structured provider health is shown below */
+      Alert.alert('Couldn’t check sign-in', 'Check the connection to your computer and try again.');
     } finally {
       setChecking(null);
     }
   };
+  const retryConnection = async () => {
+    if (retrying) return;
+    setRetrying(true);
+    getSharedRoomClient()?.reconnect();
+    try {
+      await apiFetch('/api/users/me');
+    } catch {
+      // The API network store renders the failure without replacing saved computer status.
+    } finally {
+      setRetrying(false);
+    }
+  };
+  const card = {
+    backgroundColor: c.surface,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: c.border,
+  };
+  const mutedText = { color: c.muted, fontSize: 14, lineHeight: 20 };
+  const pill = (label: string, good = false, attention = false) => (
+    <View
+      style={{
+        alignSelf: 'flex-start',
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: 20,
+        backgroundColor: good ? c.goodBg : attention ? c.warningBg : c.border,
+      }}>
+      {good ? <Check size={12} color={c.good} strokeWidth={2.5} /> : null}
+      <Text
+        style={{
+          color: good ? c.good : attention ? c.warning : c.muted,
+          fontSize: 12,
+          fontWeight: '600',
+        }}>
+        {label}
+      </Text>
+    </View>
+  );
+  const row = (label: string, icon: React.ReactNode, onPress: () => void, detail?: string) => (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => ({
+        minHeight: 56,
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        opacity: pressed ? 0.6 : 1,
+      })}>
+      {icon}
+      <View style={{ flex: 1, gap: 3 }}>
+        <Text style={{ color: c.text, fontSize: 16 }}>{label}</Text>
+        {detail ? <Text style={mutedText}>{detail}</Text> : null}
+      </View>
+      <ChevronRight size={17} color={c.muted} />
+    </Pressable>
+  );
+  const separator = <View style={{ height: 1, backgroundColor: c.border, marginHorizontal: 16 }} />;
+  const defaults = presence?.runtime?.defaults;
+  const chatProvider = config?.chatProvider ?? defaults?.chat;
+  const codeProvider = config?.codeProvider ?? defaults?.code;
+  const unknownAllowance = Object.values(presence?.runtime?.providers ?? {}).some(
+    (health) => health.auth === 'authenticated' && health.allowance === 'unknown'
+  );
+
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
-      style={{ flex: 1, backgroundColor: dark ? '#161618' : '#F7F7FA' }}
+      style={{ flex: 1, backgroundColor: c.bg }}
       contentContainerStyle={{
-        padding: 24,
+        padding: 20,
         paddingBottom: insets.bottom + 28,
-        gap: 18,
-        maxWidth: 760,
+        gap: 24,
+        maxWidth: READABLE_CONTENT_WIDTH,
         width: '100%',
         alignSelf: 'center',
       }}>
       <Stack.Screen
         options={{
-          title: settings
-            ? 'Computer settings'
-            : hasComputer
-              ? 'Your computer'
-              : 'Connect a computer',
+          title: settings ? 'Computer settings' : 'Your computer',
           headerLargeTitle: false,
+          headerRight: () => (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close computer screen"
+              onPress={close}
+              hitSlop={4}
+              style={({ pressed }) => ({
+                width: 44,
+                height: 44,
+                alignItems: 'center',
+                justifyContent: 'center',
+                opacity: pressed ? 0.5 : 1,
+              })}>
+              <X size={21} color={c.text} />
+            </Pressable>
+          ),
         }}
       />
-      <Text selectable style={{ color, fontSize: 20, fontWeight: '600' }}>
-        {connected
-          ? 'Your computer is connected'
-          : hasComputer
-            ? 'Your computer'
-            : 'Your computer is optional'}
-      </Text>
-      <Text selectable style={{ color: muted, fontSize: 16, lineHeight: 23 }}>
-        {hasComputer
-          ? 'Your existing computer setup is recognized. Check its connection and AI provider status below. You do not need to set it up again.'
-          : 'Use tasks, projects, collaboration, and journal storage through Lucidity now. Connect a computer to add AI conversations, local workspace access, coding, and scheduled agent work. Core editing needs a connection to the hosted API.'}
-      </Text>
-      {!hasComputer &&
-        !settings &&
-        button('Use Lucidity now', () => {
-          useNavPrefsStore.getState().completeOnboarding();
-          router.replace('/(tabs)/(dashboard)');
-        })}
-      <View style={{ gap: 8 }}>
-        <Text selectable style={{ color, fontSize: 17, fontWeight: '600' }}>
-          Phone connection
+
+      <View style={{ ...card, padding: 20, gap: 18 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+          <View
+            style={{
+              width: 64,
+              height: 64,
+              borderRadius: 20,
+              backgroundColor: c.tint,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}>
+            <Laptop size={32} color={c.accent} strokeWidth={1.5} />
+          </View>
+          <View style={{ flex: 1, gap: 9 }}>
+            <Text selectable style={{ color: c.text, fontSize: 23, fontWeight: '600' }}>
+              {hasComputer ? machine : neverPaired ? 'Bring your AI along' : 'Your computer'}
+            </Text>
+            {!neverPaired ? (
+              pill(connectionLabel, connected, phoneOffline || (status === 'open' && !connected))
+            ) : (
+              <Text style={mutedText}>A computer is optional</Text>
+            )}
+          </View>
+        </View>
+        <Text selectable style={{ ...mutedText, fontSize: 15, lineHeight: 22 }}>
+          {neverPaired
+            ? 'Add AI chat, coding, and access to your local workspaces. Tasks and projects work without a computer.'
+            : connectionPending
+              ? 'Checking your computer’s connection…'
+              : availability.canSend
+                ? 'Your computer is linked. Pick up a conversation whenever you’re ready.'
+                : availability.state === 'offline'
+                  ? 'Open Lucidity on your computer to reconnect. Your conversations and drafts are saved.'
+                  : availability.detail}
         </Text>
-        <Text selectable style={{ color: muted }}>
-          Hosted API:{' '}
-          {apiStatus === 'online'
-            ? 'reachable'
-            : apiStatus === 'offline'
-              ? 'unreachable — check your phone’s network connection'
-              : 'checking'}
-        </Text>
-        <Text selectable style={{ color: muted }}>
-          {status === 'open'
-            ? 'Connected to Lucidity’s hosted relay'
-            : status === 'idle'
-              ? 'Checking Lucidity…'
-              : 'Cannot reach Lucidity’s hosted relay. Check your phone’s network connection.'}
-        </Text>
-        {status !== 'open' || apiStatus !== 'online'
-          ? button('Retry connection', () => {
-              getSharedRoomClient()?.reconnect();
-              void apiFetch('/api/users/me').catch(() => {});
-            })
-          : null}
-      </View>
-      <View style={{ gap: 8 }}>
-        <Text selectable style={{ color, fontSize: 17, fontWeight: '600' }}>
-          {presence?.computer?.name ??
-            presence?.machine ??
-            (presence?.daemonConnected
-              ? 'Connected computer'
-              : presence?.computer === null
-                ? 'No computer connected yet'
-                : 'Computer status unknown')}
-        </Text>
-        {presence?.computer ? (
-          <Text selectable style={{ color: muted }}>
-            Last seen {new Date(presence.computer.lastSeenAt).toLocaleString()}
-            {status !== 'open' ? ' · saved status' : ''}
+        <Pressable
+          accessibilityRole="button"
+          onPress={
+            neverPaired ? enterApp : availability.canSend ? () => router.push('/ask-lucid') : close
+          }
+          style={({ pressed }) => ({
+            backgroundColor: c.accent,
+            borderRadius: 14,
+            minHeight: 48,
+            padding: 13,
+            flexDirection: 'row',
+            justifyContent: 'center',
+            alignItems: 'center',
+            gap: 8,
+            opacity: pressed ? 0.8 : 1,
+          })}>
+          <Text style={{ color: dark ? '#191127' : '#FFFFFF', fontSize: 16, fontWeight: '600' }}>
+            {neverPaired
+              ? 'Continue without a computer'
+              : availability.canSend
+                ? 'Open chat'
+                : 'Back to Lucidity'}
           </Text>
-        ) : null}
-        <Text selectable style={{ color }}>
-          {availability.title}
-        </Text>
-        <Text selectable style={{ color: muted }}>
-          {availability.detail}
-        </Text>
+          {availability.canSend ? (
+            <ArrowUpRight size={18} color={dark ? '#191127' : '#FFFFFF'} />
+          ) : null}
+        </Pressable>
       </View>
+
       {presence?.runtime ? (
-        <View style={{ gap: 10 }}>
-          <Text style={{ color, fontSize: 17, fontWeight: '600' }}>Providers</Text>
-          {(['claude', 'codex'] as const).map((provider) => {
-            const health = presence.runtime!.providers[provider];
-            const label = provider === 'claude' ? 'Claude' : 'Codex';
-            return (
-              <View key={provider} style={{ gap: 4 }}>
-                <Text selectable style={{ color, fontWeight: '600' }}>
-                  {label}
-                  {config?.chatProvider === provider ? ' · Chat default' : ''}
-                  {config?.codeProvider === provider ? ' · Coding default' : ''}
-                </Text>
-                <Text selectable style={{ color: muted }}>
-                  {status !== 'open' || !presence.daemonConnected ? 'Last reported: ' : ''}
-                  {health.auth === 'authenticated'
-                    ? 'Subscription sign-in checked'
-                    : health.auth === 'login_required'
-                      ? 'Sign in required'
-                      : health.auth === 'checking'
-                        ? 'Checking sign-in…'
-                        : 'Sign-in unknown'}
-                  .{' '}
-                  {health.allowance === 'exhausted'
-                    ? 'Allowance exhausted. Check your subscription limits and retry after they reset.'
-                    : health.allowance === 'available'
-                      ? 'A recent inference succeeded; limits can change.'
-                      : 'Remaining inference allowance is unknown.'}
-                </Text>
-                {health.problem === 'login' ? (
-                  <Text selectable style={{ color: muted }}>
-                    Sign in to {label} on this computer using{' '}
-                    {provider === 'codex' ? 'codex login' : 'Claude Code'}, then retry the check.
-                  </Text>
-                ) : null}
-                {health.problem === 'unavailable' ? (
-                  <Text selectable style={{ color: muted }}>
-                    The provider could not be checked. Open it on your computer to resolve the
-                    problem, then retry.
-                  </Text>
-                ) : null}
-                {checking === provider ? (
-                  <ActivityIndicator />
-                ) : (
-                  button(
-                    `Retry ${label} check`,
-                    () => {
-                      void refreshProvider(provider);
-                    },
-                    !modelAvailability.canSend
-                  )
-                )}
-              </View>
-            );
-          })}
-          {button('Chat provider, model & effort', () =>
-            useModelSheetStore.getState().open('chat')
-          )}
-          {button('Coding provider, model & effort', () =>
-            useModelSheetStore.getState().open('code')
-          )}
-          <Text selectable style={{ color: muted }}>
-            Existing conversations keep their provider. Lucidity does not switch providers or use
-            API-key billing automatically.
+        <View style={{ gap: 12 }}>
+          <Text style={{ color: c.text, fontSize: 18, fontWeight: '600' }}>AI providers</Text>
+          {!connected ? (
+            <Text style={mutedText}>Last reported by your computer. Reconnect to refresh.</Text>
+          ) : null}
+          <View style={card}>
+            {(['claude', 'codex'] as const).map((provider, index) => {
+              const health = presence.runtime!.providers[provider];
+              const label = provider === 'claude' ? 'Claude' : 'Codex';
+              const summary = providerSummary(health);
+              const roles = [
+                chatProvider === provider ? 'Chat' : null,
+                codeProvider === provider ? 'Coding' : null,
+              ].filter(Boolean);
+              return (
+                <React.Fragment key={provider}>
+                  {index > 0 ? separator : null}
+                  <View style={{ padding: 16, gap: 10 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                      <View
+                        style={{
+                          width: 40,
+                          height: 40,
+                          borderRadius: 13,
+                          backgroundColor: c.bg,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}>
+                        {provider === 'claude' ? (
+                          <Sparkles size={21} color={dark ? '#E5B396' : '#9D5230'} />
+                        ) : (
+                          <Terminal size={21} color={c.text} />
+                        )}
+                      </View>
+                      <View style={{ flex: 1, gap: 3 }}>
+                        <Text style={{ color: c.text, fontSize: 17, fontWeight: '600' }}>
+                          {label}
+                        </Text>
+                        <Text style={mutedText}>
+                          {roles.length ? `${roles.join(' & ')} default` : 'Available provider'}
+                        </Text>
+                      </View>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Check ${label} sign-in`}
+                        accessibilityState={{
+                          disabled: !modelAvailability.canSend || checking !== null,
+                          busy: checking === provider,
+                        }}
+                        disabled={!modelAvailability.canSend || checking !== null}
+                        onPress={() => {
+                          void refreshProvider(provider);
+                        }}
+                        style={({ pressed }) => ({
+                          width: 44,
+                          height: 44,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          opacity: !modelAvailability.canSend ? 0.35 : pressed ? 0.5 : 1,
+                        })}>
+                        {checking === provider ? (
+                          <ActivityIndicator color={c.accent} />
+                        ) : (
+                          <RefreshCw size={18} color={c.muted} />
+                        )}
+                      </Pressable>
+                    </View>
+                    <View style={{ marginLeft: 52, gap: 8 }}>
+                      {pill(
+                        summary.label,
+                        connected && summary.label === 'Signed in',
+                        summary.attention
+                      )}
+                      {summary.detail ? (
+                        <Text selectable style={mutedText}>
+                          {summary.detail}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
+                </React.Fragment>
+              );
+            })}
+          </View>
+          <Text style={{ ...mutedText, paddingHorizontal: 4, fontSize: 12, lineHeight: 18 }}>
+            Uses your provider subscriptions.
+            {unknownAllowance
+              ? ' Remaining usage limits aren’t reported here.'
+              : ' Usage limits can change.'}
+          </Text>
+          <View style={card}>
+            {row('Chat model & effort', <MessageCircle size={20} color={c.accent} />, () =>
+              useModelSheetStore.getState().open('chat')
+            )}
+            {separator}
+            {row('Coding model & effort', <Code2 size={20} color={c.accent} />, () =>
+              useModelSheetStore.getState().open('code')
+            )}
+          </View>
+          <Text style={{ ...mutedText, paddingHorizontal: 4, fontSize: 12, lineHeight: 18 }}>
+            Existing conversations keep their provider. Providers and billing never switch
+            automatically.
           </Text>
         </View>
       ) : null}
-      {presence?.readOnly ? button('Use here', () => getSharedRoomClient()?.useHere()) : null}
-      {button('Conversation history & editable draft', () => router.push('/ask-lucid'))}
-      {!settings && configAvailability.canSend
-        ? button('Computer settings', () => router.push('/lucid-daemon'))
-        : null}
-      {hasComputer &&
-        button(showSetup ? 'Hide setup instructions' : 'Set up another computer', () =>
-          setShowSetup(!showSetup)
+
+      {presence?.readOnly ? (
+        <View style={card}>
+          {row(
+            'Use on this phone',
+            <Smartphone size={20} color={c.accent} />,
+            () => getSharedRoomClient()?.useHere(),
+            'Another device currently controls AI requests.'
+          )}
+        </View>
+      ) : null}
+
+      <View style={card}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: showDetails }}
+          onPress={() => setShowDetails(!showDetails)}
+          style={({ pressed }) => ({
+            minHeight: 64,
+            padding: 16,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 12,
+            opacity: pressed ? 0.6 : 1,
+          })}>
+          <Smartphone size={20} color={c.muted} />
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text style={{ color: c.text, fontSize: 16 }}>Connection details</Text>
+            <Text
+              style={{
+                ...mutedText,
+                color: phoneOnline ? c.good : phoneOffline ? c.warning : c.muted,
+              }}>
+              {phoneOnline
+                ? 'Phone connected'
+                : phoneOffline
+                  ? 'Check your connection'
+                  : 'Checking connection…'}
+            </Text>
+          </View>
+          {showDetails ? (
+            <ChevronDown size={18} color={c.muted} />
+          ) : (
+            <ChevronRight size={18} color={c.muted} />
+          )}
+        </Pressable>
+        {showDetails || phoneOffline ? (
+          <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 10 }}>
+            <Text selectable style={mutedText}>
+              Account services ·{' '}
+              {apiStatus === 'online'
+                ? 'Connected'
+                : apiStatus === 'offline'
+                  ? 'Unavailable'
+                  : 'Checking…'}
+            </Text>
+            <Text selectable style={mutedText}>
+              AI connection ·{' '}
+              {status === 'open' ? 'Connected' : connectionPending ? 'Checking…' : 'Unavailable'}
+            </Text>
+            {presence?.computer ? (
+              <Text selectable style={mutedText}>
+                Computer last seen {new Date(presence.computer.lastSeenAt).toLocaleString()}
+                {!connected ? ' · saved status' : ''}
+              </Text>
+            ) : null}
+            {phoneOffline ? (
+              <Text style={mutedText}>Check your phone’s network connection, then try again.</Text>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ disabled: retrying, busy: retrying }}
+              disabled={retrying}
+              onPress={() => {
+                void retryConnection();
+              }}
+              style={{ minHeight: 44, justifyContent: 'center' }}>
+              <Text style={{ color: c.accent, fontSize: 15, fontWeight: '600' }}>
+                {retrying ? 'Checking…' : 'Retry connection'}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+      </View>
+
+      <View style={card}>
+        {row('Conversations & drafts', <History size={20} color={c.muted} />, () =>
+          router.push('/ask-lucid')
         )}
-      {(!hasComputer || showSetup) && (
-        <>
-          <Text selectable style={{ color, fontSize: 17, fontWeight: '600' }}>
-            {hasComputer ? 'Set up another computer' : 'Connect your computer'}
+        {!settings && configAvailability.canSend ? (
+          <>
+            {separator}
+            {row('Computer settings', <Settings2 size={20} color={c.muted} />, () =>
+              router.push('/lucid-daemon')
+            )}
+          </>
+        ) : null}
+        {!neverPaired ? (
+          <>
+            {separator}
+            {row(
+              showSetup
+                ? 'Hide setup instructions'
+                : hasComputer
+                  ? 'Connect another computer'
+                  : 'Connect a computer',
+              <Plus size={20} color={c.muted} />,
+              () => setShowSetup(!showSetup)
+            )}
+          </>
+        ) : null}
+      </View>
+
+      {(neverPaired || showSetup) && (
+        <View style={{ ...card, padding: 20, gap: 16 }}>
+          <Text style={{ color: c.text, fontSize: 18, fontWeight: '600' }}>
+            Connect your computer
           </Text>
-          <Text selectable style={{ color: muted, lineHeight: 22 }}>
-            Set up the Lucidity background service on your computer with this account’s API key.
-            Sign in to Claude or Codex there, choose a provider, and grant only the workspaces you
-            want it to use. Keep the service running for AI work. The published CLI requires Node.js
-            22 or newer. Releases with this connection experience advertise their supported
-            features; older releases may need an update.
+          <Text style={mutedText}>
+            Install Lucidity on your computer, connect this account, and sign in to Claude or Codex.
+            Choose which workspaces it can access.
           </Text>
-          <Text selectable style={{ color, fontFamily: 'monospace' }}>
+          <Text
+            selectable
+            style={{
+              color: c.text,
+              fontFamily: 'monospace',
+              fontSize: 13,
+              lineHeight: 22,
+              padding: 14,
+              backgroundColor: c.bg,
+              borderRadius: 12,
+            }}>
             {'npm install -g @opencorelabs/lucidity\nlucidity --help'}
           </Text>
-          {button('Open computer setup guide', () => {
+          <Text style={mutedText}>
+            Requires Node.js 22 or newer. Keep Lucidity running on your computer for AI work.
+          </Text>
+          {row('Open setup guide', <ArrowUpRight size={20} color={c.accent} />, () => {
             void Linking.openURL(
               'https://github.com/opencore-x/lucidity/blob/main/apps/daemon/README.md'
+            ).catch(() =>
+              Alert.alert('Couldn’t open the guide', 'Try again when your phone is online.')
             );
           })}
-          {button('Account API key', () => router.push('/api-key'))}
-        </>
+          {row('Account API key', <Settings2 size={20} color={c.accent} />, () =>
+            router.push('/api-key')
+          )}
+        </View>
       )}
     </ScrollView>
   );

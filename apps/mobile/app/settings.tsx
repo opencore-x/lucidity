@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert, useWindowDimensions } from 'react-native';
+import { useWindowDimensions } from 'react-native';
 import Constants from 'expo-constants';
 import { version as packageVersion } from '../package.json';
 import {
@@ -31,7 +31,6 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { useTabSlots } from '@/hooks/useTabSlots';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { useRouter } from 'expo-router';
-import { useEnvStore } from '@/stores/envStore';
 import { useMe } from '@/hooks/useMe';
 import { Monogram } from '@/components/native/Monogram';
 import { API_KEY_FOOTER } from '@/lib/apiKeyCopy';
@@ -148,22 +147,7 @@ export default function SettingsScreen() {
 
   const me = useMe().data;
 
-  const orbsUnlocked = useEnvStore((s) => s.orbsUnlocked);
-  const setOrbsUnlocked = useEnvStore((s) => s.setOrbsUnlocked);
-
   const appVersion = Constants.expoConfig?.version ?? packageVersion;
-  // Tap the version row five times to reveal the hidden Thinking Orbs gallery (the classic
-  // build-number easter egg). Counter is a ref so taps don't re-render; the unlock flag is what sticks.
-  const orbTaps = React.useRef(0);
-  const bumpOrbTaps = React.useCallback(() => {
-    if (orbsUnlocked) return;
-    orbTaps.current += 1;
-    if (orbTaps.current >= 5) {
-      orbTaps.current = 0;
-      setOrbsUnlocked(true);
-      Alert.alert('Thinking Orbs unlocked', 'Find the gallery near the bottom of Settings.');
-    }
-  }, [orbsUnlocked, setOrbsUnlocked]);
 
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
@@ -255,28 +239,12 @@ export default function SettingsScreen() {
           />
         </Section>
 
-        {orbsUnlocked ? (
-          <Section
-            title="Lab"
-            footer={<Text>Loading indicators for Lucid — a scratchpad of picks for later.</Text>}>
-            <NavRow
-              systemImage="circle.hexagongrid.fill"
-              label="Thinking Orbs"
-              accent={accent}
-              chevron={chevron}
-              onPress={() => router.push('/orbs-demo')}
-            />
-          </Section>
-        ) : null}
-
         <Section footer={<Text>{`Lucidity ${appVersion}`}</Text>}>
-          <Button onPress={bumpOrbTaps} modifiers={[buttonStyle('plain')]}>
-            <HStack>
-              <Text modifiers={[foregroundStyle(MUTED_GRAY)]}>Version</Text>
-              <Spacer />
-              <Text modifiers={[foregroundStyle(MUTED_GRAY)]}>{appVersion}</Text>
-            </HStack>
-          </Button>
+          <HStack>
+            <Text modifiers={[foregroundStyle(MUTED_GRAY)]}>Version</Text>
+            <Spacer />
+            <Text modifiers={[foregroundStyle(MUTED_GRAY)]}>{appVersion}</Text>
+          </HStack>
         </Section>
       </List>
     </Host>
