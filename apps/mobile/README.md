@@ -6,9 +6,10 @@ capabilities.
 
 ## Try the company pilot
 
-The verified mobile baseline is **0.2.0 (1180)**. iOS uses internal TestFlight;
-new Android testers will use Google Play internal testing after its first store
-release is enabled. Follow the [teammate setup guide](../../docs/company-pilot.md)
+The mobile pilot uses **iOS 0.2.0 (1180)** in internal TestFlight and
+**Android 0.2.0 (1181)** in Google Play internal testing. Android publishing access
+is connected to Expo; physical Play installation/update acceptance is still pending.
+Follow the [teammate setup guide](../../docs/company-pilot.md)
 and [Play setup guide](../../docs/play-internal-testing.md).
 See [release evidence and remaining work](../../docs/pilot-readiness.md) before
 using it for ongoing company work. Android's advanced editing and sharing controls
