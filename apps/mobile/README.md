@@ -42,6 +42,12 @@ variables are bundled into the app. See the root
 
 ## Validation and releases
 
+For a signed Android build and automatic Google Play internal-test submission, run
+`pnpm --filter @lucidity/mobile android:release:internal` from the repository root.
+Complete the [one-time Play publishing setup](../../docs/play-internal-testing.md#connect-google-play-to-expo-once)
+first. The command starts an EAS workflow and waits for its result; the existing
+`android:release` script only builds locally.
+
 Run from the monorepo root:
 
 ```sh

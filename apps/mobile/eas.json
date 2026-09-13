@@ -18,6 +18,13 @@
       },
       "autoIncrement": true
     },
+    "play-internal": {
+      "extends": "production",
+      "distribution": "store",
+      "android": {
+        "buildType": "app-bundle"
+      }
+    },
     "pilot-android": {
       "extends": "production",
       "distribution": "internal",
@@ -39,6 +46,13 @@
     }
   },
   "submit": {
+    "play-internal": {
+      "android": {
+        "applicationId": "com.lucidity.app",
+        "track": "internal",
+        "releaseStatus": "completed"
+      }
+    },
     "production": {
       "ios": {
         "ascAppId": "6809219961"
