@@ -114,7 +114,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   android: {
     adaptiveIcon: {
       foregroundImage: './assets/images/adaptive-icon.png',
-      backgroundColor: '#000000',
+      monochromeImage: './assets/images/adaptive-icon.png',
+      backgroundImage: './assets/images/adaptive-icon-background.png',
+      backgroundColor: '#020626',
     },
     package: 'com.lucidity.app',
     versionCode: androidVersionCode,
@@ -143,13 +145,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'expo-splash-screen',
       {
         image: './assets/images/splash.png',
+        imageWidth: 144,
         resizeMode: 'contain',
         backgroundColor: '#000000',
         android: {
-          // Android 12+ draws the splash icon through a circular mask and only the inner two
-          // thirds of the canvas survives it, so the full-bleed mark loses its corners. This
-          // variant is the same artwork at 66.7% on black, which is that safe area exactly.
-          // imageWidth sizes the whole canvas, so the mark itself lands at Android's 192dp.
+          // Keep the entire head/star inside the circular mask, including the square chin.
+          // The generated transparent canvas includes that safe-area padding.
           image: './assets/images/splash-android.png',
           imageWidth: 288,
           backgroundColor: '#000000',
