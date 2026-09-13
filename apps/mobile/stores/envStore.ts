@@ -36,9 +36,6 @@ const nativeUrl = Constants.expoConfig?.extra?.apiUrl as string | undefined;
 export const API_URL = inlinedUrl || nativeUrl || DEFAULT_DEV_URL;
 
 interface EnvState {
-  /** Reveals the hidden "Thinking Orbs" gallery in Settings, earned by tapping the version row
-   *  five times. Persisted so, once found, it stays put for quick picks. */
-  orbsUnlocked: boolean;
   /**
    * Where a coding session runs when its repo hasn't been given one explicitly (#121).
    *
@@ -71,7 +68,6 @@ interface EnvState {
   kokoroVoice: string;
   /** Selected downloadable on-device STT model id (#295/#296), or null for the Apple default. */
   sttModelId: string | null;
-  setOrbsUnlocked: (orbsUnlocked: boolean) => void;
   setDefaultWorkspaceMode: (defaultWorkspaceMode: WorkspaceMode) => void;
   setVoiceMode: (voiceMode: boolean) => void;
   setVoiceHintSeen: (voiceHintSeen: boolean) => void;
@@ -95,7 +91,6 @@ const secureStorage = {
 export const useEnvStore = create<EnvState>()(
   persist(
     (set, get) => ({
-      orbsUnlocked: false,
       // The checkout, out of the box: the repos a new user has are the ones they're already
       // working in, so a turn should pick up the branch and the uncommitted work they left
       // there. Safe as a default because an in-place turn doesn't commit — it parks an undo
@@ -111,7 +106,6 @@ export const useEnvStore = create<EnvState>()(
       kokoroEnabled: false,
       kokoroVoice: 'heart',
       sttModelId: null,
-      setOrbsUnlocked: (orbsUnlocked) => set({ orbsUnlocked }),
       setDefaultWorkspaceMode: (defaultWorkspaceMode) => set({ defaultWorkspaceMode }),
       setVoiceMode: (voiceMode) => set({ voiceMode }),
       setVoiceHintSeen: (voiceHintSeen) => set({ voiceHintSeen }),
@@ -146,15 +140,16 @@ export const useEnvStore = create<EnvState>()(
           // v1 → v2: the API-environment switch and the room-follows-environment toggle
           // are gone. Strip them so a persisted blob can't keep pointing an install at a
           // dev URL that no longer exists on this machine.
-          const { env, devUrl, developerMode, roomFollowsEnv, ...rest } =
-            state as Record<string, unknown>;
+          const { env, devUrl, developerMode, roomFollowsEnv, ...rest } = state as Record<
+            string,
+            unknown
+          >;
           state = rest as Partial<EnvState>;
         }
         return state;
       },
       // Persist only the user's choices (not the computed getter / actions).
       partialize: (state) => ({
-        orbsUnlocked: state.orbsUnlocked,
         defaultWorkspaceMode: state.defaultWorkspaceMode,
         voiceMode: state.voiceMode,
         voiceHintSeen: state.voiceHintSeen,

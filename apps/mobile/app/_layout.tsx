@@ -197,7 +197,6 @@ function Routes() {
               that answers "what is this screen called". */}
           <Stack.Screen name="note/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="notifications" options={LARGE_TITLE_SCREEN_OPTIONS} />
-          <Stack.Screen name="orbs-demo" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="org/[handle]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="organizations/index" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="organizations/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
