@@ -140,13 +140,15 @@ function Routes() {
 
         {/* Screens only shown when the user IS signed in */}
         <Stack.Protected guard={isSignedIn}>
+          {/* Auth falls back to the first available screen. Land in the app; the tabs'
+              hydration/onboarding gate takes new installs through welcome when needed. */}
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           {/* The one-time welcome. Registered here and REDIRECTED to below —
               `Stack.Protected` decides whether a route exists, not which one you land
               on, so gating alone left it reachable and never shown. */}
           <Stack.Screen name="connect-computer" options={{ title: 'Connect a computer' }} />
           <Stack.Screen name="ask-lucid" options={{ title: 'Ask Lucid' }} />
           <Stack.Screen name="welcome" options={{ headerShown: false }} />
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="project/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="milestone/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           {/* A chat thread pushes over the tab bar like project/milestone detail rather
