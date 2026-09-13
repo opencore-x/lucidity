@@ -30,10 +30,21 @@ page before treating an invitation as ready.
 
 ## Connect Google Play to Expo once
 
-EAS already has the Android signing keystore. As checked on 14 September 2026,
-**no Google Service Account Key for Play Store Submissions is assigned**. The
-Lucidity app record now exists in Play Console; the owner is uploading the first
-internal release manually. Finish that rollout before starting a new release.
+**Connected and verified on 14 September 2026.** EAS has both the existing Android
+signing keystore and the Google Service Account Key for Play Store Submissions
+assigned to `com.lucidity.app`. The publishing identity is
+`lucidity-play-submit@opencore-lucidity.iam.gserviceaccount.com` in Cloud project
+`opencore-lucidity`, with Lucidity-only read and testing-release permissions.
+The owner has a verified backup in macOS Keychain under **Lucidity Google Play
+submissions**; private key material stays outside source control.
+
+Google API authentication and track access passed. The internal track contains
+**0.2.0 (1181)** with release status **completed**. Verification used a temporary
+edit that was deleted without changing the release. The first complete EAS
+build-and-submit run and a physical Play install/update still need acceptance.
+
+The steps below are for restoring publishing access. Reuse the existing project,
+service account, and signing identity; new releases need no credential setup.
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), select the company
    project or create one for Lucidity. Enable **Google Play Android Developer API**
@@ -69,8 +80,8 @@ and [Play permission definitions](https://support.google.com/googleplay/android-
 
 ## Release an update with one command
 
-Once the key is assigned and the initial internal rollout is complete, use a clean
-checkout of the reviewed release commit, install dependencies, and log in with
+For subsequent releases, use a clean checkout of the reviewed release commit,
+install dependencies, and log in with
 `eas login` if needed. From the repository root:
 
 ```sh

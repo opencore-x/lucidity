@@ -20,9 +20,15 @@ It is not yet ready to be the company's primary task tracker. Use the
 Both mobile binaries were built from
 `1f11ff8ed796d97d68ad88516fb5afe62b3c5fda`, merged through PR #327 as
 `dc7bca875e4b8c041d2373e0d2f024163e280e88`. Release preparation and packaging
-fixes in PRs #324–#326 are also merged. The owner has since selected Play internal testing for Android distribution,
-so a signed App Bundle and the first enabled Play test release are required
-before inviting new Android testers. The APK remains historical validation evidence.
+fixes in PRs #324–#326 are also merged. The APK remains historical validation evidence.
+
+**Play distribution update, 14 September 2026:** Android **0.2.0 (1181)** is live
+on the internal track. Google API access verified its `completed` release status;
+the temporary verification edit was deleted without changing the release. Its
+signed AAB was built from `e38a9f0645a12dc08f80848112f283784a5953ab` and validated
+before upload. EAS now has the dedicated Google publishing key assigned to
+`com.lucidity.app`, and the owner has a verified Keychain backup. These checks do
+not yet prove a full automated EAS submission or a physical Play install/update.
 
 ## First real-device session
 
@@ -71,10 +77,11 @@ or a different platform's success.
 ## Distribution and later maintenance
 
 - **Android access:** use Google Play internal testing for new testers and updates.
-  Expo signing credentials exist, but no Google service account is assigned for
-  Play submissions as of 12 September. Prepare a signed AAB, configure the initial
-  Play release and tester list, and validate installation through the opt-in link.
-  See [Play setup](play-internal-testing.md). Do not send APKs as the onboarding route.
+  Release 1181 is live and Expo signing/publishing credentials are connected.
+  Enroll testers and validate installation through the opt-in link. Future releases
+  use `pnpm --filter @lucidity/mobile android:release:internal`; verify the first
+  full build-and-submit run and a physical update. See [Play setup](play-internal-testing.md).
+  Do not send APKs as the onboarding route.
 - **Guided computer/MCP setup:** implemented and validated for Claude Code/Codex,
   including Windows/macOS/Linux local/global installation checks. The hosted
   approval page is live at `lucidity.my`. These commands are included in npm

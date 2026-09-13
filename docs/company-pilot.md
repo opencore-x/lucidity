@@ -13,7 +13,7 @@ tests already completed.
 
 | Device        | Installation                                                                                                                                           | Requirements                                                                                      |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
-| Android       | Join Google Play internal testing using the opt-in link from the pilot owner, then install from Play Store. The first store release is being prepared. | Use the Google account enrolled in the test. Physical-device compatibility still needs checking.  |
+| Android       | Join Google Play internal testing using the opt-in link from the pilot owner, then install 0.2.0 (1181) from Play Store. The internal release is live. | Use the Google account enrolled in the test. Physical-device compatibility still needs checking.  |
 | iPhone / iPad | Install **Lucidity 0.2.0 (1180)** through TestFlight after the pilot owner gives you tester access.                                                    | iOS / iPadOS 17+. Internal TestFlight testing is active; external tester access is still pending. |
 
 Builds 1178 and 1179 are superseded. These are standalone apps: no Expo Go,
