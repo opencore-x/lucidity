@@ -28,21 +28,86 @@ Use the testing track for the company's installation/update flow. Release
 availability may take time, especially for the first upload; verify the opt-in
 page before treating an invitation as ready.
 
-## Automate later uploads
+## Connect Google Play to Expo once
 
-EAS already has the Android signing keystore. As checked on 12 September 2026,
-**no Google Service Account Key for Play Store Submissions is assigned**.
-To enable automated uploads, create or select a Google service account with
-Android Publisher API access, grant it the Play Console permissions needed for
-this app's testing releases, and upload its JSON key to EAS Credentials under
-**Android → com.lucidity.app → Service Credentials**. Keep the key out of source
-control, chat messages, and release notes.
+EAS already has the Android signing keystore. As checked on 14 September 2026,
+**no Google Service Account Key for Play Store Submissions is assigned**. The
+Lucidity app record now exists in Play Console; the owner is uploading the first
+internal release manually. Finish that rollout before starting a new release.
 
-Once configured, `eas submit --platform android --profile production --id BUILD_ID`
-uses the existing `submit.production.android.track: internal` setting. The first
-upload can also use EAS Submit once the app and credentials exist; manual upload
-is an available owner path. Verify the result and rollout status in Play Console.
-Do not promote an internal release to production as part of this pilot.
+1. In [Google Cloud Console](https://console.cloud.google.com/), select the company
+   project or create one for Lucidity. Enable **Google Play Android Developer API**
+   (`androidpublisher.googleapis.com`). No Play-to-Cloud project linking is needed.
+2. Under **IAM & Admin → Service Accounts**, create a publishing service account,
+   for example `lucidity-play-submit`. It does not need a Cloud Owner/Editor role.
+   Copy its service-account email address.
+3. In the existing company **Play Console → Users and permissions**, invite that
+   service-account email. Under **App permissions**, add **Lucidity** and grant
+   **View app information (read-only)** and **Release apps to testing tracks**.
+   This workflow does not require production publishing, financial access, or
+   managing tester lists. Keep these grants scoped to this app.
+4. In Google Cloud, open the service account's **Keys → Add key → Create new key →
+   JSON**. Store the downloaded file outside the repository. Do not paste the key
+   into chat, commit it, or add it as an app environment variable.
+5. In [Lucidity's Expo project](https://expo.dev/accounts/ankitsejwal/projects/lucidity),
+   open **Credentials → Android → com.lucidity.app → Service Credentials** and add
+   the JSON as the **Google Service Account Key for Play Store Submissions**.
+   It must be assigned to submissions, not just to FCM push notifications.
+
+Alternatively, from `apps/mobile`, run `eas credentials --platform android`,
+select `play-internal`, then **Google Service Account → Manage your Google Service
+Account Key for Play Store Submissions** to upload/assign the key. Reopen credentials
+and confirm that submissions shows the service account instead of **None assigned
+yet** before spending another build. A listed key confirms assignment; the first
+successful submission will verify Google permissions.
+
+The key authorizes Expo's submission service to upload on our behalf. Android
+signing credentials and a browser login to Play Console do not provide this access.
+For setup details, see [Expo's service-account guide](https://github.com/expo/fyi/blob/main/creating-google-service-account.md),
+[Google API setup](https://developers.google.com/android-publisher/getting_started),
+and [Play permission definitions](https://support.google.com/googleplay/android-developer/answer/9844686).
+
+## Release an update with one command
+
+Once the key is assigned and the initial internal rollout is complete, use a clean
+checkout of the reviewed release commit, install dependencies, and log in with
+`eas login` if needed. From the repository root:
+
+```sh
+pnpm --filter @lucidity/mobile android:release:internal
+```
+
+This runs [the EAS workflow](../apps/mobile/.eas/workflows/play-internal.yml) using
+the current local checkout, including uncommitted files if present. It builds a
+signed AAB with the `play-internal` profile, inherits the production environment
+and automatic remote version-code increment, then submits **that job's build ID**
+to `com.lucidity.app`'s **internal** track with release status **completed**. It
+waits for completion and reports failure if either job fails. There is no APK
+download/upload step. Play can still require processing, review, or outstanding
+account/app declarations before testers receive the update.
+
+The workflow runs only when launched; commits and PR merges do not trigger it.
+Run one release at a time and inspect the workflow result before retrying. EAS
+does not serialize these manual runs. The current human-readable version remains
+in `apps/mobile/package.json`; bump it when a new release should display a new
+version. Auto-increment changes the build number only.
+
+If a build succeeds but submission fails, fix the reported credential or Play
+Console issue and submit the same build without rebuilding. From `apps/mobile`:
+
+```sh
+eas submit --platform android --profile play-internal --id BUILD_ID --wait
+```
+
+Replace `BUILD_ID` with the successful build job's ID. If Play already accepted that
+version code, inspect its release in Console instead of uploading it again. If
+Google says the app is still a draft, finish its initial Console rollout before
+using this completed-release profile. The first upload can also use EAS Submit
+once the app and credentials exist; manual upload is an available owner path.
+
+Verify the submission and release status in Play Console and test installation or
+update from the real opt-in page. A successful build alone is not a successful
+upload. Do not promote an internal release to production as part of this pilot.
 
 ## Release validation
 

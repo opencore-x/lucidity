@@ -61,6 +61,12 @@ Icon and native launch-screen changes need a new app build; an OTA update only
 updates the in-app artwork. Verify launch screens in a preview or production build,
 as described in the [Expo splash-screen guide](https://docs.expo.dev/develop/user-interface/splash-screen-and-app-icon/).
 
+For a signed Android build and automatic Google Play internal-test submission, run
+`pnpm --filter @lucidity/mobile android:release:internal` from the repository root.
+Complete the [one-time Play publishing setup](../../docs/play-internal-testing.md#connect-google-play-to-expo-once)
+first. The command starts an EAS workflow and waits for its result; the existing
+`android:release` script only builds locally.
+
 Run from the monorepo root:
 
 ```sh
