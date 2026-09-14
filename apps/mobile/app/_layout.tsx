@@ -27,10 +27,7 @@ import { GlobalRequestSheet } from '@/components/RequestSheet/GlobalRequestSheet
 import { GlobalModelSheet } from '@/components/native/GlobalModelSheet';
 import { KokoroProvider } from '@/lib/voice/tts/KokoroProvider';
 
-export {
-  // Catch any errors thrown by the Layout component.
-  ErrorBoundary,
-} from 'expo-router';
+export { AppErrorBoundary as ErrorBoundary } from '@/components/AppErrorBoundary';
 
 const queryClient = new QueryClient();
 
