@@ -1132,3 +1132,19 @@ its room socket — the restart is clean but takes ~60s to dial, and the last li
 `daemon.err.log` for that whole window is the OLD process's `[daemon] shutting down.`, which reads
 as a daemon that died. Generalise: before concluding a daemon-side bug survived its fix, check
 what is in `dist`, not what is in `git log`.
+
+**An EAS production build can still contain a Clerk development key.** Store distribution and
+authentication environments are independent. Both `lucidity.my/connect-computer` (served by
+the API) and the mobile bundle must select the same live Clerk instance. `app.config.ts` now
+rejects `APP_ENV=production` without `pk_live_`; remember its root `.env.production` override
+when running EAS locally. Clerk imports get new IDs, so preserve Lucidity UUIDs with the
+explicit `legacy_clerk_id` mapping, never automatic email linking. See
+`docs/clerk-production-cutover.md` for the temporary verifier and deployment order.
+
+**Clerk's signing-key cache is shared across clients.** `@clerk/backend` 2.33.0
+caches JWKS by `kid`, not by secret key. During a two-instance cutover, changing
+which client verifies a token does not exclude an already cached old signing key.
+`clerkMigrationMiddleware` checks the verified `sessionClaims.iss` against the
+selected publishable key after authentication. Its RSA-signed regression test
+warms both caches, expires the legacy window, and verifies rejection of old
+Bearer tokens and cookies. Keep that check when removing cutover support.

@@ -1,6 +1,6 @@
 import type { Context } from 'hono';
 import { getAuth } from '@hono/clerk-auth';
-import { users, eq } from '@lucidity/db';
+import { users, eq, or } from '@lucidity/db';
 import { db } from './db.js';
 import { uuidv7 } from 'uuidv7';
 import { unauthorizedError, createError } from './errors.js';
@@ -42,11 +42,11 @@ export async function getCurrentUser(c: Context) {
     throw unauthorizedError();
   }
 
-  // Find user by clerkId
+  // Both signed identities resolve to the same Lucidity UUID during the cutover.
   const [user] = await db
     .select()
     .from(users)
-    .where(eq(users.clerkId, auth.userId));
+    .where(or(eq(users.clerkId, auth.userId), eq(users.legacyClerkId, auth.userId)));
 
   if (user) {
     // Lazy one-time backfill: users created before avatar sync have a null avatarUrl.
@@ -68,6 +68,12 @@ export async function getCurrentUser(c: Context) {
       }
     }
     return user;
+  }
+
+  // The old instance may authenticate existing installs, but must not create new
+  // Lucidity accounts after the production cutover.
+  if (c.get('legacyClerkAuth')) {
+    throw unauthorizedError('Please update Lucidity to create your account.');
   }
 
   // First time - fetch user details from Clerk API

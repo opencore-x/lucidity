@@ -2,7 +2,7 @@ import { createNodeWebSocket } from '@hono/node-ws';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
-import { clerkMiddleware } from '@hono/clerk-auth';
+import { clerkMigrationMiddleware } from './lib/clerkMigration.js';
 import { isAppError } from './lib/errors.js';
 import { createRoomHandler } from './room/index.js';
 
@@ -15,6 +15,7 @@ import milestoneRouter from './routes/milestones.js';
 import apiKeyRouter from './routes/apiKey.js';
 import { createComputerPairingRouter } from './routes/computerPairing.js';
 import computerApprovalRouter from './routes/computerApproval.js';
+import publicInformationRouter from './routes/publicInformation.js';
 import commentRouter from './routes/comments.js';
 import timeSessionRouter from './routes/timeSessions.js';
 import { taskQueryRouter, searchRouter } from './routes/taskQueries.js';
@@ -45,7 +46,11 @@ export function createApp() {
   // Request logging is noise in tests, where hundreds of requests run per file.
   if (process.env.NODE_ENV !== 'test') app.use('*', logger());
   app.use('*', cors());
-  app.use('*', clerkMiddleware());
+  app.route('/', publicInformationRouter);
+  // Public setup pages bootstrap Clerk in the browser. Validating their cookies
+  // here can turn an old/new instance cookie mismatch into a server error before
+  // the sign-in UI has a chance to recover during the production cutover.
+  app.use('/api/*', clerkMigrationMiddleware());
 
   app.onError((err, c) => {
   if (isAppError(err)) {

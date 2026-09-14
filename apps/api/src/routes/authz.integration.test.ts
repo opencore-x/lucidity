@@ -50,6 +50,22 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
     }
   });
 
+  test('public setup and policy pages remain readable with a stale Clerk cookie', async () => {
+    const { createApp } = await import('../app.js');
+    const { app } = createApp();
+    for (const path of ['/connect-computer', '/about', '/privacy', '/terms']) {
+      const response = await app.request(`https://lucidity.my${path}`, {
+        headers: { Cookie: '__session=stale-session-from-the-previous-instance' },
+      });
+      assert.equal(response.status, 200, path);
+    }
+    const homepage = await app.request('https://lucidity.my/', {
+      headers: { Cookie: '__session=stale-session-from-the-previous-instance' },
+    });
+    assert.equal(homepage.status, 302);
+    assert.equal(homepage.headers.get('Location'), '/connect-computer');
+  });
+
   /**
    * First-launch identity, which the API-key harness can't reach through HTTP —
    * `as()` authenticates with a `luc_` key and the seeded users have no clerk_id, so
@@ -81,6 +97,7 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
        * deterministically instead of hoping four `Promise.all` requests interleave.
        */
       duringClerkCall?: () => Promise<void>,
+      legacy = false,
     ) => {
       const { Hono } = await import('hono');
       const { getCurrentUser } = await import('../lib/auth.js');
@@ -88,6 +105,7 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
 
       const app = new Hono();
       app.get('/whoami', async (c) => {
+        c.set('legacyClerkAuth', legacy);
         c.set('clerkAuth' as never, (() => ({ userId: id })) as never);
         c.set('clerk' as never, {
           users: {
@@ -171,6 +189,35 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
       const { users, eq } = await import('@lucidity/db');
       const [owner] = await db.select().from(users).where(eq(users.email, email));
       assert.equal(owner!.clerkId, clerkId, 'the address must stay with its original account');
+    });
+
+    test('production and legacy sessions keep the same Lucidity account after migration', async () => {
+      const { db } = await import('../lib/db.js');
+      const { users, eq } = await import('@lucidity/db');
+      const original = await callAsClerkUser('user_before_cutover', 'cutover@identity.test');
+      await db.update(users).set({
+        clerkId: 'user_after_cutover',
+        legacyClerkId: 'user_before_cutover',
+      }).where(eq(users.id, original.body['id']!));
+
+      const production = await callAsClerkUser('user_after_cutover', 'cutover@identity.test');
+      const previous = await callAsClerkUser('user_before_cutover', 'cutover@identity.test', undefined, true);
+      assert.equal(production.status, 200);
+      assert.equal(previous.status, 200);
+      assert.equal(production.body['id'], original.body['id']);
+      assert.equal(previous.body['id'], original.body['id']);
+      assert.equal(previous.body['clerkId'], 'user_after_cutover');
+
+      const impostor = await callAsClerkUser('user_unmapped_cutover', 'cutover@identity.test');
+      assert.equal(impostor.status, 409);
+    });
+
+    test('legacy sessions cannot create new users after production cutover', async () => {
+      const result = await callAsClerkUser('user_new_legacy', 'new-legacy@identity.test', undefined, true);
+      assert.equal(result.status, 401);
+      const { db } = await import('../lib/db.js');
+      const { users, eq } = await import('@lucidity/db');
+      assert.equal((await db.select().from(users).where(eq(users.clerkId, 'user_new_legacy'))).length, 0);
     });
   });
 
