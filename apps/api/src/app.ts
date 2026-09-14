@@ -2,7 +2,7 @@ import { createNodeWebSocket } from '@hono/node-ws';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
-import { clerkMiddleware } from '@hono/clerk-auth';
+import { clerkMigrationMiddleware } from './lib/clerkMigration.js';
 import { isAppError } from './lib/errors.js';
 import { createRoomHandler } from './room/index.js';
 
@@ -45,7 +45,7 @@ export function createApp() {
   // Request logging is noise in tests, where hundreds of requests run per file.
   if (process.env.NODE_ENV !== 'test') app.use('*', logger());
   app.use('*', cors());
-  app.use('*', clerkMiddleware());
+  app.use('*', clerkMigrationMiddleware());
 
   app.onError((err, c) => {
   if (isAppError(err)) {

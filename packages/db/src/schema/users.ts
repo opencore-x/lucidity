@@ -12,6 +12,9 @@ export const users = pgTable(
   {
     id: uuid('id').primaryKey(),
     clerkId: varchar('clerk_id'),
+    // Retains the previous Clerk identity while existing mobile installs update.
+    // Lucidity's UUID remains stable, so tasks, memberships, and computers stay owned.
+    legacyClerkId: varchar('legacy_clerk_id'),
     email: varchar('email', { length: 500 }).notNull().unique(),
     name: varchar('name', { length: 255 }).notNull(),
     avatarUrl: varchar('avatar_url'),
@@ -39,6 +42,7 @@ export const users = pgTable(
     //
     // Postgres skips NULLs here too, so the users who predate Clerk are unaffected.
     uniqueIndex('users_clerk_id_unique').on(table.clerkId),
+    uniqueIndex('users_legacy_clerk_id_unique').on(table.legacyClerkId),
     // Case-insensitive uniqueness, so @Ankit cannot be claimed alongside @ankit.
     // A plain `.unique()` would compare byte-for-byte and let both exist, which is
     // an impersonation hole rather than a cosmetic bug — hence lower(handle).

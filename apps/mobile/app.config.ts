@@ -22,6 +22,11 @@ if (APP_ENV !== 'production') {
   dotenv.config({ path: path.resolve(__dirname, '../..', '.env.local'), override: true });
 }
 
+const clerkPublishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
+if (APP_ENV === 'production' && !clerkPublishableKey?.startsWith('pk_live_')) {
+  throw new Error('Production mobile builds require a live Clerk publishable key.');
+}
+
 // Local Xcode/Gradle builds derive their build number from Git unless explicitly overridden.
 // EAS cloud builds use remote version management and autoIncrement in eas.json. The cloud
 // upload has no Git history: its app.config.ts evaluation can fall back to 1 even when the
@@ -205,7 +210,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   extra: {
     APP_ENV,
-    clerkPublishableKey: process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY,
+    clerkPublishableKey,
     apiUrl: process.env.EXPO_PUBLIC_API_URL,
     // Written by hand because `eas init` cannot edit a dynamic config. Every EAS command resolves
     // the project through this, so a build or an update with it missing targets nothing.
