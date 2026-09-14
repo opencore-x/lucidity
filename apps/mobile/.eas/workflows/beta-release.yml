@@ -1,0 +1,70 @@
+name: Mobile beta release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/mobile/**
+      - packages/shared/**
+      - packages/db/**
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - package.json
+  workflow_dispatch: {}
+
+# Superseded commits should not upload an older beta after a newer one.
+concurrency:
+  cancel_in_progress: true
+  group: ${{ workflow.filename }}-${{ github.ref }}
+
+jobs:
+  verify_mobile:
+    name: Verify mobile release
+    environment: production
+    env:
+      APP_ENV: production
+    steps:
+      - uses: eas/checkout
+      - uses: eas/install_node_modules
+      - name: Build shared packages
+        run: pnpm --filter @lucidity/shared --filter @lucidity/db build
+      - name: Check generated branding
+        run: pnpm brand:check
+      - name: Check types
+        run: pnpm check-types
+      - name: Lint mobile
+        run: pnpm lint
+      - name: Test mobile
+        run: pnpm test
+
+  build_ios:
+    name: Build iOS for TestFlight
+    needs: [verify_mobile]
+    type: build
+    params:
+      platform: ios
+      profile: production
+
+  build_android:
+    name: Build Android for internal testing
+    needs: [verify_mobile]
+    type: build
+    params:
+      platform: android
+      profile: play-internal
+
+  submit_ios:
+    name: Submit to TestFlight
+    needs: [build_ios]
+    type: submit
+    params:
+      build_id: ${{ needs.build_ios.outputs.build_id }}
+      profile: production
+
+  submit_android:
+    name: Release to Google Play internal testing
+    needs: [build_android]
+    type: submit
+    params:
+      build_id: ${{ needs.build_android.outputs.build_id }}
+      profile: play-internal
