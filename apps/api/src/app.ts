@@ -15,6 +15,7 @@ import milestoneRouter from './routes/milestones.js';
 import apiKeyRouter from './routes/apiKey.js';
 import { createComputerPairingRouter } from './routes/computerPairing.js';
 import computerApprovalRouter from './routes/computerApproval.js';
+import publicInformationRouter from './routes/publicInformation.js';
 import commentRouter from './routes/comments.js';
 import timeSessionRouter from './routes/timeSessions.js';
 import { taskQueryRouter, searchRouter } from './routes/taskQueries.js';
@@ -45,6 +46,7 @@ export function createApp() {
   // Request logging is noise in tests, where hundreds of requests run per file.
   if (process.env.NODE_ENV !== 'test') app.use('*', logger());
   app.use('*', cors());
+  app.route('/', publicInformationRouter);
   app.use('*', clerkMigrationMiddleware());
 
   app.onError((err, c) => {

@@ -96,9 +96,10 @@ router.get('/', (c) => {
     `default-src 'self'; script-src 'nonce-${nonce}' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data: https:; connect-src 'self' ${origin} https://*.clerk.com https://*.clerk.accounts.dev; frame-src ${origin} https://*.clerk.com https://*.clerk.accounts.dev https://challenges.cloudflare.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
   );
   const body = `<main class="frame"><aside class="rail"><span class="tiny">Connect a computer</span><h2>A little setup.<br>A lot of possibility.</h2>${setupIllustration}<p class="rail-note">Your tasks stay with you. Your computer brings the AI.</p></aside><section class="content"><div id="body"><p class="eyebrow">A secure connection</p><h1>Welcome back.</h1><p class="lead">Getting your sign-in ready…</p></div><div id="sign-in"></div><p id="account" class="fine"></p><div id="error" class="notice error" role="alert" hidden></div></section></main>`;
+  const legalLinks = '<nav class="fine" aria-label="About Lucidity"><a href="/about">About Lucidity</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></nav>';
   return c.html(
     setupPage(
-      body,
+      body.replace('</section></main>', legalLinks + '</section></main>'),
       approvalScript,
       nonce,
       `<script nonce="${nonce}" defer crossorigin="anonymous" src="${origin}/npm/@clerk/ui@1/dist/ui.browser.js"></script><script nonce="${nonce}" defer crossorigin="anonymous" data-clerk-publishable-key="${escapeSetupHtml(key)}" src="${origin}/npm/@clerk/clerk-js@6/dist/clerk.browser.js"></script>`,
