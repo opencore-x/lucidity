@@ -1,3 +1,4 @@
+import { authErrorMessage } from '@/lib/auth/authErrorMessage';
 import { AuthForm, AuthTextField, PrimaryButton, AuthLink, AuthError } from '@/components/native/AuthForm';
 import { useSignIn } from '@clerk/clerk-expo';
 import * as React from 'react';
@@ -55,9 +56,7 @@ export function SignInForm() {
       }
       setError(follow.message);
     } catch (err) {
-      // See https://go.clerk.com/mRUDrIe for more info on error handling
-      if (err instanceof Error) setError(err.message);
-      else console.error(JSON.stringify(err, null, 2));
+      setError(authErrorMessage(err, 'sign-in'));
     } finally {
       setBusy(false);
     }

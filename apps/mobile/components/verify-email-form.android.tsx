@@ -1,3 +1,4 @@
+import { authErrorMessage } from '@/lib/auth/authErrorMessage';
 import {
   AuthForm,
   AuthTextField,
@@ -41,11 +42,9 @@ export function VerifyEmailForm() {
         await setActive({ session: attempt.createdSessionId });
         return;
       }
-      console.error(JSON.stringify(attempt, null, 2));
+      setError('Your account needs another step. Go back and try signing up again.');
     } catch (err) {
-      // See https://go.clerk.com/mRUDrIe for more info on error handling
-      if (err instanceof Error) setError(err.message);
-      else console.error(JSON.stringify(err, null, 2));
+      setError(authErrorMessage(err, 'verify-code'));
     } finally {
       setBusy(false);
     }
@@ -55,10 +54,10 @@ export function VerifyEmailForm() {
     if (!isLoaded) return;
     try {
       await signUp.prepareEmailAddressVerification({ strategy: 'email_code' });
+      setError(null);
       restartCountdown();
     } catch (err) {
-      if (err instanceof Error) setError(err.message);
-      else console.error(JSON.stringify(err, null, 2));
+      setError(authErrorMessage(err, 'send-code'));
     }
   }, [isLoaded, signUp, restartCountdown]);
 

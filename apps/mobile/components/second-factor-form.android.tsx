@@ -1,3 +1,4 @@
+import { authErrorMessage } from '@/lib/auth/authErrorMessage';
 import {
   AuthForm,
   AuthTextField,
@@ -77,8 +78,7 @@ export function SecondFactorForm() {
     const params = prepareParamsFor(factor);
     if (!params) return; // TOTP and backup codes are already in their hands.
     signIn.prepareSecondFactor(params).catch((err: unknown) => {
-      if (err instanceof Error) setError(err.message);
-      else console.error(JSON.stringify(err, null, 2));
+      setError(authErrorMessage(err, 'send-code'));
     });
   }, [isLoaded, signIn, factor]);
 
@@ -102,9 +102,7 @@ export function SecondFactorForm() {
       const follow = signInFollowUp(attempt);
       setError(follow.kind === 'message' ? follow.message : unhandledSecondFactorMessage(offered));
     } catch (err) {
-      // See https://go.clerk.com/mRUDrIe for more info on error handling
-      if (err instanceof Error) setError(err.message);
-      else console.error(JSON.stringify(err, null, 2));
+      setError(authErrorMessage(err, 'verify-code'));
     } finally {
       setBusy(false);
     }
@@ -119,8 +117,7 @@ export function SecondFactorForm() {
       setError(null);
       restartCountdown();
     } catch (err) {
-      if (err instanceof Error) setError(err.message);
-      else console.error(JSON.stringify(err, null, 2));
+      setError(authErrorMessage(err, 'send-code'));
     }
   }, [isLoaded, signIn, factor, restartCountdown]);
 
