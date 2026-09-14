@@ -1,20 +1,10 @@
-import { useSSO, type StartSSOFlowParams } from '@clerk/clerk-expo';
-import { ssoRedirectUrl } from '@/lib/auth/redirect';
-import * as WebBrowser from 'expo-web-browser';
 import * as React from 'react';
-import { Image, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, StyleSheet, View } from 'react-native';
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { AuthError } from '@/components/native/AuthForm';
 import { AUTH_CONTROL_HEIGHT } from '@/components/native/authTokens';
-import { useAuthSheetStore } from '@/stores/authSheetStore';
-import { ssoFollowUp } from '@/lib/auth/signInOutcome';
 
-WebBrowser.maybeCompleteAuthSession();
-
-type SocialConnectionStrategy = Extract<
-  StartSSOFlowParams['strategy'],
-  'oauth_google' | 'oauth_github' | 'oauth_apple'
->;
+import { useSocialSignIn } from '@/hooks/useSocialSignIn';
 
 /**
  * The three marks, sized by MEASURED INK rather than by a shared frame.
@@ -55,103 +45,73 @@ const GOOGLE_MARK = { uri: 'https://img.clerk.com/static/google.png?width=160' }
  */
 function SocialButton({
   label,
+  busy,
+  loading,
   onPress,
   children,
 }: {
   label: string;
+  busy: boolean;
+  loading: boolean;
   onPress: () => void;
   children: React.ReactNode;
 }) {
   return (
     <Pressable
       onPress={onPress}
+      disabled={busy}
+      accessibilityState={{ disabled: busy, busy: loading }}
       accessibilityRole="button"
       accessibilityLabel={label}
       // Masked to the capsule. An unbounded ripple on a pill spills into a square. A touch
       // stronger than `AUTH_RIPPLE.onDark`, which is tuned for a ripple over nothing: this one
       // has to read on top of the button's own translucent white fill.
       android_ripple={{ color: 'rgba(255,255,255,0.16)' }}
-      style={styles.button}>
-      {children}
+      style={[styles.button, busy && !loading && styles.inactive]}>
+      {loading ? <ActivityIndicator size="small" color="#FFFFFF" /> : children}
     </Pressable>
   );
 }
 
-/**
- * Android twin of the OAuth provider row (Apple / Google / GitHub).
- *
- * The Clerk SSO flow is the iOS file's, including the redirect URL, which
- * `lib/auth/redirect.ts` already answers differently on Android: a bare `lucidity://` with no
- * path is frequently refused as an intent URI, so the Custom Tab closes with `type: 'dismiss'`
- * and it looks as though the provider rejected you.
- *
- * The Apple mark is the genuine one, via `apple.logo` through the SF Symbol map, which resolves
- * it to `AppleMark`. It must stay that way: the map's default for the name would be lucide's
- * `Apple`, which is a piece of FRUIT, and Apple require their own mark on a Sign in with Apple
- * button.
- */
+/** Android uses the same guarded sign-in flow as the native iOS provider row. */
 export function SocialConnections() {
-  useWarmUpBrowser();
-  const { startSSOFlow } = useSSO();
-  const open = useAuthSheetStore((s) => s.open);
-  const [error, setError] = React.useState<string | null>(null);
-
-  function onSocialLoginPress(strategy: SocialConnectionStrategy) {
-    return async () => {
-      setError(null);
-      try {
-        const result = await startSSOFlow({ strategy, redirectUrl: ssoRedirectUrl() });
-        const follow = ssoFollowUp(result);
-        if (follow.kind === 'done') {
-          // `ssoFollowUp` answers `done` only when both the session id and `setActive` are
-          // there, so this is the branch where the optional call cannot be skipped.
-          await result.setActive?.({ session: result.createdSessionId });
-        } else if (follow.kind === 'second-factor') {
-          // The browser did its half and Clerk wants a code. Same step the email path uses:
-          // it reads the live sign-in resource, which `startSSOFlow` left mid-flow.
-          open('second-factor');
-        } else if (follow.kind === 'message') {
-          setError(follow.message);
-        }
-        // `cancelled` says nothing on purpose, and here that matters more than it does on iOS:
-        // a Custom Tab that closes without a callback is usually somebody backing out, and the
-        // other cause (a redirect URI Android refuses) is `lib/auth/redirect.ts`'s problem.
-      } catch (err) {
-        // See https://go.clerk.com/mRUDrIe for more info on error handling
-        if (err instanceof Error) setError(err.message);
-        else console.error(JSON.stringify(err, null, 2));
-      }
-    };
-  }
+  const { activeProvider, error, signIn } = useSocialSignIn();
+  const busy = activeProvider !== null;
 
   return (
     <View style={styles.stack}>
       <View style={styles.row}>
-        <SocialButton label="Continue with Apple" onPress={onSocialLoginPress('oauth_apple')}>
+        <SocialButton
+          label="Continue with Apple"
+          busy={busy}
+          loading={activeProvider === 'oauth_apple'}
+          onPress={() => {
+            void signIn('oauth_apple');
+          }}>
           <SfIcon name="apple.logo" size={MARK_INK} color="#FFFFFF" />
         </SocialButton>
-        <SocialButton label="Continue with Google" onPress={onSocialLoginPress('oauth_google')}>
+        <SocialButton
+          label="Continue with Google"
+          busy={busy}
+          loading={activeProvider === 'oauth_google'}
+          onPress={() => {
+            void signIn('oauth_google');
+          }}>
           <Image source={GOOGLE_MARK} style={styles.googleMark} resizeMode="contain" />
         </SocialButton>
-        <SocialButton label="Continue with GitHub" onPress={onSocialLoginPress('oauth_github')}>
+        <SocialButton
+          label="Continue with GitHub"
+          busy={busy}
+          loading={activeProvider === 'oauth_github'}
+          onPress={() => {
+            void signIn('oauth_github');
+          }}>
           <Image source={GITHUB_MARK} style={styles.githubMark} resizeMode="contain" />
         </SocialButton>
       </View>
       <AuthError message={error} />
     </View>
   );
-}
-
-function useWarmUpBrowser() {
-  React.useEffect(() => {
-    // Preloads the Custom Tab so the provider page is not a cold start. Android is the platform
-    // this was written for, so it runs unconditionally; the iOS file's `Platform.OS === 'web'`
-    // guard has nothing to exclude here.
-    void WebBrowser.warmUpAsync();
-    return () => {
-      void WebBrowser.coolDownAsync();
-    };
-  }, []);
 }
 
 const styles = StyleSheet.create({
@@ -172,6 +132,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.20)',
     overflow: 'hidden',
   },
+  inactive: { opacity: 0.5 },
   googleMark: { width: MARK_INK, height: MARK_INK },
   githubMark: { width: GITHUB_BOX, height: GITHUB_BOX },
 });

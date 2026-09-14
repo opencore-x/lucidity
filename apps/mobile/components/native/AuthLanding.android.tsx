@@ -10,6 +10,7 @@ import { AuthSheet } from '@/components/native/AuthSheet';
 import { useAuthSheetStore, type AuthStep } from '@/stores/authSheetStore';
 import { useDevTicketSignIn } from '@/lib/auth/devTicketSignIn';
 import { BrandSignature } from '@/components/brand-signature';
+import { isSocialSignInPending, useSocialSignInState } from '@/hooks/useSocialSignIn';
 
 const MUTED_GRAY = '#A1A1AA';
 /** The one colour decision on this screen. See AuroraBackdrop for the alternatives. */
@@ -28,6 +29,8 @@ export function AuthLanding({ initialStep }: { initialStep?: AuthStep }) {
   useDevTicketSignIn();
   const insets = useSafeAreaInsets();
   const largeScreen = useIsLargeScreen();
+  const { activeProvider } = useSocialSignInState();
+  const socialBusy = activeProvider !== null;
   const open = useAuthSheetStore((s) => s.open);
 
   // Arriving from an invitation opens the sheet on the step the invite decided.
@@ -35,8 +38,12 @@ export function AuthLanding({ initialStep }: { initialStep?: AuthStep }) {
     if (initialStep) open(initialStep);
   }, [initialStep, open]);
 
-  const openSignIn = React.useCallback(() => open('sign-in'), [open]);
-  const openSignUp = React.useCallback(() => open('sign-up'), [open]);
+  const openSignIn = React.useCallback(() => {
+    if (!isSocialSignInPending()) open('sign-in');
+  }, [open]);
+  const openSignUp = React.useCallback(() => {
+    if (!isSocialSignInPending()) open('sign-up');
+  }, [open]);
 
   return (
     <View style={styles.root}>
@@ -60,8 +67,13 @@ export function AuthLanding({ initialStep }: { initialStep?: AuthStep }) {
           { paddingBottom: insets.bottom + 16 },
         ]}>
         <SocialConnections />
-        <PrimaryButton label="Continue with email" onPress={openSignIn} />
-        <AuthLink label="New here? Create an account" onPress={openSignUp} muted />
+        <PrimaryButton label="Continue with email" disabled={socialBusy} onPress={openSignIn} />
+        <AuthLink
+          label="New here? Create an account"
+          disabled={socialBusy}
+          onPress={openSignUp}
+          muted
+        />
       </View>
 
       {/* Renders nothing in place — it portals to the `BottomSheetModalProvider` at the root, the
