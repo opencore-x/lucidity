@@ -97,7 +97,9 @@ waits for completion and reports failure if either job fails. There is no APK
 download/upload step. Play can still require processing, review, or outstanding
 account/app declarations before testers receive the update.
 
-The workflow runs only when launched; commits and PR merges do not trigger it.
+The Android-only workflow runs when launched. Mobile changes merged to `main`
+also trigger the combined [mobile beta release](../.github/workflows/mobile-beta.yml)
+after GitHub CI passes; it builds and submits both iOS and Android through EAS.
 Run one release at a time and inspect the workflow result before retrying. EAS
 does not serialize these manual runs. The current human-readable version remains
 in `apps/mobile/package.json`; bump it when a new release should display a new

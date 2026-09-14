@@ -1,21 +1,14 @@
 name: Mobile beta release
 
+# GitHub Actions starts this after CI passes on main. It uploads that exact
+# checkout, so this also works without the separate Expo GitHub App integration.
 on:
-  push:
-    branches: [main]
-    paths:
-      - apps/mobile/**
-      - packages/shared/**
-      - packages/db/**
-      - pnpm-lock.yaml
-      - pnpm-workspace.yaml
-      - package.json
   workflow_dispatch: {}
 
-# Superseded commits should not upload an older beta after a newer one.
-concurrency:
-  cancel_in_progress: true
-  group: ${{ workflow.filename }}-${{ github.ref }}
+defaults:
+  tools:
+    node: '22.17.0'
+    pnpm: '10.28.1'
 
 jobs:
   verify_mobile:

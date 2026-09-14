@@ -62,6 +62,25 @@ Icon and native launch-screen changes need a new app build; an OTA update only
 updates the in-app artwork. Verify launch screens in a preview or production build,
 as described in the [Expo splash-screen guide](https://docs.expo.dev/develop/user-interface/splash-screen-and-app-icon/).
 
+Mobile changes merged to `main` are released through EAS after GitHub CI passes.
+[Mobile beta release](../../.github/workflows/mobile-beta.yml) checks out the exact
+verified commit and starts [the EAS workflow](.eas/workflows/beta-release.yml), which
+verifies mobile code, builds both signed apps, and submits them to TestFlight and
+Google Play internal testing. The repository's `EXPO_TOKEN` secret authenticates a
+dedicated Expo CI user; signing and store submission credentials stay in EAS.
+Store processing happens after submission and can delay availability to testers.
+
+To release a reviewed checkout manually without building on this Mac:
+
+```sh
+corepack pnpm --filter @lucidity/mobile release:beta
+```
+
+Wait for both build and submission jobs before treating a release as delivered.
+Use the existing build ID to retry a failed submission instead of rebuilding.
+The `ios:testflight` and `android:release` scripts are legacy local-build tools;
+use `release:beta` for cloud releases.
+
 For a signed Android build and automatic Google Play internal-test submission, run
 `pnpm --filter @lucidity/mobile android:release:internal` from the repository root.
 Complete the [one-time Play publishing setup](../../docs/play-internal-testing.md#connect-google-play-to-expo-once)
