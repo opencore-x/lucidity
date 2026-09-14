@@ -31,7 +31,10 @@ During the cutover the API can accept existing development sessions with:
 
 Compatibility is off unless the primary key is live and all three legacy
 settings are present. The token's exact issuer selects the Clerk verifier;
-Clerk still verifies its signature and session claims. Unknown legacy users
+Clerk still verifies its signature and session claims. The middleware also checks
+the verified issuer against the selected instance: the SDK caches signing keys
+by key ID across clients, so selecting another secret key alone does not enforce
+the deadline after both keys have entered that cache. Unknown legacy users
 cannot create Lucidity accounts. Both mapped identities resolve to the original
 Lucidity UUID. API keys and computer records keep their existing ownership.
 
