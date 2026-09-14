@@ -138,6 +138,14 @@ and inspect its failures separately from build success. Expo 57.0.9 / RN 0.86.2
 or newer includes the memory fix; the pilot now uses Expo 57.0.21 / RN 0.86.3.
 Runtime changes require new native builds; an OTA update cannot replace Hermes.
 
+**Brand PNGs can differ slightly when regenerated on macOS and Linux.** The first
+automatic 0.2.1 beta run failed the byte-for-byte image check even though the
+artwork was correct. Decoding found one-level color rounding in 27 of 3,145,728
+icon channels and 3 of 12,288 favicon channels. `brand:check` now compares decoded
+pixels, allowing a one-level difference in at most 0.1% of channels while requiring
+exact dimensions, channel counts, and alpha. Cloud validation also verifies that
+visible pixel changes, palette shifts, resizing, and added alpha fail the check.
+
 **A passing local npm install does not prove the global CLI installs.** Our first
 portable 0.2.0 archive passed local installation on all three desktop platforms,
 but `npm install -g` left empty external dependency directories and the daemon
