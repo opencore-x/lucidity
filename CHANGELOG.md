@@ -9,10 +9,12 @@ These changes are prepared but have not shipped in a public release.
 
 ### Fixed
 
-- **Daemon / MCP / API:** Chat can recall past visits and activities from spoken
+- **Daemon / MCP:** Chat can recall past visits and activities from spoken
   journals. Phone chat now receives journal context, and journal search can find
-  older entries using corrected transcripts and their local dates. Requires the
-  API deployment and a daemon update/restart; no mobile app update is needed.
+  older entries using corrected transcripts and their local dates. Requires a
+  daemon update/restart; no mobile app update is needed. The supporting API is
+  deployed, and the daemon fix is active in the local installation from commit
+  `5049b26a` as of 2026-09-15. These daemon changes still await an npm release.
 - **Daemon / Codex:** Auto mode uses automatic approval review for both new and
   resumed conversations, reducing manual permission prompts while retaining the
   workspace sandbox. This fix is active in the local installation; it still
@@ -22,6 +24,18 @@ These changes are prepared but have not shipped in a public release.
   shows connection details, and keeps setup instructions under “Set up another
   computer.” This prevents an already connected computer from appearing to need
   setup again. Awaiting an app update.
+
+## API 5049b26a — 2026-09-15
+
+Deployed to production as `dep-dak58tlckfvc73abci90`.
+[Change details](https://github.com/opencore-x/lucidity/pull/343).
+
+### Fixed
+
+- **API:** Journal search finds past visits and activities across all dates,
+  using corrected transcripts and returning local dates, bounded excerpts, and
+  pagination. Results remain private to the journal owner. No database migration
+  or mobile app update is required.
 
 ## CLI, daemon & MCP 0.3.0 — 2026-09-12
 
