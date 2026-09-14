@@ -98,7 +98,38 @@ for (const [name, render] of Object.entries(assets)) {
   const destination = new URL(name, output);
   if (check) {
     const saved = await readFile(destination);
-    if (!saved.equals(data)) throw new Error(`${name} is stale; run pnpm brand:sync.`);
+    // Compare decoded artwork, not platform-dependent PNG compression. Native
+    // compositing also rounds a few color channels differently on macOS/Linux
+    // (measured: 27/3,145,728 channels in icon.png, 3/12,288 in favicon.png).
+    // Allow one level in at most 0.1% of color channels. Dimensions, alpha, and
+    // larger or widespread color differences must still match exactly.
+    const [expected, actual] = await Promise.all(
+      [data, saved].map((image) => sharp(image).raw().toBuffer({ resolveWithObject: true }))
+    );
+    const sameShape = ['width', 'height', 'channels'].every(
+      (key) => expected.info[key] === actual.info[key]
+    );
+    if (!sameShape || !expected.data.equals(actual.data)) {
+      let maxDifference = 0;
+      let changed = 0;
+      let alphaChanged = false;
+      if (sameShape) {
+        for (let i = 0; i < expected.data.length; i++) {
+          const difference = Math.abs(expected.data[i] - actual.data[i]);
+          maxDifference = Math.max(maxDifference, difference);
+          if (difference) changed++;
+          if (difference && expected.info.channels === 4 && i % 4 === 3) alphaChanged = true;
+        }
+      }
+      const roundingOnly =
+        sameShape && !alphaChanged && maxDifference <= 1 && changed / expected.data.length <= 0.001;
+      if (!roundingOnly) {
+        throw new Error(
+          `${name} is stale; run pnpm brand:sync. ` +
+            JSON.stringify({ sameShape, maxDifference, changed, alphaChanged })
+        );
+      }
+    }
   } else {
     await writeFile(destination, data);
   }
