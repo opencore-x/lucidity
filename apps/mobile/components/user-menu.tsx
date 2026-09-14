@@ -26,7 +26,7 @@ function getInitials(name: string): string {
  * if none). Replaces the old @rn-primitives popover, so it adapts to dark mode and
  * sits as a native sibling to the header glass buttons.
  */
-export function UserMenu() {
+export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
   const { user } = useUser();
   const { signOut } = useAuth();
   const router = useRouter();
@@ -50,9 +50,8 @@ export function UserMenu() {
   // belong on the profile, which is one tap away.
   const myHandle = useMe().data?.handle ?? null;
 
-  // The unread count rides the avatar, which is on every screen's header. There is
-  // no tab slot to spare and no push yet (#405), so this is the only place a number
-  // can appear that people will actually pass by.
+  // Show unread activity on the avatar when this menu provides its entry point.
+  // The dashboard uses its dedicated header button instead.
   const unread = useUnreadCount().data ?? 0;
 
   const onToggleTheme = () => setColorScheme(dark ? 'light' : 'dark');
@@ -88,7 +87,7 @@ export function UserMenu() {
   // question is whether there is anything at all, and a two-digit badge on a 36pt
   // avatar is unreadable anyway.
   const trigger =
-    unread > 0 ? (
+    showActivity && unread > 0 ? (
       <ZStack alignment="topTrailing">
         {avatarLabel}
         {/* Inset rather than hung off the corner: the Host sizes to its contents,
@@ -116,11 +115,13 @@ export function UserMenu() {
               onPress={onProfile}
             />
           ) : null}
-          <Button
-            label={unread > 0 ? `Activity (${unread})` : 'Activity'}
-            systemImage="bell"
-            onPress={onActivity}
-          />
+          {showActivity ? (
+            <Button
+              label={unread > 0 ? `Activity (${unread})` : 'Activity'}
+              systemImage="bell"
+              onPress={onActivity}
+            />
+          ) : null}
           <Button
             label={dark ? 'Light Mode' : 'Dark Mode'}
             systemImage={dark ? 'sun.max.fill' : 'moon.fill'}

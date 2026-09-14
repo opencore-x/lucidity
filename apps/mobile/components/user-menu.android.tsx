@@ -28,7 +28,7 @@ const AVATAR_SIZE = 36;
  * the iOS one cannot: a `Host` sizes to its contents and clips anything past them, which
  * is why the iOS dot is inset.
  */
-export function UserMenu() {
+export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
   const { user } = useUser();
   const { signOut } = useAuth();
   const router = useRouter();
@@ -43,12 +43,14 @@ export function UserMenu() {
   const actions = React.useMemo<MenuAction[]>(() => {
     const items: MenuAction[] = [];
     if (myHandle) items.push({ id: 'profile', title: `@${myHandle}` });
-    items.push({ id: 'activity', title: unread > 0 ? `Activity (${unread})` : 'Activity' });
+    if (showActivity) {
+      items.push({ id: 'activity', title: unread > 0 ? `Activity (${unread})` : 'Activity' });
+    }
     items.push({ id: 'theme', title: dark ? 'Light Mode' : 'Dark Mode' });
     items.push({ id: 'settings', title: 'Settings' });
     items.push({ id: 'signout', title: 'Sign Out', attributes: { destructive: true } });
     return items;
-  }, [myHandle, unread, dark]);
+  }, [myHandle, showActivity, unread, dark]);
 
   const onPressAction = React.useCallback(
     ({ nativeEvent }: { nativeEvent: { event: string } }) => {
@@ -82,7 +84,7 @@ export function UserMenu() {
           avatarUrl={user?.imageUrl}
           size={AVATAR_SIZE}
         />
-        {unread > 0 ? <View style={styles.dot} /> : null}
+        {showActivity && unread > 0 ? <View style={styles.dot} /> : null}
       </Pressable>
     </MenuView>
   );
