@@ -1,3 +1,4 @@
+import { authErrorMessage } from '@/lib/auth/authErrorMessage';
 import { AuthForm, AuthTextField, PrimaryButton, AuthError } from '@/components/native/AuthForm';
 import { useSignUp } from '@clerk/clerk-expo';
 import * as React from 'react';
@@ -43,9 +44,7 @@ export function SignUpForm() {
       setStoreEmail(email);
       go('verify-email');
     } catch (err) {
-      // See https://go.clerk.com/mRUDrIe for more info on error handling
-      if (err instanceof Error) setError(err.message);
-      else console.error(JSON.stringify(err, null, 2));
+      setError(authErrorMessage(err, 'sign-up'));
     } finally {
       setBusy(false);
     }

@@ -100,20 +100,13 @@ export function secondFactorCopy(factor: HandledSecondFactor): {
   }
 }
 
-/**
- * What to say when Clerk asked for a second factor we have no way to collect.
- *
- * It names the strategies rather than apologising in the abstract, because the two ways out are
- * both decisions somebody has to make with that word in hand: enrol a factor this app handles,
- * or build the step for the one they use.
- */
+/** Explain unsupported verification without exposing internal strategy names. */
 export function unhandledSecondFactorMessage(
   factors: SignInSecondFactor[] | null | undefined
 ): string {
-  const offered = (factors ?? []).map((f) => f.strategy).join(', ');
-  return offered
-    ? `This account needs a second factor this app can't collect yet (${offered}).`
-    : "This account needs a second factor and Clerk didn't say which one.";
+  return factors?.length
+    ? "This account needs verification the app doesn't support yet. Try signing in on the website."
+    : 'Could not start verification. Go back and try signing in again.';
 }
 
 /**
@@ -184,27 +177,17 @@ export function signInFollowUp(attempt: {
   return { kind: 'message', message: statusMessage(attempt.status) };
 }
 
-/**
- * A sentence for a status the flow has no step for. The raw status rides along in every one of
- * them on purpose: whoever meets one of these is going to screenshot it, and the status is the
- * only part of the screen that says what to fix.
- */
+/** Give the user a next step without displaying internal authentication statuses. */
 function statusMessage(status: SignInStatus): string {
   switch (status) {
     case 'needs_identifier':
-      return 'Clerk is still waiting for an email address (needs_identifier). Try again.';
+      return 'Enter your email address and try again.';
     case 'needs_first_factor':
-      return (
-        "That password wasn't enough on its own (needs_first_factor). " +
-        'Try signing in with Apple, Google or GitHub instead.'
-      );
+      return 'Try signing in with Apple, Google or GitHub instead.';
     case 'needs_new_password':
-      return (
-        'This account has to set a new password before it can sign in (needs_new_password). ' +
-        'Use "Forgot your password?" to do that.'
-      );
+      return 'Set a new password using “Forgot your password?” to continue.';
     default:
-      return `Sign-in stopped without finishing (Clerk said: ${status ?? 'nothing'}).`;
+      return 'Could not finish signing in. Please try again or use another sign-in option.';
   }
 }
 
@@ -250,25 +233,14 @@ export function ssoFollowUp(result: StartSSOFlowReturnType): SsoFollowUp {
   }
 
   if (signUp?.status === 'missing_requirements') {
-    const missing = [...signUp.missingFields, ...signUp.unverifiedFields];
     return {
       kind: 'message',
-      message: missing.length
-        ? `That provider didn't give us everything a new account needs (${missing.join(', ')}).`
-        : "That provider didn't give us everything a new account needs.",
+      message: 'More information is needed to create your account. Try signing up with email.',
     };
   }
 
-  const said = [
-    signIn?.status ? `sign-in ${signIn.status}` : null,
-    signUp?.status ? `sign-up ${signUp.status}` : null,
-  ]
-    .filter(Boolean)
-    .join(', ');
   return {
     kind: 'message',
-    message: said
-      ? `That didn't finish signing you in (${said}).`
-      : "That didn't finish signing you in.",
+    message: 'Could not finish signing in. Please try again or use email.',
   };
 }
