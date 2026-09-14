@@ -150,7 +150,7 @@ Each coding turn:
 
 - runs the selected coding provider in the session's **workspace**, with provider-specific permissions
   (below), streaming its tool use to the phone;
-- on completion, commits the files it touched and returns a **diff** to review. (Applying the diff /
+- makes local commits according to the workspace behavior below and returns a **diff** to review. (Applying the diff /
   opening a PR from the phone is a follow-up.)
 
 > Auto mode uses Claude's automatic permission handling or Codex's automatic approval reviewer.
@@ -167,8 +167,13 @@ discarding what earlier sessions committed there.
 
 Pick **in place** from the Code tab's session menu instead (the glass button, under _Workspace_), and the turn
 runs in the repo's own checkout, on whatever branch you have live — so Lucid continues from the work you left
-uncommitted. It commits only the files it touched; your other uncommitted changes stay uncommitted, exactly as
-you left them. The subtitle under the repo name always names the workspace in play.
+uncommitted. Each turn instructs the agent to make focused local commits as coherent changes are completed
+and relevant checks pass, including in existing conversations. It reviews the starting changes and stages
+only its own paths or hunks, preserving your existing work. Requests to skip or delay commits take precedence;
+unfinished changes or edits it cannot safely separate stay uncommitted with an explanation. Nothing is pushed
+unless you request it. The daemon also saves a recovery snapshot under `refs/lucid/turns/<id>`; this is separate
+from the agent's commits. Worktree turns retain the daemon's automatic commit on completion.
+The subtitle under the repo name always names the workspace in play.
 
 The mode is per repo, sticky, and remembered on the phone. A repo you've never chosen for follows the phone's
 **Settings → Lucid Coding** default, which ships as `worktree`. Changing that default never moves a session
@@ -179,8 +184,9 @@ Claude Code session id doesn't survive the move). Set `"allowInPlace": false` in
 option entirely on a machine where Lucid must never touch a working checkout.
 
 An in-place turn carries the branch the phone last showed you. If you've since `git checkout`-ed something
-else on the Mac, the daemon **refuses the turn** and tells you which branch is really live — it never commits
-onto a branch you weren't shown.
+else on the Mac, the turn runs on the live branch and the result flags the change for the phone. The agent
+is instructed to inspect the current branch before editing and committing, without switching it to match
+stale phone state.
 
 ## Where everything lives (`~/.lucidity/`)
 

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AgentExecutor, ExecutorStreamEvent } from '@lucidity/runtime';
+import type { AgentExecutor, ExecutorRunInput, ExecutorStreamEvent } from '@lucidity/runtime';
 import { runCodeTurn, codeCommitMessage } from './runCodeTurn.js';
 import { claudeSessionExists } from './claudeSession.js';
 import {
@@ -24,8 +24,8 @@ function initRepo(): string {
 }
 
 /** A fake executor whose runStream emits a scripted event list per call. */
-function fakeExecutor(scripts: ExecutorStreamEvent[][]): AgentExecutor & { calls: { resume?: string; cwd?: string }[] } {
-  const calls: { resume?: string; cwd?: string }[] = [];
+function fakeExecutor(scripts: ExecutorStreamEvent[][]): AgentExecutor & { calls: ExecutorRunInput[] } {
+  const calls: ExecutorRunInput[] = [];
   return {
     name: 'fake',
     calls,
@@ -33,7 +33,7 @@ function fakeExecutor(scripts: ExecutorStreamEvent[][]): AgentExecutor & { calls
       throw new Error('not used');
     },
     async *runStream(input) {
-      calls.push({ resume: input.resume, cwd: input.cwd });
+      calls.push(input);
       const script = scripts[calls.length - 1] ?? [];
       for (const ev of script) yield ev;
     },
@@ -331,6 +331,39 @@ test('codeCommitMessage: strips markdown and falls back when the summary is empt
 
 // ---- workspace mode (#121) -------------------------------------------------
 
+test('in-place commit workflow reaches fresh chats, existing chats, and fresh retries', async () => {
+  const repo = initRepo();
+  const prompt = 'Rename the project.\nLeave this change uncommitted for review.';
+  const images = [{ mediaType: 'image/png' as const, dataBase64: 'aW1hZ2U=' }];
+  try {
+    for (const kind of ['fresh', 'resumed', 'retry'] as const) {
+      const done: ExecutorStreamEvent = { type: 'done', text: 'Reviewed', sessionId: 'sid' };
+      const executor = fakeExecutor(kind === 'retry' ? [[], [done]] : [[done]]);
+      const req = {
+        id: UUID, repoId: 'osm', prompt, images, mode: 'in-place' as const,
+        resume: kind === 'fresh' ? undefined : 'existing-session',
+      };
+      await runCodeTurn(req, {
+        repos: [{ id: 'osm', path: repo } as any], executor, send: () => {}, allowInPlace: true,
+      });
+      assert.equal(executor.calls.length, kind === 'retry' ? 2 : 1);
+      for (const input of executor.calls) {
+        assert.match(input.userPrompt, /Local git commits are authorized by default/);
+        assert.match(input.userPrompt, /As each coherent change is completed and relevant checks pass/);
+        assert.match(input.userPrompt, /instructions from earlier turns to skip or delay commits/);
+        assert.match(input.userPrompt, /Stage only your changes using specific paths or hunks/);
+        assert.match(input.userPrompt, /Do not push, amend existing commits, rewrite history, or switch branches/);
+        assert.ok(input.userPrompt.endsWith(`User request:\n${prompt}`), 'user instructions stay intact');
+        assert.deepEqual(input.images, images, 'attachments still reach the provider');
+        assert.equal(input.permissionMode, 'auto');
+      }
+      assert.equal(req.prompt, prompt, 'context does not mutate the stored user request');
+    }
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
 test('mode in-place: runs in the checkout, on its live branch, and never resets it', async () => {
   const repo = initRepo();
   try {
@@ -373,7 +406,7 @@ function writingExecutor(file: string, body: string): AgentExecutor & { calls: {
   };
 }
 
-test('mode in-place: leaves the checkout dirty and parks the turn under refs/lucid (#128)', async () => {
+test('mode in-place: preserves deliberately uncommitted work in a recovery snapshot', async () => {
   const repo = initRepo();
   try {
     const git = (args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
@@ -382,7 +415,7 @@ test('mode in-place: leaves the checkout dirty and parks the turn under refs/luc
 
     const sent: any[] = [];
     await runCodeTurn(
-      { id: UUID, repoId: 'osm', prompt: 'add a module', mode: 'in-place' },
+      { id: UUID, repoId: 'osm', prompt: 'Add a module but do not commit it.', mode: 'in-place' },
       {
         repos: [{ id: 'osm', path: repo } as any],
         executor: writingExecutor('lucid.txt', 'what lucid wrote\n'),
@@ -391,18 +424,82 @@ test('mode in-place: leaves the checkout dirty and parks the turn under refs/luc
       },
     );
 
-    // The user's branch is exactly where they left it, and the work is theirs to commit.
+    // The agent left this change uncommitted; the daemon must not override that decision.
     assert.equal(git(['rev-parse', 'HEAD']).trim(), headBefore, 'no commit landed on feature/wip');
     assert.match(git(['status', '--porcelain']), /\?\? lucid\.txt/, 'turn left the checkout dirty');
 
     // But the turn is recoverable: parked on a ref that is not a branch.
     const snap = git(['rev-parse', 'refs/lucid/turns/osm']).trim();
     assert.equal(git(['show', `${snap}:lucid.txt`]), 'what lucid wrote\n');
+    assert.equal(git(['show', '-s', '--format=%b', snap]).trim(), 'Add a module but do not commit it.');
     assert.equal(git(['branch', '--contains', snap, '--format=%(refname)']).trim(), '', 'snapshot is on no branch');
 
     const result = sent.find((m) => m.type === 'code_result');
     assert.equal(result?.mode, 'in-place');
     assert.match(result?.diff ?? '', /lucid\.txt/, 'the phone still gets the diff to review');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('mode in-place: agent commits stay focused, retain the full turn diff, and survive a resumed turn', async () => {
+  const repo = initRepo();
+  const git = (args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
+  try {
+    writeFileSync(join(repo, 'user.txt'), 'original\n');
+    writeFileSync(join(repo, 'staged.txt'), 'original\n');
+    git(['add', 'user.txt', 'staged.txt']);
+    git(['commit', '-qm', 'setup']);
+    const base = git(['rev-parse', 'HEAD']).trim();
+    writeFileSync(join(repo, 'user.txt'), 'unfinished user edit\n');
+    writeFileSync(join(repo, 'staged.txt'), 'staged user edit\n');
+    git(['add', 'staged.txt']);
+    writeFileSync(join(repo, 'notes.txt'), 'untracked user notes\n');
+    const stagedBefore = git(['diff', '--cached']);
+    const sent: any[] = [];
+    const commits: string[] = [];
+    let turns = 0;
+    const executor: AgentExecutor = {
+      name: 'committing',
+      async run() { throw new Error('not used'); },
+      async *runStream(input) {
+        assert.match(input.userPrompt, /Local git commits are authorized by default/);
+        turns++;
+        if (turns === 2) {
+          assert.equal(input.resume, 'sid');
+          assert.equal(git(['rev-parse', 'HEAD']).trim(), commits[1]);
+        }
+        // Model-owned boundaries: two completed changes in turn one, a third on resume.
+        for (const file of turns === 1 ? ['one.txt', 'two.txt'] : ['three.txt']) {
+          writeFileSync(join(input.cwd!, file), `completed ${file}\n`);
+          git(['add', '--', file]);
+          git(['commit', '-qm', `feat: add ${file}`, '--', file]);
+          commits.push(git(['rev-parse', 'HEAD']).trim());
+        }
+        yield { type: 'done', text: `Committed ${commits.at(-1)}`, sessionId: 'sid' };
+      },
+    };
+    const deps = {
+      repos: [{ id: 'osm', path: repo } as any], executor,
+      send: (o: unknown) => sent.push(o), allowInPlace: true,
+    };
+    await runCodeTurn({ id: UUID, repoId: 'osm', prompt: 'Add two modules.', mode: 'in-place' }, deps);
+    const firstResult = sent.find((m) => m.type === 'code_result');
+    assert.match(firstResult.diff, /one\.txt/);
+    assert.match(firstResult.diff, /two\.txt/);
+    assert.doesNotMatch(firstResult.diff, /user\.txt|staged\.txt|notes\.txt/);
+    assert.equal(git(['rev-list', '--count', `${base}..HEAD`]).trim(), '2', 'no extra daemon commit');
+    assert.equal(git(['show', 'refs/lucid/turns/osm:two.txt']), 'completed two.txt\n');
+
+    await runCodeTurn({ id: UUID, repoId: 'osm', prompt: 'Add another.', mode: 'in-place', resume: 'sid' }, deps);
+    const lastResult = sent.filter((m) => m.type === 'code_result').at(-1);
+    assert.match(lastResult.diff, /three\.txt/);
+    assert.doesNotMatch(lastResult.diff, /one\.txt|two\.txt|user\.txt|staged\.txt|notes\.txt/);
+    assert.equal(git(['rev-list', '--count', `${base}..HEAD`]).trim(), '3');
+    assert.equal(git(['diff', '--cached']), stagedBefore, 'the user’s staging is unchanged');
+    assert.equal(readFileSync(join(repo, 'user.txt'), 'utf8'), 'unfinished user edit\n');
+    assert.equal(readFileSync(join(repo, 'notes.txt'), 'utf8'), 'untracked user notes\n');
+    assert.equal(sent.filter((m) => m.type === 'error').length, 0);
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
@@ -483,7 +580,7 @@ test('in-place: a drifted branch no longer refuses the turn — it runs and flag
     const sent: any[] = [];
     // The phone still believes it's on `main` — its repo list predates the checkout. Rather than
     // dead-end the turn (the user would just have to re-send), run on the real branch and tell the
-    // phone it moved; nothing is committed in-place, so a drifted branch is recoverable.
+    // phone it moved. The agent inspects the live branch before editing or committing.
     await runCodeTurn(
       { id: UUID, repoId: 'osm', prompt: 'hi', mode: 'in-place', expectedBranch: 'main' },
       { repos: [{ id: 'osm', path: repo } as any], executor, send: (o) => sent.push(o), allowInPlace: true },
