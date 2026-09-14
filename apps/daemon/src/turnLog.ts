@@ -168,6 +168,10 @@ export class TurnLogStore {
   private readonly maxBytes: number;
   private readonly logs = new Map<string, TurnLog>();
 
+  queueDirectory(): string {
+    return join(this.dir, 'queue');
+  }
+
   constructor(
     opts: { dir?: string; now?: () => number; maxBytes?: number } = {},
   ) {

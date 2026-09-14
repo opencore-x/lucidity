@@ -1,4 +1,5 @@
 import { computerId, computerRuntime } from './computer.js';
+import { DurableTurnQueue } from './turnQueue.js';
 import type { AgentControls } from '../agentControls.js';
 import type { AgentProvider, ExecutorModel } from '@lucidity/runtime';
 import { WebSocket } from 'ws';
@@ -130,6 +131,7 @@ export interface RepoInfo {
 }
 
 export interface DispatchDeps {
+  turnQueue?: DurableTurnQueue;
   recordAcceptance?: boolean;
   runtime?: () => ComputerRuntime;
   controls?: AgentControls;
@@ -182,11 +184,8 @@ export interface DispatchDeps {
   requestRestart?: () => void;
   /** First-output deadline (ms) for a resumed run before it's treated as a dead handle. Test seam. */
   resumeDeadlineMs?: number;
-  /** Serialises model runs per lane, so two `claude` subprocesses never share a session. The
-   *  phone already queues turns itself (#317) and is the mechanism — it has to be, since only it
-   *  knows the resume handle the previous turn produced. This is the backstop for what the phone
-   *  can't see: a second device, or a double-send that slips past it. Absent → runs unserialised,
-   *  as before. */
+  /** Serialises execution in each workspace. Durable queued requests resolve their
+   * predecessor's session on the daemon before taking this lane. */
   queue?: LaneQueue;
   /** Structured connection telemetry (#314) — the daemon's side of the join. Records the
    *  request timeline and supplies it as the incident bundle's connection context. */
@@ -251,6 +250,24 @@ export async function dispatchRequest(
   if (!parsed.success) return;
   const req = parsed.data;
   deps.telemetry?.record('request', req.kind, req.id);
+  if (req.kind === 'queue-control') {
+    try {
+      if (!deps.turnQueue)
+        throw new Error(
+          'Update Lucidity on your computer to manage queued messages.',
+        );
+      await deps.turnQueue.control(req.targetId, req.action, req.activeId);
+      send({ kind: 'control', requestId: req.id, accepted: true });
+    } catch (error) {
+      send({
+        kind: 'control',
+        requestId: req.id,
+        accepted: false,
+        message: (error as Error).message,
+      });
+    }
+    return;
+  }
   if (
     deps.runtime &&
     !['pull', 'cancel', 'permission', 'steer'].includes(req.kind)
@@ -400,6 +417,7 @@ export async function dispatchRequest(
     for (const frame of state.frames) {
       if (frame.seq > req.sinceSeq) sendRaw(frame);
     }
+    if (!state.terminated) deps.turnQueue?.confirm(req.targetId);
     // A phone may already have every logged frame while the turn waits for its
     // decision. Reconfirm that live approval with a new sequence so reconnect
     // restores its controls instead of waiting forever for another model token.
@@ -409,7 +427,11 @@ export async function dispatchRequest(
     // restarted mid-turn). Settle it with a synthesized, persisted terminal so the phone
     // stops waiting and a repeat pull is idempotent. If it's still in `inFlight`, live
     // frames past maxSeq keep flowing on the current socket (deduped by seq) — leave it.
-    if (!state.terminated && !inFlight?.has(req.targetId)) {
+    if (
+      !state.terminated &&
+      !inFlight?.has(req.targetId) &&
+      !deps.turnQueue?.owns(req.targetId)
+    ) {
       sendRaw(
         turnLogs.append(req.targetId, {
           type: 'error',
@@ -417,6 +439,21 @@ export async function dispatchRequest(
           message: 'Lucid restarted before finishing this turn.',
         }),
       );
+    }
+    return;
+  }
+
+  if ((req.kind === 'ask' || req.kind === 'code') && req.queue) {
+    try {
+      if (!deps.turnQueue)
+        throw new Error('Update Lucidity on your computer to queue messages.');
+      deps.turnQueue.enqueue(req);
+    } catch (error) {
+      send({
+        type: 'error',
+        requestId: req.id,
+        message: (error as Error).message,
+      });
     }
     return;
   }
@@ -437,6 +474,12 @@ export async function dispatchRequest(
     const accepted = deps.turnLogs.append(req.id, {
       type: 'accepted',
       requestId: req.id,
+      scope: {
+        kind: req.kind,
+        ...('repoId' in req ? { repoId: req.repoId } : {}),
+        ...('workerId' in req ? { workerId: req.workerId } : {}),
+        ...('mode' in req ? { mode: req.mode } : {}),
+      },
     });
     if (!deps.turnLogs.read(req.id).exists) {
       send({
@@ -460,7 +503,13 @@ export async function dispatchRequest(
   // must still be cancellable, and the `signal?.aborted` checks below mean a cancel that lands
   // while queued drops the run instead of starting it late.
   const onLane = <T>(lane: string, fn: () => Promise<T>): Promise<T> =>
-    deps.queue ? deps.queue.run(lane, fn) : fn();
+    deps.queue
+      ? deps.queue.run(lane, () =>
+          signal?.aborted ? Promise.resolve(undefined as T) : fn(),
+        )
+      : signal?.aborted
+        ? Promise.resolve(undefined as T)
+        : fn();
 
   try {
     if (req.kind === 'ask') {
@@ -901,6 +950,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   const askContext = (query?: string) => loadAskContext(config, vault, query);
   const briefingContext = () => loadBriefingContext(config, vault);
   const turnLogs = opts.turnLogs ?? new TurnLogStore();
+  const executionLanes = queue ?? new LaneQueue();
   // The daemon's side of an incident bundle (#314): a rolling connection timeline the
   // `incident` handler joins to the turn log. In-memory — the durable evidence is the turn log.
   const telemetry = new RoomTelemetry();
@@ -912,6 +962,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   // Survives reconnects — an in-flight run outlives a dropped socket, so a `cancel`
   // sent after re-dialing must still be able to find and abort it.
   const inFlight = new Map<string, AbortController>();
+  let durableQueue: DurableTurnQueue | undefined;
 
   // Send to whatever socket is CURRENT, read fresh each call — an in-flight turn started
   // on a socket that later dropped must deliver its remaining frames to the reconnected
@@ -941,6 +992,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         typeof rec.requestId === 'string'
       ) {
         sendRaw(turnLogs.append(rec.requestId, rec));
+        durableQueue?.wake();
         return;
       }
     }
@@ -1001,6 +1053,61 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     reconnectTimer.unref?.();
   }
 
+  const dispatch = (raw: string, overrides: Partial<DispatchDeps> = {}) =>
+    dispatchRequest(raw, {
+      harness,
+      recordAcceptance: true,
+      runtime: opts.providerHealth ? () => computerRuntime(opts) : undefined,
+      controls: opts.controls,
+      models: opts.models,
+      askContext,
+      briefingContext,
+      send: turnSend,
+      sendRaw,
+      turnLogs,
+      signal,
+      codeHandler,
+      conductHandler,
+      cloneHandler,
+      queue: executionLanes,
+      inFlight,
+      attention: opts.attention,
+      logger: log,
+      // Live allowlist (#78) + each row's live branch (#121); shared with pushRepos above.
+      listRepos,
+      listPrs: (repoId, mode) => resolvePrs(repoId, mode, config),
+      getConfig,
+      setConfig: setConfig
+        ? (patch, restart) => {
+            const result = setConfig(patch, restart);
+            publishComputer();
+            return result;
+          }
+        : undefined,
+      requestRestart,
+      telemetry,
+      machine: config.machineName,
+      incidentsDir: opts.incidentsDir,
+
+      turnQueue: durableQueue,
+      ...overrides,
+    });
+  durableQueue = new DurableTurnQueue({
+    dir: turnLogs.queueDirectory(),
+    logs: turnLogs,
+    lanes: executionLanes,
+    sendRaw,
+    execute: (request) =>
+      dispatch(JSON.stringify(request), {
+        recordAcceptance: false,
+        queue: undefined,
+      }),
+    steer: opts.controls
+      ? (targetId, prompt) => opts.controls!.steer(targetId, prompt)
+      : undefined,
+  });
+  durableQueue.wake();
+
   function connect(): void {
     if (stopped) return;
     const ws = new WebSocket(url, {
@@ -1036,41 +1143,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       const raw = Array.isArray(data)
         ? Buffer.concat(data).toString()
         : data.toString();
-      void dispatchRequest(raw, {
-        harness,
-        recordAcceptance: true,
-        runtime: opts.providerHealth ? () => computerRuntime(opts) : undefined,
-        controls: opts.controls,
-        models: opts.models,
-        askContext,
-        briefingContext,
-        send: turnSend,
-        sendRaw,
-        turnLogs,
-        signal,
-        codeHandler,
-        conductHandler,
-        cloneHandler,
-        queue,
-        inFlight,
-        attention: opts.attention,
-        logger: log,
-        // Live allowlist (#78) + each row's live branch (#121); shared with pushRepos above.
-        listRepos,
-        listPrs: (repoId, mode) => resolvePrs(repoId, mode, config),
-        getConfig,
-        setConfig: setConfig
-          ? (patch, restart) => {
-              const result = setConfig(patch, restart);
-              publishComputer();
-              return result;
-            }
-          : undefined,
-        requestRestart,
-        telemetry,
-        machine: config.machineName,
-        incidentsDir: opts.incidentsDir,
-      }).catch((err) => {
+      void dispatch(raw).catch((err) => {
         log(
           `dispatch error: ${err instanceof Error ? err.message : String(err)}`,
         );
@@ -1118,6 +1191,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   function stop(): void {
     if (stopped) return;
     stopped = true;
+    durableQueue?.stop();
     clearInterval(redialWatchdog);
     unsubscribeHealth?.();
     if (reconnectTimer) {

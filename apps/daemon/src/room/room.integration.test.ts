@@ -28,6 +28,98 @@ function tmpTurnStore(): TurnLogStore {
 const rid = (n: number) =>
   `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
 
+test(
+  'real daemon socket: acknowledged follow-ups finish with the phone disconnected',
+  { timeout: 10000 },
+  async () => {
+    const { server, wss, port } = await startTestServer();
+    const store = tmpTurnStore();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const calls: { id: string; resume?: string }[] = [];
+    let queued!: () => void;
+    const receipt = new Promise<void>((resolve) => {
+      queued = resolve;
+    });
+    let phone!: WebSocket;
+    const connected = new Promise<void>((resolve) =>
+      wss.once('connection', (ws) => {
+        phone = ws;
+        ws.on('message', (raw) => {
+          const frame = JSON.parse(raw.toString());
+          if (
+            frame.type === 'queue_state' &&
+            frame.requestId === rid(903) &&
+            frame.state === 'queued'
+          )
+            queued();
+        });
+        resolve();
+      }),
+    );
+    const client = startRoomClient({
+      computerId: 'queue-fixture',
+      config: baseConfig(port),
+      harness: fakeHarness,
+      vault: fakeVault,
+      turnLogs: store,
+      logger: () => {},
+      codeHandler: async (req, { send }) => {
+        calls.push({ id: req.id, resume: req.resume });
+        if (req.id === rid(901)) await gate;
+        send({
+          type: 'done',
+          requestId: req.id,
+          text: `Finished ${req.id}`,
+          sessionId: `session-${req.id}`,
+        });
+      },
+    });
+    try {
+      await connected;
+      for (let n = 901; n <= 903; n++)
+        phone.send(
+          JSON.stringify({
+            id: rid(n),
+            kind: 'code',
+            repoId: 'repo',
+            prompt: `change ${n}`,
+            queue: true,
+            stream: true,
+            ...(n > 901 ? { afterRequestId: rid(n - 1) } : {}),
+          }),
+        );
+      await receipt;
+      phone.terminate();
+      release();
+      for (let i = 0; i < 200 && !store.read(rid(903)).terminated; i++)
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.ok(
+        store.read(rid(903)).terminated,
+        'third turn finished without a phone callback',
+      );
+      assert.deepEqual(calls, [
+        { id: rid(901), resume: undefined },
+        { id: rid(902), resume: `session-${rid(901)}` },
+        { id: rid(903), resume: `session-${rid(902)}` },
+      ]);
+      assert.equal(
+        store.read(rid(903)).frames.at(-1)?.type,
+        'done',
+        'result is available for a later pull',
+      );
+    } finally {
+      release();
+      client.stop();
+      for (const ws of wss.clients) ws.terminate();
+      wss.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  },
+);
+
 const baseConfig = (port: number): DaemonConfig => ({
   apiKey: 'luc_test',
   apiUrl: `http://127.0.0.1:${port}`,

@@ -159,6 +159,17 @@ Each coding turn:
 
 ### Where a turn works: worktree, or your checkout
 
+Chat and coding messages are sent to the computer immediately. “Queued on computer” means the
+daemon saved the message, including attachments, before acknowledging it. It starts follow-ups in
+order and resolves the preceding turn's session on the computer, so locking or closing the phone
+does not hold up accepted work. The queue also handles removing a waiting message or sending its
+text into the current turn; a successfully steered message will not run again as a separate turn.
+
+Pending messages are stored under `~/.lucidity/turns/queue/` and survive a daemon restart. An execution
+interrupted by a restart is not automatically repeated, and dependent messages stop with an explanation.
+Reopening the phone pulls saved status and results. An older computer without `turn-queue` support
+requires an update before accepting these messages; there is no phone-only queue fallback.
+
 By default a repo's session lives in a persistent **`git worktree`** at `~/.lucidity/worktrees/<id>`, on a
 `lucid/<id>` branch cut from HEAD. Your real checkout, working changes, and `main` are never touched. The
 worktree is kept between turns — it's the session's home, and Claude Code's `--resume` only finds the prior
