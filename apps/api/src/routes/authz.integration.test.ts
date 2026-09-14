@@ -50,6 +50,22 @@ describe('authorization, end to end', { skip: !hasDb && 'set TEST_DATABASE_URL' 
     }
   });
 
+  test('public setup and policy pages remain readable with a stale Clerk cookie', async () => {
+    const { createApp } = await import('../app.js');
+    const { app } = createApp();
+    for (const path of ['/connect-computer', '/about', '/privacy', '/terms']) {
+      const response = await app.request(`https://lucidity.my${path}`, {
+        headers: { Cookie: '__session=stale-session-from-the-previous-instance' },
+      });
+      assert.equal(response.status, 200, path);
+    }
+    const homepage = await app.request('https://lucidity.my/', {
+      headers: { Cookie: '__session=stale-session-from-the-previous-instance' },
+    });
+    assert.equal(homepage.status, 302);
+    assert.equal(homepage.headers.get('Location'), '/connect-computer');
+  });
+
   /**
    * First-launch identity, which the API-key harness can't reach through HTTP —
    * `as()` authenticates with a `luc_` key and the seeded users have no clerk_id, so

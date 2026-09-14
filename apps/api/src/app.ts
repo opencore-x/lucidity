@@ -47,7 +47,10 @@ export function createApp() {
   if (process.env.NODE_ENV !== 'test') app.use('*', logger());
   app.use('*', cors());
   app.route('/', publicInformationRouter);
-  app.use('*', clerkMigrationMiddleware());
+  // Public setup pages bootstrap Clerk in the browser. Validating their cookies
+  // here can turn an old/new instance cookie mismatch into a server error before
+  // the sign-in UI has a chance to recover during the production cutover.
+  app.use('/api/*', clerkMigrationMiddleware());
 
   app.onError((err, c) => {
   if (isAppError(err)) {
