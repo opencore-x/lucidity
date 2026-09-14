@@ -135,7 +135,7 @@ export interface DispatchDeps {
   controls?: AgentControls;
   models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
   harness: LucidHarness;
-  askContext: () => Promise<AskContext>;
+  askContext: (query?: string) => Promise<AskContext>;
   briefingContext: () => Promise<BriefingContext>;
   /** Serialize + send one wire message to the counterpart (phone). For a stream frame
    *  this appends it to the durable turn log and stamps a `seq` before sending; other
@@ -466,7 +466,7 @@ export async function dispatchRequest(
     if (req.kind === 'ask') {
       await onLane('room:ask', async () => {
         const base = {
-          ...(await askContext()),
+          ...(await askContext(req.prompt)),
           prompt: req.prompt,
           images: req.images,
           requestId: req.id,
@@ -898,7 +898,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   const url =
     roomUrl(config.apiUrl, config.machineName) +
     `&device=${encodeURIComponent(identity)}`;
-  const askContext = () => loadAskContext(config, vault);
+  const askContext = (query?: string) => loadAskContext(config, vault, query);
   const briefingContext = () => loadBriefingContext(config, vault);
   const turnLogs = opts.turnLogs ?? new TurnLogStore();
   // The daemon's side of an incident bundle (#314): a rolling connection timeline the

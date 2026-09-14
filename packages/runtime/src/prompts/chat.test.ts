@@ -65,6 +65,16 @@ test('buildChatToolsNote: honors per-capability flags (memory-only)', () => {
   const note = buildChatToolsNote('Ada', true, { tasks: false, memory: true });
   assert.match(note, /long-term memory/i);
   assert.doesNotMatch(note, /Lucidity tasks/i);
+  assert.doesNotMatch(note, /search_journal/);
+});
+
+test('past-event retrieval is explicit and scoped to available journal tools', () => {
+  const note = buildChatToolsNote('Ada', true, { tasks: true, memory: false });
+  assert.match(note, /search_journal/);
+  assert.match(note, /read_journal_day/);
+  assert.match(note, /before saying you cannot find details/);
+  assert.match(note, /localDate/);
+  assert.doesNotMatch(buildChatToolsNote('Ada', false), /search_journal/);
 });
 
 // ---- Puny God shell tier (task #330) ---------------------------------------

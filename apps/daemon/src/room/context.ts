@@ -1,4 +1,4 @@
-import { createApiClient } from '@lucidity/runtime';
+import { createApiClient, loadJournalContext } from '@lucidity/runtime';
 import type { Task, User } from '@lucidity/shared';
 import type { DaemonConfig, EffortLevel } from '../config.js';
 import type { Vault } from '../vault.js';
@@ -8,7 +8,7 @@ import { loadFlaggedTasks } from '../importantTasks.js';
 /**
  * Per-request context gatherers for the room client. The harness bakes in the
  * persona at construction; everything else (who the user is, durable memory, a
- * recent-notes digest, a task snapshot) is assembled here per turn, mirroring
+ * recent-notes and journal digests, a task snapshot) is assembled here per turn, mirroring
  * the chat server's turn-1 build and the briefing job. All API reads are
  * best-effort: offline → Lucid still answers, just with less context.
  */
@@ -17,6 +17,7 @@ export interface AskContext {
   user: Pick<User, 'name'>;
   memory?: string;
   notes?: string;
+  journal?: string;
   context?: string;
   /** The Chat pair — Ask Lucid + voice run on the latency-tuned model, not the daemon's
    *  batch default. Spread straight onto the harness AskInput by the room ask handler. */
@@ -41,21 +42,25 @@ function memoryFrom(vault: Vault): string | undefined {
 export async function loadAskContext(
   config: DaemonConfig,
   vault: Vault,
+  query?: string,
 ): Promise<AskContext> {
   const memory = memoryFrom(vault);
   const notes = loadNotesContext(config);
   let name = '';
   let context: string | undefined;
+  let journal: string | undefined;
   try {
     const api = createApiClient({
       apiUrl: config.apiUrl,
       apiKey: config.apiKey,
     });
-    const [tasks, user] = await Promise.all([
+    const [tasks, user, journalDigest] = await Promise.all([
       api.request<Task[]>('/api/tasks/today').catch(() => [] as Task[]),
       api.request<User>('/api/users/me'),
+      loadJournalContext(api, { query }),
     ]);
     name = user.name ?? '';
+    journal = journalDigest?.text;
     const titles = tasks.map((t) => t.title).filter(Boolean);
     if (titles.length) context = `Today/overdue tasks: ${titles.join('; ')}`;
   } catch {
@@ -65,6 +70,7 @@ export async function loadAskContext(
     user: { name },
     memory,
     notes,
+    journal,
     context,
     model: config.chatModel,
     effort: config.chatEffort,

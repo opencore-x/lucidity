@@ -5,13 +5,14 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { createServer } from 'node:http';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
 /** Exercise the real entry point from outside the repo, as a desktop client does.
  * Fake credentials and isolated vaults keep tests away from the user's data. */
 async function connect(
   t: TestContext,
-  options: { notes?: boolean; memory?: boolean } = {},
+  options: { notes?: boolean; memory?: boolean; apiUrl?: string } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'lucidity-mcp-'));
   const client = new Client({ name: 'lucidity-mcp-test', version: '1.0.0' });
@@ -32,7 +33,7 @@ async function connect(
     cwd: root,
     env: {
       LUCIDITY_API_KEY: 'luc_test_key_not_a_real_credential',
-      LUCIDITY_API_URL: 'http://127.0.0.1:1',
+      LUCIDITY_API_URL: options.apiUrl ?? 'http://127.0.0.1:1',
       LUCIDITY_NOTES_PATH: options.notes ? root : '',
       LUCIDITY_VAULT_PATH: options.memory ? root : '',
     },
@@ -65,7 +66,7 @@ test(
     assert.match(instructions, /complete_task toggles/);
 
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 29);
+    assert.equal(tools.length, 31);
     assert.ok(!tools.some((tool) => tool.name === 'read_memory'));
     const reads = new Set([
       'get_task',
@@ -82,6 +83,8 @@ test(
       'list_notes',
       'read_note',
       'search_notes',
+      'search_journal',
+      'read_journal_day',
     ]);
     for (const tool of tools) {
       assert.equal(tool.inputSchema.type, 'object', tool.name);
@@ -163,7 +166,7 @@ test(
   async (t) => {
     const { client, root } = await connect(t, { memory: true });
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 32);
+    assert.equal(tools.length, 34);
     for (const name of ['read_memory', 'remember', 'forget']) {
       const tool = tools.find((tool) => tool.name === name)!;
       assert.equal(tool.annotations?.openWorldHint, false, name);
@@ -193,3 +196,88 @@ test(
     assert.equal(failed.isError, true);
   },
 );
+
+test('journal tools retrieve dated evidence and distinguish API failures from no matches', async (t) => {
+  const requests: URL[] = [];
+  const server = createServer((req, res) => {
+    const url = new URL(req.url!, 'http://localhost');
+    requests.push(url);
+    assert.equal(
+      req.headers.authorization,
+      'Bearer luc_test_key_not_a_real_credential',
+    );
+    res.setHeader('Content-Type', 'application/json');
+    if (url.pathname === '/api/journal/search') {
+      res.end(
+        JSON.stringify({
+          matches: [
+            {
+              segmentId: 's1',
+              localDate: '2026-07-31',
+              timeZone: 'Asia/Kolkata',
+              excerpt: 'Today I went to Jaquar.',
+            },
+          ],
+          nextOffset: 2,
+        }),
+      );
+    } else if (url.pathname === '/api/journal/days/2026-07-31') {
+      res.end(
+        JSON.stringify({
+          localDate: '2026-07-31',
+          segments: [
+            {
+              capturedAt: '2026-07-31T05:00:00Z',
+              transcript: 'Went to JackWare.',
+              correctedTranscript: 'Today I went to Jaquar.',
+            },
+          ],
+        }),
+      );
+    } else {
+      res.statusCode = 403;
+      res.end(JSON.stringify({ error: 'Forbidden' }));
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(
+    () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  );
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const { client } = await connect(t, {
+    apiUrl: `http://127.0.0.1:${address.port}`,
+  });
+  const search = await client.callTool({
+    name: 'search_journal',
+    arguments: { query: 'Jaquar & steam', limit: 1, offset: 1 },
+  });
+  assert.ok(!search.isError);
+  assert.match(JSON.stringify(search.content), /2026-07-31/);
+  assert.equal(requests[0]!.searchParams.get('q'), 'Jaquar & steam');
+  assert.equal(requests[0]!.searchParams.get('offset'), '1');
+  assert.equal(requests[0]!.searchParams.get('limit'), '1');
+  const day = await client.callTool({
+    name: 'read_journal_day',
+    arguments: { date: '2026-07-31' },
+  });
+  assert.ok(!day.isError);
+  assert.match(
+    JSON.stringify(day.content),
+    /2026-07-31.*Today I went to Jaquar/,
+  );
+  assert.doesNotMatch(JSON.stringify(day.content), /JackWare/);
+  const failed = await client.callTool({
+    name: 'read_journal_day',
+    arguments: { date: '2026-08-01' },
+  });
+  assert.equal(failed.isError, true);
+  assert.match(
+    JSON.stringify(failed.content),
+    /does not mean there are no entries/,
+  );
+});

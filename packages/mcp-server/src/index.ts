@@ -10,6 +10,7 @@ import { registerMilestoneTools } from './tools/milestones.js';
 import { registerCommentTools } from './tools/comments.js';
 import { registerNoteTools } from './tools/notes.js';
 import { registerMemoryTools } from './tools/memory.js';
+import { registerJournalTools } from './tools/journal.js';
 
 const { version } = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
@@ -19,12 +20,11 @@ const server = new McpServer(
   { name: 'lucidity', version },
   {
     instructions:
-      'Manage Lucidity tasks, projects, milestones, comments, and local notes. ' +
-      'Use list/search tools to resolve IDs, then get_task for full details. ' +
-      'Filter and paginate list_tasks; use get_task_stats for counts. ' +
-      'complete_task toggles completion and advances recurring tasks; check state before repeating it. ' +
-      "Note paths are relative to the configured vault. Memory tools, when available, share Lucid's MEMORY.md. " +
-      'For AI-authored comments, source="claude" is the legacy API value for every AI client.',
+      'Manage Lucidity tasks, projects, milestones, comments, notes, and journal reads. ' +
+      'Use search_journal for past events and visits; read_journal_day for dated context. ' +
+      'Resolve IDs with list/search, then get_task. Paginate list_tasks; get_task_stats counts. ' +
+      'complete_task toggles completion and advances recurrence; check before repeating. ' +
+      'Note paths are vault-relative; memory shares MEMORY.md. AI comments use source="claude" for all clients.',
   },
 );
 
@@ -34,6 +34,7 @@ registerQueryTools(server);
 registerMilestoneTools(server);
 registerCommentTools(server);
 registerNoteTools(server);
+registerJournalTools(server);
 // Lucid's own long-term memory — only when the daemon runs us with a vault
 // (`LUCIDITY_VAULT_PATH`). Standalone clients can opt in with the same variable.
 if (process.env['LUCIDITY_VAULT_PATH']?.trim()) registerMemoryTools(server);
