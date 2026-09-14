@@ -180,24 +180,26 @@ export function PrimaryButton({
   label,
   busyLabel,
   busy = false,
+  disabled: isDisabled = false,
   onPress,
 }: {
   label: string;
   busyLabel?: string;
   busy?: boolean;
+  disabled?: boolean;
   onPress: () => void;
 }) {
   return (
     <Pressable
       onPress={onPress}
-      disabled={busy}
+      disabled={busy || isDisabled}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled: busy, busy }}
+      accessibilityState={{ disabled: busy || isDisabled, busy }}
       // Masked to the capsule rather than borderless: an unbounded ripple on a pill spills into a
       // square, which is the tell that a control was ported without being looked at.
       android_ripple={{ color: AUTH_RIPPLE.onLight }}
-      style={[styles.primary, busy && styles.primaryBusy]}>
+      style={[styles.primary, (busy || isDisabled) && styles.primaryBusy]}>
       {busy ? <ActivityIndicator size="small" color={AUTH_COLORS.background} /> : null}
       <Text style={styles.primaryLabel}>{busy ? (busyLabel ?? label) : label}</Text>
     </Pressable>
@@ -209,16 +211,20 @@ export function AuthLink({
   label,
   onPress,
   muted = false,
+  disabled: isDisabled = false,
 }: {
   label: string;
   onPress: () => void;
   muted?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <Pressable
       onPress={onPress}
+      disabled={isDisabled}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ disabled: isDisabled }}
       android_ripple={{ color: AUTH_RIPPLE.onDark }}
       style={styles.link}>
       {/* Named on both branches. An undefined `color` on a React Native `<Text>` is flat black,

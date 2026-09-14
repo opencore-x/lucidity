@@ -52,7 +52,10 @@ export function AuthForm({
 }) {
   return (
     <VStack spacing={16} alignment="leading" modifiers={[frame({ maxWidth: Infinity })]}>
-      <VStack spacing={4} alignment="leading" modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+      <VStack
+        spacing={4}
+        alignment="leading"
+        modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
         <UIText modifiers={[font({ size: 26, weight: 'bold' })]}>{title}</UIText>
         {subtitle ? (
           <UIText modifiers={[foregroundStyle(MUTED_GRAY), font({ size: 15 })]}>{subtitle}</UIText>
@@ -98,11 +101,7 @@ export function AuthTextField({
         background(FIELD_BG[scheme], shapes.roundedRectangle({ cornerRadius: FIELD_RADIUS })),
       ]}>
       {secure ? (
-        <SecureField
-          text={text}
-          placeholder={placeholder}
-          modifiers={inner}
-        />
+        <SecureField text={text} placeholder={placeholder} modifiers={inner} />
       ) : (
         <TextField
           text={text}
@@ -125,11 +124,13 @@ export function PrimaryButton({
   label,
   busyLabel,
   busy = false,
+  disabled: isDisabled = false,
   onPress,
 }: {
   label: string;
   busyLabel?: string;
   busy?: boolean;
+  disabled?: boolean;
   onPress: () => void;
 }) {
   return (
@@ -139,7 +140,7 @@ export function PrimaryButton({
         frame({ maxWidth: Infinity }),
         buttonStyle('glassProminent'),
         controlSize('large'),
-        disabled(busy),
+        disabled(busy || isDisabled),
       ]}>
       {/* frame on the label (not the button) so the prominent button fills the width */}
       <UIText modifiers={[frame({ maxWidth: Infinity }), font({ weight: 'semibold' })]}>
@@ -154,15 +155,18 @@ export function AuthLink({
   label,
   onPress,
   muted = false,
+  disabled: isDisabled = false,
 }: {
   label: string;
   onPress: () => void;
   muted?: boolean;
+  disabled?: boolean;
 }) {
   return (
-    <Button onPress={onPress} modifiers={[buttonStyle('borderless'), frame({ maxWidth: Infinity })]}>
-      <UIText
-        modifiers={[font({ size: 14 }), ...(muted ? [foregroundStyle(MUTED_GRAY)] : [])]}>
+    <Button
+      onPress={onPress}
+      modifiers={[buttonStyle('borderless'), frame({ maxWidth: Infinity }), disabled(isDisabled)]}>
+      <UIText modifiers={[font({ size: 14 }), ...(muted ? [foregroundStyle(MUTED_GRAY)] : [])]}>
         {label}
       </UIText>
     </Button>
