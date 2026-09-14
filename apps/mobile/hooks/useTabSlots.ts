@@ -115,7 +115,7 @@ export const TAB_DESTINATIONS: readonly TabDestination[] = [
   // things a team does every morning get a slot on the bar instead.
   {
     key: 'team',
-    label: 'Team',
+    label: 'Teams',
     icon: Users,
     sfSymbol: 'person.2.fill',
     route: '(team)',
