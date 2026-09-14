@@ -56,6 +56,7 @@ import {
   clipShape,
   resizable,
   aspectRatio,
+  accessibilityLabel,
 } from '@/lib/ui/modifiers';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import {
@@ -74,6 +75,8 @@ import {
   toolLineLabel,
   turnStatusText,
   promptFor,
+  canSteerQueued,
+  useQueuedSteering,
   useCodeColumn,
   TRANSCRIPT_INSET,
   type ToolMark,
@@ -1052,9 +1055,8 @@ function JumpToNewestFab({
  * something is actually queued — with a single turn the transcript already says everything, and a
  * permanent status bar would be noise.
  *
- * Collapsed it's a glass capsule with the depth; tapped it lists the work in order, the running
- * turn as 1. Queued rows can be dropped before they run; the running one can't — that's Stop, and
- * it lives in the fab column.
+ * Lists the work in order, with the running turn as 1; the header collapses it to a glass capsule.
+ * Queued rows can be sent into the running turn or dropped before they run.
  *
  * Rendered inside the composer's wrapper, which is load-bearing: it rides the keyboard, slides
  * away on scroll, and is picked up by the bottom-reserve measurement for free, so the newest
@@ -1064,17 +1066,20 @@ function QueueStrip({
   messages,
   scheme,
   onDrop,
+  onSteer,
 }: {
   messages: AskMessage[];
   scheme: 'dark' | 'light';
   onDrop?: (lucidId: string) => void;
+  onSteer?: (lucidId: string) => Promise<void>;
 }) {
-  const [open, setOpen] = React.useState(false);
+  const [open, setOpen] = React.useState(true);
+  const { pendingId, send } = useQueuedSteering(onSteer);
   const queued = messages.filter((m) => m.role === 'lucid' && m.state === 'queued');
   const running = streamingTurnOf(messages);
-  // Collapse as the queue drains, so it can't be left open over a single remaining turn.
+  // Show the send controls immediately when a new queue starts.
   React.useEffect(() => {
-    if (!queued.length) setOpen(false);
+    if (!queued.length) setOpen(true);
   }, [queued.length]);
   if (!queued.length) return null;
 
@@ -1125,13 +1130,39 @@ function QueueStrip({
                 {row.label}
               </UIText>
               <Spacer />
-              {/* Only what hasn't started can be dropped. Stopping the live one is the red fab. */}
               {row.live ? (
                 <UIText modifiers={[font({ size: 12 }), foregroundStyle(ACCENT)]}>Working</UIText>
               ) : (
-                <Button onPress={() => onDrop?.(row.key)} modifiers={[buttonStyle('plain')]}>
-                  <Image systemName="xmark.circle.fill" size={16} color={MUTED} />
-                </Button>
+                <>
+                  {onSteer &&
+                  ((running && !running.observed && canSteerQueued(messages, row.key)) ||
+                    pendingId === row.key) ? (
+                    <Button
+                      onPress={() => void send(row.key)}
+                      modifiers={[
+                        buttonStyle('plain'),
+                        frame({ width: 32, height: 32 }),
+                        disabled(pendingId !== null),
+                        accessibilityLabel('Send to current turn'),
+                      ]}>
+                      {pendingId === row.key ? (
+                        <ProgressView modifiers={[controlSize('mini')]} />
+                      ) : (
+                        <Image systemName="arrow.up.circle.fill" size={22} color={ACCENT} />
+                      )}
+                    </Button>
+                  ) : null}
+                  <Button
+                    onPress={() => onDrop?.(row.key)}
+                    modifiers={[
+                      buttonStyle('plain'),
+                      frame({ width: 32, height: 32 }),
+                      disabled(pendingId === row.key),
+                      accessibilityLabel('Drop this turn'),
+                    ]}>
+                    <Image systemName="xmark.circle.fill" size={16} color={MUTED} />
+                  </Button>
+                </>
               )}
             </HStack>
           ))}
@@ -1157,7 +1188,7 @@ export function ChatSurface({
   emptyNote,
   placeholder,
   onSubmit,
-  onSteer,
+  onSteerQueued,
   onStop,
   onChangeText,
   sending,
@@ -1186,7 +1217,8 @@ export function ChatSurface({
   /** Required unless `readOnly` — there's no composer to place it in. */
   placeholder?: string;
   onSubmit?: (text: string, images?: ComposerImage[]) => void;
-  onSteer?: (text: string) => Promise<void>;
+  /** Send a queued message to the running turn instead of starting a later turn. */
+  onSteerQueued?: (lucidId: string) => Promise<void>;
   onStop?: () => void;
   /**
    * Render the transcript alone: no composer, no queue strip, no interrupt fabs (#326).
@@ -1696,12 +1728,16 @@ export function ChatSurface({
                 send button behave as Stop, and if send were Stop until something is queued then
                 nothing could ever be queued in the first place. Send always sends; stop is the red
                 fab in the interrupt column, well away from where your thumb lands after sending. */}
-              <QueueStrip messages={messages} scheme={scheme} onDrop={onDropQueued} />
+              <QueueStrip
+                messages={messages}
+                scheme={scheme}
+                onDrop={onDropQueued}
+                onSteer={onSteerQueued}
+              />
               <LucidComposer
                 ref={composerRef!}
                 placeholder={placeholder ?? ''}
                 onSubmit={onSubmit ?? (() => {})}
-                onSteer={sending ? onSteer : undefined}
                 onChangeText={onChangeText}
                 voice={voice}
                 role={composerRole}

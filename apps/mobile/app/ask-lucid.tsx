@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useComputerAvailability } from '@/stores/computerStore';
 
 export default function AskLucidScreen() {
-  const { sessions, sessionIds, ask, stop, resend, dropQueued, steer } = useLucid();
+  const { sessions, sessionIds, ask, stop, resend, dropQueued, steerQueued } = useLucid();
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const insets = useSafeAreaInsets();
@@ -30,7 +30,7 @@ export default function AskLucidScreen() {
         provider={provider}
         onSubmit={(text, images) => ask(text, { images })}
         onStop={() => stop('')}
-        onSteer={(text) => steer('', text)}
+        onSteerQueued={(id) => steerQueued('', id)}
         onResend={(id) => resend('', id)}
         onDropQueued={(id) => dropQueued('', id)}
         sending={messages.some((m) => !m.observed && m.state === 'streaming')}

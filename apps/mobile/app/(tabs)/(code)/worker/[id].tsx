@@ -239,7 +239,7 @@ export default function WorkerScreen() {
           emptyHint=""
           placeholder="Steer this worker…"
           onSubmit={submit}
-          onSteer={(text) => fleet.steerWorker(workerId, text)}
+          onSteerQueued={(id) => fleet.steerQueued(workerId, id)}
           onDropQueued={(id) => fleet.dropQueued(workerId, id)}
           onResend={(id) => {
             if (activeRepo) fleet.sendToWorker(activeRepo, workerId, promptFor(messages, id), id);

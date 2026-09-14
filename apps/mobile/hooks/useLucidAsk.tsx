@@ -249,6 +249,8 @@ function useLucidAskState() {
   // session → turns typed but not yet sent, in order. Held in a ref rather than state because
   // dispatch has to read and mutate it synchronously from inside stream callbacks.
   const queueRef = React.useRef<Record<string, QueuedTurn[]>>({});
+  // Hold queue dispatch until a live correction is acknowledged, even if the turn ends first.
+  const steeringRef = React.useRef(new Map<string, { lucidId: string; dispatchAfter: boolean }>());
   // session → the `lucidId` of the turn currently on the wire there. The lane lock.
   const runningRef = React.useRef<Record<string, string>>({});
   // `makeCallbacks` is defined above the queue machinery it has to notify, so the terminal
@@ -731,6 +733,11 @@ function useLucidAskState() {
   const dispatchNext = React.useCallback(
     (session: string) => {
       if (runningRef.current[session]) return; // one at a time
+      const steering = steeringRef.current.get(session);
+      if (steering) {
+        steering.dispatchAfter = true;
+        return;
+      }
       const next = queueRef.current[session]?.[0];
       if (!next) return;
       const client = clientRef.current;
@@ -1078,6 +1085,7 @@ function useLucidAskState() {
   /** Drop a turn that hasn't been sent yet. Nothing to cancel on the wire — it only ever existed
    *  on the phone — so this removes the queue entry and its transcript bubbles outright. */
   const dropQueued = React.useCallback((session: string, lucidId: string) => {
+    if (steeringRef.current.get(session)?.lucidId === lucidId) return;
     const queue = queueRef.current[session];
     if (!queue?.some((q) => q.lucidId === lucidId)) return; // already running, or gone
     queueRef.current[session] = queue.filter((q) => q.lucidId !== lucidId);
@@ -1276,26 +1284,49 @@ function useLucidAskState() {
     [openRepo]
   );
 
-  const steer = React.useCallback(
-    async (session: string, text: string): Promise<void> => {
+  const steerQueued = React.useCallback(
+    async (session: string, lucidId: string): Promise<void> => {
+      if (steeringRef.current.has(session)) return;
+      const queued = queueRef.current[session]?.find((turn) => turn.lucidId === lucidId);
+      if (!queued) throw new Error('This message is no longer queued.');
+      const messages = sessionsRef.current[session] ?? [];
+      const at = messages.findIndex((message) => message.id === lucidId);
+      const user = at > 0 ? messages[at - 1] : undefined;
+      if (user?.role !== 'user' || !user.text.trim() || user.images?.length)
+        throw new Error('Messages with attachments need to run as a separate turn.');
       const client = clientRef.current;
-      const active = sessions[session]?.findLast(
+      const runningId = runningRef.current[session];
+      const active = messages.findLast(
         (message) =>
+          (!runningId || message.id === runningId) &&
           !message.observed &&
           message.role === 'lucid' &&
           (message.state === 'streaming' || message.state === 'interrupted')
       );
       if (!client || !active?.requestId) throw new Error('There is no active turn to correct.');
-      await client.steer(active.requestId, text);
-      setSessions((previous) => ({
-        ...previous,
-        [session]: [
-          ...(previous[session] ?? []),
-          { id: `u-${Date.now()}-steer`, role: 'user', text },
-        ],
-      }));
+      const steering = { lucidId, dispatchAfter: false };
+      steeringRef.current.set(session, steering);
+      try {
+        await client.steer(active.requestId, queued.prompt);
+        // Keep the original user bubble; only the queued reply placeholder goes away.
+        // A rejected correction leaves both the queue and transcript untouched.
+        queueRef.current[session] = (queueRef.current[session] ?? []).filter(
+          (turn) => turn.lucidId !== lucidId
+        );
+        setSessions((previous) =>
+          previous[session]
+            ? {
+                ...previous,
+                [session]: previous[session].filter((message) => message.id !== lucidId),
+              }
+            : previous
+        );
+      } finally {
+        steeringRef.current.delete(session);
+        if (steering.dispatchAfter) dispatchNextRef.current(session);
+      }
     },
-    [sessions]
+    []
   );
 
   // A fresh object literal here would re-render every `useLucid()` consumer on every streamed
@@ -1332,7 +1363,7 @@ function useLucidAskState() {
       briefing,
       reconnect,
       stop,
-      steer,
+      steerQueued,
       dropQueued,
       queuedTurns,
       closeSession,
@@ -1372,7 +1403,7 @@ function useLucidAskState() {
       briefing,
       reconnect,
       stop,
-      steer,
+      steerQueued,
       dropQueued,
       queuedTurns,
       closeSession,

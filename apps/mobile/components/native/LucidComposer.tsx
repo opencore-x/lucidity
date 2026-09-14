@@ -224,8 +224,6 @@ export const LucidComposer = React.forwardRef<
     placeholder: string;
     onSubmit: (text: string, images?: ComposerImage[]) => void;
     onStop?: () => void;
-    /** Correct the running turn; without this, Send keeps its normal queue behavior. */
-    onSteer?: (text: string) => Promise<void>;
     disabled?: boolean;
     voice?: ComposerVoice;
     /** Fires on every text change — typed, prefilled via `setText`, or cleared on send — so a
@@ -240,7 +238,6 @@ export const LucidComposer = React.forwardRef<
     placeholder,
     onSubmit,
     onStop,
-    onSteer,
     disabled = false,
     voice,
     onChangeText,
@@ -302,7 +299,7 @@ export const LucidComposer = React.forwardRef<
     const draft = useComputerDraftStore.getState().drafts[draftKey];
     const text = draft?.text ?? '';
     valueRef.current = text;
-    textState.value = text;
+    textState.set(text);
     setHasText(text.trim().length > 0);
     setImages(draft?.images ?? []);
   }, [draftKey, draftsHydrated, draftAccount, draftRestored, textState]);
@@ -374,18 +371,16 @@ export const LucidComposer = React.forwardRef<
       // on switch (`focus: false`, leaving the keyboard state untouched).
       setText: (t: string, opts?: { focus?: boolean }) => {
         valueRef.current = t;
-        textState.value = t;
+        textState.set(t);
         setHasText(t.trim().length > 0);
         onChangeTextRef.current?.(t);
         if (opts?.focus !== false) void fieldRef.current?.focus();
       },
     }),
-    []
+    [textState]
   );
 
-  const steeringRef = React.useRef(false);
   const submit = () => {
-    if (steeringRef.current) return;
     if (canStop) {
       onStop?.();
       return;
@@ -418,46 +413,14 @@ export const LucidComposer = React.forwardRef<
       );
       return;
     }
-    const clear = () => {
-      // A correction can take a moment to acknowledge. Keep anything typed meanwhile.
-      if (valueRef.current.trim() !== v) return;
-      valueRef.current = '';
-      textState.value = '';
-      setHasText(false);
-      setImages([]);
-      onChangeTextRef.current?.('');
-      useComputerDraftStore.getState().put(draftKey, { text: '' });
-    };
-    const queue = () => {
-      onSubmit(v, images.length ? images : undefined);
-      clear();
-    };
-    if (onSteer && v && !images.length) {
-      Alert.alert(
-        'A turn is running',
-        'Queue this message for later, or send it as a correction to the current turn.',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Queue next message', onPress: queue },
-          {
-            text: 'Correct current turn',
-            onPress: () => {
-              steeringRef.current = true;
-              void onSteer(v)
-                .then(clear, (error: unknown) => {
-                  Alert.alert(
-                    'Correction not accepted',
-                    error instanceof Error ? error.message : 'Try queuing the message instead.'
-                  );
-                })
-                .finally(() => {
-                  steeringRef.current = false;
-                });
-            },
-          },
-        ]
-      );
-    } else queue();
+    onSubmit(v, images.length ? images : undefined);
+    if (valueRef.current.trim() !== v) return;
+    valueRef.current = '';
+    textState.set('');
+    setHasText(false);
+    setImages([]);
+    onChangeTextRef.current?.('');
+    useComputerDraftStore.getState().put(draftKey, { text: '' });
   };
 
   // The mic that opens a session: offered while the field is empty and no reply is streaming.

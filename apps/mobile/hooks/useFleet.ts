@@ -94,7 +94,17 @@ export function useFleet() {
   const [state, setState] = React.useState<FleetState>(INITIAL);
   // Pending follow-ups stay outside the live transcript until dispatch. Otherwise
   // the previous worker's deltas would append to the queued assistant bubble.
-  const [queued, setQueued] = React.useState<Record<string, QueuedWorkerTurn[]>>({});
+  const [queued, setQueuedState] = React.useState<Record<string, QueuedWorkerTurn[]>>({});
+  const queuedRef = React.useRef(queued);
+  const setQueued = React.useCallback(
+    (update: React.SetStateAction<Record<string, QueuedWorkerTurn[]>>) => {
+      const next = typeof update === 'function' ? update(queuedRef.current) : update;
+      queuedRef.current = next;
+      setQueuedState(next);
+    },
+    []
+  );
+  const steeringRef = React.useRef(new Map<string, string>());
   const activeFollowups = React.useRef(new Set<string>());
   const stateRef = React.useRef(state);
   stateRef.current = state;
@@ -494,15 +504,16 @@ export function useFleet() {
       const turn = { id: uuidv7(), repoId, prompt };
       setQueued((previous) => ({ ...previous, [workerId]: [...(previous[workerId] ?? []), turn] }));
     },
-    []
+    [setQueued]
   );
 
   const dropQueued = React.useCallback((workerId: string, id: string) => {
+    if (steeringRef.current.get(workerId) === id) return;
     setQueued((previous) => ({
       ...previous,
       [workerId]: previous[workerId]?.filter((turn) => turn.id !== id) ?? [],
     }));
-  }, []);
+  }, [setQueued]);
 
   React.useEffect(() => {
     if (!getSharedRoomClient()) return;
@@ -516,6 +527,7 @@ export function useFleet() {
         !lane ||
         lane.sending ||
         lane.status === 'working' ||
+        steeringRef.current.has(workerId) ||
         activeFollowups.current.has(workerId)
       )
         continue;
@@ -534,7 +546,7 @@ export function useFleet() {
       }));
       startWorkerTurn(next.repoId, workerId, next.prompt);
     }
-  }, [queued, state.workers, startWorkerTurn, computerPresence, roomStatus]);
+  }, [queued, state.workers, startWorkerTurn, computerPresence, roomStatus, setQueued]);
 
   /**
    * Take a worker off the board — the undo behind a misrouted message, and the long-press
@@ -561,7 +573,7 @@ export function useFleet() {
       delete workers[workerId];
       return { ...s, workers };
     });
-  }, []);
+  }, [setQueued]);
 
   /** Stop a worker's in-flight chat turn (design-first). Its onCancelled settles the lane. */
   const stopWorker = React.useCallback((workerId: string) => {
@@ -581,34 +593,52 @@ export function useFleet() {
     setState((s) => ({ ...s, phase: s.phase === 'running' ? 'done' : s.phase }));
   }, []);
 
-  const steerWorker = React.useCallback(async (workerId: string, text: string) => {
+  const steerQueued = React.useCallback(async (workerId: string, id: string) => {
+    if (steeringRef.current.has(workerId)) return;
+    const turn = queuedRef.current[workerId]?.find((entry) => entry.id === id);
+    if (!turn) throw new Error('This message is no longer queued.');
     const client = getSharedRoomClient();
     const lane = stateRef.current.workers[workerId];
     if (!client || !lane || (!lane.sending && lane.status !== 'working'))
       throw new Error('This worker has no running turn.');
-    await client.steer(lane.turnId ?? workerId, text);
-    setState((s) => {
-      const current = s.workers[workerId];
-      return current
-        ? {
-            ...s,
-            workers: {
-              ...s.workers,
-              [workerId]: {
-                ...current,
-                messages: [...current.messages, { id: uuidv7(), role: 'user', text }],
+    steeringRef.current.set(workerId, id);
+    try {
+      await client.steer(lane.turnId ?? workerId, turn.prompt);
+      setQueued((previous) => ({
+        ...previous,
+        [workerId]: previous[workerId]?.filter((entry) => entry.id !== id) ?? [],
+      }));
+      setState((s) => {
+        const current = s.workers[workerId];
+        return current
+          ? {
+              ...s,
+              workers: {
+                ...s.workers,
+                [workerId]: {
+                  ...current,
+                  messages: [
+                    ...current.messages,
+                    { id: `queued-user-${id}`, role: 'user', text: turn.prompt },
+                  ],
+                },
               },
-            },
-          }
-        : s;
-    });
-  }, []);
+            }
+          : s;
+      });
+    } finally {
+      steeringRef.current.delete(workerId);
+      // Wake dispatch if the running turn finished while the correction was pending.
+      // On rejection the original message is still queued, in its original position.
+      setQueued((previous) => ({ ...previous }));
+    }
+  }, [setQueued]);
 
   const reset = React.useCallback(() => {
     activeFollowups.current.clear();
     setQueued({});
     setState(INITIAL);
-  }, []);
+  }, [setQueued]);
 
   return {
     state,
@@ -616,7 +646,7 @@ export function useFleet() {
     dropQueued,
     spawn,
     sendToWorker,
-    steerWorker,
+    steerQueued,
     removeWorker,
     stopWorker,
     stopFleet,

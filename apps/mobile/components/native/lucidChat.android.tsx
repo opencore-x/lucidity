@@ -52,6 +52,8 @@ import {
   toolLineLabel,
   turnStatusText,
   promptFor,
+  canSteerQueued,
+  useQueuedSteering,
   useCodeColumn,
   TRANSCRIPT_INSET,
   type ToolMark,
@@ -1009,9 +1011,8 @@ function JumpToNewestFab({
  * something is actually queued — with a single turn the transcript already says everything, and a
  * permanent status bar would be noise.
  *
- * Collapsed it's a tonal capsule with the depth; tapped it lists the work in order, the running
- * turn as 1. Queued rows can be dropped before they run; the running one can't — that's Stop, and
- * it lives in the fab column.
+ * Lists the work in order, with the running turn as 1; the header collapses it to a tonal capsule.
+ * Queued rows can be sent into the running turn or dropped before they run.
  *
  * Rendered inside the floating bottom stack, which is load-bearing: it rides the keyboard, slides
  * away on scroll, and is picked up by the bottom-reserve measurement for free, so the newest
@@ -1021,18 +1022,21 @@ function QueueStrip({
   messages,
   scheme,
   onDrop,
+  onSteer,
 }: {
   messages: AskMessage[];
   scheme: 'dark' | 'light';
   onDrop?: (lucidId: string) => void;
+  onSteer?: (lucidId: string) => Promise<void>;
 }) {
-  const [open, setOpen] = React.useState(false);
+  const [open, setOpen] = React.useState(true);
+  const { pendingId, send } = useQueuedSteering(onSteer);
   const queued = messages.filter((m) => m.role === 'lucid' && m.state === 'queued');
   const running = streamingTurnOf(messages);
   const accent = ANDROID_ACCENT[scheme];
-  // Collapse as the queue drains, so it can't be left open over a single remaining turn.
+  // Show the send controls immediately when a new queue starts.
   React.useEffect(() => {
-    if (!queued.length) setOpen(false);
+    if (!queued.length) setOpen(true);
   }, [queued.length]);
   if (!queued.length) return null;
 
@@ -1070,17 +1074,37 @@ function QueueStrip({
                 ]}>
                 {row.label}
               </Text>
-              {/* Only what hasn't started can be dropped. Stopping the live one is the red fab. */}
               {row.live ? (
                 <Text style={[styles.queueWorking, { color: accent }]}>Working</Text>
               ) : (
-                <Pressable
-                  onPress={() => onDrop?.(row.key)}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Drop this turn">
-                  <SfIcon name="xmark.circle.fill" size={16} color={MUTED} />
-                </Pressable>
+                <>
+                  {onSteer &&
+                  ((running && !running.observed && canSteerQueued(messages, row.key)) ||
+                    pendingId === row.key) ? (
+                    <Pressable
+                      onPress={() => void send(row.key)}
+                      disabled={pendingId !== null}
+                      accessibilityRole="button"
+                      accessibilityLabel="Send to current turn"
+                      accessibilityState={{ disabled: pendingId !== null, busy: pendingId === row.key }}
+                      style={styles.queueAction}>
+                      {pendingId === row.key ? (
+                        <ActivityIndicator size="small" color={accent} />
+                      ) : (
+                        <SfIcon name="arrow.up.circle.fill" size={22} color={accent} />
+                      )}
+                    </Pressable>
+                  ) : null}
+                  <Pressable
+                    onPress={() => onDrop?.(row.key)}
+                    disabled={pendingId === row.key}
+                    accessibilityRole="button"
+                    accessibilityLabel="Drop this turn"
+                    accessibilityState={{ disabled: pendingId === row.key }}
+                    style={styles.queueAction}>
+                    <SfIcon name="xmark.circle.fill" size={16} color={MUTED} />
+                  </Pressable>
+                </>
               )}
             </View>
           ))}
@@ -1106,7 +1130,7 @@ export function ChatSurface({
   emptyNote,
   placeholder,
   onSubmit,
-  onSteer,
+  onSteerQueued,
   onStop,
   onChangeText,
   sending,
@@ -1135,7 +1159,8 @@ export function ChatSurface({
   /** Required unless `readOnly` — there's no composer to place it in. */
   placeholder?: string;
   onSubmit?: (text: string, images?: ComposerImage[]) => void;
-  onSteer?: (text: string) => Promise<void>;
+  /** Send a queued message to the running turn instead of starting a later turn. */
+  onSteerQueued?: (lucidId: string) => Promise<void>;
   onStop?: () => void;
   /**
    * Render the transcript alone: no composer, no queue strip, no interrupt fabs (#326).
@@ -1687,12 +1712,16 @@ export function ChatSurface({
                   send button behave as Stop, and if send were Stop until something is queued then
                   nothing could ever be queued in the first place. Send always sends; stop is the
                   red fab in the interrupt column. */}
-              <QueueStrip messages={messages} scheme={scheme} onDrop={onDropQueued} />
+              <QueueStrip
+                messages={messages}
+                scheme={scheme}
+                onDrop={onDropQueued}
+                onSteer={onSteerQueued}
+              />
               <LucidComposer
                 ref={composerRef!}
                 placeholder={placeholder ?? ''}
                 onSubmit={onSubmit ?? (() => {})}
-                onSteer={sending ? onSteer : undefined}
                 onChangeText={onChangeText}
                 voice={voice}
                 role={composerRole}
@@ -1927,6 +1956,7 @@ const styles = StyleSheet.create({
   queueCount: { fontSize: 13 },
   queueRows: { alignSelf: 'stretch', gap: 8, paddingHorizontal: 14, paddingBottom: 12 },
   queueRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  queueAction: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   queueIndex: { fontSize: 13 },
   queueLabel: { flex: 1, fontSize: 13 },
   queueWorking: { fontSize: 12 },

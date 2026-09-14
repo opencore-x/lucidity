@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useWindowDimensions } from 'react-native';
+import { Alert, useWindowDimensions } from 'react-native';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
 import type { WorkspaceMode } from '@lucidity/shared';
@@ -340,6 +340,36 @@ export function promptFor(messages: AskMessage[], lucidId: string): string {
   const at = messages.findIndex((m) => m.id === lucidId);
   const prev = at > 0 ? messages[at - 1] : undefined;
   return prev?.role === 'user' && prev.text.trim() ? prev.text.trim() : 'Photo';
+}
+
+/** Live controls accept text only; attachments must remain in the normal turn queue. */
+export function canSteerQueued(messages: AskMessage[], lucidId: string): boolean {
+  const at = messages.findIndex((message) => message.id === lucidId && message.state === 'queued');
+  const user = at > 0 ? messages[at - 1] : undefined;
+  return user?.role === 'user' && !!user.text.trim() && !user.images?.length;
+}
+
+/** Shared pending state and duplicate-tap guard for the queue's send buttons. */
+export function useQueuedSteering(onSteer?: (lucidId: string) => Promise<void>) {
+  const [pendingId, setPendingId] = React.useState<string | null>(null);
+  const pendingRef = React.useRef(false);
+  const send = async (lucidId: string) => {
+    if (!onSteer || pendingRef.current) return;
+    pendingRef.current = true;
+    setPendingId(lucidId);
+    try {
+      await onSteer(lucidId);
+    } catch (error) {
+      Alert.alert(
+        'Could not send to the current turn',
+        error instanceof Error ? error.message : 'The message is still queued.'
+      );
+    } finally {
+      pendingRef.current = false;
+      setPendingId(null);
+    }
+  };
+  return { pendingId, send };
 }
 
 /** The status line for a turn that ended abnormally. Shared because the wording is the contract
