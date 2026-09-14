@@ -151,6 +151,7 @@ from `packages/mcp-server` to remove that optional link.
 - **Comments:** `list_comments` `create_comment` `delete_comment`
 - **Queries:** `get_today` `get_week` `search` `get_task_stats` `get_unreviewed_tasks`
 - **Notes:** `list_notes` `read_note` `search_notes` `write_note` `edit_note`
+- **Journal:** `search_journal` `read_journal_day` — search spoken entries across all dates, then read a matching day. Searches use corrected transcripts and return local journal dates, excerpts, and `nextOffset` for pagination.
 - **Memory (opt-in):** `read_memory` `remember` `forget`
 
 Tools advertise MCP annotations for reads, writes, destructive operations, and

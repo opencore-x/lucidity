@@ -88,6 +88,8 @@ These are Clerk-auth-only (can't use an API key to manage API keys):
 | `get_today`      | GET `/api/tasks/today`          | Today's tasks + overdue, with summary                              |
 | `get_week`       | GET `/api/tasks/week`           | This week's tasks grouped by day                                   |
 | `search`         | GET `/api/search?q=...`         | Search tasks and projects by keyword                               |
+| `search_journal` | GET `/api/journal/search?q=...` | Search corrected journal transcripts across all dates; returns dated excerpts and `nextOffset` |
+| `read_journal_day` | GET `/api/journal/days/:date` | Read corrected transcripts for a local journal date; long days are marked as truncated |
 | `get_task_stats` | GET `/api/tasks/stats`          | Aggregate counts (total, pending, in progress, completed, overdue) |
 
 ### `list_tasks` Parameters
@@ -118,7 +120,7 @@ Optional `project_id` param to scope stats to a specific project.
 
 ### Response Format
 
-All tools return compact human-readable summaries with task IDs (no raw JSON). This reduces response size by ~98% for large task lists (65K chars → ~800 chars for 100 tasks).
+Task tools return compact human-readable summaries with task IDs. This reduces response size by ~98% for large task lists (65K chars → ~800 chars for 100 tasks). Journal search returns compact JSON containing matched segment IDs, local dates, time zones, excerpts, and a pagination offset. Journal day reads return dated transcript text.
 
 ## Performance Optimizations
 

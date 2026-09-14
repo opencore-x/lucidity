@@ -28,6 +28,10 @@ import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
 import { accessibleProjectIds, taskAccessCondition } from '../lib/authz.js';
 import {
+  JournalSearchQuerySchema,
+  journalSearchExcerpt,
+} from '../lib/journal-search.js';
+import {
   isCaptureTimeSane,
   isLocalDateConsistent,
   isOffsetRangeWithin,
@@ -49,6 +53,42 @@ const router = new Hono();
 
 const DAY_PAGE_SIZE = 30;
 const MAX_DAY_PAGE_SIZE = 100;
+
+// Search the caller's entire journal, including captures that have not been extracted.
+// Corrections replace the raw words, just as they do in the journal UI and context digest.
+router.get('/search', async (c) => {
+  const user = await getCurrentUser(c);
+  const parsed = JournalSearchQuerySchema.safeParse(c.req.query());
+  if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+  const { q, limit, offset } = parsed.data;
+  const transcript = sql<string>`coalesce(${journalSegments.correctedTranscript}, ${journalSegments.transcript})`;
+  const rows = await db
+    .select({
+      segmentId: journalSegments.id,
+      localDate: journalDays.localDate,
+      timeZone: journalDays.timeZone,
+      transcript,
+    })
+    .from(journalSegments)
+    .innerJoin(journalDays, eq(journalDays.id, journalSegments.dayId))
+    .where(and(
+      eq(journalSegments.userId, user.id),
+      eq(journalDays.userId, user.id),
+      // Literal substring: user input is bound and % / _ are not SQL wildcards.
+      sql`strpos(lower(${transcript}), lower(${q})) > 0`,
+    ))
+    .orderBy(desc(journalDays.localDate), desc(journalSegments.capturedAt), desc(journalSegments.id))
+    .limit(limit + 1)
+    .offset(offset);
+
+  return c.json({
+    matches: rows.slice(0, limit).map(({ transcript: words, ...row }) => ({
+      ...row,
+      excerpt: journalSearchExcerpt(words, q),
+    })),
+    nextOffset: rows.length > limit ? offset + limit : null,
+  });
+});
 
 // POST /api/journal/segments — append one capture to its day.
 //

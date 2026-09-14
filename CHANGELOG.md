@@ -9,6 +9,10 @@ These changes are prepared but have not shipped in a public release.
 
 ### Fixed
 
+- **Daemon / MCP / API:** Chat can recall past visits and activities from spoken
+  journals. Phone chat now receives journal context, and journal search can find
+  older entries using corrected transcripts and their local dates. Requires the
+  API deployment and a daemon update/restart; no mobile app update is needed.
 - **Daemon / Codex:** Auto mode uses automatic approval review for both new and
   resumed conversations, reducing manual permission prompts while retaining the
   workspace sandbox. This fix is active in the local installation; it still

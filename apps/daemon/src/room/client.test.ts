@@ -135,6 +135,34 @@ test('ask (stream) → delta events then a done event', async () => {
   ]);
 });
 
+test('phone questions reach journal retrieval and carry its evidence into chat', async () => {
+  const prompt = 'When did I visit Jaquar?';
+  const journal = '2026-07-31:\n  Today I went to Jaquar.';
+  let asked = false;
+  const { deps } = harness({
+    ask: async (input) => {
+      asked = true;
+      assert.equal(input.prompt, prompt);
+      assert.equal(input.journal, journal);
+      return { text: '31 July' };
+    },
+  });
+  deps.askContext = async (query) => {
+    assert.equal(query, prompt);
+    return {
+      user: { name: 'Ankit' },
+      model: 'default',
+      effort: 'auto',
+      journal,
+    };
+  };
+  await dispatchRequest(
+    JSON.stringify({ id: rid(70), kind: 'ask', prompt }),
+    deps,
+  );
+  assert.ok(asked);
+});
+
 test('briefing (buffered) → BriefingResponse', async () => {
   const { deps, sent } = harness();
   await dispatchRequest(JSON.stringify({ id: rid(3), kind: 'briefing' }), deps);
