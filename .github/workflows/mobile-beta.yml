@@ -1,0 +1,77 @@
+name: Mobile beta release
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Keep store submissions ordered. GitHub retains the newest pending run.
+concurrency:
+  group: mobile-beta-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check for mobile changes
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            echo 'release=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          status=0
+          git diff --quiet HEAD^ HEAD -- apps/mobile packages/shared packages/db \
+            pnpm-lock.yaml pnpm-workspace.yaml package.json .npmrc \
+            .github/workflows/mobile-beta.yml || status=$?
+          if [ "$status" -gt 1 ]; then exit "$status"; fi
+          if [ "$status" = 1 ]; then
+            echo 'release=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'release=false' >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: pnpm/action-setup@v4
+        if: steps.changes.outputs.release == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.changes.outputs.release == 'true'
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install release tooling
+        if: steps.changes.outputs.release == 'true'
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/mobile...
+
+      - name: Build and submit through EAS
+        if: steps.changes.outputs.release == 'true'
+        working-directory: apps/mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo 'EXPO_TOKEN must be configured for the mobile release CI identity.' >&2
+            exit 1
+          fi
+          pnpm exec eas workflow:run .eas/workflows/beta-release.yml --non-interactive --wait

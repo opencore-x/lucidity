@@ -1,0 +1,63 @@
+name: Mobile beta release
+
+# GitHub Actions starts this after CI passes on main. It uploads that exact
+# checkout, so this also works without the separate Expo GitHub App integration.
+on:
+  workflow_dispatch: {}
+
+defaults:
+  tools:
+    node: '22.17.0'
+    pnpm: '10.28.1'
+
+jobs:
+  verify_mobile:
+    name: Verify mobile release
+    environment: production
+    env:
+      APP_ENV: production
+    steps:
+      - uses: eas/checkout
+      - uses: eas/install_node_modules
+      - name: Build shared packages
+        run: pnpm --filter @lucidity/shared --filter @lucidity/db build
+      - name: Check generated branding
+        run: pnpm brand:check
+      - name: Check types
+        run: pnpm check-types
+      - name: Lint mobile
+        run: pnpm lint
+      - name: Test mobile
+        run: pnpm test
+
+  build_ios:
+    name: Build iOS for TestFlight
+    needs: [verify_mobile]
+    type: build
+    params:
+      platform: ios
+      profile: production
+
+  build_android:
+    name: Build Android for internal testing
+    needs: [verify_mobile]
+    type: build
+    params:
+      platform: android
+      profile: play-internal
+
+  submit_ios:
+    name: Submit to TestFlight
+    needs: [build_ios]
+    type: submit
+    params:
+      build_id: ${{ needs.build_ios.outputs.build_id }}
+      profile: production
+
+  submit_android:
+    name: Release to Google Play internal testing
+    needs: [build_android]
+    type: submit
+    params:
+      build_id: ${{ needs.build_android.outputs.build_id }}
+      profile: play-internal

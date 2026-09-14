@@ -1,7 +1,7 @@
 {
   "name": "@lucidity/mobile",
   "main": "expo-router/entry",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "scripts": {
     "brand:sync": "node scripts/sync-brand-assets.mjs",
     "brand:check": "node scripts/sync-brand-assets.mjs --check",
@@ -12,6 +12,7 @@
     "ios:local": "APP_ENV=development expo run:ios --device",
     "ios:prod": "APP_ENV=production expo run:ios --device --configuration Release",
     "ios:testflight": "./scripts/testflight.sh",
+    "release:beta": "eas workflow:run .eas/workflows/beta-release.yml --wait",
     "android:release": "./scripts/play.sh",
     "android:release:internal": "eas workflow:run .eas/workflows/play-internal.yml --wait",
     "clean": "rm -rf .expo node_modules",
