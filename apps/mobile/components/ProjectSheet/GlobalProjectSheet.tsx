@@ -171,6 +171,8 @@ export function GlobalProjectSheet() {
   // While a field is focused, the top-bar close button becomes a "Done" button that
   // blurs the field (the explicit save affordance for the multiline description).
   const [isEditingText, setIsEditingText] = React.useState(false);
+  // EditableField keeps native text state; remount it to discard an aborted rename.
+  const [nameFieldRevision, setNameFieldRevision] = React.useState(0);
   const blurFieldRef = React.useRef<(() => void) | null>(null);
   const handleFieldFocus = React.useCallback((blur: () => void) => {
     blurFieldRef.current = blur;
@@ -228,23 +230,45 @@ export function GlobalProjectSheet() {
       if (!project) return;
       const next = text.trim();
       if (!next || next === project.name) return;
-      handleUpdateField({ name: next });
 
-      if (project.userAccess !== 'owner' || !project.key) return;
-      if (project.key !== deriveProjectKey(project.name)) return;
-      const suggested = deriveProjectKey(next);
-      if (!suggested || suggested === project.key) return;
+      const resetNameField = () => setNameFieldRevision((revision) => revision + 1);
+      const commitName = (key?: string) => {
+        const data: UpdateProject = key ? { name: next, key } : { name: next };
+        setProject({ ...project, ...data } as Project);
+        updateProject.mutate(
+          { id: project.id, data },
+          {
+            onSuccess: (updated) => setProject(updated),
+            onError: (err: Error) => {
+              setProject(project);
+              resetNameField();
+              Alert.alert('Could not rename project', err.message);
+            },
+          }
+        );
+      };
 
+      const suggested =
+        project.userAccess === 'owner' && project.key === deriveProjectKey(project.name)
+          ? deriveProjectKey(next)
+          : null;
+      if (!suggested || suggested === project.key) {
+        commitName();
+        return;
+      }
+
+      // Wait for a choice before saving either field so Cancel aborts the whole rename.
       Alert.alert(
         `Rename ${project.key} to ${suggested}?`,
         `Tasks would read ${suggested}-1, ${suggested}-2, and so on. The numbers stay where they are, and ${project.key} keeps working for anything already written down.`,
         [
-          { text: `Keep ${project.key}`, style: 'cancel' },
-          { text: `Use ${suggested}`, onPress: () => commitKey(suggested) },
+          { text: 'Cancel', style: 'cancel', onPress: resetNameField },
+          { text: `Keep ${project.key}`, onPress: () => commitName() },
+          { text: `Use ${suggested}`, onPress: () => commitName(suggested) },
         ]
       );
     },
-    [project, handleUpdateField, commitKey]
+    [project, setProject, updateProject]
   );
 
   const selectedColor = (project?.color ?? '').toUpperCase();
@@ -301,7 +325,7 @@ export function GlobalProjectSheet() {
 
             {project ? (
               <EditableField
-                key={`pname-${project.id}`}
+                key={`pname-${project.id}-${nameFieldRevision}`}
                 value={project.name}
                 onCommit={handleCommitName}
                 onFocusEnter={handleFieldFocus}
