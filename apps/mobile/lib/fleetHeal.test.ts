@@ -64,6 +64,27 @@ test('a bubble frozen mid-stream settles as cut off, keeping what it did say', (
   ]);
 });
 
+test('computer-owned queued and active messages retain their receipts for recovery after relaunch', () => {
+  const messages: WorkerLane['messages'] = [
+    {
+      id: 'a',
+      role: 'lucid',
+      text: 'Working',
+      state: 'streaming',
+      requestId: 'active',
+      lastSeq: 8,
+    },
+    { id: 'b', role: 'user', text: 'Next change' },
+    { id: 'c', role: 'lucid', text: '', state: 'queued', requestId: 'waiting', lastSeq: 1 },
+  ];
+  const recovered = healLanes({ 'w-1': lane({ messages }) })['w-1']!.messages;
+  assert.equal(recovered[0]?.state, 'interrupted');
+  assert.equal(recovered[0]?.lastSeq, 8);
+  assert.equal(recovered[2]?.state, 'interrupted');
+  assert.equal(recovered[2]?.requestId, 'waiting');
+  assert.equal(recovered[2]?.lastSeq, 1);
+});
+
 test('a bubble that streamed nothing is dropped, and the prompt above it survives', () => {
   const out = healLanes({
     'w-1': lane({
@@ -152,14 +173,27 @@ test('a lane off disk without its chat degrades instead of throwing', () => {
 });
 
 test('queued worker input survives a restart as an explicit unsent message without losing provider affinity', () => {
-  const original = lane({ resume: 'provider-session', messages: [{ id: 'live', role: 'lucid', text: 'working', state: 'streaming' }] });
+  const original = lane({
+    resume: 'provider-session',
+    messages: [{ id: 'live', role: 'lucid', text: 'working', state: 'streaming' }],
+  });
   const queued = queuedWorkerMessages([{ id: 'next', repoId: 'repo-1', prompt: 'next change' }]);
-  const snapshot = JSON.parse(JSON.stringify({ 'w-1': { ...original, messages: [...original.messages, ...queued] } }));
+  const snapshot = JSON.parse(
+    JSON.stringify({ 'w-1': { ...original, messages: [...original.messages, ...queued] } })
+  );
   const restored = healLanes(snapshot)['w-1']!;
-  assert.equal(original.messages.length, 1, 'the active reply buffer did not absorb the queued bubble');
+  assert.equal(
+    original.messages.length,
+    1,
+    'the active reply buffer did not absorb the queued bubble'
+  );
   assert.equal(restored.resume, 'provider-session');
   assert.equal(restored.messages.at(-2)!.text, 'next change');
   assert.equal(restored.messages.at(-1)!.state, 'incomplete');
   assert.match(restored.messages.at(-1)!.note!, /not sent/);
-  assert.ok(!restored.messages.some((message) => message.state === 'queued' || message.state === 'streaming'));
+  assert.ok(
+    !restored.messages.some(
+      (message) => message.state === 'queued' || message.state === 'streaming'
+    )
+  );
 });

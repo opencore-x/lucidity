@@ -112,6 +112,8 @@ const presence = (socket: FakeSocket, daemonConnected: boolean) =>
     runtime: {
       protocol: 1,
       features: [
+        'turn-queue',
+        'queue-control',
         'ask',
         'code',
         'conduct',
@@ -141,6 +143,77 @@ const presence = (socket: FakeSocket, daemonConnected: boolean) =>
 function turn(client: LucidRoomClient, id: string): TurnRecord | undefined {
   return client.getLedger().find((t) => t.requestId === id);
 }
+
+test('queued follow-ups leave the phone immediately and wait for a durable receipt', async () => {
+  const { client, socket } = await makeClient({ firstTokenTimeoutMs: 20 });
+  try {
+    socket().open();
+    const states: string[] = [];
+    const first = client.code('repo', 'first', NOOP);
+    const second = client.code(
+      'repo',
+      'second',
+      { ...NOOP, onQueueState: (state) => states.push(state) },
+      undefined,
+      'in-place',
+      'main',
+      undefined,
+      undefined,
+      first
+    );
+    const sent = socket()
+      .sent.map((s) => JSON.parse(s))
+      .filter((r) => r.kind === 'code');
+    assert.equal(sent.length, 2, 'no completion callback was needed to send the follow-up');
+    assert.equal(sent[1].afterRequestId, first);
+    assert.equal(sent[1].queue, true);
+    assert.deepEqual(states, [], 'not presented as queued before the receipt');
+    socket().message({ type: 'queue_state', requestId: first, state: 'running', seq: 1 });
+    socket().message({ type: 'queue_state', requestId: second, state: 'queued', seq: 1 });
+    await tick(50);
+    assert.deepEqual(states, ['queued']);
+    assert.equal(
+      client.snapshot().lost,
+      0,
+      'waiting in the daemon queue is not a first-token timeout'
+    );
+    socket().message({ type: 'queue_state', requestId: second, state: 'running', seq: 2 });
+    assert.deepEqual(states, ['queued', 'running']);
+  } finally {
+    client.close();
+  }
+});
+
+test('queued controls identify the saved message and are acknowledged separately', async () => {
+  const { client, socket } = await makeClient();
+  try {
+    socket().open();
+    const active = client.ask('first', NOOP);
+    let action: string | undefined;
+    const queued = client.ask(
+      'second',
+      {
+        ...NOOP,
+        onCancelled: (value) => {
+          action = value;
+        },
+      },
+      undefined,
+      undefined,
+      active
+    );
+    const control = client.controlQueued(queued, 'steer', active);
+    const wire = JSON.parse(socket().sent.at(-1)!);
+    assert.equal(wire.targetId, queued);
+    assert.equal(wire.activeId, active);
+    socket().message({ type: 'cancelled', requestId: queued, queueAction: 'steer', seq: 2 });
+    socket().message({ kind: 'control', requestId: wire.id, accepted: true });
+    await control;
+    assert.equal(action, 'steer');
+  } finally {
+    client.close();
+  }
+});
 
 test('happy path: a socket ask streams to done in the ledger', async () => {
   const { client, socket } = await makeClient();

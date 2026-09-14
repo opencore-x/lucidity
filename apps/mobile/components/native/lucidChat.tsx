@@ -809,14 +809,14 @@ const LucidBubble = React.memo(function LucidBubble({
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(msg.text, working);
 
-  // Typed while an earlier turn was still running and not yet sent (#317). Without its own line
-  // this renders as a blank turn indistinguishable from one about to stream — the whole point is
-  // that waiting is visible.
-  if (msg.state === 'queued') {
+  // Only a durable daemon receipt changes Sending into Queued on computer.
+  if (msg.state === 'queued' || msg.state === 'sending') {
     return (
       <HStack spacing={6} modifiers={[fullWidthLeading]}>
         <Image systemName="clock" size={13} color={MUTED} />
-        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>Queued</UIText>
+        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>
+          {msg.state === 'queued' ? 'Queued on computer' : 'Sending…'}
+        </UIText>
         <Spacer />
       </HStack>
     );

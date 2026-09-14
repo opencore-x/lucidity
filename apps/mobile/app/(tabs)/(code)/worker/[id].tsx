@@ -23,7 +23,6 @@ import { useGitHubMarkUri, usePullRequestMarkUri } from '@/components/native/Git
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
 import { useChromeInsets } from '@/components/tabbar/chrome';
-import { queuedWorkerMessages } from '@/lib/fleetHeal';
 import { useFleetState } from '@/hooks/useFleetContext';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
@@ -88,11 +87,7 @@ export default function WorkerScreen() {
     Object.values(fleet.state.workers)
       .filter((w) => w.repoId === workerLane?.repoId)
       .findIndex((w) => w.workerId === workerId) + 1;
-  const pending = fleet.queued[workerId];
-  const messages = React.useMemo(
-    () => [...(workerLane?.messages ?? EMPTY_MESSAGES), ...queuedWorkerMessages(pending)],
-    [workerLane?.messages, pending]
-  );
+  const messages = workerLane?.messages ?? EMPTY_MESSAGES;
   const sending = !!workerLane?.sending || workerLane?.status === 'working';
   const composerRef = React.useRef<LucidComposerHandle>(null);
   const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode, yielded));

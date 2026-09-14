@@ -149,6 +149,7 @@ export interface RoomSnapshot {
 }
 
 export interface AskCallbacks {
+  onQueueState?: (state: 'queued' | 'running', seq?: number) => void;
   onControl?: (result: { accepted: boolean; message?: string }) => void;
   onModels?: (models: AgentModelOption[]) => void;
   onSession?: (sessionId: string, seq?: number) => void;
@@ -205,7 +206,7 @@ export interface AskCallbacks {
   /** A `clone` turn finished — the new repo's id, ready to pick (#78). */
   onCloneResult?: (repoId: string) => void;
   /** The user stopped this turn — daemon confirmed the run was aborted. */
-  onCancelled?: () => void;
+  onCancelled?: (queueAction?: 'cancel' | 'steer', seq?: number) => void;
   /** The daemon ack'd an `incident` report (#314): whether it wrote the bundle, where, and
    *  the failure class it found in the join. */
   onIncident?: (ack: { written: boolean; path?: string; summary?: string }) => void;
@@ -319,6 +320,7 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
   if (
     typeof m.requestId === 'string' &&
     (t === 'accepted' ||
+      t === 'queue_state' ||
       t === 'session' ||
       t === 'approval_request' ||
       t === 'approval_resolved' ||
@@ -965,8 +967,14 @@ export class LucidRoomClient {
 
   /** Send a streamed ask. Pass `resume` (a prior Claude session id) to continue that thread,
    *  and `images` (base64 vision inputs) to attach photos to the question. */
-  ask(prompt: string, cb: AskCallbacks, resume?: string, images?: HarnessImage[]): string {
-    return this.enqueue({ kind: 'ask', prompt, resume, images }, cb);
+  ask(
+    prompt: string,
+    cb: AskCallbacks,
+    resume?: string,
+    images?: HarnessImage[],
+    afterRequestId?: string
+  ): string {
+    return this.enqueue({ kind: 'ask', prompt, resume, images, queue: true, afterRequestId }, cb);
   }
 
   /** Request today's briefing (streamed). Returns the request id. */
@@ -988,10 +996,22 @@ export class LucidRoomClient {
     images?: HarnessImage[],
     /** Conductor worker id — routes this turn into that worker's isolated fleet worktree, so the
      *  phone can chat with one fleet worker (design-first flow). Absent → the bare repo session. */
-    workerId?: string
+    workerId?: string,
+    afterRequestId?: string
   ): string {
     return this.enqueue(
-      { kind: 'code', repoId, prompt, resume, mode, expectedBranch, images, workerId },
+      {
+        kind: 'code',
+        repoId,
+        prompt,
+        resume,
+        mode,
+        expectedBranch,
+        images,
+        workerId,
+        queue: true,
+        afterRequestId,
+      },
       cb,
       CODE_FIRST_TOKEN_TIMEOUT
     );
@@ -1079,6 +1099,7 @@ export class LucidRoomClient {
   private control(
     payload:
       | { kind: 'steer'; targetId: string; prompt: string }
+      | { kind: 'queue-control'; targetId: string; action: 'cancel' | 'steer'; activeId?: string }
       | { kind: 'permission'; targetId: string; approvalId: string; decision: 'allow' | 'deny' }
   ): Promise<void> {
     if (this.status !== 'open')
@@ -1095,6 +1116,9 @@ export class LucidRoomClient {
   }
   steer(targetId: string, prompt: string): Promise<void> {
     return this.control({ kind: 'steer', targetId, prompt });
+  }
+  controlQueued(targetId: string, action: 'cancel' | 'steer', activeId?: string): Promise<void> {
+    return this.control({ kind: 'queue-control', targetId, action, activeId });
   }
   permission(targetId: string, approvalId: string, decision: 'allow' | 'deny'): Promise<void> {
     return this.control({ kind: 'permission', targetId, approvalId, decision });
@@ -1175,6 +1199,12 @@ export class LucidRoomClient {
     );
     if (!availability.canSend) {
       queueMicrotask(() => cb.onError(`${availability.title}. ${availability.detail}`));
+      return id;
+    }
+    if (body.queue === true && !this.availability('turn-queue').canSend) {
+      queueMicrotask(() =>
+        cb.onError('Update Lucidity on your computer to queue messages. This message was not sent.')
+      );
       return id;
     }
     this.pending.set(id, cb);
@@ -1423,7 +1453,11 @@ export class LucidRoomClient {
       ev.type === 'clone_result'
     )
       this.recorder.frame(ev.requestId, seq);
-    if (ev.type === 'session') {
+    if (ev.type === 'queue_state') {
+      this.clearTimeout(ev.requestId);
+      cb.onQueueState?.(ev.state, seq);
+      if (ev.state === 'running') this.armTimeout(ev.requestId, CODE_FIRST_TOKEN_TIMEOUT);
+    } else if (ev.type === 'session') {
       cb.onSession?.(ev.sessionId, seq);
     } else if (ev.type === 'approval_request') {
       this.clearTimeout(ev.requestId);
@@ -1477,7 +1511,7 @@ export class LucidRoomClient {
     } else if (ev.type === 'cancelled') {
       this.recorder.cancelled(ev.requestId, seq);
       this.finish(ev.requestId);
-      cb.onCancelled?.();
+      cb.onCancelled?.(ev.queueAction, seq);
     } else if (ev.type === 'error') {
       const retryable = (ev as unknown as { retryable?: boolean }).retryable === true;
       const isPull = this.pulling.has(ev.requestId);

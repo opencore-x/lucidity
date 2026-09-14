@@ -18,7 +18,11 @@ export const CUT_OFF_NOTE = 'Cut off when Lucidity restarted.';
 /** What the card says under a worker whose run we stopped hearing about. */
 export const LOST_DETAIL = 'Lucidity restarted while this was running. Open it to catch up.';
 
-export interface QueuedWorkerTurn { id: string; repoId: string; prompt: string }
+export interface QueuedWorkerTurn {
+  id: string;
+  repoId: string;
+  prompt: string;
+}
 
 /** Shared display/snapshot shape; queued bubbles never enter the live reply buffer. */
 export function queuedWorkerMessages(turns: QueuedWorkerTurn[] = []): AskMessage[] {
@@ -40,7 +44,16 @@ export function healLanes(workers: Record<string, WorkerLane>): Record<string, W
     const saved = Array.isArray(lane.messages) ? lane.messages : [];
     const messages = saved.flatMap((m) => {
       if (m.role !== 'lucid') return [m];
-      if (m.state === 'queued') return [{ ...m, state: 'incomplete' as const, note: 'This queued message was not sent before Lucidity restarted.' }];
+      if (m.requestId && ['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? ''))
+        return [{ ...m, state: 'interrupted' as const, note: undefined }];
+      if (m.state === 'queued')
+        return [
+          {
+            ...m,
+            state: 'incomplete' as const,
+            note: 'This queued message was not sent before Lucidity restarted.',
+          },
+        ];
       if (m.state !== 'streaming' && m.state !== 'interrupted') return [m];
       // Nothing was ever streamed into it, so there's no partial answer worth keeping and an
       // empty bubble would just sit there looking broken. The user turn above it stays.
