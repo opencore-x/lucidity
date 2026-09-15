@@ -35,6 +35,7 @@ import { COLORS } from '@/lib/theme';
 import { ANDROID_ACCENT, SURFACES } from '@/lib/androidTheme';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import type { AskMessage } from '@/hooks/useLucidAsk';
+import { workingLogText } from '@/lib/workingLog';
 import type { ComposerImage } from '@/lib/imageAttachments';
 
 import { useChromeInsets } from '@/components/tabbar/chrome';
@@ -776,6 +777,7 @@ const LucidBubble = React.memo(function LucidBubble({
   const elapsed = useElapsedSeconds(working);
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(msg.text, working);
+  const workingLog = workingLogText(msg.log, msg.text);
 
   // Only a durable daemon receipt changes Sending into Queued on computer.
   if (msg.state === 'queued' || msg.state === 'sending') {
@@ -855,7 +857,7 @@ const LucidBubble = React.memo(function LucidBubble({
             {msg.diff.trim() ? <DiffBlock diff={msg.diff} dark={dark} /> : null}
           </>
         ) : null}
-        {msg.log ? <WorkingLog log={msg.log} dark={dark} /> : null}
+        {workingLog ? <WorkingLog log={workingLog} dark={dark} /> : null}
         {abnormal ? <TurnStatus state={msg.state} note={msg.note} hasBody /> : null}
         {resendButton}
         {msg.state === 'cancelled' ? <Text style={styles.footnote}>Stopped</Text> : null}

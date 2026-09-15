@@ -1,4 +1,5 @@
 import { observeTurn } from '@/lib/observedTurn';
+import { workingLogText } from '@/lib/workingLog';
 import { useComputerStore, useComputerAvailability } from '@/stores/computerStore';
 import { useComputerDraftStore, restoreRejectedDraft } from '@/stores/computerDraftStore';
 import * as React from 'react';
@@ -89,9 +90,7 @@ export interface AskMessage {
    *  turn ran on `branch` instead of `movedFrom`. Surfaced as a quiet note on the bubble — the
    *  daemon no longer refuses the turn (nothing is committed in-place), it just says it moved. */
   movedFrom?: string;
-  /** Coding turns only: the full live narration the agent streamed WHILE working, captured the
-   *  instant the short summary replaces it in `text` at settle. Retained so the bubble can offer a
-   *  hidden-by-default "Show working" disclosure — the transcript stays clean, the log survives. */
+  /** Coding progress retained for the working disclosure, excluding the final answer in `text`. */
   log?: string;
   /** Set on a settled cut-off/errored reply once the user has tapped Resend, so its Resend button
    *  retires instead of lingering to spawn duplicate turns on every tap. The failed bubble (and its
@@ -661,15 +660,10 @@ function useLucidAskState() {
           patch((m) => {
             const r = prep(m);
             const summary = full || r.text;
-            // A coding turn (its `code_result` already set `diff`) replaces the long streamed
-            // narration with a short summary here — keep that narration as `log` so the bubble can
-            // reveal it on demand. Only when it genuinely differs from the summary: a pod chat
-            // streams its own answer, so there's nothing separate to stash. `r.log ??` makes it
-            // stick if `onDone` ever fires twice (recovery replay) instead of clobbering it.
+            // Preserve progress separately from the completed answer. The stream may already
+            // end with that answer; a replay must also keep any previously captured progress.
             const isCoding = r.diff !== undefined;
-            const narration = r.text.trim();
-            const log =
-              r.log ?? (isCoding && narration && narration !== summary.trim() ? r.text : undefined);
+            const log = workingLogText(r.log ?? (isCoding ? r.text : undefined), summary);
             return {
               ...r,
               text: summary,

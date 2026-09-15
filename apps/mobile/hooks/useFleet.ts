@@ -8,6 +8,7 @@ import type { FleetPlan, WorkerStatus } from '@lucidity/shared';
 import { getSharedRoomClient, type AskCallbacks } from '@/lib/roomClient';
 import { clampTitle } from '@/hooks/fleetLead';
 import { healLanes } from '@/lib/fleetHeal';
+import { workingLogText } from '@/lib/workingLog';
 import { loadFleet, saveFleet } from '@/lib/fleetStore';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 
@@ -462,7 +463,7 @@ export function useFleet() {
           patch((m) => ({
             ...m,
             text: full || m.text,
-            log: m.log ?? (full && full !== m.text ? m.text : undefined),
+            log: workingLogText(m.log ?? m.text, full || m.text),
             state: 'done',
             note: undefined,
             approvals: undefined,
