@@ -7,22 +7,41 @@
  * module recurses until the stack blows. A neutral module has no twin and is safe for
  * either side to import.
  *
- * The card is charcoal in both colour schemes on purpose. It is the one loud object on the
- * Dashboard, a statement board rather than another grouped-list surface, and keeping it fixed
- * means no card has to be scheme-aware: content is always light-on-dark. That is also what
- * makes a card portable to a WidgetKit timeline entry later, where the host background is not
- * ours to choose.
+ * Deck cards and shortcut tiles share a surface palette for each app appearance.
  */
 import type { CardSymbol } from '@lucidity/shared';
 
-export const CARD_BG = '#1C1C1E';
+export const CARD_COLORS = {
+  light: {
+    background: '#F2F2F4',
+    groupedBackground: '#FFFFFF',
+    foreground: '#1C1C1E',
+    muted: 'rgba(28,28,30,0.68)',
+    faint: 'rgba(28,28,30,0.56)',
+    dot: 'rgba(28,28,30,0.25)',
+    dotActive: 'rgba(28,28,30,0.9)',
+    ripple: '#0000001A',
+    purple: '#7053A1',
+    gold: '#916415',
+    pink: '#A6496D',
+  },
+  dark: {
+    background: '#1C1C1E',
+    groupedBackground: '#1C1C1E',
+    foreground: '#FFFFFF',
+    muted: 'rgba(255,255,255,0.62)',
+    faint: 'rgba(255,255,255,0.38)',
+    dot: 'rgba(255,255,255,0.3)',
+    dotActive: 'rgba(255,255,255,0.9)',
+    ripple: '#FFFFFF1A',
+    purple: '#C9BAF3',
+    gold: '#E9C27A',
+    pink: '#E9B3C8',
+  },
+} as const;
 export const CARD_RADIUS = 28;
-/** Primary/secondary/tertiary text on the charcoal. */
-export const CARD_FG = '#FFFFFF';
-export const CARD_FG_MUTED = 'rgba(255,255,255,0.62)';
-export const CARD_FG_FAINT = 'rgba(255,255,255,0.38)';
 export const CARD_PADDING = 24;
-// Leave the native page dots their own space below the action.
+// Reserved footer for the page controls. Actions end above this area on every card.
 export const CARD_BOTTOM_PADDING = 44;
 export const CARD_TEXT_SIZE = 34;
 export const CARD_TEXT_LINES = 8;
@@ -31,19 +50,21 @@ export const CARD_SYMBOL_SIZE = 29;
 // Text-presentation glyphs flow and scale with the sentence on both platforms.
 // A nonbreaking space keeps each decorative symbol beside the words it introduces.
 export const CARD_SYMBOLS = {
-  sun: { text: '\u2600\uFE0E\u00A0', color: '#C9BAF3' },
-  clock: { text: '\u25F7\u00A0', color: '#E9C27A' },
-  check: { text: '\u2713\u00A0', color: '#C9BAF3' },
-  sparkles: { text: '\u2726\u00A0', color: '#C9BAF3' },
-  arrow: { text: '\u2197\u00A0', color: '#C9BAF3' },
-  flag: { text: '\u2691\u00A0', color: '#E9C27A' },
-  heart: { text: '\u2661\u00A0', color: '#E9B3C8' },
-  bolt: { text: '\u26A1\uFE0E\u00A0', color: '#E9C27A' },
-} as const satisfies Record<CardSymbol, { text: string; color: string }>;
+  sun: { text: '\u2600\uFE0E\u00A0', color: 'purple' },
+  clock: { text: '\u25F7\u00A0', color: 'gold' },
+  check: { text: '\u2713\u00A0', color: 'purple' },
+  sparkles: { text: '\u2726\u00A0', color: 'purple' },
+  arrow: { text: '\u2197\u00A0', color: 'purple' },
+  flag: { text: '\u2691\u00A0', color: 'gold' },
+  heart: { text: '\u2661\u00A0', color: 'pink' },
+  bolt: { text: '\u26A1\uFE0E\u00A0', color: 'gold' },
+} as const satisfies Record<CardSymbol, { text: string; color: 'purple' | 'gold' | 'pink' }>;
 
 export interface CardAction {
   label: string;
   onPress: () => void;
   pending?: boolean;
+  /** Show progress while keeping an existing destination available during a refresh. */
+  busy?: boolean;
   pendingLabel?: string;
 }

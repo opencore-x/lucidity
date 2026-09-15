@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { VStack, HStack, Text, Image, Spacer, Button } from '@expo/ui/swift-ui';
+import { VStack, HStack, Text, Image, Spacer, Button, ProgressView } from '@expo/ui/swift-ui';
 import {
   font,
   foregroundStyle,
@@ -12,28 +12,13 @@ import {
   accessibilityLabel,
   lineLimit,
   minimumScaleFactor,
+  controlSize,
+  tint,
 } from '@/lib/ui/modifiers';
-import {
-  CARD_BG,
-  CARD_RADIUS,
-  CARD_FG,
-  CARD_FG_MUTED,
-  CARD_FG_FAINT,
-  CARD_PADDING,
-  CARD_BOTTOM_PADDING,
-  type CardAction,
-} from './cardTokens';
+import { CARD_RADIUS, CARD_PADDING, CARD_BOTTOM_PADDING, type CardAction } from './cardTokens';
+import { useCardColors } from './useCardColors';
 
-/**
- * The charcoal surface every Deck card sits on, plus the small eyebrow row (icon + label)
- * along its top edge.
- *
- * The card is dark in *both* color schemes on purpose. It's the one loud object on the
- * Dashboard — a statement board, not another grouped-list surface — and keeping it fixed means
- * cards never have to be scheme-aware: content is always light-on-dark. That's also what makes
- * a card portable to a WidgetKit timeline entry later, where the host background isn't ours to
- * choose.
- */
+/** A shared card surface with a bottom action above the reserved page controls. */
 export * from './cardTokens';
 
 type SFSymbol = React.ComponentProps<typeof Image>['systemName'];
@@ -44,75 +29,93 @@ export function CardShell({
   trailing,
   action,
   spacing = 20,
-  bottomPadding = CARD_BOTTOM_PADDING,
   children,
 }: {
-  icon: SFSymbol;
+  icon: SFSymbol | React.ReactElement;
   /** Small all-caps label naming the card ("Attention", "Today"). */
   eyebrow: string;
   /** Optional right-aligned eyebrow text — a timestamp, a count. */
   trailing?: string;
   action: CardAction;
   spacing?: number;
-  bottomPadding?: number;
   children: React.ReactNode;
 }) {
+  const colors = useCardColors();
+  const busy = !!(action.pending || action.busy);
+  const actionLabel = busy ? (action.pendingLabel ?? 'Opening…') : action.label;
   return (
     <VStack
       alignment="leading"
       spacing={spacing}
       modifiers={[
-        padding({ top: CARD_PADDING, horizontal: CARD_PADDING, bottom: bottomPadding }),
+        padding({ top: CARD_PADDING, horizontal: CARD_PADDING, bottom: CARD_BOTTOM_PADDING }),
         frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: 'topLeading' }),
         background(
-          CARD_BG,
+          colors.background,
           shapes.roundedRectangle({ cornerRadius: CARD_RADIUS, roundedCornerStyle: 'continuous' })
         ),
       ]}>
       <HStack spacing={7} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-        <Image systemName={icon} size={13} color={CARD_FG_MUTED} />
+        {typeof icon === 'string' ? (
+          <Image systemName={icon} size={13} color={colors.muted} />
+        ) : (
+          icon
+        )}
         <Text
           modifiers={[
             font({ size: 12, weight: 'semibold' }),
-            foregroundStyle(CARD_FG_MUTED),
+            foregroundStyle(colors.muted),
             lineLimit(1),
           ]}>
           {eyebrow.toUpperCase()}
         </Text>
         <Spacer />
         {trailing ? (
-          <Text modifiers={[font({ size: 12 }), foregroundStyle(CARD_FG_FAINT), lineLimit(1)]}>
+          <Text modifiers={[font({ size: 12 }), foregroundStyle(colors.faint), lineLimit(1)]}>
             {trailing}
           </Text>
         ) : null}
       </HStack>
-      {children}
+      <VStack
+        alignment="leading"
+        spacing={0}
+        modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: 'topLeading' })]}>
+        {children}
+      </VStack>
       <Button
         onPress={action.onPress}
         modifiers={[
           buttonStyle('plain'),
           disabled(action.pending ?? false),
-          accessibilityLabel(
-            action.pending ? (action.pendingLabel ?? 'Opening task') : action.label
-          ),
+          accessibilityLabel(actionLabel),
         ]}>
         <HStack
           spacing={12}
           modifiers={[
             padding({ horizontal: 20, vertical: 12 }),
             frame({ minHeight: 48 }),
-            background(CARD_FG, shapes.capsule()),
+            background(colors.foreground, shapes.capsule()),
           ]}>
           <Text
             modifiers={[
               font({ size: 15, weight: 'semibold' }),
-              foregroundStyle(CARD_BG),
+              foregroundStyle(colors.background),
               lineLimit(1),
               minimumScaleFactor(0.8),
             ]}>
-            {action.pending ? (action.pendingLabel ?? 'Opening…') : action.label}
+            {actionLabel}
           </Text>
-          <Image systemName="arrow.up.right" size={15} color={CARD_BG} />
+          {busy ? (
+            <ProgressView
+              modifiers={[
+                controlSize('small'),
+                tint(colors.background),
+                frame({ width: 16, height: 16 }),
+              ]}
+            />
+          ) : (
+            <Image systemName="arrow.up.right" size={15} color={colors.background} />
+          )}
         </HStack>
       </Button>
     </VStack>

@@ -13,7 +13,7 @@ import {
   lineLimit,
   minimumScaleFactor,
 } from '@/lib/ui/modifiers';
-import { CARD_FG_MUTED } from './cardTokens';
+import { useCardColors } from './useCardColors';
 import {
   SQUIRCLE_SIZE,
   SQUIRCLE_PADDING,
@@ -21,8 +21,6 @@ import {
   SQUIRCLE_GAP,
   JUMP_ROW_HEIGHT,
   DESTINATIONS,
-  TILE_BG,
-  TILE_FG,
   type Destination,
 } from './destinations';
 
@@ -68,6 +66,7 @@ export function JumpRowContent({
   inset,
   destinations = DESTINATIONS,
   tileSize = SQUIRCLE_SIZE,
+  surface = 'page',
 }: {
   inset: number;
   destinations?: Destination[];
@@ -77,6 +76,8 @@ export function JumpRowContent({
    * and four full-size tiles overflow it with nothing peeking to say the row scrolls.
    */
   tileSize?: number;
+  /** Use a contrasting fill when embedded in a grouped list. */
+  surface?: 'page' | 'grouped';
 }) {
   const router = useRouter();
 
@@ -91,6 +92,7 @@ export function JumpRowContent({
             count={d.count}
             tint={d.tint}
             size={tileSize}
+            surface={surface}
             onPress={d.onPress ?? (() => router.push(d.href as Parameters<typeof router.push>[0]))}
           />
         ))}
@@ -108,6 +110,7 @@ function Squircle({
   tint,
   size = SQUIRCLE_SIZE,
   onPress,
+  surface,
 }: {
   label: string;
   icon: SFSymbol;
@@ -115,7 +118,9 @@ function Squircle({
   tint?: string;
   size?: number;
   onPress: () => void;
+  surface: 'page' | 'grouped';
 }) {
+  const colors = useCardColors();
   return (
     <VStack
       alignment="leading"
@@ -128,7 +133,7 @@ function Squircle({
         // whereas `background(color, shapes.roundedRectangle(...))` is what visibly rounds the
         // attention card, so it's the recipe that's actually known to work here.
         background(
-          TILE_BG,
+          surface === 'grouped' ? colors.groupedBackground : colors.background,
           shapes.roundedRectangle({
             cornerRadius: SQUIRCLE_RADIUS,
             roundedCornerStyle: 'continuous',
@@ -143,11 +148,10 @@ function Squircle({
         onTapGesture(onPress),
       ]}>
       <HStack modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-        <Image systemName={icon} size={19} color={tint ?? TILE_FG} />
+        <Image systemName={icon} size={19} color={tint ?? colors.foreground} />
         <Spacer />
         {count ? (
-          <Text
-            modifiers={[font({ size: 15, weight: 'semibold' }), foregroundStyle(CARD_FG_MUTED)]}>
+          <Text modifiers={[font({ size: 15, weight: 'semibold' }), foregroundStyle(colors.muted)]}>
             {String(count)}
           </Text>
         ) : null}
@@ -158,7 +162,7 @@ function Squircle({
       <Text
         modifiers={[
           font({ size: 13, weight: 'semibold' }),
-          foregroundStyle(TILE_FG),
+          foregroundStyle(colors.foreground),
           lineLimit(1),
           minimumScaleFactor(0.75),
         ]}>

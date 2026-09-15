@@ -17,7 +17,7 @@ export function AttentionCard({
   const action = useAttentionCardAction(board.taskId);
   return (
     <CardShell
-      icon="sparkles"
+      icon="checklist"
       eyebrow={board.label ?? 'Attention'}
       trailing={writtenAt ?? undefined}
       action={action}>

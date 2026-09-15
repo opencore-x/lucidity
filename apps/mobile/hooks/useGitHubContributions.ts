@@ -1,19 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AppState } from 'react-native';
-import { useUser } from '@clerk/clerk-expo';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { GitHubContributionsResponse } from '@lucidity/shared';
 import { githubApi } from '@/api/github';
 import { githubRefreshDue } from '@/lib/githubContributions';
 import { loadGitHubContributions, saveGitHubContributions } from '@/lib/githubContributionStorage';
 import { API_URL } from '@/stores/envStore';
+import { githubContributionScope } from '@/lib/auth/githubConnection';
+import { useGitHubConnection } from './useGitHubConnection';
 
 export function useGitHubContributions() {
-  const { user, isLoaded } = useUser();
-  const account = user?.externalAccounts.find(
-    (account) => account.provider === 'github' && account.verification?.status === 'verified'
-  );
-  const scope = user && account ? `${API_URL}:${user.id}:${account.id}` : null;
+  const connection = useGitHubConnection();
+  const account = connection.data?.connection;
+  const scope = githubContributionScope(API_URL, connection.userId, account?.id);
   const queryKey = useMemo(() => ['githubContributions', scope] as const, [scope]);
   const client = useQueryClient();
   const [hydrated, setHydrated] = useState<string | null>(null);
@@ -82,7 +81,11 @@ export function useGitHubContributions() {
     ...query,
     data: scope ? query.data : undefined,
     connected: !!account,
-    isAccountLoaded: isLoaded,
+    isAccountLoaded: connection.isLoaded && connection.isSuccess,
+    connectionError: connection.isError,
+    refetch: () => (connection.isError ? connection.refetch() : query.refetch()),
+    isPending: connection.isPending || (!!scope && query.isPending),
+    isFetching: connection.isFetching || query.isFetching,
     now,
     scope,
   };

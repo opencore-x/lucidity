@@ -2,20 +2,17 @@ import { Asset } from 'expo-asset';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useLocalAssetUri } from '@/hooks/useLocalAssetUri';
 import * as React from 'react';
-import { HStack, VStack, Button, Image, Spacer, Text } from '@expo/ui/swift-ui';
+import { HStack, VStack, Button, Image, Spacer } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
   buttonStyle,
   controlSize,
   disabled,
   frame,
-  font,
-  foregroundStyle,
   resizable,
 } from '@/lib/ui/modifiers';
 import { AuthError } from '@/components/native/AuthForm';
 import { useSocialSignIn } from '@/hooks/useSocialSignIn';
-import { SOCIAL_PROVIDER_NAMES } from '@/lib/auth/socialSignIn';
 
 // The native @expo/ui Image renders SF Symbols (tint to the foreground) or a LOCAL
 // file URI (uiImage). So: Apple = the apple.logo symbol (auto white/black); GitHub =
@@ -102,11 +99,6 @@ export function SocialConnections() {
           <GithubLogo />
         </SocialButton>
       </HStack>
-      {activeProvider ? (
-        <Text modifiers={[font({ size: 13 }), foregroundStyle('#A1A1AA')]}>
-          {`Connecting to ${SOCIAL_PROVIDER_NAMES[activeProvider]}…`}
-        </Text>
-      ) : null}
       <AuthError message={error} />
     </VStack>
   );

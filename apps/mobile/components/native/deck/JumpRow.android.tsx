@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SfIcon } from '@/lib/icons/sfToLucide';
-import { CARD_BG, CARD_FG, CARD_FG_MUTED } from './cardTokens';
+import { useCardColors } from './useCardColors';
 import {
   SQUIRCLE_SIZE,
   SQUIRCLE_PADDING,
@@ -46,10 +46,13 @@ export function JumpRowContent({
   inset,
   destinations = DESTINATIONS,
   tileSize = SQUIRCLE_SIZE,
+  surface = 'page',
 }: {
   inset: number;
   destinations?: Destination[];
   tileSize?: number;
+  /** Use a contrasting fill when embedded in a grouped list. */
+  surface?: 'page' | 'grouped';
 }) {
   const router = useRouter();
   return (
@@ -65,6 +68,7 @@ export function JumpRowContent({
           count={d.count}
           tint={d.tint}
           size={tileSize}
+          surface={surface}
           onPress={
             d.onPress ??
             (d.href ? () => router.push(d.href as Parameters<typeof router.push>[0]) : noop)
@@ -84,6 +88,7 @@ function Squircle({
   tint,
   size,
   onPress,
+  surface,
 }: {
   label: string;
   /** Optional because `Destination.icon` is typed from the SwiftUI `Image`'s `systemName`,
@@ -93,21 +98,36 @@ function Squircle({
   tint?: string;
   size: number;
   onPress: () => void;
+  surface: 'page' | 'grouped';
 }) {
+  const colors = useCardColors();
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={count ? `${label}, ${count}` : label}
-      android_ripple={{ color: '#FFFFFF1A' }}
-      style={[styles.tile, { width: size, height: size }]}>
+      android_ripple={{ color: colors.ripple }}
+      style={[
+        styles.tile,
+        {
+          width: size,
+          height: size,
+          backgroundColor: surface === 'grouped' ? colors.groupedBackground : colors.background,
+        },
+      ]}>
       <View style={styles.tileTop}>
-        {icon ? <SfIcon name={icon} size={19} color={tint ?? CARD_FG} /> : <View />}
-        {count ? <Text style={styles.count}>{String(count)}</Text> : null}
+        {icon ? <SfIcon name={icon} size={19} color={tint ?? colors.foreground} /> : <View />}
+        {count ? (
+          <Text style={[styles.count, { color: colors.muted }]}>{String(count)}</Text>
+        ) : null}
       </View>
       {/* Shrink to fit rather than wrap, same as iOS: "Milestones" is a hair wider than a
           tile's inner width, and a second line pushes the icon row off the top. */}
-      <Text style={styles.label} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+      <Text
+        style={[styles.label, { color: colors.foreground }]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.75}>
         {label}
       </Text>
     </Pressable>
@@ -120,13 +140,12 @@ function noop() {}
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: SQUIRCLE_GAP, paddingVertical: 4 },
   tile: {
-    backgroundColor: CARD_BG,
     borderRadius: SQUIRCLE_RADIUS,
     padding: SQUIRCLE_PADDING,
     justifyContent: 'space-between',
     overflow: 'hidden',
   },
   tileTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  count: { color: CARD_FG_MUTED, fontSize: 15, fontWeight: '600' },
-  label: { color: CARD_FG, fontSize: 13, fontWeight: '600' },
+  count: { fontSize: 15, fontWeight: '600' },
+  label: { fontSize: 13, fontWeight: '600' },
 });

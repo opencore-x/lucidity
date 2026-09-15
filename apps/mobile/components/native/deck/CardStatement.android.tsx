@@ -2,19 +2,19 @@ import { StyleSheet, Text } from 'react-native';
 import { FONTS } from '@/lib/fonts';
 import type { StyledCardStatement } from '@/lib/dashboardCards';
 import {
-  CARD_FG,
-  CARD_FG_MUTED,
   CARD_TEXT_SIZE,
   CARD_TEXT_LINES,
   CARD_TEXT_MIN_SCALE,
   CARD_SYMBOL_SIZE,
   CARD_SYMBOLS,
 } from './cardTokens';
+import { useCardColors } from './useCardColors';
 
 export function CardStatement({ children }: { children: string | StyledCardStatement }) {
+  const colors = useCardColors();
   return (
     <Text
-      style={styles.statement}
+      style={[styles.statement, { color: colors.foreground }]}
       accessibilityLabel={typeof children === 'string' ? children : children.text}
       numberOfLines={CARD_TEXT_LINES}
       adjustsFontSizeToFit
@@ -25,13 +25,15 @@ export function CardStatement({ children }: { children: string | StyledCardState
             if ('symbol' in segment) {
               const symbol = CARD_SYMBOLS[segment.symbol];
               return (
-                <Text key={index} style={[styles.symbol, { color: symbol.color }]}>
+                <Text key={index} style={[styles.symbol, { color: colors[symbol.color] }]}>
                   {symbol.text}
                 </Text>
               );
             }
             return (
-              <Text key={index} style={{ color: segment.emphasis ? CARD_FG : CARD_FG_MUTED }}>
+              <Text
+                key={index}
+                style={{ color: segment.emphasis ? colors.foreground : colors.muted }}>
                 {segment.text}
               </Text>
             );
@@ -45,7 +47,6 @@ const styles = StyleSheet.create({
   statement: {
     flex: 1,
     alignSelf: 'stretch',
-    color: CARD_FG,
     fontFamily: FONTS.bold,
     fontSize: CARD_TEXT_SIZE,
     lineHeight: 39,

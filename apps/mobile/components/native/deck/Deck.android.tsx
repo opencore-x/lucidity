@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
+import { useCardColors } from './useCardColors';
 import type { DeckPage } from './types';
 
 export { DECK_ASPECT, preferredDeckHeight } from './deckLayout';
@@ -37,9 +38,10 @@ export function Deck({
   width: number;
   height: number;
   inset: number;
-  /** Accepted for parity with the iOS signature. The card is charcoal in both schemes. */
+  /** Accepted for parity with the iOS host; colors follow the shared app appearance. */
   scheme?: 'light' | 'dark';
 }) {
+  const colors = useCardColors();
   const [index, setIndex] = React.useState(0);
 
   const onScroll = React.useCallback(
@@ -67,7 +69,10 @@ export function Deck({
       </ScrollView>
       <View style={styles.dots} pointerEvents="none">
         {pages.map((page, i) => (
-          <View key={page.id} style={[styles.dot, i === index && styles.dotActive]} />
+          <View
+            key={page.id}
+            style={[styles.dot, { backgroundColor: i === index ? colors.dotActive : colors.dot }]}
+          />
         ))}
       </View>
     </View>
@@ -84,6 +89,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 7,
   },
-  dot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: 'rgba(255,255,255,0.3)' },
-  dotActive: { backgroundColor: 'rgba(255,255,255,0.9)' },
+  dot: { width: 7, height: 7, borderRadius: 3.5 },
 });
