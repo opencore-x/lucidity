@@ -15,22 +15,29 @@ that checkout; edits there will not reach the running Card Studio Metro server.
 On another machine, fetch and check out `feat/card-studio` from the same repository.
 
 Read [card-studio.md](card-studio.md) for behavior, validation, and release order.
-This handoff records the next work; **the UX changes below are not implemented yet**.
+The mobile-feedback changes below are now implemented locally. See the validation
+notes before treating the native device interactions as verified.
 
-## Next UX work requested by Ankit
+## Mobile feedback implemented — 16 September
 
-1. Improve the Card Studio experience using his forthcoming mobile feedback.
-2. Remove the standalone **“Card Studio · choose your cards”** button below the
-   Dashboard deck.
-3. Make the card's **bottom-right information icon** the entry point to Card
-   Studio. It currently opens `/card-info`, which already includes **“Explore
-   Card Studio.”** Refine that existing action and its prominence without
-   introducing a duplicate gallery route or losing the card metadata/actions.
-4. Keep **“Add cards” in the empty-deck state** so a user who removes every card
-   can still restore cards without an information icon to tap.
+1. Removed the standalone **“Card Studio · choose your cards”** button.
+2. Moved pagination below the cards into a compact capsule. It uses native
+   Liquid Glass when available and a tonal Android/older-iOS fallback. Both
+   pagers share tap selection and screen-reader adjustment controls.
+3. Moved **“Explore Card Studio”** near the top of `/card-info`; metadata and
+   management actions remain available. Loading and failed settings reads
+   now have explicit text and a retry action.
+4. Corrected the likely cause of empty info sheets: `StudioScreen` now renders
+   its `ScrollView` directly under the native screen, allowing native sheet
+   sizing instead of a collapsing flex wrapper.
+5. Kept **“Add cards” in the empty-deck state**. Card actions now use the normal
+   bottom inset, and gallery previews no longer show fake pagination dots.
 
-Keep the two upper card corners as designed. Preserve the bottom control area:
-card actions and the information icon must remain clear of pagination dots.
+Next: confirm info sheets on several card types, switching pages via the dots,
+and removal/reordering on the device, then continue with Ankit's feedback.
+
+Keep the two upper card corners as designed. Card actions and the information
+icon stay inside each card; pagination now sits outside it.
 Check light and dark themes, text/icon alignment, accessible tap targets, and
 large text on both platforms when changing the layout.
 
@@ -139,6 +146,15 @@ removal/reordering, restoration after removing every card, large text,
 background/resume, Android behavior, and syncing the same account across devices.
 The successful build/launch does not complete those interaction checks.
 
+The mobile-feedback patch passed mobile TypeScript, changed-file lint (only
+the existing Dashboard refresh-hook warning), and the Android twin audit with
+no new findings. Both platform development bundles compiled through Metro.
+Shared light/dark previews verified footer spacing, first/last-dot taps,
+habit toggling, and 50-minute focus pause/resume. The iPhone debugger was no
+longer connected during verification; the blank-sheet fix and native glass
+still need confirmation in the app. API and Metro were left running.
+
 For the next UX-only change, run appropriate type/lint checks and verify the
 affected flows on the running app. Use a disposable database if API integration
-tests become necessary. Commit and push subsequent work to the existing PR.
+tests become necessary. Commit completed work locally; the current coding
+workflow requires an explicit user request before pushing.

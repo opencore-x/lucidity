@@ -19,7 +19,7 @@ import { CARD_RADIUS, CARD_PADDING, CARD_BOTTOM_PADDING, type CardAction } from 
 import { useCardColors } from './useCardColors';
 import { useCardInfo } from './CardInfoContext';
 
-/** A shared card surface with a bottom action above the reserved page controls. */
+/** A shared card surface with a bottom action and information control. */
 export * from './cardTokens';
 
 type SFSymbol = React.ComponentProps<typeof Image>['systemName'];

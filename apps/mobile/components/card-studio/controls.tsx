@@ -128,16 +128,26 @@ export function StudioScreen({
 }) {
   const { colorScheme } = useColorScheme();
   return (
-    <View style={{ flex: 1, backgroundColor: COLORS[colorScheme].background }}>
-      <Stack.Screen options={{ title, headerBackButtonDisplayMode: 'minimal' }} />
+    <>
+      <Stack.Screen
+        options={{
+          title,
+          headerBackButtonDisplayMode: 'minimal',
+          contentStyle: { backgroundColor: COLORS[colorScheme].background },
+        }}
+      />
+      {/* Native form sheets size a direct child ScrollView to the current detent.
+          A flex wrapper can collapse to zero height and clip that scroll view. */}
       <ScrollView
         ref={scrollRef}
+        style={{ flex: 1, backgroundColor: COLORS[colorScheme].background }}
         contentInsetAdjustmentBehavior="automatic"
+        nestedScrollEnabled
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={ui.screen}>
         {children}
       </ScrollView>
-    </View>
+    </>
   );
 }
 export function StudioPanel({

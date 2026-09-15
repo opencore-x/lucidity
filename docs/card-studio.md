@@ -8,7 +8,9 @@ For the current development setup and next UX requests, read the
 ## Behavior
 
 - Existing users keep Attention, Today, and GitHub. Daily rhythm, Focus, and Week in view are opt-in.
-- Every card has a bottom-right information button above the pagination area. Top labels and timestamps stay in place.
+- Every card has a bottom-right information button. Pagination sits in a separate capsule below the card: native Liquid Glass on supported iPhones, and a tonal surface on Android and older iOS. Tap the dots or use the screen reader's adjustable control to change pages.
+- The information sheet is the entry point to Card Studio, with “Explore Card Studio” near the top. An empty deck keeps its “Add cards” action. The standalone Dashboard gallery button is removed.
+- Studio screens place their scroll view directly under the native screen so form sheets can size it to each detent without an intermediate wrapper clipping the content.
 - Card details show the author, data source, and last successful refresh. Attention does not claim a model/provider: existing attention responses do not record one.
 - Remove, re-add, reorder, styles, and dismissed Attention updates sync to the signed-in account. A dismissal only hides that particular generated update. Removing Attention hides the card type.
 - Removal never deletes habit check-ins, focus history, or the GitHub connection. Details and the gallery provide Undo.

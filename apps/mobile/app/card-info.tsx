@@ -84,6 +84,26 @@ export default function CardInfoScreen() {
         {card.name}
       </StudioText>
       <StudioText muted>{card.description}</StudioText>
+      <StudioButton label="Explore Card Studio" onPress={() => router.replace('/card-studio')} />
+      {!studio.data && (
+        <StudioPanel>
+          <StudioText muted>
+            {studio.isError
+              ? 'Your card settings couldn’t load. You can still explore Card Studio.'
+              : 'Loading your card settings…'}
+          </StudioText>
+          {studio.isError && (
+            <StudioButton
+              label="Try again"
+              secondary
+              busy={studio.isFetching}
+              onPress={() => {
+                void studio.refetch();
+              }}
+            />
+          )}
+        </StudioPanel>
+      )}
       <StudioPanel>
         <StudioText bold>Made by</StudioText>
         <StudioText muted>{id === 'attention' ? 'Lucid' : 'Lucidity'}</StudioText>
@@ -175,11 +195,6 @@ export default function CardInfoScreen() {
           onPress={() => router.replace('/focus')}
         />
       )}
-      <StudioButton
-        label="Explore Card Studio"
-        secondary
-        onPress={() => router.replace('/card-studio')}
-      />
     </StudioScreen>
   );
 }

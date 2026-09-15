@@ -45,8 +45,8 @@ export const CARD_COLORS = {
 } as const;
 export const CARD_RADIUS = 28;
 export const CARD_PADDING = 24;
-// Reserved footer for the page controls. Actions end above this area on every card.
-export const CARD_BOTTOM_PADDING = 44;
+// Pagination lives below the card; actions use the same inset as its other edges.
+export const CARD_BOTTOM_PADDING = CARD_PADDING;
 export const CARD_TEXT_SIZE = 34;
 export const CARD_TEXT_LINES = 8;
 export const CARD_TEXT_MIN_SCALE = 0.75;

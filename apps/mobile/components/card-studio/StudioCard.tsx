@@ -24,6 +24,11 @@ import {
 import { useCardStudio, useStudioMutation, useWeeklyReview } from '@/hooks/useCardStudio';
 import { useCardColors } from '@/components/native/deck/useCardColors';
 import { useCardInfo } from '@/components/native/deck/CardInfoContext';
+import {
+  CARD_BOTTOM_PADDING,
+  CARD_PADDING,
+  CARD_RADIUS,
+} from '@/components/native/deck/cardTokens';
 import { FONTS } from '@/lib/fonts';
 import { StudioButton, StudioText, ui } from './controls';
 
@@ -38,7 +43,6 @@ function CardFrame({
   label,
   onPress,
   busy,
-  preview,
 }: {
   id: NewCardId;
   trailing?: string;
@@ -46,7 +50,6 @@ function CardFrame({
   label: string;
   onPress: () => void;
   busy?: boolean;
-  preview?: boolean;
 }) {
   const colors = useCardColors();
   const info = useCardInfo();
@@ -88,13 +91,6 @@ function CardFrame({
           <Info size={20} color={colors.muted} strokeWidth={1.6} />
         </StudioButton>
       </View>
-      {preview && (
-        <View style={styles.previewDots}>
-          <View style={[styles.dot, { backgroundColor: colors.foreground }]} />
-          <View style={[styles.dot, { backgroundColor: colors.faint }]} />
-          <View style={[styles.dot, { backgroundColor: colors.faint }]} />
-        </View>
-      )}
     </View>
   );
 }
@@ -191,7 +187,6 @@ export function HabitsCard({
     <CardFrame
       id="habits"
       trailing={preview ? 'Preview' : 'Personal'}
-      preview={preview}
       label={
         !preview && studio.isPending && !studio.data
           ? 'Loading habits…'
@@ -406,7 +401,6 @@ export function FocusCard({
               ? 'In progress'
               : undefined
       }
-      preview={preview}
       label={
         !preview && studio.isPending && !studio.data
           ? 'Loading focus…'
@@ -555,7 +549,6 @@ export function WeeklyCard({
     <CardFrame
       id="weekly-review"
       trailing={preview ? 'Preview' : 'Last week'}
-      preview={preview}
       label={
         !preview && !week
           ? query.isError
@@ -694,7 +687,13 @@ export function StudioCard({
   return <WeeklyCard variant={variant} preview={preview} />;
 }
 const styles = StyleSheet.create({
-  card: { flex: 1, padding: 24, paddingBottom: 44, borderRadius: 28, gap: 20 },
+  card: {
+    flex: 1,
+    padding: CARD_PADDING,
+    paddingBottom: CARD_BOTTOM_PADDING,
+    borderRadius: CARD_RADIUS,
+    gap: 20,
+  },
   content: { flex: 1, minHeight: 0, gap: 12 },
   habitRow: {
     minHeight: 60,
@@ -712,12 +711,4 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontVariant: ['tabular-nums'],
   },
-  previewDots: {
-    position: 'absolute',
-    bottom: 15,
-    alignSelf: 'center',
-    flexDirection: 'row',
-    gap: 7,
-  },
-  dot: { width: 6, height: 6, borderRadius: 3 },
 });

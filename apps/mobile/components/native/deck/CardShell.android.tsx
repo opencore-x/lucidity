@@ -10,7 +10,7 @@ import { useCardInfo } from './CardInfoContext';
 // Neutral tokens avoid Metro resolving this Android twin back to itself.
 export * from './cardTokens';
 
-/** Android card surface, with the same content, action and page-control regions as iOS. */
+/** Android card surface, with the same content and bottom actions as iOS. */
 export function CardShell({
   icon,
   eyebrow,

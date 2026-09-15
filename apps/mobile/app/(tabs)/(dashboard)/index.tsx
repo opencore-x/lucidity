@@ -188,13 +188,6 @@ export default function DashboardScreen() {
               <StudioButton label="Add cards" onPress={() => router.push('/card-studio')} />
             </StudioPanel>
           )}
-          <StudioButton
-            label="Card Studio · choose your cards"
-            secondary
-            onPress={() => router.push('/card-studio')}
-            style={{ alignSelf: 'center' }}
-          />
-
           <Text
             style={[
               styles.heading,
