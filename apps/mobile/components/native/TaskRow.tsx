@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { HStack, VStack, Image, Text, ProgressView, Button, ContextMenu } from '@expo/ui/swift-ui';
 import { Monogram } from '@/components/native/Monogram';
+import { WrappingStack } from '@/components/native/wrapping-stack';
 import { useMyUserId } from '@/hooks/useMe';
 import { taskIdentifier } from '@lucidity/shared';
 import {
@@ -20,11 +21,11 @@ import {
 import { formatRelativeTime } from '@/utils/helpers';
 import { useProjects } from '@/hooks/useProjects';
 import { useOrganizations } from '@/hooks/useOrganizations';
-import type { Task } from '@lucidity/shared';
+import type { Organization, Project, Task } from '@lucidity/shared';
 
 const MUTED_GRAY = '#8E8E93';
 
-// Second-line metadata is deliberately small + quiet.
+// Metadata below the title is deliberately small + quiet.
 const META_ICON = 11;
 const META_FONT = 12;
 
@@ -37,8 +38,9 @@ const STATUS_META: Record<string, { label: string; color: string }> = {
   deferred: { label: 'Deferred', color: '#F59E0B' },
 };
 
-// Shared glass-capsule style for every second-line metadata chip.
+// Keep labels on one line; the metadata stack wraps whole capsules instead.
 const CHIP_MODS = [
+  lineLimit(1),
   padding({ horizontal: 8, vertical: 3 }),
   glassEffect({ glass: { variant: 'regular' }, shape: 'capsule' }),
 ];
@@ -56,16 +58,7 @@ const CHIP_MODS = [
  * mine" at a glance. Nothing renders for a personal project, so anyone not in an
  * org sees exactly the chip they'd have seen anyway.
  */
-function ProjectChip({ task }: { task: Task }) {
-  const { data: projects = [] } = useProjects();
-  const { data: orgs = [] } = useOrganizations();
-
-  const project = projects.find((p) => p.id === task.projectId);
-  if (!project) return null;
-  const org = project.organizationId
-    ? orgs.find((o) => o.id === project.organizationId)
-    : undefined;
-
+function ProjectChip({ project, org }: { project: Project; org?: Organization }) {
   return (
     <HStack spacing={4} modifiers={CHIP_MODS}>
       {org ? (
@@ -110,9 +103,9 @@ function getReminderColor(reminderAt: string | Date | null | undefined): string 
 
 /**
  * A native @expo/ui task row for the project / Inbox / Today / Search lists. The title (full
- * width, so it rarely truncates) sits above a quieter second line of metadata — task number,
+ * width, so it rarely truncates) sits above quieter wrapping metadata — task number,
  * recurring ↻, subtask progress, reminder 🔔, and the due-date pill (or, for completed tasks,
- * the completed-at time). Tasks with no metadata collapse to a single line.
+ * the completed-at time). An empty metadata line stays reserved for swipe actions.
  *
  * There's no leading checkbox — it ate a column of width on every row for an action taken rarely.
  * A tap opens the task sheet; completion lives in the long-press context menu ("Mark as done").
@@ -136,25 +129,25 @@ export function TaskRow({
   const completed = task.status === 'completed';
   const myUserId = useMyUserId();
   const { data: rowProjects = [] } = useProjects();
-  const rowProject = task.projectId
-    ? rowProjects.find((p) => p.id === task.projectId)
-    : undefined;
+  // Keep project/organisation data in the row so chip changes trigger remeasurement.
+  const { data: rowOrgs = [] } = useOrganizations();
+  const rowProject = task.projectId ? rowProjects.find((p) => p.id === task.projectId) : undefined;
+  const rowOrg = rowOrgs.find((org) => org.id === rowProject?.organizationId);
   const due = completed ? null : getDueInfo(task.dueDate);
   const reminderColor = completed ? null : getReminderColor(task.reminderAt);
 
-  // Build the quiet second line of glass chips. Order: #number (always first), status,
+  // Build the quiet glass chips. Order: project, #number, status,
   // then recurring / progress / reminder / due for active tasks, or the completed-at time
   // for done ones.
   const meta: React.ReactNode[] = [];
-  if (showProject && task.projectId) {
-    meta.push(<ProjectChip key="project" task={task} />);
+  if (showProject && rowProject) {
+    meta.push(<ProjectChip key="project" project={rowProject} org={rowOrg} />);
   }
   if (task.taskNumber != null) {
     // PROC-142 when the project has a key, bare #142 when it doesn't. The
     // identifier is the thing people quote out loud and write on paper, so it
     // wants to be the same string everywhere it appears.
-    const identifier =
-      taskIdentifier(rowProject?.key, task.taskNumber) ?? `#${task.taskNumber}`;
+    const identifier = taskIdentifier(rowProject?.key, task.taskNumber) ?? `#${task.taskNumber}`;
     meta.push(
       <HStack key="num" modifiers={CHIP_MODS}>
         <Text modifiers={[foregroundStyle(MUTED_GRAY), font({ size: META_FONT })]}>
@@ -269,11 +262,9 @@ export function TaskRow({
         ]}>
         {task.title}
       </Text>
-      {/* The metadata line is ALWAYS rendered (with a transparent, chip-height
-          placeholder when empty) so a row never changes height as chips come and go —
-          e.g. swiping a metadata-less task to "Today" adds the due pill without the
-          1-line→2-line jump that made the swipe feel jerky. */}
-      <HStack spacing={8} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+      {/* Reserve one line when empty so adding the first due pill doesn't jump.
+          Further chips wrap as whole capsules and the row grows to fit. */}
+      <WrappingStack minHeight={22}>
         {meta.length > 0 ? (
           meta
         ) : (
@@ -286,7 +277,7 @@ export function TaskRow({
             {' '}
           </Text>
         )}
-      </HStack>
+      </WrappingStack>
     </VStack>
   );
 
