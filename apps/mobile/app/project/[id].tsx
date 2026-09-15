@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { View, ActivityIndicator, useWindowDimensions } from 'react-native';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Redirect, Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   Host,
   ZStack,
@@ -44,6 +44,8 @@ import { useProject, useProjects } from '@/hooks/useProjects';
 import { useTasks, useCreateTask, useReorderTasks } from '@/hooks/useTasks';
 import { useProjectSheetStore } from '@/stores/projectSheetStore';
 import { INBOX_PROJECT, INBOX_PROJECT_ID } from '@/utils/helpers';
+import { procurementDestination } from '@/lib/teams';
+import { PROCUREMENT_PROJECT_KEY } from '@lucidity/shared';
 
 const MUTED_GRAY = '#8E8E93';
 
@@ -68,7 +70,7 @@ export default function ProjectScreen() {
   const { data: fetchedProject, isLoading: fetchedProjectLoading } = useProject(isInbox ? '' : id);
   const project = isInbox ? INBOX_PROJECT : fetchedProject;
   const router = useRouter();
-  const { data: orgs = [] } = useOrganizations();
+  const { data: orgs = [], isLoading: orgsLoading } = useOrganizations();
   const org = project?.organizationId
     ? orgs.find((o) => o.id === project.organizationId)
     : undefined;
@@ -158,7 +160,13 @@ export default function ProjectScreen() {
   // Center the list + composer into a readable column on a wide iPad; no-op on a phone (#303).
   const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
 
-  const isLoading = projectLoading || tasksLoading;
+  const procurementHref = procurementDestination(project, orgs);
+  const isLoading =
+    projectLoading || tasksLoading || (project?.key === PROCUREMENT_PROJECT_KEY && orgsLoading);
+
+  // Projects, Teams, Search and older deep links all arrive here. Replace this
+  // generic screen with the existing ticket UI, retaining a single Back step.
+  if (procurementHref) return <Redirect href={procurementHref} />;
 
   if (isLoading) {
     return (
