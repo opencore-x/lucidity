@@ -43,7 +43,7 @@ corepack pnpm --filter @lucidity/mobile check-types
 corepack pnpm --filter @lucidity/api check-types
 ```
 
-The integration suite applies the actual migration and checks ownership, concurrent preferences, idempotent check-ins, focus exclusivity/pause/resume/expiry, timezone boundaries, and review pagination.
+API test files run serially because the integration suites reset the same disposable database. The integration suite applies the actual migration and checks ownership, concurrent preferences, idempotent check-ins, focus exclusivity/pause/resume/expiry, timezone boundaries, and review pagination.
 
 ## Release order
 
