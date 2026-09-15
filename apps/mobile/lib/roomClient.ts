@@ -2,6 +2,7 @@ import {
   ComputerPresenceSchema,
   computerAvailability,
   sessionProvider,
+  validatedCardSegments,
   type ComputerPresence,
   type ComputerProvider,
 } from '@lucidity/shared';
@@ -27,6 +28,27 @@ import { FlightRecorder, type TurnRecord, type FlightRecorderStore } from './fli
 export type { PrInfo, DaemonConfigView, DaemonConfigPatch };
 export type { TurnRecord } from './flightRecorder';
 
+/** Push and pull share validation so neither path can discard a card's styling or task link. */
+function readAttentionBoards(value: unknown): AttentionBoardEntry[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((board) => {
+    if (!board || typeof board !== 'object') return [];
+    const entry = board as { label?: unknown; text?: unknown; taskId?: unknown; segments?: unknown };
+    if (typeof entry.text !== 'string' || !entry.text) return [];
+    const segments = validatedCardSegments(entry.text, entry.segments);
+    return [
+      {
+        text: entry.text,
+        ...(typeof entry.label === 'string' ? { label: entry.label } : {}),
+        ...(typeof entry.taskId === 'string' && entry.taskId.trim()
+          ? { taskId: entry.taskId.trim() }
+          : {}),
+        ...(segments ? { segments } : {}),
+      },
+    ];
+  });
+}
+
 /** The daemon's answer to a `prs` request: the repo's open PRs, plus the branch this coding
  *  session commits onto so the phone can highlight the PR whose head matches. `error` is set when
  *  the lookup couldn't run (no `gh`, unauthed, no GitHub remote). */
@@ -44,8 +66,8 @@ export interface PrsResult {
  * daemon (`claude -p`), so a reply only arrives if that daemon peer is connected
  * — hence the per-request timeout that surfaces "Lucid unreachable".
  *
- * Wire messages are validated structurally (not via Zod) to keep the RN bundle
- * lean; the sender is trusted daemon code, so shape checks are sufficient.
+ * Most wire messages use lightweight structural checks. Shared validators cover
+ * presence and AI-authored card styles, including their limits and fallback behavior.
  */
 
 export type RoomStatus = 'idle' | 'connecting' | 'open' | 'closed';
@@ -1363,22 +1385,7 @@ export class LucidRoomClient {
     // has to be handled here — above the seq dedup and the pending-request lookup below, both of
     // which key on `requestId` and would drop it on the floor.
     if (msg.type === 'attention_board') {
-      const boards = Array.isArray(msg.boards)
-        ? (msg.boards as unknown[]).flatMap((b) => {
-            if (!b || typeof b !== 'object') return [];
-            const entry = b as { label?: unknown; text?: unknown; taskId?: unknown };
-            if (typeof entry.text !== 'string' || !entry.text) return [];
-            return [
-              {
-                text: entry.text,
-                ...(typeof entry.label === 'string' ? { label: entry.label } : {}),
-                ...(typeof entry.taskId === 'string' && entry.taskId.trim()
-                  ? { taskId: entry.taskId.trim() }
-                  : {}),
-              },
-            ];
-          })
-        : [];
+      const boards = readAttentionBoards(msg.boards);
       const writtenAt = typeof msg.writtenAt === 'string' ? msg.writtenAt : null;
       if (boards.length && writtenAt) {
         this.diag('attention', `${boards.length} board(s)`);
@@ -1578,7 +1585,12 @@ export class LucidRoomClient {
         error: r.error,
       });
     } else if (resp.kind === 'attention') {
-      cb.onAttention?.(resp.board);
+      const board = resp.board;
+      cb.onAttention?.(
+        board && typeof board.writtenAt === 'string' && Array.isArray(board.boards)
+          ? { boards: readAttentionBoards(board.boards), writtenAt: board.writtenAt }
+          : null
+      );
     } else if (resp.kind === 'incident') {
       const r = resp as unknown as { written?: boolean; path?: string; summary?: string };
       cb.onIncident?.({ written: r.written === true, path: r.path, summary: r.summary });

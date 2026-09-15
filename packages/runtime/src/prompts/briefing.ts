@@ -1,4 +1,6 @@
-import type { Task, User } from '@lucidity/shared';
+import { CARD_SYMBOL_NAMES, type AttentionBoardEntry, type Task, type User } from '@lucidity/shared';
+import { parseCardStatement } from './cardStatement.js';
+export type { AttentionBoardEntry } from '@lucidity/shared';
 
 export interface BuildBriefingPromptInput {
   /** The person being briefed. Only name/email are read. */
@@ -51,7 +53,18 @@ const BOARD_INSTRUCTION = [
   'attention boards: cards on their phone home screen, each read in about two',
   'seconds while unlocking. One or two short sentences, at most 24 words per card,',
   'set in large type. No greeting, no',
-  'sign-off, no markdown, no lists — just the sentences.',
+  'sign-off, no headings, no lists — just the sentences with the card styling below.',
+  '',
+  'Style the card for scanning: put **double stars** around one or two short key',
+  'phrases (the task, count, deadline, or next action). These render bright; the',
+  'remaining words render muted. Keep most supporting words outside the stars.',
+  'Add one or at most two inline icons immediately before a relevant phrase,',
+  `using [icon:name]. The only supported names are: ${CARD_SYMBOL_NAMES.join(', ')}.`,
+  'Use clock for time pressure, arrow for a next step, check only for completed',
+  'or clear work, and flag for priority. Icons decorate words; never replace them.',
+  'Do not use other Markdown, HTML, links, emoji, colors, or layout instructions.',
+  'Example body: Your [icon:arrow] **next release** is close. Review the **dashboard cards** today.',
+  'Use this styling only inside the card bodies, never in the notification briefing.',
   '',
   'Write one to three of them, separated by a line containing only ---, most',
   'important first. Start each with a one-word bracketed label naming what it is',
@@ -74,12 +87,6 @@ const BOARD_TASK = /^\s*\[TASK:\s*([^\]\r\n]{1,160})\]\s*/i;
  *  instruction's "one to three" is guidance the model can ignore. */
 const MAX_BOARDS = 3;
 
-export interface AttentionBoardEntry {
-  label?: string;
-  text: string;
-  taskId?: string;
-}
-
 /**
  * Parse the board half into individual cards.
  *
@@ -97,17 +104,21 @@ export function parseBoards(
     .map((chunk) => {
       const trimmed = chunk.trim();
       if (!trimmed) return null;
-      const m = BOARD_TASK.test(trimmed) ? null : trimmed.match(BOARD_LABEL);
+      const m = BOARD_TASK.test(trimmed) || /^\[icon:/i.test(trimmed)
+        ? null
+        : trimmed.match(BOARD_LABEL);
       let body = m ? trimmed.slice(m[0].length).trim() : trimmed;
       const target = body.match(BOARD_TASK);
       if (target) body = body.slice(target[0].length).trim();
       // A label with no body is not a card — drop it rather than render an empty one.
       const label = m?.[1]?.trim().toUpperCase();
       if (!body || (m && !label)) return null;
+      const statement = parseCardStatement(body);
+      if (!statement.text.trim()) return null;
       const taskId = target?.[1]?.trim();
       return {
         ...(label ? { label } : {}),
-        text: body,
+        ...statement,
         ...(taskId && taskIds.has(taskId) ? { taskId } : {}),
       };
     })

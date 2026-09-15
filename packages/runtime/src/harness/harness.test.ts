@@ -9,12 +9,12 @@ import type {
 import type { JournalSource } from './types.js';
 
 /** A fake executor that records the last input and returns canned output. */
-function fakeExecutor(): AgentExecutor & { last?: ExecutorRunInput } {
+function fakeExecutor(replyText = 'reply'): AgentExecutor & { last?: ExecutorRunInput } {
   const self: AgentExecutor & { last?: ExecutorRunInput } = {
     name: 'fake',
     async run(input) {
       self.last = input;
-      return { text: 'reply', sessionId: 's1', costUsd: 0.001 };
+      return { text: replyText, sessionId: 's1', costUsd: 0.001 };
     },
     async *runStream(input) {
       self.last = input;
@@ -78,6 +78,25 @@ test('askStream: streams executor events through the seam', async () => {
     seen.push(evt.type);
   }
   assert.deepEqual(seen, ['delta', 'done']);
+});
+
+test('attentionBoard: turns model-authored emphasis and icons into portable card runs', async () => {
+  const exec = fakeExecutor('[WORK] Your [icon:arrow] **next release** is close.');
+  const harness = createLucidHarness({ executor: exec, persona: PERSONA });
+  const reply = await harness.attentionBoard({
+    user: { name: 'Ankit', email: 'a@b.co' },
+    tasks: [],
+    now: new Date('2026-09-15T09:00:00Z'),
+  });
+  assert.match(exec.last!.userPrompt, /\*\*double stars\*\*/);
+  assert.match(exec.last!.userPrompt, /\[icon:name\]/);
+  assert.equal(reply.boards[0]?.text, 'Your next release is close.');
+  assert.deepEqual(reply.boards[0]?.segments, [
+    { text: 'Your ', emphasis: false },
+    { symbol: 'arrow' },
+    { text: 'next release', emphasis: true },
+    { text: ' is close.', emphasis: false },
+  ]);
 });
 
 test('journal: delegates to the configured source', async () => {

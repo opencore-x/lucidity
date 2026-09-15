@@ -585,6 +585,39 @@ test('pushed cards preserve task links while tolerating old or malformed entries
   client.close();
 });
 
+test('styled cards survive push and pull while invalid styles keep their plain text', async () => {
+  const pushes: unknown[] = [];
+  const pulls: unknown[] = [];
+  const { client, socket } = await makeClient({ onAttentionBoard: (boards) => pushes.push(boards) });
+  socket().open();
+  const styled = {
+    label: 'WORK',
+    text: 'Ship the release.',
+    taskId: 'task-1',
+    segments: [{ symbol: 'arrow' }, { text: 'Ship the release', emphasis: true }, { text: '.' }],
+  };
+  const boards = [
+    styled,
+    { text: 'Older card.' },
+    { text: 'Keep this text.', segments: [{ text: 'Replace it.' }] },
+    { text: 'Unknown icon.', segments: [{ symbol: 'future' }, { text: 'Unknown icon.' }] },
+  ];
+  const writtenAt = '2026-09-15T07:30:00.000Z';
+  socket().message({ type: 'attention_board', boards, writtenAt });
+  client.attention((reply) => pulls.push(reply), { refresh: true });
+  const requestId = JSON.parse(socket().sent.at(-1)!).id as string;
+  socket().message({ requestId, kind: 'attention', board: { boards, writtenAt } });
+  const expected = [
+    styled,
+    { text: 'Older card.' },
+    { text: 'Keep this text.' },
+    { text: 'Unknown icon.' },
+  ];
+  assert.deepEqual(pushes, [expected]);
+  assert.deepEqual(pulls, [{ boards: expected, writtenAt }]);
+  client.close();
+});
+
 // A board with no usable text is dropped rather than rendering an empty card, but its
 // siblings still land — one bad entry shouldn't cost the whole set.
 test('entries without text are dropped, the rest survive', async () => {

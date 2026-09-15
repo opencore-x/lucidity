@@ -1,13 +1,16 @@
-import type { Task } from '@lucidity/shared';
+import {
+  validatedCardSegments,
+  type AttentionBoardEntry,
+  type CardStatementSegment,
+  type StyledCardStatement,
+  type Task,
+} from '@lucidity/shared';
+export type { StyledCardStatement } from '@lucidity/shared';
 
-export type CardStatementSegment =
-  | { text: string; emphasis?: boolean }
-  | { symbol: 'sun' | 'clock' | 'check' };
-
-export interface StyledCardStatement {
-  /** The complete sentence for accessibility, without decorative symbols. */
-  text: string;
-  segments: CardStatementSegment[];
+/** Also validate persisted cards: an older app may read styles written by a newer one. */
+export function attentionCardStatement(board: AttentionBoardEntry): string | StyledCardStatement {
+  const segments = validatedCardSegments(board.text, board.segments);
+  return segments ? { text: board.text, segments } : board.text;
 }
 
 function statement(segments: CardStatementSegment[]): StyledCardStatement {

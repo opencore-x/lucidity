@@ -13,6 +13,8 @@
  * makes a card portable to a WidgetKit timeline entry later, where the host background is not
  * ours to choose.
  */
+import type { CardSymbol } from '@lucidity/shared';
+
 export const CARD_BG = '#1C1C1E';
 export const CARD_RADIUS = 28;
 /** Primary/secondary/tertiary text on the charcoal. */
@@ -32,7 +34,12 @@ export const CARD_SYMBOLS = {
   sun: { text: '\u2600\uFE0E\u00A0', color: '#C9BAF3' },
   clock: { text: '\u25F7\u00A0', color: '#E9C27A' },
   check: { text: '\u2713\u00A0', color: '#C9BAF3' },
-} as const;
+  sparkles: { text: '\u2726\u00A0', color: '#C9BAF3' },
+  arrow: { text: '\u2197\u00A0', color: '#C9BAF3' },
+  flag: { text: '\u2691\u00A0', color: '#E9C27A' },
+  heart: { text: '\u2661\u00A0', color: '#E9B3C8' },
+  bolt: { text: '\u26A1\uFE0E\u00A0', color: '#E9C27A' },
+} as const satisfies Record<CardSymbol, { text: string; color: string }>;
 
 export interface CardAction {
   label: string;

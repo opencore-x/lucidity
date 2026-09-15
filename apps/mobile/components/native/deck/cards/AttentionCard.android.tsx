@@ -2,6 +2,7 @@ import { CardShell } from '../CardShell';
 import { CardStatement } from '../CardStatement';
 import { useAttentionCardAction } from '@/hooks/useAttentionCardAction';
 import { useAttention } from '@/hooks/useAttention';
+import { attentionCardStatement } from '@/lib/dashboardCards';
 import type { DeckPage } from '../types';
 import type { AttentionBoardEntry } from '@/stores/attentionStore';
 
@@ -20,7 +21,7 @@ export function AttentionCard({
       eyebrow={board.label ?? 'Attention'}
       trailing={writtenAt ?? undefined}
       action={action}>
-      <CardStatement>{board.text}</CardStatement>
+      <CardStatement>{attentionCardStatement(board)}</CardStatement>
     </CardShell>
   );
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { validatedCardSegments } from '../cardStatement.js';
 import {
   SENDER_KINDS,
   HARNESS_REQUEST_KINDS,
@@ -531,6 +532,11 @@ export const AttentionBoardEntrySchema = z.object({
   text: z.string(),
   /** Existing task behind the card's Open task action. Older boards may have no target. */
   taskId: z.string().min(1).optional(),
+  /** Optional AI-authored runs. Unknown/invalid styles fall back to the plain text. */
+  segments: z.unknown().optional(),
+}).transform(({ segments: input, ...board }) => {
+  const segments = validatedCardSegments(board.text, input);
+  return { ...board, ...(segments ? { segments } : {}) };
 });
 
 export const AttentionBoardSchema = z.object({
