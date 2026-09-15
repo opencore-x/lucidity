@@ -12,6 +12,8 @@ export function useAttentionCardAction(taskId?: string): CardAction {
   const router = useRouter();
   const queryClient = useQueryClient();
   const openSheet = useSheetStore((s) => s.openSheet);
+  const taskIsPresented = useSheetStore((s) => s.isPresented && s.taskStack[0]?.id === taskId);
+  const opening = useRef(false);
   // Do not open a sheet over a different screen if the user navigates during the fetch.
   const focusGeneration = useRef(0);
   useFocusEffect(
@@ -25,21 +27,30 @@ export function useAttentionCardAction(taskId?: string): CardAction {
   const open = useMutation({
     mutationFn: async (id: string) => {
       if (pendingTaskDeletions.has(id)) throw new Error('This task has been deleted.');
-      return findTask(queryClient, id) ?? tasksApi.get(id);
+      const task = findTask(queryClient, id) ?? (await tasksApi.get(id));
+      if (pendingTaskDeletions.has(id)) throw new Error('This task has been deleted.');
+      return task;
     },
     retry: false,
     networkMode: 'always',
+    onSettled: () => {
+      opening.current = false;
+    },
   });
 
   return {
     label: taskId ? 'Open task' : 'View tasks',
-    pending: open.isPending,
+    // Keep the label steady through the handoff to the native sheet. Its supporting
+    // lists can finish loading there without turning this button back on underneath it.
+    pending: open.isPending || taskIsPresented,
     onPress: () => {
       if (!taskId) {
         router.push('/(tabs)/(search)');
         return;
       }
-      if (open.isPending) return;
+      // A ref also catches two native taps delivered before React renders pending state.
+      if (opening.current || useSheetStore.getState().isPresented) return;
+      opening.current = true;
       const generation = focusGeneration.current;
       open.mutate(taskId, {
         onSuccess: (task) => {
