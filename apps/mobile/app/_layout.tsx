@@ -215,6 +215,7 @@ function Routes() {
           <Stack.Screen name="standup/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="profile/edit/index" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="profile/edit/handle" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="github-connect" options={{ title: 'Connecting GitHub' }} />
         </Stack.Protected>
 
         {/* Screens outside the guards are accessible to everyone (e.g. not found).

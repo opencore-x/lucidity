@@ -1,5 +1,6 @@
 export * from './tasks.js';
 export * from './users.js';
+export * from './githubContributions.js';
 export * from './projects.js';
 export * from './milestones.js';
 export * from './comments.js';

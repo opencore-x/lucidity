@@ -1,3 +1,5 @@
+export * from './githubContributions.js';
+
 // Constants
 export { CARD_SYMBOL_NAMES, CardStatementSegmentSchema, validatedCardSegments } from './cardStatement.js';
 export type { CardSymbol, CardStatementSegment, StyledCardStatement } from './cardStatement.js';

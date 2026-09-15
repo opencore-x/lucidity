@@ -36,28 +36,36 @@ export function CardShell({
   eyebrow,
   trailing,
   action,
+  spacing = 20,
+  bottomPadding = CARD_BOTTOM_PADDING,
   children,
 }: {
   icon: string;
   eyebrow: string;
   trailing?: string;
   action: CardAction;
+  spacing?: number;
+  bottomPadding?: number;
   children: React.ReactNode;
 }) {
   return (
-    <View style={styles.card}>
+    <View style={[styles.card, { gap: spacing, paddingBottom: bottomPadding }]}>
       <View style={styles.eyebrowRow}>
         <SfIcon name={icon} size={13} color={CARD_FG_MUTED} />
         <Text style={styles.eyebrow} numberOfLines={1}>
           {eyebrow.toUpperCase()}
         </Text>
         <View style={styles.spacer} />
-        {trailing ? <Text style={styles.trailing}>{trailing}</Text> : null}
+        {trailing ? (
+          <Text style={styles.trailing} numberOfLines={1}>
+            {trailing}
+          </Text>
+        ) : null}
       </View>
       {children}
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={action.pending ? 'Opening task' : action.label}
+        accessibilityLabel={action.pending ? (action.pendingLabel ?? 'Opening task') : action.label}
         accessibilityState={{ disabled: !!action.pending, busy: !!action.pending }}
         disabled={action.pending}
         onPress={action.onPress}
@@ -67,7 +75,7 @@ export function CardShell({
           numberOfLines={1}
           adjustsFontSizeToFit
           minimumFontScale={0.8}>
-          {action.pending ? 'Opening…' : action.label}
+          {action.pending ? (action.pendingLabel ?? 'Opening…') : action.label}
         </Text>
         <SfIcon name="arrow.up.right" size={15} color={CARD_BG} />
       </Pressable>
@@ -88,7 +96,7 @@ const styles = StyleSheet.create({
   eyebrowRow: { flexDirection: 'row', alignItems: 'center', gap: 7, alignSelf: 'stretch' },
   eyebrow: { color: CARD_FG_MUTED, fontSize: 12, fontFamily: FONTS.semibold, flexShrink: 1 },
   spacer: { flex: 1 },
-  trailing: { color: CARD_FG_FAINT, fontSize: 12, fontFamily: FONTS.regular },
+  trailing: { color: CARD_FG_FAINT, fontSize: 12, fontFamily: FONTS.regular, flexShrink: 1 },
   action: {
     flexDirection: 'row',
     alignItems: 'center',

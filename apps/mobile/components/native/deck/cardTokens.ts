@@ -45,4 +45,5 @@ export interface CardAction {
   label: string;
   onPress: () => void;
   pending?: boolean;
+  pendingLabel?: string;
 }

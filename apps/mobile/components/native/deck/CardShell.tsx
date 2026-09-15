@@ -43,6 +43,8 @@ export function CardShell({
   eyebrow,
   trailing,
   action,
+  spacing = 20,
+  bottomPadding = CARD_BOTTOM_PADDING,
   children,
 }: {
   icon: SFSymbol;
@@ -51,14 +53,16 @@ export function CardShell({
   /** Optional right-aligned eyebrow text — a timestamp, a count. */
   trailing?: string;
   action: CardAction;
+  spacing?: number;
+  bottomPadding?: number;
   children: React.ReactNode;
 }) {
   return (
     <VStack
       alignment="leading"
-      spacing={20}
+      spacing={spacing}
       modifiers={[
-        padding({ top: CARD_PADDING, horizontal: CARD_PADDING, bottom: CARD_BOTTOM_PADDING }),
+        padding({ top: CARD_PADDING, horizontal: CARD_PADDING, bottom: bottomPadding }),
         frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: 'topLeading' }),
         background(
           CARD_BG,
@@ -77,7 +81,9 @@ export function CardShell({
         </Text>
         <Spacer />
         {trailing ? (
-          <Text modifiers={[font({ size: 12 }), foregroundStyle(CARD_FG_FAINT)]}>{trailing}</Text>
+          <Text modifiers={[font({ size: 12 }), foregroundStyle(CARD_FG_FAINT), lineLimit(1)]}>
+            {trailing}
+          </Text>
         ) : null}
       </HStack>
       {children}
@@ -86,7 +92,9 @@ export function CardShell({
         modifiers={[
           buttonStyle('plain'),
           disabled(action.pending ?? false),
-          accessibilityLabel(action.pending ? 'Opening task' : action.label),
+          accessibilityLabel(
+            action.pending ? (action.pendingLabel ?? 'Opening task') : action.label
+          ),
         ]}>
         <HStack
           spacing={12}
@@ -102,7 +110,7 @@ export function CardShell({
               lineLimit(1),
               minimumScaleFactor(0.8),
             ]}>
-            {action.pending ? 'Opening…' : action.label}
+            {action.pending ? (action.pendingLabel ?? 'Opening…') : action.label}
           </Text>
           <Image systemName="arrow.up.right" size={15} color={CARD_BG} />
         </HStack>
