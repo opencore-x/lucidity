@@ -1,16 +1,11 @@
-import { StyleSheet, Text, View } from 'react-native';
-import { CardShell, CARD_FG } from '../CardShell';
+import { CardShell } from '../CardShell';
+import { CardStatement } from '../CardStatement';
+import { useAttentionCardAction } from '@/hooks/useAttentionCardAction';
 import { useAttention } from '@/hooks/useAttention';
 import type { DeckPage } from '../types';
 import type { AttentionBoardEntry } from '@/stores/attentionStore';
 
-/**
- * Android twin of the attention board. `CardShell` resolves to its own Android twin through
- * the same relative import, so only the SwiftUI Text and Spacer need replacing here.
- *
- * `lineSpacing(5)` on iOS becomes `lineHeight: 16 + 5`. React Native's lineHeight is the whole
- * line box rather than the gap added between lines, so it has to include the font size.
- */
+/** Lucid's short summary, cached on device, with an action for the task it refers to. */
 export function AttentionCard({
   board,
   writtenAt,
@@ -18,13 +13,14 @@ export function AttentionCard({
   board: AttentionBoardEntry;
   writtenAt: string | null;
 }) {
+  const action = useAttentionCardAction(board.taskId);
   return (
     <CardShell
       icon="sparkles"
       eyebrow={board.label ?? 'Attention'}
-      trailing={writtenAt ?? undefined}>
-      <Text style={styles.body}>{board.text}</Text>
-      <View style={styles.spacer} />
+      trailing={writtenAt ?? undefined}
+      action={action}>
+      <CardStatement>{board.text}</CardStatement>
     </CardShell>
   );
 }
@@ -37,8 +33,3 @@ export function useAttentionPages(): DeckPage[] {
     render: () => <AttentionCard board={board} writtenAt={writtenAt} />,
   }));
 }
-
-const styles = StyleSheet.create({
-  body: { color: CARD_FG, fontSize: 16, fontWeight: '500', lineHeight: 21, alignSelf: 'stretch' },
-  spacer: { flex: 1 },
-});

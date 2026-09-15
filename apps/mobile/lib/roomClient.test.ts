@@ -561,6 +561,30 @@ test('an unsolicited attention board reaches the callback', async () => {
   client.close();
 });
 
+test('pushed cards preserve task links while tolerating old or malformed entries', async () => {
+  const got: unknown[] = [];
+  const { client, socket } = await makeClient({ onAttentionBoard: (boards) => got.push(boards) });
+  socket().open();
+  socket().message({
+    type: 'attention_board',
+    boards: [
+      null,
+      { label: 'WORK', text: 'Ship it.', taskId: 'task-1' },
+      { text: 'Older card.' },
+      { text: 'No target.', taskId: 42 },
+      { text: 'Blank target.', taskId: ' ' },
+    ],
+    writtenAt: '2026-09-15T07:30:00.000Z',
+  });
+  assert.deepEqual(got, [[
+    { label: 'WORK', text: 'Ship it.', taskId: 'task-1' },
+    { text: 'Older card.' },
+    { text: 'No target.' },
+    { text: 'Blank target.' },
+  ]]);
+  client.close();
+});
+
 // A board with no usable text is dropped rather than rendering an empty card, but its
 // siblings still land — one bad entry shouldn't cost the whole set.
 test('entries without text are dropped, the rest survive', async () => {
@@ -655,11 +679,11 @@ test('an attention response resolves its pending request', async () => {
   socket().message({
     requestId: id,
     kind: 'attention',
-    board: { boards: [{ label: 'WORK', text: 'Ship it.' }], writtenAt: '2026-07-20T09:00:00.000Z' },
+    board: { boards: [{ label: 'WORK', text: 'Ship it.', taskId: 'task-1' }], writtenAt: '2026-07-20T09:00:00.000Z' },
   });
 
   assert.deepEqual(got, [
-    { boards: [{ label: 'WORK', text: 'Ship it.' }], writtenAt: '2026-07-20T09:00:00.000Z' },
+    { boards: [{ label: 'WORK', text: 'Ship it.', taskId: 'task-1' }], writtenAt: '2026-07-20T09:00:00.000Z' },
   ]);
   client.close();
 });

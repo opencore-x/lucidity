@@ -1,7 +1,28 @@
 import * as React from 'react';
-import { VStack, HStack, Text, Image, Spacer } from '@expo/ui/swift-ui';
-import { font, foregroundStyle, padding, frame, background, shapes } from '@/lib/ui/modifiers';
-import { CARD_BG, CARD_RADIUS, CARD_FG_MUTED, CARD_FG_FAINT } from './cardTokens';
+import { VStack, HStack, Text, Image, Spacer, Button } from '@expo/ui/swift-ui';
+import {
+  font,
+  foregroundStyle,
+  padding,
+  frame,
+  background,
+  shapes,
+  buttonStyle,
+  disabled,
+  accessibilityLabel,
+  lineLimit,
+  minimumScaleFactor,
+} from '@/lib/ui/modifiers';
+import {
+  CARD_BG,
+  CARD_RADIUS,
+  CARD_FG,
+  CARD_FG_MUTED,
+  CARD_FG_FAINT,
+  CARD_PADDING,
+  CARD_BOTTOM_PADDING,
+  type CardAction,
+} from './cardTokens';
 
 /**
  * The charcoal surface every Deck card sits on, plus the small eyebrow row (icon + label)
@@ -21,6 +42,7 @@ export function CardShell({
   icon,
   eyebrow,
   trailing,
+  action,
   children,
 }: {
   icon: SFSymbol;
@@ -28,15 +50,16 @@ export function CardShell({
   eyebrow: string;
   /** Optional right-aligned eyebrow text — a timestamp, a count. */
   trailing?: string;
+  action: CardAction;
   children: React.ReactNode;
 }) {
   return (
     <VStack
       alignment="leading"
-      spacing={14}
+      spacing={20}
       modifiers={[
+        padding({ top: CARD_PADDING, horizontal: CARD_PADDING, bottom: CARD_BOTTOM_PADDING }),
         frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: 'topLeading' }),
-        padding({ all: 22 }),
         background(
           CARD_BG,
           shapes.roundedRectangle({ cornerRadius: CARD_RADIUS, roundedCornerStyle: 'continuous' })
@@ -44,7 +67,12 @@ export function CardShell({
       ]}>
       <HStack spacing={7} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
         <Image systemName={icon} size={13} color={CARD_FG_MUTED} />
-        <Text modifiers={[font({ size: 12, weight: 'semibold' }), foregroundStyle(CARD_FG_MUTED)]}>
+        <Text
+          modifiers={[
+            font({ size: 12, weight: 'semibold' }),
+            foregroundStyle(CARD_FG_MUTED),
+            lineLimit(1),
+          ]}>
           {eyebrow.toUpperCase()}
         </Text>
         <Spacer />
@@ -53,6 +81,32 @@ export function CardShell({
         ) : null}
       </HStack>
       {children}
+      <Button
+        onPress={action.onPress}
+        modifiers={[
+          buttonStyle('plain'),
+          disabled(action.pending ?? false),
+          accessibilityLabel(action.pending ? 'Opening task' : action.label),
+        ]}>
+        <HStack
+          spacing={12}
+          modifiers={[
+            padding({ horizontal: 20, vertical: 12 }),
+            frame({ minHeight: 48 }),
+            background(CARD_FG, shapes.capsule()),
+          ]}>
+          <Text
+            modifiers={[
+              font({ size: 15, weight: 'semibold' }),
+              foregroundStyle(CARD_BG),
+              lineLimit(1),
+              minimumScaleFactor(0.8),
+            ]}>
+            {action.pending ? 'Opening…' : action.label}
+          </Text>
+          <Image systemName="arrow.up.right" size={15} color={CARD_BG} />
+        </HStack>
+      </Button>
     </VStack>
   );
 }

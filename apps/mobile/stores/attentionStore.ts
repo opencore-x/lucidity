@@ -1,6 +1,9 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import * as SecureStore from 'expo-secure-store';
+import type { AttentionBoardEntry } from '@lucidity/shared';
+
+export type { AttentionBoardEntry } from '@lucidity/shared';
 
 // expo-secure-store adapter for zustand's persist middleware (async getItem/setItem).
 const secureStorage = {
@@ -8,13 +11,6 @@ const secureStorage = {
   setItem: (name: string, value: string) => SecureStore.setItemAsync(name, value),
   removeItem: (name: string) => SecureStore.deleteItemAsync(name),
 };
-
-export interface AttentionBoardEntry {
-  /** Short all-caps eyebrow ("WORK"). Absent → the card falls back to ATTENTION. */
-  label?: string;
-  text: string;
-  taskId?: string;
-}
 
 interface AttentionState {
   /** The boards Lucid last wrote. Empty until it has written any on this device. */

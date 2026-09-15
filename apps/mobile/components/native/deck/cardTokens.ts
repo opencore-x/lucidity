@@ -19,3 +19,15 @@ export const CARD_RADIUS = 28;
 export const CARD_FG = '#FFFFFF';
 export const CARD_FG_MUTED = 'rgba(255,255,255,0.62)';
 export const CARD_FG_FAINT = 'rgba(255,255,255,0.38)';
+export const CARD_PADDING = 24;
+// Leave the native page dots their own space below the action.
+export const CARD_BOTTOM_PADDING = 44;
+export const CARD_TEXT_SIZE = 34;
+export const CARD_TEXT_LINES = 8;
+export const CARD_TEXT_MIN_SCALE = 0.75;
+
+export interface CardAction {
+  label: string;
+  onPress: () => void;
+  pending?: boolean;
+}

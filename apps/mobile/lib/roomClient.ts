@@ -20,6 +20,7 @@ import type {
   ConfigResponse,
   VoiceDiagReportRequest,
   MessageWithAuthor,
+  AttentionBoardEntry,
 } from '@lucidity/shared';
 import { FlightRecorder, type TurnRecord, type FlightRecorderStore } from './flightRecorder';
 
@@ -215,7 +216,7 @@ export interface AskCallbacks {
   /** Reply to an `attention` pull (#320). Null when the daemon has nothing and couldn't
    *  compose — keep whatever is cached rather than clearing the Deck. */
   onAttention?: (
-    reply: { boards: { label?: string; text: string }[]; writtenAt: string } | null
+    reply: { boards: AttentionBoardEntry[]; writtenAt: string } | null
   ) => void;
   /** The conductor produced (or, on a `run`, re-emitted with a parentTaskId) a fan-out plan.
    *  Subscribe each worker's stream here via {@link RoomClient.subscribeWorker}. */
@@ -284,7 +285,7 @@ export interface RoomClientOptions {
   onDiag?: (e: RoomDiagEvent) => void;
   /** The daemon pushed new attention boards for the Dashboard (#320). Unsolicited — they arrive
    *  whenever Lucid composes them, not in reply to a request, so this can't go through `pending`. */
-  onAttentionBoard?: (boards: { label?: string; text: string }[], writtenAt: string) => void;
+  onAttentionBoard?: (boards: AttentionBoardEntry[], writtenAt: string) => void;
   /** The daemon pushed a fresh repo list (#121 follow-up) — unsolicited, when the Mac's checkout
    *  moved — so the header's branch updates without waiting for the next `repos` poll. */
   onReposPush?: (repos: RepoRow[]) => void;
@@ -1364,12 +1365,16 @@ export class LucidRoomClient {
     if (msg.type === 'attention_board') {
       const boards = Array.isArray(msg.boards)
         ? (msg.boards as unknown[]).flatMap((b) => {
-            const entry = b as { label?: unknown; text?: unknown };
+            if (!b || typeof b !== 'object') return [];
+            const entry = b as { label?: unknown; text?: unknown; taskId?: unknown };
             if (typeof entry.text !== 'string' || !entry.text) return [];
             return [
               {
                 text: entry.text,
                 ...(typeof entry.label === 'string' ? { label: entry.label } : {}),
+                ...(typeof entry.taskId === 'string' && entry.taskId.trim()
+                  ? { taskId: entry.taskId.trim() }
+                  : {}),
               },
             ];
           })

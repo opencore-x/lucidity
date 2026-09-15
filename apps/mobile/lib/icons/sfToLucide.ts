@@ -44,6 +44,7 @@ const MAP: Record<string, LucideIcon> = {
   'arrow.down': Lucide.ArrowDown,
   'arrow.down.circle': Lucide.ArrowDownCircle,
   'arrow.up.circle.fill': Lucide.ArrowUpCircle,
+  'arrow.up.right': Lucide.ArrowUpRight,
   'arrow.right.to.line': Lucide.ArrowRightToLine,
   'line.3.horizontal': Lucide.Menu,
   ellipsis: Lucide.Ellipsis,
