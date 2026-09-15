@@ -40,8 +40,9 @@ import { EditableField } from '@/components/native/EditableField';
 import { useRequestSheetStore } from '@/stores/requestSheetStore';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { parseRequest } from '@/lib/procurement/parseRequest';
-import { useCreateRequest, useUpdateRequest } from '@/hooks/useRequests';
+import { useCreateRequest, useRequests, useUpdateRequest } from '@/hooks/useRequests';
 import { useProjects } from '@/hooks/useProjects';
+import { RequestAssigneeMenu } from './request-assignee-menu';
 import { REQUEST_STATUS_LABELS } from '@lucidity/shared';
 import type { CreateRequest } from '@lucidity/shared';
 
@@ -80,12 +81,14 @@ export function GlobalRequestSheet() {
   const { data: allProjects = [] } = useProjects();
   const createRequest = useCreateRequest(organizationId ?? undefined);
   const updateRequest = useUpdateRequest(organizationId ?? undefined);
+  const { data: requests } = useRequests(isPresented ? (organizationId ?? undefined) : undefined);
+  // Keep the assignment live without resetting unsaved form fields from the opening snapshot.
+  const currentRequest = requests?.find((request) => request.id === existing?.id) ?? existing;
 
   // Only projects in this org can be the "for" — the server refuses anything else,
   // and offering a choice that will be rejected is worse than not offering it.
   const orgProjects = React.useMemo(
-    () =>
-      allProjects.filter((p) => p.organizationId === organizationId && !p.isArchived),
+    () => allProjects.filter((p) => p.organizationId === organizationId && !p.isArchived),
     [allProjects, organizationId]
   );
 
@@ -139,7 +142,7 @@ export function GlobalRequestSheet() {
     (spoken: string) => {
       const parsed = parseRequest(
         spoken,
-        orgProjects.map((p) => ({ id: p.id, name: p.name, key: p.key })),
+        orgProjects.map((p) => ({ id: p.id, name: p.name, key: p.key }))
       );
       if (parsed.title) setTitle((t) => (t.trim() ? `${t} ${parsed.title}` : parsed.title));
       if (parsed.quantity != null) setQuantity((q) => (q.trim() ? q : String(parsed.quantity)));
@@ -148,7 +151,7 @@ export function GlobalRequestSheet() {
       }
       if (parsed.neededBy) setNeededBy((cur) => cur ?? parsed.neededBy);
     },
-    [orgProjects],
+    [orgProjects]
   );
 
   const voice = useVoiceInput({
@@ -278,8 +281,7 @@ export function GlobalRequestSheet() {
               </Button>
             </HStack>
 
-            <List
-              modifiers={[listStyle('insetGrouped'), scrollDismissesKeyboard('interactively')]}>
+            <List modifiers={[listStyle('insetGrouped'), scrollDismissesKeyboard('interactively')]}>
               <Section
                 title="What"
                 footer={
@@ -320,8 +322,8 @@ export function GlobalRequestSheet() {
                 title="For"
                 footer={
                   <Text>
-                    Which job this is for, so the cost lands somewhere. Leave it off for
-                    anything that is just for the office.
+                    Which job this is for, so the cost lands somewhere. Leave it off for anything
+                    that is just for the office.
                   </Text>
                 }>
                 <HStack spacing={12}>
@@ -385,8 +387,8 @@ export function GlobalRequestSheet() {
                 title="Anything else"
                 footer={
                   <Text>
-                    Private hides it from the rest of the organization. Whoever ends up
-                    buying it can still see it.
+                    Private hides it from the rest of the organization. Whoever ends up buying it
+                    can still see it.
                   </Text>
                 }>
                 <EditableField
@@ -405,11 +407,23 @@ export function GlobalRequestSheet() {
                 />
               </Section>
 
-              {existing ? (
+              {currentRequest ? (
                 <Section title="Where it is">
+                  <HStack spacing={12}>
+                    <Image
+                      systemName="person"
+                      size={15}
+                      color={MUTED}
+                      modifiers={[frame({ width: 22, alignment: 'center' })]}
+                    />
+                    <Text>Assignee</Text>
+                    <Spacer />
+                    <RequestAssigneeMenu request={currentRequest} />
+                  </HStack>
                   <Text modifiers={[foregroundStyle(MUTED)]}>
                     {REQUEST_STATUS_LABELS[
-                      (existing.task.status ?? 'pending') as keyof typeof REQUEST_STATUS_LABELS
+                      (currentRequest.task.status ??
+                        'pending') as keyof typeof REQUEST_STATUS_LABELS
                     ] ?? 'Raised'}
                   </Text>
                 </Section>

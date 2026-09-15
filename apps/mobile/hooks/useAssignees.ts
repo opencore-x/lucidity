@@ -26,13 +26,19 @@ export type Assignee = {
  * and a picker would be noise.
  */
 export function useAssignees(project: Project | undefined): Assignee[] {
-  const { data: me } = useMe();
-  const { data: projectMembers = [] } = useProjectMembers(project?.id);
-  const { data: orgMembers = [] } = useOrganizationMembers(
-    project?.organizationId ?? undefined
-  );
+  return useAssigneeOptions(project).assignees;
+}
 
-  return React.useMemo(() => {
+/** The same candidates, with loading/retry state for menus opened from a list. */
+export function useAssigneeOptions(project: Project | undefined) {
+  const meQuery = useMe();
+  const projectMembersQuery = useProjectMembers(project?.id);
+  const orgMembersQuery = useOrganizationMembers(project?.organizationId ?? undefined);
+  const { data: me } = meQuery;
+  const { data: projectMembers = [] } = projectMembersQuery;
+  const { data: orgMembers = [] } = orgMembersQuery;
+
+  const assignees = React.useMemo(() => {
     if (!project) return [];
 
     const byId = new Map<string, Assignee>();
@@ -80,4 +86,16 @@ export function useAssignees(project: Project | undefined): Assignee[] {
 
     return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [project, projectMembers, orgMembers, me]);
+
+  return {
+    assignees,
+    isLoading: meQuery.isLoading || projectMembersQuery.isLoading || orgMembersQuery.isLoading,
+    isError: meQuery.isError || projectMembersQuery.isError || orgMembersQuery.isError,
+    refetch: () =>
+      Promise.all([
+        meQuery.refetch(),
+        ...(project ? [projectMembersQuery.refetch()] : []),
+        ...(project?.organizationId ? [orgMembersQuery.refetch()] : []),
+      ]),
+  };
 }
