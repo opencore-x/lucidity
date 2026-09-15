@@ -18,7 +18,8 @@ swipes remain available for changing Deck cards.
    and the user's contribution visibility settings (`read:user` is needed for
    private/internal contribution inclusion).
 
-The OAuth return URL is `lucidity://github-connect`. It is intercepted by Expo's
+Register `lucidity://github-connect` as an allowed native return URL in that Clerk
+instance, alongside the existing sign-in return URLs. It is intercepted by Expo's
 authentication browser; the route also handles a cold-start return.
 
 ## Refresh behavior

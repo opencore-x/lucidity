@@ -54,8 +54,10 @@ connections** and enable Apple, Google, and GitHub for sign-up and sign-in.
 Development can use Clerk's shared provider credentials; Production needs custom
 credentials. See [Clerk's social connection setup](https://clerk.com/docs/guides/configure/auth-strategies/social-connections/overview).
 
-Keep both native return URLs registered: `lucidity://` (iOS) and
-`lucidity://sso-callback` (Android). Reload the app after changing a connection so
+Keep the native return URLs registered: `lucidity://` (iOS sign-in),
+`lucidity://sso-callback` (Android sign-in), and `lucidity://github-connect`
+(Dashboard account linking). See [GitHub card setup](../../docs/github-contribution-deck.md)
+for the API migration and refresh behavior. Reload the app after changing a connection so
 Clerk refreshes its settings. Check both an existing account and a new sign-up on
 a device: reaching GitHub's authorization page verifies the provider handoff,
 while returning to a signed-in Lucidity screen verifies the complete flow.
