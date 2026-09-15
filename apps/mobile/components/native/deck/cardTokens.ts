@@ -25,6 +25,14 @@ export const CARD_BOTTOM_PADDING = 44;
 export const CARD_TEXT_SIZE = 34;
 export const CARD_TEXT_LINES = 8;
 export const CARD_TEXT_MIN_SCALE = 0.75;
+export const CARD_SYMBOL_SIZE = 29;
+// Text-presentation glyphs flow and scale with the sentence on both platforms.
+// A nonbreaking space keeps each decorative symbol beside the words it introduces.
+export const CARD_SYMBOLS = {
+  sun: { text: '\u2600\uFE0E\u00A0', color: '#C9BAF3' },
+  clock: { text: '\u25F7\u00A0', color: '#E9C27A' },
+  check: { text: '\u2713\u00A0', color: '#C9BAF3' },
+} as const;
 
 export interface CardAction {
   label: string;

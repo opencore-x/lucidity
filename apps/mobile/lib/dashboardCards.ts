@@ -1,7 +1,24 @@
 import type { Task } from '@lucidity/shared';
 
+export type CardStatementSegment =
+  | { text: string; emphasis?: boolean }
+  | { symbol: 'sun' | 'clock' | 'check' };
+
+export interface StyledCardStatement {
+  /** The complete sentence for accessibility, without decorative symbols. */
+  text: string;
+  segments: CardStatementSegment[];
+}
+
+function statement(segments: CardStatementSegment[]): StyledCardStatement {
+  return {
+    text: segments.map((segment) => ('text' in segment ? segment.text : '')).join(''),
+    segments,
+  };
+}
+
 /** Use the Today screen's date buckets, excluding completed tasks and tomorrow. */
-export function todayCardStatement(tasks: readonly Task[], todayEnd: Date): string {
+export function todayCardStatement(tasks: readonly Task[], todayEnd: Date): StyledCardStatement {
   const todayStart = new Date(todayEnd);
   todayStart.setDate(todayStart.getDate() - 1);
   let due = 0;
@@ -13,8 +30,32 @@ export function todayCardStatement(tasks: readonly Task[], todayEnd: Date): stri
     if (date < todayStart) overdue += 1;
     else due += 1;
   }
-  if (!due && !overdue) return 'Nothing due today. A little breathing room.';
+  if (!due && !overdue)
+    return statement([
+      { symbol: 'check' },
+      { text: 'Nothing due today.', emphasis: true },
+      { text: ' A little breathing room.' },
+    ]);
   if (!due)
-    return `You have ${overdue} overdue ${overdue === 1 ? 'task' : 'tasks'} to catch up on.`;
-  return `You have ${due} ${due === 1 ? 'task' : 'tasks'} due today${overdue ? ` and ${overdue} overdue` : ''}.`;
+    return statement([
+      { text: 'You have ' },
+      { symbol: 'clock' },
+      { text: `${overdue} overdue ${overdue === 1 ? 'task' : 'tasks'}`, emphasis: true },
+      { text: ' to catch up on.' },
+    ]);
+  return statement([
+    { text: 'You have ' },
+    { symbol: 'sun' },
+    { text: `${due} ${due === 1 ? 'task' : 'tasks'}`, emphasis: true },
+    { text: ' due ' },
+    { text: 'today', emphasis: true },
+    ...(overdue
+      ? [
+          { text: ' and ' },
+          { symbol: 'clock' as const },
+          { text: `${overdue} overdue`, emphasis: true },
+        ]
+      : []),
+    { text: '.' },
+  ]);
 }

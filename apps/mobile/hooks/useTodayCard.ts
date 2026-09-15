@@ -1,11 +1,11 @@
 import { useMemo } from 'react';
 import { useRouter } from 'expo-router';
 import { useTasks } from '@/hooks/useTasks';
-import { todayCardStatement } from '@/lib/dashboardCards';
+import { todayCardStatement, type StyledCardStatement } from '@/lib/dashboardCards';
 import type { CardAction } from '@/components/native/deck/cardTokens';
 
 /** One query and the same wording on both platforms. */
-export function useTodayCard(): { statement: string; action: CardAction } {
+export function useTodayCard(): { statement: string | StyledCardStatement; action: CardAction } {
   const router = useRouter();
   const todayEnd = useMemo(() => {
     const now = new Date();

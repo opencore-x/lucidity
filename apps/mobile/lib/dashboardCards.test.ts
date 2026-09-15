@@ -17,22 +17,22 @@ test('Today card uses local midnight boundaries and excludes completed or undate
     task(new Date('invalid')),
     task(new Date(2026, 8, 14), 'completed'),
   ];
-  assert.equal(todayCardStatement(tasks, end), 'You have 2 tasks due today and 1 overdue.');
+  assert.equal(todayCardStatement(tasks, end).text, 'You have 2 tasks due today and 1 overdue.');
 });
 
 test('an overdue-only day never reads as clear', () => {
   const overdue = task(new Date(2026, 8, 14));
-  assert.equal(todayCardStatement([overdue], end), 'You have 1 overdue task to catch up on.');
+  assert.equal(todayCardStatement([overdue], end).text, 'You have 1 overdue task to catch up on.');
   assert.equal(
-    todayCardStatement([overdue, overdue], end),
+    todayCardStatement([overdue, overdue], end).text,
     'You have 2 overdue tasks to catch up on.'
   );
 });
 
 test('one due task and an empty day read naturally', () => {
   assert.equal(
-    todayCardStatement([task(new Date(2026, 8, 15))], end),
+    todayCardStatement([task(new Date(2026, 8, 15))], end).text,
     'You have 1 task due today.'
   );
-  assert.equal(todayCardStatement([], end), 'Nothing due today. A little breathing room.');
+  assert.equal(todayCardStatement([], end).text, 'Nothing due today. A little breathing room.');
 });
