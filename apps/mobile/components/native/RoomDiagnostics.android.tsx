@@ -239,7 +239,7 @@ export function RoomDiagnostics({
               it says "this dismisses downward" better than a border does. */}
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
           <View style={styles.header}>
-            <Text style={[styles.title, { color: fg }]}>Room diagnostics</Text>
+            <Text style={[styles.title, { color: fg }]}>Room health</Text>
             <View style={styles.headerActions}>
               {/* Send the recorder to the Mac (#314): paper plane → checkmark once written.
                   `paperplane.fill` rather than iOS's `paperplane`, which has no Android icon and
