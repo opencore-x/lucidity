@@ -56,6 +56,7 @@ const MAP: Record<string, LucideIcon> = {
   'xmark.circle.fill': Lucide.CircleX,
   'circle.fill': Lucide.Circle,
   'exclamationmark.circle': Lucide.CircleAlert,
+  'info.circle': Lucide.Info,
   'exclamationmark.triangle.fill': Lucide.TriangleAlert,
 
   // actions

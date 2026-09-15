@@ -215,6 +215,21 @@ function Routes() {
           <Stack.Screen name="standup/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="profile/edit/index" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="profile/edit/handle" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="card-studio" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="habits" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="focus" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="weekly-review" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen
+            name="card-info"
+            options={{
+              title: 'About this card',
+              presentation: 'formSheet',
+              sheetAllowedDetents: [0.75, 1],
+              sheetGrabberVisible: true,
+              headerLargeTitle: false,
+              headerTransparent: false,
+            }}
+          />
           <Stack.Screen name="github-connect" options={{ title: 'Connecting GitHub' }} />
         </Stack.Protected>
 

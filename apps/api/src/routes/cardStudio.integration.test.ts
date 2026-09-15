@@ -1,0 +1,251 @@
+import { before, beforeEach, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Hono } from 'hono';
+import { uuidv7 } from 'uuidv7';
+import {
+  studioLocalDate,
+  studioWeek,
+  shiftStudioDate,
+  StudioSnapshotSchema,
+  WeeklyReviewSchema,
+} from '@lucidity/shared';
+import { as, ALICE, BOB, hasDb, setTestEnv, resetDatabase } from '../test/harness.js';
+import { isAppError } from '../lib/errors.js';
+
+describe(
+  'Card Studio account data and real migrations',
+  { skip: !hasDb && 'set TEST_DATABASE_URL' },
+  () => {
+    let db: (typeof import('../lib/db.js'))['db'];
+    let schema: typeof import('@lucidity/db');
+    let app: Hono;
+    before(async () => {
+      setTestEnv();
+      db = (await import('../lib/db.js')).db;
+      schema = await import('@lucidity/db');
+      app = new Hono();
+      // API-key requests use the real key verifier. Requests without a key have
+      // the same signed-out Clerk context the application's middleware supplies.
+      app.use('*', async (c, next) => {
+        c.set('clerkAuth', (() => null) as unknown as typeof c.var.clerkAuth);
+        await next();
+      });
+      app.onError((error, c) => {
+        if (isAppError(error)) return c.json({ error: error.message }, error.statusCode);
+        console.error(error);
+        return c.json({ error: String(error) }, 500);
+      });
+      app.route('/api/card-studio', (await import('./cardStudio.js')).default);
+    });
+    beforeEach(async () =>
+      resetDatabase(db as unknown as { execute: (query: string) => Promise<unknown> })
+    );
+    const root = '/api/card-studio';
+
+    test('authentication and task access are required for writes', async () => {
+      assert.equal((await app.request(root)).status, 401);
+      const taskId = uuidv7();
+      await db.insert(schema.tasks).values({ id: taskId, userId: BOB.id, title: 'Private task' });
+      const alice = as(app, ALICE);
+      const denied = await alice('POST', root + '/focus', { id: uuidv7(), minutes: 25, taskId });
+      assert.ok(denied.status === 403 || denied.status === 404);
+      assert.equal((await alice('GET', root)).body.focus.active, null);
+      assert.equal(
+        (await alice('PATCH', root + '/preferences', { type: 'add', id: 'unknown' })).status,
+        400
+      );
+    });
+
+    test('concurrent preference edits merge, removal preserves data, and accounts stay separate', async () => {
+      const alice = as(app, ALICE),
+        bob = as(app, BOB);
+      const initial = await alice('GET', root);
+      assert.equal(initial.status, 200);
+      assert.ok(StudioSnapshotSchema.safeParse(initial.body).success);
+      const results = await Promise.all([
+        alice('PATCH', root + '/preferences', { type: 'add', id: 'habits' }),
+        alice('PATCH', root + '/preferences', { type: 'add', id: 'focus' }),
+        alice('PATCH', root + '/preferences', {
+          type: 'style',
+          id: 'habits',
+          style: 'glance',
+        }),
+      ]);
+      results.forEach((result) => assert.equal(result.status, 200));
+      const prefs = (await alice('GET', root)).body.preferences;
+      assert.ok(prefs.order.includes('habits') && prefs.order.includes('focus'));
+      assert.equal(prefs.styles.habits, 'glance');
+      await alice('POST', root + '/habits', {
+        name: 'Read',
+        goal: '20 minutes',
+      });
+      await alice('PATCH', root + '/preferences', {
+        type: 'remove',
+        id: 'habits',
+      });
+      const removed = (await alice('GET', root)).body;
+      assert.equal(removed.habits.length, 1);
+      assert.ok(!removed.preferences.order.includes('habits'));
+      const other = (await bob('GET', root)).body;
+      assert.deepEqual(other.preferences.order, ['attention', 'today', 'github']);
+      assert.equal(other.habits.length, 0);
+    });
+    test('habit check-ins are idempotent and cannot read or modify another account', async () => {
+      const alice = as(app, ALICE),
+        bob = as(app, BOB);
+      const habit = await alice('POST', root + '/habits', {
+        name: 'Read',
+        goal: '20 minutes',
+      });
+      assert.equal(habit.status, 201);
+      const path = `${root}/habits/${habit.body.id}`;
+      const day = studioLocalDate(new Date(), 'Asia/Kolkata');
+      const body = { day, timeZone: 'Asia/Kolkata', checked: true };
+      assert.equal((await alice('PUT', path + '/check-in', body)).status, 204);
+      assert.equal((await alice('PUT', path + '/check-in', body)).status, 204);
+      assert.deepEqual(
+        (await alice('GET', root + '?timeZone=Asia%2FKolkata')).body.habits[0].days,
+        [day]
+      );
+      assert.equal((await bob('PUT', path + '/check-in', body)).status, 404);
+      assert.equal((await bob('PATCH', path, { name: 'Stolen' })).status, 404);
+      assert.equal(
+        (
+          await alice('PUT', path + '/check-in', {
+            ...body,
+            day: shiftStudioDate(day, 1),
+          })
+        ).status,
+        400
+      );
+      assert.equal(
+        (await alice('PUT', path + '/check-in', { ...body, day: '2026-02-30' })).status,
+        400
+      );
+      await alice('PATCH', path, { archived: true });
+      await alice('PATCH', path, { archived: false });
+      assert.deepEqual(
+        (await alice('GET', root + '?timeZone=Asia%2FKolkata')).body.habits[0].days,
+        [day]
+      );
+    });
+    test('one active focus session per account, repeatable actions and secure ownership', async () => {
+      const alice = as(app, ALICE),
+        bob = as(app, BOB);
+      const ids = [uuidv7(), uuidv7()];
+      const starts = await Promise.all(
+        ids.map((id) => alice('POST', root + '/focus', { id, minutes: 25 }))
+      );
+      assert.deepEqual(starts.map((res) => res.status).sort(), [201, 409]);
+      const session = starts.find((res) => res.status === 201)!.body;
+      assert.equal(
+        (await alice('POST', root + '/focus', { id: session.id, minutes: 25 })).status,
+        200
+      );
+      assert.equal(
+        (await bob('PATCH', `${root}/focus/${session.id}`, { action: 'end' })).status,
+        404
+      );
+      await db
+        .update(schema.focusSessions)
+        .set({ resumedAt: new Date(Date.now() - 65_000) })
+        .where(schema.eq(schema.focusSessions.id, session.id));
+      const pause = await alice('PATCH', `${root}/focus/${session.id}`, {
+        action: 'pause',
+      });
+      assert.equal(pause.body.status, 'paused');
+      assert.ok(pause.body.elapsedSeconds >= 65 && pause.body.elapsedSeconds < 68);
+      assert.equal(
+        (
+          await alice('PATCH', `${root}/focus/${session.id}`, {
+            action: 'pause',
+          })
+        ).body.elapsedSeconds,
+        pause.body.elapsedSeconds
+      );
+      const resume = await alice('PATCH', `${root}/focus/${session.id}`, {
+        action: 'resume',
+      });
+      assert.equal(resume.body.status, 'running');
+      const end = await alice('PATCH', `${root}/focus/${session.id}`, {
+        action: 'end',
+      });
+      assert.equal(end.body.status, 'ended');
+      assert.equal((await alice('GET', root)).body.focus.active, null);
+      assert.equal((await alice('GET', root)).body.focus.history.length, 1);
+      assert.equal((await bob('GET', root)).body.focus.history.length, 0);
+    });
+    test('expired timers finish at their actual deadline when the app next opens', async () => {
+      const alice = as(app, ALICE);
+      const id = uuidv7();
+      await alice('POST', root + '/focus', { id, minutes: 25 });
+      const resumedAt = new Date(Date.now() - 3_600_000);
+      await db
+        .update(schema.focusSessions)
+        .set({ resumedAt })
+        .where(schema.eq(schema.focusSessions.id, id));
+      const result = await alice('GET', root);
+      assert.equal(result.body.focus.active, null);
+      const session = result.body.focus.history[0];
+      assert.equal(session.status, 'completed');
+      assert.equal(session.elapsedSeconds, 1500);
+      assert.equal(Date.parse(session.endedAt), resumedAt.getTime() + 1_500_000);
+      assert.equal(
+        (await alice('POST', root + '/focus', { id: uuidv7(), minutes: 50 })).status,
+        201
+      );
+    });
+    test('weekly totals use local boundaries, paginate details and exclude other users', async () => {
+      const alice = as(app, ALICE),
+        bob = as(app, BOB);
+      const week = studioWeek(studioLocalDate(new Date(), 'Asia/Kolkata'));
+      const mondayUtc = Date.parse(week.start + 'T00:00:00Z');
+      await db.insert(schema.tasks).values(
+        Array.from({ length: 55 }, (_, i) => ({
+          id: uuidv7(),
+          userId: ALICE.id,
+          title: `Finished ${i}`,
+          status: 'completed' as const,
+          completedAt: new Date(mondayUtc - 3_600_000),
+        }))
+      );
+      await db.insert(schema.tasks).values([
+        {
+          id: uuidv7(),
+          userId: BOB.id,
+          title: 'Private to Bob',
+          status: 'completed',
+          completedAt: new Date(mondayUtc),
+        },
+        {
+          id: uuidv7(),
+          userId: ALICE.id,
+          title: 'Previous Sunday locally',
+          status: 'completed',
+          completedAt: new Date(mondayUtc - 6 * 3_600_000),
+        },
+        {
+          id: uuidv7(),
+          userId: ALICE.id,
+          title: 'Following Monday locally',
+          status: 'completed',
+          completedAt: new Date(Date.parse(week.end + 'T00:00:00Z') - 3_600_000),
+        },
+      ]);
+      const review = await alice('GET', root + '/weekly?timeZone=Asia%2FKolkata');
+      assert.equal(review.status, 200);
+      assert.ok(WeeklyReviewSchema.safeParse(review.body).success);
+      assert.equal(review.body.total, 55);
+      assert.equal(review.body.days[0].count, 55);
+      assert.equal(review.body.projects[0].count, 55);
+      assert.equal(review.body.tasks.length, 50);
+      assert.equal(review.body.nextOffset, 50);
+      const page = await alice('GET', root + '/weekly?timeZone=Asia%2FKolkata&offset=50');
+      assert.equal(page.body.tasks.length, 5);
+      assert.equal(page.body.total, 55);
+      assert.equal(page.body.nextOffset, null);
+      assert.equal((await bob('GET', root + '/weekly?timeZone=Asia%2FKolkata')).body.total, 1);
+      assert.equal((await alice('GET', root + '/weekly?timeZone=invalid')).status, 400);
+    });
+  }
+);

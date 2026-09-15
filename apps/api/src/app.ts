@@ -30,6 +30,7 @@ import requestRouter from './routes/requests.js';
 import notificationRouter from './routes/notifications.js';
 import standupRouter from './routes/standup.js';
 import githubRouter from './routes/github.js';
+import cardStudioRouter from './routes/cardStudio.js';
 
 /**
  * Build the app without starting a server.
@@ -95,6 +96,7 @@ export function createApp() {
   app.route('/api/notifications', notificationRouter);
   app.route('/api/standup', standupRouter);
   app.route('/api/github', githubRouter);
+  app.route('/api/card-studio', cardStudioRouter);
   app.route('/api/organizations', organizationRouter);
   app.route('/api/projects', projectMemberRouter); // :id/members/* before /:id
   app.route('/api/projects', projectRouter);

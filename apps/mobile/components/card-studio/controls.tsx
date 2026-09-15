@@ -1,0 +1,183 @@
+import * as React from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { Stack } from 'expo-router';
+import { useCardColors } from '@/components/native/deck/useCardColors';
+import { useColorScheme } from '@/hooks/useColorScheme';
+import { FONTS } from '@/lib/fonts';
+import { COLORS } from '@/lib/theme';
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+export function StudioButton({
+  label,
+  onPress,
+  children,
+  secondary,
+  disabled,
+  busy,
+  style,
+  accessibilityLabel,
+}: {
+  label?: string;
+  onPress: () => void;
+  children?: React.ReactNode;
+  secondary?: boolean;
+  disabled?: boolean;
+  busy?: boolean;
+  style?: StyleProp<ViewStyle>;
+  accessibilityLabel?: string;
+}) {
+  const colors = useCardColors();
+  const reduceMotion = useReducedMotion();
+  const scale = useSharedValue(1);
+  const animated = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+  return (
+    <AnimatedPressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={{ disabled: !!disabled, busy: !!busy }}
+      disabled={disabled || busy}
+      onPressIn={() => {
+        scale.set(withTiming(reduceMotion ? 1 : 0.96, { duration: 160 }));
+      }}
+      onPressOut={() => {
+        scale.set(withTiming(1, { duration: 160 }));
+      }}
+      onPress={onPress}
+      style={[
+        ui.button,
+        {
+          backgroundColor: secondary ? 'transparent' : colors.foreground,
+          opacity: disabled ? 0.45 : 1,
+        },
+        style,
+        animated,
+      ]}>
+      {busy && (
+        <ActivityIndicator color={secondary ? colors.foreground : colors.background} size="small" />
+      )}
+      {label && (
+        <Text
+          style={{
+            fontFamily: FONTS.semibold,
+            fontSize: 15,
+            color: secondary ? colors.foreground : colors.background,
+            flexShrink: 1,
+          }}
+          numberOfLines={2}>
+          {label}
+        </Text>
+      )}
+      {children}
+    </AnimatedPressable>
+  );
+}
+export function StudioText({
+  children,
+  size = 15,
+  muted = false,
+  bold = false,
+  style,
+  numberOfLines,
+}: {
+  children: React.ReactNode;
+  size?: number;
+  muted?: boolean;
+  bold?: boolean;
+  style?: React.ComponentProps<typeof Text>['style'];
+  numberOfLines?: number;
+}) {
+  const colors = useCardColors();
+  return (
+    <Text
+      numberOfLines={numberOfLines}
+      style={[
+        {
+          fontFamily: bold ? FONTS.semibold : FONTS.regular,
+          color: muted ? colors.muted : colors.foreground,
+          fontSize: size,
+        },
+        style,
+      ]}>
+      {children}
+    </Text>
+  );
+}
+export function StudioScreen({
+  title,
+  children,
+  scrollRef,
+}: {
+  title: string;
+  children: React.ReactNode;
+  scrollRef?: React.Ref<ScrollView>;
+}) {
+  const { colorScheme } = useColorScheme();
+  return (
+    <View style={{ flex: 1, backgroundColor: COLORS[colorScheme].background }}>
+      <Stack.Screen options={{ title, headerBackButtonDisplayMode: 'minimal' }} />
+      <ScrollView
+        ref={scrollRef}
+        contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={ui.screen}>
+        {children}
+      </ScrollView>
+    </View>
+  );
+}
+export function StudioPanel({
+  children,
+  style,
+}: {
+  children: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const colors = useCardColors();
+  return <View style={[ui.panel, { backgroundColor: colors.background }, style]}>{children}</View>;
+}
+export const ui = StyleSheet.create({
+  screen: {
+    padding: 20,
+    paddingBottom: 48,
+    gap: 20,
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
+  },
+  panel: { padding: 20, borderRadius: 24, gap: 16 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  button: {
+    minHeight: 48,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 30,
+    flexDirection: 'row',
+    gap: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  input: {
+    minHeight: 48,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontFamily: FONTS.regular,
+    fontSize: 16,
+    borderWidth: 1,
+  },
+});

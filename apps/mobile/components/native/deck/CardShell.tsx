@@ -17,6 +17,7 @@ import {
 } from '@/lib/ui/modifiers';
 import { CARD_RADIUS, CARD_PADDING, CARD_BOTTOM_PADDING, type CardAction } from './cardTokens';
 import { useCardColors } from './useCardColors';
+import { useCardInfo } from './CardInfoContext';
 
 /** A shared card surface with a bottom action above the reserved page controls. */
 export * from './cardTokens';
@@ -41,6 +42,7 @@ export function CardShell({
   children: React.ReactNode;
 }) {
   const colors = useCardColors();
+  const info = useCardInfo();
   const busy = !!(action.pending || action.busy);
   const actionLabel = busy ? (action.pendingLabel ?? 'Opening…') : action.label;
   return (
@@ -82,42 +84,57 @@ export function CardShell({
         modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: 'topLeading' })]}>
         {children}
       </VStack>
-      <Button
-        onPress={action.onPress}
-        modifiers={[
-          buttonStyle('plain'),
-          disabled(action.pending ?? false),
-          accessibilityLabel(actionLabel),
-        ]}>
-        <HStack
-          spacing={12}
+      <HStack spacing={8} modifiers={[frame({ maxWidth: Infinity })]}>
+        <Button
+          onPress={action.onPress}
           modifiers={[
-            padding({ horizontal: 20, vertical: 12 }),
-            frame({ minHeight: 48 }),
-            background(colors.foreground, shapes.capsule()),
+            buttonStyle('plain'),
+            disabled(action.pending ?? false),
+            accessibilityLabel(actionLabel),
           ]}>
-          <Text
+          <HStack
+            spacing={12}
             modifiers={[
-              font({ size: 15, weight: 'semibold' }),
-              foregroundStyle(colors.background),
-              lineLimit(1),
-              minimumScaleFactor(0.8),
+              padding({ horizontal: 20, vertical: 12 }),
+              frame({ minHeight: 48 }),
+              background(colors.foreground, shapes.capsule()),
             ]}>
-            {actionLabel}
-          </Text>
-          {busy ? (
-            <ProgressView
+            <Text
               modifiers={[
-                controlSize('small'),
-                tint(colors.background),
-                frame({ width: 16, height: 16 }),
-              ]}
+                font({ size: 15, weight: 'semibold' }),
+                foregroundStyle(colors.background),
+                lineLimit(1),
+                minimumScaleFactor(0.8),
+              ]}>
+              {actionLabel}
+            </Text>
+            {busy ? (
+              <ProgressView
+                modifiers={[
+                  controlSize('small'),
+                  tint(colors.background),
+                  frame({ width: 16, height: 16 }),
+                ]}
+              />
+            ) : (
+              <Image systemName="arrow.up.right" size={15} color={colors.background} />
+            )}
+          </HStack>
+        </Button>
+        <Spacer />
+        {info ? (
+          <Button
+            onPress={info}
+            modifiers={[buttonStyle('plain'), accessibilityLabel(`About ${eyebrow}`)]}>
+            <Image
+              systemName="info.circle"
+              size={20}
+              color={colors.muted}
+              modifiers={[frame({ width: 44, height: 44 })]}
             />
-          ) : (
-            <Image systemName="arrow.up.right" size={15} color={colors.background} />
-          )}
-        </HStack>
-      </Button>
+          </Button>
+        ) : null}
+      </HStack>
     </VStack>
   );
 }

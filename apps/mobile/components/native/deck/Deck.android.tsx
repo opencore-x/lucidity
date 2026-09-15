@@ -25,8 +25,8 @@ export { DECK_ASPECT, preferredDeckHeight } from './deckLayout';
  * pages at all, and the page count varies run to run, so it cannot be conditional on today's
  * number.
  *
- * Uncontrolled, like the iOS one: nothing outside the Deck cares which card is showing, so
- * the index here only drives the dots. Lift it when something does.
+ * Selection follows a stable page ID so removal and reordering cannot leave the pager
+ * pointing beyond its content.
  */
 export function Deck({
   pages,
@@ -42,23 +42,33 @@ export function Deck({
   scheme?: 'light' | 'dark';
 }) {
   const colors = useCardColors();
-  const [index, setIndex] = React.useState(0);
+  const [selected, setSelected] = React.useState(pages[0]?.id);
+  const index = Math.max(
+    0,
+    pages.findIndex((page) => page.id === selected)
+  );
+  const scroll = React.useRef<ScrollView>(null);
+  const ids = pages.map((page) => page.id).join(',');
+  React.useEffect(() => {
+    scroll.current?.scrollTo({ x: index * width, animated: false });
+  }, [ids, width, index]);
 
   const onScroll = React.useCallback(
     (e: { nativeEvent: { contentOffset: { x: number } } }) => {
       const next = Math.round(e.nativeEvent.contentOffset.x / width);
-      setIndex((prev) => (prev === next ? prev : next));
+      if (pages[next]) setSelected(pages[next].id);
     },
-    [width]
+    [width, pages]
   );
 
   return (
     <View style={{ width, height }}>
       <ScrollView
+        ref={scroll}
         horizontal
         pagingEnabled
         showsHorizontalScrollIndicator={false}
-        onScroll={onScroll}
+        onMomentumScrollEnd={onScroll}
         scrollEventThrottle={16}
         style={{ width, height }}>
         {pages.map((page) => (

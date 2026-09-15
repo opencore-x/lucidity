@@ -50,7 +50,7 @@ export function useAttention(): { boards: AttentionBoardEntry[]; writtenAt: stri
  * Both are best-effort. A failed fetch leaves the cached board alone rather than clearing the
  * card — the Mac being asleep shouldn't wipe what Lucid last said.
  */
-export function useAttentionFetch(): { refresh: () => Promise<void> } {
+export function useAttentionFetch(enabled = true): { refresh: () => Promise<void> } {
   const setAttention = useAttentionStore((s) => s.setAttention);
 
   const fetchBoard = React.useCallback(
@@ -72,9 +72,12 @@ export function useAttentionFetch(): { refresh: () => Promise<void> } {
 
   // The cheap one, on mount. The daemon decides whether that costs a turn.
   React.useEffect(() => {
-    void fetchBoard(false);
-  }, [fetchBoard]);
+    if (enabled) void fetchBoard(false);
+  }, [fetchBoard, enabled]);
 
-  const refresh = React.useCallback(() => fetchBoard(true), [fetchBoard]);
+  const refresh = React.useCallback(
+    () => (enabled ? fetchBoard(true) : Promise.resolve()),
+    [fetchBoard, enabled]
+  );
   return { refresh };
 }

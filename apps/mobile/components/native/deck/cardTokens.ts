@@ -15,6 +15,8 @@ export const CARD_COLORS = {
   light: {
     background: '#F2F2F4',
     groupedBackground: '#FFFFFF',
+    raised: '#FFFFFF',
+    track: '#E5E5E9',
     foreground: '#1C1C1E',
     muted: 'rgba(28,28,30,0.68)',
     faint: 'rgba(28,28,30,0.56)',
@@ -28,6 +30,8 @@ export const CARD_COLORS = {
   dark: {
     background: '#1C1C1E',
     groupedBackground: '#1C1C1E',
+    raised: '#303032',
+    track: '#343436',
     foreground: '#FFFFFF',
     muted: 'rgba(255,255,255,0.62)',
     faint: 'rgba(255,255,255,0.38)',
