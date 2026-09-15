@@ -45,6 +45,21 @@ variables are bundled into the app. See the root
 [environment guidance](../../README.md#environment) and
 [repository instructions](../../CLAUDE.md) for backend setup and native gotchas.
 
+### Social sign-in setup
+
+Clerk's Development and Production instances have separate social connections.
+Enabling GitHub in Production does not enable it for a development build. Select
+the instance matching the app's publishable key, then open **Configure → SSO
+connections** and enable Apple, Google, and GitHub for sign-up and sign-in.
+Development can use Clerk's shared provider credentials; Production needs custom
+credentials. See [Clerk's social connection setup](https://clerk.com/docs/guides/configure/auth-strategies/social-connections/overview).
+
+Keep both native return URLs registered: `lucidity://` (iOS) and
+`lucidity://sso-callback` (Android). Reload the app after changing a connection so
+Clerk refreshes its settings. Check both an existing account and a new sign-up on
+a device: reaching GitHub's authorization page verifies the provider handoff,
+while returning to a signed-in Lucidity screen verifies the complete flow.
+
 ## Validation and releases
 
 The app icon, launch screens, and sign-in artwork are generated from the original

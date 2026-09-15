@@ -2,17 +2,20 @@ import { Asset } from 'expo-asset';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useLocalAssetUri } from '@/hooks/useLocalAssetUri';
 import * as React from 'react';
-import { HStack, VStack, Button, Image, Spacer, ProgressView } from '@expo/ui/swift-ui';
+import { HStack, VStack, Button, Image, Spacer, Text } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
   buttonStyle,
   controlSize,
   disabled,
   frame,
+  font,
+  foregroundStyle,
   resizable,
 } from '@/lib/ui/modifiers';
 import { AuthError } from '@/components/native/AuthForm';
 import { useSocialSignIn } from '@/hooks/useSocialSignIn';
+import { SOCIAL_PROVIDER_NAMES } from '@/lib/auth/socialSignIn';
 
 // The native @expo/ui Image renders SF Symbols (tint to the foreground) or a LOCAL
 // file URI (uiImage). So: Apple = the apple.logo symbol (auto white/black); GitHub =
@@ -70,7 +73,6 @@ function SocialButton({
 export function SocialConnections() {
   const { activeProvider, error, signIn } = useSocialSignIn();
   const busy = activeProvider !== null;
-  const spinner = <ProgressView modifiers={[frame({ width: 18, height: 18 })]} />;
 
   return (
     <VStack spacing={8} modifiers={[frame({ maxWidth: Infinity })]}>
@@ -81,7 +83,7 @@ export function SocialConnections() {
           onPress={() => {
             void signIn('oauth_apple');
           }}>
-          {activeProvider === 'oauth_apple' ? spinner : <Image systemName="apple.logo" size={18} />}
+          <Image systemName="apple.logo" size={18} />
         </SocialButton>
         <SocialButton
           label="Continue with Google"
@@ -89,7 +91,7 @@ export function SocialConnections() {
           onPress={() => {
             void signIn('oauth_google');
           }}>
-          {activeProvider === 'oauth_google' ? spinner : <GoogleLogo />}
+          <GoogleLogo />
         </SocialButton>
         <SocialButton
           label="Continue with GitHub"
@@ -97,9 +99,14 @@ export function SocialConnections() {
           onPress={() => {
             void signIn('oauth_github');
           }}>
-          {activeProvider === 'oauth_github' ? spinner : <GithubLogo />}
+          <GithubLogo />
         </SocialButton>
       </HStack>
+      {activeProvider ? (
+        <Text modifiers={[font({ size: 13 }), foregroundStyle('#A1A1AA')]}>
+          {`Connecting to ${SOCIAL_PROVIDER_NAMES[activeProvider]}…`}
+        </Text>
+      ) : null}
       <AuthError message={error} />
     </VStack>
   );

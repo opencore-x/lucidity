@@ -6,7 +6,7 @@ export type SocialStrategy = Extract<
   'oauth_apple' | 'oauth_google' | 'oauth_github'
 >;
 
-const SOCIAL_PROVIDER_NAMES: Record<SocialStrategy, string> = {
+export const SOCIAL_PROVIDER_NAMES: Record<SocialStrategy, string> = {
   oauth_apple: 'Apple',
   oauth_google: 'Google',
   oauth_github: 'GitHub',

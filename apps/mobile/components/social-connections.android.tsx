@@ -1,10 +1,12 @@
 import * as React from 'react';
-import { ActivityIndicator, Image, Pressable, StyleSheet, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { AuthError } from '@/components/native/AuthForm';
 import { AUTH_CONTROL_HEIGHT } from '@/components/native/authTokens';
 
 import { useSocialSignIn } from '@/hooks/useSocialSignIn';
+import { SOCIAL_PROVIDER_NAMES } from '@/lib/auth/socialSignIn';
+import { FONTS } from '@/lib/fonts';
 
 /**
  * The three marks, sized by MEASURED INK rather than by a shared frame.
@@ -68,7 +70,7 @@ function SocialButton({
       // has to read on top of the button's own translucent white fill.
       android_ripple={{ color: 'rgba(255,255,255,0.16)' }}
       style={[styles.button, busy && !loading && styles.inactive]}>
-      {loading ? <ActivityIndicator size="small" color="#FFFFFF" /> : children}
+      {children}
     </Pressable>
   );
 }
@@ -109,15 +111,20 @@ export function SocialConnections() {
           <Image source={GITHUB_MARK} style={styles.githubMark} resizeMode="contain" />
         </SocialButton>
       </View>
+      {activeProvider ? (
+        <Text style={styles.status} accessibilityLiveRegion="polite">
+          {`Connecting to ${SOCIAL_PROVIDER_NAMES[activeProvider]}…`}
+        </Text>
+      ) : null}
       <AuthError message={error} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  // The gap only ever shows when there is an error to show: `AuthError` renders null otherwise
-  // and React Native puts no space around a child that does not exist.
+  // Status and errors take space only while there is something to report.
   stack: { gap: 8 },
+  status: { fontFamily: FONTS.regular, fontSize: 13, color: '#A1A1AA', textAlign: 'center' },
   row: { flexDirection: 'row', gap: 10 },
   button: {
     // Equal thirds, the same thing the iOS file gets by putting `frame({ maxWidth: Infinity })`
