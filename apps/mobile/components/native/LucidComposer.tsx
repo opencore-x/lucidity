@@ -38,6 +38,8 @@ import {
   aspectRatio,
   font,
   foregroundStyle,
+  accessibilityLabel,
+  lineLimit,
   // Aliased: this component already takes an `onSubmit` PROP, and the modifier of the same name
   // would shadow it silently.
   onSubmit as onSubmitModifier,
@@ -178,8 +180,8 @@ export function RecordingWaveform({
  *
  * Rendered as the bottom-aligned child of a `Host` ZStack. Clears itself after a
  * send by resetting the observable text state (keeps focus, so the keyboard stays
- * up for the next message). While a reply is streaming, the send button becomes a
- * stop button (if `onStop` is given) so a turn can be cancelled mid-flight.
+ * up for the next message). While a reply is streaming, Stop sits beside Send so
+ * the user can cancel the current turn or queue a follow-up.
  *
  * Exposes `dismissKeyboard()` via ref — the SwiftUI TextField owns the keyboard, so RN's
  * `Keyboard.dismiss()` can't resign it; callers (e.g. opening the fan wheel) blur it here.
@@ -223,6 +225,7 @@ export const LucidComposer = React.forwardRef<
     draftKey?: string;
     placeholder: string;
     onSubmit: (text: string, images?: ComposerImage[]) => void;
+    /** Present while a turn can be stopped; independent of whether sending is disabled. */
     onStop?: () => void;
     disabled?: boolean;
     voice?: ComposerVoice;
@@ -267,11 +270,11 @@ export const LucidComposer = React.forwardRef<
   const textState = useNativeState('');
   const valueRef = React.useRef('');
   const fieldRef = React.useRef<TextFieldRef>(null);
-  const canStop = disabled && !!onStop;
+  const canStop = !!onStop;
   const recording = voice?.recording ?? false;
   const stopping = voice?.stopping ?? false;
   // The session owns the composer while it's open: the waveform stands in for the field and the
-  // attach/model controls step aside for Cancel and Close. This is a mode, not a per-utterance
+  // attach/model controls step aside. This is a mode, not a per-utterance
   // flash — it survives sending a turn and hearing the reply.
   const inVoice = !!voice?.active && !!voice.open;
   // Drives the trailing control: an empty voice-mode composer shows the mic, any text shows send.
@@ -381,10 +384,6 @@ export const LucidComposer = React.forwardRef<
   );
 
   const submit = () => {
-    if (canStop) {
-      onStop?.();
-      return;
-    }
     const v = valueRef.current.trim();
     // Send on text OR attachments — an image with no caption is a valid "look at this".
     if ((!v && images.length === 0) || disabled) return;
@@ -423,22 +422,16 @@ export const LucidComposer = React.forwardRef<
     useComputerDraftStore.getState().put(draftKey, { text: '' });
   };
 
-  // The mic that opens a session: offered while the field is empty and no reply is streaming.
+  // The mic that opens a session: offered while the field is empty.
   // Never while one is open — the session's own row owns the composer then.
-  const showMic = !canStop && !!voice?.active && !hasContent && !inVoice;
-  // The tap control for every other state: a streaming reply's Stop, otherwise Send (blue with
-  // content, muted grey when empty so it reads as inert).
-  const trailing: {
-    icon: 'stop.circle.fill' | 'arrow.up.circle.fill';
-    color: string;
-    onPress: () => void;
-  } = canStop
-    ? { icon: 'stop.circle.fill', color: STOP_RED, onPress: submit }
-    : {
-        icon: 'arrow.up.circle.fill',
-        color: hasContent ? ICON_BLUE : MUTED_GRAY,
-        onPress: submit,
-      };
+  const showMic = !!voice?.active && !hasContent && !inVoice;
+  const stopButton = canStop ? (
+    <Button
+      onPress={onStop}
+      modifiers={[buttonStyle('plain'), accessibilityLabel('Stop response')]}>
+      <Image systemName="stop.circle.fill" size={28} color={STOP_RED} modifiers={micHitSlop()} />
+    </Button>
+  ) : null;
 
   return (
     <VStack
@@ -463,15 +456,19 @@ export const LucidComposer = React.forwardRef<
         // nothing changes for the text composer.
         ...(inVoice ? [contentShape(shapes.rectangle()), onTapGesture(() => {})] : []),
       ]}>
-      <Button onPress={() => router.push('/connect-computer')} modifiers={[buttonStyle('plain')]}>
-        <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED_GRAY)]}>
-          {availability.title}
-        </Text>
-      </Button>
       {!availability.canSend ? (
-        <Text modifiers={[font({ size: 12 }), foregroundStyle(MUTED_GRAY)]}>
-          {availability.detail}
-        </Text>
+        <VStack spacing={4} alignment="leading">
+          <Button
+            onPress={() => router.push('/connect-computer')}
+            modifiers={[buttonStyle('plain')]}>
+            <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED_GRAY)]}>
+              {availability.title}
+            </Text>
+          </Button>
+          <Text modifiers={[font({ size: 12 }), foregroundStyle(MUTED_GRAY)]}>
+            {availability.detail}
+          </Text>
+        </VStack>
       ) : null}
       {queuedFor ? (
         <VStack spacing={4} alignment="leading">
@@ -571,10 +568,15 @@ export const LucidComposer = React.forwardRef<
           ]}
         />
       )}
-      {/* A session has no controls at all (#316) — the waveform is the whole interface, and the row
-          that used to sit here is the space it grew into. Stop is a tap on it, cancel is a tap
-          outside the composer (wired in ChatSurface). */}
-      {inVoice ? null : (
+      {/* A voice session keeps its waveform controls; an active response can still be stopped. */}
+      {inVoice ? (
+        canStop ? (
+          <HStack>
+            <Spacer />
+            {stopButton}
+          </HStack>
+        ) : null
+      ) : (
         <HStack spacing={8} alignment="center" modifiers={[frame({ maxWidth: Infinity })]}>
           {attachDisabled ? (
             // Cap reached (or a reply streaming): an inert, greyed + keeps the row's shape.
@@ -612,7 +614,7 @@ export const LucidComposer = React.forwardRef<
             onPress={() => {
               openModelSheet(role);
             }}
-            modifiers={[buttonStyle('plain')]}>
+            modifiers={[buttonStyle('plain'), lineLimit(1)]}>
             <HStack
               spacing={5}
               modifiers={[
@@ -641,17 +643,27 @@ export const LucidComposer = React.forwardRef<
               {voice.tierLabel}
             </Text>
           ) : null}
-          {showMic && voice ? (
-            // Opens the voice session and starts listening in one tap. Everything after that
-            // happens on the waveform, so this button has no other states.
-            <Button onPress={voice.onOpen} modifiers={[buttonStyle('plain')]}>
-              <Image systemName="waveform" size={28} color={ICON_BLUE} modifiers={micHitSlop()} />
-            </Button>
-          ) : (
-            <Button onPress={trailing.onPress} modifiers={[buttonStyle('plain')]}>
-              <Image systemName={trailing.icon} size={28} color={trailing.color} />
-            </Button>
-          )}
+          <HStack spacing={16}>
+            {stopButton}
+            {showMic && voice ? (
+              // Opens the voice session and starts listening in one tap. Everything after that
+              // happens on the waveform, so this button has no other states.
+              <Button onPress={voice.onOpen} modifiers={[buttonStyle('plain')]}>
+                <Image systemName="waveform" size={28} color={ICON_BLUE} modifiers={micHitSlop()} />
+              </Button>
+            ) : (
+              <Button
+                onPress={submit}
+                modifiers={[buttonStyle('plain'), accessibilityLabel('Send message')]}>
+                <Image
+                  systemName="arrow.up.circle.fill"
+                  size={28}
+                  color={hasContent && !disabled ? ICON_BLUE : MUTED_GRAY}
+                  modifiers={micHitSlop()}
+                />
+              </Button>
+            )}
+          </HStack>
         </HStack>
       )}
     </VStack>

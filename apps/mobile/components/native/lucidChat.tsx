@@ -106,9 +106,8 @@ export * from './lucidChatShared';
 // across both screens.
 
 const ADDED_GREEN = '#30D158'; // diffstat +N — reads on both schemes, unlike the darker #34C759
-const REMOVED_RED = '#FF453A'; // diffstat -N — deliberately NOT STOP_RED; nothing here is a control
+const REMOVED_RED = '#FF453A'; // diffstat -N
 const WARN = '#FF9F0A'; // amber — a cut-off/errored reply (never the loud red we used to flash)
-const STOP_RED = '#FF3B30'; // the interrupt fab — the one destructive control in the column
 // Understated glass bubble for the user's own messages — a translucent charcoal
 // (light-gray in light mode) that lets the ambient field bleed through, instead of
 // a loud saturated-blue fill that reads as a default-iMessage clone.
@@ -940,22 +939,8 @@ function EmptyNoteView({ note, fg }: { note: EmptyNote; fg: string }) {
   );
 }
 
-/** A floating stop button that surfaces only while a reply is being read aloud, so the speech can
- *  be silenced with a single tap instead of long-pressing the bubble to reach the menu's Stop. Same
- *  glass platter as the other chat fabs; it unmounts the instant speech ends. The context-menu Stop
- *  item stays too — this is an additional shortcut, not a replacement. */
-/**
- * The left-hand fab column: the two ways to interrupt Lucid, kept away from the session controls on
- * the right so "make it stop" is never mixed in with "switch repo" or "clear chat".
- *
- * Silence at the bottom, nearest the thumb, and stop-the-reply above it — the same order and glass
- * as the right column. Both matter most in a voice session, where the composer is a bare waveform
- * with no controls of its own (#316) and there'd otherwise be no way to cut a reply short.
- *
- * The speaker fab stays PUT for the whole session rather than appearing only mid-speech: a button
- * that pops in exactly when you need it is a moving target, and this one is worth being able to hit
- * without looking. Muted when there's nothing to silence — tapping then is a harmless no-op.
- */
+/** Silence spoken replies. During a voice session the button stays in place,
+ * muted between replies; otherwise it appears only while speech is playing. */
 function SilenceFab({ scheme, voiceOpen }: { scheme: 'dark' | 'light'; voiceOpen: boolean }) {
   const speaking = useAloudSpeaking();
   // Outside a session the composer carries its own controls, so this only earns its space while
@@ -976,50 +961,10 @@ function SilenceFab({ scheme, voiceOpen }: { scheme: 'dark' | 'light'; voiceOpen
 }
 
 /**
- * Cut a streaming reply short — red, because it's the one destructive control in the column.
- *
- * **This is now the keyboard-up fallback, not the primary stop.** Stop lives on the tab bar's Lucid
- * capsule (`stores/chatStopStore.ts`), which is out of the transcript entirely — as a fab it sat in
- * the left thumb arc directly over the scroll surface, so swiping back through history cancelled
- * turns by accident. That is the same failure mode as the centred version this replaced, one column
- * to the left: a stray tap killing a turn is what got the centred one moved during #317 testing.
- *
- * It can't go away completely, though. The tab bar is an RN view pinned to `bottom: 0` with no
- * keyboard avoidance, so the keys cover it — while the keyboard is up the capsule is unreachable
- * and this column, which rides above the keys, is the only place a stop can live. Hence
- * `canStop={sending && keyboardUp}`: exactly the window where the bar can't be touched. Nothing
- * moves mid-turn from the user's side, because the keyboard going up or down is their own doing.
- *
- * The composer's send button can't share this job: `disabled` is what turned send into Stop, and it
- * also blocks submit — so send-as-Stop would mean nothing could ever be queued.
- */
-function StopReplyFab({
-  scheme,
-  canStop,
-  onStop,
-}: {
-  scheme: 'dark' | 'light';
-  canStop: boolean;
-  onStop?: () => void;
-}) {
-  if (!canStop || !onStop) return null;
-  return (
-    <Button onPress={() => onStop()} modifiers={[buttonStyle('plain')]}>
-      <Image
-        systemName="stop.fill"
-        size={FAB_ICON_SIZE}
-        color={STOP_RED}
-        modifiers={fabGlass(FAB_DIAMETER, FAB_SCRIM[scheme])}
-      />
-    </Button>
-  );
-}
-
-/**
  * Jump back to the newest message (GH #116) — WITHOUT opening the keyboard, which is what a
  * transcript tap does.
  *
- * A full-size peer in the left column, directly above stop. It used to be a smaller circle floated
+ * A full-size control in the left column. It used to be a smaller circle floated
  * on its own in the middle of the ZStack, which put it squarely over the composer whenever the
  * keyboard was up: the composer rides above the keys, the arrow's own bottom padding didn't, and the
  * two landed on each other. Sharing the interrupt column means one thing owns that geometry.
@@ -1668,19 +1613,12 @@ export function ChatSurface({
                   animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
                 ]}>
                 <SilenceFab scheme={scheme} voiceOpen={!!voice?.open} />
-                {/* Between silence and stop: it comes and goes with the scroll, so it doesn't get
-                  the thumb's spot, and each of the three unmounts when it has nothing to do — so
-                  whatever IS live sits nearest the thumb. */}
                 {/* Chat only. The board is top-anchored and has no "newest" to jump to, and this
                     is where that gate belongs — it used to live on the ScrollView's modifier list,
                     which is exactly the thing that must not change shape (see the note there). */}
                 {transcriptOverride ? null : (
                   <JumpToNewestFab scheme={scheme} endInView={endInView} onPress={scrollToBottom} />
                 )}
-                {/* Below the rest, so the most urgent control is nearest the thumb. Only while the
-                  keyboard is up — the tab bar carries stop the rest of the time; see the fab's
-                  own note. */}
-                <StopReplyFab scheme={scheme} canStop={sending && keyboardUp} onStop={onStop} />
               </VStack>
               <Spacer />
               <VStack
@@ -1724,10 +1662,7 @@ export function ChatSurface({
                   setComposerHeight((h) => (Math.abs(h - height) > 1 ? height : h));
                 }),
               ]}>
-              {/* Never disabled while a reply streams (#317). It can't be: `disabled` makes the
-                send button behave as Stop, and if send were Stop until something is queued then
-                nothing could ever be queued in the first place. Send always sends; stop is the red
-                fab in the interrupt column, well away from where your thumb lands after sending. */}
+              {/* Send queues follow-ups; the composer has a separate Stop control. */}
               <QueueStrip
                 messages={messages}
                 scheme={scheme}
@@ -1738,6 +1673,7 @@ export function ChatSurface({
                 ref={composerRef!}
                 placeholder={placeholder ?? ''}
                 onSubmit={onSubmit ?? (() => {})}
+                onStop={sending ? onStop : undefined}
                 onChangeText={onChangeText}
                 voice={voice}
                 role={composerRole}

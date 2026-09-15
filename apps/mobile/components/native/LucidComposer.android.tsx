@@ -227,6 +227,7 @@ export const LucidComposer = React.forwardRef<
     draftKey?: string;
     placeholder: string;
     onSubmit: (text: string, images?: ComposerImage[]) => void;
+    /** Present while a turn can be stopped; independent of whether sending is disabled. */
     onStop?: () => void;
     disabled?: boolean;
     voice?: ComposerVoice;
@@ -274,7 +275,7 @@ export const LucidComposer = React.forwardRef<
   const [value, setValue] = React.useState('');
   const valueRef = React.useRef('');
   const fieldRef = React.useRef<TextInput>(null);
-  const canStop = disabled && !!onStop;
+  const canStop = !!onStop;
   const recording = voice?.recording ?? false;
   const stopping = voice?.stopping ?? false;
   // The session owns the composer while it's open: the waveform stands in for the field and the
@@ -388,10 +389,6 @@ export const LucidComposer = React.forwardRef<
   }));
 
   const submit = () => {
-    if (canStop) {
-      onStop?.();
-      return;
-    }
     const v = valueRef.current.trim();
     // Send on text OR attachments — an image with no caption is a valid "look at this".
     if ((!v && images.length === 0) || disabled) return;
@@ -430,16 +427,21 @@ export const LucidComposer = React.forwardRef<
     useComputerDraftStore.getState().put(draftKey, { text: '' });
   };
 
-  // The mic that opens a session: offered while the field is empty and no reply is streaming.
+  // The mic that opens a session: offered while the field is empty.
   // Never while one is open — the session's own waveform owns the composer then.
-  const showMic = !canStop && !!voice?.active && !hasContent && !inVoice;
-  // The tap control for every other state: a streaming reply's Stop, otherwise Send (accent with
-  // content, muted grey when empty so it reads as inert).
-  const trailing = canStop
-    ? { icon: 'stop.circle.fill', color: STOP_RED, label: 'Stop' }
-    : { icon: 'arrow.up.circle.fill', color: hasContent ? accent : MUTED_GRAY, label: 'Send' };
+  const showMic = !!voice?.active && !hasContent && !inVoice;
 
   const ripple = { color: dark ? '#FFFFFF22' : '#00000018', borderless: true, radius: 22 };
+  const stopButton = canStop ? (
+    <Pressable
+      onPress={onStop}
+      hitSlop={HIT_SLOP}
+      android_ripple={ripple}
+      accessibilityRole="button"
+      accessibilityLabel="Stop response">
+      <SfIcon name="stop.circle.fill" size={28} color={STOP_RED} />
+    </Pressable>
+  ) : null;
 
   const attachActions: MenuAction[] = [
     { id: 'library', title: 'Photo Library' },
@@ -458,16 +460,16 @@ export const LucidComposer = React.forwardRef<
           backgroundColor: SURFACES[scheme].cardRaised,
         },
       ]}>
-      <Pressable accessibilityRole="button" onPress={() => router.push('/connect-computer')}>
-        <Text selectable style={{ color: accent, fontSize: 13 }}>
-          {availability.title}
-        </Text>
-        {!availability.canSend ? (
+      {!availability.canSend ? (
+        <Pressable accessibilityRole="button" onPress={() => router.push('/connect-computer')}>
+          <Text selectable style={{ color: accent, fontSize: 13 }}>
+            {availability.title}
+          </Text>
           <Text selectable style={{ color: MUTED_GRAY, fontSize: 12 }}>
             {availability.detail}
           </Text>
-        ) : null}
-      </Pressable>
+        </Pressable>
+      ) : null}
       {queuedFor ? (
         <View style={{ gap: 6 }}>
           <Text selectable style={{ color: MUTED_GRAY }}>
@@ -551,10 +553,15 @@ export const LucidComposer = React.forwardRef<
         />
       )}
 
-      {/* A session has no controls at all (#316) — the waveform is the whole interface, and the row
-          that would sit here is the space it grew into. Stop is a tap on it, cancel is a tap
-          outside the composer (wired in ChatSurface). */}
-      {inVoice ? null : (
+      {/* A voice session keeps its waveform controls; an active response can still be stopped. */}
+      {inVoice ? (
+        canStop ? (
+          <View style={styles.controls}>
+            <View style={styles.spacer} />
+            {stopButton}
+          </View>
+        ) : null
+      ) : (
         <View style={styles.controls}>
           {attachDisabled ? (
             // Cap reached (or a reply streaming): an inert, greyed + keeps the row's shape.
@@ -588,6 +595,7 @@ export const LucidComposer = React.forwardRef<
             android_ripple={{ color: dark ? '#FFFFFF1F' : '#0000000F' }}
             style={[styles.pill, { backgroundColor: dark ? '#FFFFFF1A' : '#0000000D' }]}>
             <Text
+              numberOfLines={1}
               style={[
                 styles.pillLabel,
                 { color: daemonConfig ? COLORS[scheme].foreground : MUTED_GRAY },
@@ -595,7 +603,7 @@ export const LucidComposer = React.forwardRef<
               {daemonConfig ? claudeModelLabel(roleModel(daemonConfig, role)) : 'Model'}
             </Text>
             {daemonConfig ? (
-              <Text style={[styles.pillLabel, { color: MUTED_GRAY }]}>
+              <Text numberOfLines={1} style={[styles.pillLabel, { color: MUTED_GRAY }]}>
                 {effortLabel(roleEffort(daemonConfig, role))}
               </Text>
             ) : null}
@@ -603,27 +611,34 @@ export const LucidComposer = React.forwardRef<
           <View style={styles.spacer} />
           {/* Which voice engine is live, captioned by the mic (not while typing or streaming). */}
           {showMic && voice?.tierLabel ? <Text style={styles.tier}>{voice.tierLabel}</Text> : null}
-          {showMic && voice ? (
-            // Opens the voice session and starts listening in one tap. Everything after that
-            // happens on the waveform, so this button has no other states.
-            <Pressable
-              onPress={voice.onOpen}
-              hitSlop={HIT_SLOP}
-              android_ripple={ripple}
-              accessibilityRole="button"
-              accessibilityLabel="Talk to Lucid">
-              <SfIcon name="waveform" size={28} color={accent} />
-            </Pressable>
-          ) : (
-            <Pressable
-              onPress={submit}
-              hitSlop={HIT_SLOP}
-              android_ripple={ripple}
-              accessibilityRole="button"
-              accessibilityLabel={trailing.label}>
-              <SfIcon name={trailing.icon} size={28} color={trailing.color} />
-            </Pressable>
-          )}
+          <View style={styles.sendControls}>
+            {stopButton}
+            {showMic && voice ? (
+              // Opens the voice session and starts listening in one tap. Everything after that
+              // happens on the waveform, so this button has no other states.
+              <Pressable
+                onPress={voice.onOpen}
+                hitSlop={HIT_SLOP}
+                android_ripple={ripple}
+                accessibilityRole="button"
+                accessibilityLabel="Talk to Lucid">
+                <SfIcon name="waveform" size={28} color={accent} />
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={submit}
+                hitSlop={HIT_SLOP}
+                android_ripple={ripple}
+                accessibilityRole="button"
+                accessibilityLabel="Send message">
+                <SfIcon
+                  name="arrow.up.circle.fill"
+                  size={28}
+                  color={hasContent && !disabled ? accent : MUTED_GRAY}
+                />
+              </Pressable>
+            )}
+          </View>
         </View>
       )}
     </View>
@@ -654,10 +669,12 @@ const styles = StyleSheet.create({
     textAlignVertical: 'center',
   },
   controls: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  sendControls: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   spacer: { flex: 1 },
   attach: { alignItems: 'center', justifyContent: 'center' },
   pill: {
     flexDirection: 'row',
+    flexShrink: 1,
     alignItems: 'center',
     gap: 5,
     paddingHorizontal: 12,
@@ -665,7 +682,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     overflow: 'hidden',
   },
-  pillLabel: { fontSize: 14 },
+  pillLabel: { fontSize: 14, flexShrink: 1 },
   tier: { fontSize: 12, color: MUTED_GRAY },
   transcribing: { fontSize: 16, color: MUTED_GRAY },
   voiceBox: { minHeight: VOICE_BOX, justifyContent: 'center' },
