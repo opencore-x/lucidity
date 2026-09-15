@@ -153,7 +153,7 @@ export default function CodeScreen() {
     reconnect,
     stop,
     dropQueued,
-    steer,
+    steerQueued,
     closeSession,
     clearSession,
     cloneRepo,
@@ -632,7 +632,7 @@ export default function CodeScreen() {
                 : 'Pick a repo…'
             }
             onSubmit={submit}
-            onSteer={activeRepo && !showBoard ? (text) => steer(activeRepo, text) : undefined}
+            onSteerQueued={activeRepo && !showBoard ? (id) => steerQueued(activeRepo, id) : undefined}
             onStop={() => {
               if (activeRepo) stop(activeRepo);
             }}

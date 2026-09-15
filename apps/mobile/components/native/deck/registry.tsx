@@ -1,6 +1,7 @@
 import type { DeckCard, DeckPage } from './types';
 import { useAttentionPages } from './cards/AttentionCard';
 import { TodayCard } from './cards/TodayCard';
+import { GitHubCard } from './cards/GitHubCard';
 
 /**
  * Every card the Deck can show, in order (#320).
@@ -18,6 +19,7 @@ export const DECK_CARDS: DeckCard[] = [
   // so this entry expands rather than rendering a single card.
   { id: 'attention', title: 'Attention', usePages: useAttentionPages },
   { id: 'today', title: 'Today', render: () => <TodayCard /> },
+  { id: 'github', title: 'GitHub', render: () => <GitHubCard /> },
 ];
 
 /**

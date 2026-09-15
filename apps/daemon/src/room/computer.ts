@@ -45,6 +45,8 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       'prs',
       'pull',
       'cancel',
+      'turn-queue',
+      'queue-control',
       'incident',
       'voice-diag',
       ...(opts.models ? ['models'] : []),

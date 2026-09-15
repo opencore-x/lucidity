@@ -3,6 +3,7 @@ import { execSync } from 'child_process';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
 import { version } from './package.json';
+import aurora from './assets/aurora.json';
 
 const APP_ENV = process.env.APP_ENV || 'development';
 
@@ -61,7 +62,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   scheme: 'lucidity',
   // Dark whatever the OS is set to — see hooks/useColorScheme.ts, which is the JS half of the
   // same decision. This one covers launch, before JS is up: 'automatic' let a light-mode device
-  // flash a white window behind the (black) splash.
+  // flash a white window behind the splash.
   userInterfaceStyle: 'dark',
   assetBundlePatterns: ['**/*'],
   // EAS Update. The URL is `eas update:configure`'s own output; it could not write it here
@@ -88,7 +89,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // not bump it for JS, which is the whole point of shipping over the air. Marketing `version`
   // above is deliberately separate, since a release with no native change should not strand
   // updates for builds that could have taken them.
-  runtimeVersion: '1',
+  runtimeVersion: '2',
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.lucidity.app',
@@ -146,6 +147,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         },
       },
     ],
+    // Must register before expo-splash-screen so the gradient is added after its logo.
+    './plugins/withSplashGradient',
     [
       'expo-splash-screen',
       {
@@ -158,7 +161,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
           // The generated transparent canvas includes that safe-area padding.
           image: './assets/images/splash-android.png',
           imageWidth: 288,
-          backgroundColor: '#000000',
+          // Android's system launch screen only supports a solid background.
+          backgroundColor: aurora.palettes.violet.mid,
         },
       },
     ],

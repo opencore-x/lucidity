@@ -1,0 +1,358 @@
+import {
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  writeFileSync,
+  statSync,
+  unlinkSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import { HarnessRequestSchema, type HarnessRequest } from '@lucidity/shared';
+import type { TurnLogStore } from '../turnLog.js';
+import { LaneQueue } from '../queue.js';
+
+type Request = Extract<HarnessRequest, { kind: 'ask' | 'code' }>;
+type Entry = {
+  request: Request;
+  state: 'queued' | 'running' | 'steering' | 'done' | 'failed' | 'skipped';
+  action?: 'cancel' | 'steer';
+  resume?: string;
+};
+export function turnLane(req: Request): string {
+  return req.kind === 'ask'
+    ? 'room:ask'
+    : `room:code:${req.repoId}${req.workerId ? `:${req.workerId}` : ''}`;
+}
+
+/** Persist before acknowledgement, resolve continuity on the computer, and never replay
+ * an execution whose outcome became uncertain. The socket only observes this queue. */
+export class DurableTurnQueue {
+  private entries = new Map<string, Entry>();
+  private scheduled = new Set<string>();
+  private stopped = false;
+  private pumping = false;
+  constructor(
+    private readonly deps: {
+      dir: string;
+      logs: TurnLogStore;
+      lanes: LaneQueue;
+      sendRaw: (frame: unknown) => void;
+      execute: (request: Request) => Promise<void>;
+      steer?: (targetId: string, prompt: string) => Promise<void>;
+    },
+  ) {
+    mkdirSync(deps.dir, { recursive: true, mode: 0o700 });
+    for (const name of readdirSync(deps.dir)
+      .filter((name) => name.endsWith('.json'))
+      .sort()) {
+      const entry = JSON.parse(
+        readFileSync(join(deps.dir, name), 'utf8'),
+      ) as Entry;
+      if (
+        ['done', 'failed', 'skipped'].includes(entry.state) &&
+        Date.now() - statSync(join(deps.dir, name)).mtimeMs > 24 * 60 * 60_000
+      ) {
+        unlinkSync(join(deps.dir, name));
+        continue;
+      }
+      const parsed = HarnessRequestSchema.parse(entry.request);
+      if (parsed.kind !== 'ask' && parsed.kind !== 'code')
+        throw new Error('Invalid queued turn');
+      entry.request = parsed;
+      this.entries.set(parsed.id, entry);
+      const terminal = this.terminal(parsed.id);
+      if (entry.state === 'running' || entry.state === 'steering') {
+        if (terminal?.type === 'done') {
+          this.save({
+            ...entry,
+            state: 'done',
+            resume: this.session(parsed.id),
+          });
+        } else {
+          this.fail(
+            entry,
+            'Lucid restarted during this turn. It was not run again. Review the result before resending.',
+          );
+        }
+      } else if (entry.state === 'skipped' && !terminal) {
+        this.publish(parsed.id, {
+          type: 'cancelled',
+          queueAction: entry.action,
+        });
+      } else if (entry.state === 'failed' && !terminal) {
+        this.publish(parsed.id, {
+          type: 'error',
+          message:
+            'This queued turn could not finish. Review it before resending.',
+        });
+      }
+    }
+    for (const entry of this.entries.values()) {
+      const previous = entry.request.afterRequestId;
+      if (
+        entry.state === 'queued' &&
+        previous &&
+        !this.entries.has(previous) &&
+        !this.terminal(previous)
+      )
+        this.fail(
+          entry,
+          'Lucid restarted before the preceding turn finished. Review it before resending this message.',
+        );
+    }
+  }
+
+  private save(entry: Entry): void {
+    const path = join(this.deps.dir, `${entry.request.id}.json`);
+    writeFileSync(`${path}.tmp`, JSON.stringify(entry), {
+      mode: 0o600,
+      flush: true,
+    });
+    renameSync(`${path}.tmp`, path);
+    this.entries.set(entry.request.id, entry);
+  }
+  private publish(id: string, event: Record<string, unknown>): void {
+    const frame = this.deps.logs.append(id, { ...event, requestId: id });
+    if (
+      !this.deps.logs.read(id).frames.some((saved) => saved.seq === frame.seq)
+    )
+      throw new Error('Could not save the queue receipt on this computer.');
+    this.deps.sendRaw(frame);
+  }
+  private terminal(id: string) {
+    return this.deps.logs
+      .read(id)
+      .frames.slice()
+      .reverse()
+      .find((frame) =>
+        ['done', 'error', 'cancelled'].includes(String(frame.type)),
+      );
+  }
+  private session(id: string): string | undefined {
+    const frames = this.deps.logs.read(id).frames;
+    const value = frames
+      .slice()
+      .reverse()
+      .find((frame) => typeof frame.sessionId === 'string')?.sessionId;
+    return typeof value === 'string' ? value : undefined;
+  }
+  private fail(entry: Entry, message: string): void {
+    this.save({ ...entry, state: 'failed' });
+    if (!this.deps.logs.read(entry.request.id).terminated)
+      this.publish(entry.request.id, { type: 'error', message });
+    this.wake();
+  }
+  owns(id: string): boolean {
+    const state = this.entries.get(id)?.state;
+    return state === 'queued' || state === 'running' || state === 'steering';
+  }
+  confirm(id: string): void {
+    const entry = this.entries.get(id);
+    if (entry && this.owns(id))
+      this.publish(id, {
+        type: 'queue_state',
+        state: entry.state === 'running' ? 'running' : 'queued',
+      });
+  }
+  enqueue(request: Request): void {
+    if (!request.stream)
+      throw new Error('Queued turns require streaming replies.');
+    const existing = this.entries.get(request.id);
+    if (existing) {
+      if (JSON.stringify(existing.request) !== JSON.stringify(request))
+        throw new Error('Request ID already belongs to another message.');
+      for (const frame of this.deps.logs.read(request.id).frames)
+        this.deps.sendRaw(frame);
+      return;
+    }
+    if (this.deps.logs.read(request.id).exists)
+      throw new Error('This request was already submitted.');
+    if (
+      [...this.entries.values()].filter((e) => this.owns(e.request.id))
+        .length >= 100
+    )
+      throw new Error(
+        'The computer queue is full. Wait for some messages to finish.',
+      );
+    if (request.afterRequestId) {
+      const previous = this.entries.get(request.afterRequestId)?.request;
+      const receipt = this.deps.logs
+        .read(request.afterRequestId)
+        .frames.find((frame) => frame.type === 'accepted');
+      const scope =
+        previous ?? (receipt?.scope as Record<string, unknown> | undefined);
+      const same =
+        scope &&
+        (request.kind === 'ask'
+          ? scope.kind === 'ask'
+          : (scope.kind === 'code' &&
+              scope.repoId === request.repoId &&
+              scope.workerId === request.workerId &&
+              (scope.mode ?? 'worktree') === (request.mode ?? 'worktree')) ||
+            (scope.kind === 'conduct' &&
+              scope.repoId === request.repoId &&
+              !!request.workerId));
+      if (!same)
+        throw new Error(
+          'The preceding turn does not belong to this conversation. Refresh it before sending again.',
+        );
+    }
+    const entry: Entry = { request, state: 'queued' };
+    this.save(entry);
+    try {
+      this.publish(request.id, { type: 'queue_state', state: 'queued' });
+    } catch (error) {
+      this.save({ ...entry, state: 'failed' });
+      throw error;
+    }
+    this.wake();
+  }
+
+  /** Skipped queue entries inherit their predecessor, so removing B from A→B→C
+   * never starts a new conversation or strands C. Failed executions stop dependants. */
+  private predecessor(entry: Entry): { ready: boolean; resume?: string } {
+    const id = entry.request.afterRequestId;
+    if (!id) return { ready: true, resume: entry.request.resume };
+    const previous = this.entries.get(id);
+    if (previous) {
+      if (previous.state === 'skipped') return this.predecessor(previous);
+      if (previous.state === 'failed')
+        throw new Error(
+          'The previous turn did not finish. Review it before resending this message.',
+        );
+      if (previous.state !== 'done') return { ready: false };
+      if (!previous.resume)
+        throw new Error(
+          'The previous turn has no session to continue. Start a new conversation.',
+        );
+      return { ready: true, resume: previous.resume };
+    }
+    const terminal = this.terminal(id);
+    if (!terminal) return { ready: false };
+    if (terminal.type !== 'done')
+      throw new Error(
+        'The previous turn did not finish. Review it before resending this message.',
+      );
+    const receipt = this.deps.logs
+      .read(id)
+      .frames.find((frame) => frame.type === 'accepted');
+    const scope = receipt?.scope as Record<string, unknown> | undefined;
+    const source =
+      scope?.kind === 'conduct' && entry.request.kind === 'code'
+        ? entry.request.workerId!
+        : id;
+    if (source !== id && this.terminal(source)?.type !== 'done')
+      throw new Error(
+        'The worker did not finish. Review it before resending this message.',
+      );
+    const resume = this.session(source);
+    if (!resume)
+      throw new Error(
+        'The previous turn has no session to continue. Start a new conversation.',
+      );
+    return { ready: true, resume };
+  }
+  wake(): void {
+    if (this.stopped || this.pumping) return;
+    this.pumping = true;
+    queueMicrotask(() => {
+      this.pumping = false;
+      if (this.stopped) return;
+      const occupied = new Set<string>();
+      for (const [id, entry] of this.entries) {
+        const lane = turnLane(entry.request);
+        if (!this.owns(id)) continue;
+        if (occupied.has(lane)) continue;
+        occupied.add(lane);
+        if (entry.state !== 'queued' || this.scheduled.has(id)) continue;
+        try {
+          if (!this.predecessor(entry).ready) continue;
+        } catch (error) {
+          this.fail(entry, String((error as Error).message));
+          continue;
+        }
+        this.scheduled.add(id);
+        void this.deps.lanes
+          .run(turnLane(entry.request), async () => {
+            const current = this.entries.get(id)!;
+            if (this.stopped || current.state !== 'queued') return;
+            const previous = this.predecessor(current);
+            if (!previous.ready) return;
+            this.save({ ...current, state: 'running' });
+            this.publish(id, { type: 'queue_state', state: 'running' });
+            await this.deps.execute({
+              ...current.request,
+              resume: previous.resume,
+              queue: false,
+              afterRequestId: undefined,
+            });
+            if (this.terminal(id)?.type === 'done')
+              this.save({
+                ...current,
+                state: 'done',
+                resume: this.session(id),
+              });
+            else
+              this.fail(
+                current,
+                'The turn ended before completion. Review it before resending.',
+              );
+          })
+          .catch((error) =>
+            this.fail(this.entries.get(id)!, String(error.message)),
+          )
+          .finally(() => {
+            this.scheduled.delete(id);
+            this.wake();
+          });
+      }
+    });
+  }
+  async control(
+    id: string,
+    action: 'cancel' | 'steer',
+    activeId?: string,
+  ): Promise<void> {
+    const entry = this.entries.get(id);
+    if (!entry) throw new Error('This message is not in the computer queue.');
+    if (entry.state === 'skipped' && entry.action === action) {
+      const frame = this.terminal(id);
+      if (frame) this.deps.sendRaw(frame);
+      return;
+    }
+    if (entry.state !== 'queued')
+      throw new Error('This message has already started or left the queue.');
+    if (action === 'steer') {
+      if (entry.request.images?.length)
+        throw new Error('Attachments must run as a separate turn.');
+      if (!activeId || !this.deps.steer)
+        throw new Error('There is no active turn to influence.');
+      const active = this.entries.get(activeId);
+      // For a spawned fleet worker, the active request uses the worker's own ID.
+      if (
+        active
+          ? turnLane(active.request) !== turnLane(entry.request) ||
+            active.state !== 'running'
+          : entry.request.kind !== 'code' || entry.request.workerId !== activeId
+      )
+        throw new Error(
+          'The active turn does not belong to this conversation.',
+        );
+      this.save({ ...entry, state: 'steering' });
+      try {
+        await this.deps.steer(activeId, entry.request.prompt);
+      } catch (error) {
+        this.save(entry);
+        this.wake();
+        throw error;
+      }
+    }
+    this.save({ ...entry, state: 'skipped', action });
+    this.publish(id, { type: 'cancelled', queueAction: action });
+    this.wake();
+  }
+  stop(): void {
+    this.stopped = true;
+  }
+}

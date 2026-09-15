@@ -1,5 +1,6 @@
 import * as React from 'react';
 import type { KokoroStatus } from '@/lib/voice/tts/kokoroBridge';
+import type { VoiceModel } from '@/lib/voice/types';
 
 /**
  * The copy and the derivations behind the Voice settings screen, in a module with no platform
@@ -11,14 +12,19 @@ import type { KokoroStatus } from '@/lib/voice/tts/kokoroBridge';
  * feature in the same words rather than drifting a sentence at a time.
  */
 
-/** Encoder + decoder + vocab, rounded down. Only used to give the percentage a denominator. */
-export const TOTAL_MB = 580;
+/** Keep file size in download metadata, out of the recognition picker. */
+export function voiceModelName(model: VoiceModel): string {
+  return model.label.replace(/\s*[—–-]\s*[\d.]+\s*[MG]B\s*$/i, '').trim();
+}
+export function voiceModelSize(model: VoiceModel): string {
+  return `${Math.round(model.sizeBytes / 1_000_000)} MB`;
+}
 
 /**
  * Whether the fetch has finished and CoreML is now compiling.
  *
  * There is no callback for this: FluidAudio reports bytes while downloading and goes silent for
- * the compile and warm-up that follow, which on a 580 MB model is a long, completely still bar —
+ * the compile and warm-up that follow, which can leave a long, completely still bar —
  * indistinguishable from a hang, and the reason the first device test read as "stuck at 15%".
  * The Parakeet spike drew the same line by timestamping the last progress callback
  * (`SpikeViewModel.lastDownloadFinishedAt`); this is that heuristic, in React.
@@ -39,12 +45,7 @@ export function useCompilePhase(progress: number | undefined): boolean {
   return progress !== undefined && quietAt === progress;
 }
 
-export const TALK_FOOTER =
-  'Dictate instead of typing: tap the mic, speak, then tap again when you’re done and it sends.';
-export const RECOGNITION_FOOTER =
-  'Runs entirely on-device. Apple is instant but fumbles technical terms — download a Whisper model for far better accuracy.';
-export const LUCID_VOICE_FOOTER =
-  'Lucid speaks replies with Kokoro, a natural on-device voice — download the ~300 MB model once and it’s free and offline forever. Also used by “Speak” when you long-press a reply. Until it’s downloaded, replies are shown as text.';
+export const TALK_FOOTER = 'Tap the microphone, speak, then tap again to send.';
 
 /**
  * The Android half of the two sections above.
@@ -56,13 +57,13 @@ export const LUCID_VOICE_FOOTER =
  * settings uses, so somebody can go and find them.
  */
 export const ANDROID_ENGINE_LABEL = 'Android (built in)';
-export const ANDROID_ENGINE_DETAIL = 'Free · built in · instant';
+export const ANDROID_ENGINE_DETAIL = 'Ready to use · no download needed';
 export const ANDROID_RECOGNITION_FOOTER =
-  'Uses the speech recognition your phone already has, normally Google’s. It stays on the device when an offline language pack is installed and falls back to Google’s servers when one isn’t. iOS is on-device or nothing.';
+  'Uses your phone’s speech recognition. An offline language pack keeps recognition on your device; otherwise it may use the internet.';
 export const ANDROID_LUCID_VOICE_FOOTER =
-  'Lucid speaks replies with your phone’s own text-to-speech voice, the same one Android reads anything else aloud with. Pick a different one under Android Settings › Accessibility › Text-to-speech output. Also used by “Speak” when you long-press a reply.';
+  'Change the voice in Android Settings → Accessibility → Text-to-speech output.';
 export const ANDROID_VOICE_ROW_LABEL = 'Device voice';
-export const ANDROID_VOICE_ROW_DETAIL = 'Android text-to-speech · always available';
+export const ANDROID_VOICE_ROW_DETAIL = 'Ready to use · no download needed';
 
 export const PREVIEW_LINE = "Hi, I'm Lucid. This is how I sound.";
 
@@ -75,11 +76,12 @@ export const KOKORO_VOICES = [
 ];
 
 export function kokoroDetail(enabled: boolean, s: KokoroStatus): string {
-  if (!enabled) return 'Natural on-device voice · ~300 MB';
-  if (s.error) return s.error;
-  if (s.isReady) return 'On-device · ready';
-  if (s.available) return `Downloading model… ${Math.round(s.downloadProgress * 100)}%`;
-  return 'Preparing…';
+  if (!enabled) return 'Not downloaded';
+  if (s.error) return s.available ? 'Couldn’t prepare voice' : 'Update the app to use this voice';
+  if (s.isReady) return 'Ready to use';
+  if (s.available && s.downloadProgress > 0 && s.downloadProgress < 1)
+    return `Downloading · ${Math.round(s.downloadProgress * 100)}%`;
+  return 'Preparing on this iPhone…';
 }
 
 export function rateTag(r: number): string {

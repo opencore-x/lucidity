@@ -27,6 +27,17 @@ import { claudeSessionExists } from './claudeSession.js';
  *  ceiling (~24.8 days) so it stays a real timer. */
 const CODE_TURN_MAX_MS = 60 * 60_000;
 
+/** Sent with EVERY in-place turn, including resumes and fresh retries. Some executors
+ * bind their system prompt when a session starts, so a system-only instruction would
+ * leave existing chats on the old behavior. Keep req.prompt itself unchanged for the
+ * phone, recovery snapshots, and commit-message bodies. */
+const IN_PLACE_CODING_WORKFLOW = `Lucidity coding workflow for this checkout:
+Local git commits are authorized by default for requests that change code. As each coherent change is completed and relevant checks pass, proactively make a focused commit with a descriptive message. Commit regularly during multi-change conversations; do not wait for the conversation to end or ask whether to commit.
+The user's explicit instructions, including instructions from earlier turns to skip or delay commits, override this default. Questions, reviews, and planning alone do not call for a commit.
+Before editing, inspect the current branch, git status, and existing staged and unstaged changes. Preserve pre-existing work. Stage only your changes using specific paths or hunks; do not sweep unrelated edits or untracked files into a commit. If your edits overlap someone else's unfinished work and cannot be separated safely, leave those edits uncommitted and explain why.
+Review the staged diff before committing. Keep unfinished or failing changes uncommitted and explain any blocked checks or commit failures. Verify the commit succeeded before reporting its hash. Do not push, amend existing commits, rewrite history, or switch branches unless the user requests it.
+The daemon saves a recovery snapshot after the turn; that snapshot does not replace your local commits.`;
+
 export interface CodeTurnRequest {
   id: string;
   repoId: string;
@@ -195,13 +206,10 @@ export async function runCodeTurn(
     return;
   }
 
-  // The phone's repo list is a cache, refreshed when the socket opens — the user can
-  // `git checkout` on the Mac in between, so `expectedBranch` can be stale. We no longer
-  // refuse the turn over a mismatch: since #128 an in-place turn commits nothing (it leaves
-  // the checkout dirty for review), so landing on a drifted branch is recoverable, not
-  // destructive, and a dead-end "send again" was pure friction. Run on whatever's really
-  // live and, when it differs from what the phone expected, flag `movedFrom` on the result so
-  // the phone shows a quiet non-blocking notice on the turn bubble.
+  // The phone's repo list is a cache, so expectedBranch can be stale. Continue on
+  // the live checkout and flag movedFrom for the phone's non-blocking notice. The
+  // in-place workflow tells the agent to inspect that branch before editing and
+  // committing; it must not switch branches to match stale phone state.
   const movedFrom =
     ws.mode === 'in-place' &&
     req.expectedBranch &&
@@ -253,16 +261,11 @@ export async function runCodeTurn(
       const { diff, paths, tree } = await turnChanges(ws, baseTree).catch(
         () => ({ diff: '', paths: [] as string[], tree: '' }),
       );
-      // The two modes want opposite things from a commit, so they get different answers (#128).
-      //
-      // Worktree: `lucid/<repoId>` is Lucid's own branch, and `ensureWorkspace(fresh)` resets it
-      // to HEAD on a new session — so an uncommitted turn is simply lost (#119). Commit it,
-      // scoped to the paths this turn touched.
-      //
-      // In-place: the branch is the user's, and they may be about to open a PR from it. The turn
-      // needs an undo point, not a place in their history — so park the tree under refs/lucid/
-      // and leave the checkout dirty for them to commit deliberately. Their unrelated WIP is
-      // already excluded from `diff`, which was taken against a pre-turn snapshot.
+      // In-place commits belong to the agent's workflow: it can group completed
+      // changes, separate existing edits, and honor requests to leave work uncommitted.
+      // Keep the recovery snapshot whether it committed or not. A daemon commit here
+      // would blindly include whole files and override those decisions.
+      // Worktrees retain their path-scoped fallback commit for session durability (#119).
       if (diff.trim()) {
         if (ws.mode === 'in-place') {
           await recordTurnSnapshot(
@@ -302,7 +305,9 @@ export async function runCodeTurn(
     // `timeoutMs` overrides the executor's default 120s wall-clock cap with a wide
     // backstop; a coding turn is idle-guarded here instead (see CODE_TURN_MAX_MS).
     runStream({
-      userPrompt: req.prompt,
+      userPrompt: ws.mode === 'in-place'
+        ? `${IN_PLACE_CODING_WORKFLOW}\n\nUser request:\n${req.prompt}`
+        : req.prompt,
       requestId: req.id,
       onApproval: deps.onApproval,
       images: req.images,

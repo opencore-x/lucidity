@@ -112,6 +112,8 @@ const presence = (socket: FakeSocket, daemonConnected: boolean) =>
     runtime: {
       protocol: 1,
       features: [
+        'turn-queue',
+        'queue-control',
         'ask',
         'code',
         'conduct',
@@ -141,6 +143,77 @@ const presence = (socket: FakeSocket, daemonConnected: boolean) =>
 function turn(client: LucidRoomClient, id: string): TurnRecord | undefined {
   return client.getLedger().find((t) => t.requestId === id);
 }
+
+test('queued follow-ups leave the phone immediately and wait for a durable receipt', async () => {
+  const { client, socket } = await makeClient({ firstTokenTimeoutMs: 20 });
+  try {
+    socket().open();
+    const states: string[] = [];
+    const first = client.code('repo', 'first', NOOP);
+    const second = client.code(
+      'repo',
+      'second',
+      { ...NOOP, onQueueState: (state) => states.push(state) },
+      undefined,
+      'in-place',
+      'main',
+      undefined,
+      undefined,
+      first
+    );
+    const sent = socket()
+      .sent.map((s) => JSON.parse(s))
+      .filter((r) => r.kind === 'code');
+    assert.equal(sent.length, 2, 'no completion callback was needed to send the follow-up');
+    assert.equal(sent[1].afterRequestId, first);
+    assert.equal(sent[1].queue, true);
+    assert.deepEqual(states, [], 'not presented as queued before the receipt');
+    socket().message({ type: 'queue_state', requestId: first, state: 'running', seq: 1 });
+    socket().message({ type: 'queue_state', requestId: second, state: 'queued', seq: 1 });
+    await tick(50);
+    assert.deepEqual(states, ['queued']);
+    assert.equal(
+      client.snapshot().lost,
+      0,
+      'waiting in the daemon queue is not a first-token timeout'
+    );
+    socket().message({ type: 'queue_state', requestId: second, state: 'running', seq: 2 });
+    assert.deepEqual(states, ['queued', 'running']);
+  } finally {
+    client.close();
+  }
+});
+
+test('queued controls identify the saved message and are acknowledged separately', async () => {
+  const { client, socket } = await makeClient();
+  try {
+    socket().open();
+    const active = client.ask('first', NOOP);
+    let action: string | undefined;
+    const queued = client.ask(
+      'second',
+      {
+        ...NOOP,
+        onCancelled: (value) => {
+          action = value;
+        },
+      },
+      undefined,
+      undefined,
+      active
+    );
+    const control = client.controlQueued(queued, 'steer', active);
+    const wire = JSON.parse(socket().sent.at(-1)!);
+    assert.equal(wire.targetId, queued);
+    assert.equal(wire.activeId, active);
+    socket().message({ type: 'cancelled', requestId: queued, queueAction: 'steer', seq: 2 });
+    socket().message({ kind: 'control', requestId: wire.id, accepted: true });
+    await control;
+    assert.equal(action, 'steer');
+  } finally {
+    client.close();
+  }
+});
 
 test('happy path: a socket ask streams to done in the ledger', async () => {
   const { client, socket } = await makeClient();
@@ -488,6 +561,63 @@ test('an unsolicited attention board reaches the callback', async () => {
   client.close();
 });
 
+test('pushed cards preserve task links while tolerating old or malformed entries', async () => {
+  const got: unknown[] = [];
+  const { client, socket } = await makeClient({ onAttentionBoard: (boards) => got.push(boards) });
+  socket().open();
+  socket().message({
+    type: 'attention_board',
+    boards: [
+      null,
+      { label: 'WORK', text: 'Ship it.', taskId: 'task-1' },
+      { text: 'Older card.' },
+      { text: 'No target.', taskId: 42 },
+      { text: 'Blank target.', taskId: ' ' },
+    ],
+    writtenAt: '2026-09-15T07:30:00.000Z',
+  });
+  assert.deepEqual(got, [[
+    { label: 'WORK', text: 'Ship it.', taskId: 'task-1' },
+    { text: 'Older card.' },
+    { text: 'No target.' },
+    { text: 'Blank target.' },
+  ]]);
+  client.close();
+});
+
+test('styled cards survive push and pull while invalid styles keep their plain text', async () => {
+  const pushes: unknown[] = [];
+  const pulls: unknown[] = [];
+  const { client, socket } = await makeClient({ onAttentionBoard: (boards) => pushes.push(boards) });
+  socket().open();
+  const styled = {
+    label: 'WORK',
+    text: 'Ship the release.',
+    taskId: 'task-1',
+    segments: [{ symbol: 'arrow' }, { text: 'Ship the release', emphasis: true }, { text: '.' }],
+  };
+  const boards = [
+    styled,
+    { text: 'Older card.' },
+    { text: 'Keep this text.', segments: [{ text: 'Replace it.' }] },
+    { text: 'Unknown icon.', segments: [{ symbol: 'future' }, { text: 'Unknown icon.' }] },
+  ];
+  const writtenAt = '2026-09-15T07:30:00.000Z';
+  socket().message({ type: 'attention_board', boards, writtenAt });
+  client.attention((reply) => pulls.push(reply), { refresh: true });
+  const requestId = JSON.parse(socket().sent.at(-1)!).id as string;
+  socket().message({ requestId, kind: 'attention', board: { boards, writtenAt } });
+  const expected = [
+    styled,
+    { text: 'Older card.' },
+    { text: 'Keep this text.' },
+    { text: 'Unknown icon.' },
+  ];
+  assert.deepEqual(pushes, [expected]);
+  assert.deepEqual(pulls, [{ boards: expected, writtenAt }]);
+  client.close();
+});
+
 // A board with no usable text is dropped rather than rendering an empty card, but its
 // siblings still land — one bad entry shouldn't cost the whole set.
 test('entries without text are dropped, the rest survive', async () => {
@@ -582,11 +712,11 @@ test('an attention response resolves its pending request', async () => {
   socket().message({
     requestId: id,
     kind: 'attention',
-    board: { boards: [{ label: 'WORK', text: 'Ship it.' }], writtenAt: '2026-07-20T09:00:00.000Z' },
+    board: { boards: [{ label: 'WORK', text: 'Ship it.', taskId: 'task-1' }], writtenAt: '2026-07-20T09:00:00.000Z' },
   });
 
   assert.deepEqual(got, [
-    { boards: [{ label: 'WORK', text: 'Ship it.' }], writtenAt: '2026-07-20T09:00:00.000Z' },
+    { boards: [{ label: 'WORK', text: 'Ship it.', taskId: 'task-1' }], writtenAt: '2026-07-20T09:00:00.000Z' },
   ]);
   client.close();
 });

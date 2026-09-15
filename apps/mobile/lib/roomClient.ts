@@ -2,6 +2,7 @@ import {
   ComputerPresenceSchema,
   computerAvailability,
   sessionProvider,
+  validatedCardSegments,
   type ComputerPresence,
   type ComputerProvider,
 } from '@lucidity/shared';
@@ -20,11 +21,33 @@ import type {
   ConfigResponse,
   VoiceDiagReportRequest,
   MessageWithAuthor,
+  AttentionBoardEntry,
 } from '@lucidity/shared';
 import { FlightRecorder, type TurnRecord, type FlightRecorderStore } from './flightRecorder';
 
 export type { PrInfo, DaemonConfigView, DaemonConfigPatch };
 export type { TurnRecord } from './flightRecorder';
+
+/** Push and pull share validation so neither path can discard a card's styling or task link. */
+function readAttentionBoards(value: unknown): AttentionBoardEntry[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((board) => {
+    if (!board || typeof board !== 'object') return [];
+    const entry = board as { label?: unknown; text?: unknown; taskId?: unknown; segments?: unknown };
+    if (typeof entry.text !== 'string' || !entry.text) return [];
+    const segments = validatedCardSegments(entry.text, entry.segments);
+    return [
+      {
+        text: entry.text,
+        ...(typeof entry.label === 'string' ? { label: entry.label } : {}),
+        ...(typeof entry.taskId === 'string' && entry.taskId.trim()
+          ? { taskId: entry.taskId.trim() }
+          : {}),
+        ...(segments ? { segments } : {}),
+      },
+    ];
+  });
+}
 
 /** The daemon's answer to a `prs` request: the repo's open PRs, plus the branch this coding
  *  session commits onto so the phone can highlight the PR whose head matches. `error` is set when
@@ -43,8 +66,8 @@ export interface PrsResult {
  * daemon (`claude -p`), so a reply only arrives if that daemon peer is connected
  * — hence the per-request timeout that surfaces "Lucid unreachable".
  *
- * Wire messages are validated structurally (not via Zod) to keep the RN bundle
- * lean; the sender is trusted daemon code, so shape checks are sufficient.
+ * Most wire messages use lightweight structural checks. Shared validators cover
+ * presence and AI-authored card styles, including their limits and fallback behavior.
  */
 
 export type RoomStatus = 'idle' | 'connecting' | 'open' | 'closed';
@@ -149,6 +172,7 @@ export interface RoomSnapshot {
 }
 
 export interface AskCallbacks {
+  onQueueState?: (state: 'queued' | 'running', seq?: number) => void;
   onControl?: (result: { accepted: boolean; message?: string }) => void;
   onModels?: (models: AgentModelOption[]) => void;
   onSession?: (sessionId: string, seq?: number) => void;
@@ -205,7 +229,7 @@ export interface AskCallbacks {
   /** A `clone` turn finished — the new repo's id, ready to pick (#78). */
   onCloneResult?: (repoId: string) => void;
   /** The user stopped this turn — daemon confirmed the run was aborted. */
-  onCancelled?: () => void;
+  onCancelled?: (queueAction?: 'cancel' | 'steer', seq?: number) => void;
   /** The daemon ack'd an `incident` report (#314): whether it wrote the bundle, where, and
    *  the failure class it found in the join. */
   onIncident?: (ack: { written: boolean; path?: string; summary?: string }) => void;
@@ -214,7 +238,7 @@ export interface AskCallbacks {
   /** Reply to an `attention` pull (#320). Null when the daemon has nothing and couldn't
    *  compose — keep whatever is cached rather than clearing the Deck. */
   onAttention?: (
-    reply: { boards: { label?: string; text: string }[]; writtenAt: string } | null
+    reply: { boards: AttentionBoardEntry[]; writtenAt: string } | null
   ) => void;
   /** The conductor produced (or, on a `run`, re-emitted with a parentTaskId) a fan-out plan.
    *  Subscribe each worker's stream here via {@link RoomClient.subscribeWorker}. */
@@ -283,7 +307,7 @@ export interface RoomClientOptions {
   onDiag?: (e: RoomDiagEvent) => void;
   /** The daemon pushed new attention boards for the Dashboard (#320). Unsolicited — they arrive
    *  whenever Lucid composes them, not in reply to a request, so this can't go through `pending`. */
-  onAttentionBoard?: (boards: { label?: string; text: string }[], writtenAt: string) => void;
+  onAttentionBoard?: (boards: AttentionBoardEntry[], writtenAt: string) => void;
   /** The daemon pushed a fresh repo list (#121 follow-up) — unsolicited, when the Mac's checkout
    *  moved — so the header's branch updates without waiting for the next `repos` poll. */
   onReposPush?: (repos: RepoRow[]) => void;
@@ -319,6 +343,7 @@ function asStreamEvent(m: Record<string, unknown>): HarnessStreamEvent | null {
   if (
     typeof m.requestId === 'string' &&
     (t === 'accepted' ||
+      t === 'queue_state' ||
       t === 'session' ||
       t === 'approval_request' ||
       t === 'approval_resolved' ||
@@ -965,8 +990,14 @@ export class LucidRoomClient {
 
   /** Send a streamed ask. Pass `resume` (a prior Claude session id) to continue that thread,
    *  and `images` (base64 vision inputs) to attach photos to the question. */
-  ask(prompt: string, cb: AskCallbacks, resume?: string, images?: HarnessImage[]): string {
-    return this.enqueue({ kind: 'ask', prompt, resume, images }, cb);
+  ask(
+    prompt: string,
+    cb: AskCallbacks,
+    resume?: string,
+    images?: HarnessImage[],
+    afterRequestId?: string
+  ): string {
+    return this.enqueue({ kind: 'ask', prompt, resume, images, queue: true, afterRequestId }, cb);
   }
 
   /** Request today's briefing (streamed). Returns the request id. */
@@ -988,10 +1019,22 @@ export class LucidRoomClient {
     images?: HarnessImage[],
     /** Conductor worker id — routes this turn into that worker's isolated fleet worktree, so the
      *  phone can chat with one fleet worker (design-first flow). Absent → the bare repo session. */
-    workerId?: string
+    workerId?: string,
+    afterRequestId?: string
   ): string {
     return this.enqueue(
-      { kind: 'code', repoId, prompt, resume, mode, expectedBranch, images, workerId },
+      {
+        kind: 'code',
+        repoId,
+        prompt,
+        resume,
+        mode,
+        expectedBranch,
+        images,
+        workerId,
+        queue: true,
+        afterRequestId,
+      },
       cb,
       CODE_FIRST_TOKEN_TIMEOUT
     );
@@ -1079,6 +1122,7 @@ export class LucidRoomClient {
   private control(
     payload:
       | { kind: 'steer'; targetId: string; prompt: string }
+      | { kind: 'queue-control'; targetId: string; action: 'cancel' | 'steer'; activeId?: string }
       | { kind: 'permission'; targetId: string; approvalId: string; decision: 'allow' | 'deny' }
   ): Promise<void> {
     if (this.status !== 'open')
@@ -1095,6 +1139,9 @@ export class LucidRoomClient {
   }
   steer(targetId: string, prompt: string): Promise<void> {
     return this.control({ kind: 'steer', targetId, prompt });
+  }
+  controlQueued(targetId: string, action: 'cancel' | 'steer', activeId?: string): Promise<void> {
+    return this.control({ kind: 'queue-control', targetId, action, activeId });
   }
   permission(targetId: string, approvalId: string, decision: 'allow' | 'deny'): Promise<void> {
     return this.control({ kind: 'permission', targetId, approvalId, decision });
@@ -1175,6 +1222,12 @@ export class LucidRoomClient {
     );
     if (!availability.canSend) {
       queueMicrotask(() => cb.onError(`${availability.title}. ${availability.detail}`));
+      return id;
+    }
+    if (body.queue === true && !this.availability('turn-queue').canSend) {
+      queueMicrotask(() =>
+        cb.onError('Update Lucidity on your computer to queue messages. This message was not sent.')
+      );
       return id;
     }
     this.pending.set(id, cb);
@@ -1332,18 +1385,7 @@ export class LucidRoomClient {
     // has to be handled here — above the seq dedup and the pending-request lookup below, both of
     // which key on `requestId` and would drop it on the floor.
     if (msg.type === 'attention_board') {
-      const boards = Array.isArray(msg.boards)
-        ? (msg.boards as unknown[]).flatMap((b) => {
-            const entry = b as { label?: unknown; text?: unknown };
-            if (typeof entry.text !== 'string' || !entry.text) return [];
-            return [
-              {
-                text: entry.text,
-                ...(typeof entry.label === 'string' ? { label: entry.label } : {}),
-              },
-            ];
-          })
-        : [];
+      const boards = readAttentionBoards(msg.boards);
       const writtenAt = typeof msg.writtenAt === 'string' ? msg.writtenAt : null;
       if (boards.length && writtenAt) {
         this.diag('attention', `${boards.length} board(s)`);
@@ -1423,7 +1465,11 @@ export class LucidRoomClient {
       ev.type === 'clone_result'
     )
       this.recorder.frame(ev.requestId, seq);
-    if (ev.type === 'session') {
+    if (ev.type === 'queue_state') {
+      this.clearTimeout(ev.requestId);
+      cb.onQueueState?.(ev.state, seq);
+      if (ev.state === 'running') this.armTimeout(ev.requestId, CODE_FIRST_TOKEN_TIMEOUT);
+    } else if (ev.type === 'session') {
       cb.onSession?.(ev.sessionId, seq);
     } else if (ev.type === 'approval_request') {
       this.clearTimeout(ev.requestId);
@@ -1477,7 +1523,7 @@ export class LucidRoomClient {
     } else if (ev.type === 'cancelled') {
       this.recorder.cancelled(ev.requestId, seq);
       this.finish(ev.requestId);
-      cb.onCancelled?.();
+      cb.onCancelled?.(ev.queueAction, seq);
     } else if (ev.type === 'error') {
       const retryable = (ev as unknown as { retryable?: boolean }).retryable === true;
       const isPull = this.pulling.has(ev.requestId);
@@ -1539,7 +1585,12 @@ export class LucidRoomClient {
         error: r.error,
       });
     } else if (resp.kind === 'attention') {
-      cb.onAttention?.(resp.board);
+      const board = resp.board;
+      cb.onAttention?.(
+        board && typeof board.writtenAt === 'string' && Array.isArray(board.boards)
+          ? { boards: readAttentionBoards(board.boards), writtenAt: board.writtenAt }
+          : null
+      );
     } else if (resp.kind === 'incident') {
       const r = resp as unknown as { written?: boolean; path?: string; summary?: string };
       cb.onIncident?.({ written: r.written === true, path: r.path, summary: r.summary });

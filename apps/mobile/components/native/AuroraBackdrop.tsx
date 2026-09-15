@@ -1,12 +1,13 @@
 import * as React from 'react';
 import { StyleSheet, useWindowDimensions } from 'react-native';
 import { Canvas, Fill, Shader, Skia } from '@shopify/react-native-skia';
+import aurora from '@/assets/aurora.json';
 
 /**
  * Which way the landing's mesh is tinted. The mark is monochrome glass, so this is
  * the only colour on the screen and the whole thing swings on it.
  */
-export type AuroraPalette = 'violet' | 'cyan' | 'ember';
+export type AuroraPalette = keyof typeof aurora.palettes;
 
 type Rgb = [number, number, number];
 
@@ -17,11 +18,9 @@ const rgb = (hex: string): Rgb => [
   parseInt(hex.slice(5, 7), 16) / 255,
 ];
 
-const PALETTES: Record<AuroraPalette, { core: string; accent: string; mid: string }> = {
-  violet: { core: '#7C3AED', accent: '#C026D3', mid: '#3B1D8F' },
-  cyan: { core: '#0EA5E9', accent: '#2DD4BF', mid: '#0C4A6E' },
-  ember: { core: '#E11D48', accent: '#F97316', mid: '#7F1D1D' },
-};
+// The native launch artwork is rasterized from these same colors and normalized lobes.
+const PALETTES = aurora.palettes;
+const float = (value: number) => value.toFixed(6);
 
 /**
  * Four soft lobes added over black, plus film grain, in one fragment shader.
@@ -29,7 +28,7 @@ const PALETTES: Record<AuroraPalette, { core: string; accent: string; mid: strin
  * The shape is the point. A linear ramp cannot do it, and two SVG radials (what this
  * started as) read as two radials — the references it is drawn from all have light
  * pooling in several places at once and falling off unevenly, which is a mesh. Each
- * lobe is an ellipse whose falloff is cubed, so the core stays hot and the edge goes
+ * lobe is an ellipse whose falloff is squared, so the core stays hot and the edge goes
  * to nothing without a visible boundary; adding rather than blending them is what
  * makes the overlaps brighten the way real light does.
  *
@@ -63,18 +62,16 @@ half4 main(float2 xy) {
   float2 uv = xy / u_res;
 
   float3 col = float3(0.0);
-  // Behind the mark, and the brightest thing on the screen.
-  col += u_core * lobe(uv, float2(0.50, 0.30), 0.95, 0.40) * 1.05;
-  // Off to one side and higher, so the bloom is not symmetrical.
-  col += u_accent * lobe(uv, float2(0.16, 0.08), 0.85, 0.32) * 0.55;
-  // The opposite side, dimmer, to keep the falloff from reading as one circle.
-  col += u_mid * lobe(uv, float2(0.90, 0.58), 0.80, 0.40) * 0.70;
-  // Rising off the bottom behind the buttons.
-  col += u_mid * lobe(uv, float2(0.50, 1.10), 1.20, 0.44) * 1.00;
+  ${aurora.lobes
+    .map(
+      ({ color, center, radius, strength }) =>
+        `col += u_${color} * lobe(uv, float2(${center.map(float).join(', ')}), ${radius.map(float).join(', ')}) * ${float(strength)};`
+    )
+    .join('\n  ')}
 
   // The status bar sits on the top edge, so hold that band near black rather than
   // running the mesh under it. Every reference does the same.
-  col *= smoothstep(0.0, 0.13, uv.y);
+  col *= smoothstep(0.0, ${float(aurora.statusBarFade)}, uv.y);
 
   col += float3(hash(xy) - 0.5) * u_grain;
   return half4(half3(clamp(col, 0.0, 1.0)), 1.0);
@@ -91,7 +88,7 @@ export function AuroraBackdrop({ palette }: { palette: AuroraPalette }) {
       u_core: rgb(core),
       u_accent: rgb(accent),
       u_mid: rgb(mid),
-      u_grain: 0.055,
+      u_grain: aurora.grain,
     }),
     [width, height, core, accent, mid]
   );

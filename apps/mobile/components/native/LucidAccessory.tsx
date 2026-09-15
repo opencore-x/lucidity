@@ -1,6 +1,15 @@
 import * as React from 'react';
 import { useRouter } from 'expo-router';
-import { Host, HStack, Image, Button, Menu, Section, ProgressView, Text as UIText } from '@expo/ui/swift-ui';
+import {
+  Host,
+  HStack,
+  Image,
+  Button,
+  Menu,
+  Section,
+  ProgressView,
+  Text as UIText,
+} from '@expo/ui/swift-ui';
 import {
   frame,
   padding,
@@ -14,18 +23,27 @@ import {
   progressViewStyle,
   buttonStyle,
   lineLimit,
+  accessibilityLabel,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
-import { ACCENT, MUTED, shortRepo, streamingTurnOf, useThinkingWord } from '@/components/native/lucidChat';
+import {
+  ACCENT,
+  MUTED,
+  shortRepo,
+  streamingTurnOf,
+  useThinkingWord,
+} from '@/components/native/lucidChat';
 import { useLucid, type AskMessage } from '@/hooks/useLucidAsk';
 import { useFleetAttentionStore, fleetNewsSummary } from '@/stores/fleetAttentionStore';
 
-const STOP_RED = '#FF3B30';
+const ATTENTION_RED = '#FF3B30';
 const DONE_GREEN = '#34C759';
 
 /** An item the accessory represents: a session that's mid-turn ('working', with its in-flight
  *  turn) or one that finished while you were elsewhere ('done', from `needsAttention`). */
-type Item = { session: string; state: 'working'; turn: AskMessage } | { session: string; state: 'done' };
+type Item =
+  | { session: string; state: 'working'; turn: AskMessage }
+  | { session: string; state: 'done' };
 type SFSymbol = NonNullable<React.ComponentProps<typeof Image>['systemName']>;
 
 const startedAt = (turn: AskMessage): number => Number(turn.id.replace(/^l-/, '')) || 0;
@@ -49,7 +67,9 @@ function Indicator({ working }: { working: boolean }) {
  *  title/subtitle overflows and overlaps even with `lineLimit(1)` on each line — the height, not
  *  wrapping, is the constraint. `session · activity` while working, `session · Done` once finished. */
 function lineFor(it: Item, word: string): string {
-  return it.state === 'working' ? `${labelOf(it.session)} · ${activityOf(it.turn) ?? word}` : `${labelOf(it.session)} · Done`;
+  return it.state === 'working'
+    ? `${labelOf(it.session)} · ${activityOf(it.turn) ?? word}`
+    : `${labelOf(it.session)} · Done`;
 }
 
 /**
@@ -58,8 +78,7 @@ function lineFor(it: Item, word: string): string {
  * {@link useLucid} and surfaces two kinds of session as a status + tap-to-jump shortcut while
  * you browse the rest of the app:
  *
- *  - **working** — a session is mid-turn (spinner + current activity). Tap → jump; a single
- *    working item also gets a stop button.
+ *  - **working** — a session is mid-turn (spinner + current activity). Tap → jump.
  *  - **done** — a session finished while you were elsewhere (`needsAttention`); it lingers as a
  *    green-check shortcut until you open it. Tap → jump (which clears its attention flag).
  *
@@ -73,7 +92,7 @@ export function LucidAccessory() {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const router = useRouter();
-  const { sessions, stop, openRepo, needsAttention } = useLucid();
+  const { sessions, openRepo, needsAttention } = useLucid();
   const fleetReview = useFleetAttentionStore((s) => s.review);
   const fleetBlocked = useFleetAttentionStore((s) => s.blocked);
   const fleetDone = useFleetAttentionStore((s) => s.done);
@@ -93,7 +112,7 @@ export function LucidAccessory() {
         })
         .filter((w): w is Extract<Item, { state: 'working' }> => w != null)
         .sort((a, b) => startedAt(b.turn) - startedAt(a.turn)),
-    [sessions],
+    [sessions]
   );
   const word = useThinkingWord(working.length > 0); // cycles only while something is working
 
@@ -111,7 +130,7 @@ export function LucidAccessory() {
       openRepo(session); // ensure the repo is on the strip + focused before switching tabs
       router.navigate('/(tabs)/(code)');
     },
-    [router, openRepo],
+    [router, openRepo]
   );
 
   const items: Item[] = [...working, ...done]; // live sessions first, then finished shortcuts
@@ -137,9 +156,15 @@ export function LucidAccessory() {
             <Image
               systemName={fleetBlocked > 0 ? 'exclamationmark.triangle.fill' : 'person.2.fill'}
               size={16}
-              color={fleetBlocked > 0 ? STOP_RED : DONE_GREEN}
+              color={fleetBlocked > 0 ? ATTENTION_RED : DONE_GREEN}
             />
-            <UIText modifiers={[foregroundStyle(MUTED), font({ size: 14 }), lineLimit(1), frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+            <UIText
+              modifiers={[
+                foregroundStyle(MUTED),
+                font({ size: 14 }),
+                lineLimit(1),
+                frame({ maxWidth: Infinity, alignment: 'leading' }),
+              ]}>
               {`Fleet · ${fleetNewsSummary({ review: fleetReview, blocked: fleetBlocked, done: fleetDone })}`}
             </UIText>
             <Image systemName="chevron.right" size={12} color={MUTED} />
@@ -160,15 +185,35 @@ export function LucidAccessory() {
       <Host style={{ flex: 1 }} colorScheme={scheme}>
         <Menu
           label={
-            <HStack spacing={9} alignment="center" modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 14, vertical: 8 }), contentShape(shapes.capsule())]}>
+            <HStack
+              spacing={9}
+              alignment="center"
+              modifiers={[
+                frame({ maxWidth: Infinity }),
+                padding({ horizontal: 14, vertical: 8 }),
+                contentShape(shapes.capsule()),
+              ]}>
               <Indicator working={anyWorking} />
-              <UIText modifiers={[foregroundStyle(MUTED), font({ size: 14 }), lineLimit(1), frame({ maxWidth: Infinity, alignment: 'leading' })]}>{title}</UIText>
+              <UIText
+                modifiers={[
+                  foregroundStyle(MUTED),
+                  font({ size: 14 }),
+                  lineLimit(1),
+                  frame({ maxWidth: Infinity, alignment: 'leading' }),
+                ]}>
+                {title}
+              </UIText>
               <Image systemName="chevron.up" size={12} color={MUTED} />
             </HStack>
           }>
           <Section title="Sessions">
             {items.map((it) => (
-              <Button key={it.session || 'lucid'} label={lineFor(it, 'Thinking')} systemImage={menuIconOf(it)} onPress={() => jump(it.session)} />
+              <Button
+                key={it.session || 'lucid'}
+                label={lineFor(it, 'Thinking')}
+                systemImage={menuIconOf(it)}
+                onPress={() => jump(it.session)}
+              />
             ))}
           </Section>
         </Menu>
@@ -176,26 +221,36 @@ export function LucidAccessory() {
     );
   }
 
-  // Single item — one line: [indicator] session · activity/Done  [stop while working].
+  // Single item — the entire capsule opens the task, including the trailing chevron.
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
-      <HStack
-        spacing={9}
-        alignment="center"
+      <Button
+        onPress={() => jump(primary.session)}
         modifiers={[
-          frame({ maxWidth: Infinity }), // fill width so the stop button pins right
-          padding({ horizontal: 14, vertical: 8 }),
-          contentShape(shapes.capsule()),
-          onTapGesture(() => jump(primary.session)),
+          buttonStyle('plain'),
+          accessibilityLabel(`Open task: ${lineFor(primary, word)}`),
         ]}>
-        <Indicator working={primary.state === 'working'} />
-        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 14 }), lineLimit(1), frame({ maxWidth: Infinity, alignment: 'leading' })]}>{lineFor(primary, word)}</UIText>
-        {primary.state === 'working' ? (
-          <Button onPress={() => stop(primary.session)} modifiers={[buttonStyle('plain')]}>
-            <Image systemName="stop.circle.fill" size={22} color={STOP_RED} />
-          </Button>
-        ) : null}
-      </HStack>
+        <HStack
+          spacing={9}
+          alignment="center"
+          modifiers={[
+            frame({ maxWidth: Infinity }),
+            padding({ horizontal: 14, vertical: 8 }),
+            contentShape(shapes.capsule()),
+          ]}>
+          <Indicator working={primary.state === 'working'} />
+          <UIText
+            modifiers={[
+              foregroundStyle(MUTED),
+              font({ size: 14 }),
+              lineLimit(1),
+              frame({ maxWidth: Infinity, alignment: 'leading' }),
+            ]}>
+            {lineFor(primary, word)}
+          </UIText>
+          <Image systemName="chevron.right" size={14} color={ACCENT} />
+        </HStack>
+      </Button>
     </Host>
   );
 }

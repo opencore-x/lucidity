@@ -69,6 +69,7 @@ import { EditableField } from '@/components/native/EditableField';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import { TaskComposer } from '@/components/native/TaskComposer';
 import { findTask, invalidateTasks } from '@/hooks/taskCache';
+import { taskListConfirmsRemoval } from '@/lib/taskSheet';
 import {
   INBOX_PROJECT_ID,
   getSubtasks,
@@ -698,10 +699,11 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   // Source data globally (replaces the per-screen props). Auto-close if the open
   // task disappears from the list (deleted elsewhere). Scoped to the open task's own
   // project, which is where its subtasks live too, and not fetched at all with no sheet up.
-  const { data: allTasks = [] } = useTasks(
+  const taskList = useTasks(
     { projectId: stackTask?.projectId ?? null },
     { enabled: !!stackTask },
   );
+  const { data: allTasks = [] } = taskList;
   const { data: allProjects = [] } = useProjects();
   const projects = allProjects.filter((p) => !p.isArchived);
 
@@ -735,14 +737,15 @@ function TaskSheetLevel({ depth }: { depth: number }) {
     [allTasks, task?.id]
   );
 
+  const taskRemoved = taskListConfirmsRemoval(task?.id, taskList);
   React.useEffect(() => {
-    if (task && !allTasks.find((t) => t.id === task.id)) {
+    if (taskRemoved) {
       // The task at this level vanished (deleted here or elsewhere): pop this level
       // back to its parent, or close the whole sheet if this is the root.
       if (depth === 0) closeSheet();
       else popToDepth(depth);
     }
-  }, [task, allTasks, depth, closeSheet, popToDepth]);
+  }, [taskRemoved, depth, closeSheet, popToDepth]);
 
   // While a title/description field is focused, the top-bar close button becomes a
   // "Done" button that blurs the field (the explicit save affordance for the

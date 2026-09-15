@@ -125,7 +125,7 @@ function AccountRow({
 
 /**
  * Settings — a nav-first native grouped `List` (the iOS Settings idiom). Everyday
- * config lives behind drill-in rows (Voice, Daemon, API Key); Developer Mode reveals
+ * config lives behind drill-in rows (Voice, Computer, API Key); Developer Mode reveals
  * the backend/relay plumbing. Heavy config moved out into its own screens so each
  * screen stays simple and internally consistent.
  */
@@ -188,7 +188,7 @@ export default function SettingsScreen() {
           />
           <NavRow
             systemImage="gearshape.2.fill"
-            label="Daemon"
+            label="Computer"
             accent={accent}
             chevron={chevron}
             onPress={() => router.push('/connect-computer')}

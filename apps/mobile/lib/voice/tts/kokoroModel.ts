@@ -14,10 +14,6 @@ import * as FileSystem from 'expo-file-system/legacy';
 const RNE_DIR = `${FileSystem.documentDirectory}react-native-executorch/`;
 
 export async function deleteKokoroModel(): Promise<void> {
-  try {
-    const info = await FileSystem.getInfoAsync(RNE_DIR);
-    if (info.exists) await FileSystem.deleteAsync(RNE_DIR, { idempotent: true });
-  } catch {
-    // best-effort: if the delete fails the model just stays cached; the app still works
-  }
+  const info = await FileSystem.getInfoAsync(RNE_DIR);
+  if (info.exists) await FileSystem.deleteAsync(RNE_DIR, { idempotent: true });
 }

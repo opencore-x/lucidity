@@ -108,7 +108,7 @@ export default function DashboardScreen() {
   // and scrolls is better than one that's always in frame and always slightly wrong.
   const deckH = preferredDeckHeight(cardWidth);
 
-  const headerRight = React.useCallback(() => <UserMenu />, []);
+  const headerRight = React.useCallback(() => <UserMenu showActivity={false} />, []);
 
   // Activity was only reachable through the avatar menu, which is two taps and a
   // guess — nobody opens an account menu looking for what happened. The landing

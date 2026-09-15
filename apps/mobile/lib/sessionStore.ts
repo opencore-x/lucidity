@@ -57,13 +57,18 @@ export async function loadSessions(): Promise<PersistedSessions | null> {
   return null; // genuinely missing/unreadable → start fresh, never throw into the UI
 }
 
-export async function saveSessions(data: PersistedSessions): Promise<void> {
-  try {
-    // Write-then-rename. Writing straight onto FILE meant a crash or kill mid-write truncated
-    // it, and `loadSessions` read the truncated JSON as "no history" — wiping every transcript.
-    await FileSystem.writeAsStringAsync(TMP, JSON.stringify(data));
-    await FileSystem.moveAsync({ from: TMP, to: FILE });
-  } catch {
-    // best-effort; a failed persist must not break the live session
-  }
+let saving = Promise.resolve();
+export function saveSessions(data: PersistedSessions): Promise<void> {
+  const snapshot = JSON.stringify(data);
+  saving = saving.then(async () => {
+    try {
+      // Write-then-rename. Writing straight onto FILE meant a crash or kill mid-write truncated
+      // it, and `loadSessions` read the truncated JSON as "no history" — wiping every transcript.
+      await FileSystem.writeAsStringAsync(TMP, snapshot);
+      await FileSystem.moveAsync({ from: TMP, to: FILE });
+    } catch {
+      // best-effort; a failed persist must not break the live session
+    }
+  });
+  return saving;
 }

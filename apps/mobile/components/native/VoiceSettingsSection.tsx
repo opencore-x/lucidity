@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Alert } from 'react-native';
 import {
   Section,
   Text,
@@ -20,154 +21,111 @@ import {
   frame,
   buttonStyle,
   progressViewStyle,
+  disabled,
+  padding,
+  accessibilityLabel,
 } from '@/lib/ui/modifiers';
 import { useEnvStore } from '@/stores/envStore';
 import { useVoiceModels } from '@/hooks/useVoiceModels';
 import { useKokoroStatus } from '@/lib/voice/tts/kokoroBridge';
 import { deleteKokoroModel } from '@/lib/voice/tts/kokoroModel';
-import { speakAloud } from '@/lib/voice/tts/speaker';
+import { stopAloud } from '@/lib/voice/tts/speaker';
+import { useVoicePreview } from '@/hooks/useVoicePreview';
 import type { VoiceModel } from '@/lib/voice/types';
-// Copy, catalogue and derivations are shared with the Android twin — see voiceSettings.ts. Only
-// the rows themselves are per-platform.
 import {
   kokoroDetail,
   rateTag,
   rateValue,
   useCompilePhase,
+  voiceModelName,
+  voiceModelSize,
   KOKORO_VOICES,
-  LUCID_VOICE_FOOTER,
-  PREVIEW_LINE,
-  RECOGNITION_FOOTER,
   TALK_FOOTER,
-  TOTAL_MB,
 } from './voiceSettings';
 
 const MUTED = '#8E8E93';
-const RED = '#FF3B30';
 
-/** A selectable engine row: radio dot + label + detail. */
-function EngineRow({
-  label,
-  detail,
-  selected,
-  onSelect,
-  accent,
-  trailing,
-  leading,
-}: {
-  label: string;
-  detail: string;
-  selected: boolean;
-  onSelect?: () => void;
-  accent: string;
-  trailing?: React.ReactNode;
-  leading?: React.ReactNode;
-}) {
-  const body = (
-    <HStack spacing={10}>
-      {leading ?? (
-        <Image
-          systemName={selected ? 'checkmark.circle.fill' : 'circle'}
-          size={18}
-          color={selected ? accent : MUTED}
-        />
-      )}
-      <VStack alignment="leading" spacing={1}>
-        <Text>{label}</Text>
-        <Text modifiers={[foregroundStyle(MUTED), font({ size: 12 })]}>{detail}</Text>
-      </VStack>
-      <Spacer />
-      {trailing}
-    </HStack>
-  );
-  // `plain` so the row title stays primary-colored; a default Button would tint the
-  // whole label with the accent (why unselected engines read as blue links).
-  return onSelect ? (
-    <Button onPress={onSelect} modifiers={[buttonStyle('plain')]}>
-      {body}
-    </Button>
-  ) : (
-    body
-  );
-}
-
-function WhisperModelRow({
+/** Download rows contain one action and are never selection targets. */
+function RecognitionDownload({
   model,
   installed,
-  progress,
   selected,
-  onSelect,
+  progress,
+  removing,
   onDownload,
   onCancel,
   onRemove,
-  accent,
 }: {
   model: VoiceModel;
   installed: boolean;
-  progress: number | undefined;
   selected: boolean;
-  onSelect: () => void;
+  progress?: number;
+  removing: boolean;
   onDownload: () => void;
-  onCancel: () => void;
+  onCancel?: () => void;
   onRemove: () => void;
-  accent: string;
 }) {
+  const preparing = useCompilePhase(progress);
   const downloading = progress !== undefined;
-  const compiling = useCompilePhase(progress);
-  const detail = installed
-    ? 'Downloaded · on-device'
-    : compiling
-      ? 'Preparing for this device…'
+  const status = removing
+    ? 'Removing…'
+    : installed
+      ? selected
+        ? 'In use'
+        : 'Ready to use'
       : downloading
-        ? `Downloading… ${Math.round((progress ?? 0) * 100)}% of ${TOTAL_MB} MB`
+        ? preparing
+          ? 'Preparing on this iPhone…'
+          : `Downloading · ${Math.round(progress * 100)}%`
         : 'Not downloaded';
-
-  const trailing = downloading ? (
-    <HStack spacing={8}>
-      {/* Determinate while bytes are arriving, indeterminate once they stop — a bar frozen at
-          15% for the length of a CoreML compile is what made this read as a hang. */}
-      <ProgressView
-        value={compiling ? undefined : progress}
-        modifiers={[progressViewStyle('linear'), frame({ width: 90 })]}
-      />
-      <Button onPress={onCancel}>
-        <Text modifiers={[foregroundStyle(RED), font({ size: 14 })]}>Cancel</Text>
-      </Button>
-    </HStack>
-  ) : installed ? (
-    <Button onPress={onRemove}>
-      <Image systemName="trash" size={16} color={RED} />
-    </Button>
-  ) : (
-    <Button onPress={onDownload}>
-      <Text modifiers={[foregroundStyle(accent), font({ size: 14 })]}>Download</Text>
-    </Button>
-  );
-
   return (
-    <EngineRow
-      label={model.label}
-      detail={detail}
-      selected={installed && selected}
-      onSelect={installed ? onSelect : undefined}
-      accent={accent}
-      trailing={trailing}
-      // Not-yet-downloaded models show a download glyph rather than a selectable radio.
-      leading={
-        installed ? undefined : <Image systemName="arrow.down.circle" size={18} color={MUTED} />
-      }
-    />
+    <VStack alignment="leading" spacing={10} modifiers={[padding({ vertical: 4 })]}>
+      <HStack spacing={16}>
+        <VStack alignment="leading" spacing={4}>
+          <Text>{voiceModelName(model)}</Text>
+          <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED)]}>
+            {voiceModelSize(model)} download · {status}
+          </Text>
+        </VStack>
+        <Spacer />
+        {removing ? (
+          <ProgressView />
+        ) : installed ? (
+          <Button
+            label="Remove…"
+            role="destructive"
+            onPress={onRemove}
+            modifiers={[
+              buttonStyle('borderless'),
+              accessibilityLabel(`Remove ${voiceModelName(model)} download`),
+            ]}
+          />
+        ) : downloading ? (
+          onCancel ? (
+            <Button label="Cancel" onPress={onCancel} modifiers={[buttonStyle('borderless')]} />
+          ) : null
+        ) : (
+          <Button
+            label="Download"
+            onPress={onDownload}
+            modifiers={[
+              buttonStyle('borderless'),
+              accessibilityLabel(`Download ${voiceModelName(model)}`),
+            ]}
+          />
+        )}
+      </HStack>
+      {downloading ? (
+        <ProgressView
+          value={preparing ? undefined : progress}
+          modifiers={[progressViewStyle('linear'), frame({ maxWidth: Infinity })]}
+        />
+      ) : null}
+    </VStack>
   );
 }
 
-/**
- * Voice settings, split by direction (#295):
- *  - "Talk to Lucid" (input): the mic toggle, and — once the mic is on — the on-device recognition
- *    engine (Apple default + downloadable Whisper models).
- *  - "Lucid's voice" (output): the on-device Kokoro reply voice (download/remove), and — once
- *    enabled — the voice picker (with a preview) and speaking speed.
- * Rendered as Sections inside the Settings `List`.
- */
+/** Everyday voice choices come first; download management has its own section. */
 export function VoiceSettingsSection({ accent }: { accent: string }) {
   const voiceMode = useEnvStore((s) => s.voiceMode);
   const setVoiceMode = useEnvStore((s) => s.setVoiceMode);
@@ -178,129 +136,220 @@ export function VoiceSettingsSection({ accent }: { accent: string }) {
   const kokoroVoice = useEnvStore((s) => s.kokoroVoice);
   const setKokoroVoice = useEnvStore((s) => s.setKokoroVoice);
   const kokoro = useKokoroStatus();
-  const { catalog, installed, progress, selected, select, download, cancel, remove } =
+  const preview = useVoicePreview();
+  const { catalog, installed, progress, selected, select, download, cancel, canCancel, remove } =
     useVoiceModels();
+  const [removingId, setRemovingId] = React.useState<string | null>(null);
+  const [voiceBusy, setVoiceBusy] = React.useState(false);
+  const removeRecognition = (model: VoiceModel) => {
+    const inUse = useEnvStore.getState().sttModelId === model.id;
+    Alert.alert(
+      `Remove ${voiceModelName(model)}?`,
+      inUse
+        ? 'Dictation will switch to Apple’s built-in recognition. You can download this again anytime.'
+        : 'You can download this again anytime. Your voice selection and conversations stay as they are.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove download',
+          style: 'destructive',
+          onPress: () => {
+            setRemovingId(model.id);
+            void remove(model.id)
+              .catch(() => Alert.alert('Couldn’t remove the download', 'Please try again.'))
+              .finally(() => setRemovingId(null));
+          },
+        },
+      ]
+    );
+  };
 
-  // Trailing control for the single Kokoro row: Download → (progress + Cancel) → Remove.
-  const kokoroTrailing = !kokoroEnabled ? (
-    <Button onPress={() => setKokoroEnabled(true)}>
-      <Text modifiers={[foregroundStyle(accent), font({ size: 14 })]}>Download</Text>
-    </Button>
-  ) : kokoro.isReady ? (
-    <Button
-      onPress={() => {
-        setKokoroEnabled(false); // unmount/free the engine…
-        void deleteKokoroModel(); // …and reclaim the ~300 MB on disk
-      }}>
-      <Image systemName="trash" size={16} color={RED} />
-    </Button>
-  ) : kokoro.error ? (
-    <Button
-      onPress={() => {
-        setKokoroEnabled(false);
-        void deleteKokoroModel(); // clear any partially-written files after a failed load
-      }}>
-      <Text modifiers={[foregroundStyle(RED), font({ size: 14 })]}>Remove</Text>
-    </Button>
-  ) : (
-    <HStack spacing={8}>
-      <ProgressView />
-      <Button onPress={() => setKokoroEnabled(false)}>
-        <Text modifiers={[foregroundStyle(RED), font({ size: 14 })]}>Cancel</Text>
-      </Button>
-    </HStack>
-  );
+  const clearVoice = async (restart = false) => {
+    setVoiceBusy(true);
+    try {
+      await stopAloud();
+      setKokoroEnabled(false);
+      await deleteKokoroModel();
+      if (restart) setKokoroEnabled(true);
+    } catch {
+      setKokoroEnabled(true);
+      Alert.alert('Couldn’t remove the download', 'Please try again.');
+    } finally {
+      setVoiceBusy(false);
+    }
+  };
+  const removeVoice = () =>
+    Alert.alert(
+      'Remove the natural voice?',
+      'Replies will stay as text until you download it again. Your conversations won’t be deleted.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Remove download', style: 'destructive', onPress: () => void clearVoice() },
+      ]
+    );
+  const ready = kokoroEnabled && kokoro.isReady && !voiceBusy;
+  const availableModels = catalog.filter((model) => installed.has(model.id));
 
   return (
     <>
-      <Section title="Talk to Lucid" footer={<Text>{TALK_FOOTER}</Text>}>
-        <HStack>
-          <Text>Show mic in chat</Text>
-          <Spacer />
-          <Toggle isOn={voiceMode} onIsOnChange={setVoiceMode} modifiers={[labelsHidden()]} />
-        </HStack>
+      <Section
+        title="Dictation"
+        footer={<Text>{TALK_FOOTER} Recognition stays on your iPhone.</Text>}>
+        <Toggle label="Microphone in chat" isOn={voiceMode} onIsOnChange={setVoiceMode} />
+        <Picker
+          label="Recognition"
+          selection={selected && installed.has(selected) ? selected : 'built-in'}
+          onSelectionChange={(id: string) => select(id === 'built-in' ? null : id)}
+          modifiers={[pickerStyle('menu'), disabled(removingId !== null)]}>
+          <Text modifiers={[tag('built-in')]}>Apple · Built-in</Text>
+          {availableModels.map((model) => (
+            <Text key={model.id} modifiers={[tag(model.id)]}>
+              {voiceModelName(model)}
+            </Text>
+          ))}
+        </Picker>
       </Section>
 
-      {/* Recognition is its own section (a real header) rather than a muted label wedged
-          between the toggle and the first engine — that read as an orphaned list row. */}
-      {voiceMode && (
-        <Section title="Recognition" footer={<Text>{RECOGNITION_FOOTER}</Text>}>
-          <EngineRow
-            label="Apple (on-device)"
-            detail="Free · built in · instant"
-            selected={selected === null}
-            onSelect={() => select(null)}
-            accent={accent}
-          />
-          {catalog.map((m) => (
-            <WhisperModelRow
-              key={m.id}
-              model={m}
-              installed={installed.has(m.id)}
-              progress={progress[m.id]}
-              selected={selected === m.id}
-              onSelect={() => select(m.id)}
-              onDownload={() => download(m)}
-              onCancel={() => cancel(m.id)}
-              onRemove={() => remove(m.id)}
-              accent={accent}
-            />
-          ))}
-        </Section>
-      )}
-
-      <Section title="Lucid's Voice" footer={<Text>{LUCID_VOICE_FOOTER}</Text>}>
-        {/* No leading icon, so the title lines up flush-left with the Voice / Speed rows
-            below it instead of sitting indented behind a speaker glyph. */}
-        <HStack>
-          <VStack alignment="leading" spacing={1}>
-            <Text>Kokoro voice (on-device)</Text>
-            <Text modifiers={[foregroundStyle(MUTED), font({ size: 12 })]}>
-              {kokoroDetail(kokoroEnabled, kokoro)}
-            </Text>
-          </VStack>
-          <Spacer />
-          {kokoroTrailing}
-        </HStack>
-        {kokoroEnabled && (
+      <Section
+        title="Spoken replies"
+        footer={
+          <Text>
+            {ready
+              ? 'Used for voice conversations and Speak in a reply’s menu.'
+              : 'Download the natural voice below to hear Lucid’s replies.'}
+          </Text>
+        }>
+        {kokoroEnabled ? (
           <>
-            <HStack>
-              <Text>Voice</Text>
-              <Spacer />
-              {/* Preview + picker as one tight trailing cluster so the play button hugs the
-                  picker instead of floating in the middle of the row. */}
-              <HStack spacing={12}>
-                {kokoro.isReady && (
-                  <Button onPress={() => void speakAloud(PREVIEW_LINE)}>
-                    <Image systemName="play.circle.fill" size={22} color={accent} />
-                  </Button>
-                )}
-                <Picker
-                  selection={kokoroVoice}
-                  onSelectionChange={(v) => setKokoroVoice(v)}
-                  modifiers={[pickerStyle('menu')]}>
-                  {KOKORO_VOICES.map((v) => (
-                    <Text key={v.id} modifiers={[tag(v.id)]}>
-                      {v.label}
-                    </Text>
-                  ))}
-                </Picker>
+            <Picker
+              label="Voice"
+              selection={kokoroVoice}
+              onSelectionChange={(value: string) => {
+                preview.stop();
+                setKokoroVoice(value);
+              }}
+              modifiers={[pickerStyle('menu'), disabled(!ready)]}>
+              {KOKORO_VOICES.map((voice) => (
+                <Text key={voice.id} modifiers={[tag(voice.id)]}>
+                  {voice.label}
+                </Text>
+              ))}
+            </Picker>
+            <Button
+              onPress={() => void preview.toggle()}
+              modifiers={[buttonStyle('plain'), disabled(!ready)]}>
+              <HStack spacing={10} modifiers={[padding({ vertical: 4 })]}>
+                <Image
+                  systemName={preview.playing ? 'stop.circle.fill' : 'play.circle.fill'}
+                  size={24}
+                  color={ready ? accent : MUTED}
+                />
+                <Text>{preview.playing ? 'Stop preview' : 'Preview voice'}</Text>
+                <Spacer />
+                {!ready ? (
+                  <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED)]}>
+                    {kokoro.error ? 'Unavailable' : 'Preparing…'}
+                  </Text>
+                ) : null}
               </HStack>
-            </HStack>
-            <HStack>
-              <Text>Speed</Text>
-              <Spacer />
+            </Button>
+            <VStack alignment="leading" spacing={10} modifiers={[padding({ vertical: 4 })]}>
+              <Text>Speaking speed</Text>
               <Picker
+                label="Speaking speed"
                 selection={rateTag(speechRate)}
-                onSelectionChange={(v) => setSpeechRate(rateValue(v))}
-                modifiers={[pickerStyle('segmented'), frame({ width: 200 })]}>
+                onSelectionChange={(value: string) => {
+                  preview.stop();
+                  setSpeechRate(rateValue(value));
+                }}
+                modifiers={[
+                  pickerStyle('segmented'),
+                  labelsHidden(),
+                  frame({ maxWidth: Infinity }),
+                ]}>
                 <Text modifiers={[tag('slow')]}>Slow</Text>
                 <Text modifiers={[tag('normal')]}>Normal</Text>
                 <Text modifiers={[tag('fast')]}>Fast</Text>
               </Picker>
-            </HStack>
+            </VStack>
           </>
+        ) : (
+          <VStack alignment="leading" spacing={4} modifiers={[padding({ vertical: 4 })]}>
+            <Text>Replies are text only</Text>
+            <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED)]}>
+              Add a natural voice with a one-time download.
+            </Text>
+          </VStack>
         )}
+      </Section>
+
+      <Section
+        title="Downloads"
+        footer={
+          <Text>
+            Choose downloaded recognition above. Removing a download frees space without deleting
+            conversations.
+          </Text>
+        }>
+        {catalog.map((model) => (
+          <RecognitionDownload
+            key={model.id}
+            model={model}
+            installed={installed.has(model.id)}
+            selected={selected === model.id}
+            progress={progress[model.id]}
+            removing={removingId === model.id}
+            onDownload={() => download(model)}
+            onCancel={canCancel(model.id) ? () => cancel(model.id) : undefined}
+            onRemove={() => removeRecognition(model)}
+          />
+        ))}
+        <VStack alignment="leading" spacing={10} modifiers={[padding({ vertical: 4 })]}>
+          <HStack spacing={16}>
+            <VStack alignment="leading" spacing={4}>
+              <Text>Natural voice</Text>
+              <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED)]}>
+                ~300 MB download · {voiceBusy ? 'Removing…' : kokoroDetail(kokoroEnabled, kokoro)}
+              </Text>
+            </VStack>
+            <Spacer />
+            {voiceBusy ? (
+              <ProgressView />
+            ) : !kokoroEnabled ? (
+              <Button
+                label="Download"
+                onPress={() => setKokoroEnabled(true)}
+                modifiers={[buttonStyle('borderless')]}
+              />
+            ) : kokoro.isReady || kokoro.error ? (
+              <Button
+                label="Remove…"
+                role="destructive"
+                onPress={removeVoice}
+                modifiers={[buttonStyle('borderless')]}
+              />
+            ) : (
+              <ProgressView />
+            )}
+          </HStack>
+          {kokoroEnabled && kokoro.error && kokoro.available && !voiceBusy ? (
+            <Button
+              label="Try download again"
+              onPress={() => void clearVoice(true)}
+              modifiers={[buttonStyle('borderless')]}
+            />
+          ) : null}
+          {kokoroEnabled && !kokoro.isReady && !kokoro.error && !voiceBusy ? (
+            <ProgressView
+              value={
+                kokoro.downloadProgress > 0 && kokoro.downloadProgress < 1
+                  ? kokoro.downloadProgress
+                  : undefined
+              }
+              modifiers={[progressViewStyle('linear'), frame({ maxWidth: Infinity })]}
+            />
+          ) : null}
+        </VStack>
       </Section>
     </>
   );

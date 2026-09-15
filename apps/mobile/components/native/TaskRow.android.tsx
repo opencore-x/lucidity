@@ -13,12 +13,11 @@ import { formatRelativeTime } from '@/utils/helpers';
 import { taskIdentifier } from '@lucidity/shared';
 import type { Task } from '@lucidity/shared';
 
-// Second-line metadata is deliberately small + quiet.
+// Metadata below the title is deliberately small + quiet.
 const META_ICON = 11;
 const META_FONT = 12;
 
-// Every chip is the same height whatever it holds, so the metadata line's height is a
-// constant and a row never resizes as chips come and go. See the note on the meta row.
+// Reserve at least one chip-height line, even when there is no metadata yet.
 const CHIP_HEIGHT = 22;
 
 /**
@@ -231,7 +230,9 @@ export function TaskRow({
     const identifier = taskIdentifier(rowProject?.key, task.taskNumber) ?? `#${task.taskNumber}`;
     meta.push(
       <Chip key="num" background={chipBg}>
-        <Text style={[styles.metaText, { color: muted }]}>{identifier}</Text>
+        <Text numberOfLines={1} style={[styles.metaText, { color: muted }]}>
+          {identifier}
+        </Text>
       </Chip>
     );
   } else if (task.projectId != null) {
@@ -252,7 +253,9 @@ export function TaskRow({
     meta.push(
       <Chip key="status" background={chipBg}>
         <View style={[styles.statusDot, { backgroundColor: statusMeta.color }]} />
-        <Text style={[styles.metaText, { color: statusMeta.color }]}>{statusMeta.label}</Text>
+        <Text numberOfLines={1} style={[styles.metaText, { color: statusMeta.color }]}>
+          {statusMeta.label}
+        </Text>
       </Chip>
     );
   }
@@ -269,7 +272,7 @@ export function TaskRow({
           avatarUrl={task.assignee.avatarUrl}
           size={14}
         />
-        <Text style={[styles.metaText, { color: muted }]}>
+        <Text numberOfLines={1} style={[styles.metaText, { color: muted }]}>
           {task.assignee.name.split(' ')[0] ?? task.assignee.name}
         </Text>
       </Chip>
@@ -279,7 +282,7 @@ export function TaskRow({
     if (task.completedAt) {
       meta.push(
         <Chip key="done" background={chipBg}>
-          <Text style={[styles.metaText, { color: muted }]}>
+          <Text numberOfLines={1} style={[styles.metaText, { color: muted }]}>
             {formatRelativeTime(task.completedAt)}
           </Text>
         </Chip>
@@ -296,7 +299,7 @@ export function TaskRow({
     if (progress) {
       meta.push(
         <Chip key="progress" background={chipBg}>
-          <Text style={[styles.metaText, { color: muted }]}>
+          <Text numberOfLines={1} style={[styles.metaText, { color: muted }]}>
             {`${progress.completed}/${progress.total}`}
           </Text>
         </Chip>
@@ -313,7 +316,9 @@ export function TaskRow({
       meta.push(
         <Chip key="due" background={chipBg}>
           <SfIcon name="calendar" size={META_ICON} color={due.color} />
-          <Text style={[styles.metaText, { color: due.color }]}>{due.label}</Text>
+          <Text numberOfLines={1} style={[styles.metaText, { color: due.color }]}>
+            {due.label}
+          </Text>
         </Chip>
       );
     }
@@ -331,15 +336,7 @@ export function TaskRow({
         style={[styles.title, { color: completed ? muted : theme.foreground }]}>
         {task.title}
       </Text>
-      {/* The metadata line is ALWAYS laid out at chip height, even with nothing in it, so a
-          row never changes height as chips come and go. Swiping a metadata-less task to
-          "Today" adds the due pill without the 1-line to 2-line jump that made the swipe
-          feel jerky. iOS does this with a transparent placeholder chip; a `minHeight` is
-          the same idea with nothing to render.
-
-          It does not wrap. Chips keep their intrinsic width (RN's `flexShrink` is 0 by
-          default) and the line clips at the right edge, which is what the iOS HStack does
-          and, more to the point, keeps the height constant. */}
+      {/* Reserve one line when empty; wrap whole chips onto more lines as needed. */}
       <View style={styles.meta}>{meta}</View>
     </Pressable>
   );
@@ -371,26 +368,30 @@ const styles = StyleSheet.create({
   title: { fontSize: 16, lineHeight: 21 },
   meta: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 8,
+    columnGap: 8,
+    rowGap: 6,
     minHeight: CHIP_HEIGHT,
     marginTop: 5,
-    overflow: 'hidden',
   },
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    height: CHIP_HEIGHT,
+    flexShrink: 0,
+    maxWidth: '100%',
+    minHeight: CHIP_HEIGHT,
+    paddingVertical: 3,
     paddingHorizontal: 8,
-    borderRadius: CHIP_HEIGHT / 2,
+    borderRadius: 999,
   },
-  metaText: { fontSize: META_FONT, lineHeight: 16 },
-  projectDot: { width: 7, height: 7, borderRadius: 3.5 },
-  statusDot: { width: 6, height: 6, borderRadius: 3 },
+  metaText: { fontSize: META_FONT, lineHeight: 16, flexShrink: 1 },
+  projectDot: { width: 7, height: 7, borderRadius: 3.5, flexShrink: 0 },
+  statusDot: { width: 6, height: 6, borderRadius: 3, flexShrink: 0 },
   // `ActivityIndicator size="small"` is 20pt of layout whatever it draws, so it is scaled
   // down to sit inside a 22pt chip without pushing the chip's height around.
-  spinner: { transform: [{ scale: 0.6 }], width: 14, height: CHIP_HEIGHT },
+  spinner: { transform: [{ scale: 0.6 }], width: 14, height: 16 },
   menuAnchor: { position: 'absolute', left: 0, bottom: 0, width: 1, height: 1 },
   menuAnchorDot: { width: 1, height: 1 },
 });

@@ -199,11 +199,23 @@ function Routes() {
           <Stack.Screen name="org/[handle]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="organizations/index" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="organizations/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen
+            name="team-organizations"
+            options={{
+              presentation: 'formSheet',
+              sheetAllowedDetents: [0.75, 1],
+              sheetGrabberVisible: true,
+              headerLargeTitle: false,
+              headerTransparent: false,
+              headerShadowVisible: false,
+            }}
+          />
           <Stack.Screen name="procurement/[orgId]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="standups/[orgId]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="standup/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="profile/edit/index" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="profile/edit/handle" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="github-connect" options={{ title: 'Connecting GitHub' }} />
         </Stack.Protected>
 
         {/* Screens outside the guards are accessible to everyone (e.g. not found).

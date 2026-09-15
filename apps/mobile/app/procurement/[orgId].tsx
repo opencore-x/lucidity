@@ -10,6 +10,7 @@ import {
   Spacer,
   Button,
   Image,
+  Picker,
   Text as UIText,
 } from '@expo/ui/swift-ui';
 import {
@@ -25,7 +26,6 @@ import {
   pickerStyle,
   tag,
 } from '@/lib/ui/modifiers';
-import { Picker } from '@expo/ui/swift-ui';
 import { useCollapsingTitle } from '@/lib/collapsingTitle';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
@@ -34,7 +34,7 @@ import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { UserMenu } from '@/components/user-menu';
 import { ListBottomInset } from '@/components/native/ListBottomInset';
 import { LoadFailed } from '@/components/native/LoadFailed';
-import { Monogram } from '@/components/native/Monogram';
+import { RequestAssigneeMenu } from '@/components/RequestSheet/request-assignee-menu';
 import { useRequests } from '@/hooks/useRequests';
 import { useRequestSheetStore } from '@/stores/requestSheetStore';
 import { REQUEST_STATUS_LABELS } from '@lucidity/shared';
@@ -72,12 +72,17 @@ function statusLabel(status: string | null | undefined): string {
 function RequestRow({ request, onPress }: { request: RequestWithTask; onPress: () => void }) {
   const status = request.task.status ?? 'pending';
   const color = STATUS_COLOR[status] ?? MUTED;
-  const assignee = request.task.assignee;
 
   return (
-    <Button onPress={onPress} modifiers={[buttonStyle('plain')]}>
-      <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
-        <VStack alignment="leading" spacing={3}>
+    <HStack spacing={12}>
+      <Button onPress={onPress} modifiers={[buttonStyle('plain')]}>
+        <VStack
+          alignment="leading"
+          spacing={3}
+          modifiers={[
+            frame({ maxWidth: Infinity, alignment: 'leading' }),
+            contentShape(shapes.rectangle()),
+          ]}>
           <HStack spacing={8}>
             {/* The identifier leads. It is the thing people say out loud and write
                 on a whiteboard, so it is not buried in a meta line here. */}
@@ -111,21 +116,10 @@ function RequestRow({ request, onPress }: { request: RequestWithTask; onPress: (
             ) : null}
           </HStack>
         </VStack>
-        <Spacer />
-        {assignee ? (
-          <Monogram
-            name={assignee.name}
-            handle={assignee.handle}
-            avatarUrl={assignee.avatarUrl}
-            size={26}
-          />
-        ) : (
-          // Unassigned is the state that needs someone to act, so it says so rather
-          // than showing an empty space that reads as "handled".
-          <UIText modifiers={[font({ size: 13 }), foregroundStyle(OVERDUE_RED)]}>Unassigned</UIText>
-        )}
-      </HStack>
-    </Button>
+      </Button>
+      {/* A separate target: choosing an assignee must not also open the request sheet. */}
+      <RequestAssigneeMenu request={request} compact />
+    </HStack>
   );
 }
 
@@ -143,22 +137,14 @@ export default function ProcurementScreen() {
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const { scrollModifier, headerTitle } = useCollapsingTitle('Procurement');
 
-  const {
-    data: requests = [],
-    isLoading,
-    isError,
-    error,
-    refetch,
-  } = useRequests(orgId);
+  const { data: requests = [], isLoading, isError, error, refetch } = useRequests(orgId);
   const openNew = useRequestSheetStore((s) => s.openNew);
   const openExisting = useRequestSheetStore((s) => s.openExisting);
 
   const [scope, setScope] = React.useState<Scope>('open');
 
   const { shown, unassignedCount } = React.useMemo(() => {
-    const unassigned = requests.filter(
-      (r) => !r.task.assigneeId && r.task.status !== 'completed',
-    );
+    const unassigned = requests.filter((r) => !r.task.assigneeId && r.task.status !== 'completed');
     const byScope = requests.filter((r) => {
       const done = r.task.status === 'completed';
       if (scope === 'done') return done;
@@ -181,7 +167,7 @@ export default function ProcurementScreen() {
         <UserMenu />
       </View>
     ),
-    [handleNew],
+    [handleNew]
   );
 
   if (isLoading) {

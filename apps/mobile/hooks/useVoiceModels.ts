@@ -2,7 +2,12 @@ import * as React from 'react';
 import { Alert } from 'react-native';
 import type { VoiceModel } from '@/lib/voice/types';
 import { DEFAULT_CATALOG, fetchCatalog } from '@/lib/voice/catalog';
-import { installedIds, removeModel, startDownload, type DownloadController } from '@/lib/voice/modelStore';
+import {
+  installedIds,
+  removeModel,
+  startDownload,
+  type DownloadController,
+} from '@/lib/voice/modelStore';
 import {
   installParakeet,
   isParakeetInstallError,
@@ -22,14 +27,14 @@ export interface VoiceModelsState {
   select: (id: string | null) => void;
   download: (model: VoiceModel) => void;
   cancel: (id: string) => void;
-  remove: (id: string) => void;
+  canCancel: (id: string) => boolean;
+  remove: (id: string) => Promise<void>;
 }
 
 /**
  * Drives the Settings STT-model picker (#295): the catalog, what's installed, live download
- * progress, and the current selection (persisted in the env store). Downloading a model just
- * makes it available — it becomes the active engine once selected AND on-device Whisper (#296)
- * is wired; until then selection is remembered and Apple stays live.
+ * progress, and the current selection. Downloading makes a model available; selecting it is
+ * a separate action. The native Parakeet installer does not expose cancellation.
  */
 export function useVoiceModels(): VoiceModelsState {
   const [catalog, setCatalog] = React.useState<VoiceModel[]>(DEFAULT_CATALOG);
@@ -142,7 +147,7 @@ export function useVoiceModels(): VoiceModelsState {
           clearProgress(model.id);
         });
     },
-    [clearProgress],
+    [clearProgress]
   );
 
   const cancel = React.useCallback(
@@ -151,23 +156,35 @@ export function useVoiceModels(): VoiceModelsState {
       delete controllers.current[id];
       clearProgress(id);
     },
-    [clearProgress],
+    [clearProgress]
   );
 
   const remove = React.useCallback(
     (id: string) => {
       const forget = id === PARAKEET_MODEL_ID ? removeParakeet() : removeModel(id);
-      void forget.then(() => {
+      return forget.then(() => {
         setInstalled((s) => {
           const next = new Set(s);
           next.delete(id);
           return next;
         });
-        if (selected === id) setSelected(null); // fall back to Apple
+        // Check at completion: the user may have chosen another engine during deletion.
+        if (useEnvStore.getState().sttModelId === id) setSelected(null);
       });
     },
-    [selected, setSelected],
+    [setSelected]
   );
 
-  return { catalog, installed, progress, selected, select: setSelected, download, cancel, remove };
+  const canCancel = (id: string) => id !== PARAKEET_MODEL_ID && progress[id] !== undefined;
+  return {
+    catalog,
+    installed,
+    progress,
+    selected,
+    select: setSelected,
+    download,
+    cancel,
+    canCancel,
+    remove,
+  };
 }

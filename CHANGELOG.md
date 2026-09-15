@@ -7,6 +7,14 @@ it ships; daemon, mobile, web, and API releases can happen independently.
 
 These changes are prepared but have not shipped in a public release.
 
+### Added
+
+- **iOS / Android / API:** The Dashboard includes a GitHub contribution card with
+  tappable days, past-year navigation, and account linking through Clerk. Saved
+  contributions remain visible while refreshing, with successful fetches reused
+  for 12 hours. Requires the updated API and mobile app, database migration 0036,
+  and the `lucidity://github-connect` return URL in Clerk.
+
 ### Fixed
 
 - **Daemon / MCP:** Chat can recall past visits and activities from spoken

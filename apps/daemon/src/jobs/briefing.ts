@@ -84,7 +84,7 @@ export async function runBriefing(
   // Everything downstream — delivery, reflection, the session log — uses the briefing half only.
   // A board that failed to parse costs us the board, never the briefing.
   const split = attention
-    ? splitBriefingOutput(briefing.text)
+    ? splitBriefingOutput(briefing.text, [...tasks, ...flagged])
     : { briefing: briefing.text, boards: [] };
   const text = split.briefing;
   let costUsd = briefing.costUsd;

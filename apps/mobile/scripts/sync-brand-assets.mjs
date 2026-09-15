@@ -8,10 +8,14 @@ const source = new URL('../../../packages/shared/assets/brand/', import.meta.url
 const output = new URL('../assets/images/', import.meta.url);
 const transparent = { r: 0, g: 0, b: 0, alpha: 0 };
 const check = process.argv.includes('--check');
+const auroraStyle = JSON.parse(await readFile(new URL('../assets/aurora.json', import.meta.url)));
+const rgb = (hex) => [1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16));
 
 // Match AuroraBackdrop's violet palette and soft, additive pools of light, composed
 // for a square icon. Keep the gradient separate from Android's transparent mark.
-const violet = { core: [124, 58, 237], accent: [192, 38, 211], mid: [59, 29, 143] };
+const violet = Object.fromEntries(
+  Object.entries(auroraStyle.palettes.violet).map(([name, hex]) => [name, rgb(hex)])
+);
 
 function lobe(x, y, cx, cy, rx, ry) {
   return Math.max(0, 1 - Math.hypot((x - cx) / rx, (y - cy) / ry)) ** 2;
@@ -28,7 +32,7 @@ async function aurora(size, viewport = 1) {
       const mid = lobe(u, v, 0.93, 0.7, 0.78, 0.6) * 0.85 + lobe(u, v, 0.5, 1.15, 1.2, 0.44) * 0.65;
       // The same static grain as the landing, without a status-bar blackout band.
       const hash = Math.sin((x + 0.5) * 127.1 + (y + 0.5) * 311.7) * 43758.5453123;
-      const grain = (hash - Math.floor(hash) - 0.5) * 0.055 * 255;
+      const grain = (hash - Math.floor(hash) - 0.5) * auroraStyle.grain * 255;
       for (let channel = 0; channel < 3; channel++) {
         pixels[(y * size + x) * 3 + channel] = Math.round(
           Math.max(
@@ -46,6 +50,36 @@ async function aurora(size, viewport = 1) {
     }
   }
   return sharp(pixels, { raw: { width: size, height: size, channels: 3 } })
+    .png()
+    .toBuffer();
+}
+
+/** Same normalized mesh as AuroraBackdrop; only the background stretches, never the logo. */
+async function splashBackground(width, height) {
+  const pixels = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    const fade = Math.min(1, v / auroraStyle.statusBarFade);
+    const statusBar = fade * fade * (3 - 2 * fade);
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const color = [0, 0, 0];
+      for (const { color: name, center, radius, strength } of auroraStyle.lobes) {
+        const intensity = lobe(u, v, ...center, ...radius) * strength;
+        for (let channel = 0; channel < 3; channel++) {
+          color[channel] += violet[name][channel] * intensity;
+        }
+      }
+      const hash = Math.sin((x + 0.5) * 127.1 + (y + 0.5) * 311.7) * 43758.5453123;
+      const grain = (hash - Math.floor(hash) - 0.5) * auroraStyle.grain * 255;
+      for (let channel = 0; channel < 3; channel++) {
+        pixels[(y * width + x) * 3 + channel] = Math.round(
+          Math.max(0, Math.min(255, color[channel] * statusBar + grain))
+        );
+      }
+    }
+  }
+  return sharp(pixels, { raw: { width, height, channels: 3 } })
     .png()
     .toBuffer();
 }
@@ -87,6 +121,7 @@ const assets = {
   // Match the iOS composition within Android's visible 72dp of each 108dp layer.
   'adaptive-icon-background.png': () => aurora(1024, 72 / 108),
   'splash.png': () => square(1024, 1000),
+  'splash-background.png': () => splashBackground(1080, 2160),
   // 464px fits wholly inside the Android splash's 2/3-diameter safe circle.
   'splash-android.png': () => square(1024, 464),
   'favicon.png': () => square(64, 44, { gradient: true, opticalOffset: true }),

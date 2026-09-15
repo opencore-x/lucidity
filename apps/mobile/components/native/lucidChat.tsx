@@ -56,6 +56,7 @@ import {
   clipShape,
   resizable,
   aspectRatio,
+  accessibilityLabel,
 } from '@/lib/ui/modifiers';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import {
@@ -74,6 +75,8 @@ import {
   toolLineLabel,
   turnStatusText,
   promptFor,
+  canSteerQueued,
+  useQueuedSteering,
   useCodeColumn,
   TRANSCRIPT_INSET,
   type ToolMark,
@@ -90,6 +93,7 @@ import { useTabBarStore } from '@/stores/tabBarStore';
 import { COLORS } from '@/lib/theme';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import type { AskMessage } from '@/hooks/useLucidAsk';
+import { workingLogText } from '@/lib/workingLog';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { scheduleOnUI } from 'react-native-worklets';
 
@@ -103,9 +107,8 @@ export * from './lucidChatShared';
 // across both screens.
 
 const ADDED_GREEN = '#30D158'; // diffstat +N — reads on both schemes, unlike the darker #34C759
-const REMOVED_RED = '#FF453A'; // diffstat -N — deliberately NOT STOP_RED; nothing here is a control
+const REMOVED_RED = '#FF453A'; // diffstat -N
 const WARN = '#FF9F0A'; // amber — a cut-off/errored reply (never the loud red we used to flash)
-const STOP_RED = '#FF3B30'; // the interrupt fab — the one destructive control in the column
 // Understated glass bubble for the user's own messages — a translucent charcoal
 // (light-gray in light mode) that lets the ambient field bleed through, instead of
 // a loud saturated-blue fill that reads as a default-iMessage clone.
@@ -805,15 +808,16 @@ const LucidBubble = React.memo(function LucidBubble({
   const elapsed = useElapsedSeconds(working);
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(msg.text, working);
+  const workingLog = workingLogText(msg.log, msg.text);
 
-  // Typed while an earlier turn was still running and not yet sent (#317). Without its own line
-  // this renders as a blank turn indistinguishable from one about to stream — the whole point is
-  // that waiting is visible.
-  if (msg.state === 'queued') {
+  // Only a durable daemon receipt changes Sending into Queued on computer.
+  if (msg.state === 'queued' || msg.state === 'sending') {
     return (
       <HStack spacing={6} modifiers={[fullWidthLeading]}>
         <Image systemName="clock" size={13} color={MUTED} />
-        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>Queued</UIText>
+        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>
+          {msg.state === 'queued' ? 'Queued on computer' : 'Sending…'}
+        </UIText>
         <Spacer />
       </HStack>
     );
@@ -887,7 +891,7 @@ const LucidBubble = React.memo(function LucidBubble({
             {msg.diff.trim() ? <DiffBlock diff={msg.diff} dark={dark} /> : null}
           </>
         ) : null}
-        {msg.log ? <WorkingLog log={msg.log} dark={dark} /> : null}
+        {workingLog ? <WorkingLog log={workingLog} dark={dark} /> : null}
         {abnormal ? <TurnStatus state={msg.state} note={msg.note} hasBody /> : null}
         {resendButton}
         {msg.state === 'cancelled' ? (
@@ -937,22 +941,8 @@ function EmptyNoteView({ note, fg }: { note: EmptyNote; fg: string }) {
   );
 }
 
-/** A floating stop button that surfaces only while a reply is being read aloud, so the speech can
- *  be silenced with a single tap instead of long-pressing the bubble to reach the menu's Stop. Same
- *  glass platter as the other chat fabs; it unmounts the instant speech ends. The context-menu Stop
- *  item stays too — this is an additional shortcut, not a replacement. */
-/**
- * The left-hand fab column: the two ways to interrupt Lucid, kept away from the session controls on
- * the right so "make it stop" is never mixed in with "switch repo" or "clear chat".
- *
- * Silence at the bottom, nearest the thumb, and stop-the-reply above it — the same order and glass
- * as the right column. Both matter most in a voice session, where the composer is a bare waveform
- * with no controls of its own (#316) and there'd otherwise be no way to cut a reply short.
- *
- * The speaker fab stays PUT for the whole session rather than appearing only mid-speech: a button
- * that pops in exactly when you need it is a moving target, and this one is worth being able to hit
- * without looking. Muted when there's nothing to silence — tapping then is a harmless no-op.
- */
+/** Silence spoken replies. During a voice session the button stays in place,
+ * muted between replies; otherwise it appears only while speech is playing. */
 function SilenceFab({ scheme, voiceOpen }: { scheme: 'dark' | 'light'; voiceOpen: boolean }) {
   const speaking = useAloudSpeaking();
   // Outside a session the composer carries its own controls, so this only earns its space while
@@ -973,50 +963,10 @@ function SilenceFab({ scheme, voiceOpen }: { scheme: 'dark' | 'light'; voiceOpen
 }
 
 /**
- * Cut a streaming reply short — red, because it's the one destructive control in the column.
- *
- * **This is now the keyboard-up fallback, not the primary stop.** Stop lives on the tab bar's Lucid
- * capsule (`stores/chatStopStore.ts`), which is out of the transcript entirely — as a fab it sat in
- * the left thumb arc directly over the scroll surface, so swiping back through history cancelled
- * turns by accident. That is the same failure mode as the centred version this replaced, one column
- * to the left: a stray tap killing a turn is what got the centred one moved during #317 testing.
- *
- * It can't go away completely, though. The tab bar is an RN view pinned to `bottom: 0` with no
- * keyboard avoidance, so the keys cover it — while the keyboard is up the capsule is unreachable
- * and this column, which rides above the keys, is the only place a stop can live. Hence
- * `canStop={sending && keyboardUp}`: exactly the window where the bar can't be touched. Nothing
- * moves mid-turn from the user's side, because the keyboard going up or down is their own doing.
- *
- * The composer's send button can't share this job: `disabled` is what turned send into Stop, and it
- * also blocks submit — so send-as-Stop would mean nothing could ever be queued.
- */
-function StopReplyFab({
-  scheme,
-  canStop,
-  onStop,
-}: {
-  scheme: 'dark' | 'light';
-  canStop: boolean;
-  onStop?: () => void;
-}) {
-  if (!canStop || !onStop) return null;
-  return (
-    <Button onPress={() => onStop()} modifiers={[buttonStyle('plain')]}>
-      <Image
-        systemName="stop.fill"
-        size={FAB_ICON_SIZE}
-        color={STOP_RED}
-        modifiers={fabGlass(FAB_DIAMETER, FAB_SCRIM[scheme])}
-      />
-    </Button>
-  );
-}
-
-/**
  * Jump back to the newest message (GH #116) — WITHOUT opening the keyboard, which is what a
  * transcript tap does.
  *
- * A full-size peer in the left column, directly above stop. It used to be a smaller circle floated
+ * A full-size control in the left column. It used to be a smaller circle floated
  * on its own in the middle of the ZStack, which put it squarely over the composer whenever the
  * keyboard was up: the composer rides above the keys, the arrow's own bottom padding didn't, and the
  * two landed on each other. Sharing the interrupt column means one thing owns that geometry.
@@ -1052,9 +1002,8 @@ function JumpToNewestFab({
  * something is actually queued — with a single turn the transcript already says everything, and a
  * permanent status bar would be noise.
  *
- * Collapsed it's a glass capsule with the depth; tapped it lists the work in order, the running
- * turn as 1. Queued rows can be dropped before they run; the running one can't — that's Stop, and
- * it lives in the fab column.
+ * Lists the work in order, with the running turn as 1; the header collapses it to a glass capsule.
+ * Queued rows can be sent into the running turn or dropped before they run.
  *
  * Rendered inside the composer's wrapper, which is load-bearing: it rides the keyboard, slides
  * away on scroll, and is picked up by the bottom-reserve measurement for free, so the newest
@@ -1064,17 +1013,20 @@ function QueueStrip({
   messages,
   scheme,
   onDrop,
+  onSteer,
 }: {
   messages: AskMessage[];
   scheme: 'dark' | 'light';
   onDrop?: (lucidId: string) => void;
+  onSteer?: (lucidId: string) => Promise<void>;
 }) {
-  const [open, setOpen] = React.useState(false);
+  const [open, setOpen] = React.useState(true);
+  const { pendingId, send } = useQueuedSteering(onSteer);
   const queued = messages.filter((m) => m.role === 'lucid' && m.state === 'queued');
   const running = streamingTurnOf(messages);
-  // Collapse as the queue drains, so it can't be left open over a single remaining turn.
+  // Show the send controls immediately when a new queue starts.
   React.useEffect(() => {
-    if (!queued.length) setOpen(false);
+    if (!queued.length) setOpen(true);
   }, [queued.length]);
   if (!queued.length) return null;
 
@@ -1125,13 +1077,39 @@ function QueueStrip({
                 {row.label}
               </UIText>
               <Spacer />
-              {/* Only what hasn't started can be dropped. Stopping the live one is the red fab. */}
               {row.live ? (
                 <UIText modifiers={[font({ size: 12 }), foregroundStyle(ACCENT)]}>Working</UIText>
               ) : (
-                <Button onPress={() => onDrop?.(row.key)} modifiers={[buttonStyle('plain')]}>
-                  <Image systemName="xmark.circle.fill" size={16} color={MUTED} />
-                </Button>
+                <>
+                  {onSteer &&
+                  ((running && !running.observed && canSteerQueued(messages, row.key)) ||
+                    pendingId === row.key) ? (
+                    <Button
+                      onPress={() => void send(row.key)}
+                      modifiers={[
+                        buttonStyle('plain'),
+                        frame({ width: 32, height: 32 }),
+                        disabled(pendingId !== null),
+                        accessibilityLabel('Send to current turn'),
+                      ]}>
+                      {pendingId === row.key ? (
+                        <ProgressView modifiers={[controlSize('mini')]} />
+                      ) : (
+                        <Image systemName="arrow.up.circle.fill" size={22} color={ACCENT} />
+                      )}
+                    </Button>
+                  ) : null}
+                  <Button
+                    onPress={() => onDrop?.(row.key)}
+                    modifiers={[
+                      buttonStyle('plain'),
+                      frame({ width: 32, height: 32 }),
+                      disabled(pendingId === row.key),
+                      accessibilityLabel('Drop this turn'),
+                    ]}>
+                    <Image systemName="xmark.circle.fill" size={16} color={MUTED} />
+                  </Button>
+                </>
               )}
             </HStack>
           ))}
@@ -1157,7 +1135,7 @@ export function ChatSurface({
   emptyNote,
   placeholder,
   onSubmit,
-  onSteer,
+  onSteerQueued,
   onStop,
   onChangeText,
   sending,
@@ -1186,7 +1164,8 @@ export function ChatSurface({
   /** Required unless `readOnly` — there's no composer to place it in. */
   placeholder?: string;
   onSubmit?: (text: string, images?: ComposerImage[]) => void;
-  onSteer?: (text: string) => Promise<void>;
+  /** Send a queued message to the running turn instead of starting a later turn. */
+  onSteerQueued?: (lucidId: string) => Promise<void>;
   onStop?: () => void;
   /**
    * Render the transcript alone: no composer, no queue strip, no interrupt fabs (#326).
@@ -1636,19 +1615,12 @@ export function ChatSurface({
                   animation(Animation.easeInOut({ duration: 0.22 }), fabHidden),
                 ]}>
                 <SilenceFab scheme={scheme} voiceOpen={!!voice?.open} />
-                {/* Between silence and stop: it comes and goes with the scroll, so it doesn't get
-                  the thumb's spot, and each of the three unmounts when it has nothing to do — so
-                  whatever IS live sits nearest the thumb. */}
                 {/* Chat only. The board is top-anchored and has no "newest" to jump to, and this
                     is where that gate belongs — it used to live on the ScrollView's modifier list,
                     which is exactly the thing that must not change shape (see the note there). */}
                 {transcriptOverride ? null : (
                   <JumpToNewestFab scheme={scheme} endInView={endInView} onPress={scrollToBottom} />
                 )}
-                {/* Below the rest, so the most urgent control is nearest the thumb. Only while the
-                  keyboard is up — the tab bar carries stop the rest of the time; see the fab's
-                  own note. */}
-                <StopReplyFab scheme={scheme} canStop={sending && keyboardUp} onStop={onStop} />
               </VStack>
               <Spacer />
               <VStack
@@ -1692,16 +1664,18 @@ export function ChatSurface({
                   setComposerHeight((h) => (Math.abs(h - height) > 1 ? height : h));
                 }),
               ]}>
-              {/* Never disabled while a reply streams (#317). It can't be: `disabled` makes the
-                send button behave as Stop, and if send were Stop until something is queued then
-                nothing could ever be queued in the first place. Send always sends; stop is the red
-                fab in the interrupt column, well away from where your thumb lands after sending. */}
-              <QueueStrip messages={messages} scheme={scheme} onDrop={onDropQueued} />
+              {/* Send queues follow-ups; the composer has a separate Stop control. */}
+              <QueueStrip
+                messages={messages}
+                scheme={scheme}
+                onDrop={onDropQueued}
+                onSteer={onSteerQueued}
+              />
               <LucidComposer
                 ref={composerRef!}
                 placeholder={placeholder ?? ''}
                 onSubmit={onSubmit ?? (() => {})}
-                onSteer={sending ? onSteer : undefined}
+                onStop={sending ? onStop : undefined}
                 onChangeText={onChangeText}
                 voice={voice}
                 role={composerRole}

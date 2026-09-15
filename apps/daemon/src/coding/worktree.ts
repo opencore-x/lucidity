@@ -231,10 +231,9 @@ export function turnSnapshotRef(repoId: string): string {
  * Park this turn's tree as a commit under {@link turnSnapshotRef}, touching neither the
  * branch, the index, nor the working tree.
  *
- * In-place mode leaves the user's checkout dirty rather than committing onto their branch
- * (#128) — but auto mode never stops to ask, so a turn still needs somewhere to rewind to.
- * That's this: a rewind point that never enters the history the user is about to open a PR
- * from. Each snapshot parents the last, so a session's turns are walkable with `git log
+ * In-place commits are made by the agent as coherent changes are completed. This
+ * additional recovery point also covers edits it deliberately left uncommitted, without
+ * sweeping them into branch history. Each snapshot parents the last, so turns are walkable with `git log
  * refs/lucid/turns/<repoId>` and recoverable with `git restore --source=<sha> -- <paths>`.
  *
  * Returns the new sha, or null if git refused (never fatal — the turn's work is on disk).

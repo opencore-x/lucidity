@@ -43,13 +43,18 @@ export async function loadFleet(): Promise<PersistedFleet | null> {
   return null; // genuinely missing/unreadable → start with an empty board, never throw into the UI
 }
 
-export async function saveFleet(data: PersistedFleet): Promise<void> {
-  try {
-    // Write-then-rename, for the reason recorded in `sessionStore`: writing straight onto FILE
-    // meant a kill mid-write truncated it, and the next read took truncated JSON for "nothing here".
-    await FileSystem.writeAsStringAsync(TMP, JSON.stringify(data));
-    await FileSystem.moveAsync({ from: TMP, to: FILE });
-  } catch {
-    // best-effort; a failed persist must not break the live board
-  }
+let saving = Promise.resolve();
+export function saveFleet(data: PersistedFleet): Promise<void> {
+  const snapshot = JSON.stringify(data);
+  saving = saving.then(async () => {
+    try {
+      // Write-then-rename, for the reason recorded in `sessionStore`: writing straight onto FILE
+      // meant a kill mid-write truncated it, and the next read took truncated JSON for "nothing here".
+      await FileSystem.writeAsStringAsync(TMP, snapshot);
+      await FileSystem.moveAsync({ from: TMP, to: FILE });
+    } catch {
+      // best-effort; a failed persist must not break the live board
+    }
+  });
+  return saving;
 }

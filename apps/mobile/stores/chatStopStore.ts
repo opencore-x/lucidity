@@ -11,8 +11,8 @@ import { create } from 'zustand';
  *
  * Why the tab bar owns stop at all: it used to be a red fab floating over the transcript in the
  * left thumb arc — squarely where you swipe to scroll history, which is how turns got cancelled by
- * accident. The tab bar is somewhere your thumb only goes on purpose. The fab still covers the one
- * case the bar can't (keyboard up, bar behind the keys); see `StopReplyFab` in `lucidChat.tsx`.
+ * accident. The tab bar is somewhere your thumb only goes on purpose. The composer also carries
+ * a small Stop control beside Send, including while the keyboard covers the bar.
  */
 interface ChatStopState {
   /** Non-null exactly while a focused chat surface has a reply in flight. */

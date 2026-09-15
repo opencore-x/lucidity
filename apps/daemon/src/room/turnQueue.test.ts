@@ -1,0 +1,325 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { uuidv7 } from 'uuidv7';
+import type { HarnessRequest } from '@lucidity/shared';
+type CodeRequest = Extract<HarnessRequest, { kind: 'code' }>;
+import { LaneQueue } from '../queue.js';
+import { TurnLogStore } from '../turnLog.js';
+import { DurableTurnQueue } from './turnQueue.js';
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+async function until(check: () => boolean) {
+  for (let i = 0; i < 200; i++) {
+    if (check()) return;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assert.ok(check(), 'condition completed');
+}
+function request(afterRequestId?: string): CodeRequest {
+  return {
+    id: uuidv7(),
+    kind: 'code',
+    senderKind: 'human',
+    repoId: 'repo',
+    mode: 'worktree',
+    prompt: 'Do the next change',
+    queue: true,
+    stream: true,
+    afterRequestId,
+  };
+}
+function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-durable-queue-'));
+  const logs = new TurnLogStore({ dir });
+  const calls: CodeRequest[] = [];
+  const received: any[] = [];
+  let phoneConnected = true;
+  const gates = new Map<string, ReturnType<typeof deferred>>();
+  const queues: DurableTurnQueue[] = [];
+  const create = (steer?: (id: string, prompt: string) => Promise<void>) => {
+    const queue = new DurableTurnQueue({
+      dir: logs.queueDirectory(),
+      logs,
+      lanes: new LaneQueue(),
+      steer,
+      sendRaw: (frame) => {
+        if (phoneConnected) received.push(frame);
+      },
+      execute: async (req) => {
+        calls.push(req as CodeRequest);
+        await gates.get(req.id)?.promise;
+        logs.append(req.id, {
+          type: 'done',
+          requestId: req.id,
+          text: 'Completed',
+          sessionId: `session-${req.id}`,
+        });
+      },
+    });
+    queues.push(queue);
+    return queue;
+  };
+  return {
+    dir,
+    logs,
+    calls,
+    received,
+    gates,
+    create,
+    disconnect: () => {
+      phoneConnected = false;
+    },
+    close: () => {
+      queues.forEach((q) => q.stop());
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test('acknowledged messages run in order with the latest session after the phone disconnects', async () => {
+  const f = fixture();
+  try {
+    const q = f.create();
+    const a = request(),
+      b = request(a.id),
+      c = request(b.id);
+    const gate = deferred();
+    f.gates.set(a.id, gate);
+    q.enqueue(a);
+    q.enqueue(b);
+    q.enqueue(c);
+    assert.equal(
+      f.received.filter((e) => e.state === 'queued').length,
+      3,
+      'receipt precedes execution',
+    );
+    await until(() => f.calls.length === 1);
+    f.disconnect();
+    gate.resolve();
+    await until(() => f.logs.read(c.id).terminated);
+    assert.deepEqual(
+      f.calls.map((r) => r.id),
+      [a.id, b.id, c.id],
+    );
+    assert.equal(f.calls[1]?.resume, `session-${a.id}`);
+    assert.equal(f.calls[2]?.resume, `session-${b.id}`);
+    assert.equal(
+      f.received.filter((e) => e.state === 'running').length,
+      1,
+      'no phone callback drove later turns',
+    );
+  } finally {
+    f.close();
+  }
+});
+
+test('resending an accepted request replays its receipt without executing twice', async () => {
+  const f = fixture();
+  try {
+    const q = f.create(),
+      a = request();
+    q.enqueue(a);
+    q.enqueue(a);
+    await until(() => f.logs.read(a.id).terminated);
+    q.enqueue(a);
+    assert.equal(f.calls.length, 1);
+    assert.throws(
+      () => q.enqueue({ ...a, prompt: 'different request' }),
+      /already belongs/,
+    );
+  } finally {
+    f.close();
+  }
+});
+
+test('queued work survives a daemon restart without replaying the completed predecessor', async () => {
+  const f = fixture();
+  try {
+    const q = f.create(),
+      a = request(),
+      b = request(a.id);
+    const gate = deferred();
+    f.gates.set(a.id, gate);
+    q.enqueue(a);
+    q.enqueue(b);
+    await until(() => f.calls.length === 1);
+    q.stop();
+    gate.resolve();
+    await until(() => f.logs.read(a.id).terminated);
+    await new Promise((r) => setTimeout(r, 10));
+    f.create().wake();
+    await until(() => f.logs.read(b.id).terminated);
+    assert.deepEqual(
+      f.calls.map((r) => r.id),
+      [a.id, b.id],
+    );
+    assert.equal(f.calls[1]?.resume, `session-${a.id}`);
+  } finally {
+    f.close();
+  }
+});
+
+test('an interrupted execution is never restarted and its follow-ups fail visibly', async () => {
+  const f = fixture();
+  const gate = deferred();
+  try {
+    const q = f.create(),
+      a = request(),
+      b = request(a.id);
+    f.gates.set(a.id, gate);
+    q.enqueue(a);
+    q.enqueue(b);
+    await until(() => f.calls.length === 1);
+    q.stop();
+    const restarted = f.create();
+    restarted.wake();
+    await until(() => f.logs.read(b.id).terminated);
+    assert.equal(f.calls.length, 1);
+    assert.match(
+      String(f.logs.read(a.id).frames.at(-1)?.message),
+      /not run again/,
+    );
+    assert.match(
+      String(f.logs.read(b.id).frames.at(-1)?.message),
+      /previous turn/,
+    );
+    // Let the simulated old process exit before deleting the fixture directory.
+    gate.resolve();
+    await new Promise((r) => setTimeout(r, 10));
+  } finally {
+    f.close();
+  }
+});
+
+test('removing a queued message preserves continuity for the next message', async () => {
+  const f = fixture();
+  try {
+    const q = f.create(),
+      a = request(),
+      b = request(a.id),
+      c = request(b.id);
+    const gate = deferred();
+    f.gates.set(a.id, gate);
+    q.enqueue(a);
+    q.enqueue(b);
+    q.enqueue(c);
+    await until(() => f.calls.length === 1);
+    await q.control(b.id, 'cancel');
+    await q.control(b.id, 'cancel');
+    gate.resolve();
+    await until(() => f.logs.read(c.id).terminated);
+    assert.deepEqual(
+      f.calls.map((r) => r.id),
+      [a.id, c.id],
+    );
+    assert.equal(f.calls[1]?.resume, `session-${a.id}`);
+    assert.equal(f.logs.read(b.id).frames.at(-1)?.queueAction, 'cancel');
+  } finally {
+    f.close();
+  }
+});
+
+test('steering owns the queued message even when the active turn finishes before acknowledgement', async () => {
+  const f = fixture();
+  try {
+    const ack = deferred();
+    let steeringCalls = 0;
+    const q = f.create(async () => {
+      steeringCalls++;
+      await ack.promise;
+    });
+    const a = request(),
+      b = request(a.id),
+      c = request(b.id);
+    const gate = deferred();
+    f.gates.set(a.id, gate);
+    q.enqueue(a);
+    q.enqueue(b);
+    q.enqueue(c);
+    await until(() => f.calls.length === 1);
+    const steering = q.control(b.id, 'steer', a.id);
+    gate.resolve();
+    await until(() => f.logs.read(a.id).terminated);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(
+      f.calls.length,
+      1,
+      'neither B nor C starts during the correction',
+    );
+    ack.resolve();
+    await steering;
+    await q.control(b.id, 'steer', a.id);
+    await until(() => f.logs.read(c.id).terminated);
+    assert.deepEqual(
+      f.calls.map((r) => r.id),
+      [a.id, c.id],
+    );
+    assert.equal(steeringCalls, 1);
+    assert.equal(f.logs.read(b.id).frames.at(-1)?.queueAction, 'steer');
+  } finally {
+    f.close();
+  }
+});
+
+test('rejected steering leaves the message queued in its original position', async () => {
+  const f = fixture();
+  try {
+    const q = f.create(async () => {
+      throw new Error('turn ended');
+    });
+    const a = request(),
+      b = request(a.id);
+    const gate = deferred();
+    f.gates.set(a.id, gate);
+    q.enqueue(a);
+    q.enqueue(b);
+    await until(() => f.calls.length === 1);
+    await assert.rejects(q.control(b.id, 'steer', a.id), /turn ended/);
+    gate.resolve();
+    await until(() => f.logs.read(b.id).terminated);
+    assert.deepEqual(
+      f.calls.map((r) => r.id),
+      [a.id, b.id],
+    );
+  } finally {
+    f.close();
+  }
+});
+
+test('a new conversation cannot overtake an older queued turn in the same workspace', async () => {
+  const f = fixture();
+  try {
+    const q = f.create(),
+      a = request(),
+      b = request(a.id),
+      fresh = request();
+    const gate = deferred();
+    f.gates.set(a.id, gate);
+    q.enqueue(a);
+    q.enqueue(b);
+    q.enqueue(fresh);
+    await until(() => f.calls.length === 1);
+    gate.resolve();
+    await until(() => f.logs.read(fresh.id).terminated);
+    assert.deepEqual(
+      f.calls.map((r) => r.id),
+      [a.id, b.id, fresh.id],
+    );
+    assert.equal(f.calls[2]?.resume, undefined);
+    assert.throws(
+      () => q.enqueue({ ...request(a.id), repoId: 'another-repo' }),
+      /does not belong/,
+    );
+  } finally {
+    f.close();
+  }
+});

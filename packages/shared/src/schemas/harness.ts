@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { validatedCardSegments } from '../cardStatement.js';
 import {
   SENDER_KINDS,
   HARNESS_REQUEST_KINDS,
@@ -52,6 +53,9 @@ export const AskRequestSchema = HarnessRequestBase.extend({
   images: harnessImagesField,
   /** Claude Code session id to continue (conversation continuity via --resume). */
   resume: z.string().optional(),
+  /** Daemon-owned durable queue; feature-gated by turn-queue. */
+  queue: z.boolean().optional(),
+  afterRequestId: z.uuidv7().optional(),
 });
 
 // Today's briefing. The engine derives the content from the user's tasks, so no
@@ -80,6 +84,8 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
   /** Claude Code session id to continue — threads both the conversation (--resume)
    *  and the files (re-attach the session's lucid/<repoId> branch) across turns. */
   resume: z.string().optional(),
+  queue: z.boolean().optional(),
+  afterRequestId: z.uuidv7().optional(),
   /** Conductor worker id (a fleet subtask's id). Present when the phone drills into one
    *  worker of a fan-out and sends it a follow-up turn: the daemon runs it in that worker's
    *  isolated `fleet/<repoId>/<workerId>` worktree, on its own lane. Absent → the bare repo
@@ -407,6 +413,12 @@ export const SteerRequestSchema = HarnessRequestBase.extend({
   targetId: z.uuidv7(),
   prompt: z.string().trim().min(1).max(8000),
 });
+export const QueueControlRequestSchema = HarnessRequestBase.extend({
+  kind: z.literal('queue-control'),
+  targetId: z.uuidv7(),
+  action: z.enum(['cancel', 'steer']),
+  activeId: z.uuidv7().optional(),
+});
 export const PermissionRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('permission'),
   targetId: z.uuidv7(),
@@ -441,6 +453,7 @@ export const AttentionRequestSchema = HarnessRequestBase.extend({
 });
 
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
+  QueueControlRequestSchema,
   SteerRequestSchema,
   PermissionRequestSchema,
   ModelsRequestSchema,
@@ -517,6 +530,13 @@ export const AttentionBoardEntrySchema = z.object({
   /** Short all-caps eyebrow for the card ("WORK", "SHIPPING"). Absent → the card says ATTENTION. */
   label: z.string().optional(),
   text: z.string(),
+  /** Existing task behind the card's Open task action. Older boards may have no target. */
+  taskId: z.string().min(1).optional(),
+  /** Optional AI-authored runs. Unknown/invalid styles fall back to the plain text. */
+  segments: z.unknown().optional(),
+}).transform(({ segments: input, ...board }) => {
+  const segments = validatedCardSegments(board.text, input);
+  return { ...board, ...(segments ? { segments } : {}) };
 });
 
 export const AttentionBoardSchema = z.object({
@@ -706,6 +726,11 @@ export const HarnessResponseSchema = z.discriminatedUnion('kind', [
 // through here), so it isn't a member below.
 export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
   z.object({
+    type: z.literal('queue_state'),
+    requestId: z.uuidv7(),
+    state: z.enum(['queued', 'running']),
+  }),
+  z.object({
     // Durable receipt written before execution; recovery only pulls saved output.
     type: z.literal('accepted'),
     requestId: z.uuidv7(),
@@ -832,7 +857,11 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     message: z.string(),
   }),
   // A `cancel` request successfully stopped this in-flight turn.
-  z.object({ type: z.literal('cancelled'), requestId: z.uuidv7() }),
+  z.object({
+    type: z.literal('cancelled'),
+    requestId: z.uuidv7(),
+    queueAction: z.enum(['cancel', 'steer']).optional(),
+  }),
 ]);
 
 // ---- Message (forward-compat: chat + M4 agent turns) ----------------------

@@ -180,7 +180,7 @@ export function RoomDiagnostics({
               justifyContent: 'space-between',
               marginBottom: 10,
             }}>
-            <Text style={{ color: fg, fontSize: 17, fontWeight: '600' }}>Room diagnostics</Text>
+            <Text style={{ color: fg, fontSize: 17, fontWeight: '600' }}>Room health</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               {/* Send the recorder to the Mac (#314): paperplane → checkmark once written. */}
               <HeaderGlassButton

@@ -1,20 +1,12 @@
-import { Text, Spacer } from '@expo/ui/swift-ui';
-import { font, foregroundStyle, frame, lineSpacing } from '@/lib/ui/modifiers';
-import { CardShell, CARD_FG } from '../CardShell';
+import { CardShell } from '../CardShell';
+import { CardStatement } from '../CardStatement';
+import { useAttentionCardAction } from '@/hooks/useAttentionCardAction';
 import { useAttention } from '@/hooks/useAttention';
+import { attentionCardStatement } from '@/lib/dashboardCards';
 import type { DeckPage } from '../types';
 import type { AttentionBoardEntry } from '@/stores/attentionStore';
 
-/**
- * One attention board — the reason the Deck exists (#320).
- *
- * Lucid writes these: short prose about what matters right now, set to read at a glance on
- * unlock. Sentences, not a dashboard of counters — the whole point is that it reads like
- * something a person wrote, so the styling stays deliberately plain.
- *
- * Content arrives from the daemon over the room socket and is cached on device, so a cold open
- * paints the last-known boards immediately instead of a spinner.
- */
+/** Lucid's short summary, cached on device, with an action for the task it refers to. */
 export function AttentionCard({
   board,
   writtenAt,
@@ -22,21 +14,14 @@ export function AttentionCard({
   board: AttentionBoardEntry;
   writtenAt: string | null;
 }) {
+  const action = useAttentionCardAction(board.taskId);
   return (
     <CardShell
       icon="sparkles"
       eyebrow={board.label ?? 'Attention'}
-      trailing={writtenAt ?? undefined}>
-      <Text
-        modifiers={[
-          font({ size: 16, weight: 'medium' }),
-          foregroundStyle(CARD_FG),
-          lineSpacing(5),
-          frame({ maxWidth: Infinity, alignment: 'leading' }),
-        ]}>
-        {board.text}
-      </Text>
-      <Spacer />
+      trailing={writtenAt ?? undefined}
+      action={action}>
+      <CardStatement>{attentionCardStatement(board)}</CardStatement>
     </CardShell>
   );
 }

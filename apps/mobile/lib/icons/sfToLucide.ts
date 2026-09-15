@@ -44,6 +44,7 @@ const MAP: Record<string, LucideIcon> = {
   'arrow.down': Lucide.ArrowDown,
   'arrow.down.circle': Lucide.ArrowDownCircle,
   'arrow.up.circle.fill': Lucide.ArrowUpCircle,
+  'arrow.up.right': Lucide.ArrowUpRight,
   'arrow.right.to.line': Lucide.ArrowRightToLine,
   'line.3.horizontal': Lucide.Menu,
   ellipsis: Lucide.Ellipsis,
@@ -103,6 +104,7 @@ const MAP: Record<string, LucideIcon> = {
   'circle.hexagongrid.fill': Lucide.Hexagon,
 
   // people and org
+  person: Lucide.UserRound,
   'person.2.fill': Lucide.Users,
   'person.badge.plus': Lucide.UserPlus,
   'person.crop.circle': Lucide.CircleUser,
