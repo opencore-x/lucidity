@@ -104,6 +104,7 @@ const MAP: Record<string, LucideIcon> = {
   'circle.hexagongrid.fill': Lucide.Hexagon,
 
   // people and org
+  person: Lucide.UserRound,
   'person.2.fill': Lucide.Users,
   'person.badge.plus': Lucide.UserPlus,
   'person.crop.circle': Lucide.CircleUser,
