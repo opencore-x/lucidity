@@ -13,6 +13,7 @@ export interface AttentionBoardEntry {
   /** Short all-caps eyebrow ("WORK"). Absent → the card falls back to ATTENTION. */
   label?: string;
   text: string;
+  taskId?: string;
 }
 
 interface AttentionState {

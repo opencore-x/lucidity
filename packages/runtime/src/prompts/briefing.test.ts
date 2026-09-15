@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildBriefingPrompt,
+  buildAttentionBoardPrompt,
   splitBriefingOutput,
   parseBoards,
   BOARD_DELIMITER,
@@ -198,6 +199,45 @@ test('parseBoards drops a label with no body', () => {
 test('parseBoards caps at three boards', () => {
   const many = ['[A] one', '[B] two', '[C] three', '[D] four'].join('\n---\n');
   assert.equal(parseBoards(many).length, 3);
+});
+
+test('card actions keep only ids from the tasks used to compose the board', () => {
+  const tasks = [{ id: 'task-1' }];
+  assert.deepEqual(parseBoards('[WORK]\n[TASK: task-1]\nShip the update.', tasks), [
+    { label: 'WORK', text: 'Ship the update.', taskId: 'task-1' },
+  ]);
+  assert.deepEqual(parseBoards('[WORK]\n[TASK: invented]\nShip the update.', tasks), [
+    { label: 'WORK', text: 'Ship the update.' },
+  ]);
+  assert.deepEqual(parseBoards('[TASK: task-1]\nShip the update.', tasks), [
+    { text: 'Ship the update.', taskId: 'task-1' },
+  ]);
+  assert.deepEqual(parseBoards('[WORK]\n[TASK: task-1]', tasks), []);
+});
+
+test('a briefing keeps task metadata on the board and out of the delivered text', () => {
+  const result = splitBriefingOutput(
+    `Start with the update.\n${BOARD_DELIMITER}\n[WORK]\n[TASK: task-1]\nShip the update.`,
+    [{ id: 'task-1' }],
+  );
+  assert.equal(result.briefing, 'Start with the update.');
+  assert.equal(result.boards[0]?.taskId, 'task-1');
+  assert.equal(result.boards[0]?.text, 'Ship the update.');
+});
+
+test('both board prompts supply exact targets, including undated flagged tasks', () => {
+  const input = {
+    user: USER,
+    tasks: [makeTask({ id: 'due-1', title: 'Pay the bill' })],
+    flagged: [makeTask({ id: 'flagged-1', title: 'Ship the update' })],
+    persona: PERSONA,
+    now: NOW,
+  };
+  for (const prompt of [buildBriefingPrompt({ ...input, withBoard: true }), buildAttentionBoardPrompt(input)]) {
+    assert.match(prompt.userPrompt, /\[TASK: due-1\] Pay the bill/);
+    assert.match(prompt.userPrompt, /\[TASK: flagged-1\] Ship the update/);
+    assert.match(prompt.userPrompt, /at most 24 words/);
+  }
 });
 
 // ---- Flagged-important tasks (#320) ----------------------------------------

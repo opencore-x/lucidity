@@ -529,6 +529,8 @@ export const AttentionBoardEntrySchema = z.object({
   /** Short all-caps eyebrow for the card ("WORK", "SHIPPING"). Absent → the card says ATTENTION. */
   label: z.string().optional(),
   text: z.string(),
+  /** Existing task behind the card's Open task action. Older boards may have no target. */
+  taskId: z.string().min(1).optional(),
 });
 
 export const AttentionBoardSchema = z.object({

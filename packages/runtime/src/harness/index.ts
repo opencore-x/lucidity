@@ -192,7 +192,10 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
         signal: input.signal,
       });
       // The board-only prompt has no delimiter to split on — its whole output is boards.
-      return { boards: parseBoards(result.text), costUsd: result.costUsd };
+      return {
+        boards: parseBoards(result.text, [...input.tasks, ...(input.flagged ?? [])]),
+        costUsd: result.costUsd,
+      };
     },
 
     async journal(query: JournalQuery = {}) {
