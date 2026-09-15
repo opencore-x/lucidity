@@ -15,6 +15,7 @@ export function useGitHubCard() {
   const needsConnection =
     query.isAccountLoaded && (!query.connected || query.data?.status === 'disconnected');
   const reconnect = query.data?.status === 'reconnect';
+  const loading = query.isFetching || query.isPending || query.data?.status === 'refreshing';
   const action =
     needsConnection || reconnect
       ? {
@@ -32,6 +33,8 @@ export function useGitHubCard() {
       : snapshot
         ? {
             label: 'Open GitHub',
+            busy: loading,
+            pendingLabel: 'Updating…',
             onPress: () => {
               setLinkError(false);
               void Linking.openURL(`https://github.com/${snapshot.login}`).catch(() =>
@@ -40,18 +43,24 @@ export function useGitHubCard() {
             },
           }
         : {
-            label: query.isFetching || query.isPending ? 'Loading…' : 'Try again',
+            label: loading ? 'Loading activity…' : 'Try again',
             onPress: () => {
               void query.refetch();
             },
-            pending: query.isFetching || query.isPending || !query.isAccountLoaded,
-            pendingLabel: 'Loading…',
+            pending: loading,
+            pendingLabel: 'Loading activity…',
           };
   return {
     query,
     action,
     needsConnection,
     contentWidth,
-    message: connection.error ?? (linkError ? 'Could not open GitHub. Please try again.' : null),
+    message:
+      connection.error ??
+      (query.connectionError
+        ? 'Could not check your GitHub connection. Please try again.'
+        : linkError
+          ? 'Could not open GitHub. Please try again.'
+          : null),
   };
 }

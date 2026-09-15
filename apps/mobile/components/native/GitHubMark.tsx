@@ -16,6 +16,8 @@ import { Asset } from 'expo-asset';
 // `ellipsis`, a template symbol that tints for free.
 const octocatLight = Asset.fromModule(require('@/assets/images/github-mark-menu.png'));
 const octocatDark = Asset.fromModule(require('@/assets/images/github-mark-menu-white.png'));
+const inlineOctocatLight = Asset.fromModule(require('@/assets/images/github-mark.png'));
+const inlineOctocatDark = Asset.fromModule(require('@/assets/images/github-mark-white.png'));
 const pullRequestLight = Asset.fromModule(require('@/assets/images/octicon-git-pull-request.png'));
 const pullRequestDark = Asset.fromModule(
   require('@/assets/images/octicon-git-pull-request-white.png')
@@ -51,29 +53,37 @@ export const MARK_BOX = Math.round(MARK_SIZE / OCTOCAT_RATIO);
 /** Local file URI for a bundled asset — `null` on the rare frame before it resolves, which callers
  *  should render around rather than wait on. */
 function useAssetUri(asset: Asset): string | null {
-  const [uri, setUri] = React.useState<string | null>(asset.localUri ?? null);
+  const [resolved, setResolved] = React.useState<{ asset: Asset; uri: string } | null>(null);
   React.useEffect(() => {
-    if (asset.localUri) {
-      setUri(asset.localUri);
-      return;
-    }
+    if (asset.localUri) return;
     let active = true;
     asset
       .downloadAsync()
       .then((a) => {
-        if (active) setUri(a.localUri ?? a.uri);
+        if (active) setResolved({ asset, uri: a.localUri ?? a.uri });
       })
       .catch(() => {});
     return () => {
       active = false;
     };
   }, [asset]);
-  return uri;
+  return asset.localUri ?? (resolved?.asset === asset ? resolved.uri : null);
 }
 
 /** The bundled Octocat, picked for the current appearance. */
-export function useGitHubMarkUri(scheme: 'dark' | 'light'): string | null {
-  return useAssetUri(scheme === 'dark' ? octocatDark : octocatLight);
+export function useGitHubMarkUri(
+  scheme: 'dark' | 'light',
+  presentation: 'menu' | 'inline' = 'menu'
+): string | null {
+  const asset =
+    presentation === 'inline'
+      ? scheme === 'dark'
+        ? inlineOctocatDark
+        : inlineOctocatLight
+      : scheme === 'dark'
+        ? octocatDark
+        : octocatLight;
+  return useAssetUri(asset);
 }
 
 /** Octicons' git-pull-request, picked for the current appearance. */

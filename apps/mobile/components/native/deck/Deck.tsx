@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Host, TabView, VStack } from '@expo/ui/swift-ui';
-import { frame, padding, tabViewStyle } from '@/lib/ui/modifiers';
+import { frame, indexViewStyle, padding, tabViewStyle } from '@/lib/ui/modifiers';
 import type { DeckPage } from './types';
 
 export * from './deckLayout';
@@ -55,6 +55,7 @@ export function Deck({
           // read as static. They're the only affordance telling you it pages, and the page count
           // varies run to run, so it can't be conditional on today's number.
           tabViewStyle({ type: 'page', indexDisplayMode: 'always' }),
+          indexViewStyle({ backgroundDisplayMode: scheme === 'light' ? 'always' : 'never' }),
         ]}>
         {pages.map((page) => (
           <TabView.Tab key={page.id} value={page.id} label={page.title}>

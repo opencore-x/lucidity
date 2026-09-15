@@ -536,6 +536,7 @@ export default function TasksScreen() {
                       listRowSeparator('hidden'),
                     ]}>
                     <JumpRowContent
+                      surface="grouped"
                       inset={0}
                       destinations={destinations}
                       tileSize={tileSize}

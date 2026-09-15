@@ -8,14 +8,9 @@
  */
 import type { Image } from '@expo/ui/swift-ui';
 import * as React from 'react';
-import { CARD_BG, CARD_FG } from './cardTokens';
 
 // A type-only import, so it is erased before the bundle and never reaches Android.
 type SFSymbol = React.ComponentProps<typeof Image>['systemName'];
-
-/** The tile takes the card's charcoal, so a shortcut reads as a small sibling of a card. */
-export const TILE_BG = CARD_BG;
-export const TILE_FG = CARD_FG;
 
 export const SQUIRCLE_SIZE = 88;
 export const SQUIRCLE_PADDING = 12;
@@ -27,7 +22,6 @@ export const SQUIRCLE_GAP = 12;
 export function squircleFootprint(size: number) {
   return size + SQUIRCLE_PADDING * 2;
 }
-/** Same charcoal as the Deck cards — the shortcuts read as siblings of the board above them. */
 /** Row height = the squircle plus the scroll view's vertical padding. */
 export const JUMP_ROW_HEIGHT = SQUIRCLE_SIZE + 8;
 

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { GitHubContributionDay } from '@lucidity/shared';
 import { FONTS } from '@/lib/fonts';
 import {
@@ -8,17 +8,30 @@ import {
   githubUpdatedLabel,
 } from '@/lib/githubContributions';
 import type { useGitHubCard } from '@/hooks/useGitHubCard';
-import { CARD_FG, CARD_FG_MUTED } from '../cardTokens';
+import { useCardColors } from '../useCardColors';
+import { useColorScheme } from '@/hooks/useColorScheme';
 
-const COLORS = {
-  NONE: '#303533',
-  FIRST_QUARTILE: '#0E4429',
-  SECOND_QUARTILE: '#006D32',
-  THIRD_QUARTILE: '#26A641',
-  FOURTH_QUARTILE: '#39D353',
+const HEATMAP_COLORS = {
+  dark: {
+    NONE: '#303533',
+    FIRST_QUARTILE: '#0E4429',
+    SECOND_QUARTILE: '#006D32',
+    THIRD_QUARTILE: '#26A641',
+    FOURTH_QUARTILE: '#39D353',
+  },
+  light: {
+    NONE: '#DDE2DF',
+    FIRST_QUARTILE: '#9BE9A8',
+    SECOND_QUARTILE: '#40C463',
+    THIRD_QUARTILE: '#30A14E',
+    FOURTH_QUARTILE: '#216E39',
+  },
 };
 
 export function GitHubContributionContent({ card }: { card: ReturnType<typeof useGitHubCard> }) {
+  const colors = useCardColors();
+  const { colorScheme } = useColorScheme();
+  const heatmap = HEATMAP_COLORS[colorScheme];
   const [offset, setOffset] = useState(0);
   const [selection, setSelection] = useState<GitHubContributionDay | null>(null);
   const { query, needsConnection, contentWidth: width, message } = card;
@@ -27,14 +40,17 @@ export function GitHubContributionContent({ card }: { card: ReturnType<typeof us
   if (!snapshot)
     return (
       <View style={[styles.empty, { width }]}>
-        <Text style={styles.emptyTitle}>
+        <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
           {needsConnection
             ? 'Your work,\none day at a time.'
-            : query.isFetching || query.isPending || !query.isAccountLoaded
+            : query.isFetching ||
+                query.isPending ||
+                query.data?.status === 'refreshing' ||
+                !query.isAccountLoaded
               ? 'Loading your\nGitHub activity…'
               : 'Your graph is\ntaking a moment.'}
         </Text>
-        <Text style={styles.secondary}>
+        <Text style={[styles.secondary, { color: colors.muted }]}>
           {message ??
             (needsConnection
               ? 'Connect GitHub to see your contributions here.'
@@ -44,9 +60,6 @@ export function GitHubContributionContent({ card }: { card: ReturnType<typeof us
                   ? 'Reconnect GitHub to refresh your activity.'
                   : 'Getting your contribution calendar.')}
         </Text>
-        {query.isFetching ? (
-          <ActivityIndicator color={CARD_FG_MUTED} style={{ alignSelf: 'flex-start' }} />
-        ) : null}
       </View>
     );
 
@@ -70,17 +83,26 @@ export function GitHubContributionContent({ card }: { card: ReturnType<typeof us
           : githubUpdatedLabel(snapshot.fetchedAt, query.now));
 
   return (
-    <View style={{ width, gap: compact ? 2 : 5 }}>
+    <View style={{ width, gap: compact ? 1 : 5 }}>
       <Text
-        style={[styles.total, compact && { fontSize: 30, lineHeight: 35 }]}
+        style={[
+          styles.total,
+          { color: colors.foreground },
+          compact && { fontSize: 28, lineHeight: 32 },
+        ]}
         accessibilityLabel={`${snapshot.totalContributions} contributions in the last year`}>
         {snapshot.totalContributions.toLocaleString()}
       </Text>
-      <Text style={[styles.secondary, compact && { fontSize: 12, lineHeight: 16 }]}>
+      <Text
+        style={[
+          styles.secondary,
+          { color: colors.muted },
+          compact && { fontSize: 12, lineHeight: 16 },
+        ]}>
         contributions in the last year
       </Text>
       <View style={styles.rangeRow}>
-        <Text style={styles.range}>{caption}</Text>
+        <Text style={[styles.range, { color: colors.muted }]}>{caption}</Text>
         <View style={{ flexDirection: 'row' }}>
           <Pressable
             accessibilityRole="button"
@@ -92,7 +114,7 @@ export function GitHubContributionContent({ card }: { card: ReturnType<typeof us
               setSelection(null);
             }}
             style={[styles.arrow, compact && { height: 28 }, !window.canGoBack && styles.disabled]}>
-            <Text style={styles.arrowText}>‹</Text>
+            <Text style={[styles.arrowText, { color: colors.foreground }]}>‹</Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -108,7 +130,7 @@ export function GitHubContributionContent({ card }: { card: ReturnType<typeof us
               compact && { height: 28 },
               !window.canGoForward && styles.disabled,
             ]}>
-            <Text style={styles.arrowText}>›</Text>
+            <Text style={[styles.arrowText, { color: colors.foreground }]}>›</Text>
           </Pressable>
         </View>
       </View>
@@ -118,7 +140,7 @@ export function GitHubContributionContent({ card }: { card: ReturnType<typeof us
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants">
           {['', 'M', '', 'W', '', 'F', ''].map((label, i) => (
-            <Text key={i} style={[styles.weekday, { height: step }]}>
+            <Text key={i} style={[styles.weekday, { height: step, color: colors.muted }]}>
               {label}
             </Text>
           ))}
@@ -141,9 +163,9 @@ export function GitHubContributionContent({ card }: { card: ReturnType<typeof us
                     style={{
                       flex: 1,
                       borderRadius: 3,
-                      backgroundColor: COLORS[day.contributionLevel],
+                      backgroundColor: heatmap[day.contributionLevel],
                       borderWidth: selected?.date === day.date ? 1.5 : 0,
-                      borderColor: CARD_FG,
+                      borderColor: colors.foreground,
                     }}
                   />
                 </Pressable>
@@ -155,20 +177,20 @@ export function GitHubContributionContent({ card }: { card: ReturnType<typeof us
         ))}
       </View>
       <Text
-        style={styles.selected}
+        style={[styles.selected, { color: colors.foreground }]}
         accessibilityLiveRegion="polite"
         numberOfLines={1}
         adjustsFontSizeToFit>
         {selected ? githubDayLabel(selected) : 'Tap a day to see contributions'}
       </Text>
       <View style={styles.footer}>
-        <Text style={styles.updated} numberOfLines={2}>
+        <Text style={[styles.updated, { color: colors.muted }]} numberOfLines={compact ? 1 : 2}>
           {status}
         </Text>
         <View
           style={styles.legend}
-          accessibilityLabel="Darker green means fewer contributions; brighter green means more">
-          {Object.entries(COLORS).map(([key, color]) => (
+          accessibilityLabel="Contribution levels from none on the left to most on the right">
+          {Object.entries(heatmap).map(([key, color]) => (
             <View
               key={key}
               style={{ width: 7, height: 7, borderRadius: 1.5, backgroundColor: color }}
@@ -181,30 +203,28 @@ export function GitHubContributionContent({ card }: { card: ReturnType<typeof us
 }
 
 const styles = StyleSheet.create({
-  total: { fontFamily: FONTS.bold, fontSize: 38, lineHeight: 43, color: CARD_FG },
-  secondary: { fontFamily: FONTS.regular, fontSize: 13, lineHeight: 19, color: CARD_FG_MUTED },
+  total: { fontFamily: FONTS.bold, fontSize: 38, lineHeight: 43 },
+  secondary: { fontFamily: FONTS.regular, fontSize: 13, lineHeight: 19 },
   rangeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  range: { fontFamily: FONTS.medium, fontSize: 12, color: CARD_FG_MUTED },
+  range: { fontFamily: FONTS.medium, fontSize: 12 },
   arrow: { width: 44, height: 36, alignItems: 'center', justifyContent: 'center' },
-  arrowText: { fontSize: 25, color: CARD_FG },
+  arrowText: { fontSize: 25 },
   disabled: { opacity: 0.25 },
   weekday: {
     fontFamily: FONTS.regular,
     fontSize: 10,
-    color: CARD_FG_MUTED,
     textAlignVertical: 'center',
     paddingTop: 3,
   },
-  selected: { fontFamily: FONTS.medium, fontSize: 12, color: CARD_FG, marginTop: 4 },
+  selected: { fontFamily: FONTS.medium, fontSize: 12, marginTop: 4 },
   footer: { flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'space-between' },
   updated: {
     flex: 1,
     fontFamily: FONTS.regular,
     fontSize: 10,
     lineHeight: 14,
-    color: CARD_FG_MUTED,
   },
   legend: { flexDirection: 'row', gap: 3 },
   empty: { gap: 16, paddingVertical: 12 },
-  emptyTitle: { fontFamily: FONTS.bold, fontSize: 30, lineHeight: 36, color: CARD_FG },
+  emptyTitle: { fontFamily: FONTS.bold, fontSize: 30, lineHeight: 36 },
 });

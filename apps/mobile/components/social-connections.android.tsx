@@ -1,12 +1,10 @@
 import * as React from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, View } from 'react-native';
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { AuthError } from '@/components/native/AuthForm';
 import { AUTH_CONTROL_HEIGHT } from '@/components/native/authTokens';
 
 import { useSocialSignIn } from '@/hooks/useSocialSignIn';
-import { SOCIAL_PROVIDER_NAMES } from '@/lib/auth/socialSignIn';
-import { FONTS } from '@/lib/fonts';
 
 /**
  * The three marks, sized by MEASURED INK rather than by a shared frame.
@@ -111,20 +109,13 @@ export function SocialConnections() {
           <Image source={GITHUB_MARK} style={styles.githubMark} resizeMode="contain" />
         </SocialButton>
       </View>
-      {activeProvider ? (
-        <Text style={styles.status} accessibilityLiveRegion="polite">
-          {`Connecting to ${SOCIAL_PROVIDER_NAMES[activeProvider]}…`}
-        </Text>
-      ) : null}
       <AuthError message={error} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  // Status and errors take space only while there is something to report.
   stack: { gap: 8 },
-  status: { fontFamily: FONTS.regular, fontSize: 13, color: '#A1A1AA', textAlign: 'center' },
   row: { flexDirection: 'row', gap: 10 },
   button: {
     // Equal thirds, the same thing the iOS file gets by putting `frame({ maxWidth: Infinity })`

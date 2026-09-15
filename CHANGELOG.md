@@ -10,13 +10,23 @@ These changes are prepared but have not shipped in a public release.
 ### Added
 
 - **iOS / Android / API:** The Dashboard includes a GitHub contribution card with
-  tappable days, past-year navigation, and account linking through Clerk. Saved
-  contributions remain visible while refreshing, with successful fetches reused
-  for 12 hours. Requires the updated API and mobile app, database migration 0036,
-  and the `lucidity://github-connect` return URL in Clerk.
+  tappable days, past-year navigation, and a GitHub data connection independent
+  of Lucidity sign-in. Saved contributions remain visible while refreshing,
+  with successful fetches reused for 12 hours. Requires the updated API and mobile
+  app, migrations 0036–0037, and server-side GitHub OAuth configuration.
 
 ### Fixed
 
+- **iOS / Android:** Task shortcuts keep a visible fill on grouped list backgrounds.
+  On iOS, Today replaces its loading sentence cleanly and the inline clock aligns
+  with the other symbols. Board-writing instructions now account for both light
+  and dark mode. Requires a mobile JavaScript update; the prompt change requires
+  an updated daemon/runtime.
+- **iOS / Android:** Dashboard task boards use a checklist icon, and the GitHub
+  board uses the GitHub logo. Actions stay at the bottom above a reserved area for
+  the swipe indicators, and the GitHub action shows loading progress. Deck cards
+  and task shortcut tiles now follow the light/dark appearance. Requires a mobile
+  JavaScript update.
 - **Daemon / MCP:** Chat can recall past visits and activities from spoken
   journals. Phone chat now receives journal context, and journal search can find
   older entries using corrected transcripts and their local dates. Requires a
