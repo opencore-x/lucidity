@@ -225,6 +225,7 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
         options={{
           title: settings ? 'Computer settings' : 'Your computer',
           headerLargeTitle: false,
+          headerBackButtonDisplayMode: 'minimal',
           headerRight: () => (
             <Pressable
               accessibilityRole="button"
