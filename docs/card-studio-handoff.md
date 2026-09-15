@@ -32,9 +32,16 @@ notes before treating the native device interactions as verified.
    sizing instead of a collapsing flex wrapper.
 5. Kept **“Add cards” in the empty-deck state**. Card actions now use the normal
    bottom inset, and gallery previews no longer show fake pagination dots.
+6. Reworked Discover into a swipeable gallery of all six Glance/Act variants.
+   The next preview peeks in; card-type shortcuts and Previous/Next buttons
+   offer alternatives to swiping. Interactive example data remains available.
+7. Added a fixed selection footer with the visible card/style and Add, Use,
+   or Using state. Browsing does not save preferences. Saved styles are marked
+   “In your deck”; Your deck includes a shortcut to compare another style.
 
 Next: confirm info sheets on several card types, switching pages via the dots,
-and removal/reordering on the device, then continue with Ankit's feedback.
+gallery swiping and the fixed selection footer, and removal/reordering on the
+device, then continue with Ankit's feedback.
 
 Keep the two upper card corners as designed. Card actions and the information
 icon stay inside each card; pagination now sits outside it.
@@ -73,6 +80,7 @@ native UI guidance.
 | Dashboard gallery button and empty state | `apps/mobile/app/(tabs)/(dashboard)/index.tsx` |
 | Info sheet and existing gallery action | `apps/mobile/app/card-info.tsx` |
 | Gallery | `apps/mobile/app/card-studio.tsx` |
+| Swipeable variant previews | `apps/mobile/components/card-studio/variant-carousel.tsx` |
 | Shared controls and card content | `apps/mobile/components/card-studio/controls.tsx`, `StudioCard.tsx` |
 | Native card shells/info control | `apps/mobile/components/native/deck/CardShell.tsx`, `CardShell.android.tsx`, `CardInfoContext.tsx` |
 | Pager and control spacing | `apps/mobile/components/native/deck/Deck.tsx`, `Deck.android.tsx`, `deckLayout.ts` |
@@ -153,6 +161,14 @@ Shared light/dark previews verified footer spacing, first/last-dot taps,
 habit toggling, and 50-minute focus pause/resume. The iPhone debugger was no
 longer connected during verification; the blank-sheet fix and native glass
 still need confirmation in the app. API and Metro were left running.
+
+The swipeable-gallery follow-up passed TypeScript and changed-file lint with
+no warnings, both Metro platform bundles, and the unchanged Android twin
+audit. Browser checks at 320, 393, and 768 px in light/dark verified all six
+variants, direct navigation and scroll selection, add/style changes without
+duplicates, failed-save retry, browsing during a save, returning from Your
+deck, and keeping the selected variant after resizing. Native swipe physics,
+large text, and the fixed footer's safe-area behavior still need device checks.
 
 For the next UX-only change, run appropriate type/lint checks and verify the
 affected flows on the running app. Use a disposable database if API integration

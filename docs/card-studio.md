@@ -8,6 +8,8 @@ For the current development setup and next UX requests, read the
 ## Behavior
 
 - Existing users keep Attention, Today, and GitHub. Daily rhythm, Focus, and Week in view are opt-in.
+- Discover shows all six Glance/Act variants in one snapping, swipeable gallery with the next preview peeking in. Card-type shortcuts and Previous/Next buttons provide direct navigation. Previews still use interactive example data.
+- A fixed selection footer names the visible card and style and offers Add, Use, or Using. Swiping does not save preferences. The saved style has an “In your deck” badge; Your deck can jump directly back to it for comparison. Essentials remain available below the gallery.
 - Every card has a bottom-right information button. Pagination sits in a separate capsule below the card: native Liquid Glass on supported iPhones, and a tonal surface on Android and older iOS. Tap the dots or use the screen reader's adjustable control to change pages.
 - The information sheet is the entry point to Card Studio, with “Explore Card Studio” near the top. An empty deck keeps its “Add cards” action. The standalone Dashboard gallery button is removed.
 - Studio screens place their scroll view directly under the native screen so form sheets can size it to each detent without an intermediate wrapper clipping the content.

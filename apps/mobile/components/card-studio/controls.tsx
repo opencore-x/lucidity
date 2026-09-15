@@ -16,6 +16,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { Stack } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCardColors } from '@/components/native/deck/useCardColors';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { FONTS } from '@/lib/fonts';
@@ -31,6 +32,7 @@ export function StudioButton({
   busy,
   style,
   accessibilityLabel,
+  selected,
 }: {
   label?: string;
   onPress: () => void;
@@ -40,6 +42,7 @@ export function StudioButton({
   busy?: boolean;
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
+  selected?: boolean;
 }) {
   const colors = useCardColors();
   const reduceMotion = useReducedMotion();
@@ -49,7 +52,7 @@ export function StudioButton({
     <AnimatedPressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityState={{ disabled: !!disabled, busy: !!busy }}
+      accessibilityState={{ disabled: !!disabled, busy: !!busy, selected }}
       disabled={disabled || busy}
       onPressIn={() => {
         scale.set(withTiming(reduceMotion ? 1 : 0.96, { duration: 160 }));
@@ -121,12 +124,15 @@ export function StudioScreen({
   title,
   children,
   scrollRef,
+  footer,
 }: {
   title: string;
   children: React.ReactNode;
   scrollRef?: React.Ref<ScrollView>;
+  footer?: React.ReactNode;
 }) {
   const { colorScheme } = useColorScheme();
+  const insets = useSafeAreaInsets();
   return (
     <>
       <Stack.Screen
@@ -147,6 +153,25 @@ export function StudioScreen({
         contentContainerStyle={ui.screen}>
         {children}
       </ScrollView>
+      {footer && (
+        <View
+          style={{
+            backgroundColor: COLORS[colorScheme].background,
+            paddingTop: 12,
+            paddingBottom: Math.max(insets.bottom, 12),
+          }}>
+          <View
+            style={{
+              width: '100%',
+              maxWidth: 640,
+              alignSelf: 'center',
+              paddingHorizontal: 20,
+              gap: 10,
+            }}>
+            {footer}
+          </View>
+        </View>
+      )}
     </>
   );
 }
