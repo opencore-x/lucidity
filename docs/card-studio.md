@@ -2,6 +2,9 @@
 
 Card Studio is a free, curated gallery for the mobile Dashboard. It has no paid publishing or purchasing flow.
 
+For the current development setup and next UX requests, read the
+[16 September AI handoff](card-studio-handoff.md).
+
 ## Behavior
 
 - Existing users keep Attention, Today, and GitHub. Daily rhythm, Focus, and Week in view are opt-in.
@@ -51,4 +54,4 @@ API test files run serially because the integration suites reset the same dispos
 2. Deploy the API with `/api/card-studio` routes.
 3. Distribute the mobile JavaScript/native release through the normal release process.
 
-This branch does not alter hosted databases or publish store builds. Runtime testing on iOS and Android should cover swiping after removal/reordering, the native info sheet, font scaling, background/resume, and a second device syncing the same account. Browser previews verify the shared card layouts; they do not verify native gesture behavior or the SwiftUI/RN hosting boundary.
+On 16 September 2026, migration `0038_card_studio.sql` was applied to the configured shared Neon database while starting local development. The local API and Metro serve this branch, and an iPhone development build was installed and launched. The hosted API deployment and store distribution remain pending. Runtime testing on iOS and Android should cover swiping after removal/reordering, the native info sheet, font scaling, background/resume, and a second device syncing the same account. Browser previews verify the shared card layouts; they do not verify native gesture behavior or the SwiftUI/RN hosting boundary.
