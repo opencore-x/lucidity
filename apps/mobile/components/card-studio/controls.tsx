@@ -161,9 +161,10 @@ export function StudioScreen({
         }}
       />
       {footer ? (
-        // The pushed gallery owns one bounded frame for both the full-height page
-        // and its overlay. Info sheets below still get a direct child ScrollView.
-        <View testID="studio-screen" style={{ flex: 1 }}>
+        // Keep this native boundary when replacing the info sheet with the gallery.
+        // Flattening it exposes the page and overlay to iOS sheet frame correction,
+        // which shrinks and offsets the scroll view. Info sheets keep a direct ScrollView.
+        <View collapsable={false} testID="studio-screen" style={{ flex: 1 }}>
           {process.env.EXPO_OS === 'android' ? (
             <BlurTargetView ref={blurTarget} style={{ flex: 1 }}>
               {page}

@@ -54,6 +54,29 @@ Next: confirm info sheets on several card types, switching pages via the dots,
 gallery swiping and the fixed selection footer, and removal/reordering on the
 device, then continue with Ankit's feedback.
 
+### Native layout fix verified — 17 September
+
+The logged-in iPhone 17 Pro Max simulator reproduced the mostly blank gallery
+after opening **Dashboard → information icon → Explore Card Studio**. React
+reported a 956-point page, but the native scroll viewport was only 277 points;
+the Discover control started at y=699. iOS sheet frame correction was reaching
+the gallery scroll view through the flattened container.
+
+`StudioScreen` now keeps its gallery wrapper with `collapsable={false}`. An A/B
+check through the same navigation path reproduced y=699 without the guard and
+y≈190 with it. Native checks passed in light and dark mode, including Your deck /
+Discover switching, vertical scrolling to the preview action above the floating
+footer, and a horizontal swipe from Glance to Act with the footer following the
+selection. No account preferences were changed during these checks. Mobile
+TypeScript and changed-file lint passed; temporary layout logging was removed.
+
+Screenshots: [dark](images/card-studio-ios-dark.png) ·
+[light](images/card-studio-ios-light.png). These verify this iOS navigation/layout
+fix; Android native acceptance and the broader checks below still remain.
+
+The simulator is signed in and left on Card Studio in its original dark theme.
+API 3001 and Metro 8081 remain running from this worktree.
+
 Keep the two upper card corners as designed. Card actions and the information
 icon stay inside each card; pagination now sits outside it.
 Check light and dark themes, text/icon alignment, accessible tap targets, and
