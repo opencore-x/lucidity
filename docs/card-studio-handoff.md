@@ -43,6 +43,12 @@ notes before treating the native device interactions as verified.
    card height and cannot shrink; its label sits outside the swipe area.
    The fixed footer overlays the full-height page scroll view, with its measured
    height reserved in the scroll content so the last actions remain reachable.
+9. The next device screenshot still showed the cutoff. Replaced the solid footer
+   with a compact, rounded blur panel floating above the bottom safe area. The
+   pushed gallery now owns a bounded container for the page and overlay; info
+   sheets retain their direct child ScrollView. Android uses an explicit blur
+   target and the SDK-31-plus method, with a translucent older-device fallback.
+   Info icons also now have a modestly stronger outline on both platforms.
 
 Next: confirm info sheets on several card types, switching pages via the dots,
 gallery swiping and the fixed selection footer, and removal/reordering on the
@@ -181,6 +187,15 @@ browser checks cover complete carousel/card bounds and scrolling to the bottom
 actions with a large header, short/landscape screens, and simulated larger text.
 These checks do not reproduce UIKit's inset handling: the phone debugger was
 disconnected, so confirm the reported clipping and blank band on the iPhone.
+
+The floating-blur revision passes TypeScript, changed-file lint, the unchanged
+Android audit, and both complete Metro bundles (the new footer code was verified
+inside each bundle). Browser checks verify that the footer does not shrink the
+page viewport, each card's full bottom can scroll above it, and selection/save
+flows still work at small, landscape, and simulated large-text sizes in both
+themes. These remain browser checks, not native acceptance. Both the inspector
+and Metro's live-update peer list were empty during this work. Fully reload the
+development app before testing; navigating away and back may retain old code.
 
 For the next UX-only change, run appropriate type/lint checks and verify the
 affected flows on the running app. Use a disposable database if API integration

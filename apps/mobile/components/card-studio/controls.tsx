@@ -16,6 +16,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { Stack } from 'expo-router';
+import { BlurTargetView, BlurView } from 'expo-blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCardColors } from '@/components/native/deck/useCardColors';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -133,7 +134,23 @@ export function StudioScreen({
 }) {
   const { colorScheme } = useColorScheme();
   const insets = useSafeAreaInsets();
+  const blurTarget = React.useRef<View>(null);
   const [footerHeight, setFooterHeight] = React.useState(0);
+  const footerBottom = Math.max(insets.bottom, 12);
+  const footerInset = footer ? footerHeight + footerBottom : 0;
+  const page = (
+    <ScrollView
+      ref={scrollRef}
+      testID="studio-page"
+      style={{ flex: 1, backgroundColor: COLORS[colorScheme].background }}
+      contentInsetAdjustmentBehavior="automatic"
+      scrollIndicatorInsets={footer ? { bottom: footerInset } : undefined}
+      nestedScrollEnabled
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={[ui.screen, { paddingBottom: ui.screen.paddingBottom + footerInset }]}>
+      {children}
+    </ScrollView>
+  );
   return (
     <>
       <Stack.Screen
@@ -143,46 +160,54 @@ export function StudioScreen({
           contentStyle: { backgroundColor: COLORS[colorScheme].background },
         }}
       />
-      {/* Native form sheets size a direct child ScrollView to the current detent.
-          A flex wrapper can collapse to zero height and clip that scroll view. */}
-      <ScrollView
-        ref={scrollRef}
-        style={{ flex: 1, backgroundColor: COLORS[colorScheme].background }}
-        contentInsetAdjustmentBehavior="automatic"
-        scrollIndicatorInsets={footer ? { bottom: footerHeight } : undefined}
-        nestedScrollEnabled
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[
-          ui.screen,
-          footer ? { paddingBottom: ui.screen.paddingBottom + footerHeight } : undefined,
-        ]}>
-        {children}
-      </ScrollView>
-      {footer && (
-        <View
-          onLayout={(event) => setFooterHeight(event.nativeEvent.layout.height)}
-          style={{
-            // Keep the native scroll viewport full height. Reserve the measured
-            // footer in its content instead of shrinking it beside a sibling.
-            position: 'absolute',
-            bottom: 0,
-            left: 0,
-            right: 0,
-            backgroundColor: COLORS[colorScheme].background,
-            paddingTop: 12,
-            paddingBottom: Math.max(insets.bottom, 12),
-          }}>
+      {footer ? (
+        // The pushed gallery owns one bounded frame for both the full-height page
+        // and its overlay. Info sheets below still get a direct child ScrollView.
+        <View testID="studio-screen" style={{ flex: 1 }}>
+          {process.env.EXPO_OS === 'android' ? (
+            <BlurTargetView ref={blurTarget} style={{ flex: 1 }}>
+              {page}
+            </BlurTargetView>
+          ) : (
+            page
+          )}
           <View
+            pointerEvents="box-none"
+            onLayout={(event) => setFooterHeight(event.nativeEvent.layout.height)}
             style={{
-              width: '100%',
-              maxWidth: 640,
-              alignSelf: 'center',
+              position: 'absolute',
+              bottom: footerBottom,
+              left: 0,
+              right: 0,
               paddingHorizontal: 20,
-              gap: 10,
             }}>
-            {footer}
+            <View
+              testID="studio-footer"
+              style={{
+                width: '100%',
+                maxWidth: 600,
+                alignSelf: 'center',
+                borderRadius: 28,
+                overflow: 'hidden',
+                padding: 12,
+                gap: 8,
+              }}>
+              <BlurView
+                pointerEvents="none"
+                tint={colorScheme === 'dark' ? 'systemThinMaterialDark' : 'systemThinMaterialLight'}
+                intensity={85}
+                blurTarget={blurTarget}
+                blurMethod="dimezisBlurViewSdk31Plus"
+                style={StyleSheet.absoluteFill}
+              />
+              {footer}
+            </View>
           </View>
         </View>
+      ) : (
+        // Native form sheets size a direct child ScrollView to the current detent.
+        // A flex wrapper can collapse to zero height and clip that scroll view.
+        page
       )}
     </>
   );

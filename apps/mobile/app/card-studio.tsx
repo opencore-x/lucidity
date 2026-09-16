@@ -81,11 +81,11 @@ export default function CardStudioScreen() {
       footer={
         tab === 'discover' ? (
           <>
-            <View style={[ui.row, { justifyContent: 'space-between' }]}>
-              <StudioText bold style={{ flex: 1 }}>
+            <View style={[ui.row, { paddingHorizontal: 8, justifyContent: 'space-between' }]}>
+              <StudioText size={13} bold style={{ flex: 1 }}>
                 {selected.name} · {STYLE_LABELS[selected.style]}
               </StudioText>
-              <StudioText size={13} muted>
+              <StudioText size={12} muted>
                 Free
               </StudioText>
             </View>
