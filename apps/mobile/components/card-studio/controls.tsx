@@ -133,6 +133,7 @@ export function StudioScreen({
 }) {
   const { colorScheme } = useColorScheme();
   const insets = useSafeAreaInsets();
+  const [footerHeight, setFooterHeight] = React.useState(0);
   return (
     <>
       <Stack.Screen
@@ -148,14 +149,25 @@ export function StudioScreen({
         ref={scrollRef}
         style={{ flex: 1, backgroundColor: COLORS[colorScheme].background }}
         contentInsetAdjustmentBehavior="automatic"
+        scrollIndicatorInsets={footer ? { bottom: footerHeight } : undefined}
         nestedScrollEnabled
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={ui.screen}>
+        contentContainerStyle={[
+          ui.screen,
+          footer ? { paddingBottom: ui.screen.paddingBottom + footerHeight } : undefined,
+        ]}>
         {children}
       </ScrollView>
       {footer && (
         <View
+          onLayout={(event) => setFooterHeight(event.nativeEvent.layout.height)}
           style={{
+            // Keep the native scroll viewport full height. Reserve the measured
+            // footer in its content instead of shrinking it beside a sibling.
+            position: 'absolute',
+            bottom: 0,
+            left: 0,
+            right: 0,
             backgroundColor: COLORS[colorScheme].background,
             paddingTop: 12,
             paddingBottom: Math.max(insets.bottom, 12),

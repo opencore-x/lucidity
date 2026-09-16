@@ -38,6 +38,11 @@ notes before treating the native device interactions as verified.
 7. Added a fixed selection footer with the visible card/style and Add, Use,
    or Using state. Browsing does not save preferences. Saved styles are marked
    “In your deck”; Your deck includes a shortcut to compare another style.
+8. Followed up on the iPhone screenshot showing half a preview and a blank
+   band above the footer. The horizontal viewport now explicitly matches the
+   card height and cannot shrink; its label sits outside the swipe area.
+   The fixed footer overlays the full-height page scroll view, with its measured
+   height reserved in the scroll content so the last actions remain reachable.
 
 Next: confirm info sheets on several card types, switching pages via the dots,
 gallery swiping and the fixed selection footer, and removal/reordering on the
@@ -169,6 +174,13 @@ variants, direct navigation and scroll selection, add/style changes without
 duplicates, failed-save retry, browsing during a save, returning from Your
 deck, and keeping the selected variant after resizing. Native swipe physics,
 large text, and the fixed footer's safe-area behavior still need device checks.
+
+The clipping follow-up passed mobile TypeScript, changed-file lint, and iOS/
+Android Metro bundles. The six-variant interaction checks still pass. Additional
+browser checks cover complete carousel/card bounds and scrolling to the bottom
+actions with a large header, short/landscape screens, and simulated larger text.
+These checks do not reproduce UIKit's inset handling: the phone debugger was
+disconnected, so confirm the reported clipping and blank band on the iPhone.
 
 For the next UX-only change, run appropriate type/lint checks and verify the
 affected flows on the running app. Use a disposable database if API integration

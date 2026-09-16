@@ -172,9 +172,10 @@ export default function CardStudioScreen() {
         <>
           <ScrollView
             horizontal
+            contentInsetAdjustmentBehavior="never"
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{ gap: 6 }}
-            style={{ flexGrow: 0 }}>
+            style={{ flexGrow: 0, flexShrink: 0 }}>
             {(['habits', 'focus', 'weekly-review'] as const).map((id) => (
               <StudioButton
                 key={id}

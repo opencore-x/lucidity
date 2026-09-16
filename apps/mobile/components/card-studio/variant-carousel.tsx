@@ -47,6 +47,8 @@ export const VariantCarousel = React.forwardRef<
   const inset = (width - cardWidth) / 2;
   const height = Math.round(Math.max(480, (cardWidth * 4) / 3) * fontScale);
   const selected = STUDIO_VARIANTS[index]!;
+  const inDeck =
+    preferences.order.includes(selected.id) && preferences.styles[selected.id] === selected.style;
   const select = React.useCallback(
     (next: number) => {
       const valid = Math.max(0, Math.min(STUDIO_VARIANTS.length - 1, next));
@@ -87,11 +89,23 @@ export const VariantCarousel = React.forwardRef<
           {index + 1} / {STUDIO_VARIANTS.length}
         </StudioText>
       </View>
+      <View style={[ui.row, { marginHorizontal: inset + 4, minHeight: 28 }]}>
+        <StudioText bold style={{ flex: 1 }}>
+          {STYLE_LABELS[selected.style]}
+        </StudioText>
+        {inDeck && (
+          <View style={[ui.row, { gap: 5 }]}>
+            <Check size={14} color={colors.foreground} />
+            <StudioText size={12}>In your deck</StudioText>
+          </View>
+        )}
+      </View>
       <ScrollView
         ref={scroll}
         testID="card-variant-carousel"
         horizontal
         directionalLockEnabled
+        contentInsetAdjustmentBehavior="never"
         showsHorizontalScrollIndicator={false}
         decelerationRate="fast"
         snapToInterval={stride}
@@ -103,36 +117,20 @@ export const VariantCarousel = React.forwardRef<
         onScroll={trackScroll}
         scrollEventThrottle={32}
         contentContainerStyle={{ paddingHorizontal: inset, gap }}
-        style={{ flexGrow: 0 }}>
-        {STUDIO_VARIANTS.map((variant, i) => {
-          const inDeck =
-            preferences.order.includes(variant.id) &&
-            preferences.styles[variant.id] === variant.style;
-          return (
-            <View
-              key={variant.key}
-              testID={`variant-${variant.key}`}
-              aria-hidden={i !== index}
-              accessibilityElementsHidden={i !== index}
-              importantForAccessibility={i === index ? 'auto' : 'no-hide-descendants'}
-              style={{ width: cardWidth, gap: 10 }}>
-              <View style={[ui.row, { paddingHorizontal: 4, minHeight: 28 }]}>
-                <StudioText bold style={{ flex: 1 }}>
-                  {STYLE_LABELS[variant.style]}
-                </StudioText>
-                {inDeck && (
-                  <View style={[ui.row, { gap: 5 }]}>
-                    <Check size={14} color={colors.foreground} />
-                    <StudioText size={12}>In your deck</StudioText>
-                  </View>
-                )}
-              </View>
-              <View style={{ height }}>
-                <StudioCard id={variant.id} variant={variant.style} preview />
-              </View>
-            </View>
-          );
-        })}
+        // Bound the viewport itself, not only its children. Nested native scroll
+        // views must keep the full preview height while the page scrolls vertically.
+        style={{ height, flexGrow: 0, flexShrink: 0 }}>
+        {STUDIO_VARIANTS.map((variant, i) => (
+          <View
+            key={variant.key}
+            testID={`variant-${variant.key}`}
+            aria-hidden={i !== index}
+            accessibilityElementsHidden={i !== index}
+            importantForAccessibility={i === index ? 'auto' : 'no-hide-descendants'}
+            style={{ width: cardWidth, height }}>
+            <StudioCard id={variant.id} variant={variant.style} preview />
+          </View>
+        ))}
       </ScrollView>
       <View style={[ui.row, { paddingHorizontal: 20 }]}>
         <StudioButton
