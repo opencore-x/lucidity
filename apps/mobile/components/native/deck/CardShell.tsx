@@ -1,5 +1,7 @@
 import * as React from 'react';
 import { VStack, HStack, Text, Image, Spacer, Button, ProgressView } from '@expo/ui/swift-ui';
+// SF Symbols need a system font weight; the brand font helper resolves text families instead.
+import { font as symbolFont } from '@expo/ui/swift-ui/modifiers';
 import {
   font,
   foregroundStyle,
@@ -128,9 +130,11 @@ export function CardShell({
             modifiers={[buttonStyle('plain'), accessibilityLabel(`About ${eyebrow}`)]}>
             <Image
               systemName="info.circle"
-              size={20}
               color={colors.muted}
-              modifiers={[frame({ width: 44, height: 44 })]}
+              modifiers={[
+                symbolFont({ size: 20, weight: 'medium' }),
+                frame({ width: 44, height: 44 }),
+              ]}
             />
           </Button>
         ) : null}

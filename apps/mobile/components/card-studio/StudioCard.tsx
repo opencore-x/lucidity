@@ -88,7 +88,7 @@ function CardFrame({
           onPress={info ?? (() => router.push({ pathname: '/card-info', params: { id } }))}
           accessibilityLabel={`About ${NAMES[id]}`}
           style={{ width: 44, minHeight: 44, paddingHorizontal: 0 }}>
-          <Info size={20} color={colors.muted} strokeWidth={1.6} />
+          <Info size={20} color={colors.muted} strokeWidth={2} />
         </StudioButton>
       </View>
     </View>

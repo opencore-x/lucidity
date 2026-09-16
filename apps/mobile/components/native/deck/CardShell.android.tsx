@@ -81,7 +81,7 @@ export function CardShell({
             accessibilityRole="button"
             accessibilityLabel={`About ${eyebrow}`}
             style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-            <Info size={20} color={colors.muted} strokeWidth={1.6} />
+            <Info size={20} color={colors.muted} strokeWidth={2} />
           </Pressable>
         ) : null}
       </View>
