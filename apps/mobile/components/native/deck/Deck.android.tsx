@@ -1,6 +1,8 @@
 import * as React from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
-import { useCardColors } from './useCardColors';
+import { ScrollView, View } from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
+import { useColorScheme } from '@/hooks/useColorScheme';
+import { DeckPagination } from './DeckPagination';
 import type { DeckPage } from './types';
 
 export { DECK_ASPECT, preferredDeckHeight } from './deckLayout';
@@ -9,10 +11,9 @@ export { DECK_ASPECT, preferredDeckHeight } from './deckLayout';
  * Android twin of the Deck, the horizontally paged card surface on the Dashboard.
  *
  * The iOS one is a SwiftUI `TabView` in page style, so the swipe physics, the rubber-banding
- * and the page dots are Apple's. There is no equivalent on Android: `TabView` is not in the
- * Compose half at all. A paging `ScrollView` plus hand-drawn dots is the honest substitute,
- * and it gives the same three things the SwiftUI one does, a full-width swipe, snapping, and
- * an affordance saying the surface pages.
+ * are Apple's. Android uses a paging `ScrollView` for a full-width swipe and snapping.
+ * Both platforms render the same accessible page control below the card, with native glass
+ * on supported iPhones and a tonal capsule elsewhere.
  *
  * Two details carried over deliberately from the iOS file, because both were fixed there
  * for reasons that apply equally here:
@@ -25,69 +26,71 @@ export { DECK_ASPECT, preferredDeckHeight } from './deckLayout';
  * pages at all, and the page count varies run to run, so it cannot be conditional on today's
  * number.
  *
- * Uncontrolled, like the iOS one: nothing outside the Deck cares which card is showing, so
- * the index here only drives the dots. Lift it when something does.
+ * Selection follows a stable page ID so removal and reordering cannot leave the pager
+ * pointing beyond its content.
  */
 export function Deck({
   pages,
   width,
   height,
   inset,
+  scheme,
 }: {
   pages: DeckPage[];
   width: number;
   height: number;
   inset: number;
-  /** Accepted for parity with the iOS host; colors follow the shared app appearance. */
+  /** Defaults to the shared app appearance. */
   scheme?: 'light' | 'dark';
 }) {
-  const colors = useCardColors();
-  const [index, setIndex] = React.useState(0);
+  const { colorScheme } = useColorScheme();
+  const reduceMotion = useReducedMotion();
+  const [selected, setSelected] = React.useState(pages[0]?.id);
+  const index = Math.max(
+    0,
+    pages.findIndex((page) => page.id === selected)
+  );
+  const scroll = React.useRef<ScrollView>(null);
+  const ids = pages.map((page) => page.id).join(',');
+  const geometry = React.useRef({ ids, width });
+  React.useEffect(() => {
+    const changed = geometry.current.ids !== ids || geometry.current.width !== width;
+    scroll.current?.scrollTo({ x: index * width, animated: !changed && !reduceMotion });
+    geometry.current = { ids, width };
+  }, [ids, width, index, reduceMotion]);
+  const selection = pages[index]?.id;
+  if (selected !== selection) setSelected(selection);
 
   const onScroll = React.useCallback(
     (e: { nativeEvent: { contentOffset: { x: number } } }) => {
       const next = Math.round(e.nativeEvent.contentOffset.x / width);
-      setIndex((prev) => (prev === next ? prev : next));
+      if (pages[next]) setSelected(pages[next].id);
     },
-    [width]
+    [width, pages]
   );
 
   return (
-    <View style={{ width, height }}>
+    <View style={{ width }}>
       <ScrollView
+        ref={scroll}
         horizontal
         pagingEnabled
         showsHorizontalScrollIndicator={false}
-        onScroll={onScroll}
+        onMomentumScrollEnd={onScroll}
         scrollEventThrottle={16}
-        style={{ width, height }}>
+        style={{ width, height, flexGrow: 0 }}>
         {pages.map((page) => (
           <View key={page.id} style={{ width, height, paddingHorizontal: inset }}>
             {page.render()}
           </View>
         ))}
       </ScrollView>
-      <View style={styles.dots} pointerEvents="none">
-        {pages.map((page, i) => (
-          <View
-            key={page.id}
-            style={[styles.dot, { backgroundColor: i === index ? colors.dotActive : colors.dot }]}
-          />
-        ))}
-      </View>
+      <DeckPagination
+        pages={pages}
+        index={index}
+        onSelect={(next) => setSelected(pages[next]?.id)}
+        scheme={scheme ?? colorScheme}
+      />
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  dots: {
-    position: 'absolute',
-    bottom: 10,
-    left: 0,
-    right: 0,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 7,
-  },
-  dot: { width: 7, height: 7, borderRadius: 3.5 },
-});

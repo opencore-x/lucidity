@@ -26,6 +26,7 @@ import { GlobalProjectSheet } from '@/components/ProjectSheet/GlobalProjectSheet
 import { GlobalRequestSheet } from '@/components/RequestSheet/GlobalRequestSheet';
 import { GlobalModelSheet } from '@/components/native/GlobalModelSheet';
 import { KokoroProvider } from '@/lib/voice/tts/KokoroProvider';
+import { CardStudioProvider } from '@/hooks/useCardStudio';
 
 export { AppErrorBoundary as ErrorBoundary } from '@/components/AppErrorBoundary';
 
@@ -215,6 +216,21 @@ function Routes() {
           <Stack.Screen name="standup/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="profile/edit/index" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="profile/edit/handle" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="card-studio" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="habits" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="focus" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="weekly-review" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen
+            name="card-info"
+            options={{
+              title: 'About this card',
+              presentation: 'formSheet',
+              sheetAllowedDetents: [0.75, 1],
+              sheetGrabberVisible: true,
+              headerLargeTitle: false,
+              headerTransparent: false,
+            }}
+          />
           <Stack.Screen name="github-connect" options={{ title: 'Connecting GitHub' }} />
         </Stack.Protected>
 
@@ -233,7 +249,13 @@ function Routes() {
       {isSignedIn && <GlobalModelSheet />}
     </>
   );
-  return isSignedIn ? <LucidProvider key={userId}>{screens}</LucidProvider> : screens;
+  return isSignedIn ? (
+    <LucidProvider key={userId}>
+      <CardStudioProvider>{screens}</CardStudioProvider>
+    </LucidProvider>
+  ) : (
+    screens
+  );
 }
 
 const SIGN_IN_SCREEN_OPTIONS = {

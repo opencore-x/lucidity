@@ -267,6 +267,20 @@
       "when": 1789475557372,
       "tag": "0037_github_data_connections",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1789506230346,
+      "tag": "0038_card_studio",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1789637728605,
+      "tag": "0039_card_sync_receipts",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,7 @@
 import * as React from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { StudioButton, StudioPanel, StudioText } from '@/components/card-studio/controls';
+import { useCardStudio } from '@/hooks/useCardStudio';
 import {
   View,
   ScrollView,
@@ -76,7 +79,11 @@ export default function DashboardScreen() {
   const largeScreen = useIsLargeScreen();
   const insets = useSafeAreaInsets();
   const pages = useVisibleDeckPages();
-  const { refresh } = useAttentionFetch();
+  const studio = useCardStudio();
+  const queryClient = useQueryClient();
+  const { refresh } = useAttentionFetch(
+    studio.hydrated && (studio.data?.preferences.order.includes('attention') ?? true)
+  );
   const [refreshing, setRefreshing] = React.useState(false);
 
   // Pull-to-refresh asks Lucid to write a new board, which is a real model turn — hence the
@@ -84,11 +91,15 @@ export default function DashboardScreen() {
   const onRefresh = React.useCallback(async () => {
     setRefreshing(true);
     try {
-      await refresh();
+      await Promise.all([
+        refresh(),
+        studio.refetch(),
+        queryClient.invalidateQueries({ queryKey: ['card-studio-weekly'] }),
+      ]);
     } finally {
       setRefreshing(false);
     }
-  }, [refresh]);
+  }, [refresh, studio.refetch, queryClient]);
 
   // Center into a readable column on a wide iPad; no-op on a phone (#304).
   const contentWidth = largeScreen ? Math.min(READABLE_CONTENT_WIDTH, windowWidth) : windowWidth;
@@ -164,8 +175,19 @@ export default function DashboardScreen() {
               inset={H_INSET}
               scheme={scheme}
             />
-          ) : null}
-
+          ) : (
+            <StudioPanel style={{ marginHorizontal: H_INSET }}>
+              <StudioText size={26} bold>
+                {studio.isPending ? 'Your deck is on its way.' : 'Make room for what matters.'}
+              </StudioText>
+              <StudioText muted>
+                {studio.isPending
+                  ? 'Loading your saved cards…'
+                  : 'Pick a few cards to make this space yours.'}
+              </StudioText>
+              <StudioButton label="Add cards" onPress={() => router.push('/card-studio')} />
+            </StudioPanel>
+          )}
           <Text
             style={[
               styles.heading,

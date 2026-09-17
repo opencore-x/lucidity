@@ -15,6 +15,8 @@ export const CARD_COLORS = {
   light: {
     background: '#F2F2F4',
     groupedBackground: '#FFFFFF',
+    raised: '#FFFFFF',
+    track: '#E5E5E9',
     foreground: '#1C1C1E',
     muted: 'rgba(28,28,30,0.68)',
     faint: 'rgba(28,28,30,0.56)',
@@ -24,10 +26,14 @@ export const CARD_COLORS = {
     purple: '#7053A1',
     gold: '#916415',
     pink: '#A6496D',
+    success: '#236A40',
+    successSurface: '#E0F0E5',
   },
   dark: {
     background: '#1C1C1E',
     groupedBackground: '#1C1C1E',
+    raised: '#303032',
+    track: '#343436',
     foreground: '#FFFFFF',
     muted: 'rgba(255,255,255,0.62)',
     faint: 'rgba(255,255,255,0.38)',
@@ -37,12 +43,14 @@ export const CARD_COLORS = {
     purple: '#C9BAF3',
     gold: '#E9C27A',
     pink: '#E9B3C8',
+    success: '#8BDDAB',
+    successSurface: '#203A2A',
   },
 } as const;
 export const CARD_RADIUS = 28;
 export const CARD_PADDING = 24;
-// Reserved footer for the page controls. Actions end above this area on every card.
-export const CARD_BOTTOM_PADDING = 44;
+// Pagination lives below the card; actions use the same inset as its other edges.
+export const CARD_BOTTOM_PADDING = CARD_PADDING;
 export const CARD_TEXT_SIZE = 34;
 export const CARD_TEXT_LINES = 8;
 export const CARD_TEXT_MIN_SCALE = 0.75;

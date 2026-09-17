@@ -1,6 +1,8 @@
 import * as React from 'react';
+import { View } from 'react-native';
 import { Host, TabView, VStack } from '@expo/ui/swift-ui';
-import { frame, indexViewStyle, padding, tabViewStyle } from '@/lib/ui/modifiers';
+import { frame, padding, tabViewStyle } from '@/lib/ui/modifiers';
+import { DeckPagination } from './DeckPagination';
 import type { DeckPage } from './types';
 
 export * from './deckLayout';
@@ -8,11 +10,9 @@ export * from './deckLayout';
 /**
  * The Deck — a horizontally paged portrait surface holding the Dashboard's cards (#320).
  *
- * A native SwiftUI `TabView` in `.page` style, so the swipe physics, the rubber-banding and
- * the page dots are Apple's rather than ours. Uncontrolled (`defaultSelection`): a controlled
- * selection would round-trip over the bridge on every swipe for no gain, since nothing outside
- * the Deck cares which card is showing yet. When something does (deep-linking to a card, say),
- * lift it to `selection` + `onSelectionChange`.
+ * A native SwiftUI `TabView` in `.page` style keeps the platform's swipe physics.
+ * Selection is keyed by page identity, so reordering preserves the visible card and
+ * removing it selects an existing page.
  *
  * Brings its own `Host` because it lives in an RN ScrollView alongside other hosts, not inside
  * one big native tree.
@@ -37,6 +37,9 @@ export function Deck({
   inset: number;
   scheme: 'light' | 'dark';
 }) {
+  const [selected, setSelected] = React.useState(pages[0]?.id);
+  const selection = pages.some((page) => page.id === selected) ? selected : pages[0]?.id;
+  if (selected !== selection) setSelected(selection);
   return (
     // `ignoreSafeArea` is load-bearing, and only during a scroll. A host's container safe area is
     // its frame's overlap with the screen's, so it changes every frame the Deck spends crossing
@@ -46,31 +49,39 @@ export function Deck({
     // gap from the card's bottom edge to the first tile is a steady 147px and drops to 15px for
     // ~6 frames on the way past the bar. The frame is the whole layout here; nothing in the Deck
     // wants a safe area.
-    <Host style={{ width, height }} colorScheme={scheme} ignoreSafeArea="container">
-      <TabView
-        defaultSelection={pages[0]?.id}
-        modifiers={[
-          frame({ width, height }),
-          // 'always' — with a single page the dots would otherwise vanish and the surface would
-          // read as static. They're the only affordance telling you it pages, and the page count
-          // varies run to run, so it can't be conditional on today's number.
-          tabViewStyle({ type: 'page', indexDisplayMode: 'always' }),
-          indexViewStyle({ backgroundDisplayMode: scheme === 'light' ? 'always' : 'never' }),
-        ]}>
-        {pages.map((page) => (
-          <TabView.Tab key={page.id} value={page.id} label={page.title}>
-            {/* Inset first (hugs the card), then fill the page — so the card sits `inset` from each
+    <View style={{ width }}>
+      <Host style={{ width, height }} colorScheme={scheme} ignoreSafeArea="container">
+        <TabView
+          selection={selection}
+          onSelectionChange={setSelected}
+          modifiers={[
+            frame({ width, height }),
+            tabViewStyle({ type: 'page', indexDisplayMode: 'never' }),
+          ]}>
+          {pages.map((page) => (
+            <TabView.Tab key={page.id} value={page.id} label={page.title}>
+              {/* Inset first (hugs the card), then fill the page — so the card sits `inset` from each
                 page edge and is centered, while the page itself still spans the full width. */}
-            <VStack
-              modifiers={[
-                padding({ horizontal: inset }),
-                frame({ maxWidth: Infinity, maxHeight: Infinity }),
-              ]}>
-              {page.render()}
-            </VStack>
-          </TabView.Tab>
-        ))}
-      </TabView>
-    </Host>
+              <VStack
+                modifiers={[
+                  padding({ horizontal: inset }),
+                  frame({ maxWidth: Infinity, maxHeight: Infinity }),
+                ]}>
+                {page.render()}
+              </VStack>
+            </TabView.Tab>
+          ))}
+        </TabView>
+      </Host>
+      <DeckPagination
+        pages={pages}
+        index={Math.max(
+          0,
+          pages.findIndex((page) => page.id === selection)
+        )}
+        onSelect={(index) => setSelected(pages[index]?.id)}
+        scheme={scheme}
+      />
+    </View>
   );
 }

@@ -4,7 +4,7 @@ import { API_URL } from '@/stores/envStore';
 
 // Fixed by the build — there is no runtime environment switch any more, so this no
 // longer has to be re-resolved per request.
-const getApiUrl = () => {
+export const getApiUrl = () => {
   const baseUrl = API_URL;
   // Android emulator uses 10.0.2.2 to access host machine's localhost
   if (Platform.OS === 'android' && baseUrl.includes('localhost')) {

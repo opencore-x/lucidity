@@ -9,6 +9,10 @@ These changes are prepared but have not shipped in a public release.
 
 ### Added
 
+- **iOS / Android / API (mobile 0.2.5):** Card Studio adds a free card gallery,
+  Daily rhythm, Focus, and Week in view, with removable cards, local flips, and
+  immediate preference/check-in updates backed by a durable offline queue.
+  Requires mobile runtime 3, the updated API, and migrations 0038–0039.
 - **iOS / Android / API:** The Dashboard includes a GitHub contribution card with
   tappable days, past-year navigation, and a GitHub data connection independent
   of Lucidity sign-in. Saved contributions remain visible while refreshing,

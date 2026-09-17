@@ -89,7 +89,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // not bump it for JS, which is the whole point of shipping over the air. Marketing `version`
   // above is deliberately separate, since a release with no native change should not strand
   // updates for builds that could have taken them.
-  runtimeVersion: '2',
+  // SQLite backs durable card changes. Older binaries cannot run bundles importing it.
+  runtimeVersion: '3',
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.lucidity.app',
