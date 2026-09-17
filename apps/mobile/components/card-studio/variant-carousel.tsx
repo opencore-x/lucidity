@@ -1,11 +1,12 @@
 import * as React from 'react';
 import { ScrollView, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
-import { ChevronLeft, ChevronRight, Check } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 import { CARD_CATALOG, type CardPreferences, type CardStyle } from '@lucidity/shared';
 import { useCardColors } from '@/components/native/deck/useCardColors';
 import { StudioCard, type NewCardId } from './StudioCard';
 import { StudioButton, StudioText, ui } from './controls';
+import { DeckMembership } from './deck-membership';
 
 export const STYLE_LABELS = { glance: 'Glance', act: 'Act' } as const;
 export const STUDIO_VARIANTS = (['habits', 'focus', 'weekly-review'] as const).flatMap((id) =>
@@ -31,7 +32,7 @@ export const VariantCarousel = React.forwardRef<
   {
     index: number;
     onSelect: (index: number) => void;
-    preferences: CardPreferences;
+    preferences?: CardPreferences;
     width: number;
     fontScale: number;
   }
@@ -47,8 +48,8 @@ export const VariantCarousel = React.forwardRef<
   const inset = (width - cardWidth) / 2;
   const height = Math.round(Math.max(480, (cardWidth * 4) / 3) * fontScale);
   const selected = STUDIO_VARIANTS[index]!;
-  const inDeck =
-    preferences.order.includes(selected.id) && preferences.styles[selected.id] === selected.style;
+  const inDeck = preferences?.order.includes(selected.id) ?? false;
+  const savedStyle = preferences?.styles[selected.id];
   const select = React.useCallback(
     (next: number) => {
       const valid = Math.max(0, Math.min(STUDIO_VARIANTS.length - 1, next));
@@ -61,7 +62,7 @@ export const VariantCarousel = React.forwardRef<
   React.useImperativeHandle(ref, () => ({ select }), [select]);
 
   React.useEffect(() => {
-    // Rotation and returning from Your deck keep the same variant. Selection updates
+    // Rotation keeps the same variant. Selection updates
     // during a swipe must not drive scrollTo and interrupt the user's gesture.
     if (previousWidth.current === width) return;
     previousWidth.current = width;
@@ -93,11 +94,15 @@ export const VariantCarousel = React.forwardRef<
         <StudioText bold style={{ flex: 1 }}>
           {STYLE_LABELS[selected.style]}
         </StudioText>
-        {inDeck && (
-          <View style={[ui.row, { gap: 5 }]}>
-            <Check size={14} color={colors.foreground} />
-            <StudioText size={12}>In your deck</StudioText>
-          </View>
+        {preferences && (
+          <DeckMembership
+            added={inDeck}
+            label={
+              inDeck && savedStyle !== selected.style
+                ? `${STYLE_LABELS[savedStyle!]} added`
+                : undefined
+            }
+          />
         )}
       </View>
       <ScrollView

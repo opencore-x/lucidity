@@ -51,7 +51,7 @@ notes before treating the native device interactions as verified.
    Info icons also now have a modestly stronger outline on both platforms.
 
 Next: confirm info sheets on several card types, switching pages via the dots,
-gallery swiping and the fixed selection footer, and removal/reordering on the
+gallery swiping and the fixed selection footer, and removal/restoration on the
 device, then continue with Ankit's feedback.
 
 ### Native layout fix verified — 17 September
@@ -90,9 +90,38 @@ no paid publishing. The requested design references were
 Apply those skills when doing the next design pass, alongside the repository's
 native UI guidance.
 
+## Gallery simplification — 17 September
+
+The gallery now has one screen; Discover / Your Deck tabs and the separate ordering
+list are removed. Added cards use a green check badge with explicit text in both
+themes, available cards have a plus/Add to deck action, and every installed card
+has a separate minus/Remove action. Alternate style previews name the currently
+saved style and offer a style switch; they never imply a second card was added.
+Essentials have the same controls. Undo is in the floating footer, reachable even
+when scrolled; it restores the card at its previous position. Simulator checks
+passed for Daily rhythm remove/Undo, alternate-style status without saving, and
+Attention remove/Undo while scrolled in light mode. Test removals were undone.
+Both themes and accessibility-large text were inspected. Mobile TypeScript and
+changed-file lint passed; Android native behavior remains unverified.
+
+**Lucidity #447** (task `01a0ada4-f3d0-7309-bbe9-ea7de6a48277`, child of #320)
+tracks rearranging cards from a control above the Dashboard deck. It is pending;
+do not rebuild a Your Deck tab or implement the ordering UI in this polish pass.
+
+### Native header checks
+
+After reloading the current Metro bundle, Card Studio's native heading collapses
+from y=116 / h≈50 to y≈71 / h≈25 with real content scrolling. Daily rhythm, Focus,
+and Week in view also collapse to the native centered title. The shorter pages
+were tested with iOS accessibility-large text to ensure actual overflow, then the
+simulator text size was restored to large. No custom heading or scroll animation
+was added. Keep the native scroll view first and the gallery's non-flattened
+container: the preceding layout fix already resolves the observed gallery path.
+Other reported screens are not yet identified; do not claim an app-wide audit.
+
 ## What is implemented
 
-- Gallery discovery, interactive previews, card ordering, removal, restoration,
+- Gallery discovery, interactive previews, removal, restoration,
   Undo, and account-synced preferences.
 - Daily rhythm: habits, check-ins, history, archive/restore.
 - Focus: 25/50-minute sessions, optional task context, pause/resume, history,

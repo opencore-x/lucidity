@@ -26,6 +26,8 @@ export const CARD_COLORS = {
     purple: '#7053A1',
     gold: '#916415',
     pink: '#A6496D',
+    success: '#236A40',
+    successSurface: '#E0F0E5',
   },
   dark: {
     background: '#1C1C1E',
@@ -41,6 +43,8 @@ export const CARD_COLORS = {
     purple: '#C9BAF3',
     gold: '#E9C27A',
     pink: '#E9B3C8',
+    success: '#8BDDAB',
+    successSurface: '#203A2A',
   },
 } as const;
 export const CARD_RADIUS = 28;
