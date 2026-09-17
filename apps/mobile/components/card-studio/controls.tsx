@@ -22,6 +22,7 @@ import { useCardColors } from '@/components/native/deck/useCardColors';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { FONTS } from '@/lib/fonts';
 import { COLORS } from '@/lib/theme';
+import { useCardStudio } from '@/hooks/useCardStudio';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 export function StudioButton({
@@ -149,6 +150,7 @@ export function StudioScreen({
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={[ui.screen, { paddingBottom: ui.screen.paddingBottom + footerInset }]}>
       {children}
+      <StudioSyncStatus />
     </ScrollView>
   );
   return (
@@ -211,6 +213,65 @@ export function StudioScreen({
         page
       )}
     </>
+  );
+}
+/** Quiet, account-wide recovery controls. Ordinary flips never show network progress. */
+export function StudioSyncStatus() {
+  const { syncState, retrySync, store } = useCardStudio();
+  const [longPending, setLongPending] = React.useState(false);
+  const pending = syncState.pending > 0;
+  if (!pending && longPending) setLongPending(false);
+  React.useEffect(() => {
+    if (!pending) return;
+    const timer = setTimeout(() => setLongPending(true), 2000);
+    return () => clearTimeout(timer);
+  }, [pending]);
+  if (
+    !syncState.storageError &&
+    !syncState.failures.length &&
+    !syncState.authRequired &&
+    !longPending
+  )
+    return null;
+  return (
+    <View style={{ gap: 8 }} accessibilityLiveRegion="polite">
+      <StudioText muted size={13}>
+        {syncState.storageError ??
+          (syncState.authRequired
+            ? 'Sign in again to sync your saved changes.'
+            : syncState.failures.length
+              ? 'Some changes couldn’t sync. Your other changes are safe.'
+              : syncState.offline
+                ? 'Saved on this device · waiting to sync'
+                : 'Saved on this device · syncing…')}
+      </StudioText>
+      {(syncState.storageError ||
+        syncState.failures.length > 0 ||
+        syncState.authRequired ||
+        syncState.offline) && (
+        <StudioButton
+          label="Retry sync"
+          secondary
+          onPress={() => {
+            void retrySync().catch(() => {});
+          }}
+        />
+      )}
+      {syncState.failures.map((op) => (
+        <View key={op.id} style={{ gap: 4 }}>
+          <StudioText muted size={13}>
+            {op.failure}
+          </StudioText>
+          <StudioButton
+            label="Discard failed change"
+            secondary
+            onPress={() => {
+              void store.discardFailure(op.id).catch(() => {});
+            }}
+          />
+        </View>
+      ))}
+    </View>
   );
 }
 export function StudioPanel({

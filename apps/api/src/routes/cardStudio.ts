@@ -13,6 +13,7 @@ import {
   isNull,
   sql,
   cardPreferences,
+  cardSyncReceipts,
   habits,
   habitCheckIns,
   focusSessions,
@@ -30,6 +31,8 @@ import {
   studioLocalDate,
   studioWeek,
   shiftStudioDate,
+  StudioOperationSchema,
+  StudioAcknowledgmentSchema,
 } from '@lucidity/shared';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
@@ -118,6 +121,7 @@ router.get('/', async (c) => {
       .limit(30),
   ]);
   return c.json({
+    revision: prefs.revision,
     preferences: prefs.config,
     today,
     habits: userHabits.map(({ userId: _user, ...habit }) => ({
@@ -127,6 +131,81 @@ router.get('/', async (c) => {
     focus: { active: active[0] ?? null, history },
     refreshedAt: new Date().toISOString(),
   });
+});
+
+/** Each effect and its receipt commit in one SQL statement, on both Neon and local Postgres. */
+router.post('/sync', async (c) => {
+  const user = await getCurrentUser(c);
+  const operation = parse(StudioOperationSchema, await c.req.json());
+  const command = operation.command;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const [receipt] = await db
+      .select()
+      .from(cardSyncReceipts)
+      .where(
+        and(eq(cardSyncReceipts.userId, user.id), eq(cardSyncReceipts.operationId, operation.id))
+      );
+    if (receipt) {
+      // JSONB key order is not significant; compare normalized parsed commands.
+      const previous = StudioOperationSchema.parse({ ...operation, command: receipt.command });
+      if (JSON.stringify(previous.command) !== JSON.stringify(command))
+        throw createError(
+          'OPERATION_REUSED',
+          'This change has already been used. Please try again.',
+          422
+        );
+      return c.json(StudioAcknowledgmentSchema.parse(receipt.acknowledgment));
+    }
+    if (command.type === 'check-in') {
+      const today = studioLocalDate(new Date(), zone(command.timeZone));
+      if (command.day > today || command.day < shiftStudioDate(today, -89))
+        throw badRequestError('Choose a day within the last 90 days.');
+      const [habit] = await db
+        .select({ id: habits.id })
+        .from(habits)
+        .where(and(eq(habits.id, command.habitId), eq(habits.userId, user.id)));
+      if (!habit) throw notFoundError('Habit not found.');
+    }
+    const current = await preferences(user.id);
+    const config =
+      command.type === 'preferences'
+        ? command.changes.reduce(changeCardPreferences, current.config)
+        : current.config;
+    const acknowledgment = {
+      id: operation.id,
+      revision: current.revision + 1,
+      preferences: config,
+    };
+    const check = command.type === 'check-in' ? command : null;
+    const effect = !check
+      ? sql``
+      : check.checked
+        ? sql`, effect AS (
+      INSERT INTO habit_check_ins (habit_id, day)
+      SELECT ${check.habitId}::uuid, ${check.day}::date FROM acquired
+      ON CONFLICT (habit_id, day) DO NOTHING
+    )`
+        : sql`, effect AS (
+      DELETE FROM habit_check_ins WHERE habit_id = ${check.habitId}::uuid
+        AND day = ${check.day}::date AND EXISTS (SELECT 1 FROM acquired)
+    )`;
+    const result = await db.execute(sql`
+      WITH acquired AS (
+        UPDATE card_preferences SET config = ${JSON.stringify(config)}::jsonb,
+          revision = revision + 1, updated_at = now()
+        WHERE user_id = ${user.id}::uuid AND revision = ${current.revision}
+          AND NOT EXISTS (SELECT 1 FROM card_sync_receipts
+            WHERE user_id = ${user.id}::uuid AND operation_id = ${operation.id}::uuid)
+        RETURNING user_id
+      ) ${effect}
+      INSERT INTO card_sync_receipts (user_id, operation_id, command, acknowledgment)
+      SELECT user_id, ${operation.id}::uuid, ${JSON.stringify(command)}::jsonb,
+        ${JSON.stringify(acknowledgment)}::jsonb FROM acquired
+      RETURNING operation_id
+    `);
+    if (result.rows.length) return c.json(acknowledgment);
+  }
+  throw createError('CONFLICT', 'Your cards changed on another device. Retrying shortly.', 409);
 });
 
 router.patch('/preferences', async (c) => {

@@ -192,6 +192,7 @@ export function focusElapsed(
   );
 }
 export const StudioSnapshotSchema = z.object({
+  revision: z.number().int().nonnegative().default(0),
   preferences: CardPreferencesSchema,
   habits: z.array(HabitSchema),
   focus: z.object({ active: FocusSessionSchema.nullable(), history: z.array(FocusSessionSchema) }),
@@ -210,3 +211,61 @@ export const WeeklyReviewSchema = z.object({
   nextOffset: z.number().nullable(),
 });
 export type WeeklyReview = z.infer<typeof WeeklyReviewSchema>;
+
+/** Durable commands carry desired values; replaying a toggle would undo the user's intent. */
+export const StudioCommandSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('preferences'),
+    changes: z.array(CardPreferenceChangeSchema).min(1).max(12),
+  }),
+  z.object({
+    type: z.literal('check-in'),
+    habitId: z.string().uuid(),
+    day: StudioDateSchema,
+    checked: z.boolean(),
+    timeZone: z.string().min(1).max(100),
+  }),
+]);
+export type StudioCommand = z.infer<typeof StudioCommandSchema>;
+export const StudioOperationSchema = z.object({
+  version: z.literal(1),
+  id: z.string().uuid(),
+  command: StudioCommandSchema,
+});
+export type StudioOperation = z.infer<typeof StudioOperationSchema>;
+export const StudioAcknowledgmentSchema = z.object({
+  id: z.string().uuid(),
+  revision: z.number().int().nonnegative(),
+  preferences: CardPreferencesSchema,
+});
+export type StudioAcknowledgment = z.infer<typeof StudioAcknowledgmentSchema>;
+export const CardStoreRecordSchema = z.object({
+  version: z.literal(1),
+  confirmed: StudioSnapshotSchema.nullable(),
+  operations: z.array(StudioOperationSchema.extend({ failure: z.string().optional() })),
+  faces: z.record(z.string(), z.object({ face: CardStyleSchema, defaultStyle: CardStyleSchema })),
+});
+export type CardStoreRecord = z.infer<typeof CardStoreRecordSchema>;
+export function applyStudioCommand(
+  snapshot: StudioSnapshot,
+  command: StudioCommand
+): StudioSnapshot {
+  if (command.type === 'preferences')
+    return {
+      ...snapshot,
+      preferences: command.changes.reduce(changeCardPreferences, snapshot.preferences),
+    };
+  return {
+    ...snapshot,
+    habits: snapshot.habits.map((habit) =>
+      habit.id !== command.habitId
+        ? habit
+        : {
+            ...habit,
+            days: command.checked
+              ? [...new Set([...habit.days, command.day])].sort()
+              : habit.days.filter((day) => day !== command.day),
+          }
+    ),
+  };
+}

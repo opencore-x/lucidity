@@ -59,10 +59,10 @@ export default function CardStudioScreen() {
     // Capture the visible variant for the whole save, even if the user keeps browsing.
     const choice = selected;
     try {
-      if (prefs.styles[choice.id] !== choice.style) {
-        await write.preference({ type: 'style', id: choice.id, style: choice.style });
-      }
-      if (!prefs.order.includes(choice.id)) await write.preference({ type: 'add', id: choice.id });
+      await write.preferences([
+        { type: 'style', id: choice.id, style: choice.style },
+        ...(!prefs.order.includes(choice.id) ? [{ type: 'add' as const, id: choice.id }] : []),
+      ]);
       setRemoved((previous) => (previous?.id === choice.id ? null : previous));
     } catch {
       /* The mutation presents the error; keep the chosen preview available for retry. */
@@ -175,7 +175,7 @@ export default function CardStudioScreen() {
         <StudioPanel>
           <StudioText muted>
             {studio.data
-              ? 'Showing your saved deck. Reconnect to save changes.'
+              ? 'Showing your saved deck. Changes will sync when you reconnect.'
               : 'We couldn’t load your deck.'}
           </StudioText>
           <StudioButton

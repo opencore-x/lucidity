@@ -42,6 +42,88 @@ describe(
     );
     const root = '/api/card-studio';
 
+    test('durable preference retries are atomic, isolated, and never reapply an old edit', async () => {
+      const alice = as(app, ALICE),
+        bob = as(app, BOB);
+      const op = {
+        version: 1,
+        id: uuidv7(),
+        command: {
+          type: 'preferences',
+          changes: [
+            { type: 'style', id: 'habits', style: 'glance' },
+            { type: 'add', id: 'habits' },
+          ],
+        },
+      };
+      const repeated = await Promise.all(
+        Array.from({ length: 4 }, () => alice('POST', root + '/sync', op))
+      );
+      repeated.forEach((result) => assert.equal(result.status, 200));
+      repeated.forEach((result) => assert.deepEqual(result.body, repeated[0]!.body));
+      const first = (await alice('GET', root)).body;
+      assert.equal(first.revision, 1);
+      assert.equal(first.preferences.styles.habits, 'glance');
+      assert.ok(first.preferences.order.includes('habits'));
+      const next = {
+        version: 1,
+        id: uuidv7(),
+        command: { type: 'preferences', changes: [{ type: 'remove', id: 'habits' }] },
+      };
+      assert.equal((await alice('POST', root + '/sync', next)).status, 200);
+      assert.equal((await alice('POST', root + '/sync', op)).status, 200);
+      assert.ok(!(await alice('GET', root)).body.preferences.order.includes('habits'));
+      assert.equal((await alice('POST', root + '/sync', { ...next, id: op.id })).status, 422);
+      assert.equal((await bob('POST', root + '/sync', op)).status, 200);
+      assert.ok((await bob('GET', root)).body.preferences.order.includes('habits'));
+      const receipts = await db.select().from(schema.cardSyncReceipts);
+      assert.equal(receipts.length, 3);
+    });
+
+    test('durable check-ins validate ownership and ignore retries after a newer uncheck', async () => {
+      const alice = as(app, ALICE),
+        bob = as(app, BOB);
+      const habit = (await alice('POST', root + '/habits', { name: 'Read' })).body;
+      const day = studioLocalDate(new Date(), 'UTC');
+      const op = {
+        version: 1,
+        id: uuidv7(),
+        command: {
+          type: 'check-in',
+          habitId: habit.id,
+          day,
+          checked: true,
+          timeZone: 'UTC',
+        },
+      };
+      assert.equal((await bob('POST', root + '/sync', op)).status, 404);
+      assert.equal((await alice('POST', root + '/sync', op)).status, 200);
+      assert.deepEqual((await alice('GET', root)).body.habits[0].days, [day]);
+      assert.equal(
+        (
+          await alice('POST', root + '/sync', {
+            ...op,
+            id: uuidv7(),
+            command: { ...op.command, checked: false },
+          })
+        ).status,
+        200
+      );
+      assert.equal((await alice('POST', root + '/sync', op)).status, 200);
+      assert.deepEqual((await alice('GET', root)).body.habits[0].days, []);
+      assert.equal(
+        (
+          await alice('POST', root + '/sync', {
+            ...op,
+            id: uuidv7(),
+            command: { ...op.command, day: shiftStudioDate(day, 1) },
+          })
+        ).status,
+        400
+      );
+      assert.equal((await db.select().from(schema.cardSyncReceipts)).length, 2);
+    });
+
     test('authentication and task access are required for writes', async () => {
       assert.equal((await app.request(root)).status, 401);
       const taskId = uuidv7();

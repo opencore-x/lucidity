@@ -119,6 +119,37 @@ was added. Keep the native scroll view first and the gallery's non-flattened
 container: the preceding layout fix already resolves the observed gallery path.
 Other reported screens are not yet identified; do not claim an app-wide audit.
 
+## Instant card interactions — 17 September
+
+The flip and durable Card Studio sync implementation is now local and validated.
+Lucidity **#449** tracks this slice under **#25**; keep the parent open for other
+features and return to it with results. Read [mobile-sync-design.md](mobile-sync-design.md).
+
+Flips start locally, preserve mounted card state, and remember the viewed face on
+the device. Gallery style remains the explicit account default. Preferences and
+habit check-ins update immediately and persist atomically with an outbox in SQLite.
+One account provider owns hydration and synchronization. The server commits each
+operation and receipt together; old retries do not undo newer accepted edits.
+Migration `0039_card_sync_receipts.sql` is applied to the configured Neon database.
+
+Native runtime is **3**. SQLite requires a new development/store build. Local simulator and signed iPhone builds succeeded. Both were installed, including
+the paired iPhone 14 Pro, without uninstalling the existing app. Android JavaScript
+export passes with development configuration. Keep API 3001 and Metro 8081 running from this worktree.
+
+Validation: 12 mobile sync tests, 8 real PostgreSQL integration tests, mobile/API
+TypeScript, and changed-file lint pass. The simulator verified local cache import,
+gallery style selection, both Focus flip directions with the API paused, and
+Remove/Undo persisting through termination/relaunch offline and synchronizing
+when the API resumed. Exact original account preferences were restored.
+The Android twin audit reports 27 existing routes/modules outside these edits;
+Android native acceptance is outstanding. Reduced motion remains implemented,
+with earlier code review; an actual OS-toggle check is still outstanding.
+
+Focus session commands and habit creation/editing remain server-confirmed. Their
+responses update the local view immediately; these features need separate offline
+contracts before durable replay. The sender is sequential for this first slice;
+parallel sending/coalescing across feature entities remains parent follow-up.
+
 ## What is implemented
 
 - Gallery discovery, interactive previews, removal, restoration,
@@ -133,8 +164,8 @@ Other reported screens are not yet identified; do not claim an app-wide audit.
   well as removing its card type. Unknown generating models are not invented.
 - Existing Today, Attention, and GitHub cards remain available. Removing a card
   preserves its data and connections; the GitHub connection is already working.
-- Cached reads remain available offline. Failed writes show an error and retain
-  the previous state.
+- Cached reads remain available offline. Preferences/check-ins persist locally and
+  retry in the background; permanent failures have retry/discard controls.
 
 ## Files to start with
 

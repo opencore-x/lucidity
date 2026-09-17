@@ -23,6 +23,20 @@ export const cardPreferences = pgTable('card_preferences', {
   revision: integer('revision').notNull().default(0),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+/** Kept for the lifetime of the account: an old offline retry must never reapply an edit. */
+export const cardSyncReceipts = pgTable(
+  'card_sync_receipts',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    operationId: uuid('operation_id').notNull(),
+    command: jsonb('command').notNull().$type<unknown>(),
+    acknowledgment: jsonb('acknowledgment').notNull().$type<unknown>(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.operationId] })]
+);
 export const habits = pgTable(
   'habits',
   {

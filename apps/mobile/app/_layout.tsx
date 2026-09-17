@@ -26,6 +26,7 @@ import { GlobalProjectSheet } from '@/components/ProjectSheet/GlobalProjectSheet
 import { GlobalRequestSheet } from '@/components/RequestSheet/GlobalRequestSheet';
 import { GlobalModelSheet } from '@/components/native/GlobalModelSheet';
 import { KokoroProvider } from '@/lib/voice/tts/KokoroProvider';
+import { CardStudioProvider } from '@/hooks/useCardStudio';
 
 export { AppErrorBoundary as ErrorBoundary } from '@/components/AppErrorBoundary';
 
@@ -248,7 +249,13 @@ function Routes() {
       {isSignedIn && <GlobalModelSheet />}
     </>
   );
-  return isSignedIn ? <LucidProvider key={userId}>{screens}</LucidProvider> : screens;
+  return isSignedIn ? (
+    <LucidProvider key={userId}>
+      <CardStudioProvider>{screens}</CardStudioProvider>
+    </LucidProvider>
+  ) : (
+    screens
+  );
 }
 
 const SIGN_IN_SCREEN_OPTIONS = {

@@ -9,6 +9,7 @@ import {
   Timer,
   CalendarDays,
   ListChecks,
+  FlipHorizontal2,
 } from 'lucide-react-native';
 import Svg, { Line } from 'react-native-svg';
 import { uuidv7 } from 'uuidv7';
@@ -31,6 +32,7 @@ import {
 } from '@/components/native/deck/cardTokens';
 import { FONTS } from '@/lib/fonts';
 import { StudioButton, StudioText, ui } from './controls';
+import { FlippableCard, useCardFlip } from './flippable-card';
 
 export type NewCardId = 'habits' | 'focus' | 'weekly-review';
 const NAMES = { habits: 'Daily rhythm', focus: 'Focus', 'weekly-review': 'Week in view' };
@@ -53,6 +55,7 @@ function CardFrame({
 }) {
   const colors = useCardColors();
   const info = useCardInfo();
+  const flip = useCardFlip();
   const router = useRouter();
   const Icon = ICONS[id];
   return (
@@ -70,7 +73,12 @@ function CardFrame({
       </View>
       <View style={styles.content}>{children}</View>
       <View style={[ui.row, { justifyContent: 'space-between' }]}>
-        <StudioButton label={label} busy={busy} onPress={onPress} style={{ flexShrink: 1 }}>
+        <StudioButton
+          label={label}
+          busy={busy}
+          disabled={flip?.saving}
+          onPress={onPress}
+          style={{ flexShrink: 1 }}>
           {!busy &&
             (id === 'focus' && /^(Start|Resume)/.test(label) ? (
               <Play
@@ -83,13 +91,26 @@ function CardFrame({
               <ArrowUpRight size={17} color={colors.background} />
             ))}
         </StudioButton>
-        <StudioButton
-          secondary
-          onPress={info ?? (() => router.push({ pathname: '/card-info', params: { id } }))}
-          accessibilityLabel={`About ${NAMES[id]}`}
-          style={{ width: 44, minHeight: 44, paddingHorizontal: 0 }}>
-          <Info size={20} color={colors.muted} strokeWidth={2} />
-        </StudioButton>
+        <View style={[ui.row, { gap: 0, flexShrink: 0 }]}>
+          {flip && (
+            <StudioButton
+              secondary
+              onPress={flip.flip}
+              disabled={flip.disabled}
+              busy={flip.saving}
+              accessibilityLabel={`Flip ${NAMES[id]} to ${flip.style === 'glance' ? 'Act' : 'Glance'} view`}
+              style={{ width: 44, minHeight: 44, paddingHorizontal: 0 }}>
+              {!flip.saving && <FlipHorizontal2 size={20} color={colors.muted} strokeWidth={2} />}
+            </StudioButton>
+          )}
+          <StudioButton
+            secondary
+            onPress={info ?? (() => router.push({ pathname: '/card-info', params: { id } }))}
+            accessibilityLabel={`About ${NAMES[id]}`}
+            style={{ width: 44, minHeight: 44, paddingHorizontal: 0 }}>
+            <Info size={20} color={colors.muted} strokeWidth={2} />
+          </StudioButton>
+        </View>
       </View>
     </View>
   );
@@ -198,7 +219,7 @@ export function HabitsCard({
                 : 'Mark today'
               : 'View habits'
       }
-      busy={!preview && (write.pending || (studio.isPending && !studio.data))}
+      busy={!preview && (write.isPending || (studio.isPending && !studio.data))}
       onPress={() => (first && studio.variant === 'glance' ? check(first) : open())}>
       {!first ? (
         <>
@@ -413,7 +434,7 @@ export function FocusCard({
               : `Start ${minutes} min`
       }
       onPress={action}
-      busy={!preview && (write.pending || (studio.isPending && !studio.data))}>
+      busy={!preview && (write.isPending || (studio.isPending && !studio.data))}>
       {studio.variant === 'act' ? (
         <>
           <Heading size={27}>Protect a little time.</Heading>
@@ -682,9 +703,10 @@ export function StudioCard({
   variant?: CardStyle;
   preview?: boolean;
 }) {
-  if (id === 'habits') return <HabitsCard variant={variant} preview={preview} />;
-  if (id === 'focus') return <FocusCard variant={variant} preview={preview} />;
-  return <WeeklyCard variant={variant} preview={preview} />;
+  const Card = id === 'habits' ? HabitsCard : id === 'focus' ? FocusCard : WeeklyCard;
+  // Gallery previews have explicit variants and never change account preferences.
+  if (preview || variant) return <Card variant={variant} preview={preview} />;
+  return <FlippableCard id={id}>{(style) => <Card variant={style} />}</FlippableCard>;
 }
 const styles = StyleSheet.create({
   card: {
