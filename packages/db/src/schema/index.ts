@@ -20,3 +20,4 @@ export * from './proposals.js';
 export * from './computers.js';
 export * from './computerCredentials.js';
 export * from './cardStudio.js';
+export * from './quickCapture.js';

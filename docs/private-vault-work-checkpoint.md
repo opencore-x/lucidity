@@ -26,7 +26,7 @@ moved or deleted; the actual iCloud vault and signed beta artifacts are untouche
   idempotent task publication and separately confirmed hosted-original removal.
 - Native scoped file methods, Node folder adapter, daemon extraction/context and
   MCP local search/read routing. AI relay limitations remain explicit.
-- SQL migration 0040 and matching Drizzle snapshot. Rollout flag off by default.
+- SQL migration 0041 and matching Drizzle snapshot. Rollout flag off by default.
 
 ## Validation receipts
 
@@ -70,8 +70,8 @@ All tests use synthetic data and isolated directories/database, not personal fil
   now a direct dependency pinned to that tested version; frozen offline lockfile
   validation passed. No package-wide upgrade or install scripts were run.
 
-The new native boundary is `5-icloud-journal` for iCloud builds; ordinary builds
-retain runtime `3`. Both config branches were evaluated. This prevents new OTA
+The new native boundary is `6-icloud-journal-quick-capture` for iCloud iOS builds; ordinary iOS builds
+retain `4-quick-capture`, and Android retains `3`. Both config branches were evaluated. This prevents new OTA
 bundles reaching old Notes-only native clients. The synthetic native build
 validated the methods before this metadata-only runtime bump.
 
@@ -80,6 +80,20 @@ Screenshots: [Notes search](assets/private-vault/notes-content-search.png),
 [failed-save retry](assets/private-vault/journal-retry.png). All content is synthetic.
 
 ## GitHub checks
+
+PR #347 conflict resolution incorporates main through `dee97e34` (PR #348).
+Keep the already deployed `0040_native_quick_capture` migration and its snapshot
+unchanged; Journal is now `0041_private_journal`, with a generated combined
+snapshot chained after main's 0040. Its hand-authored SQL is byte-for-byte unchanged.
+The combined iCloud iOS runtime is `6-icloud-journal-quick-capture`; ordinary iOS
+remains `4-quick-capture`, and Android remains `3`.
+
+Merge validation passed: shared/database builds, API/mobile type checks, 14 real
+PostgreSQL Journal/Quick Capture tests on a fresh `lucidity_pr347_merge_test`
+database, 8 registration/iCloud configuration tests, both runtime config branches
+and Drizzle snapshot validation. Test log:
+`/private/tmp/lucidity-pr347-merge-tests.log`. Resolution worktree:
+`/private/tmp/lucidity-pr347-conflicts`; the original dirty workspace was preserved.
 
 Implementation commit `7f91dc0` was pushed to draft PR #347. GitHub CI run
 `35389760849` and npm-package run `35389760672` could not start any steps.
@@ -91,7 +105,7 @@ or claim remote CI passed. The local verification receipts above remain valid.
 
 - #452 implementation is complete. #450 stays open through rollout and
   physical-device acceptance. The PR remains a draft until those gates pass.
-- Apply 0040, deploy/drain old API workers, deliver compatible native/daemon/MCP
+- Apply 0041, deploy/drain old API workers, deliver compatible native/daemon/MCP
   clients, then enable `PRIVATE_JOURNAL_MIGRATION_ENABLED=1`. Do not silently run
   a production migration or merge main to trigger EAS.
 - Physical iPhone/Mac Journal propagation and uploaded-file uninstall/reinstall
@@ -119,8 +133,10 @@ API during Journal device validation. Metro log:
 UI test project `/private/tmp/lucidity-vault-ui-tests/VaultUITests.xcodeproj`.
 Isolated PostgreSQL16 cluster `/private/tmp/lucidity-private-journal-postgres`,
 localhost55450, database `lucidity_journal_test`; never substitute the real .env DB.
-The test database is stopped; use `pg_ctl -D /private/tmp/lucidity-private-journal-postgres start`
-with its saved configuration before rerunning integration tests.
+The test database is stopped; start it with
+`pg_ctl -D /private/tmp/lucidity-private-journal-postgres -l /private/tmp/lucidity-private-journal-postgres.log -o '-p 55450 -h 127.0.0.1 -k /private/tmp' start`
+before rerunning integration tests. Use a fresh database when validating the full
+migration sequence; `lucidity_journal_test` predates the 0040/0041 renumbering.
 
 Disk fell below 400MB twice. Removed our 2GB temporary simulator Products after
 installation, plus 3.6GB of inactive Xcode compiler intermediates/module cache.

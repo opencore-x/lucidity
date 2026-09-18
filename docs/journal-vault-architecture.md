@@ -95,7 +95,7 @@ to rebuild observations, decisions and search after SQLite is removed.
 
 ## Migration and server cutover
 
-SQL migration `0040_private_journal.sql` adds a separate `journal_storage` table
+SQL migration `0041_private_journal.sql` adds a separate `journal_storage` table
 and `journal_task_receipts`. It does not change public user DTOs. PostgreSQL
 functions and row locks provide atomic operations with the production Neon HTTP
 client; there are no unsupported interactive client transactions.
@@ -131,13 +131,13 @@ Account deletion still owns its database cascades; it does not delete iCloud.
 The implementation flag `PRIVATE_JOURNAL_MIGRATION_ENABLED=1` is **off by default**.
 Before enabling it:
 
-1. Apply DB migration 0040 through the normal deployment process. Restart the
+1. Apply DB migration 0041 through the normal deployment process. Restart the
    API so its schema-availability probe is refreshed.
 2. Deploy the API with atomic hosted acceptance and drain every old API process
    before enabling migration. A trigger alone cannot repair an old process that
    creates a task before recording its proposal decision.
 3. Deliver the native iCloud mobile build containing SQLite, Expo Crypto and the
-   scoped Journal methods (runtime `5-icloud-journal`), plus compatible daemon/MCP packages. Connect the Mac
+   scoped Journal methods (runtime `6-icloud-journal-quick-capture`), plus compatible daemon/MCP packages. Connect the Mac
    with `notesPath` / `LUCIDITY_NOTES_PATH` to the same iCloud folder and use Node
    22+. Upgrade other devices and reconcile their legacy pending captures too;
    the move only imports the current phone's unsent queue.

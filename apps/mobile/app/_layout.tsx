@@ -21,6 +21,7 @@ import * as React from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { requestNotificationPermissions } from '@/lib/notifications';
 import { useQuickActions } from '@/hooks/useQuickActions';
+import { useNativeQuickCapture } from '@/hooks/useNativeQuickCapture';
 import { GlobalTaskSheet } from '@/components/TaskSheet/GlobalTaskSheet';
 import { GlobalProjectSheet } from '@/components/ProjectSheet/GlobalProjectSheet';
 import { GlobalRequestSheet } from '@/components/RequestSheet/GlobalRequestSheet';
@@ -118,6 +119,7 @@ function Routes() {
 
   // Set up quick actions for signed-in users
   useQuickActions();
+  useNativeQuickCapture();
 
   React.useEffect(() => {
     if (__DEV__) {

@@ -7,6 +7,7 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { useRemoteImageUri } from '@/hooks/useRemoteImageUri';
 import { useMe } from '@/hooks/useMe';
 import { useUnreadCount } from '@/hooks/useNotifications';
+import { disableQuickCapture } from '@/lib/quickCapture';
 
 const AVATAR_SIZE = 36;
 
@@ -61,6 +62,7 @@ export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
   const onSettings = () => router.push('/settings');
   const onActivity = () => router.push('/notifications');
   const onSignOut = () => {
+    disableQuickCapture();
     void signOut();
   };
 

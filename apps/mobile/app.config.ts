@@ -91,10 +91,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // not bump it for JS, which is the whole point of shipping over the air. Marketing `version`
   // above is deliberately separate, since a release with no native change should not strand
   // updates for builds that could have taken them.
-  // Scoped Journal file methods require a new native iCloud runtime. Keep OTA
-  // bundles away from earlier Notes-only clients that cannot provide them.
-  runtimeVersion: iCloudVaultEnabled ? '5-icloud-journal' : '3',
+  // Android retains its existing runtime; iOS selects its native boundary below.
+  runtimeVersion: '3',
   ios: {
+    // The combined iCloud/Journal + App Intent binary must not share OTA bundles
+    // with earlier binaries that contain only one of these native integrations.
+    runtimeVersion: iCloudVaultEnabled ? '6-icloud-journal-quick-capture' : '4-quick-capture',
     supportsTablet: true,
     bundleIdentifier: 'com.lucidity.app',
     buildNumber: iosBuildNumber,
@@ -196,7 +198,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // Android's stock widgets default to AppCompat's teal accent, which is what every bare
     // ActivityIndicator in the app was spinning in. See the plugin.
     './plugins/withAndroidAccent',
-    // './plugins/withAppIntents',  // TODO: Fix Swift file path
+    './plugins/withAppIntents',
     // Attach photos to Lucid (#157): library + camera permission strings for the composer
     // attach button. Downscaling/paste use expo-image-manipulator/expo-clipboard (no plugin).
     [

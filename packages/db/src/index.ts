@@ -80,3 +80,4 @@ export function createDb(databaseUrl: string): NeonHttpDatabase<typeof schema> {
 export * from './schema/computers.js';
 export * from './schema/computerCredentials.js';
 export * from './schema/cardStudio.js';
+export * from './schema/quickCapture.js';
