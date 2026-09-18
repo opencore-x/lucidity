@@ -1,14 +1,16 @@
 import * as React from 'react';
 import { View, ActivityIndicator, Pressable, Text, Alert } from 'react-native';
-import { useHeaderHeight, usePreventRemove } from 'expo-router/react-navigation';
-import { Stack, useLocalSearchParams, useNavigation, useRouter, type Href } from 'expo-router';
+import { useHeaderHeight } from 'expo-router/react-navigation';
+import { Stack, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useNote, useWriteNote, useVaultFiles } from '@/hooks/useNotes';
-import { notesBackend } from '@/lib/notes';
+import { notesBackend, type VaultFile } from '@/lib/notes';
 import { resolveVaultLink } from '@/lib/notes/vault-browser';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
 import { NoteDocument } from '@/components/native/note-document';
-import { UserMenu } from '@/components/user-menu';
+import { NotesHeaderActions } from '@/components/native/notes-header-actions';
+import { VaultFileDrawer } from '@/components/native/vault-file-drawer';
+import { useUnsavedNoteGuard } from '@/hooks/useUnsavedNoteGuard';
 
 const ACCENT = '#0A84FF';
 
@@ -17,11 +19,11 @@ export default function NoteScreen() {
   const path = id ?? '';
   const { data: note, isLoading, error, refetch } = useNote(path);
   const writeNote = useWriteNote();
-  const navigation = useNavigation();
   const headerHeight = useHeaderHeight();
   const router = useRouter();
   const vault = useVaultFiles();
   const [openingAttachment, setOpeningAttachment] = React.useState(false);
+  const [drawerOpen, setDrawerOpen] = React.useState(false);
 
   const { colorScheme } = useColorScheme();
   const colors = useThemeColors();
@@ -82,16 +84,25 @@ export default function NoteScreen() {
     [path, vault.data, router, openingAttachment]
   );
 
-  usePreventRemove(editing && initialized.current && draft !== original.current, ({ data }) => {
-    Alert.alert(
-      'Keep your changes?',
-      'Go back to save your note, or discard your unsaved changes.',
-      [
-        { text: 'Keep editing', style: 'cancel' },
-        { text: 'Discard', style: 'destructive', onPress: () => navigation.dispatch(data.action) },
-      ]
-    );
-  });
+  useUnsavedNoteGuard(editing && initialized.current && draft !== original.current);
+
+  function openFile(file: VaultFile) {
+    if (file.kind === 'note') {
+      if (file.path !== path)
+        router.replace({ pathname: '/note/[id]', params: { id: file.path } } as Href);
+    } else if (notesBackend.presentDocument && !openingAttachment) {
+      setOpeningAttachment(true);
+      void notesBackend
+        .presentDocument(file.path, 'preview')
+        .catch((failure) => {
+          Alert.alert(
+            'Could not open attachment',
+            failure instanceof Error ? failure.message : 'Please try again.'
+          );
+        })
+        .finally(() => setOpeningAttachment(false));
+    }
+  }
 
   const saveCopy = React.useCallback(async () => {
     const copyPath = path.replace(/\.md$/i, '') + ` (copy ${Date.now()}).md`;
@@ -141,7 +152,9 @@ export default function NoteScreen() {
           headerLargeTitle: false,
           headerTransparent: false,
           headerBackButtonDisplayMode: 'minimal',
-          headerRight: () => <UserMenu />,
+          headerRight: () => (
+            <NotesHeaderActions showAppearance onOpenFiles={() => setDrawerOpen(true)} />
+          ),
         }}
       />
       <View style={[layout.flex1, { backgroundColor: colors.background }]}>
@@ -176,6 +189,20 @@ export default function NoteScreen() {
           />
         ) : null}
       </View>
+      <VaultFileDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        onOpen={openFile}
+        currentPath={path}
+        files={vault.data ?? []}
+        cloud={notesBackend.storage === 'icloud'}
+        loading={vault.isLoading}
+        error={vault.error?.message}
+        refreshing={vault.isRefetching}
+        onRefresh={() => {
+          void vault.refetch();
+        }}
+      />
     </>
   );
 }

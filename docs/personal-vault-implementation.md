@@ -53,6 +53,32 @@ Cloud survival covers uploaded files, not changes that never reached iCloud.
 
 ## Current checkpoint
 
+### File drawer and Journal status — 18 September, 11:54 IST
+
+After approving the combined app, Ankit requested a sidebar icon instead of the
+Notes avatar, opening a folder/file drawer from the right, plus a sun/moon action
+when Markdown is open. Implemented on both Notes routes. The drawer shares rows
+with the main browser, searches names/paths, expands the current note's parents,
+and highlights it. File selection dismisses the modal before navigation/native
+preview. Editor switching replaces the route and preserves the existing unsaved
+draft guard. The theme action uses Lucidity's shared appearance state.
+
+Mobile type checks, 8 tree/Markdown tests and all three simulator UI scenarios
+pass across the recorded runs. The drawer scenario proves Keep editing retains
+the draft, Discard opens the selected note and Back returns to the browser.
+Screenshots and exact validation scope are in [the design review](notes-workspace-design.md).
+This is JavaScript-only; the installed combined native build remains suitable.
+The isolated simulator preview uses
+`EXPO_OVERRIDE_METRO_CONFIG=scripts/vault-preview/metro.config.cjs` on port 8093;
+the physical phone stays on the full app's Metro at 8081.
+
+Ankit also asked what had happened to Journal. Rechecked live #450: **pending**.
+The feasibility and data-flow audit is complete; no Journal migration has been
+implemented and no Journal records have been moved/deleted. Existing Journal
+continues using the API/database. Its separate plan covers capture, history,
+corrections, derived observations, search and AI/relay paths. Moving files alone
+cannot establish “never reaches Lucidity servers.”
+
 ### Card Studio integration and Welcome-only diagnosis — 18 September
 
 The 09:31 reinstall below used an older binary. Although Metro advertised iCloud,

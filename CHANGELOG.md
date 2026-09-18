@@ -11,7 +11,9 @@ These changes are prepared but have not shipped in a public release.
 
 - **iOS (validation builds):** Notes opens a personal iCloud Markdown workspace
   with folders, Read/Edit, a formatting toolbar, document import/preview/export,
-  and conflict-preserving saves. It uses the shared large title and avatar menu.
+  and conflict-preserving saves. A right-side file drawer supports browsing while
+  editing; the Markdown header includes a light/dark toggle and the browser keeps
+  the shared collapsing large title.
   Requires an iCloud-enabled native build with runtime `4-icloud`; normal store
   builds remain on the existing storage until device acceptance is complete.
 - **iOS / Android / API (mobile 0.2.5):** Card Studio adds a free card gallery,

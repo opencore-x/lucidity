@@ -17,13 +17,10 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useReducedMotion } from 'react-native-reanimated';
 import {
-  ChevronRight,
-  ChevronDown,
   Clock3,
   Ellipsis,
   FilePlus2,
   Cloud,
-  File,
   FileText,
   Folder,
   FolderOpen,
@@ -37,6 +34,7 @@ import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { FONTS } from '@/lib/fonts';
 import { notePath, vaultRows, vaultTreeRows, type VaultTreeRow } from '@/lib/notes/vault-browser';
 import type { VaultFile } from '@/lib/notes/types';
+import { VaultFileRow } from './vault-file-row';
 
 export interface VaultBrowserProps {
   files: VaultFile[];
@@ -158,94 +156,17 @@ export function VaultBrowser(props: VaultBrowserProps) {
   }
 
   function renderRow({ item }: { item: VaultTreeRow }) {
-    const directory = item.kind === 'folder';
-    const open = directory && expanded.has(item.path);
-    const Icon = directory ? (open ? FolderOpen : Folder) : item.kind === 'note' ? FileText : File;
-    const selected = directory && folder === item.path;
-    const filename = item.path.split('/').pop() ?? item.title;
-    const title = item.kind === 'note' ? filename.replace(/\.md$/i, '') : filename;
-    const context =
-      !directory && (query.trim() || view === 'recent') && item.path.includes('/')
-        ? item.path.slice(0, item.path.lastIndexOf('/'))
-        : '';
-    const issue =
-      !directory &&
-      (item.hasConflicts
-        ? 'Another iCloud version'
-        : item.uploadError
-          ? 'Upload needs attention'
-          : '');
     return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${title}, ${directory ? 'folder' : item.kind}`}
-        accessibilityState={directory ? { expanded: open, selected } : { disabled: busy }}
-        accessibilityHint={
-          directory
-            ? 'Expand or collapse folder'
-            : item.kind === 'note'
-              ? 'Open Markdown note'
-              : 'Preview attachment'
-        }
+      <VaultFileRow
+        item={item}
+        expanded={expanded.has(item.path)}
+        selected={item.kind === 'folder' && folder === item.path}
+        showPath={!!query.trim() || view === 'recent'}
         disabled={busy}
-        onPress={() => (directory ? toggleFolder(item.path) : onOpen(item))}
-        onLongPress={
-          !directory && onExport
-            ? () =>
-                Alert.alert(filename, undefined, [
-                  { text: 'Export a copy', onPress: () => onExport(item) },
-                  { text: 'Cancel', style: 'cancel' },
-                ])
-            : undefined
-        }
-        style={({ pressed }) => ({
-          minHeight: 48,
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 10,
-          paddingVertical: context || issue ? 10 : 8,
-          paddingRight: 12,
-          paddingLeft: 8 + Math.min(item.depth, 8) * 18,
-          borderRadius: 8,
-          borderCurve: 'continuous',
-          backgroundColor: pressed || selected ? surface : 'transparent',
-        })}>
-        <View style={{ width: 12 }}>
-          {directory &&
-            (open ? (
-              <ChevronDown size={12} color={muted} />
-            ) : (
-              <ChevronRight size={12} color={muted} />
-            ))}
-        </View>
-        <Icon size={18} strokeWidth={1.5} color={selected ? accent : muted} />
-        <View style={{ flex: 1, gap: 4 }}>
-          <Text
-            numberOfLines={1}
-            style={{ ...text, fontFamily: directory ? FONTS.medium : FONTS.regular, fontSize: 15 }}>
-            {title}
-          </Text>
-          {!!context && (
-            <Text numberOfLines={1} style={{ ...text, color: muted, fontSize: 12 }}>
-              {context}
-            </Text>
-          )}
-          {!!issue && <Text style={{ ...text, color: accent, fontSize: 12 }}>{issue}</Text>}
-        </View>
-        {opening === item.path ? (
-          <ActivityIndicator accessibilityLabel="Opening file" color={accent} />
-        ) : (
-          <Text
-            style={{
-              color: muted,
-              fontSize: 11,
-              fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-              fontVariant: ['tabular-nums'],
-            }}>
-            {directory ? item.count : item.kind === 'note' ? '.md' : ''}
-          </Text>
-        )}
-      </Pressable>
+        opening={opening === item.path}
+        onPress={() => (item.kind === 'folder' ? toggleFolder(item.path) : onOpen(item))}
+        onExport={item.kind !== 'folder' && onExport ? () => onExport(item) : undefined}
+      />
     );
   }
 

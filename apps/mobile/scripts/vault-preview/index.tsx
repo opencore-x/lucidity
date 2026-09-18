@@ -7,6 +7,7 @@ import {
   NavigationContainer,
   createNavigationContainerRef,
   useHeaderHeight,
+  StackActions,
 } from 'expo-router/react-navigation';
 import { createNativeStackNavigator } from 'expo-router/build/react-navigation/native-stack';
 import * as Font from 'expo-font';
@@ -17,7 +18,9 @@ import { FONT_ASSETS } from '../../lib/fonts';
 import { useColorScheme } from '../../hooks/useColorScheme';
 import { NAV_THEME } from '../../lib/theme';
 import { LARGE_TITLE_SCREEN_OPTIONS } from '../../lib/headerConfig';
-import { UserMenu } from '../../components/user-menu';
+import { NotesHeaderActions } from '../../components/native/notes-header-actions';
+import { VaultFileDrawer } from '../../components/native/vault-file-drawer';
+import { useUnsavedNoteGuard } from '../../hooks/useUnsavedNoteGuard';
 import type { VaultFile } from '../../lib/notes/types';
 
 const names = [
@@ -44,23 +47,56 @@ const fixture: VaultFile[] = names.map((path, index) => ({
 }));
 const sample =
   '# Japan itinerary\n\nA few days in Kyoto, with enough room to get lost.\n\n## Before leaving\n\n- Check the train reservations\n- Save the boarding passes offline\n- Leave a copy of the itinerary at home\n\n## A slower morning\n\nStart in **Higashiyama**. Walk the smaller streets before the city wakes up, then find somewhere for coffee.\n\n> Leave one day unplanned.\n\n## Useful links\n\nSee [[Places to visit]] and ![[Boarding pass.pdf]].\n\n`Kyoto → Nara → Osaka`\n';
-type PreviewRoutes = { Notes: undefined; Document: undefined };
+type PreviewRoutes = { Notes: undefined; Document: { path: string } };
 const Stack = createNativeStackNavigator<PreviewRoutes>();
 const navigation = createNavigationContainerRef<PreviewRoutes>();
 
-function PreviewDocument(props: React.ComponentProps<typeof NoteDocument>) {
+function initialContent(path: string) {
+  return path === 'Travel/Japan itinerary.md'
+    ? sample
+    : '# ' + path.split('/').pop()!.replace(/\.md$/, '') + '\n\nA place to think on paper.\n';
+}
+
+function PreviewDocument({
+  path,
+  content,
+  onSave,
+}: {
+  path: string;
+  content: string;
+  onSave(content: string): void;
+}) {
   const headerHeight = useHeaderHeight();
-  return <NoteDocument {...props} keyboardVerticalOffset={headerHeight} />;
+  const [editing, setEditing] = React.useState(false);
+  const [draft, setDraft] = React.useState(content);
+  useUnsavedNoteGuard(editing && draft !== content);
+  return (
+    <NoteDocument
+      path={path}
+      body={content}
+      draft={draft}
+      editing={editing}
+      dirty={editing && draft !== content}
+      saving={false}
+      onDraftChange={setDraft}
+      onBeginEditing={() => setEditing(true)}
+      onSave={() => {
+        onSave(draft);
+        setEditing(false);
+      }}
+      onOpenLink={() => false}
+      keyboardVerticalOffset={headerHeight}
+    />
+  );
 }
 
 function Preview() {
   const scheme = useColorScheme().colorScheme;
   const [loaded, setLoaded] = React.useState(false);
   const [files, setFiles] = React.useState(fixture);
-  const [opened, setOpened] = React.useState<VaultFile | null>(null);
-  const [editing, setEditing] = React.useState(false);
-  const [draft, setDraft] = React.useState(sample);
-  const [body, setBody] = React.useState(sample);
+  const [contents, setContents] = React.useState<Record<string, string>>({});
+  const [drawerOpen, setDrawerOpen] = React.useState(false);
+  const [drawerPath, setDrawerPath] = React.useState<string>();
   React.useEffect(() => {
     void Font.loadAsync(FONT_ASSETS).finally(() => {
       setLoaded(true);
@@ -72,15 +108,10 @@ function Preview() {
       Alert.alert('Attachment', 'Native preview is tested separately.');
       return;
     }
-    const text =
-      file.title === 'Japan itinerary'
-        ? sample
-        : '# ' + file.title + '\n\nA place to think on paper.\n';
-    setDraft(text);
-    setBody(text);
-    setEditing(false);
-    setOpened(file);
-    navigation.navigate('Document');
+    if (navigation.getCurrentRoute()?.name === 'Document') {
+      if (file.path !== drawerPath)
+        navigation.dispatch(StackActions.replace('Document', { path: file.path }));
+    } else navigation.navigate('Document', { path: file.path });
   }
   if (!loaded) return <ActivityIndicator />;
   return (
@@ -89,7 +120,14 @@ function Preview() {
         screenOptions={{
           ...LARGE_TITLE_SCREEN_OPTIONS,
           title: 'Notes',
-          headerRight: () => <UserMenu />,
+          headerRight: () => (
+            <NotesHeaderActions
+              onOpenFiles={() => {
+                setDrawerPath(undefined);
+                setDrawerOpen(true);
+              }}
+            />
+          ),
         }}>
         <Stack.Screen name="Notes">
           {() => (
@@ -116,28 +154,42 @@ function Preview() {
         </Stack.Screen>
         <Stack.Screen
           name="Document"
-          options={{ headerLargeTitle: false, headerTransparent: false }}>
-          {() =>
-            opened && (
-              <PreviewDocument
-                path={opened.path}
-                body={body}
-                draft={draft}
-                editing={editing}
-                dirty={editing && draft !== body}
-                saving={false}
-                onDraftChange={setDraft}
-                onBeginEditing={() => setEditing(true)}
-                onSave={() => {
-                  setBody(draft);
-                  setEditing(false);
+          options={({ route }) => ({
+            headerLargeTitle: false,
+            headerTransparent: false,
+            headerRight: () => (
+              <NotesHeaderActions
+                showAppearance
+                onOpenFiles={() => {
+                  setDrawerPath(route.params.path);
+                  setDrawerOpen(true);
                 }}
-                onOpenLink={() => false}
               />
-            )
-          }
+            ),
+          })}>
+          {({ route }) => (
+            <PreviewDocument
+              key={route.params.path}
+              path={route.params.path}
+              content={contents[route.params.path] ?? initialContent(route.params.path)}
+              onSave={(content) =>
+                setContents((previous) => ({ ...previous, [route.params.path]: content }))
+              }
+            />
+          )}
         </Stack.Screen>
       </Stack.Navigator>
+      <VaultFileDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        onOpen={open}
+        currentPath={drawerPath}
+        files={files}
+        cloud
+        loading={false}
+        refreshing={false}
+        onRefresh={() => {}}
+      />
     </NavigationContainer>
   );
 }

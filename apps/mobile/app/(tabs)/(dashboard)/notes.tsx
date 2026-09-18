@@ -1,7 +1,8 @@
 import * as React from 'react';
 import { Alert } from 'react-native';
 import { Stack, useRouter, type Href } from 'expo-router';
-import { UserMenu } from '@/components/user-menu';
+import { NotesHeaderActions } from '@/components/native/notes-header-actions';
+import { VaultFileDrawer } from '@/components/native/vault-file-drawer';
 import { useChromeInsets } from '@/components/tabbar/chrome';
 import { VaultBrowser } from '@/components/native/vault-browser';
 import { useVaultFiles, useImportVaultFiles, useWriteNote } from '@/hooks/useNotes';
@@ -13,6 +14,7 @@ export default function NotesScreen() {
   const importer = useImportVaultFiles();
   const writer = useWriteNote();
   const [opening, setOpening] = React.useState<string>();
+  const [drawerOpen, setDrawerOpen] = React.useState(false);
   const chrome = useChromeInsets();
 
   async function present(file: VaultFile, action: 'preview' | 'export') {
@@ -73,7 +75,7 @@ export default function NotesScreen() {
       <Stack.Screen
         options={{
           title: 'Notes',
-          headerRight: () => <UserMenu />,
+          headerRight: () => <NotesHeaderActions onOpenFiles={() => setDrawerOpen(true)} />,
         }}
       />
       <VaultBrowser
@@ -107,6 +109,19 @@ export default function NotesScreen() {
               }
             : undefined
         }
+      />
+      <VaultFileDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        onOpen={open}
+        files={files.data ?? []}
+        cloud={notesBackend.storage === 'icloud'}
+        loading={files.isLoading}
+        error={files.error?.message}
+        refreshing={files.isRefetching}
+        onRefresh={() => {
+          void files.refetch();
+        }}
       />
     </>
   );

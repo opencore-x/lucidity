@@ -17,11 +17,16 @@ read directly; this did not install or update dependencies.
 ## Experience
 
 - Navigation and the screen header say **Notes**. The browser inherits the app's
-  shared large title, which collapses to the center on scroll. The shared avatar
-  menu sits at the top right, including its Light Mode / Dark Mode action. The
-  document editor keeps a compact header and has the same avatar menu.
+  shared large title, which collapses to the center on scroll. The top-right
+  sidebar icon opens a file drawer from the right on both Notes screens. The
+  compact Markdown header also has a sun/moon button using the app's shared theme.
   The workspace row shows
   **Lucidity**, its storage location, New note and an overflow menu.
+- The drawer searches names and paths, expands nested folders, highlights the
+  current file and opens its parent folders. It closes before opening a selected
+  file or attachment. Switching Markdown documents replaces the current editor;
+  unsaved changes retain the same Keep editing / Discard guard as back navigation.
+  Close, backdrop and Android back dismiss it; reduced motion skips the slide.
 - **Files** is an expandable folder tree, with folders first, file names and
   visible `.md` extensions. Attachments remain alongside notes in their folders.
 - **Recent** shows the 50 most recently modified Markdown files with parent
@@ -55,7 +60,8 @@ the implemented correction.
 | Low | Visual hierarchy | Multiple prominent filled surfaces and trust messages | Neutral surfaces, structural dividers, quiet accent and secondary privacy details | Reserve visual emphasis for the active folder and content |
 | Low | Editing layout | Save changed the filename row's height; keyboard review found a toolbar gap | Stable row height, navigation-derived keyboard offset and safe-area padding | Keep content stable and tools reachable while typing |
 | Low | Text details | Generic file rows and weak Markdown styling | Monospaced extensions/source, stronger reading hierarchy and visible links | Reinforce the portable-file/editor model |
-| Low | Header consistency | Compact browser title; preview showed a separate appearance button | Shared collapsing large title and real avatar menu in the preview and app | Match navigation and appearance controls elsewhere in Lucidity |
+| Low | Header consistency | Compact browser title and profile menu | Shared collapsing title; file drawer on the right; sun/moon beside it in Markdown | Keep file navigation and appearance accessible while reading or editing |
+| Medium | Switching files | Return to the main browser to find another note | Searchable drawer with current-file highlight and guarded editor replacement | Browse the vault without losing drafts or adding a long back stack |
 
 Existing DM Sans fonts and Lucide icons are retained. Regular icons use 1.5-point
 strokes; selected/semibold controls use 2 where appropriate. The Read/Edit control
@@ -67,12 +73,10 @@ vertical hit slop to their 38-point visible surfaces.
 
 ## Verification and evidence
 
-The isolated fixture uses the **same VaultBrowser and NoteDocument components**
-as production, with synthetic in-memory notes. The preview now uses the real
-native stack, shared header settings and **UserMenu**, replacing its earlier
-custom header/theme button. Only UserMenu's account/query/router hooks are
-substituted by the isolated Metro config; account actions are inert and its
-appearance action remains real. It does not access an account or Ankit's vault.
+The isolated fixture uses the **same browser, editor, drawer, file rows, header
+actions and unsaved-navigation guard** as production, with synthetic in-memory
+notes and a real native stack. Appearance changes use the real theme hook. The
+previous avatar fixture is removed. It does not access an account or Ankit's vault.
 
 - Mobile TypeScript and formatting checks passed.
 - 16 focused TypeScript/plugin tests passed, covering the file tree, Markdown
@@ -80,9 +84,15 @@ appearance action remains real. It does not access an account or Ankit's vault.
 - Simulator XCTest passed folder expansion, opening a note, source editing,
   formatting, unsaved Read/Edit round-trip, Save, privacy, search, create and
   Recent. It also checks keyboard visibility and toolbar placement.
-- Header follow-up: both simulator workflows pass with native navigation
-  (2 tests, 0 failures). Verified large-title collapse/centering and selecting
-  Light Mode from the shared avatar menu; refreshed the screenshots below.
+- Drawer follow-up: mobile TypeScript and 8 relevant tree/Markdown tests pass.
+  Browser/editor/theme and header-collapse simulator scenarios pass. The new
+  drawer scenario also passes: right-edge placement, nested expansion, search,
+  selection highlight, light mode, backdrop dismissal, Keep editing preserving
+  the draft, Discard opening the next file, and Back returning to the browser.
+  The first drawer run had an ambiguous test selector matching the obscured page;
+  scoped it to the drawer and reran successfully (35.262 seconds, 0 failures).
+  Artifacts: `/private/tmp/lucidity-notes-drawer-ui.xcresult` and
+  `/private/tmp/lucidity-notes-drawer-focused.xcresult`.
 - Reviewed dark/light browsing and reading, source editing with and without the
   software keyboard, search, Recent and Storage & privacy screenshots.
 - Production iOS Metro export passed. No new native module or dependency was
@@ -96,7 +106,10 @@ Saved synthetic previews:
 - [Reading view](assets/notes-workspace-2026-09-18/reading-dark.png)
 - [Light appearance](assets/notes-workspace-2026-09-18/files-light.png)
 - [Collapsed header](assets/notes-workspace-2026-09-18/header-collapsed.png)
-- [Shared avatar menu](assets/notes-workspace-2026-09-18/account-menu.png)
+- [Right-side drawer](assets/notes-workspace-2026-09-18/drawer-dark.png)
+- [Current file in its folder](assets/notes-workspace-2026-09-18/drawer-current-file.png)
+- [Light drawer](assets/notes-workspace-2026-09-18/drawer-light.png)
+- [Markdown header controls](assets/notes-workspace-2026-09-18/reading-light.png)
 
 The fixture's import/export/attachment callbacks are placeholders. These UI tests
 do not prove native document operations, real iCloud sync, the authenticated

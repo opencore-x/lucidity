@@ -11,11 +11,6 @@ config.server.rewriteRequestUrl = (url) => {
 };
 const resolve = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, name, platform) => {
-  if (
-    context.originModulePath.endsWith('/components/user-menu.tsx') &&
-    ['@clerk/clerk-expo', 'expo-router', '@/hooks/useMe', '@/hooks/useNotifications'].includes(name)
-  )
-    return { type: 'sourceFile', filePath: path.join(__dirname, 'account-fixture.ts') };
   if (name === 'expo-router/entry')
     return { type: 'sourceFile', filePath: path.join(__dirname, 'index.tsx') };
   return resolve(context, name, platform);
