@@ -23,11 +23,22 @@ Implementation branch: `feat/native-quick-capture`, isolated worktree `/private/
 
 The broader API suite passed 194/195 tests initially. The unchanged stale-request reminder test hit a timing-sensitive assertion; its entire test file passed on rerun (73/73). No reminder code was changed.
 
-## Release and physical acceptance still pending
+## Local iPhone testing — 19 September 2026
 
-The API migration has only been applied to a disposable local test database. This branch has not been deployed or installed as a full Lucidity binary on the user's phone.
+- Applied migration `0040_native_quick_capture` to the Neon database configured by this worktree's `.env`; verified both new tables.
+- Stopped the previous checkout's API/Metro and started this worktree's API on **3001** and Metro on **8081**. Phone API URL: `http://mac-mini.local:3001`.
+- Ran the existing `luc-ios` helper locally. The full build exposed Swift import visibility differing from Expo's generated provider; the intent now explicitly uses `internal import QuickCapture`.
+- Full signed iPhone build succeeded with zero errors/warnings. Installed and launched **0.2.5 (1287)** on Ankit's iPhone 14 Pro. The actual app contains the Add Task metadata and the intended local API URL.
+- Existing normal sign-in automatically enrolled a native capability: `PUT /api/quick-capture/credential` returned 200 and one active credential was verified. No manual API token was needed.
+- Swift tests passed again (10/10). The iOS Metro bundle returned HTTP 200 and normal app API requests succeeded.
 
-After API rollout and a new iOS build:
+The two development servers are intentionally left running. From this worktree, use `pnpm dev:api` and `APP_ENV=development pnpm --filter @lucidity/mobile exec expo start --host lan --port 8081`; `luc-ios --no-bundler` can rebuild/install while Metro is already running.
+
+## Remaining release and Siri acceptance
+
+Production API deployment, store distribution and full end-to-end Siri/lock-screen acceptance remain. GitHub CI could not start because of an account payment/spending-limit block. The configured development API database is migrated; verify any other database target before its release.
+
+With the installed local build:
 
 1. Sign in with Google, Apple or email. Confirm **Lucidity → Add Task** is visible in Shortcuts without generating an API key.
 2. Run it with the app closed; verify one task in the personal Inbox.
