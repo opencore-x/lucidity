@@ -26,6 +26,8 @@ export function VaultFileDrawer({
   open,
   onClose,
   onOpen,
+  onDelete,
+  busy = false,
   files,
   currentPath,
   cloud,
@@ -37,6 +39,8 @@ export function VaultFileDrawer({
   open: boolean;
   onClose(): void;
   onOpen(file: VaultFile): void;
+  onDelete?(file: VaultFile): void;
+  busy?: boolean;
   files: VaultFile[];
   currentPath?: string;
   cloud: boolean;
@@ -58,15 +62,18 @@ export function VaultFileDrawer({
   const [query, setQuery] = React.useState('');
   const [expanded, setExpanded] = React.useState<Set<string>>(() => new Set());
   const progress = React.useRef(new Animated.Value(open ? 1 : 0)).current;
-  const selected = React.useRef<VaultFile | undefined>(undefined);
+  const selected = React.useRef<{ file: VaultFile; action: 'open' | 'delete' } | undefined>(
+    undefined
+  );
 
   // Present the selected file only after the native modal has gone away. In
   // particular, QuickLook must not try to present over a dismissing drawer.
   const finishClose = React.useCallback(() => {
-    const file = selected.current;
+    const selection = selected.current;
     selected.current = undefined;
-    if (file) onOpen(file);
-  }, [onOpen]);
+    if (selection?.action === 'delete') onDelete?.(selection.file);
+    else if (selection) onOpen(selection.file);
+  }, [onOpen, onDelete]);
   const finishRef = React.useRef(finishClose);
   finishRef.current = finishClose;
   React.useEffect(() => {
@@ -252,10 +259,19 @@ export function VaultFileDrawer({
                   expanded={expanded.has(item.path)}
                   selected={item.path === currentPath}
                   showPath={!!query.trim()}
+                  disabled={busy}
+                  onDelete={
+                    item.kind === 'note' && onDelete
+                      ? () => {
+                          selected.current = { file: item, action: 'delete' };
+                          onClose();
+                        }
+                      : undefined
+                  }
                   onPress={() => {
                     if (item.kind === 'folder') toggle(item.path);
                     else {
-                      selected.current = item;
+                      selected.current = { file: item, action: 'open' };
                       onClose();
                     }
                   }}

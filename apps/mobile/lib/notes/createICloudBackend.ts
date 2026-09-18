@@ -12,6 +12,8 @@ export interface NativeVault {
   importDocuments(folder: string): Promise<VaultImportResult[]>;
   presentDocument(path: string, share: boolean): Promise<void>;
   read(path: string): Promise<VaultNote>;
+  /** Optional for compatibility with older installed native clients. */
+  remove?(path: string, revision: string): Promise<boolean>;
   write(
     path: string,
     content: string,
@@ -68,6 +70,13 @@ export function createICloudBackend(native: NativeVault | null): NotesBackend {
       const note = await module().read(path);
       const { data, body } = parseFrontmatter(note.content);
       return { ...note, title: noteTitle(note.content, filename(path)), frontmatter: data, body };
+    },
+    async remove(path, expectedRevision) {
+      const vault = module();
+      if (!vault.remove)
+        throw new Error('Install the latest native Lucidity build to delete notes.');
+      if (!expectedRevision) throw new Error('Reopen this note before deleting it.');
+      await vault.remove(path, expectedRevision);
     },
     async write(path, content, mode = 'create', expectedRevision) {
       const entry = await module().write(path, content, mode, expectedRevision ?? null);

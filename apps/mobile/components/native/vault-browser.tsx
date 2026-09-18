@@ -50,6 +50,7 @@ export interface VaultBrowserProps {
   onCreate(path: string, title: string): Promise<void>;
   onImport?: (folder: string) => void;
   onExport?: (file: VaultFile) => void;
+  onDelete?: (file: VaultFile) => void;
 }
 
 export function VaultBrowser(props: VaultBrowserProps) {
@@ -66,6 +67,7 @@ export function VaultBrowser(props: VaultBrowserProps) {
     onCreate,
     onImport,
     onExport,
+    onDelete,
   } = props;
   const colors = useThemeColors();
   const dark = useColorScheme().colorScheme === 'dark';
@@ -166,6 +168,7 @@ export function VaultBrowser(props: VaultBrowserProps) {
         opening={opening === item.path}
         onPress={() => (item.kind === 'folder' ? toggleFolder(item.path) : onOpen(item))}
         onExport={item.kind !== 'folder' && onExport ? () => onExport(item) : undefined}
+        onDelete={item.kind === 'note' && onDelete ? () => onDelete(item) : undefined}
       />
     );
   }

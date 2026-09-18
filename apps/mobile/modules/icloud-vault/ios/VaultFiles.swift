@@ -143,6 +143,23 @@ struct VaultFiles {
     ]
   }
 
+  /// Explicit user deletion of one Markdown file. Never accepts directories or
+  /// deletes parents/attachments, and never runs during reset or account changes.
+  func remove(_ path: String, expectedRevision: String) throws {
+    let url = try resolve(path)
+    try downloadIfNeeded(url)
+    try coordinate(url, writing: true, deleting: true) { coordinatedURL in
+      _ = try resolve(path)
+      let data = try noteData(coordinatedURL) // Rejects directories, including *.md folders.
+      let values = try coordinatedURL.resourceValues(forKeys: [.ubiquitousItemHasUnresolvedConflictsKey])
+      guard values.ubiquitousItemHasUnresolvedConflicts != true else { throw VaultFailure.conflict }
+      guard expectedRevision == revision(data) else { throw VaultFailure.changed }
+      _ = try resolve(path)
+      try validateSession()
+      try manager.removeItem(at: coordinatedURL)
+    }
+  }
+
   /// Combine metadata-query URLs (including cloud placeholders) with newly
   /// created local files which may not yet have entered the metadata index.
   func list(metadataURLs: [URL], limit: Int, markdownOnly: Bool = true) throws -> [[String: Any]] {
@@ -279,7 +296,7 @@ struct VaultFiles {
     throw VaultFailure.downloading
   }
 
-  private func coordinate<T>(_ url: URL, writing: Bool, action: (URL) throws -> T) throws -> T {
+  private func coordinate<T>(_ url: URL, writing: Bool, deleting: Bool = false, action: (URL) throws -> T) throws -> T {
     try validateSession()
     var coordinationError: NSError?
     var result: Result<T, Error>?
@@ -288,7 +305,7 @@ struct VaultFiles {
     }
     let coordinator = NSFileCoordinator()
     if writing {
-      coordinator.coordinate(writingItemAt: url, options: [], error: &coordinationError, byAccessor: accessor)
+      coordinator.coordinate(writingItemAt: url, options: deleting ? .forDeleting : [], error: &coordinationError, byAccessor: accessor)
     } else {
       coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinationError, byAccessor: accessor)
     }

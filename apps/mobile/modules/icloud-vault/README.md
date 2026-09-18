@@ -6,7 +6,7 @@ Implementation status and product decisions: [tracking document](../../../../doc
 ## Rollout
 
 `LUCIDITY_ICLOUD_VAULT=1` at Expo config/prebuild **and** bundle time enables the
-entitlements and the iOS backend. The validation runtime is `3-icloud`; the
+entitlements and the iOS backend. The validation runtime is `4-icloud`; the
 ordinary build remains on the existing local notes backend with runtime `3`.
 Native changes require a rebuild. Do not enable general rollout before the
 signed device tests pass. Existing sandbox notes are preserved but not yet
@@ -24,6 +24,10 @@ copied into iCloud by this implementation.
   can save the draft as a separate note. Full conflict-version resolution is
   still tracked by #180.
 - Account changes clear note queries; in-flight operations check account identity.
+- Explicit Delete removes one confirmed Markdown note with a coordinated
+  `.forDeleting` operation and matching account/content revision. It rejects
+  stale revisions, conflicts, directories and unsafe paths; parent folders and
+  attachments stay intact. App removal, reset and sign-out never call this action.
 - No remote API, telemetry, vault reset, recursive deletion, or uninstall cleanup.
 - No first-run seed in the cloud directory. Reopening an existing vault only
   discovers its files.

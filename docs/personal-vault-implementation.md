@@ -53,6 +53,43 @@ Cloud survival covers uploaded files, not changes that never reached iCloud.
 
 ## Current checkpoint
 
+### Floating controls, Delete and AI approval — 18 September, 16:33 IST
+
+Ankit approved #451's inline AI interaction and explicitly deferred implementation.
+The task description/comment and `notes-ai-editor.md` now record that approval.
+
+Notes now offers Delete on long press in both browser and file drawer. The shared
+deletion hook reads a revision before showing a file-specific confirmation, then
+removes only that note. Native Swift coordinates with `.forDeleting`, refuses
+stale/account-mismatched revisions, conflicts, directories and unsafe paths, and
+never removes parent folders or attachments. An open dirty note must be saved or
+discarded first. No removal hooks were added to app reset, sign-out or uninstall.
+Older native binaries report that an updated build is needed. The sandbox backend
+also supports single-note deletion with a content revision check.
+
+Read/Edit retains its style but floats at the bottom right, 12 points above the
+footer. Save sits beside it while editing; both move above the formatting toolbar
+when the keyboard is open. The top row is gone. Footer text is 8 points lower;
+scroll padding accounts for the footer and floating controls, including long names.
+
+Validation: mobile types and formatting, 16 focused TS checks, 31 native file
+safety checks, and four simulator UI scenarios pass (120.097s). Tests cover
+confirmed/cancelled deletion from both entry points, preserved folders/attachments,
+floating placement and final-line clearance, source editing/keyboard, themes,
+long filenames and unsaved navigation. Reviewed and refreshed synthetic screenshots.
+No real user vault files were deleted or edited.
+
+Signed iCloud Debug build succeeded and was installed **in place** on Ankit's
+iPhone at 16:33, with version 0.2.5 (1286), runtime `4-icloud`, embedded iCloud
+storage and the new removal method. API and phone Metro remain on 3001/8081.
+Automatic launch at 16:34 was refused because the phone was locked; open
+Lucidity after unlocking. Installation succeeded independently of that refusal.
+Artifacts: `/private/tmp/lucidity-notes-delete-build.log`,
+`/private/tmp/lucidity-notes-delete-install.json`,
+`/private/tmp/lucidity-notes-floating-ui.xcresult`,
+`/private/tmp/lucidity-note-delete-native.log`. This does not claim physical
+iCloud deletion propagation or close the existing vault release gates.
+
 ### AI interaction clarification — 18 September
 
 Ankit clarified #451's UI: seamless inline text/paragraph edits and whole-note

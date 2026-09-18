@@ -30,7 +30,7 @@ function seedWelcome(dir: Directory): void {
         'These are plain `.md` files in your local vault — the same files Claude can read and edit.\n\n' +
         '- Tap a note to open it\n' +
         '- Markdown renders here\n' +
-        '- Once iCloud is set up, this becomes your synced **Lucidity** vault\n',
+        '- Once iCloud is set up, this becomes your synced **Lucidity** vault\n'
     );
   } catch {
     // seeding is best-effort
@@ -92,10 +92,19 @@ export const sandboxBackend: NotesBackend = {
       path,
       title: noteTitle(content, file.name),
       modifiedAt: file.lastModified ?? 0,
+      revision: file.md5 ?? undefined,
       frontmatter: data,
       body,
       content,
     };
+  },
+
+  async remove(path, expectedRevision) {
+    const file = fileFor(path);
+    if (!file.exists) throw new Error('This note is no longer on this device.');
+    if (!expectedRevision || file.md5 !== expectedRevision)
+      throw new Error('This note changed. Reopen it before deleting it.');
+    file.delete();
   },
 
   async write(path, content, mode: WriteMode = 'create') {
@@ -124,7 +133,9 @@ export const sandboxBackend: NotesBackend = {
     const count = content.split(oldString).length - 1;
     if (count === 0) throw new Error('old text not found in note');
     if (!replaceAll && count > 1) throw new Error('old text is not unique; add more context');
-    const next = replaceAll ? content.split(oldString).join(newString) : content.replace(oldString, newString);
+    const next = replaceAll
+      ? content.split(oldString).join(newString)
+      : content.replace(oldString, newString);
     file.write(next);
     return summarize(file, path);
   },

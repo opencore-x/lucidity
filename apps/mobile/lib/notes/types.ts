@@ -50,6 +50,8 @@ export interface NotesBackend {
   presentDocument?(path: string, action: 'preview' | 'export'): Promise<void>;
   list(opts?: { limit?: number }): Promise<NoteSummary[]>;
   read(path: string): Promise<NoteContent>;
+  /** Explicit single-note deletion; revision must match the note being confirmed. */
+  remove(path: string, expectedRevision: string): Promise<void>;
   /** `create` (default) refuses to clobber; `append` adds to the end; `overwrite` replaces. */
   write(
     path: string,

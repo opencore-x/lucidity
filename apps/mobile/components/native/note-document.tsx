@@ -65,7 +65,8 @@ export function NoteDocument(props: NoteDocumentProps) {
   const input = React.useRef<TextInput>(null);
   const blurTarget = React.useRef<View>(null);
   const [footerHeight, setFooterHeight] = React.useState(72);
-  const footerBottom = Math.max(12, safe.bottom - 12);
+  const footerBottom = Math.max(8, safe.bottom - 20);
+  const [controlsHeight, setControlsHeight] = React.useState(44);
   React.useEffect(() => {
     const show = Keyboard.addListener(
       Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
@@ -123,7 +124,8 @@ export function NoteDocument(props: NoteDocumentProps) {
           fontSize: 15,
           lineHeight: 25,
           padding: 22,
-          paddingTop: 24,
+          paddingTop: 16,
+          paddingBottom: controlsHeight + 32,
           textAlignVertical: 'top',
         }}
       />
@@ -136,7 +138,7 @@ export function NoteDocument(props: NoteDocumentProps) {
         contentContainerStyle={{
           padding: 24,
           paddingTop: 12,
-          paddingBottom: footerHeight + 20,
+          paddingBottom: footerHeight + controlsHeight + 36,
           maxWidth: 720,
           width: '100%',
           alignSelf: 'center',
@@ -253,108 +255,119 @@ export function NoteDocument(props: NoteDocumentProps) {
       style={{ flex: 1, backgroundColor: colors.background }}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={props.keyboardVerticalOffset ?? 0}>
-      <View
-        testID="note-controls"
-        style={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 8 }}>
+      <View style={{ flex: 1 }}>
+        {Platform.OS === 'android' ? (
+          <BlurTargetView ref={blurTarget} style={{ flex: 1 }}>
+            {content}
+          </BlurTargetView>
+        ) : (
+          content
+        )}
         <View
+          testID="note-controls"
+          onLayout={(event) => setControlsHeight(event.nativeEvent.layout.height)}
           style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
+            position: 'absolute',
+            right: Math.max(20, safe.right + 16),
+            bottom: mode === 'read' ? footerHeight + 12 : 12,
           }}>
           <View
-            accessibilityRole="tablist"
             style={{
-              flexDirection: 'row',
-              padding: 3,
-              borderRadius: 11,
-              backgroundColor: surface,
+              flexDirection: 'row-reverse',
+              alignItems: 'center',
+              gap: 8,
             }}>
-            {(
-              [
-                ['read', 'Read', BookOpen],
-                ['source', 'Edit', Pencil],
-              ] as const
-            ).map(([value, title, Icon]) => (
+            <View
+              accessibilityRole="tablist"
+              style={{
+                flexDirection: 'row',
+                padding: 3,
+                borderRadius: 11,
+                backgroundColor: surface,
+                boxShadow: dark ? '0 2px 12px rgba(0,0,0,0.25)' : '0 2px 12px rgba(0,0,0,0.08)',
+              }}>
+              {(
+                [
+                  ['read', 'Read', BookOpen],
+                  ['source', 'Edit', Pencil],
+                ] as const
+              ).map(([value, title, Icon]) => (
+                <Pressable
+                  key={value}
+                  accessibilityRole="tab"
+                  accessibilityLabel={title === 'Edit' ? 'Edit Markdown' : 'Read note'}
+                  accessibilityState={{ selected: mode === value }}
+                  hitSlop={{ top: 3, bottom: 3 }}
+                  disabled={props.saving}
+                  onPress={() => {
+                    if (value === 'source') props.onBeginEditing();
+                    setMode(value);
+                  }}
+                  style={({ pressed }) => ({
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 7,
+                    minHeight: 38,
+                    paddingHorizontal: 15,
+                    borderRadius: 8,
+                    backgroundColor: mode === value ? colors.background : 'transparent',
+                    opacity: pressed ? 0.65 : 1,
+                  })}>
+                  <Icon
+                    size={14}
+                    color={mode === value ? colors.foreground : colors.mutedForeground}
+                    strokeWidth={1.5}
+                  />
+                  <Text
+                    style={{
+                      color: mode === value ? colors.foreground : colors.mutedForeground,
+                      fontFamily: FONTS.medium,
+                      fontSize: 13,
+                    }}>
+                    {title}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            {props.editing && (
               <Pressable
-                key={value}
-                accessibilityRole="tab"
-                accessibilityLabel={title === 'Edit' ? 'Edit Markdown' : 'Read note'}
-                accessibilityState={{ selected: mode === value }}
-                hitSlop={{ top: 3, bottom: 3 }}
+                accessibilityRole="button"
+                accessibilityLabel="Save note"
                 disabled={props.saving}
-                onPress={() => {
-                  if (value === 'source') props.onBeginEditing();
-                  setMode(value);
-                }}
+                onPress={props.onSave}
                 style={({ pressed }) => ({
+                  minWidth: 68,
+                  minHeight: 44,
+                  paddingHorizontal: 10,
                   flexDirection: 'row',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: 7,
-                  minHeight: 38,
-                  paddingHorizontal: 15,
-                  borderRadius: 8,
-                  backgroundColor: mode === value ? colors.background : 'transparent',
-                  opacity: pressed ? 0.65 : 1,
+                  gap: 5,
+                  borderRadius: 9,
+                  backgroundColor: surface,
+                  opacity: pressed || props.saving ? 0.6 : 1,
                 })}>
-                <Icon
-                  size={14}
-                  color={mode === value ? colors.foreground : colors.mutedForeground}
-                  strokeWidth={1.5}
-                />
-                <Text
-                  style={{
-                    color: mode === value ? colors.foreground : colors.mutedForeground,
-                    fontFamily: FONTS.medium,
-                    fontSize: 13,
-                  }}>
-                  {title}
-                </Text>
+                {props.saving ? (
+                  <ActivityIndicator color={accent} />
+                ) : (
+                  <>
+                    <Check size={16} color={colors.foreground} strokeWidth={2} />
+                    <Text
+                      style={{
+                        color: colors.foreground,
+                        fontFamily: FONTS.semibold,
+                        fontSize: 13,
+                      }}>
+                      Save
+                    </Text>
+                  </>
+                )}
               </Pressable>
-            ))}
+            )}
           </View>
-          {props.editing && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Save note"
-              disabled={props.saving}
-              onPress={props.onSave}
-              style={({ pressed }) => ({
-                minWidth: 68,
-                minHeight: 44,
-                paddingHorizontal: 10,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 5,
-                borderRadius: 9,
-                backgroundColor: surface,
-                opacity: pressed || props.saving ? 0.6 : 1,
-              })}>
-              {props.saving ? (
-                <ActivityIndicator color={accent} />
-              ) : (
-                <>
-                  <Check size={16} color={colors.foreground} strokeWidth={2} />
-                  <Text
-                    style={{ color: colors.foreground, fontFamily: FONTS.semibold, fontSize: 13 }}>
-                    Save
-                  </Text>
-                </>
-              )}
-            </Pressable>
-          )}
         </View>
       </View>
-      {Platform.OS === 'android' ? (
-        <BlurTargetView ref={blurTarget} style={{ flex: 1 }}>
-          {content}
-        </BlurTargetView>
-      ) : (
-        content
-      )}
       <View
         testID="note-footer"
         onLayout={(event) => {
@@ -365,7 +378,7 @@ export function NoteDocument(props: NoteDocumentProps) {
             ? { position: 'absolute' as const, bottom: 0, left: 0, right: 0 }
             : {}),
           paddingHorizontal: mode === 'source' ? 16 : Math.max(24, safe.left + 24, safe.right + 24),
-          paddingTop: mode === 'read' ? 18 : 4,
+          paddingTop: mode === 'read' ? 24 : 4,
           paddingBottom: mode === 'source' && keyboardUp ? 4 : footerBottom,
         }}>
         <MaskedView

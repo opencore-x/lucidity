@@ -35,12 +35,17 @@ expandable file explorer and a Markdown Read/Edit workspace; vault marketing is
 deferred. The Notes avatar has been replaced by a right-side file drawer icon;
 the drawer also contains the sun/moon theme action. An open note uses a compact,
 truncated filename in its header and a lower blurred footer with the full filename
-and folder; the separate top identity row is removed. Nested folders, search,
+and folder. Read/Edit floats at the bottom right above the footer, with Save
+beside it while editing; there is no top control row. Long-press Delete is
+implemented for notes in the browser and drawer, with a confirmed native
+single-file deletion that preserves folders and attachments. It requires the
+new native build installed on 18 September at 16:33. Nested folders, search,
 current-file selection and unsaved-draft protection are implemented and tested.
 Notes AI is planned separately in **#451**: inline text/paragraph edits and
 contextual answers, with a compact prompt instead of the full chat interface.
 Reuse input/transport pieces, with Undo and the existing Save action. Ankit delegated this saving
-choice to Codex. Read [the AI editor plan](notes-ai-editor.md); it is not implemented.
+choice to Codex and approved the inline interaction for later implementation.
+Read [the AI editor plan](notes-ai-editor.md); it is not implemented.
 Journal #450 remains a documented feasibility/migration plan, with no data moved.
 Read [the Notes design review](notes-workspace-design.md) for the current
 presentation, skill references, screenshots and simulator validation scope.

@@ -77,6 +77,30 @@ enum VaultFilesTests {
     let onlyNotes = try vault.list(metadataURLs: [], limit: 100)
     precondition(onlyNotes.count == 1)
     checks += 1
+    _ = try vault.write("Travel/Delete me.md", content: "Disposable", mode: "create", expectedRevision: nil)
+    let beforeDelete = try vault.read("Travel/Delete me.md")
+    let oldRevision = beforeDelete["revision"] as! String
+    _ = try vault.write("Travel/Delete me.md", content: "Later edit", mode: "append", expectedRevision: nil)
+    try expect(.changed) { try vault.remove("Travel/Delete me.md", expectedRevision: oldRevision) }
+    let deleting = try vault.read("Travel/Delete me.md")
+    let deleteRevision = deleting["revision"] as! String
+    try expect(.changed) { try vault.remove("Travel/Delete me.md", expectedRevision: "") }
+    try expect(.changed) { try reopened.remove("Travel/Delete me.md", expectedRevision: deleteRevision) }
+    try expect(.changed) { try changingAccount.remove("Travel/Delete me.md", expectedRevision: deleteRevision) }
+    try expect(.invalidPath) { try vault.remove("../outside.md", expectedRevision: deleteRevision) }
+    try expect(.invalidPath) { try vault.remove("linked/escape.md", expectedRevision: deleteRevision) }
+    try expect(.invalidPath) { try vault.remove("Travel/ticket.pdf", expectedRevision: deleteRevision) }
+    _ = try vault.write("Folder.md/Keep.md", content: "Keep", mode: "create", expectedRevision: nil)
+    try expect(.invalidPath) { try vault.remove("Folder.md", expectedRevision: deleteRevision) }
+    try vault.remove("Travel/Delete me.md", expectedRevision: deleteRevision)
+    precondition(!manager.fileExists(atPath: root.appendingPathComponent("Travel/Delete me.md").path))
+    precondition(manager.fileExists(atPath: root.appendingPathComponent("Travel").path))
+    precondition(manager.fileExists(atPath: root.appendingPathComponent("Folder.md/Keep.md").path))
+    let remainingAttachment = try Data(contentsOf: root.appendingPathComponent("Travel/ticket.pdf"))
+    let remainingNote = try vault.read("Travel/Japan.md")
+    precondition(remainingAttachment == document)
+    precondition(remainingNote["content"] as? String == "Both edits\n")
+    checks += 1
     print("VaultFiles: \(checks) safety checks passed")
   }
 }

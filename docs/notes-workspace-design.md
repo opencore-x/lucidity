@@ -34,9 +34,13 @@ read directly; this did not install or update dependencies.
   folder context. Search matches names and paths throughout the vault.
 - Expanding a folder selects it as the destination for New note and Import.
   The new-note sheet names that destination. Collapse folders resets it.
-- A document has one compact **Read / Edit / Save** row. Its full Markdown filename,
+- The existing **Read / Edit** control floats at the bottom right, 12 points above
+  the footer; Save sits beside it while editing. There is no top control row.
+  With the keyboard open, the controls float above the formatting toolbar.
+  Its full Markdown filename,
   note icon and folder subtitle sit lower in a translucent, softly blurred footer.
-  Content scrolls beneath it; measured padding lets the last lines scroll clear.
+  Footer text is another 8 points lower. Content scrolls beneath the controls
+  and footer; measured padding lets the last lines scroll clear of both.
   Long filenames wrap in the footer; edge and home-indicator clearance is retained.
   Edit exposes plain Markdown in a monospaced editor. The toolbar inserts
   headings, bold text, bullet lists, links and inline code at the selection.
@@ -44,7 +48,11 @@ read directly; this did not install or update dependencies.
   Save remains explicit. Existing revision checks, conflict handling and the
   unsaved-navigation guard stay in the production route.
 - **Import files** and **Storage & privacy** are secondary overflow actions.
-  Existing file export remains available by long press. Normal iCloud syncing
+  File export remains available by long press in the browser. Notes also expose
+  **Delete** in the browser and drawer, followed by a confirmation naming the
+  file and the iCloud/device scope. Deletion uses the confirmed revision, preserves
+  folders and attachments, and refreshes the list after success. An open dirty
+  note must be saved or discarded before deletion. Normal iCloud syncing
   stays quiet; actionable opening, upload and save failures still surface.
 
 The editor is a Markdown source editor with a reading preview. Syntax coloring,
@@ -66,7 +74,7 @@ the implemented correction.
 | Low | Text details | Generic file rows and weak Markdown styling | Monospaced extensions/source, stronger reading hierarchy and visible links | Reinforce the portable-file/editor model |
 | Low | Header consistency | Compact browser title and profile menu | Shared collapsing browser title; file drawer on the right; appearance inside drawer | Keep file navigation accessible and reduce document chrome |
 | Medium | Switching files | Return to the main browser to find another note | Searchable drawer with current-file highlight and guarded editor replacement | Browse the vault without losing drafts or adding a long back stack |
-| Medium | Document space | Separate filename/folder row above Read/Edit; solid footer | Truncated navigation title, one control row, full file identity in a lower blurred footer | Give the Markdown more room and let content flow beneath the footer |
+| Medium | Document space | Separate filename/folder and Read/Edit rows; solid footer | Truncated navigation title, floating controls above the lower blurred file footer | Give the Markdown more room and let content flow beneath the controls |
 
 Existing DM Sans fonts and Lucide icons are retained. Regular icons use 1.5-point
 strokes; selected/semibold controls use 2 where appropriate. The Read/Edit control
@@ -113,6 +121,14 @@ previous avatar fixture is removed. It does not access an account or Ankit's vau
 
 Saved synthetic previews:
 
+Latest floating-controls/delete follow-up: 4 simulator scenarios pass (120.097s),
+covering browser/editor, floating position, footer clearance and long names,
+confirmed/cancelled deletion from browser and drawer, and unsaved navigation.
+Mobile types and 16 focused TS checks pass; 31 native file safety checks pass.
+The new deletion bridge also passes a signed iPhone build. UI fixture data and
+native test files are disposable; no real vault files were deleted.
+Artifact: `/private/tmp/lucidity-notes-floating-ui.xcresult`.
+
 - [Large Notes header](assets/notes-workspace-2026-09-18/header-expanded.png)
 - [Expanded file tree](assets/notes-workspace-2026-09-18/files-dark.png)
 - [Markdown source and keyboard](assets/notes-workspace-2026-09-18/editor-keyboard.png)
@@ -126,6 +142,8 @@ Saved synthetic previews:
 - [Compact document, light](assets/notes-workspace-2026-09-18/compact-reading-light.png)
 - [Long title and full filename](assets/notes-workspace-2026-09-18/long-title-light.png)
 - [Final lines clear the footer](assets/notes-workspace-2026-09-18/footer-end-clearance-dark.png)
+- [Note long-press actions](assets/notes-workspace-2026-09-18/file-actions.png)
+- [Deletion confirmation](assets/notes-workspace-2026-09-18/delete-confirmation.png)
 
 The fixture's import/export/attachment callbacks are placeholders. These UI tests
 do not prove native document operations, real iCloud sync, the authenticated
@@ -140,8 +158,8 @@ checks. The validation flag remains in place. See
 and [the separate Journal audit](journal-personal-vault.md).
 
 The requested AI composer is captured separately in [#451's plan](notes-ai-editor.md).
-Ankit delegated the saving choice: edits update the draft with Undo, and the
-existing Save action persists them. Questions only answer. No AI implementation
+Ankit approved the inline interaction for later implementation. Edits update the
+draft with Undo, and the existing Save action persists them. Questions only answer. No AI implementation
 is included in this UI pass.
 
 Review outcome for the implemented and inspected Notes design: **Approve**.

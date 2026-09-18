@@ -15,8 +15,12 @@ function fixture() {
     hasConflicts: false,
   };
   const native: NativeVault = {
-    async listDocuments() { return [entry]; },
-    async importDocuments() { return []; },
+    async listDocuments() {
+      return [entry];
+    },
+    async importDocuments() {
+      return [];
+    },
     async presentDocument() {},
     async list() {
       return [entry];
@@ -94,4 +98,29 @@ test('AI edits preserve replacement text literally, including dollar patterns', 
   const replacement = "$& $$ $` $'";
   await createICloudBackend(f.native).edit('Trips/Japan.md', 'Original', replacement);
   assert.equal(f.content, '# Trip\n' + replacement);
+});
+
+test('delete carries the confirmed revision and preserves native failures', async () => {
+  const f = fixture();
+  let removed = false;
+  f.native.remove = async (path, expected) => {
+    assert.equal(path, 'Trips/Japan.md');
+    if (expected !== 'account:1') throw new Error('changed');
+    removed = true;
+    return true;
+  };
+  const backend = createICloudBackend(f.native);
+  await assert.rejects(backend.remove('Trips/Japan.md', 'account:old'), /changed/);
+  assert.equal(removed, false);
+  await backend.remove('Trips/Japan.md', 'account:1');
+  assert.equal(removed, true);
+});
+
+test('delete on older native clients reports the required build instead of falling back', async () => {
+  const f = fixture();
+  await assert.rejects(
+    createICloudBackend(f.native).remove('Trips/Japan.md', 'account:1'),
+    /latest native/
+  );
+  assert.equal(f.content, '# Trip\nOriginal');
 });

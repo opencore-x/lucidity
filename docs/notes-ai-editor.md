@@ -2,22 +2,24 @@
 
 18 September 2026 · Lucidity **#451**
 (`01a0b38a-94a2-7fae-af6f-2ff63b6c00b3`), child of #448.
-Planning only; the compact Notes UI does not implement this feature.
+Ankit approved this interaction and asked to implement it later. The task remains
+pending; the Notes UI does not implement this feature yet.
 
-## Direction and proposed interaction
+## Agreed interaction
 
 Ankit clarified that AI should work **inline in the document**, including
 paragraph replacements and whole-note changes. This replaces the earlier chat
 sheet proposal. The document remains the working surface; reuse suitable input
 and transport pieces from chat without bringing its transcript layout into Notes.
 
-Proposed phone layout: a small **Ask Lucid** control in the existing bottom
+Phone layout: a small **Ask Lucid** control in the existing bottom
 area/formatting toolbar. Selecting text exposes an Ask Lucid action; a paragraph
 action targets its whole paragraph. A compact prompt bar sits just above the
 keyboard, with the affected text kept visible. Show a quiet scope label such as
 **Selected text**, **This paragraph**, **Insert here** or **This note**. Optional
 Shorten / Fix grammar / Turn into bullets shortcuts sit beside the custom prompt.
-The exact layout is a proposal for discussion, not an implemented screen.
+This interaction is approved for later implementation; visual details can be
+refined in the editor prototype.
 
 An editing request shows progress at its target while retaining the original
 text. Once complete and validated, it updates that region in place as one undoable

@@ -13,6 +13,7 @@ export function VaultFileRow({
   opening = false,
   onPress,
   onExport,
+  onDelete,
 }: {
   item: VaultTreeRow;
   expanded?: boolean;
@@ -22,6 +23,7 @@ export function VaultFileRow({
   opening?: boolean;
   onPress(): void;
   onExport?: () => void;
+  onDelete?: () => void;
 }) {
   const colors = useThemeColors();
   const dark = useColorScheme().colorScheme === 'dark';
@@ -65,10 +67,13 @@ export function VaultFileRow({
       disabled={disabled}
       onPress={onPress}
       onLongPress={
-        onExport
+        onExport || onDelete
           ? () =>
               Alert.alert(filename, undefined, [
-                { text: 'Export a copy', onPress: onExport },
+                ...(onExport ? [{ text: 'Export a copy', onPress: onExport }] : []),
+                ...(onDelete
+                  ? [{ text: 'Delete', style: 'destructive' as const, onPress: onDelete }]
+                  : []),
                 { text: 'Cancel', style: 'cancel' },
               ])
           : undefined

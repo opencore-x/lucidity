@@ -110,6 +110,13 @@ public class ICloudVaultModule: Module {
     AsyncFunction("write") { (path: String, content: String, mode: String, revision: String?, promise: Promise) in
       self.perform(promise) { try $0.write(path, content: content, mode: mode, expectedRevision: revision) }
     }
+
+    AsyncFunction("remove") { (path: String, revision: String, promise: Promise) in
+      self.perform(promise) { files in
+        try files.remove(path, expectedRevision: revision)
+        return true
+      }
+    }
   }
 
   private func list(_ promise: Promise, limit: Int, markdownOnly: Bool) {

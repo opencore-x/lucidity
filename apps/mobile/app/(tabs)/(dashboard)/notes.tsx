@@ -7,12 +7,14 @@ import { useChromeInsets } from '@/components/tabbar/chrome';
 import { VaultBrowser } from '@/components/native/vault-browser';
 import { useVaultFiles, useImportVaultFiles, useWriteNote } from '@/hooks/useNotes';
 import { notesBackend, type VaultFile } from '@/lib/notes';
+import { useNoteDeletion } from '@/hooks/useNoteDeletion';
 
 export default function NotesScreen() {
   const router = useRouter();
   const files = useVaultFiles();
   const importer = useImportVaultFiles();
   const writer = useWriteNote();
+  const deletion = useNoteDeletion();
   const [opening, setOpening] = React.useState<string>();
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const chrome = useChromeInsets();
@@ -85,7 +87,8 @@ export default function NotesScreen() {
         error={files.error?.message}
         refreshing={files.isRefetching}
         importing={importer.isPending}
-        opening={opening}
+        opening={opening ?? deletion.deletingPath}
+        onDelete={(file) => void deletion.requestDelete(file)}
         bottomInset={chrome.bottom}
         onRefresh={() => {
           void files.refetch();
@@ -111,6 +114,8 @@ export default function NotesScreen() {
         }
       />
       <VaultFileDrawer
+        onDelete={(file) => void deletion.requestDelete(file)}
+        busy={!!deletion.deletingPath}
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         onOpen={open}

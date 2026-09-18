@@ -1,6 +1,11 @@
 import { NativeModule, requireOptionalNativeModule } from 'expo';
 
-import type { ICloudVaultModuleEvents, VaultEntry, VaultNote, VaultImportResult } from './ICloudVault.types';
+import type {
+  ICloudVaultModuleEvents,
+  VaultEntry,
+  VaultNote,
+  VaultImportResult,
+} from './ICloudVault.types';
 
 declare class ICloudVaultModule extends NativeModule<ICloudVaultModuleEvents> {
   list(limit: number): Promise<VaultEntry[]>;
@@ -8,6 +13,7 @@ declare class ICloudVaultModule extends NativeModule<ICloudVaultModuleEvents> {
   importDocuments(folder: string): Promise<VaultImportResult[]>;
   presentDocument(path: string, share: boolean): Promise<void>;
   read(path: string): Promise<VaultNote>;
+  remove(path: string, revision: string): Promise<boolean>;
   write(
     path: string,
     content: string,

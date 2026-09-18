@@ -13,8 +13,10 @@ These changes are prepared but have not shipped in a public release.
   with folders, Read/Edit, a formatting toolbar, document import/preview/export,
   and conflict-preserving saves. A right-side file drawer supports browsing while
   editing and contains the light/dark toggle. Documents use a compact filename
-  header and a lower blurred footer with file/folder details; the browser keeps
-  the shared collapsing large title.
+  header, floating Read/Edit/Save controls and a lower blurred footer with
+  file/folder details; the browser keeps the shared collapsing large title.
+  Long-press Delete removes a confirmed note while preserving its folder and
+  attachments; this action requires the updated native vault module.
   Requires an iCloud-enabled native build with runtime `4-icloud`; normal store
   builds remain on the existing storage until device acceptance is complete.
 - **iOS / Android / API (mobile 0.2.5):** Card Studio adds a free card gallery,

@@ -12,6 +12,7 @@ import { NotesHeaderActions } from '@/components/native/notes-header-actions';
 import { NoteHeaderTitle } from '@/components/native/note-header-title';
 import { VaultFileDrawer } from '@/components/native/vault-file-drawer';
 import { useUnsavedNoteGuard } from '@/hooks/useUnsavedNoteGuard';
+import { useNoteDeletion } from '@/hooks/useNoteDeletion';
 
 const ACCENT = '#0A84FF';
 
@@ -36,6 +37,20 @@ export default function NoteScreen() {
   const initialized = React.useRef(false);
   const revision = React.useRef<string | undefined>(undefined);
   const original = React.useRef('');
+  const deletion = useNoteDeletion((file) => {
+    if (file.path === path) router.back();
+  });
+
+  function deleteFile(file: VaultFile) {
+    if (file.path === path && editing && draft !== original.current) {
+      Alert.alert(
+        'This note has unsaved changes',
+        'Save your changes or leave the editor and discard them before deleting this note.'
+      );
+      return;
+    }
+    void deletion.requestDelete(file);
+  }
 
   React.useEffect(() => {
     initialized.current = false;
@@ -190,6 +205,8 @@ export default function NoteScreen() {
         ) : null}
       </View>
       <VaultFileDrawer
+        onDelete={deleteFile}
+        busy={!!deletion.deletingPath || writeNote.isPending}
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         onOpen={openFile}

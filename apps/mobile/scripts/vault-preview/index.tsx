@@ -22,6 +22,8 @@ import { NotesHeaderActions } from '../../components/native/notes-header-actions
 import { NoteHeaderTitle } from '../../components/native/note-header-title';
 import { VaultFileDrawer } from '../../components/native/vault-file-drawer';
 import { useUnsavedNoteGuard } from '../../hooks/useUnsavedNoteGuard';
+import { useNoteDeletion } from '../../hooks/useNoteDeletion';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { VaultFile } from '../../lib/notes/types';
 
 const names = [
@@ -99,6 +101,32 @@ function Preview() {
   const [contents, setContents] = React.useState<Record<string, string>>({});
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [drawerPath, setDrawerPath] = React.useState<string>();
+  const deletion = useNoteDeletion(
+    (file) => {
+      if (navigation.getCurrentRoute()?.name === 'Document' && drawerPath === file.path)
+        navigation.goBack();
+    },
+    {
+      storage: 'icloud',
+      async read(path) {
+        const content = contents[path] ?? initialContent(path);
+        return {
+          path,
+          title: path,
+          modifiedAt: 1,
+          content,
+          body: content,
+          frontmatter: {},
+          revision: content,
+        };
+      },
+      async remove(path, expectedRevision) {
+        if (expectedRevision !== (contents[path] ?? initialContent(path)))
+          throw new Error('changed');
+        setFiles((previous) => previous.filter((file) => file.path !== path));
+      },
+    }
+  );
   React.useEffect(() => {
     void Font.loadAsync(FONT_ASSETS).finally(() => {
       setLoaded(true);
@@ -143,6 +171,8 @@ function Preview() {
               onOpen={open}
               onImport={() => Alert.alert('Import files', 'Native import is tested separately.')}
               onExport={(file) => Alert.alert('Export a copy', file.title)}
+              onDelete={(file) => void deletion.requestDelete(file)}
+              opening={deletion.deletingPath}
               onCreate={async (path, title) => {
                 if (files.some((file) => file.path === path))
                   throw new Error('A file with this name already exists.');
@@ -182,6 +212,8 @@ function Preview() {
         </Stack.Screen>
       </Stack.Navigator>
       <VaultFileDrawer
+        onDelete={(file) => void deletion.requestDelete(file)}
+        busy={!!deletion.deletingPath}
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         onOpen={open}
@@ -195,8 +227,11 @@ function Preview() {
     </NavigationContainer>
   );
 }
+const queryClient = new QueryClient();
 registerRootComponent(() => (
   <SafeAreaProvider>
-    <Preview />
+    <QueryClientProvider client={queryClient}>
+      <Preview />
+    </QueryClientProvider>
   </SafeAreaProvider>
 ));
