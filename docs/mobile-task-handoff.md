@@ -1,5 +1,8 @@
 # Mobile tasks: session handoff
 
+Current local Notes beta build/submission progress (18 September):
+[local release checkpoint](local-mobile-release-2026-09-18.md).
+
 Saved at Ankit's request on **16 September 2026** for the next Codex session.
 Task numbers below belong to Lucidity project
 `019c3705-bee7-7d39-aed8-18bfd0344ae1`. Use `get_task` with that project ID and
