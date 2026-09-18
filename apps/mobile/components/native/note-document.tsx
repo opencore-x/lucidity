@@ -25,6 +25,9 @@ import {
   Pencil,
 } from 'lucide-react-native';
 import Markdown from 'react-native-markdown-display';
+import { BlurTargetView, BlurView } from 'expo-blur';
+import MaskedView from '@react-native-masked-view/masked-view';
+import { LinearGradient } from 'expo-linear-gradient';
 import { parseFrontmatter } from '@lucidity/shared';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { FONTS } from '@/lib/fonts';
@@ -60,6 +63,9 @@ export function NoteDocument(props: NoteDocumentProps) {
   const [selection, setSelection] = React.useState<TextSelection>({ start: 0, end: 0 });
   const [keyboardUp, setKeyboardUp] = React.useState(Keyboard.isVisible());
   const input = React.useRef<TextInput>(null);
+  const blurTarget = React.useRef<View>(null);
+  const [footerHeight, setFooterHeight] = React.useState(72);
+  const footerBottom = Math.max(12, safe.bottom - 12);
   React.useEffect(() => {
     const show = Keyboard.addListener(
       Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
@@ -92,68 +98,164 @@ export function NoteDocument(props: NoteDocumentProps) {
     input.current?.focus();
   }
 
+  const content =
+    mode === 'source' ? (
+      <TextInput
+        ref={input}
+        accessibilityLabel="Markdown source"
+        value={props.draft}
+        onChangeText={props.onDraftChange}
+        selection={selection}
+        onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}
+        editable={!props.saving}
+        multiline
+        autoFocus
+        autoCorrect={false}
+        autoCapitalize="none"
+        smartInsertDelete={false}
+        spellCheck={false}
+        placeholder={'# Untitled\n\nStart writing…'}
+        placeholderTextColor={colors.mutedForeground}
+        style={{
+          flex: 1,
+          color: colors.foreground,
+          fontFamily: mono,
+          fontSize: 15,
+          lineHeight: 25,
+          padding: 22,
+          paddingTop: 24,
+          textAlignVertical: 'top',
+        }}
+      />
+    ) : (
+      <ScrollView
+        testID="note-reading-content"
+        style={{ flex: 1 }}
+        contentInsetAdjustmentBehavior="automatic"
+        scrollIndicatorInsets={{ bottom: footerHeight }}
+        contentContainerStyle={{
+          padding: 24,
+          paddingTop: 12,
+          paddingBottom: footerHeight + 20,
+          maxWidth: 720,
+          width: '100%',
+          alignSelf: 'center',
+        }}>
+        <Markdown
+          onLinkPress={props.onOpenLink}
+          rules={{
+            image: (node) => (
+              <Text
+                key={node.key}
+                accessibilityRole="link"
+                style={{ color: accent, paddingVertical: 8 }}
+                onPress={() => {
+                  const source = node.attributes.src as string;
+                  if (/^https?:/i.test(source))
+                    Alert.alert(
+                      'Open external image?',
+                      'Opening this image contacts the website hosting it.',
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Open',
+                          onPress: () => {
+                            void Linking.openURL(source).catch(() =>
+                              Alert.alert('Could not open image')
+                            );
+                          },
+                        },
+                      ]
+                    );
+                  else props.onOpenLink(source);
+                }}>
+                {node.attributes.alt || 'Open image attachment'}
+              </Text>
+            ),
+          }}
+          style={{
+            body: {
+              color: colors.foreground,
+              fontFamily: FONTS.regular,
+              fontSize: 16,
+              lineHeight: 26,
+            },
+            heading1: {
+              color: colors.foreground,
+              fontFamily: FONTS.bold,
+              fontSize: 28,
+              lineHeight: 36,
+              letterSpacing: -0.6,
+              marginTop: 4,
+              marginBottom: 14,
+            },
+            heading2: {
+              color: colors.foreground,
+              fontFamily: FONTS.semibold,
+              fontSize: 21,
+              lineHeight: 29,
+              marginTop: 24,
+              marginBottom: 8,
+            },
+            heading3: {
+              color: colors.foreground,
+              fontFamily: FONTS.semibold,
+              fontSize: 17,
+              lineHeight: 25,
+              marginTop: 16,
+              marginBottom: 6,
+            },
+            paragraph: { marginTop: 8, marginBottom: 8 },
+            strong: { fontFamily: FONTS.bold, fontWeight: 'normal' },
+            link: { color: accent },
+            code_inline: {
+              color: colors.foreground,
+              fontFamily: mono,
+              backgroundColor: surface,
+              fontSize: 13,
+            },
+            fence: {
+              color: colors.foreground,
+              fontFamily: mono,
+              fontSize: 13,
+              lineHeight: 21,
+              backgroundColor: surface,
+              borderWidth: 0,
+              borderRadius: 10,
+              padding: 16,
+            },
+            code_block: {
+              color: colors.foreground,
+              fontFamily: mono,
+              fontSize: 13,
+              backgroundColor: surface,
+              borderWidth: 0,
+              borderRadius: 10,
+              padding: 16,
+            },
+            blockquote: {
+              backgroundColor: 'transparent',
+              borderColor: colors.border,
+              borderLeftWidth: 2,
+              paddingHorizontal: 14,
+              marginVertical: 12,
+            },
+            hr: { backgroundColor: colors.border, height: 0.5, marginVertical: 20 },
+          }}>
+          {obsidianMarkdown(preview)}
+        </Markdown>
+        {props.openingAttachment && <ActivityIndicator accessibilityLabel="Opening attachment" />}
+      </ScrollView>
+    );
+
   return (
     <KeyboardAvoidingView
       style={{ flex: 1, backgroundColor: colors.background }}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={props.keyboardVerticalOffset ?? 0}>
       <View
-        style={{
-          paddingHorizontal: 20,
-          paddingTop: 12,
-          paddingBottom: 16,
-          gap: 16,
-          borderBottomWidth: 0.5,
-          borderBottomColor: colors.border,
-        }}>
-        <View style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <FileText size={17} strokeWidth={1.5} color={colors.mutedForeground} />
-          <View style={{ flex: 1, gap: 4 }}>
-            <Text
-              selectable
-              numberOfLines={1}
-              style={{ color: colors.mutedForeground, fontFamily: FONTS.regular, fontSize: 11 }}>
-              {parent}
-            </Text>
-            <Text
-              selectable
-              numberOfLines={1}
-              style={{ color: colors.foreground, fontFamily: mono, fontSize: 13 }}>
-              {filename}
-            </Text>
-          </View>
-          {props.editing && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Save note"
-              disabled={props.saving}
-              onPress={props.onSave}
-              style={({ pressed }) => ({
-                minWidth: 68,
-                minHeight: 44,
-                paddingHorizontal: 10,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 5,
-                borderRadius: 9,
-                backgroundColor: surface,
-                opacity: pressed || props.saving ? 0.6 : 1,
-              })}>
-              {props.saving ? (
-                <ActivityIndicator color={accent} />
-              ) : (
-                <>
-                  <Check size={16} color={colors.foreground} strokeWidth={2} />
-                  <Text
-                    style={{ color: colors.foreground, fontFamily: FONTS.semibold, fontSize: 13 }}>
-                    Save
-                  </Text>
-                </>
-              )}
-            </Pressable>
-          )}
-        </View>
+        testID="note-controls"
+        style={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 8 }}>
         <View
           style={{
             flexDirection: 'row',
@@ -213,168 +315,80 @@ export function NoteDocument(props: NoteDocumentProps) {
               </Pressable>
             ))}
           </View>
-          <Text
-            accessibilityLiveRegion="polite"
-            style={{
-              color: props.dirty ? accent : colors.mutedForeground,
-              fontFamily: FONTS.regular,
-              fontSize: 11,
-            }}>
-            {props.dirty ? 'Unsaved changes' : 'Markdown'}
-          </Text>
+          {props.editing && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Save note"
+              disabled={props.saving}
+              onPress={props.onSave}
+              style={({ pressed }) => ({
+                minWidth: 68,
+                minHeight: 44,
+                paddingHorizontal: 10,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 5,
+                borderRadius: 9,
+                backgroundColor: surface,
+                opacity: pressed || props.saving ? 0.6 : 1,
+              })}>
+              {props.saving ? (
+                <ActivityIndicator color={accent} />
+              ) : (
+                <>
+                  <Check size={16} color={colors.foreground} strokeWidth={2} />
+                  <Text
+                    style={{ color: colors.foreground, fontFamily: FONTS.semibold, fontSize: 13 }}>
+                    Save
+                  </Text>
+                </>
+              )}
+            </Pressable>
+          )}
         </View>
       </View>
-      {mode === 'source' ? (
-        <TextInput
-          ref={input}
-          accessibilityLabel="Markdown source"
-          value={props.draft}
-          onChangeText={props.onDraftChange}
-          selection={selection}
-          onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}
-          editable={!props.saving}
-          multiline
-          autoFocus
-          autoCorrect={false}
-          autoCapitalize="none"
-          smartInsertDelete={false}
-          spellCheck={false}
-          placeholder={'# Untitled\n\nStart writing…'}
-          placeholderTextColor={colors.mutedForeground}
-          style={{
-            flex: 1,
-            color: colors.foreground,
-            fontFamily: mono,
-            fontSize: 15,
-            lineHeight: 25,
-            padding: 22,
-            paddingTop: 24,
-            textAlignVertical: 'top',
-          }}
-        />
+      {Platform.OS === 'android' ? (
+        <BlurTargetView ref={blurTarget} style={{ flex: 1 }}>
+          {content}
+        </BlurTargetView>
       ) : (
-        <ScrollView
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={{
-            padding: 24,
-            paddingTop: 20,
-            maxWidth: 720,
-            width: '100%',
-            alignSelf: 'center',
-          }}>
-          <Markdown
-            onLinkPress={props.onOpenLink}
-            rules={{
-              image: (node) => (
-                <Text
-                  key={node.key}
-                  accessibilityRole="link"
-                  style={{ color: accent, paddingVertical: 8 }}
-                  onPress={() => {
-                    const source = node.attributes.src as string;
-                    if (/^https?:/i.test(source))
-                      Alert.alert(
-                        'Open external image?',
-                        'Opening this image contacts the website hosting it.',
-                        [
-                          { text: 'Cancel', style: 'cancel' },
-                          {
-                            text: 'Open',
-                            onPress: () => {
-                              void Linking.openURL(source).catch(() =>
-                                Alert.alert('Could not open image')
-                              );
-                            },
-                          },
-                        ]
-                      );
-                    else props.onOpenLink(source);
-                  }}>
-                  {node.attributes.alt || 'Open image attachment'}
-                </Text>
-              ),
-            }}
-            style={{
-              body: {
-                color: colors.foreground,
-                fontFamily: FONTS.regular,
-                fontSize: 16,
-                lineHeight: 26,
-              },
-              heading1: {
-                color: colors.foreground,
-                fontFamily: FONTS.bold,
-                fontSize: 28,
-                lineHeight: 36,
-                letterSpacing: -0.6,
-                marginTop: 4,
-                marginBottom: 14,
-              },
-              heading2: {
-                color: colors.foreground,
-                fontFamily: FONTS.semibold,
-                fontSize: 21,
-                lineHeight: 29,
-                marginTop: 24,
-                marginBottom: 8,
-              },
-              heading3: {
-                color: colors.foreground,
-                fontFamily: FONTS.semibold,
-                fontSize: 17,
-                lineHeight: 25,
-                marginTop: 16,
-                marginBottom: 6,
-              },
-              paragraph: { marginTop: 8, marginBottom: 8 },
-              strong: { fontFamily: FONTS.bold, fontWeight: 'normal' },
-              link: { color: accent },
-              code_inline: {
-                color: colors.foreground,
-                fontFamily: mono,
-                backgroundColor: surface,
-                fontSize: 13,
-              },
-              fence: {
-                color: colors.foreground,
-                fontFamily: mono,
-                fontSize: 13,
-                lineHeight: 21,
-                backgroundColor: surface,
-                borderWidth: 0,
-                borderRadius: 10,
-                padding: 16,
-              },
-              code_block: {
-                color: colors.foreground,
-                fontFamily: mono,
-                fontSize: 13,
-                backgroundColor: surface,
-                borderWidth: 0,
-                borderRadius: 10,
-                padding: 16,
-              },
-              blockquote: {
-                backgroundColor: 'transparent',
-                borderColor: colors.border,
-                borderLeftWidth: 2,
-                paddingHorizontal: 14,
-                marginVertical: 12,
-              },
-              hr: { backgroundColor: colors.border, height: 0.5, marginVertical: 20 },
-            }}>
-            {obsidianMarkdown(preview)}
-          </Markdown>
-          {props.openingAttachment && <ActivityIndicator accessibilityLabel="Opening attachment" />}
-        </ScrollView>
+        content
       )}
       <View
+        testID="note-footer"
+        onLayout={(event) => {
+          if (mode === 'read') setFooterHeight(event.nativeEvent.layout.height);
+        }}
         style={{
-          borderTopWidth: 0.5,
-          borderTopColor: colors.border,
-          paddingHorizontal: 16,
-          paddingBottom: mode === 'source' && keyboardUp ? 4 : safe.bottom,
+          ...(mode === 'read'
+            ? { position: 'absolute' as const, bottom: 0, left: 0, right: 0 }
+            : {}),
+          paddingHorizontal: mode === 'source' ? 16 : Math.max(24, safe.left + 24, safe.right + 24),
+          paddingTop: mode === 'read' ? 18 : 4,
+          paddingBottom: mode === 'source' && keyboardUp ? 4 : footerBottom,
         }}>
+        <MaskedView
+          pointerEvents="none"
+          style={{ position: 'absolute', inset: 0 }}
+          maskElement={
+            <LinearGradient
+              colors={['transparent', '#000', '#000']}
+              locations={[0, 0.3, 1]}
+              style={{ flex: 1 }}
+            />
+          }>
+          {/* Recreate the native material when appearance changes: updating tint
+              in place can leave its intensity animator active during the switch. */}
+          <BlurView
+            key={dark ? 'dark' : 'light'}
+            tint={dark ? 'systemUltraThinMaterialDark' : 'systemUltraThinMaterialLight'}
+            intensity={80}
+            blurTarget={blurTarget}
+            blurMethod="dimezisBlurViewSdk31Plus"
+            style={{ flex: 1 }}
+          />
+        </MaskedView>
         {mode === 'source' ? (
           <ScrollView
             horizontal
@@ -409,27 +423,43 @@ export function NoteDocument(props: NoteDocumentProps) {
             ))}
           </ScrollView>
         ) : (
-          <View
-            style={{
-              minHeight: 36,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
-            }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <FileText size={17} strokeWidth={1.5} color={colors.mutedForeground} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text
+                selectable
+                testID="note-footer-filename"
+                style={{
+                  color: colors.foreground,
+                  fontFamily: mono,
+                  fontSize: 12,
+                  lineHeight: 17,
+                }}>
+                {filename}
+              </Text>
+              <Text
+                selectable
+                testID="note-footer-folder"
+                numberOfLines={1}
+                ellipsizeMode="middle"
+                style={{
+                  color: colors.mutedForeground,
+                  fontFamily: FONTS.regular,
+                  fontSize: 10,
+                  lineHeight: 14,
+                }}>
+                {parent}
+              </Text>
+            </View>
             <Text
-              numberOfLines={1}
-              style={{ flex: 1, color: colors.mutedForeground, fontFamily: mono, fontSize: 10 }}>
-              {filename}
-            </Text>
-            <Text
+              accessibilityLiveRegion="polite"
               style={{
-                color: colors.mutedForeground,
+                color: props.dirty ? accent : colors.mutedForeground,
                 fontFamily: FONTS.regular,
-                fontSize: 11,
+                fontSize: 10,
                 fontVariant: ['tabular-nums'],
               }}>
-              {words} {words === 1 ? 'word' : 'words'}
+              {props.dirty ? 'Unsaved changes' : `${words} ${words === 1 ? 'word' : 'words'}`}
             </Text>
           </View>
         )}

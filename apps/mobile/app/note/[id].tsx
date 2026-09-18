@@ -9,6 +9,7 @@ import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { layout } from '@/lib/layout';
 import { NoteDocument } from '@/components/native/note-document';
 import { NotesHeaderActions } from '@/components/native/notes-header-actions';
+import { NoteHeaderTitle } from '@/components/native/note-header-title';
 import { VaultFileDrawer } from '@/components/native/vault-file-drawer';
 import { useUnsavedNoteGuard } from '@/hooks/useUnsavedNoteGuard';
 
@@ -148,13 +149,12 @@ export default function NoteScreen() {
     <>
       <Stack.Screen
         options={{
-          title: 'Notes',
+          title: (path.split('/').pop() || 'Untitled').replace(/\.md$/i, ''),
+          headerTitle: () => <NoteHeaderTitle path={path} />,
           headerLargeTitle: false,
           headerTransparent: false,
           headerBackButtonDisplayMode: 'minimal',
-          headerRight: () => (
-            <NotesHeaderActions showAppearance onOpenFiles={() => setDrawerOpen(true)} />
-          ),
+          headerRight: () => <NotesHeaderActions onOpenFiles={() => setDrawerOpen(true)} />,
         }}
       />
       <View style={[layout.flex1, { backgroundColor: colors.background }]}>

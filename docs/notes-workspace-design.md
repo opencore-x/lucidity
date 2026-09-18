@@ -16,10 +16,11 @@ read directly; this did not install or update dependencies.
 
 ## Experience
 
-- Navigation and the screen header say **Notes**. The browser inherits the app's
+- Navigation and the browser header say **Notes**. The browser inherits the app's
   shared large title, which collapses to the center on scroll. The top-right
   sidebar icon opens a file drawer from the right on both Notes screens. The
-  compact Markdown header also has a sun/moon button using the app's shared theme.
+  compact Markdown header shows the note name, truncated when needed. The
+  sun/moon button lives inside the drawer and uses the app's shared theme.
   The workspace row shows
   **Lucidity**, its storage location, New note and an overflow menu.
 - The drawer searches names and paths, expands nested folders, highlights the
@@ -33,7 +34,10 @@ read directly; this did not install or update dependencies.
   folder context. Search matches names and paths throughout the vault.
 - Expanding a folder selects it as the destination for New note and Import.
   The new-note sheet names that destination. Collapse folders resets it.
-- A document shows its folder and actual Markdown filename, then **Read / Edit**.
+- A document has one compact **Read / Edit / Save** row. Its full Markdown filename,
+  note icon and folder subtitle sit lower in a translucent, softly blurred footer.
+  Content scrolls beneath it; measured padding lets the last lines scroll clear.
+  Long filenames wrap in the footer; edge and home-indicator clearance is retained.
   Edit exposes plain Markdown in a monospaced editor. The toolbar inserts
   headings, bold text, bullet lists, links and inline code at the selection.
 - Read can preview an unsaved draft; switching back to Edit retains the draft.
@@ -60,8 +64,9 @@ the implemented correction.
 | Low | Visual hierarchy | Multiple prominent filled surfaces and trust messages | Neutral surfaces, structural dividers, quiet accent and secondary privacy details | Reserve visual emphasis for the active folder and content |
 | Low | Editing layout | Save changed the filename row's height; keyboard review found a toolbar gap | Stable row height, navigation-derived keyboard offset and safe-area padding | Keep content stable and tools reachable while typing |
 | Low | Text details | Generic file rows and weak Markdown styling | Monospaced extensions/source, stronger reading hierarchy and visible links | Reinforce the portable-file/editor model |
-| Low | Header consistency | Compact browser title and profile menu | Shared collapsing title; file drawer on the right; sun/moon beside it in Markdown | Keep file navigation and appearance accessible while reading or editing |
+| Low | Header consistency | Compact browser title and profile menu | Shared collapsing browser title; file drawer on the right; appearance inside drawer | Keep file navigation accessible and reduce document chrome |
 | Medium | Switching files | Return to the main browser to find another note | Searchable drawer with current-file highlight and guarded editor replacement | Browse the vault without losing drafts or adding a long back stack |
+| Medium | Document space | Separate filename/folder row above Read/Edit; solid footer | Truncated navigation title, one control row, full file identity in a lower blurred footer | Give the Markdown more room and let content flow beneath the footer |
 
 Existing DM Sans fonts and Lucide icons are retained. Regular icons use 1.5-point
 strokes; selected/semibold controls use 2 where appropriate. The Read/Edit control
@@ -97,6 +102,14 @@ previous avatar fixture is removed. It does not access an account or Ankit's vau
   software keyboard, search, Recent and Storage & privacy screenshots.
 - Production iOS Metro export passed. No new native module or dependency was
   introduced by this redesign.
+- Compact document follow-up: mobile types/formatting pass. Browser/editor and
+  drawer/unsaved-guard scenarios pass (2 tests, 77.776s); compact geometry,
+  dark/light, long filename wrapping and final-line clearance pass (14.744s).
+  The scrollable fixture shows content underneath the blur and verifies the
+  final paragraph can scroll clear. Remounting the native blur on appearance
+  changes resolves its active intensity animator during theme switching.
+  Artifacts: `/private/tmp/lucidity-compact-notes-workflows.xcresult` and
+  `/private/tmp/lucidity-compact-notes-scroll-final.xcresult`.
 
 Saved synthetic previews:
 
@@ -109,7 +122,10 @@ Saved synthetic previews:
 - [Right-side drawer](assets/notes-workspace-2026-09-18/drawer-dark.png)
 - [Current file in its folder](assets/notes-workspace-2026-09-18/drawer-current-file.png)
 - [Light drawer](assets/notes-workspace-2026-09-18/drawer-light.png)
-- [Markdown header controls](assets/notes-workspace-2026-09-18/reading-light.png)
+- [Compact document, dark](assets/notes-workspace-2026-09-18/compact-reading-dark.png)
+- [Compact document, light](assets/notes-workspace-2026-09-18/compact-reading-light.png)
+- [Long title and full filename](assets/notes-workspace-2026-09-18/long-title-light.png)
+- [Final lines clear the footer](assets/notes-workspace-2026-09-18/footer-end-clearance-dark.png)
 
 The fixture's import/export/attachment callbacks are placeholders. These UI tests
 do not prove native document operations, real iCloud sync, the authenticated
@@ -122,5 +138,10 @@ captured in this pass.
 checks. The validation flag remains in place. See
 [the implementation checkpoint](personal-vault-implementation.md) for those gates
 and [the separate Journal audit](journal-personal-vault.md).
+
+The requested AI composer is captured separately in [#451's plan](notes-ai-editor.md).
+Ankit delegated the saving choice: edits update the draft with Undo, and the
+existing Save action persists them. Questions only answer. No AI implementation
+is included in this UI pass.
 
 Review outcome for the implemented and inspected Notes design: **Approve**.

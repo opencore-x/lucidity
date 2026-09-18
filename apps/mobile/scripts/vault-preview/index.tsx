@@ -19,6 +19,7 @@ import { useColorScheme } from '../../hooks/useColorScheme';
 import { NAV_THEME } from '../../lib/theme';
 import { LARGE_TITLE_SCREEN_OPTIONS } from '../../lib/headerConfig';
 import { NotesHeaderActions } from '../../components/native/notes-header-actions';
+import { NoteHeaderTitle } from '../../components/native/note-header-title';
 import { VaultFileDrawer } from '../../components/native/vault-file-drawer';
 import { useUnsavedNoteGuard } from '../../hooks/useUnsavedNoteGuard';
 import type { VaultFile } from '../../lib/notes/types';
@@ -37,6 +38,7 @@ const names = [
   'A small idea.md',
   'Reading list.md',
   'Start here.md',
+  'Travel/A very long travel plan with reservations and places for a relaxed autumn holiday in Japan.md',
 ];
 const fixture: VaultFile[] = names.map((path, index) => ({
   path,
@@ -46,7 +48,7 @@ const fixture: VaultFile[] = names.map((path, index) => ({
   modifiedAt: 100 - index,
 }));
 const sample =
-  '# Japan itinerary\n\nA few days in Kyoto, with enough room to get lost.\n\n## Before leaving\n\n- Check the train reservations\n- Save the boarding passes offline\n- Leave a copy of the itinerary at home\n\n## A slower morning\n\nStart in **Higashiyama**. Walk the smaller streets before the city wakes up, then find somewhere for coffee.\n\n> Leave one day unplanned.\n\n## Useful links\n\nSee [[Places to visit]] and ![[Boarding pass.pdf]].\n\n`Kyoto → Nara → Osaka`\n';
+  '# Japan itinerary\n\nA few days in Kyoto, with enough room to get lost.\n\n## Before leaving\n\n- Check the train reservations\n- Save the boarding passes offline\n- Leave a copy of the itinerary at home\n\n## A slower morning\n\nStart in **Higashiyama**. Walk the smaller streets before the city wakes up, then find somewhere for coffee.\n\n> Leave one day unplanned.\n\n## Useful links\n\nSee [[Places to visit]] and ![[Boarding pass.pdf]].\n\n`Kyoto → Nara → Osaka`\n\n## Keep nearby\n\nKeep the train times, hotel address and a saved map together. Leave enough time for a walk before dinner.\n\nA rainy afternoon is a good excuse to find a quiet bookshop and write down the places worth returning to.\n\nReturn after sunset.\n';
 type PreviewRoutes = { Notes: undefined; Document: { path: string } };
 const Stack = createNativeStackNavigator<PreviewRoutes>();
 const navigation = createNavigationContainerRef<PreviewRoutes>();
@@ -157,9 +159,9 @@ function Preview() {
           options={({ route }) => ({
             headerLargeTitle: false,
             headerTransparent: false,
+            headerTitle: () => <NoteHeaderTitle path={route.params.path} />,
             headerRight: () => (
               <NotesHeaderActions
-                showAppearance
                 onOpenFiles={() => {
                   setDrawerPath(route.params.path);
                   setDrawerOpen(true);

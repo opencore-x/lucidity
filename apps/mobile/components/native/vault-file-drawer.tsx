@@ -15,7 +15,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useReducedMotion } from 'react-native-reanimated';
-import { Search, X } from 'lucide-react-native';
+import { Moon, Search, Sun, X } from 'lucide-react-native';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { FONTS } from '@/lib/fonts';
 import { vaultRows, vaultTreeRows, type VaultTreeRow } from '@/lib/notes/vault-browser';
@@ -46,7 +46,9 @@ export function VaultFileDrawer({
   onRefresh(): void;
 }) {
   const colors = useThemeColors();
-  const dark = useColorScheme().colorScheme === 'dark';
+  const { colorScheme, setColorScheme } = useColorScheme();
+  const dark = colorScheme === 'dark';
+  const AppearanceIcon = dark ? Sun : Moon;
   const safe = useSafeAreaInsets();
   const reduceMotion = useReducedMotion();
   const { width } = useWindowDimensions();
@@ -177,6 +179,19 @@ export function VaultFileDrawer({
                     Lucidity · {cloud ? 'iCloud Drive' : 'On this device'}
                   </Text>
                 </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+                  onPress={() => setColorScheme(dark ? 'light' : 'dark')}
+                  style={({ pressed }) => ({
+                    width: 44,
+                    height: 44,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    opacity: pressed ? 0.5 : 1,
+                  })}>
+                  <AppearanceIcon size={21} strokeWidth={1.5} color={colors.foreground} />
+                </Pressable>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Close file drawer"

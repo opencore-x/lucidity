@@ -12,7 +12,8 @@ These changes are prepared but have not shipped in a public release.
 - **iOS (validation builds):** Notes opens a personal iCloud Markdown workspace
   with folders, Read/Edit, a formatting toolbar, document import/preview/export,
   and conflict-preserving saves. A right-side file drawer supports browsing while
-  editing; the Markdown header includes a light/dark toggle and the browser keeps
+  editing and contains the light/dark toggle. Documents use a compact filename
+  header and a lower blurred footer with file/folder details; the browser keeps
   the shared collapsing large title.
   Requires an iCloud-enabled native build with runtime `4-icloud`; normal store
   builds remain on the existing storage until device acceptance is complete.

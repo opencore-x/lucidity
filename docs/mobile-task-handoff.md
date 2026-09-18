@@ -33,8 +33,13 @@ feasibility is captured separately in [#450's plan](journal-personal-vault.md).
 **Latest design direction:** navigation stays **Notes**. The screen now uses an
 expandable file explorer and a Markdown Read/Edit workspace; vault marketing is
 deferred. The Notes avatar has been replaced by a right-side file drawer icon;
-the Markdown header also has a sun/moon theme action. Nested folders, search,
+the drawer also contains the sun/moon theme action. An open note uses a compact,
+truncated filename in its header and a lower blurred footer with the full filename
+and folder; the separate top identity row is removed. Nested folders, search,
 current-file selection and unsaved-draft protection are implemented and tested.
+Notes AI is planned separately in **#451**: reuse the composer for answers and
+draft edits, with Undo and the existing Save action. Ankit delegated this saving
+choice to Codex. Read [the AI editor plan](notes-ai-editor.md); it is not implemented.
 Journal #450 remains a documented feasibility/migration plan, with no data moved.
 Read [the Notes design review](notes-workspace-design.md) for the current
 presentation, skill references, screenshots and simulator validation scope.

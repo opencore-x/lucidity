@@ -53,6 +53,38 @@ Cloud survival covers uploaded files, not changes that never reached iCloud.
 
 ## Current checkpoint
 
+### Compact document and AI plan — 18 September, 13:38 IST
+
+Ankit requested less space above the Markdown. The document navigation title now
+shows the note name on one truncated line. Theme switching moved into the file
+drawer. The separate folder/filename row is removed; Read/Edit and Save share
+one row. A lower, softly blurred overlay footer carries the full wrapping
+filename, file icon, folder subtitle and word count/draft status. Scroll padding
+tracks the footer height so final lines remain readable. The editor's formatting
+toolbar still sits just above the keyboard.
+
+Mobile TypeScript and formatting pass. Simulator checks pass for compact header
+and footer geometry, theme switching, long filenames, scroll-under/footer end
+clearance (14.744s), plus the full browser/editor and drawer/unsaved-guard flows
+(2 tests, 77.776s). Native blur now remounts on theme changes: updating its tint in
+place left the intensity animator active during simulator appearance changes.
+UI test selectors wait for the action sheet and distinguish nested Markdown text.
+No production animation waits were disabled. Dark/light, long-title, drawer and
+keyboard screenshots are reviewed and saved in the design assets folder.
+
+Artifacts: `/private/tmp/lucidity-compact-notes-scroll-final.xcresult` and
+`/private/tmp/lucidity-compact-notes-workflows.xcresult`. All fixture data is
+synthetic; no real vault files changed. Native build 0.2.5 (1286) remains suitable;
+no native rebuild or store release is needed for this JavaScript change.
+
+AI is **planned, not implemented**, in new child **#451**
+(`01a0b38a-94a2-7fae-af6f-2ff63b6c00b3`). Ankit delegated the saving choice:
+AI answers questions, applies requested changes to the current draft with Undo,
+and the existing Save action persists them. Reuse the composer, track document
+and revision identity, and prevent delayed responses overwriting later edits.
+Read [the AI editor plan](notes-ai-editor.md) for context, transport/privacy,
+connected-computer dependency and acceptance details. Journal stays separate.
+
 ### File drawer and Journal status — 18 September, 11:54 IST
 
 After approving the combined app, Ankit requested a sidebar icon instead of the
