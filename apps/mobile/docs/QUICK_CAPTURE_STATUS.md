@@ -1,156 +1,81 @@
-# Quick Capture Feature - Implementation Status
+# Quick capture status — 19 September 2026
 
-## ✅ What's DONE and WORKING
+Implementation branch: `feat/native-quick-capture`, isolated worktree `/private/tmp/lucidity-native-quick-capture`.
 
-### 1. Keychain Integration (100% Complete)
-- ✅ **File:** `lib/keychain.ts`
-- ✅ **Functionality:**
-  - Saves API keys to iOS Keychain with App Group access
-  - Graceful fallback if App Groups not available
-  - Automatic save when API key is generated
-  - Automatic removal when API key is revoked
-- ✅ **Tested:** Successfully saving to Keychain with App Groups!
-  - Console log confirms: "✅ API key saved to Keychain with App Group access (Shortcuts enabled)"
+## Implemented
 
-### 2. Settings Screen Integration (100% Complete)
-- ✅ **File:** `app/settings.tsx`
-- ✅ **Functionality:**
-  - Automatically saves API key to Keychain on generation
-  - Removes from Keychain on revocation
-  - Shows helpful message if Shortcuts not yet enabled
-  - Updated description mentions iOS Shortcuts
-- ✅ **Tested:** Working perfectly on device
+- Built-in **Add Task** action and Siri phrases, enabled through Expo prebuild.
+- Automatic account-bound enrollment after normal sign-in; no manually generated API token.
+- Private device Keychain storage, renewal, sign-out and account-switch protection.
+- Personal Inbox capture with session validation and atomic retry deduplication.
+- Clear missing-sign-in, offline and uncertain-delivery errors.
+- Database migration and automated API, registration and native tests.
 
-### 3. App Groups Configuration (100% Complete)
-- ✅ **File:** `app.config.ts`, `ios/Lucidity/Lucidity.entitlements`
-- ✅ **App Group:** `group.com.lucidity.app`
-- ✅ **Provisioned:** Successfully registered and working
-- ✅ **Tested:** Confirmed working (log shows "Shortcuts enabled")
+## Validation completed
 
-### 4. Documentation (100% Complete)
-- ✅ `docs/IOS_SHORTCUT_SETUP.md` - User guide for Shortcuts
-- ✅ `docs/QUICK_CAPTURE_IMPLEMENTATION.md` - Technical implementation details
-- ✅ `docs/APP_GROUPS_SETUP.md` - App Groups provisioning guide
+- API/mobile/database TypeScript checks and focused mobile lint.
+- All 8 quick-capture API tests against real PostgreSQL migrations, including concurrent retries, authorization boundaries, expiry, revoked sessions and self-revocation.
+- All 205 mobile tests, including 6 enrollment lifecycle tests.
+- All 10 Swift networking and actual Keychain lifecycle tests.
+- Repeated Expo iOS prebuild and native module autolinking.
+- iOS simulator compile check of the Expo bridge against the installed Expo native dependencies.
+- Isolated iOS validation app built from the actual intent/client/store sources. Xcode emitted `Metadata.appintents` and trained all three Siri phrases.
 
-### 5. Build Configuration (100% Complete)
-- ✅ Removed Push Notifications (Personal Team limitation)
-- ✅ App Groups entitlement configured
-- ✅ Xcode scheme fixed and working
-- ✅ App builds and runs successfully on device
+The broader API suite passed 194/195 tests initially. The unchanged stale-request reminder test hit a timing-sensitive assertion; its entire test file passed on rerun (73/73). No reminder code was changed.
 
-## ⏳ What's LEFT to Do
+## Local iPhone testing — 19 September 2026
 
-### 1. Native App Intent for Lock Screen (90% Written, Not Enabled)
-- ✅ **File Created:** `ios/Lucidity/QuickCaptureIntent.swift`
-- ✅ **Config Plugin Created:** `plugins/withAppIntents.js`
-- ❌ **Not Enabled:** Commented out in `app.config.ts` (line 53)
-- ❌ **Why:** Was causing Xcode build errors (file path issues)
+- Applied migration `0040_native_quick_capture` to the Neon database configured by this worktree's `.env`; verified both new tables.
+- Stopped the previous checkout's API/Metro and started this worktree's API on **3001** and Metro on **8081**. Phone API URL: `http://mac-mini.local:3001`.
+- Ran the existing `luc-ios` helper locally. The full build exposed Swift import visibility differing from Expo's generated provider; the intent now explicitly uses `internal import QuickCapture`.
+- Full signed iPhone build succeeded with zero errors/warnings. Installed and launched **0.2.5 (1287)** on Ankit's iPhone 14 Pro. The actual app contains the Add Task metadata and the intended local API URL.
+- Existing normal sign-in automatically enrolled a native capability: `PUT /api/quick-capture/credential` returned 200 and one active credential was verified. No manual API token was needed.
+- Swift tests passed again (10/10). The iOS Metro bundle returned HTTP 200 and normal app API requests succeeded.
+- Ankit confirmed the native action works, assigned it to the Lock Screen in place of Camera, and successfully captured a task there. No imported HTTP shortcut or manual API token was needed.
 
-**To Enable:**
-1. Uncomment line 53 in `app.config.ts`:
-   ```typescript
-   './plugins/withAppIntents',  // Uncomment this
-   ```
-2. Run `npx expo prebuild --clean`
-3. Fix entitlements (remove aps-environment again)
-4. Rebuild in Xcode
-5. The "Quick Capture Task" intent should appear in Shortcuts app
+The two development servers are intentionally left running. From this worktree, use `pnpm dev:api` and `APP_ENV=development pnpm --filter @lucidity/mobile exec expo start --host lan --port 8081`; `luc-ios --no-bundler` can rebuild/install while Metro is already running.
 
-**What This Enables:**
-- Native iOS shortcut that appears in Shortcuts app
-- Can be added to Lock Screen buttons
-- Can be invoked via Siri
-- No third-party apps needed
+## Remaining release and Siri acceptance
 
-### 2. Manual Shortcut Creation (Alternative - Works Now)
-Users can create a manual shortcut using the Shortcuts app:
-- Use "Get Contents of URL" action
-- Read API key from Keychain (requires Toolbox Pro or Data Jar app)
-- Post to `/api/tasks` endpoint
-- See `docs/IOS_SHORTCUT_SETUP.md` for step-by-step guide
+Production API deployment, distribution of this native build, spoken Siri acceptance and the remaining physical-device edge cases remain. Shortcuts and Lock Screen capture are owner-confirmed locally. GitHub CI could not start because of an account payment/spending-limit block. The configured development API database is migrated; verify any other database target before its release.
 
-## Current Workflow (What Works Now)
+With the installed local build:
 
-### For Quick Capture:
-1. ✅ User generates API key in Settings
-2. ✅ API key automatically saved to Keychain with App Group
-3. ⏳ User creates manual shortcut in Shortcuts app (requires Toolbox Pro)
-4. ⏳ OR we enable the Swift App Intent (preferred)
+1. Say “Siri, add a task in Lucidity”; provide a title and verify the confirmation.
+2. Exercise capture after force-quitting the app and after reboot/first unlock.
+3. Sign out, then switch accounts; confirm captures cannot go to the previous account.
+4. Try offline and after remote session revocation; confirm there is no false success.
 
-### API Key Flow:
-```
-Settings → Generate Key →
-  ↓
-Keychain Storage (App Group: group.com.lucidity.app) →
-  ↓
-[Manual Shortcut] OR [Native App Intent (when enabled)]
-  ↓
-POST /api/tasks with API key →
-  ↓
-Task saved to Inbox
-```
+Physical Siri discovery and store distribution of this build are not claimed by the isolated build/test results. Full app packaging, installation, enrollment and owner-confirmed Lock Screen capture have separate evidence above.
 
-## Performance Target
+## Lock Screen icon follow-up
 
-**Goal:** < 3 seconds from lock screen to saved task
+Ankit wants only the Lucid head/star silhouette, without the purple square app
+badge, tinted by iOS like the flashlight. The original transparent vector is
+`packages/shared/assets/brand/lucidity-mark-ink.svg`; preserve its existing paths
+and star cutout.
 
-**Current Status:**
-- Backend: ✅ API ready (supports API key auth)
-- Keychain: ✅ Working (App Groups enabled)
-- UI: ✅ Settings integration complete
-- Native Intent: ⏳ 90% done, needs activation
+The current button is Apple's Shortcuts control. The installed iOS SDK's
+`AppShortcut` initializer accepts `systemImageName`, not a custom symbol asset.
+A dedicated WidgetKit control can use a custom symbol and system rendering;
+see [Apple's controls guidance](https://developer.apple.com/design/human-interface-guidelines/controls)
+and [custom symbol assets](https://developer.apple.com/documentation/uikit/creating-custom-symbol-images-for-your-app).
 
-## Testing Checklist
+The owner explicitly requires preserving the current Lock Screen capture flow:
+opening Lucidity is not an acceptable alternative. This is an icon-only request.
+Do not introduce an app-opening control as a solution to it.
 
-- [x] Generate API key in Settings
-- [x] Verify Keychain save (check console)
-- [x] App Groups provisioned
-- [x] Build succeeds in Xcode
-- [x] App runs on physical device
-- [ ] Enable Swift App Intent
-- [ ] Test App Intent from Shortcuts app
-- [ ] Add to Lock Screen button
-- [ ] Test from locked iPhone
-- [ ] Verify task appears in Inbox
+Apple confirms that
+[controls cannot present snippet views](https://developer.apple.com/forums/thread/760793).
+That answer alone does not prove that every parameter prompt is unsupported,
+but the current research has not established a supported way to retain this
+input flow in a custom control. A custom control's ability to preserve capture
+must be tested before treating it as a viable icon solution. The previous
+app-opening proposal was rejected and is not part of the implementation plan.
 
-## Next Steps
+Apple's Shortcuts editor supports choosing a built-in glyph without editing
+the shortcut's actions; this does not provide our custom Lucid head. See
+[shortcut icon settings](https://support.apple.com/guide/shortcuts/apd5ad5a2128/ios).
+No icon or capture behavior has been changed; the custom-head icon is unresolved.
 
-### Option 1: Enable Native App Intent (Recommended)
-1. Uncomment `./plugins/withAppIntents` in app.config.ts
-2. Prebuild and fix entitlements
-3. Build and test
-
-### Option 2: Use Manual Shortcuts (Works Now)
-1. Follow `docs/IOS_SHORTCUT_SETUP.md`
-2. Install Toolbox Pro for Keychain access
-3. Create manual shortcut
-
-## Files Modified
-
-### Core Implementation
-- `app.config.ts` - App Groups entitlement, plugins
-- `lib/keychain.ts` - Keychain utility functions
-- `app/settings.tsx` - Auto-save/remove API key
-- `ios/Lucidity/Lucidity.entitlements` - App Groups config
-- `ios/Lucidity/QuickCaptureIntent.swift` - Native App Intent (not enabled)
-- `plugins/withAppIntents.js` - Expo config plugin (not enabled)
-
-### Documentation
-- `docs/IOS_SHORTCUT_SETUP.md`
-- `docs/QUICK_CAPTURE_IMPLEMENTATION.md`
-- `docs/APP_GROUPS_SETUP.md`
-- `docs/QUICK_CAPTURE_STATUS.md` (this file)
-
-## Summary
-
-**What's Working:**
-- ✅ Keychain integration with App Groups
-- ✅ Settings screen integration
-- ✅ App builds and runs on device
-- ✅ API key automatically saved/removed
-
-**What Needs Work:**
-- ⏳ Enable Swift App Intent (5 min fix)
-- ⏳ Test Lock Screen integration
-
-**Overall Progress:** ~95% complete! Just need to enable the App Intent.
+See [implementation](QUICK_CAPTURE_IMPLEMENTATION.md) and [user setup](IOS_SHORTCUT_SETUP.md). The older claims that this was a five-minute plugin toggle or required Toolbox Pro were stale: the referenced Swift implementation was missing, and the new action uses its own native credential flow.

@@ -281,6 +281,13 @@
       "when": 1789637728605,
       "tag": "0039_card_sync_receipts",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1789757504146,
+      "tag": "0040_native_quick_capture",
+      "breakpoints": true
     }
   ]
 }

@@ -1,202 +1,59 @@
-# Quick Capture Implementation Summary
+# Native quick capture
 
-## What We Built
-
-Ultra-fast task capture from iPhone lock screen using iOS Shortcuts + App Intents with Keychain integration.
+Normal Lucidity sign-in enables the built-in **Add Task** action in Siri and Shortcuts. Users do not generate an API key or import a shortcut. Captures create a personal Inbox task and return its ID after the server confirms the save.
 
 ## Architecture
 
-```
-User taps Lock Screen button
-         ↓
-iOS Shortcut / App Intent triggered
-         ↓
-Read API key from iOS Keychain (App Group shared)
-         ↓
-POST /api/tasks with { title, projectId: null }
-         ↓
-Task saved to Inbox
-         ↓
-Notification: "✓ Task Saved"
-```
+1. `useNativeQuickCapture` observes the current Clerk user and session. Registration runs in the background and never blocks rendering.
+2. The local Expo module generates a 256-bit capability and saves it in the app-private iOS Keychain, accessible after the first device unlock. It is device-only; no App Group or shared API key is required.
+3. `PUT /api/quick-capture/credential` authenticates the normal Clerk session and registers the capability hash. Its expiry is the earlier of 30 days or the Clerk session expiry. Foregrounding renews it when less than a day remains.
+4. `QuickCaptureIntent` and `LucidityAppShortcuts` are compiled into the app target by `withAppIntents`. Xcode extracts their metadata so the action is discoverable. The client/store/Expo bridge are autolinked as the local `QuickCapture` pod.
+5. The native action reads the credential and sends `POST /api/quick-capture/tasks` using URLSession. It works independently of React Native and can run without opening the app UI.
+6. The endpoint checks the actual Clerk session on every capture, then atomically inserts a receipt and an Inbox task in one SQL statement. This works with Neon HTTP as well as PostgreSQL. A retry reuses the operation UUID; a deleted task is never recreated by a replay.
+7. The mobile app refreshes its task queries when it returns to the foreground.
 
-## Files Changed/Created
+## Account and network behavior
 
-### Core Implementation
+- Sign-out clears local credentials synchronously and attempts self-revocation. Remote Clerk session revocation also prevents capture.
+- Account, session and API environment changes replace the local credential before registering again. Late responses cannot restore an old account.
+- A matching credential survives app restarts. A UserDefaults installation marker prevents an uninstalled/reinstalled app from inheriting a surviving Keychain credential.
+- The capability cannot use general task APIs, read existing data, choose another user/project, or rotate existing user API keys.
+- One network retry uses the same operation ID. Success requires a valid server acknowledgment. Offline errors do not claim a save; ambiguous delivery asks the user to check the Inbox before trying again.
+- This version does **not** queue captures offline. There is no guaranteed three-second latency: network and Clerk session checks affect timing.
+- Lock-screen execution uses `alwaysAllowed`; Keychain requires the first unlock after reboot. Siri/device privacy settings can still affect availability.
+- Android and older iOS binaries treat the optional native module as unavailable and continue normally.
 
-1. **`lib/keychain.ts`** - Keychain utility functions
-   - `saveApiKeyToKeychain()` - Save with App Group access
-   - `getApiKeyFromKeychain()` - Retrieve key
-   - `removeApiKeyFromKeychain()` - Remove on revoke
+## Source map
 
-2. **`app/settings.tsx`** - Updated to save/remove from Keychain
-   - Saves API key to Keychain on generation
-   - Removes from Keychain on revocation
+- `modules/quick-capture/native/QuickCaptureIntent.swift`: App Intent, parameter prompt and Siri phrases.
+- `modules/quick-capture/ios/`: Keychain store, native network client and Expo bridge.
+- `lib/quickCapture/`: cancellable background enrollment, renewal and revocation.
+- `hooks/useNativeQuickCapture.ts`: Clerk and app lifecycle integration.
+- `plugins/withAppIntents.js`: copies the intent into the generated app target and sets the API URL.
+- `apps/api/src/routes/quickCapture.ts`: scoped API endpoints.
+- `packages/db/drizzle/0040_native_quick_capture.sql`: credentials and idempotency receipts.
 
-3. **`app.config.ts`** - Added App Groups entitlement
-   - `group.com.lucidity.app` for Keychain sharing
+## Rollout order
 
-### Native Integration
+1. Merge/review the API and database changes. Apply the checked-in migration using `pnpm --filter @lucidity/db db:migrate` with the intended database environment; never use `db:push`.
+2. Deploy the API so enrollment and capture endpoints exist.
+3. Build iOS locally after Expo prebuild and CocoaPods installation. This requires a new native binary; Metro or an OTA alone cannot add an App Intent.
+4. The branch uses iOS runtime `4-quick-capture`; Android remains runtime `3`. If combined with the parallel iCloud native work, assign one new runtime for the combined binary before shipping. Do not send either native bundle to a binary missing its modules.
+5. Install, sign in normally, and follow the device acceptance steps in [the status document](QUICK_CAPTURE_STATUS.md).
 
-4. **`ios/QuickCaptureIntent.swift`** - Native App Intent
-   - Reads from Keychain with App Group access
-   - Creates task via API
-   - Shows success/failure notification
-   - Can be added to Lock Screen buttons
+The user's existing manually authenticated shortcut continues to work independently. The new action never modifies its API key.
 
-5. **`plugins/withAppIntents.js`** - Expo config plugin
-   - Adds Swift file to Xcode project
-   - Configures Info.plist with API URL
+## Automated validation
 
-### Documentation
+From repository root:
 
-6. **`docs/IOS_SHORTCUT_SETUP.md`** - User guide
-7. **`docs/QUICK_CAPTURE_IMPLEMENTATION.md`** - This file
-
-## Dependencies Added
-
-```json
-{
-  "react-native-keychain": "^10.0.0"
-}
+```sh
+pnpm --filter @lucidity/shared --filter @lucidity/db build
+pnpm --filter @lucidity/api --filter @lucidity/mobile check-types
+# TEST_DATABASE_URL must be a disposable database: the harness resets its tables.
+TEST_DATABASE_URL=postgresql://localhost/lucidity_quick_capture_test pnpm --filter @lucidity/api test
+pnpm --filter @lucidity/mobile test
+swift test --package-path apps/mobile/modules/quick-capture --scratch-path /tmp/lucidity-quick-capture-swift-tests
 ```
 
-## Next Steps
-
-### 1. Rebuild the iOS App
-
-The native code (Swift) and entitlements need to be compiled:
-
-```bash
-# Development build
-pnpm ios:local
-
-# Production build
-pnpm ios:prod
-```
-
-### 2. Test Keychain Integration
-
-1. Generate API key in Settings
-2. Verify it's saved to Keychain (check console logs)
-3. Revoke and verify it's removed
-
-### 3. Create the iOS Shortcut
-
-Two options:
-
-**Option A: Native App Intent** (Recommended)
-- After rebuilding, the "Quick Capture Task" intent will appear in Shortcuts
-- Add it directly to Lock Screen buttons
-- No third-party apps needed
-
-**Option B: Manual Shortcut**
-- Follow `docs/IOS_SHORTCUT_SETUP.md`
-- Requires Toolbox Pro for Keychain access
-- More flexible but requires additional app
-
-### 4. Add to Lock Screen
-
-1. Lock iPhone
-2. Long press lock screen → Customize
-3. Tap circular button below time
-4. Select "Quick Capture Task" shortcut
-5. Done!
-
-## How It Works
-
-### Keychain Storage
-
-When an API key is generated:
-```typescript
-const saved = await saveApiKeyToKeychain(data.key);
-```
-
-This stores the key in iOS Keychain with:
-- **Service**: `com.lucidity.api-key`
-- **Account**: `api-key`
-- **Access Group**: `group.com.lucidity.app` ← Enables Shortcuts access
-- **Accessibility**: `AFTER_FIRST_UNLOCK` (secure but accessible)
-
-### App Intent Execution
-
-When the shortcut runs:
-```swift
-1. Read from Keychain (App Group shared storage)
-2. Ask user "What's the task?"
-3. POST to /api/tasks with Authorization: Bearer {key}
-4. Show notification with result
-```
-
-### Security
-
-- API keys stored in encrypted iOS Keychain
-- Only accessible to:
-  - Lucidity app (via bundleId)
-  - Shortcuts configured with App Group
-- Can be revoked anytime from Settings
-- Never exposed in logs or UI after initial generation
-
-## Troubleshooting
-
-### Build Errors
-
-**"App Groups not found"**
-- Run `npx expo prebuild --clean`
-- Verify `ios/lucidity.entitlements` contains the App Group
-- Check Apple Developer Console has the App Group registered
-
-**"Swift file not found"**
-- Verify `ios/QuickCaptureIntent.swift` exists
-- Check Xcode project includes the file
-- Try `npx expo prebuild --clean`
-
-### Runtime Issues
-
-**"No API key found"**
-- Generate key in Settings first
-- Check console logs for save errors
-- Verify App Group matches in both Swift and TypeScript
-
-**"Failed to save task"**
-- Check API URL in Info.plist matches your environment
-- Verify API key is valid (test in Settings)
-- Check network connection
-
-**Shortcut not appearing**
-- Requires iOS 16+
-- Rebuild app after adding Swift file
-- Restart iPhone
-- Check Shortcuts app → "Quick Capture Task" should appear
-
-## Testing Checklist
-
-- [ ] Generate API key in Settings
-- [ ] Verify Keychain save (check logs)
-- [ ] Rebuild iOS app
-- [ ] Test App Intent from Shortcuts app
-- [ ] Add to Lock Screen button
-- [ ] Test from locked iPhone
-- [ ] Verify task appears in Inbox
-- [ ] Test task with special characters
-- [ ] Test with no internet (should fail gracefully)
-- [ ] Revoke key and verify Shortcut fails appropriately
-
-## Future Enhancements
-
-1. **Siri Integration** - "Hey Siri, capture task in Lucidity"
-2. **Rich Input** - Due dates, priorities, projects via dialog
-3. **Offline Queue** - Store tasks locally if offline, sync later
-4. **Voice Input** - Built-in dictation support
-5. **Quick Actions** - 3D Touch shortcuts on home screen icon
-6. **Widget** - Home screen widget with quick capture button
-
-## Performance Target
-
-**Goal:** < 3 seconds from lock screen to saved task
-- Lock screen tap: 0s
-- Shortcut launch: 0.2s
-- User input (typing): 2s
-- API request + response: 0.5s
-- Notification: 0.3s
-- **Total:** ~3s ✅
+Swift tests use controlled networking and a uniquely named temporary Keychain entry. The Swift package compiles the same client, store and intent sources; the Expo bridge is built separately by CocoaPods.
