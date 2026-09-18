@@ -2,6 +2,16 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { buildJournalDigest } from '@lucidity/runtime';
 import { z } from 'zod';
 import { apiRequest } from '../client.js';
+import { privateJournalBackend } from '@lucidity/notes';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+function localBackend() {
+  const configured = process.env.LUCIDITY_NOTES_PATH;
+  const root = configured?.startsWith('~/')
+    ? join(homedir(), configured.slice(2))
+    : configured;
+  return privateJournalBackend(apiRequest, root);
+}
 
 const readOnly = {
   readOnlyHint: true,
@@ -19,7 +29,7 @@ async function journalRead(read: () => Promise<string>) {
       content: [
         {
           type: 'text' as const,
-          text: `Journal lookup failed; this does not mean there are no entries. ${error instanceof Error ? error.message : String(error)}`,
+          text: 'Journal lookup is unavailable or incomplete. This does not mean there are no entries. Check the connected private vault and its downloads.',
         },
       ],
     };
@@ -59,6 +69,29 @@ export function registerJournalTools(server: McpServer) {
     readOnly,
     async ({ query, limit, offset }) =>
       journalRead(async () => {
+        const vault = await localBackend();
+        if (vault) {
+          const count = limit ?? 10,
+            start = offset ?? 0;
+          const hits = await vault.search(query, count + 1, start);
+          return JSON.stringify({
+            matches: hits
+              .slice(0, count)
+              .map((hit) => ({
+                segmentId: hit.id,
+                localDate: hit.path,
+                excerpt: hit.match.excerpt,
+              })),
+            nextOffset: hits.length > count ? start + count : null,
+            complete: vault.getSnapshot().pending === 0,
+            ...(vault.getSnapshot().pending
+              ? {
+                  notice:
+                    'Some Journal files are still downloading. Missing matches are not proof of absence.',
+                }
+              : {}),
+          });
+        }
         const params = new URLSearchParams({ q: query });
         if (limit !== undefined) params.set('limit', String(limit));
         if (offset !== undefined) params.set('offset', String(offset));
@@ -90,6 +123,34 @@ export function registerJournalTools(server: McpServer) {
     readOnly,
     async ({ date }) =>
       journalRead(async () => {
+        const vault = await localBackend();
+        if (vault) {
+          const day = await vault.day(date);
+          const notice =
+            (vault.getSnapshot().pending
+              ? '\nSome Journal files are still downloading; this day may be incomplete.'
+              : '') +
+            (day?.segments.some((s) => s.conflicts.length)
+              ? '\nConflicting corrections need attention in Journal; those captures are omitted from this answer.'
+              : '');
+          if (!day) return 'No downloaded captures for this day.' + notice;
+          return (
+            buildJournalDigest({
+              days: [
+                {
+                  localDate: day.localDate,
+                  segments: day.segments
+                    .filter((s) => !s.conflicts.length)
+                    .map((s) => ({
+                      ...s,
+                      capturedAt: s.capturedAt.toISOString(),
+                    })),
+                },
+              ],
+              maxChars: 18_000,
+            }).text + notice
+          );
+        }
         const day = await apiRequest<{
           localDate: string;
           segments: {

@@ -6,10 +6,8 @@ const { withEntitlementsPlist, withInfoPlist } = require('@expo/config-plugins')
  * both Mac and iPhone. Adds the iCloud entitlements + the NSUbiquitousContainers
  * Info.plist key (document scope public, nested folders allowed).
  *
- * NOT WIRED IN YET. The paid membership is active, so what's left is
- * registering the container. To turn on (the #174 spike / #175 step):
- *   1. add  './plugins/withICloudVault'  to the `plugins` array in app.config.ts
- *   2. `expo prebuild --clean` then a native rebuild
+ * Enable in validation builds with LUCIDITY_ICLOUD_VAULT=1. Registration,
+ * provisioning and device acceptance are tracked in docs/personal-vault-implementation.md.
  *
  * If the entitlement is rejected at signing, the provisioning profile's iCloud
  * environment may need `com.apple.developer.icloud-container-environment`
@@ -22,9 +20,18 @@ const CONTAINER_DISPLAY_NAME = 'Lucidity';
 const withICloudEntitlements = (config) =>
   withEntitlementsPlist(config, (config) => {
     const entitlements = config.modResults;
-    entitlements['com.apple.developer.icloud-container-identifiers'] = [ICLOUD_CONTAINER];
-    entitlements['com.apple.developer.ubiquity-container-identifiers'] = [ICLOUD_CONTAINER];
-    entitlements['com.apple.developer.icloud-services'] = ['CloudDocuments'];
+    for (const key of [
+      'com.apple.developer.icloud-container-identifiers',
+      'com.apple.developer.ubiquity-container-identifiers',
+    ]) {
+      entitlements[key] = [...new Set([...(entitlements[key] || []), ICLOUD_CONTAINER])];
+    }
+    entitlements['com.apple.developer.icloud-services'] = [
+      ...new Set([
+        ...(entitlements['com.apple.developer.icloud-services'] || []),
+        'CloudDocuments',
+      ]),
+    ];
     return config;
   });
 

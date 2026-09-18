@@ -6,13 +6,19 @@ import {
   type AgentExecutor,
   type ExtractionCatalogue,
 } from '@lucidity/runtime';
-import { EXTRACTOR_VERSION, LINK_AUTO_ACCEPT_CONFIDENCE } from '@lucidity/shared';
+import {
+  EXTRACTOR_VERSION,
+  LINK_AUTO_ACCEPT_CONFIDENCE,
+} from '@lucidity/shared';
+import { privateJournalBackend } from '@lucidity/notes';
+import { uuidv7 } from 'uuidv7';
 import type {
   Project,
   Task,
   ConnectionWithUser,
   JournalObservation,
   CreateProposal,
+  ProposalWithEvidence,
 } from '@lucidity/shared';
 import type { DaemonConfig } from '../config.js';
 import type { JobResult } from './runner.js';
@@ -66,6 +72,7 @@ interface UnextractedSegment {
   transcript: string;
   capturedAt: string;
   localDate: string;
+  revision?: string;
 }
 
 export interface ExtractionOptions {
@@ -90,9 +97,22 @@ export async function runExtraction(
   const model = options.model ?? EXTRACTION_MODEL;
   const effort = options.effort ?? EXTRACTION_EFFORT;
 
-  const segments = await api.request<UnextractedSegment[]>(
-    `/api/journal/segments/unextracted?limit=${limit}&extractorVersion=${encodeURIComponent(version)}`,
+  const privateVault = await privateJournalBackend(
+    (path) => api.request(path),
+    config.notesPath,
+    uuidv7,
   );
+  const segments: UnextractedSegment[] = privateVault
+    ? (await privateVault.unextracted(version, limit)).map((segment) => ({
+        id: segment.id,
+        transcript: segment.correctedTranscript ?? segment.transcript,
+        capturedAt: segment.capturedAt.toISOString(),
+        localDate: segment.localDate,
+        revision: segment.revisions[0],
+      }))
+    : await api.request<UnextractedSegment[]>(
+        `/api/journal/segments/unextracted?limit=${limit}&extractorVersion=${encodeURIComponent(version)}`,
+      );
 
   if (segments.length === 0) {
     return { text: 'Nothing new to read in the journal.' };
@@ -109,6 +129,26 @@ export async function runExtraction(
   const notes: string[] = [];
 
   for (const segment of segments) {
+    const failure = async () => {
+      if (privateVault)
+        await privateVault.writeExtraction({
+          segmentId: segment.id,
+          revision: segment.revision!,
+          extractorVersion: version,
+          model,
+          error: 'Extraction failed. Retry with a newer extractor version.',
+          observations: [],
+          proposals: [],
+        });
+      else
+        await recordFailure(
+          api,
+          segment.id,
+          version,
+          model,
+          'Extraction failed.',
+        );
+    };
     const { systemPrompt, userPrompt } = buildExtractionPrompt({
       transcript: segment.transcript,
       localDate: segment.localDate,
@@ -129,9 +169,9 @@ export async function runExtraction(
       if (parsed.error) {
         // A reply we can't read is a failure, not an empty day. Recording it as "nothing
         // found" would quietly lose the segment forever — it would never come back round.
-        await recordFailure(api, segment.id, version, model, parsed.error);
+        await failure();
         failed += 1;
-        notes.push(`${segment.localDate}: could not read the reply — ${parsed.error}`);
+        notes.push('One capture returned an unreadable extraction.');
         continue;
       }
 
@@ -141,11 +181,13 @@ export async function runExtraction(
         catalogue,
       );
       droppedCount += dropped.length;
-      for (const d of dropped) {
+      for (const _d of dropped) {
         // Logged rather than swallowed: a model that paraphrases instead of quoting shows
         // up here first, and silently dropping half its output would look like a model
         // that simply found less.
-        console.warn(`[extraction] dropped "${d.label}" — ${d.reason}`);
+        console.warn(
+          '[extraction] dropped an unquotable or duplicate observation',
+        );
       }
 
       // A link the extractor isn't sure about must not be written as fact. Above the
@@ -159,31 +201,92 @@ export async function runExtraction(
           : { ...o, projectId: null, taskId: null, personUserId: null },
       );
 
-      const written = await api.request<{ observations: JournalObservation[] }>(
-        `/api/journal/segments/${segment.id}/observations`,
-        {
-          method: 'PUT',
-          body: JSON.stringify({ extractorVersion: version, model, observations: asserted }),
-        },
-      );
+      const now = new Date();
+      const written = privateVault
+        ? {
+            observations: asserted.map((o) => ({
+              ...o,
+              id: uuidv7(),
+              segmentId: segment.id,
+              userId: privateVault.owner,
+              value: o.value ?? null,
+              unit: o.unit ?? null,
+              occurredAt: o.occurredAt ? new Date(o.occurredAt) : null,
+              projectId: o.projectId ?? null,
+              taskId: o.taskId ?? null,
+              personUserId: o.personUserId ?? null,
+              createdAt: now,
+              updatedAt: now,
+            })),
+          }
+        : await api.request<{ observations: JournalObservation[] }>(
+            `/api/journal/segments/${segment.id}/observations`,
+            {
+              method: 'PUT',
+              body: JSON.stringify({
+                extractorVersion: version,
+                model,
+                observations: asserted,
+              }),
+            },
+          );
 
+      const privateProposals: ProposalWithEvidence[] = [];
       proposed += await offerProposals(
         api,
         observations,
         written.observations ?? [],
         catalogue,
         version,
+        privateVault
+          ? async (proposal) => {
+              const observation = written.observations.find(
+                (o) => o.id === proposal.observationId,
+              )!;
+              privateProposals.push({
+                ...proposal,
+                id: uuidv7(),
+                userId: privateVault.owner,
+                status: 'pending',
+                observationId: observation.id,
+                resultId: null,
+                rejectionReason: null,
+                decidedAt: null,
+                createdAt: now,
+                updatedAt: now,
+                evidence: {
+                  segmentId: segment.id,
+                  localDate: segment.localDate,
+                  capturedAt: new Date(segment.capturedAt),
+                  quote: segment.transcript.slice(
+                    observation.startOffset,
+                    observation.endOffset,
+                  ),
+                },
+              });
+            }
+          : undefined,
       );
+      if (privateVault)
+        await privateVault.writeExtraction({
+          segmentId: segment.id,
+          revision: segment.revision!,
+          extractorVersion: version,
+          model,
+          observations: written.observations,
+          proposals: privateProposals,
+        });
 
       extracted += 1;
       observationCount += observations.length;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
       failed += 1;
-      notes.push(`${segment.localDate}: ${message}`);
+      notes.push(
+        'One capture could not be processed; its source record is unchanged.',
+      );
       // Best-effort — if the API is what's broken, this write fails too and the segment
       // stays in the queue, which is the right outcome for an outage.
-      await recordFailure(api, segment.id, version, model, message).catch(() => {});
+      await failure().catch(() => {});
     }
   }
 
@@ -191,9 +294,12 @@ export async function runExtraction(
     `Read ${extracted} of ${segments.length} journal ${segments.length === 1 ? 'capture' : 'captures'}.`,
     `${observationCount} observation${observationCount === 1 ? '' : 's'} written.`,
   ];
-  if (droppedCount > 0) lines.push(`${droppedCount} dropped (unquotable or duplicate).`);
-  if (proposed > 0) lines.push(`${proposed} waiting for you to accept or reject.`);
-  if (failed > 0) lines.push(`${failed} failed:`, ...notes.map((n) => `  ${n}`));
+  if (droppedCount > 0)
+    lines.push(`${droppedCount} dropped (unquotable or duplicate).`);
+  if (proposed > 0)
+    lines.push(`${proposed} waiting for you to accept or reject.`);
+  if (failed > 0)
+    lines.push(`${failed} failed:`, ...notes.map((n) => `  ${n}`));
 
   return { text: lines.join('\n'), costUsd: costUsd || undefined };
 }
@@ -238,7 +344,9 @@ async function loadCatalogue(api: {
     // defaults to 50 of everything, so filtering client-side would mean a catalogue built
     // from whichever 50 tasks happened to come back, most of them long finished.
     api
-      .request<{ tasks: Task[] }>(`/api/tasks?status=pending&limit=${MAX_TASKS}`)
+      .request<{
+        tasks: Task[];
+      }>(`/api/tasks?status=pending&limit=${MAX_TASKS}`)
       .catch(() => ({ tasks: [] })),
     api.request<ConnectionWithUser[]>('/api/connections').catch(() => []),
   ]);
@@ -252,7 +360,9 @@ async function loadCatalogue(api: {
         name: p.name,
         ...(p.description ? { hint: p.description.slice(0, 80) } : {}),
       })),
-    tasks: (taskPage.tasks ?? []).slice(0, MAX_TASKS).map((t) => ({ id: t.id, name: t.title })),
+    tasks: (taskPage.tasks ?? [])
+      .slice(0, MAX_TASKS)
+      .map((t) => ({ id: t.id, name: t.title })),
     people: connections.slice(0, MAX_PEOPLE).map((c) => ({
       id: c.user.id,
       name: c.user.name ?? c.user.handle ?? 'someone',
@@ -275,15 +385,24 @@ async function loadCatalogue(api: {
  */
 async function offerProposals(
   api: { request<T>(endpoint: string, options?: RequestInit): Promise<T> },
-  resolved: { kind: string; label: string; confidence: number; startOffset: number; projectId?: string | null; taskId?: string | null }[],
+  resolved: {
+    kind: string;
+    label: string;
+    confidence: number;
+    startOffset: number;
+    projectId?: string | null;
+    taskId?: string | null;
+  }[],
   written: JournalObservation[],
   catalogue: ExtractionCatalogue,
   version: string,
+  save?: (proposal: CreateProposal) => Promise<void>,
 ): Promise<number> {
   // The API mints ids, so the two lists are matched on the span they quote. `startOffset` is
   // unique per (kind, span) after deduping, which is what makes this safe.
   const idFor = (o: { kind: string; startOffset: number }) =>
-    written.find((w) => w.kind === o.kind && w.startOffset === o.startOffset)?.id;
+    written.find((w) => w.kind === o.kind && w.startOffset === o.startOffset)
+      ?.id;
 
   const wanted: CreateProposal[] = [];
 
@@ -296,7 +415,10 @@ async function offerProposals(
         kind: 'task',
         summary: o.label,
         confidence: o.confidence,
-        payload: { title: o.label, ...(o.projectId ? { projectId: o.projectId } : {}) },
+        payload: {
+          title: o.label,
+          ...(o.projectId ? { projectId: o.projectId } : {}),
+        },
         observationId,
         source: `extractor-${version}`,
       });
@@ -306,9 +428,9 @@ async function offerProposals(
     if (o.confidence >= LINK_AUTO_ACCEPT_CONFIDENCE) continue;
 
     const target = o.projectId
-      ? ({ target: 'project' as const, id: o.projectId })
+      ? { target: 'project' as const, id: o.projectId }
       : o.taskId
-        ? ({ target: 'task' as const, id: o.taskId })
+        ? { target: 'task' as const, id: o.taskId }
         : null;
     if (!target) continue;
 
@@ -330,14 +452,17 @@ async function offerProposals(
   let created = 0;
   for (const proposal of wanted) {
     try {
-      await api.request('/api/proposals', { method: 'POST', body: JSON.stringify(proposal) });
+      if (save) await save(proposal);
+      else
+        await api.request('/api/proposals', {
+          method: 'POST',
+          body: JSON.stringify(proposal),
+        });
       created += 1;
     } catch (err) {
       // A proposal that fails to save is not worth failing the segment over — the observation
       // is stored either way, and the sweep re-offers on the next version bump.
-      console.warn(
-        `[extraction] could not offer "${proposal.summary}": ${err instanceof Error ? err.message : String(err)}`,
-      );
+      console.warn('[extraction] could not persist a suggestion');
     }
   }
   return created;

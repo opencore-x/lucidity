@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { PROPOSAL_KINDS, PROPOSAL_STATUSES, PROPOSAL_LINK_TARGETS } from '../constants.js';
+import {
+  PROPOSAL_KINDS,
+  PROPOSAL_STATUSES,
+  PROPOSAL_LINK_TARGETS,
+} from '../constants.js';
 
 /**
  * A task Lucid heard you commit to. Accepting creates it.
@@ -76,6 +80,7 @@ export const ProposalSchema = z.object({
  * to prevent, not a UI detail.
  */
 export const ProposalWithEvidenceSchema = ProposalSchema.extend({
+  storage: z.enum(['vault', 'server']).optional(),
   evidence: z
     .object({
       segmentId: z.uuidv7(),

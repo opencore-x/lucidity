@@ -14,6 +14,8 @@ export * from './notifications.js';
 export * from './connections.js';
 export * from './conversations.js';
 export * from './journal.js';
+export * from './journalTaskReceipts.js';
+export * from './journalStorage.js';
 export * from './proposals.js';
 export * from './computers.js';
 export * from './computerCredentials.js';

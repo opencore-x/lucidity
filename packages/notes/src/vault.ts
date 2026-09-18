@@ -18,7 +18,11 @@ import {
   isAbsolute,
 } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { parseFrontmatter, noteTitle } from '@lucidity/shared';
+import {
+  parseFrontmatter,
+  noteTitle,
+  isJournalRecordPath,
+} from '@lucidity/shared';
 
 export type WriteMode = 'create' | 'append' | 'overwrite';
 
@@ -66,6 +70,8 @@ export function resolveInVault(root: string, rel: string): string {
   if (!target.toLowerCase().endsWith('.md')) {
     throw new Error('only .md files are allowed');
   }
+  if (isJournalRecordPath(relative(rootResolved, target)))
+    throw new Error('Use Journal to read or change its managed records.');
   return target;
 }
 
@@ -84,6 +90,7 @@ export function listNotes(
   walk(base, files);
 
   return files
+    .filter((f) => !isJournalRecordPath(toRel(rootResolved, f)))
     .map((f) => ({ f, mtime: safeMtimeMs(f) }))
     .sort((a, b) => b.mtime - a.mtime)
     .slice(0, limit)
@@ -226,6 +233,7 @@ export function searchNotes(
   for (const f of files) {
     if (hits.length >= limit) break;
     const rel = toRel(rootResolved, f);
+    if (isJournalRecordPath(rel)) continue;
     let raw: string;
     try {
       raw = readFileSync(f, 'utf8');

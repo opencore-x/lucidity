@@ -1,5 +1,9 @@
 import type { ApiClient } from '../client.js';
-import { buildJournalDigest, type JournalDigest, type DigestDay } from './digest.js';
+import {
+  buildJournalDigest,
+  type JournalDigest,
+  type DigestDay,
+} from './digest.js';
 
 /**
  * Fetching the journal and reducing it to something a prompt can hold.
@@ -15,6 +19,20 @@ import { buildJournalDigest, type JournalDigest, type DigestDay } from './digest
  */
 
 export interface LoadJournalContextOptions {
+  backend?: {
+    days(opts: { limit: number }): Promise<DaySummary[]>;
+    day(
+      date: string,
+    ): Promise<{
+      localDate: string;
+      segments: {
+        capturedAt: Date | string;
+        transcript: string;
+        correctedTranscript: string | null;
+        conflicts?: unknown[];
+      }[];
+    } | null>;
+  };
   /** How many recent days to consider. The digest then decides what actually fits. */
   days?: number;
   /** The question being asked, so relevant older days can outrank merely recent ones. */
@@ -46,7 +64,9 @@ export async function loadJournalContext(
   const wanted = options.days ?? DEFAULT_DAYS;
 
   try {
-    const summaries = await api.request<DaySummary[]>(`/api/journal/days?limit=${wanted}`);
+    const summaries = options.backend
+      ? await options.backend.days({ limit: wanted })
+      : await api.request<DaySummary[]>(`/api/journal/days?limit=${wanted}`);
     if (!Array.isArray(summaries) || summaries.length === 0) return undefined;
 
     // The list endpoint returns previews, not transcripts — a preview is a one-line gist, and
@@ -56,11 +76,24 @@ export async function loadJournalContext(
     const days: DigestDay[] = [];
     for (const summary of summaries) {
       try {
-        const day = await api.request<DayWithSegments>(
-          `/api/journal/days/${encodeURIComponent(summary.localDate)}`,
-        );
+        const day = options.backend
+          ? await options.backend.day(summary.localDate)
+          : await api.request<DayWithSegments>(
+              `/api/journal/days/${encodeURIComponent(summary.localDate)}`,
+            );
         if (day?.segments?.length) {
-          days.push({ localDate: day.localDate, segments: day.segments });
+          days.push({
+            localDate: day.localDate,
+            segments: day.segments
+              .filter((s) => !('conflicts' in s) || !s.conflicts?.length)
+              .map((s) => ({
+                ...s,
+                capturedAt:
+                  typeof s.capturedAt === 'string'
+                    ? s.capturedAt
+                    : s.capturedAt.toISOString(),
+              })),
+          });
         }
       } catch {
         // One unreadable day is not worth losing the other thirteen over.
@@ -88,7 +121,7 @@ export async function loadJournalContext(
     return digest.text ? digest : undefined;
   } catch (err) {
     console.error(
-      `[journal] could not load journal context: ${err instanceof Error ? err.message : String(err)}`,
+      '[journal] context unavailable; check the connected vault or storage configuration.',
     );
     return undefined;
   }

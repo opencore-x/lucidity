@@ -25,6 +25,8 @@ for (const available of [true, false]) {
       paths.push(path);
       if (path === '/api/users/me') return Response.json({ name: 'Ankit' });
       if (path === '/api/tasks/today') return Response.json([]);
+      if (path === '/api/journal/storage')
+        return Response.json({ mode: 'server' });
       if (!available)
         return Response.json({ error: 'Unavailable' }, { status: 503 });
       if (path === '/api/journal/days')

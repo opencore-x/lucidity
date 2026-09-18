@@ -18,36 +18,41 @@ async function readIfValid(path: string): Promise<PendingSegment[] | null> {
   const info = await FileSystem.getInfoAsync(path);
   if (!info.exists) return null;
   const parsed = JSON.parse(await FileSystem.readAsStringAsync(path)) as unknown;
-  if (!Array.isArray(parsed)) return null;
-  return parsed.filter(
-    (s): s is PendingSegment =>
-      !!s &&
-      typeof s === 'object' &&
-      typeof (s as PendingSegment).id === 'string' &&
-      typeof (s as PendingSegment).transcript === 'string' &&
-      typeof (s as PendingSegment).localDate === 'string',
-  );
+  if (!Array.isArray(parsed)) throw new Error('Invalid Journal recovery file.');
+  if (
+    !parsed.every(
+      (s): s is PendingSegment =>
+        !!s &&
+        typeof s === 'object' &&
+        typeof (s as PendingSegment).id === 'string' &&
+        typeof (s as PendingSegment).transcript === 'string' &&
+        typeof (s as PendingSegment).localDate === 'string'
+    )
+  )
+    throw new Error('A Journal recovery entry needs attention.');
+  return parsed;
 }
 
 export const fileJournalQueueStore: JournalQueueStore = {
   async load() {
+    let failure: unknown;
     for (const path of [FILE, TMP]) {
       try {
         const parsed = await readIfValid(path);
         if (parsed) return parsed;
-      } catch {
-        // corrupt at this path — fall through to the temp copy, then to an empty outbox
+      } catch (error) {
+        failure = error;
       }
     }
+    if (failure)
+      throw new Error(
+        'Unsent Journal captures could not be read. The recovery files have been preserved.'
+      );
     return null;
   },
 
   async save(pending) {
-    try {
-      await FileSystem.writeAsStringAsync(TMP, JSON.stringify(pending));
-      await FileSystem.moveAsync({ from: TMP, to: FILE });
-    } catch {
-      // best-effort; a failed persist must not break the live capture session
-    }
+    await FileSystem.writeAsStringAsync(TMP, JSON.stringify(pending));
+    await FileSystem.moveAsync({ from: TMP, to: FILE });
   },
 };

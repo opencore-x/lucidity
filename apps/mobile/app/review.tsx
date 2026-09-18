@@ -1,6 +1,15 @@
 import * as React from 'react';
 import { Stack } from 'expo-router';
-import { Host, List, Section, VStack, HStack, Button, Spacer, Text as UIText } from '@expo/ui/swift-ui';
+import {
+  Host,
+  List,
+  Section,
+  VStack,
+  HStack,
+  Button,
+  Spacer,
+  Text as UIText,
+} from '@expo/ui/swift-ui';
 import {
   listStyle,
   listSectionMargins,
@@ -58,15 +67,14 @@ export default function ReviewScreen() {
     <>
       <Stack.Screen options={{ title: 'Review', headerTitle }} />
       <Host style={{ flex: 1 }} colorScheme={scheme}>
-        <List
-          modifiers={[...(scrollModifier ? [scrollModifier] : []), listStyle('insetGrouped')]}>
+        <List modifiers={[...(scrollModifier ? [scrollModifier] : []), listStyle('insetGrouped')]}>
           <Section
             modifiers={[listSectionMargins({ length: LARGE_TITLE_CONTENT_GAP, edges: 'top' })]}
             footer={
               rows.length > 0 ? (
                 <UIText>
-                  Nothing here becomes real until you accept it. Rejections are kept, so the
-                  same thing is not offered twice.
+                  Nothing here becomes real until you accept it. Rejections are kept, so the same
+                  thing is not offered twice.
                 </UIText>
               ) : undefined
             }>
@@ -88,18 +96,21 @@ export default function ReviewScreen() {
                 ) : null}
                 <HStack spacing={16} modifiers={[contentShape(shapes.rectangle())]}>
                   <Button
-                    onPress={() => decide.mutate({ id: p.id, decision: 'accept' })}
+                    onPress={() =>
+                      decide.mutate({ id: p.id, decision: 'accept', origin: p.storage })
+                    }
                     modifiers={[buttonStyle('plain')]}>
-                    <UIText modifiers={[foregroundStyle(BLUE), font({ size: 15, weight: 'semibold' })]}>
-                      {p.kind === 'task' ? 'Add it' : 'Yes, link it'}
+                    <UIText
+                      modifiers={[foregroundStyle(BLUE), font({ size: 15, weight: 'semibold' })]}>
+                      {p.kind === 'task' ? 'Add to Tasks' : 'Yes, link it'}
                     </UIText>
                   </Button>
                   <Button
-                    onPress={() => decide.mutate({ id: p.id, decision: 'reject' })}
+                    onPress={() =>
+                      decide.mutate({ id: p.id, decision: 'reject', origin: p.storage })
+                    }
                     modifiers={[buttonStyle('plain')]}>
-                    <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>
-                      No
-                    </UIText>
+                    <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>No</UIText>
                   </Button>
                   <Spacer />
                 </HStack>
@@ -107,6 +118,11 @@ export default function ReviewScreen() {
             ))}
           </Section>
 
+          {decide.isError ? (
+            <Section>
+              <UIText modifiers={[foregroundStyle(RED)]}>{decide.error.message}</UIText>
+            </Section>
+          ) : null}
           {proposals.isError ? (
             <Section>
               {/* Never `?? []` a failure into an empty state — "nothing waiting on you" is a

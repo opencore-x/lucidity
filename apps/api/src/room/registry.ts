@@ -2,7 +2,8 @@
  * The room's routing core (#255), factored out of all I/O so it is unit-testable
  * without WebSockets, auth, or a DB. It maps a userId to that user's two peers —
  * the phone and the daemon — and forwards messages between them OPAQUELY: it
- * never inspects payload CONTENT, so the relay cannot read chat text (E2E holds).
+ * does not interpret prompt/reply text. Frames remain readable at the relay;
+ * this forwarding policy is not end-to-end encryption.
  *
  * On the daemon→phone direction it ALSO buffers each in-flight turn's frames and
  * replays them when the phone (re)joins (#88): the socket is only a *view* over
@@ -128,7 +129,8 @@ interface Routing {
  * it terminates the turn (from `type`/`kind`). This is the deliberate, minimal
  * extension of the relay's "read the correlation id only" surface ({@link requestIdOf}
  * in index.ts): it classifies a frame for buffering/eviction from the envelope alone
- * and NEVER reads prompt/reply text, so E2E opacity still holds. Returns null for
+ * and does not inspect prompt/reply text. The underlying JSON is still accessible
+ * to the relay. Returns null for
  * anything that isn't a correlated JSON turn frame (keepalives, binary, uncorrelated
  * control frames) — those are forwarded byte-for-byte and never buffered.
  */

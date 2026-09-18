@@ -38,7 +38,7 @@ Normal Lucidity sign-in enables the built-in **Add Task** action in Siri and Sho
 1. Merge/review the API and database changes. Apply the checked-in migration using `pnpm --filter @lucidity/db db:migrate` with the intended database environment; never use `db:push`.
 2. Deploy the API so enrollment and capture endpoints exist.
 3. Build iOS locally after Expo prebuild and CocoaPods installation. This requires a new native binary; Metro or an OTA alone cannot add an App Intent.
-4. The branch uses iOS runtime `4-quick-capture`; Android remains runtime `3`. If combined with the parallel iCloud native work, assign one new runtime for the combined binary before shipping. Do not send either native bundle to a binary missing its modules.
+4. Ordinary iOS builds use runtime `4-quick-capture`; iCloud builds combining Notes, private Journal and native Quick Capture use `6-icloud-journal-quick-capture`. Android remains runtime `3`. Do not send either native bundle to a binary missing its modules.
 5. Install, sign in normally, and follow the device acceptance steps in [the status document](QUICK_CAPTURE_STATUS.md).
 
 The user's existing manually authenticated shortcut continues to work independently. The new action never modifies its API key.

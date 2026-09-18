@@ -1,4 +1,5 @@
 import { createApiClient, loadJournalContext } from '@lucidity/runtime';
+import { privateJournalBackend } from '@lucidity/notes';
 import type { Task, User } from '@lucidity/shared';
 import type { DaemonConfig, EffortLevel } from '../config.js';
 import type { Vault } from '../vault.js';
@@ -57,7 +58,9 @@ export async function loadAskContext(
     const [tasks, user, journalDigest] = await Promise.all([
       api.request<Task[]>('/api/tasks/today').catch(() => [] as Task[]),
       api.request<User>('/api/users/me'),
-      loadJournalContext(api, { query }),
+      privateJournalBackend((path) => api.request(path), config.notesPath)
+        .then((backend) => loadJournalContext(api, { query, backend }))
+        .catch(() => undefined),
     ]);
     name = user.name ?? '';
     journal = journalDigest?.text;

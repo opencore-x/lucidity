@@ -23,6 +23,8 @@ if (APP_ENV !== 'production') {
   dotenv.config({ path: path.resolve(__dirname, '../..', '.env.local'), override: true });
 }
 
+const iCloudVaultEnabled = process.env.LUCIDITY_ICLOUD_VAULT === '1';
+
 const clerkPublishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
 if (APP_ENV === 'production' && !clerkPublishableKey?.startsWith('pk_live_')) {
   throw new Error('Production mobile builds require a live Clerk publishable key.');
@@ -89,11 +91,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // not bump it for JS, which is the whole point of shipping over the air. Marketing `version`
   // above is deliberately separate, since a release with no native change should not strand
   // updates for builds that could have taken them.
-  // SQLite backs durable card changes. Older binaries cannot run bundles importing it.
+  // Android retains its existing runtime; iOS selects its native boundary below.
   runtimeVersion: '3',
   ios: {
-    // Native App Intent + Keychain bridge; keep Android's existing runtime.
-    runtimeVersion: '4-quick-capture',
+    // The combined iCloud/Journal + App Intent binary must not share OTA bundles
+    // with earlier binaries that contain only one of these native integrations.
+    runtimeVersion: iCloudVaultEnabled ? '6-icloud-journal-quick-capture' : '4-quick-capture',
     supportsTablet: true,
     bundleIdentifier: 'com.lucidity.app',
     buildNumber: iosBuildNumber,
@@ -137,6 +140,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   plugins: [
     'expo-router',
+    // Keep store builds on the existing vault until the signed device acceptance
+    // passes. This is a build-time rollout switch, not a user provider picker.
+    ...(iCloudVaultEnabled ? ['./plugins/withICloudVault'] : []),
     // Build Expo modules from source instead of the SDK 56 precompiled binaries.
     // The prebuilt ExpoModulesCore.xcframework carries a direct `SwiftUICore`
     // autolink that Xcode 26+ rejects ("not an allowed client of it") at link time.
@@ -217,6 +223,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   extra: {
     APP_ENV,
+    notesStorage: iCloudVaultEnabled ? 'icloud' : 'local',
     clerkPublishableKey,
     apiUrl: process.env.EXPO_PUBLIC_API_URL,
     // Written by hand because `eas init` cannot edit a dynamic config. Every EAS command resolves

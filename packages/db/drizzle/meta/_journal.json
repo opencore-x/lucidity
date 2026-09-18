@@ -288,6 +288,13 @@
       "when": 1789757504146,
       "tag": "0040_native_quick_capture",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1789762949998,
+      "tag": "0041_private_journal",
+      "breakpoints": true
     }
   ]
 }
