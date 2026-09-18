@@ -140,8 +140,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   plugins: [
     'expo-router',
-    // Keep store builds on the existing vault until the signed device acceptance
-    // passes. This is a build-time rollout switch, not a user provider picker.
+    // Store profiles enable iCloud on iOS and retain local storage on Android.
+    // This is a build-time rollout switch, not a user provider picker.
     ...(iCloudVaultEnabled ? ['./plugins/withICloudVault'] : []),
     // Build Expo modules from source instead of the SDK 56 precompiled binaries.
     // The prebuilt ExpoModulesCore.xcframework carries a direct `SwiftUICore`

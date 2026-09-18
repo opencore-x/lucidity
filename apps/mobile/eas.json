@@ -16,6 +16,16 @@
       "env": {
         "APP_ENV": "production"
       },
+      "ios": {
+        "env": {
+          "LUCIDITY_ICLOUD_VAULT": "1"
+        }
+      },
+      "android": {
+        "env": {
+          "LUCIDITY_ICLOUD_VAULT": "0"
+        }
+      },
       "autoIncrement": true
     },
     "play-internal": {
