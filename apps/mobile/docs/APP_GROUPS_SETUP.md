@@ -1,3 +1,5 @@
+> Historical guide for legacy API-key storage. Native Add Task uses the app-private Keychain and does not require an App Group or manual API key. See [native quick capture](QUICK_CAPTURE_IMPLEMENTATION.md). The paid Apple account is available; do not remove push entitlements based on old Personal Team workarounds below.
+
 # App Groups Setup for iOS Shortcuts
 
 ## What We Did (Automatic Fallback)

@@ -92,6 +92,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // SQLite backs durable card changes. Older binaries cannot run bundles importing it.
   runtimeVersion: '3',
   ios: {
+    // Native App Intent + Keychain bridge; keep Android's existing runtime.
+    runtimeVersion: '4-quick-capture',
     supportsTablet: true,
     bundleIdentifier: 'com.lucidity.app',
     buildNumber: iosBuildNumber,
@@ -190,7 +192,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // Android's stock widgets default to AppCompat's teal accent, which is what every bare
     // ActivityIndicator in the app was spinning in. See the plugin.
     './plugins/withAndroidAccent',
-    // './plugins/withAppIntents',  // TODO: Fix Swift file path
+    './plugins/withAppIntents',
     // Attach photos to Lucid (#157): library + camera permission strings for the composer
     // attach button. Downscaling/paste use expo-image-manipulator/expo-clipboard (no plugin).
     [

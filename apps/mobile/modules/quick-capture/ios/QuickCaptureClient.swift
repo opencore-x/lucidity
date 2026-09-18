@@ -1,0 +1,56 @@
+import Foundation
+
+public struct QuickCaptureClient {
+  private let session: URLSession
+  private let store: any QuickCaptureCredentialStore
+
+  public init(session: URLSession = .shared, store: any QuickCaptureCredentialStore = QuickCaptureStore.shared) {
+    self.session = session
+    self.store = store
+  }
+
+  public func addTask(title: String) async throws -> String {
+    let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !title.isEmpty, title.utf16.count <= 500 else { throw QuickCaptureError.invalidTitle }
+    guard let credential = try store.current(), credential.expiresAt > Date().timeIntervalSince1970 * 1000,
+      let base = URL(string: credential.apiURL), ["https", "http"].contains(base.scheme), base.host != nil
+    else { throw QuickCaptureError.signIn }
+    let operationId = UUID().uuidString.lowercased()
+    var request = URLRequest(url: base.appendingPathComponent("api/quick-capture/tasks"))
+    request.httpMethod = "POST"
+    request.timeoutInterval = 8
+    request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.httpBody = try JSONSerialization.data(withJSONObject: ["operationId": operationId, "title": title])
+
+    // Retry once with the SAME operation ID. A lost response cannot duplicate
+    // the task; the server commits its receipt and the task atomically.
+    var deliveryUncertain = false
+    for attempt in 0...1 {
+      guard try store.current()?.id == credential.id else { throw QuickCaptureError.accountChanged }
+      do {
+        let (data, response) = try await session.data(for: request)
+        guard let response = response as? HTTPURLResponse else { throw QuickCaptureError.notConfirmed }
+        if response.statusCode == 401 || response.statusCode == 403 { throw QuickCaptureError.signIn }
+        if response.statusCode == 400 { throw QuickCaptureError.invalidTitle }
+        if response.statusCode == 409 { throw QuickCaptureError.notConfirmed }
+        if response.statusCode >= 500, attempt == 0 { deliveryUncertain = true; continue }
+        guard response.statusCode == 200,
+          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let id = json["id"] as? String, UUID(uuidString: id) != nil
+        else { throw QuickCaptureError.notConfirmed }
+        return id
+      } catch let error as URLError {
+        if error.code == .cancelled { throw CancellationError() }
+        let couldNotConnect = error.code == .notConnectedToInternet || error.code == .cannotFindHost || error.code == .cannotConnectToHost
+        if !couldNotConnect { deliveryUncertain = true }
+        if attempt == 0 { continue }
+        if couldNotConnect && !deliveryUncertain {
+          throw QuickCaptureError.unavailable
+        }
+        throw QuickCaptureError.notConfirmed
+      }
+    }
+    throw QuickCaptureError.notConfirmed
+  }
+}
