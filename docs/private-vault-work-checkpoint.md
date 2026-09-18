@@ -63,6 +63,9 @@ All tests use synthetic data and isolated directories/database, not personal fil
 - Shared/Notes/DB/runtime/MCP builds and mobile/API/daemon types passed; final
   formatted-source checks also passed. Targeted lint has 0 errors and 10
   animation/ref/effect warnings; the new correction-ref warning was fixed.
+- Local `npm run pack:npm` passed: 1,237 files, 2,395,554-byte tarball in
+  `dist/npm/`; no npm publication or global install occurred. Runtime protocol
+  pin checks also passed.
 - Expo Crypto was already installed transitively and in the native app. It is
   now a direct dependency pinned to that tested version; frozen offline lockfile
   validation passed. No package-wide upgrade or install scripts were run.
@@ -75,6 +78,14 @@ validated the methods before this metadata-only runtime bump.
 Screenshots: [Notes search](assets/private-vault/notes-content-search.png),
 [Journal correction](assets/private-vault/journal-correction.png),
 [failed-save retry](assets/private-vault/journal-retry.png). All content is synthetic.
+
+## GitHub checks
+
+Implementation commit `7f91dc0` was pushed to draft PR #347. GitHub CI run
+`35389760849` and npm-package run `35389760672` could not start any steps.
+Both check annotations report failed account payments or a spending-limit
+restriction. This is an external Actions billing blocker; do not change billing
+or claim remote CI passed. The local verification receipts above remain valid.
 
 ## Remaining delivery gates
 
