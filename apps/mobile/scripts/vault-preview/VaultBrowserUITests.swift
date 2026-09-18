@@ -2,6 +2,33 @@ import XCTest
 
 @MainActor
 final class VaultBrowserUITests: XCTestCase {
+  func testContentSearch() {
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app")
+    app.launchArguments = ["-RCT_jsLocation", "localhost:8093"]
+    app.launch()
+    let search = app.textFields["Search notes and files"]
+    XCTAssertTrue(search.waitForExistence(timeout: 30))
+    search.tap()
+    search.typeText("Higashiyama\n")
+    let result = app.buttons["Japan itinerary, note"]
+    XCTAssertTrue(result.waitForExistence(timeout: 15), "Body-only matches should appear through the real SQLite index")
+    capture(app, "notes-content-search")
+    result.tap()
+    XCTAssertTrue(element(app,"note-search-match").waitForExistence(timeout: 10))
+    XCTAssertTrue(element(app,"note-search-match").isHittable)
+    capture(app, "notes-search-passage")
+    app.buttons["Browse files"].tap()
+    let drawerSearch = app.textFields["Find a file"]
+    XCTAssertTrue(drawerSearch.waitForExistence(timeout: 5))
+    drawerSearch.tap()
+    drawerSearch.typeText("bookshop")
+    XCTAssertTrue(app.buttons["Japan itinerary, note"].waitForExistence(timeout: 10))
+    capture(app, "notes-drawer-content-search")
+    app.buttons["Japan itinerary, note"].tap()
+    XCTAssertTrue(element(app,"note-search-match").waitForExistence(timeout: 10))
+    XCTAssertTrue(element(app,"note-search-match").isHittable)
+  }
+
   func testBrowser() {
     let app = XCUIApplication(bundleIdentifier: "com.lucidity.app")
     app.launchArguments = ["-RCT_jsLocation", "localhost:8093"]
@@ -226,6 +253,51 @@ final class VaultBrowserUITests: XCTestCase {
 
   private func element(_ app: XCUIApplication, _ label: String) -> XCUIElement {
     app.descendants(matching: .any).matching(identifier: label).firstMatch
+  }
+  private func capture(_ app: XCUIApplication, _ name: String) {
+    let attachment = XCTAttachment(screenshot: app.screenshot())
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+}
+
+final class JournalVaultUITests: XCTestCase {
+  func testMigrationCaptureCorrectionAndDiskFailure() {
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app")
+    app.launchArguments = ["-RCT_jsLocation", "localhost:8094"]
+    app.launch()
+    let move = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Move Journal to iCloud")).firstMatch
+    XCTAssertTrue(move.waitForExistence(timeout: 45))
+    move.tap()
+    let mic = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Start talking")).firstMatch
+    XCTAssertTrue(mic.waitForExistence(timeout: 15))
+    let enabled = NSPredicate(format: "enabled == true")
+    expectation(for: enabled, evaluatedWith: mic)
+    waitForExpectations(timeout: 20)
+    capture(app, "journal-private-timeline")
+    mic.tap()
+    app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Stop")).firstMatch.tap()
+    let words = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Synthetic Kyoto capture saved")).firstMatch
+    XCTAssertTrue(words.waitForExistence(timeout: 15))
+    words.press(forDuration: 1.0)
+    app.buttons["Fix the words"].tap()
+    let editor = app.textViews.firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    editor.tap()
+    editor.typeText("\nCorrected privately in the vault.")
+    app.buttons["Save"].tap()
+    let corrected = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Corrected privately in the vault.")).firstMatch
+    XCTAssertTrue(corrected.waitForExistence(timeout: 10))
+    capture(app, "journal-private-correction")
+    app.buttons["Fail next save"].tap()
+    mic.tap()
+    app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Stop")).firstMatch.tap()
+    let retry = app.buttons["Retry saving"]
+    XCTAssertTrue(retry.waitForExistence(timeout: 10))
+    capture(app, "journal-unsaved-capture-retry")
+    retry.tap()
+    XCTAssertTrue(retry.waitForNonExistence(timeout: 10))
   }
   private func capture(_ app: XCUIApplication, _ name: String) {
     let attachment = XCTAttachment(screenshot: app.screenshot())

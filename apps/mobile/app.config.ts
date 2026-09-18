@@ -91,8 +91,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // not bump it for JS, which is the whole point of shipping over the air. Marketing `version`
   // above is deliberately separate, since a release with no native change should not strand
   // updates for builds that could have taken them.
-  // SQLite backs durable card changes; iCloud adds the native vault module.
-  runtimeVersion: iCloudVaultEnabled ? '4-icloud' : '3',
+  // Scoped Journal file methods require a new native iCloud runtime. Keep OTA
+  // bundles away from earlier Notes-only clients that cannot provide them.
+  runtimeVersion: iCloudVaultEnabled ? '5-icloud-journal' : '3',
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.lucidity.app',

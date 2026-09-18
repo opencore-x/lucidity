@@ -15,6 +15,8 @@ export interface VaultFile extends NoteSummary {
   size?: number;
   uploadError?: boolean;
   hasConflicts?: boolean;
+  downloaded?: boolean;
+  searchMatch?: import('@lucidity/shared').ContentMatch;
 }
 
 export interface VaultImportResult {
@@ -45,6 +47,8 @@ export interface SearchHit {
  */
 export interface NotesBackend {
   storage?: 'icloud' | 'device';
+  scope?(): Promise<string>;
+  requestDownloads?(paths: string[]): Promise<void>;
   listFiles?(): Promise<VaultFile[]>;
   importFiles?(folder: string): Promise<VaultImportResult[]>;
   presentDocument?(path: string, action: 'preview' | 'export'): Promise<void>;

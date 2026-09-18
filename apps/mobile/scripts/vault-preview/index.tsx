@@ -24,7 +24,10 @@ import { VaultFileDrawer } from '../../components/native/vault-file-drawer';
 import { useUnsavedNoteGuard } from '../../hooks/useUnsavedNoteGuard';
 import { useNoteDeletion } from '../../hooks/useNoteDeletion';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { VaultFile } from '../../lib/notes/types';
+import type { VaultFile, NotesBackend } from '../../lib/notes/types';
+import { NotesSearchController } from '../../lib/vault-search/notes-controller';
+import { localSearchIndex } from '../../lib/vault-search/storage';
+import { selectNoteSearchMatch, useNoteSearchSelection } from '../../lib/vault-search/selection';
 
 const names = [
   'Personal/Things to remember.md',
@@ -73,9 +76,12 @@ function PreviewDocument({
   const headerHeight = useHeaderHeight();
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState(content);
+  const selection = useNoteSearchSelection();
   useUnsavedNoteGuard(editing && draft !== content);
   return (
     <NoteDocument
+      searchMatch={selection.path === path ? selection.match : undefined}
+      searchSequence={selection.sequence}
       path={path}
       body={content}
       draft={draft}
@@ -99,6 +105,45 @@ function Preview() {
   const [loaded, setLoaded] = React.useState(false);
   const [files, setFiles] = React.useState(fixture);
   const [contents, setContents] = React.useState<Record<string, string>>({});
+  const snapshot = React.useRef({ files, contents });
+  snapshot.current = { files, contents };
+  const [searchSource] = React.useState(() => {
+    const backend: NotesBackend = {
+      scope: async () => 'synthetic-notes-ui',
+      listFiles: async () =>
+        snapshot.current.files.map((file) => ({
+          ...file,
+          revision: snapshot.current.contents[file.path] ?? 'initial',
+        })),
+      list: async () => snapshot.current.files,
+      read: async (path) => {
+        const content = snapshot.current.contents[path] ?? initialContent(path);
+        return {
+          path,
+          title: path,
+          content,
+          body: content,
+          frontmatter: {},
+          modifiedAt: 1,
+          revision: content,
+        };
+      },
+      write: async () => {
+        throw Error('Use the fixture save action');
+      },
+      edit: async () => {
+        throw Error('Use the fixture editor');
+      },
+      remove: async () => {
+        throw Error('Use the fixture delete action');
+      },
+      search: async () => [],
+    };
+    return new NotesSearchController(backend, localSearchIndex);
+  });
+  React.useEffect(() => {
+    void searchSource.refresh();
+  }, [contents, searchSource]);
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [drawerPath, setDrawerPath] = React.useState<string>();
   const deletion = useNoteDeletion(
@@ -134,6 +179,7 @@ function Preview() {
     });
   }, []);
   function open(file: VaultFile) {
+    selectNoteSearchMatch(file);
     if (file.kind !== 'note') {
       Alert.alert('Attachment', 'Native preview is tested separately.');
       return;
@@ -162,6 +208,7 @@ function Preview() {
         <Stack.Screen name="Notes">
           {() => (
             <VaultBrowser
+              searchSource={searchSource}
               files={files}
               cloud
               loading={false}
@@ -212,6 +259,7 @@ function Preview() {
         </Stack.Screen>
       </Stack.Navigator>
       <VaultFileDrawer
+        searchSource={searchSource}
         onDelete={(file) => void deletion.requestDelete(file)}
         busy={!!deletion.deletingPath}
         open={drawerOpen}

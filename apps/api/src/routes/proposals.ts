@@ -11,6 +11,7 @@ import {
   and,
   desc,
   inArray,
+  sql,
 } from '@lucidity/db';
 import {
   CreateProposalSchema,
@@ -23,11 +24,50 @@ import {
   taskIdentifier,
 } from '@lucidity/shared';
 import { db } from '../lib/db.js';
+import {
+  journalStorage,
+  journalStorageInstalled,
+  nonJournalProposal,
+} from '../lib/journal-storage.js';
 import { getCurrentUser } from '../lib/auth.js';
 import { accessibleProjectIds, taskAccessCondition } from '../lib/authz.js';
 import { allocateTaskNumber } from '../lib/taskNumbers.js';
 
 const router = new Hono();
+router.use('*', async (c, next) => {
+  const user = await getCurrentUser(c);
+  if (
+    c.req.method !== 'GET' &&
+    (await journalStorage(user.id)).mode !== 'server'
+  ) {
+    const id = c.req.path.split('/').at(-2);
+    if (id && /^[a-f0-9-]{36}$/.test(id)) {
+      const [proposal] = await db
+        .select()
+        .from(proposals)
+        .where(and(eq(proposals.id, id), eq(proposals.userId, user.id)));
+      if (
+        proposal &&
+        (proposal.observationId || proposal.source.startsWith('extractor-'))
+      )
+        return c.json(
+          { error: 'Review this Journal suggestion in your personal vault.' },
+          426,
+        );
+    } else {
+      const body = await c.req.json().catch(() => null);
+      if (
+        body?.observationId ||
+        String(body?.source ?? '').startsWith('extractor-')
+      )
+        return c.json(
+          { error: 'Journal suggestions belong in the personal vault.' },
+          426,
+        );
+    }
+  }
+  await next();
+});
 
 /**
  * The review queue — everything Lucid inferred, waiting to be accepted.
@@ -46,22 +86,32 @@ const PAGE_SIZE = 50;
 // two places that know that rule is how they drift apart and start quoting the wrong span.
 router.get('/', async (c) => {
   const user = await getCurrentUser(c);
+  const privateJournal = (await journalStorage(user.id)).mode !== 'server';
 
   const statusParam = c.req.query('status') ?? 'pending';
   if (!['pending', 'accepted', 'rejected', 'all'].includes(statusParam)) {
-    return c.json({ error: 'status must be pending, accepted, rejected or all' }, 400);
+    return c.json(
+      { error: 'status must be pending, accepted, rejected or all' },
+      400,
+    );
   }
 
   const rows = await db
     .select()
     .from(proposals)
     .where(
-      statusParam === 'all'
-        ? eq(proposals.userId, user.id)
-        : and(
-            eq(proposals.userId, user.id),
-            eq(proposals.status, statusParam as 'pending' | 'accepted' | 'rejected'),
-          ),
+      and(
+        privateJournal ? nonJournalProposal : undefined,
+        statusParam === 'all'
+          ? eq(proposals.userId, user.id)
+          : and(
+              eq(proposals.userId, user.id),
+              eq(
+                proposals.status,
+                statusParam as 'pending' | 'accepted' | 'rejected',
+              ),
+            ),
+      ),
     )
     .orderBy(desc(proposals.createdAt))
     .limit(PAGE_SIZE);
@@ -83,7 +133,10 @@ router.get('/', async (c) => {
           localDate: journalDays.localDate,
         })
         .from(journalObservations)
-        .innerJoin(journalSegments, eq(journalSegments.id, journalObservations.segmentId))
+        .innerJoin(
+          journalSegments,
+          eq(journalSegments.id, journalObservations.segmentId),
+        )
         .innerJoin(journalDays, eq(journalDays.id, journalSegments.dayId))
         .where(inArray(journalObservations.id, observationIds))
     : [];
@@ -92,7 +145,9 @@ router.get('/', async (c) => {
 
   return c.json(
     rows.map((row) => {
-      const e = row.observationId ? byObservation.get(row.observationId) : undefined;
+      const e = row.observationId
+        ? byObservation.get(row.observationId)
+        : undefined;
       if (!e) return { ...row, evidence: null };
       const words = e.correctedTranscript ?? e.transcript;
       return {
@@ -116,7 +171,8 @@ router.post('/', async (c) => {
   const parsed = CreateProposalSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
-  const { kind, summary, confidence, payload, observationId, source } = parsed.data;
+  const { kind, summary, confidence, payload, observationId, source } =
+    parsed.data;
 
   const shapeError = checkPayloadMatchesKind(kind, payload);
   if (shapeError) return c.json({ error: shapeError }, 400);
@@ -128,7 +184,9 @@ router.post('/', async (c) => {
   // queue, which loses the good ones too.
   if (kind === 'move' && confidence < PROPOSAL_MIN_CONFIDENCE) {
     return c.json(
-      { error: `A move needs at least ${PROPOSAL_MIN_CONFIDENCE} confidence to be worth asking about` },
+      {
+        error: `A move needs at least ${PROPOSAL_MIN_CONFIDENCE} confidence to be worth asking about`,
+      },
       400,
     );
   }
@@ -186,12 +244,55 @@ router.post('/:id/accept', async (c) => {
   // Deciding twice is a double-tap or two devices, not a new intention. Answering 409 rather
   // than applying it again is what stops one accepted commitment becoming two tasks.
   if (proposal.status !== 'pending') {
-    return c.json({ error: `That proposal was already ${proposal.status}` }, 409);
+    return c.json(
+      { error: `That proposal was already ${proposal.status}` },
+      409,
+    );
   }
 
   const payload = parsed.data.payload ?? proposal.payload;
   const shapeError = checkPayloadMatchesKind(proposal.kind, payload);
   if (shapeError) return c.json({ error: shapeError }, 400);
+
+  if (
+    (proposal.observationId || proposal.source.startsWith('extractor-')) &&
+    (await journalStorageInstalled())
+  ) {
+    if (proposal.kind === 'task') {
+      const task = TaskProposalPayloadSchema.parse(payload);
+      if (
+        task.projectId &&
+        !(await accessibleProjectIds(user.id, 'write')).includes(task.projectId)
+      )
+        return c.json({ error: 'That project is not yours to add to' }, 400);
+    } else if (proposal.kind === 'link') {
+      const link = LinkProposalPayloadSchema.parse(payload);
+      const error = await checkLinkTarget(user.id, link.target, link.targetId);
+      if (error) return c.json({ error }, 400);
+    } else return c.json({ error: 'Invalid Journal suggestion kind' }, 400);
+    try {
+      await db.execute(
+        sql`select accept_hosted_journal_proposal(${user.id}::uuid, ${id}::uuid, ${JSON.stringify(payload)}::jsonb)`,
+      );
+    } catch (error) {
+      const code =
+        (error as { cause?: { code?: string }; code?: string }).cause?.code ??
+        (error as { code?: string }).code;
+      if (code === 'P0450')
+        return c.json(
+          { error: 'Review this suggestion in your private Journal.' },
+          426,
+        );
+      if (code === 'P0451')
+        return c.json({ error: 'This suggestion has already changed.' }, 409);
+      throw error;
+    }
+    const [updated] = await db
+      .select()
+      .from(proposals)
+      .where(and(eq(proposals.id, id), eq(proposals.userId, user.id)));
+    return c.json(updated);
+  }
 
   let resultId: string | null = null;
 
@@ -228,7 +329,10 @@ router.post('/:id/accept', async (c) => {
 
     const writable = new Set(await accessibleProjectIds(user.id, 'write'));
     if (!writable.has(move.projectId)) {
-      return c.json({ error: 'That project is not yours to move it into' }, 400);
+      return c.json(
+        { error: 'That project is not yours to move it into' },
+        400,
+      );
     }
 
     // Moving renumbers, and the old identifier would be lost the moment it changes,
@@ -250,16 +354,25 @@ router.post('/:id/accept', async (c) => {
       .set({
         projectId: move.projectId,
         taskNumber: await allocateTaskNumber(move.projectId),
-        previousIdentifiers: oldIdentifier ? [...previous, oldIdentifier] : previous,
+        previousIdentifiers: oldIdentifier
+          ? [...previous, oldIdentifier]
+          : previous,
       })
       .where(eq(tasks.id, move.taskId));
     resultId = move.taskId;
   } else {
     const link = LinkProposalPayloadSchema.parse(payload);
     if (!proposal.observationId) {
-      return c.json({ error: 'A link proposal needs an observation to attach to' }, 400);
+      return c.json(
+        { error: 'A link proposal needs an observation to attach to' },
+        400,
+      );
     }
-    const targetError = await checkLinkTarget(user.id, link.target, link.targetId);
+    const targetError = await checkLinkTarget(
+      user.id,
+      link.target,
+      link.targetId,
+    );
     if (targetError) return c.json({ error: targetError }, 400);
 
     await db
@@ -343,7 +456,10 @@ router.post('/:id/reject', async (c) => {
  * store a link's shape under a task proposal. That mismatch would sit inert until someone
  * accepted it, at which point it fails in the one place a failure is most expensive.
  */
-function checkPayloadMatchesKind(kind: string, payload: unknown): string | null {
+function checkPayloadMatchesKind(
+  kind: string,
+  payload: unknown,
+): string | null {
   const schema =
     kind === 'task'
       ? TaskProposalPayloadSchema

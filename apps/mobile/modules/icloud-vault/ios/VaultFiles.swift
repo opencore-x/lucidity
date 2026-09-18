@@ -296,6 +296,18 @@ struct VaultFiles {
     throw VaultFailure.downloading
   }
 
+  /// Start transport only. Search must not occupy the serial file queue while
+  /// waiting for a cloud-only document; metadata events report its arrival.
+  func requestDownload(_ path: String) throws {
+    try validateSession()
+    let url = try resolve(path)
+    let values = try url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
+    if values.isUbiquitousItem == true && values.ubiquitousItemDownloadingStatus == .notDownloaded {
+      try manager.startDownloadingUbiquitousItem(at: url)
+    }
+    try validateSession()
+  }
+
   private func coordinate<T>(_ url: URL, writing: Bool, deleting: Bool = false, action: (URL) throws -> T) throws -> T {
     try validateSession()
     var coordinationError: NSError?

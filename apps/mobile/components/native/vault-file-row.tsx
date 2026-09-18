@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, File, FileText, Folder, FolderOpen } from 'l
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { FONTS } from '@/lib/fonts';
 import type { VaultTreeRow } from '@/lib/notes/vault-browser';
+import { SearchExcerpt } from './search-excerpt';
 
 export function VaultFileRow({
   item,
@@ -116,6 +117,9 @@ export function VaultFileRow({
         )}
         {!!issue && (
           <Text style={{ color: accent, fontFamily: FONTS.regular, fontSize: 12 }}>{issue}</Text>
+        )}
+        {!directory && item.searchMatch?.anchor && (
+          <SearchExcerpt text={item.searchMatch.excerpt} query={item.searchMatch.query} />
         )}
       </View>
       {opening ? (

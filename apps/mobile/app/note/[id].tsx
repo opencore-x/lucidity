@@ -13,12 +13,15 @@ import { NoteHeaderTitle } from '@/components/native/note-header-title';
 import { VaultFileDrawer } from '@/components/native/vault-file-drawer';
 import { useUnsavedNoteGuard } from '@/hooks/useUnsavedNoteGuard';
 import { useNoteDeletion } from '@/hooks/useNoteDeletion';
+import { notesSearch } from '@/lib/vault-search/notes';
+import { selectNoteSearchMatch, useNoteSearchSelection } from '@/lib/vault-search/selection';
 
 const ACCENT = '#0A84FF';
 
 export default function NoteScreen() {
   const { id, edit } = useLocalSearchParams<{ id: string; edit?: string }>();
   const path = id ?? '';
+  const searchSelection = useNoteSearchSelection();
   const { data: note, isLoading, error, refetch } = useNote(path);
   const writeNote = useWriteNote();
   const headerHeight = useHeaderHeight();
@@ -103,6 +106,7 @@ export default function NoteScreen() {
   useUnsavedNoteGuard(editing && initialized.current && draft !== original.current);
 
   function openFile(file: VaultFile) {
+    selectNoteSearchMatch(file);
     if (file.kind === 'note') {
       if (file.path !== path)
         router.replace({ pathname: '/note/[id]', params: { id: file.path } } as Href);
@@ -188,6 +192,8 @@ export default function NoteScreen() {
           </View>
         ) : note || (editing && initialized.current) ? (
           <NoteDocument
+            searchMatch={searchSelection.path === path ? searchSelection.match : undefined}
+            searchSequence={searchSelection.sequence}
             key={path}
             path={path}
             body={note?.body ?? ''}
@@ -205,6 +211,7 @@ export default function NoteScreen() {
         ) : null}
       </View>
       <VaultFileDrawer
+        searchSource={notesSearch}
         onDelete={deleteFile}
         busy={!!deletion.deletingPath || writeNote.isPending}
         open={drawerOpen}

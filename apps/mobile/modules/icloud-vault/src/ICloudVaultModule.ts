@@ -10,10 +10,14 @@ import type {
 declare class ICloudVaultModule extends NativeModule<ICloudVaultModuleEvents> {
   list(limit: number): Promise<VaultEntry[]>;
   listDocuments(): Promise<VaultEntry[]>;
+  scope(): Promise<string>;
+  requestDownloads(paths: string[]): Promise<boolean>;
   importDocuments(folder: string): Promise<VaultImportResult[]>;
   presentDocument(path: string, share: boolean): Promise<void>;
   read(path: string): Promise<VaultNote>;
   remove(path: string, revision: string): Promise<boolean>;
+  writeScoped(scope: string, path: string, content: string): Promise<VaultEntry>;
+  removeScoped(scope: string, path: string, revision: string): Promise<boolean>;
   write(
     path: string,
     content: string,

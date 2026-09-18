@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
 import { notesBackend, type WriteMode } from '@/lib/notes';
+import { useNoteSearchSelection } from '@/lib/vault-search/selection';
 
 const NOTES_KEY = ['notes'] as const;
 
@@ -12,6 +13,7 @@ function useVaultChanges() {
     const unsubscribe = notesBackend.subscribe?.((reason) => {
       if (reason === 'account') {
         clearTimeout(timeout);
+        useNoteSearchSelection.setState({ path: '', match: undefined });
         void queryClient.resetQueries({ queryKey: NOTES_KEY });
       } else {
         clearTimeout(timeout);

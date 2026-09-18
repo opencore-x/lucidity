@@ -75,9 +75,7 @@ export function SegmentRow({
   // server and the extractor — the three have to agree or a quote lands on the wrong span.
   const words = segment.correctedTranscript ?? segment.transcript;
 
-  const shown = (segment.observations ?? []).filter(
-    (o) => o.confidence >= MIN_SHOWN_CONFIDENCE,
-  );
+  const shown = (segment.observations ?? []).filter((o) => o.confidence >= MIN_SHOWN_CONFIDENCE);
 
   return (
     <ContextMenu>
@@ -103,6 +101,9 @@ export function SegmentRow({
               <UIText modifiers={[foregroundStyle(MUTED), font({ size: 12 })]}>edited</UIText>
             ) : null}
           </HStack>
+          {segment.conflicts?.length ? (
+            <Button onPress={() => onCorrect?.(segment)} label="Two edits need review" />
+          ) : null}
           {/* Named on both branches — an undefined colour renders flat black in RN, which
               disappears against a dark background. */}
           <UIText
@@ -128,11 +129,7 @@ export function SegmentRow({
       </ContextMenu.Trigger>
       <ContextMenu.Items>
         {onCorrect ? (
-          <Button
-            label="Fix the words"
-            systemImage="pencil"
-            onPress={() => onCorrect(segment)}
-          />
+          <Button label="Fix the words" systemImage="pencil" onPress={() => onCorrect(segment)} />
         ) : null}
         <Button
           label="Delete"

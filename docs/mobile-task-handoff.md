@@ -1,5 +1,9 @@
 # Mobile tasks: session handoff
 
+19 September follow-up: [private-vault implementation checkpoint](private-vault-work-checkpoint.md)
+tracks Notes content search #452 and private Journal #450. The owner confirmed
+#448 complete; dated acceptance notes below must not reopen it.
+
 Current local Notes beta build/submission progress (18 September):
 [local release checkpoint](local-mobile-release-2026-09-18.md).
 
@@ -49,7 +53,9 @@ contextual answers, with a compact prompt instead of the full chat interface.
 Reuse input/transport pieces, with Undo and the existing Save action. Ankit delegated this saving
 choice to Codex and approved the inline interaction for later implementation.
 Read [the AI editor plan](notes-ai-editor.md); it is not implemented.
-Journal #450 remains a documented feasibility/migration plan, with no data moved.
+Journal #450 now has a private-vault implementation and verified migration tooling.
+Production rollout and personal migration remain pending; read the active
+implementation checkpoint above.
 Read [the Notes design review](notes-workspace-design.md) for the current
 presentation, skill references, screenshots and simulator validation scope.
 

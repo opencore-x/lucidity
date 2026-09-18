@@ -24,17 +24,23 @@ import {
   List,
   Pencil,
 } from 'lucide-react-native';
-import Markdown from 'react-native-markdown-display';
+import Markdown, {
+  renderRules,
+  type ASTNode,
+  type RenderRules,
+} from 'react-native-markdown-display';
 import { BlurTargetView, BlurView } from 'expo-blur';
 import MaskedView from '@react-native-masked-view/masked-view';
 import { LinearGradient } from 'expo-linear-gradient';
-import { parseFrontmatter } from '@lucidity/shared';
+import { parseFrontmatter, findLiteralRange, type ContentMatch } from '@lucidity/shared';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { FONTS } from '@/lib/fonts';
 import { obsidianMarkdown } from '@/lib/notes/vault-browser';
 import { insertMarkdown, type MarkdownAction, type TextSelection } from '@/lib/notes/markdown-edit';
 
 interface NoteDocumentProps {
+  searchMatch?: ContentMatch;
+  searchSequence?: number;
   path: string;
   body: string;
   draft: string;
@@ -63,6 +69,10 @@ export function NoteDocument(props: NoteDocumentProps) {
   const [selection, setSelection] = React.useState<TextSelection>({ start: 0, end: 0 });
   const [keyboardUp, setKeyboardUp] = React.useState(Keyboard.isVisible());
   const input = React.useRef<TextInput>(null);
+  const readingScroll = React.useRef<ScrollView>(null);
+  const readingRoot = React.useRef<View>(null);
+  const jumped = React.useRef(false);
+  const [dismissedSearch, setDismissedSearch] = React.useState<number>();
   const blurTarget = React.useRef<View>(null);
   const [footerHeight, setFooterHeight] = React.useState(72);
   const footerBottom = Math.max(8, safe.bottom - 20);
@@ -91,6 +101,57 @@ export function NoteDocument(props: NoteDocumentProps) {
     .filter(Boolean).length;
   const preview =
     mode === 'read' ? (props.editing ? parseFrontmatter(props.draft).body : props.body) : '';
+  const searchQuery =
+    !props.editing && dismissedSearch !== (props.searchSequence ?? 0)
+      ? (props.searchMatch?.query ?? '')
+      : '';
+  React.useLayoutEffect(() => {
+    jumped.current = false;
+  }, [props.path, props.searchSequence, searchQuery, preview]);
+  const plainText = (node: ASTNode): string =>
+    node.content || node.children.map(plainText).join('');
+  const searchRules: RenderRules = {};
+  for (const type of [
+    'paragraph',
+    'heading1',
+    'heading2',
+    'heading3',
+    'heading4',
+    'heading5',
+    'heading6',
+    'fence',
+    'code_block',
+  ]) {
+    searchRules[type] = (node, children, parents, styles, inherited) => {
+      const rendered = renderRules[type]?.(node, children, parents, styles, inherited);
+      if (!searchQuery || !findLiteralRange(plainText(node), searchQuery)) return rendered;
+      let passage: View | null = null;
+      return (
+        <View
+          key={node.key}
+          testID="note-search-match"
+          collapsable={false}
+          ref={(view) => {
+            passage = view;
+          }}
+          onLayout={() => {
+            if (!passage || !readingRoot.current || jumped.current) return;
+            passage.measureLayout(
+              readingRoot.current,
+              (_x, y) => {
+                if (jumped.current) return;
+                jumped.current = true;
+                readingScroll.current?.scrollTo({ y: Math.max(0, y - 20), animated: false });
+              },
+              () => {}
+            );
+          }}
+          style={{ backgroundColor: dark ? '#283448' : '#E8EFFA', borderRadius: 6 }}>
+          {rendered}
+        </View>
+      );
+    };
+  }
 
   function format(action: MarkdownAction) {
     const next = insertMarkdown(props.draft, selection, action);
@@ -131,6 +192,7 @@ export function NoteDocument(props: NoteDocumentProps) {
       />
     ) : (
       <ScrollView
+        ref={readingScroll}
         testID="note-reading-content"
         style={{ flex: 1 }}
         contentInsetAdjustmentBehavior="automatic"
@@ -143,109 +205,127 @@ export function NoteDocument(props: NoteDocumentProps) {
           width: '100%',
           alignSelf: 'center',
         }}>
-        <Markdown
-          onLinkPress={props.onOpenLink}
-          rules={{
-            image: (node) => (
+        <View ref={readingRoot} collapsable={false}>
+          {!!searchQuery && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Clear search highlight"
+              onPress={() => setDismissedSearch(props.searchSequence ?? 0)}
+              style={{ paddingVertical: 8 }}>
               <Text
-                key={node.key}
-                accessibilityRole="link"
-                style={{ color: accent, paddingVertical: 8 }}
-                onPress={() => {
-                  const source = node.attributes.src as string;
-                  if (/^https?:/i.test(source))
-                    Alert.alert(
-                      'Open external image?',
-                      'Opening this image contacts the website hosting it.',
-                      [
-                        { text: 'Cancel', style: 'cancel' },
-                        {
-                          text: 'Open',
-                          onPress: () => {
-                            void Linking.openURL(source).catch(() =>
-                              Alert.alert('Could not open image')
-                            );
-                          },
-                        },
-                      ]
-                    );
-                  else props.onOpenLink(source);
-                }}>
-                {node.attributes.alt || 'Open image attachment'}
+                style={{ color: colors.mutedForeground, fontSize: 12, fontFamily: FONTS.regular }}>
+                {findLiteralRange(preview, searchQuery)
+                  ? 'Search match · Tap to clear'
+                  : 'Match in the name, metadata or an earlier revision · Tap to clear'}
               </Text>
-            ),
-          }}
-          style={{
-            body: {
-              color: colors.foreground,
-              fontFamily: FONTS.regular,
-              fontSize: 16,
-              lineHeight: 26,
-            },
-            heading1: {
-              color: colors.foreground,
-              fontFamily: FONTS.bold,
-              fontSize: 28,
-              lineHeight: 36,
-              letterSpacing: -0.6,
-              marginTop: 4,
-              marginBottom: 14,
-            },
-            heading2: {
-              color: colors.foreground,
-              fontFamily: FONTS.semibold,
-              fontSize: 21,
-              lineHeight: 29,
-              marginTop: 24,
-              marginBottom: 8,
-            },
-            heading3: {
-              color: colors.foreground,
-              fontFamily: FONTS.semibold,
-              fontSize: 17,
-              lineHeight: 25,
-              marginTop: 16,
-              marginBottom: 6,
-            },
-            paragraph: { marginTop: 8, marginBottom: 8 },
-            strong: { fontFamily: FONTS.bold, fontWeight: 'normal' },
-            link: { color: accent },
-            code_inline: {
-              color: colors.foreground,
-              fontFamily: mono,
-              backgroundColor: surface,
-              fontSize: 13,
-            },
-            fence: {
-              color: colors.foreground,
-              fontFamily: mono,
-              fontSize: 13,
-              lineHeight: 21,
-              backgroundColor: surface,
-              borderWidth: 0,
-              borderRadius: 10,
-              padding: 16,
-            },
-            code_block: {
-              color: colors.foreground,
-              fontFamily: mono,
-              fontSize: 13,
-              backgroundColor: surface,
-              borderWidth: 0,
-              borderRadius: 10,
-              padding: 16,
-            },
-            blockquote: {
-              backgroundColor: 'transparent',
-              borderColor: colors.border,
-              borderLeftWidth: 2,
-              paddingHorizontal: 14,
-              marginVertical: 12,
-            },
-            hr: { backgroundColor: colors.border, height: 0.5, marginVertical: 20 },
-          }}>
-          {obsidianMarkdown(preview)}
-        </Markdown>
+            </Pressable>
+          )}
+          <Markdown
+            key={String(props.searchSequence ?? 0) + searchQuery}
+            onLinkPress={props.onOpenLink}
+            rules={{
+              ...searchRules,
+              image: (node) => (
+                <Text
+                  key={node.key}
+                  accessibilityRole="link"
+                  style={{ color: accent, paddingVertical: 8 }}
+                  onPress={() => {
+                    const source = node.attributes.src as string;
+                    if (/^https?:/i.test(source))
+                      Alert.alert(
+                        'Open external image?',
+                        'Opening this image contacts the website hosting it.',
+                        [
+                          { text: 'Cancel', style: 'cancel' },
+                          {
+                            text: 'Open',
+                            onPress: () => {
+                              void Linking.openURL(source).catch(() =>
+                                Alert.alert('Could not open image')
+                              );
+                            },
+                          },
+                        ]
+                      );
+                    else props.onOpenLink(source);
+                  }}>
+                  {node.attributes.alt || 'Open image attachment'}
+                </Text>
+              ),
+            }}
+            style={{
+              body: {
+                color: colors.foreground,
+                fontFamily: FONTS.regular,
+                fontSize: 16,
+                lineHeight: 26,
+              },
+              heading1: {
+                color: colors.foreground,
+                fontFamily: FONTS.bold,
+                fontSize: 28,
+                lineHeight: 36,
+                letterSpacing: -0.6,
+                marginTop: 4,
+                marginBottom: 14,
+              },
+              heading2: {
+                color: colors.foreground,
+                fontFamily: FONTS.semibold,
+                fontSize: 21,
+                lineHeight: 29,
+                marginTop: 24,
+                marginBottom: 8,
+              },
+              heading3: {
+                color: colors.foreground,
+                fontFamily: FONTS.semibold,
+                fontSize: 17,
+                lineHeight: 25,
+                marginTop: 16,
+                marginBottom: 6,
+              },
+              paragraph: { marginTop: 8, marginBottom: 8 },
+              strong: { fontFamily: FONTS.bold, fontWeight: 'normal' },
+              link: { color: accent },
+              code_inline: {
+                color: colors.foreground,
+                fontFamily: mono,
+                backgroundColor: surface,
+                fontSize: 13,
+              },
+              fence: {
+                color: colors.foreground,
+                fontFamily: mono,
+                fontSize: 13,
+                lineHeight: 21,
+                backgroundColor: surface,
+                borderWidth: 0,
+                borderRadius: 10,
+                padding: 16,
+              },
+              code_block: {
+                color: colors.foreground,
+                fontFamily: mono,
+                fontSize: 13,
+                backgroundColor: surface,
+                borderWidth: 0,
+                borderRadius: 10,
+                padding: 16,
+              },
+              blockquote: {
+                backgroundColor: 'transparent',
+                borderColor: colors.border,
+                borderLeftWidth: 2,
+                paddingHorizontal: 14,
+                marginVertical: 12,
+              },
+              hr: { backgroundColor: colors.border, height: 0.5, marginVertical: 20 },
+            }}>
+            {obsidianMarkdown(preview)}
+          </Markdown>
+        </View>
         {props.openingAttachment && <ActivityIndicator accessibilityLabel="Opening attachment" />}
       </ScrollView>
     );

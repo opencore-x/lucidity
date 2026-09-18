@@ -24,10 +24,27 @@ export * from './schema/notifications.js';
 export * from './schema/connections.js';
 export * from './schema/conversations.js';
 export * from './schema/journal.js';
+export * from './schema/journalTaskReceipts.js';
+export * from './schema/journalStorage.js';
 export * from './schema/proposals.js';
 
 // Re-export drizzle-orm helpers
-export { eq, ne, and, or, desc, asc, lt, gt, lte, gte, isNull, isNotNull, inArray, sql } from 'drizzle-orm';
+export {
+  eq,
+  ne,
+  and,
+  or,
+  desc,
+  asc,
+  lt,
+  gt,
+  lte,
+  gte,
+  isNull,
+  isNotNull,
+  inArray,
+  sql,
+} from 'drizzle-orm';
 export type { SQL } from 'drizzle-orm';
 
 /**

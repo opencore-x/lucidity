@@ -9,7 +9,9 @@ import {
 
 export const LocalDateSchema = z
   .string()
-  .refine(isValidLocalDate, { message: 'Expected a real calendar date as YYYY-MM-DD' });
+  .refine(isValidLocalDate, {
+    message: 'Expected a real calendar date as YYYY-MM-DD',
+  });
 
 /**
  * Trimmed at the ends but otherwise untouched — no whitespace collapsing, unlike a bio.
@@ -71,7 +73,9 @@ export const CorrectJournalSegmentSchema = z.object({
       message: `A correction cannot exceed ${TRANSCRIPT_MAX_LENGTH} characters`,
     })
     .transform((s) => s.trim())
-    .refine((s) => s.length > 0, { message: 'A correction cannot be empty — send null to clear it' })
+    .refine((s) => s.length > 0, {
+      message: 'A correction cannot be empty — send null to clear it',
+    })
     .nullable(),
 });
 
@@ -109,9 +113,15 @@ export const JournalObservationSchema = z.object({
  * said is what makes the review queue trustworthy — otherwise you're accepting proposals on
  * faith.
  */
-export const JournalSegmentWithObservationsSchema = JournalSegmentSchema.extend({
-  observations: z.array(JournalObservationSchema),
-});
+export const JournalSegmentWithObservationsSchema = JournalSegmentSchema.extend(
+  {
+    observations: z.array(JournalObservationSchema),
+    revisions: z.array(z.string()).optional(),
+    conflicts: z
+      .array(z.object({ revision: z.string(), text: z.string() }))
+      .optional(),
+  },
+);
 
 export const JournalDayWithSegmentsSchema = JournalDaySchema.extend({
   segments: z.array(JournalSegmentWithObservationsSchema),
@@ -194,4 +204,3 @@ export const WriteJournalObservationsSchema = z.object({
     }),
   ),
 });
-

@@ -27,6 +27,7 @@ import { GlobalRequestSheet } from '@/components/RequestSheet/GlobalRequestSheet
 import { GlobalModelSheet } from '@/components/native/GlobalModelSheet';
 import { KokoroProvider } from '@/lib/voice/tts/KokoroProvider';
 import { CardStudioProvider } from '@/hooks/useCardStudio';
+import { useNoteSearchSelection } from '@/lib/vault-search/selection';
 
 export { AppErrorBoundary as ErrorBoundary } from '@/components/AppErrorBoundary';
 
@@ -105,6 +106,15 @@ SplashScreen.preventAutoHideAsync();
 
 function Routes() {
   const { isSignedIn, isLoaded, userId } = useAuth();
+  const privateIdentity = React.useRef(userId);
+  React.useEffect(() => {
+    if (privateIdentity.current !== userId) {
+      for (const prefix of ['journal', 'journal-storage', 'proposals', 'notes'])
+        queryClient.removeQueries({ queryKey: [prefix] });
+      useNoteSearchSelection.setState({ path: '', match: undefined });
+      privateIdentity.current = userId;
+    }
+  }, [userId]);
 
   // Set up quick actions for signed-in users
   useQuickActions();

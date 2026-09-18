@@ -1,35 +1,31 @@
 import * as React from 'react';
-import { AppState } from 'react-native';
-import {
-  useQuery,
-  useInfiniteQuery,
-  useMutation,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { Alert, AppState } from 'react-native';
+import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { uuidv7 } from 'uuidv7';
 import { journalApi } from '@/api/journal';
-import { JournalQueue } from '@/lib/journalQueue';
-import { fileJournalQueueStore } from '@/lib/journalQueueStore';
+import { useJournalStorage } from './useJournalStorage';
+import {
+  saveRecovery,
+  recoveryCaptures,
+  removeRecovery,
+  type RecoveryCapture,
+} from '@/lib/journal/recovery';
 import { localDateOf, currentTimeZone } from '@/lib/localDate';
-import type { JournalDaySummary, JournalDayWithSegments, JournalSource } from '@lucidity/shared';
+import {
+  JournalVaultError,
+  type JournalVault,
+  type JournalDaySummary,
+  type JournalDayWithSegments,
+  type JournalSource,
+} from '@lucidity/shared';
+function readableBackend(storage: ReturnType<typeof useJournalStorage>) {
+  if (storage.data?.status.mode === 'server') return journalApi;
+  if (storage.ready && storage.data?.vault) return storage.data.vault;
+  throw new Error('Your private Journal vault is unavailable. Reconnect it to read these entries.');
+}
 
 const daysKey = ['journal', 'days'] as const;
 const dayKey = (date: string) => ['journal', 'days', date] as const;
-
-/**
- * One queue for the whole app, at module scope.
- *
- * It has to outlive any screen: a capture spoken on the journal screen must keep trying
- * after you navigate away, and hydration must happen once rather than per mount. Same
- * reasoning as the STT engines being cached singletons.
- */
-const queue = new JournalQueue({
-  store: fileJournalQueueStore,
-  upload: journalApi.upload,
-});
-
-let hydration: Promise<void> | null = null;
-const ensureHydrated = () => (hydration ??= queue.hydrate());
 
 /** Days per request. Comfortably more than a screenful, so the first page never looks short. */
 const DAYS_PAGE_SIZE = 30;
@@ -43,10 +39,17 @@ const DAYS_PAGE_SIZE = 30;
  * only at the top, but an offset would still slide if a day were deleted mid-scroll.
  */
 export function useJournalDays() {
+  const storage = useJournalStorage();
+  const readable = !!storage.data && (storage.data.status.mode === 'server' || storage.ready);
   const query = useInfiniteQuery({
-    queryKey: daysKey,
+    queryKey: [...daysKey, storage.identity, storage.data?.status.mode],
+    enabled: !!storage.data && (storage.data.status.mode === 'server' || storage.ready),
+    networkMode: 'always',
     queryFn: ({ pageParam }: { pageParam?: string }) =>
-      journalApi.days({ limit: DAYS_PAGE_SIZE, ...(pageParam ? { before: pageParam } : {}) }),
+      readableBackend(storage).days({
+        limit: DAYS_PAGE_SIZE,
+        ...(pageParam ? { before: pageParam } : {}),
+      }),
     initialPageParam: undefined as string | undefined,
     // A short page means the end. Asking for one more to be sure would cost a round trip on
     // every user who has journalled a round number of days.
@@ -57,64 +60,65 @@ export function useJournalDays() {
 
   // Callers want a list, not a page structure — the pagination is this hook's business.
   const days = React.useMemo(
-    () => query.data?.pages.flat() ?? [],
-    [query.data],
+    () => (readable && !query.isError ? (query.data?.pages.flat() ?? []) : []),
+    [query.data, query.isError, readable]
   );
 
   return { ...query, days };
 }
 
 export function useJournalDay(localDate: string | null) {
-  return useQuery({
-    queryKey: dayKey(localDate ?? ''),
-    queryFn: () => journalApi.day(localDate!),
-    enabled: !!localDate,
+  const storage = useJournalStorage();
+  const readable = !!storage.data && (storage.data.status.mode === 'server' || storage.ready);
+  const query = useQuery({
+    queryKey: [...dayKey(localDate ?? ''), storage.identity, storage.data?.status.mode],
+    networkMode: 'always',
+    queryFn: () => readableBackend(storage).day(localDate!),
+    enabled:
+      !!localDate && !!storage.data && (storage.data.status.mode === 'server' || storage.ready),
   });
+  return { ...query, data: readable && !query.isError ? query.data : undefined };
 }
 
 export function useDeleteSegment(localDate: string) {
   const queryClient = useQueryClient();
-
+  const storage = useJournalStorage();
   return useMutation({
-    mutationFn: (segmentId: string) => journalApi.delete(segmentId),
-    onMutate: async (segmentId) => {
-      await queryClient.cancelQueries({ queryKey: dayKey(localDate) });
-      const previous = queryClient.getQueryData<JournalDayWithSegments>(dayKey(localDate));
-      queryClient.setQueryData<JournalDayWithSegments>(dayKey(localDate), (old) =>
-        old ? { ...old, segments: old.segments.filter((s) => s.id !== segmentId) } : old,
-      );
-      return { previous };
+    networkMode: 'always',
+    mutationFn: async (segmentId: string) => {
+      if (!storage.ready || !storage.data?.vault)
+        throw new Error('Move Journal to iCloud before changing entries.');
+      return storage.data.vault.delete(segmentId);
     },
-    onError: (_err, _id, context) => {
-      if (context?.previous) queryClient.setQueryData(dayKey(localDate), context.previous);
-    },
+    onError: (error) => Alert.alert('Capture not deleted', error.message),
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: dayKey(localDate) });
-      // The day may have been the last capture, in which case it's gone from the timeline.
-      queryClient.invalidateQueries({ queryKey: daysKey });
+      void queryClient.invalidateQueries({ queryKey: ['journal'] });
+      void queryClient.invalidateQueries({ queryKey: ['proposals'] });
     },
   });
 }
 
-/**
- * Correcting what Whisper heard.
- *
- * No optimistic update, deliberately. The server also drops the observations read from the
- * old text — their offsets point at spans that have moved — and guessing that consequence on
- * the client would mean rendering a segment whose quotes are already wrong. One round trip
- * is cheap next to showing someone evidence that no longer matches the words.
- */
 export function useCorrectSegment(localDate: string) {
   const queryClient = useQueryClient();
-
+  const storage = useJournalStorage();
   return useMutation({
-    mutationFn: ({ segmentId, text }: { segmentId: string; text: string | null }) =>
-      journalApi.correct(segmentId, text),
+    networkMode: 'always',
+    mutationFn: async ({
+      segmentId,
+      text,
+      revisions,
+    }: {
+      segmentId: string;
+      text: string | null;
+      revisions?: string[];
+    }) => {
+      if (!storage.ready || !storage.data?.vault || !revisions)
+        throw new Error('Open the migrated Journal capture before changing it.');
+      return storage.data.vault.correct(segmentId, text, revisions);
+    },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: dayKey(localDate) });
-      // The timeline's preview is built from the first capture's words, so a correction to
-      // it changes the list too.
-      queryClient.invalidateQueries({ queryKey: daysKey });
+      void queryClient.invalidateQueries({ queryKey: ['journal'] });
+      void queryClient.invalidateQueries({ queryKey: ['proposals'] });
     },
   });
 }
@@ -128,62 +132,114 @@ export interface CaptureInput {
   capturedAt?: Date;
 }
 
-/**
- * Taking a capture and getting it to the server.
- *
- * `capture()` resolves once the words are on disk, not once they're uploaded — that's the
- * point. Someone in a tunnel gets the same instant confirmation as someone on wifi, and
- * the queue deals with the difference.
- */
+/** No hosted upload path. A durable recovery file precedes the coordinated vault write. */
 export function useJournalCapture() {
   const queryClient = useQueryClient();
+  const storage = useJournalStorage();
   const [pending, setPending] = React.useState(0);
-
-  const flush = React.useCallback(async () => {
-    await ensureHydrated();
-    const result = await queue.flush();
-    setPending(queue.size);
-    if (result.uploaded > 0) {
-      queryClient.invalidateQueries({ queryKey: daysKey });
-      queryClient.invalidateQueries({ queryKey: ['journal', 'days'] });
+  const [failed, setFailed] = React.useState<
+    { capture: RecoveryCapture; destination: JournalVault | null; message: string }[]
+  >([]);
+  const destination = React.useRef<JournalVault | null>(null);
+  const pinDestination = () => {
+    destination.current = storage.ready ? (storage.data?.vault ?? null) : null;
+  };
+  const [error, setError] = React.useState('');
+  const busy = React.useRef(false);
+  const again = React.useRef(false);
+  const flush = React.useCallback(async (): Promise<void> => {
+    const vault = storage.ready ? storage.data?.vault : null;
+    if (!vault) return;
+    if (busy.current) {
+      again.current = true;
+      return;
     }
-    return result;
-  }, [queryClient]);
-
+    let succeeded = false;
+    busy.current = true;
+    try {
+      const captures = await recoveryCaptures(vault.owner, vault.storageScope);
+      setPending(captures.length);
+      for (const capture of captures) {
+        try {
+          await vault.capture(capture);
+        } catch (error) {
+          if (!(error instanceof JournalVaultError && error.code === 'deleted')) throw error;
+        }
+        await removeRecovery(vault.owner, vault.storageScope, capture.id);
+        setPending((count) => Math.max(0, count - 1));
+      }
+      setError('');
+      succeeded = true;
+      void queryClient.invalidateQueries({ queryKey: ['journal'] });
+    } catch (error) {
+      setError(
+        error instanceof Error ? error.message : 'Your saved captures are waiting for the vault.'
+      );
+    } finally {
+      busy.current = false;
+      const rerun = again.current;
+      again.current = false;
+      if (rerun && succeeded) void flush();
+    }
+  }, [storage.ready, storage.data?.vault, queryClient]);
+  const persist = React.useCallback(
+    async (input: RecoveryCapture, vault: JournalVault | null) => {
+      try {
+        if (!vault)
+          throw new Error('The capture destination is unavailable. Keep these words open.');
+        await saveRecovery(vault.owner, vault.storageScope, input);
+        setFailed((items) => items.filter((item) => item.capture.id !== input.id));
+        setPending((count) => count + 1);
+        void flush();
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : 'The capture could not be saved. Keep these words open and retry.';
+        setFailed((items) => [
+          ...items.filter((item) => item.capture.id !== input.id),
+          { capture: input, destination: vault, message },
+        ]);
+      }
+    },
+    [flush]
+  );
   const capture = React.useCallback(
     async (input: CaptureInput) => {
-      await ensureHydrated();
       const at = input.capturedAt ?? new Date();
-      await queue.enqueue({
-        id: uuidv7(),
-        // The phone's calendar date, never the UTC one — see lib/localDate.
-        localDate: localDateOf(at),
-        timeZone: currentTimeZone(),
-        capturedAt: at.toISOString(),
-        transcript: input.transcript,
-        durationMs: input.durationMs,
-        source: input.source ?? 'voice',
-        engine: input.engine,
-      });
-      setPending(queue.size);
-      // Fire and forget: the words are already safe, so an upload failure here is not the
-      // caller's problem and must never block the UI going back to "ready to listen".
-      void flush();
+      await persist(
+        {
+          id: uuidv7(),
+          localDate: localDateOf(at),
+          timeZone: currentTimeZone(),
+          capturedAt: at.toISOString(),
+          transcript: input.transcript,
+          durationMs: input.durationMs,
+          source: input.source ?? 'voice',
+          engine: input.engine,
+        },
+        destination.current ?? storage.data?.vault ?? null
+      );
     },
-    [flush],
+    [persist, storage.data?.vault]
   );
-
   React.useEffect(() => {
     void flush();
-    // Coming back to the foreground is the moment signal is most likely to have returned —
-    // the tunnel ended, the plane landed, the phone found wifi.
-    const sub = AppState.addEventListener('change', (state) => {
+    const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') void flush();
     });
-    return () => sub.remove();
+    return () => subscription.remove();
   }, [flush]);
-
-  return { capture, flush, pending };
+  return {
+    capture,
+    flush,
+    pending,
+    failed,
+    retry: (item: (typeof failed)[number]) => persist(item.capture, item.destination),
+    pinDestination,
+    error,
+    ready: storage.ready,
+  };
 }
 
 export type { JournalDaySummary, JournalDayWithSegments };

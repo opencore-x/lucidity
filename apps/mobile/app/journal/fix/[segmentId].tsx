@@ -1,5 +1,13 @@
 import * as React from 'react';
-import { KeyboardAvoidingView, Platform, TextInput, View, Text, Pressable } from 'react-native';
+import {
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  TextInput,
+  View,
+  Text,
+  Pressable,
+} from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useJournalDay, useCorrectSegment } from '@/hooks/useJournal';
 import { useColorScheme } from '@/hooks/useColorScheme';
@@ -37,16 +45,31 @@ export default function FixWordsScreen() {
   const segment = day.data?.segments.find((s) => s.id === segmentId);
 
   const [text, setText] = React.useState<string | null>(null);
+  const base = React.useRef<string[] | undefined>(undefined);
+  React.useEffect(() => {
+    if (!base.current && segment?.revisions) base.current = segment.revisions;
+  }, [segment?.revisions]);
   // Seeded once the day has loaded, and only once — re-seeding on every render would throw
   // away what someone had typed the moment a background refetch landed.
   const value = text ?? segment?.correctedTranscript ?? segment?.transcript ?? '';
 
-  const onSave = React.useCallback(() => {
+  const onSave = React.useCallback(async () => {
     const trimmed = value.trim();
     // Emptying the field is "undo", not "store an empty correction" — the server reads null
     // as a return to the raw words.
-    correct.mutate({ segmentId: String(segmentId), text: trimmed.length ? trimmed : null });
-    router.back();
+    try {
+      await correct.mutateAsync({
+        segmentId: String(segmentId),
+        text: trimmed.length ? trimmed : null,
+        revisions: base.current,
+      });
+      router.back();
+    } catch (error) {
+      Alert.alert(
+        'Correction not saved',
+        error instanceof Error ? error.message : 'Keep your changes open and retry.'
+      );
+    }
   }, [correct, segmentId, value, router]);
 
   return (
@@ -55,7 +78,12 @@ export default function FixWordsScreen() {
         options={{
           title: 'Fix the words',
           headerRight: () => (
-            <Pressable onPress={onSave} hitSlop={12}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Save"
+              onPress={() => void onSave()}
+              disabled={!segment || correct.isPending}
+              hitSlop={12}>
               <Text style={{ color: '#0A84FF', fontSize: 17, fontWeight: '600' }}>Save</Text>
             </Pressable>
           ),
@@ -66,9 +94,24 @@ export default function FixWordsScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={{ flex: 1, padding: 16, gap: 12 }}>
           <Text style={{ color: MUTED, fontSize: 13 }}>
-            The original stays recorded. This is what gets read back, and what the extractor
-            reads — so a name fixed here is a name it can actually match.
+            The original stays recorded. This is what gets read back, and what the extractor reads —
+            so a name fixed here is a name it can actually match.
           </Text>
+          {segment?.conflicts?.length ? (
+            <View style={{ gap: 8 }}>
+              <Text style={{ color: fg }}>
+                This capture was edited on two devices. Choose a version below, combine the words if
+                needed, then save to resolve both copies.
+              </Text>
+              {segment.conflicts.map((candidate, index) => (
+                <Pressable key={candidate.revision} onPress={() => setText(candidate.text)}>
+                  <Text style={{ color: '#0A84FF' }}>
+                    Use version {index + 1}: {candidate.text}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
           <TextInput
             value={value}
             onChangeText={setText}

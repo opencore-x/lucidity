@@ -4,21 +4,26 @@ Feasibility review, 18 September 2026. Lucidity **#450**
 (`01a0b11d-76dc-70d7-8176-969623b24fcc`), requested after Notes/Vault. This is a
 design and migration plan; the live Journal has **not** been migrated or deleted.
 
+Later source review: [architecture and feature tradeoffs](journal-vault-architecture.md).
+The approved implementation now lives on `feat/icloud-notes-workspace`; read the
+[implementation checkpoint](private-vault-work-checkpoint.md) for current status.
+This original audit is historical. Production migration has not happened.
+
 ## Finding
 
 Yes: the spoken Journal can use the same personal iCloud folder. Changing only
 the file location would leave substantial server paths in place. The current
 Journal is server-backed, even though iOS speech recognition is on-device.
 
-| Current path | Verified implementation | Required change |
-| --- | --- | --- |
-| Capture/outbox | `apps/mobile/hooks/useJournal.ts`, `lib/journalQueue.ts`, `lib/journalQueueStore.ts` | Replace upload acknowledgement with a successful durable vault write; keep unsaved captures visible. |
-| Read/correct/delete | `apps/mobile/api/journal.ts` calls `/api/journal/*` | Add a local `JournalBackend` behind existing hooks and screens. |
-| Hosted records | `packages/db/src/schema/journal.ts`, `apps/api/src/routes/journal.ts` | Migrate days, IDs, original and corrected words, timestamps, observations and extraction state. |
-| Extraction | `apps/daemon/src/jobs/extraction.ts` reads transcripts and writes observations/proposals through the API | Read connected vault files; keep derived observations private too. |
-| AI context/search | `packages/runtime/src/journal/context.ts`, `packages/mcp-server/src/tools/journal.ts` | Replace hosted reads with local indexed reads; retain useful AI access without per-entry prompts. |
-| Speech | `apps/mobile/lib/voice/stt/platformStt.ts`, `parakeetStt.ts` | Retain enforced on-device recognition on iOS. Android's network fallback needs separate disclosure/handling. |
-| AI replies/briefings | `apps/daemon/src/room/client.ts`, `room/context.ts`, chat/jobs | Replies can contain journal details and traverse the hosted relay. File storage alone cannot justify “never reaches Lucidity servers.” |
+| Current path         | Verified implementation                                                                                  | Required change                                                                                                                        |
+| -------------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Capture/outbox       | `apps/mobile/hooks/useJournal.ts`, `lib/journalQueue.ts`, `lib/journalQueueStore.ts`                     | Replace upload acknowledgement with a successful durable vault write; keep unsaved captures visible.                                   |
+| Read/correct/delete  | `apps/mobile/api/journal.ts` calls `/api/journal/*`                                                      | Add a local `JournalBackend` behind existing hooks and screens.                                                                        |
+| Hosted records       | `packages/db/src/schema/journal.ts`, `apps/api/src/routes/journal.ts`                                    | Migrate days, IDs, original and corrected words, timestamps, observations and extraction state.                                        |
+| Extraction           | `apps/daemon/src/jobs/extraction.ts` reads transcripts and writes observations/proposals through the API | Read connected vault files; keep derived observations private too.                                                                     |
+| AI context/search    | `packages/runtime/src/journal/context.ts`, `packages/mcp-server/src/tools/journal.ts`                    | Replace hosted reads with local indexed reads; retain useful AI access without per-entry prompts.                                      |
+| Speech               | `apps/mobile/lib/voice/stt/platformStt.ts`, `parakeetStt.ts`                                             | Retain enforced on-device recognition on iOS. Android's network fallback needs separate disclosure/handling.                           |
+| AI replies/briefings | `apps/daemon/src/room/client.ts`, `room/context.ts`, chat/jobs                                           | Replies can contain journal details and traverse the hosted relay. File storage alone cannot justify “never reaches Lucidity servers.” |
 
 `apps/daemon/src/room/journalSource.ts` is a different “journal”: agent session
 logs containing briefings/reviews. It is already file-based under the daemon's

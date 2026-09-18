@@ -35,8 +35,11 @@ import { FONTS } from '@/lib/fonts';
 import { notePath, vaultRows, vaultTreeRows, type VaultTreeRow } from '@/lib/notes/vault-browser';
 import type { VaultFile } from '@/lib/notes/types';
 import { VaultFileRow } from './vault-file-row';
+import { useVaultSearch } from '@/hooks/useVaultSearch';
+import type { NotesSearchController } from '@/lib/vault-search/notes-controller';
 
 export interface VaultBrowserProps {
+  searchSource?: NotesSearchController;
   files: VaultFile[];
   cloud: boolean;
   loading: boolean;
@@ -87,9 +90,12 @@ export function VaultBrowser(props: VaultBrowserProps) {
   const [name, setName] = React.useState('');
   const [saving, setSaving] = React.useState(false);
   const [createError, setCreateError] = React.useState('');
+  const search = useVaultSearch(props.searchSource, query, files);
   const rows = React.useMemo<VaultTreeRow[]>(() => {
     if (query.trim())
-      return vaultRows(files, '', 'all', query).map((row) => ({ ...row, depth: 0 }));
+      return (props.searchSource ? search.files : vaultRows(files, '', 'all', query)).map(
+        (row) => ({ ...row, depth: 0 })
+      );
     if (view === 'recent')
       return files
         .filter((file) => file.kind === 'note')
@@ -97,7 +103,7 @@ export function VaultBrowser(props: VaultBrowserProps) {
         .slice(0, 50)
         .map((file) => ({ ...file, depth: 0 }));
     return vaultTreeRows(files, expanded);
-  }, [files, expanded, query, view]);
+  }, [files, expanded, query, view, props.searchSource, search.files]);
   const noteCount = files.filter((file) => file.kind === 'note').length;
   const attachmentCount = files.length - noteCount;
   const noteCountLabel = `${noteCount} ${noteCount === 1 ? 'note' : 'notes'}`;
@@ -264,6 +270,18 @@ export function VaultBrowser(props: VaultBrowserProps) {
                 style={{ ...text, flex: 1, fontSize: 16, paddingVertical: 11 }}
               />
             </View>
+            {!!query.trim() &&
+              !!props.searchSource &&
+              (search.busy || search.pending > 0 || search.error) && (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={{ ...text, color: muted, fontSize: 12 }}>
+                  {search.error ||
+                    (search.busy
+                      ? 'Searching your notes…'
+                      : 'Some note contents are still downloading or unavailable.')}
+                </Text>
+              )}
             <View
               accessibilityRole="tablist"
               style={{
@@ -343,7 +361,7 @@ export function VaultBrowser(props: VaultBrowserProps) {
         }
         ListEmptyComponent={
           <View style={{ paddingVertical: 56, alignItems: 'center', gap: 12 }}>
-            {loading ? (
+            {loading || (!!query.trim() && search.busy) ? (
               <ActivityIndicator color={accent} accessibilityLabel="Opening notes" />
             ) : error ? (
               <>
@@ -373,7 +391,10 @@ export function VaultBrowser(props: VaultBrowserProps) {
                     textAlign: 'center',
                   }}>
                   {query.trim()
-                    ? 'Try a different name.'
+                    ? search.error ||
+                      (search.pending
+                        ? 'More results may appear when the remaining notes are available.'
+                        : 'Try a different word or phrase.')
                     : 'Create a Markdown note to start writing.'}
                 </Text>
               </>

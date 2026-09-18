@@ -25,6 +25,8 @@ import {
   EXTRACTOR_VERSION,
 } from '@lucidity/shared';
 import { db } from '../lib/db.js';
+import storageRouter from './journalStorage.js';
+import { journalStorage } from '../lib/journal-storage.js';
 import { getCurrentUser } from '../lib/auth.js';
 import { accessibleProjectIds, taskAccessCondition } from '../lib/authz.js';
 import {
@@ -39,6 +41,21 @@ import {
 } from '../lib/journal-policy.js';
 
 const router = new Hono();
+router.route('/storage', storageRouter);
+router.use('*', async (c, next) => {
+  const user = await getCurrentUser(c);
+  if ((await journalStorage(user.id)).mode !== 'server') {
+    return c.json(
+      {
+        error:
+          'Journal uses your personal vault. Open it on a connected Apple device.',
+        code: 'JOURNAL_PERSONAL_VAULT',
+      },
+      426,
+    );
+  }
+  await next();
+});
 
 /**
  * The journal — what you actually did, captured by speaking.
@@ -71,13 +88,19 @@ router.get('/search', async (c) => {
     })
     .from(journalSegments)
     .innerJoin(journalDays, eq(journalDays.id, journalSegments.dayId))
-    .where(and(
-      eq(journalSegments.userId, user.id),
-      eq(journalDays.userId, user.id),
-      // Literal substring: user input is bound and % / _ are not SQL wildcards.
-      sql`strpos(lower(${transcript}), lower(${q})) > 0`,
-    ))
-    .orderBy(desc(journalDays.localDate), desc(journalSegments.capturedAt), desc(journalSegments.id))
+    .where(
+      and(
+        eq(journalSegments.userId, user.id),
+        eq(journalDays.userId, user.id),
+        // Literal substring: user input is bound and % / _ are not SQL wildcards.
+        sql`strpos(lower(${transcript}), lower(${q})) > 0`,
+      ),
+    )
+    .orderBy(
+      desc(journalDays.localDate),
+      desc(journalSegments.capturedAt),
+      desc(journalSegments.id),
+    )
     .limit(limit + 1)
     .offset(offset);
 
@@ -103,8 +126,16 @@ router.post('/segments', async (c) => {
   const parsed = CreateJournalSegmentSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
-  const { id, localDate, timeZone, capturedAt, transcript, durationMs, source, engine } =
-    parsed.data;
+  const {
+    id,
+    localDate,
+    timeZone,
+    capturedAt,
+    transcript,
+    durationMs,
+    source,
+    engine,
+  } = parsed.data;
 
   if (!isCaptureTimeSane(capturedAt, new Date())) {
     return c.json({ error: 'capturedAt is too far in the future' }, 400);
@@ -135,12 +166,19 @@ router.post('/segments', async (c) => {
   await db
     .insert(journalDays)
     .values({ id: uuidv7(), userId: user.id, localDate, timeZone })
-    .onConflictDoNothing({ target: [journalDays.userId, journalDays.localDate] });
+    .onConflictDoNothing({
+      target: [journalDays.userId, journalDays.localDate],
+    });
 
   const [day] = await db
     .select()
     .from(journalDays)
-    .where(and(eq(journalDays.userId, user.id), eq(journalDays.localDate, localDate)));
+    .where(
+      and(
+        eq(journalDays.userId, user.id),
+        eq(journalDays.localDate, localDate),
+      ),
+    );
 
   if (!day) return c.json({ error: 'Could not open that day' }, 500);
 
@@ -178,7 +216,10 @@ router.post('/segments', async (c) => {
 
   // Nothing inserted despite the pre-check clearing: two uploads of the same id raced.
   // Re-read and settle it the same way.
-  const [raced] = await db.select().from(journalSegments).where(eq(journalSegments.id, id));
+  const [raced] = await db
+    .select()
+    .from(journalSegments)
+    .where(eq(journalSegments.id, id));
 
   if (!raced || raced.userId !== user.id) {
     return c.json({ error: 'That segment id is already in use' }, 409);
@@ -249,7 +290,9 @@ router.get('/days', async (c) => {
     .orderBy(desc(journalDays.localDate))
     .limit(limit);
 
-  return c.json(rows.map((r) => ({ ...r, preview: buildPreview(r.preview ?? '') })));
+  return c.json(
+    rows.map((r) => ({ ...r, preview: buildPreview(r.preview ?? '') })),
+  );
 });
 
 // GET /api/journal/days/:date — one day and everything said on it, oldest first.
@@ -264,7 +307,9 @@ router.get('/days/:date', async (c) => {
   const [day] = await db
     .select()
     .from(journalDays)
-    .where(and(eq(journalDays.userId, user.id), eq(journalDays.localDate, date)));
+    .where(
+      and(eq(journalDays.userId, user.id), eq(journalDays.localDate, date)),
+    );
 
   if (!day) return c.json({ error: 'No journal for that day' }, 404);
 
@@ -300,7 +345,10 @@ router.get('/days/:date', async (c) => {
 
   return c.json({
     ...day,
-    segments: segments.map((s) => ({ ...s, observations: bySegment.get(s.id) ?? [] })),
+    segments: segments.map((s) => ({
+      ...s,
+      observations: bySegment.get(s.id) ?? [],
+    })),
   });
 });
 
@@ -329,13 +377,18 @@ router.patch('/segments/:id', async (c) => {
 
   const [updated] = await db
     .update(journalSegments)
-    .set({ correctedTranscript: parsed.data.correctedTranscript, updatedAt: new Date() })
+    .set({
+      correctedTranscript: parsed.data.correctedTranscript,
+      updatedAt: new Date(),
+    })
     .where(and(eq(journalSegments.id, id), eq(journalSegments.userId, user.id)))
     .returning();
 
   if (!updated) return c.json({ error: 'Segment not found' }, 404);
 
-  await db.delete(journalObservations).where(eq(journalObservations.segmentId, id));
+  await db
+    .delete(journalObservations)
+    .where(eq(journalObservations.segmentId, id));
   await db
     .delete(journalSegmentExtractions)
     .where(eq(journalSegmentExtractions.segmentId, id));
@@ -433,13 +486,21 @@ router.put('/segments/:id/observations', async (c) => {
   // A failed pass has nothing to say about the transcript, so letting it also carry
   // observations would mean storing half a result and calling it an error.
   if (error && observations.length > 0) {
-    return c.json({ error: 'A failed pass cannot also report observations' }, 400);
+    return c.json(
+      { error: 'A failed pass cannot also report observations' },
+      400,
+    );
   }
 
   const [segment] = await db
     .select()
     .from(journalSegments)
-    .where(and(eq(journalSegments.id, segmentId), eq(journalSegments.userId, user.id)));
+    .where(
+      and(
+        eq(journalSegments.id, segmentId),
+        eq(journalSegments.userId, user.id),
+      ),
+    );
 
   // Someone else's segment reads as absent rather than forbidden — a 403 would confirm the
   // id exists, and journals are the last thing that should answer questions about
@@ -469,7 +530,9 @@ router.put('/segments/:id/observations', async (c) => {
   // between leaves the segment with no extraction row at this version, so the next sweep
   // simply does it again. The reverse order would mark a segment done while its
   // observations were half-written, and nothing would ever revisit it.
-  await db.delete(journalObservations).where(eq(journalObservations.segmentId, segmentId));
+  await db
+    .delete(journalObservations)
+    .where(eq(journalObservations.segmentId, segmentId));
 
   if (observations.length > 0) {
     await db.insert(journalObservations).values(
@@ -532,10 +595,16 @@ router.put('/segments/:id/observations', async (c) => {
  */
 async function checkLinksBelongToUser(
   userId: string,
-  observations: { projectId?: string | null; taskId?: string | null; personUserId?: string | null }[],
+  observations: {
+    projectId?: string | null;
+    taskId?: string | null;
+    personUserId?: string | null;
+  }[],
 ): Promise<string | null> {
   const distinct = (key: 'projectId' | 'taskId' | 'personUserId') => [
-    ...new Set(observations.map((o) => o[key]).filter((v): v is string => Boolean(v))),
+    ...new Set(
+      observations.map((o) => o[key]).filter((v): v is string => Boolean(v)),
+    ),
   ];
 
   const projectIds = distinct('projectId');
@@ -559,7 +628,10 @@ async function checkLinksBelongToUser(
       // error said "not yours to link", which was actively misleading.
       .where(
         and(
-          taskAccessCondition(userId, await accessibleProjectIds(userId, 'read')),
+          taskAccessCondition(
+            userId,
+            await accessibleProjectIds(userId, 'read'),
+          ),
           inArray(tasks.id, taskIds),
         ),
       );
@@ -573,24 +645,36 @@ async function checkLinksBelongToUser(
     // to be tested — checking only `requesterId = me` silently misses half of anyone's
     // connections, and the mentions it drops would be exactly the people who added you.
     const linked = await db
-      .select({ requesterId: connections.requesterId, addresseeId: connections.addresseeId })
+      .select({
+        requesterId: connections.requesterId,
+        addresseeId: connections.addresseeId,
+      })
       .from(connections)
       .where(
         and(
           eq(connections.status, 'accepted'),
           or(
-            and(eq(connections.requesterId, userId), inArray(connections.addresseeId, personIds)),
-            and(eq(connections.addresseeId, userId), inArray(connections.requesterId, personIds)),
+            and(
+              eq(connections.requesterId, userId),
+              inArray(connections.addresseeId, personIds),
+            ),
+            and(
+              eq(connections.addresseeId, userId),
+              inArray(connections.requesterId, personIds),
+            ),
           ),
         ),
       );
     const reachable = new Set(
-      linked.flatMap((row) => [row.requesterId, row.addresseeId]).filter((id) => id !== userId),
+      linked
+        .flatMap((row) => [row.requesterId, row.addresseeId])
+        .filter((id) => id !== userId),
     );
     const missing = personIds.find((id) => !reachable.has(id));
     // Mentioning someone you aren't connected to is normal — the label keeps the name and
     // the link stays null. What isn't allowed is asserting the link anyway.
-    if (missing) return `You are not connected to ${missing}, so a mention cannot link to them`;
+    if (missing)
+      return `You are not connected to ${missing}, so a mention cannot link to them`;
   }
 
   return null;

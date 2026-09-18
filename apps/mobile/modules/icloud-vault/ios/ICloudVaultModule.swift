@@ -1,5 +1,6 @@
 import ExpoModulesCore
 import Foundation
+import CryptoKit
 
 private final class ICloudVaultException: Exception, @unchecked Sendable {
   let failure: VaultFailure
@@ -54,6 +55,26 @@ public class ICloudVaultModule: Module {
 
     AsyncFunction("listDocuments") { (promise: Promise) in
       self.list(promise, limit: Int.max, markdownOnly: false)
+    }
+
+    // An opaque local cache scope, never an Apple credential or account name.
+    AsyncFunction("scope") { (promise: Promise) in
+      self.filesQueue.async {
+        do {
+          let files = try self.context()
+          guard let identity = self.identity else { throw VaultFailure.unavailable }
+          let data = try NSKeyedArchiver.archivedData(withRootObject: identity, requiringSecureCoding: false)
+          try files.validateSession()
+          promise.resolve(SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+        } catch { self.reject(promise, error) }
+      }
+    }
+
+    AsyncFunction("requestDownloads") { (paths: [String], promise: Promise) in
+      self.perform(promise) { files in
+        for path in paths.prefix(8) { try files.requestDownload(path) }
+        return true
+      }
     }
 
     AsyncFunction("importDocuments") { (folder: String, promise: Promise) in
@@ -111,6 +132,24 @@ public class ICloudVaultModule: Module {
       self.perform(promise) { try $0.write(path, content: content, mode: mode, expectedRevision: revision) }
     }
 
+    // A private Journal operation is bound to the account selected before editing.
+    // Check on the same native queue as the write, then retain VaultFiles' session
+    // validation throughout coordination. A JS check followed by write is not atomic.
+    AsyncFunction("writeScoped") { (scope: String, path: String, content: String, promise: Promise) in
+      self.perform(promise) { files in
+        try self.validateScope(scope, files: files)
+        return try files.write(path, content: content, mode: "create", expectedRevision: nil)
+      }
+    }
+
+    AsyncFunction("removeScoped") { (scope: String, path: String, revision: String, promise: Promise) in
+      self.perform(promise) { files in
+        try self.validateScope(scope, files: files)
+        try files.remove(path, expectedRevision: revision)
+        return true
+      }
+    }
+
     AsyncFunction("remove") { (path: String, revision: String, promise: Promise) in
       self.perform(promise) { files in
         try files.remove(path, expectedRevision: revision)
@@ -140,6 +179,14 @@ public class ICloudVaultModule: Module {
       do { promise.resolve(try action(self.context())) }
       catch { self.reject(promise, error) }
     }
+  }
+
+  private func validateScope(_ expected: String, files: VaultFiles) throws {
+    guard let identity else { throw VaultFailure.unavailable }
+    let data = try NSKeyedArchiver.archivedData(withRootObject: identity, requiringSecureCoding: false)
+    let scope = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    guard scope == expected else { throw VaultFailure.changed }
+    try files.validateSession()
   }
 
   private func context() throws -> VaultFiles {

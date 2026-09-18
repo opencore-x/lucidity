@@ -7,6 +7,8 @@ export {
   searchNotes,
   readNotesContext,
 } from './vault.js';
+export { openNodeJournalVault } from './journal.js';
+export { privateJournalBackend } from './journal-backend.js';
 export type {
   NoteSummary,
   NoteContent,

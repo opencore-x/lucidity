@@ -1,3 +1,4 @@
+import { privateJournalBackend } from '@lucidity/notes';
 import {
   createServer,
   type IncomingMessage,
@@ -124,7 +125,8 @@ export function createChatServer(deps: ChatServerDeps): Server {
           ...input,
           signal: ac.signal,
         })) {
-          if (ev.type === 'session') send({ type: 'session', sessionId: ev.sessionId });
+          if (ev.type === 'session')
+            send({ type: 'session', sessionId: ev.sessionId });
           else if (ev.type === 'delta') send({ type: 'delta', text: ev.text });
           else if (ev.type === 'tool_call')
             send({ type: 'tool_call', name: ev.name, phase: ev.phase });
@@ -182,7 +184,16 @@ export function createChatServer(deps: ChatServerDeps): Server {
         // The journal read is keyed on the message, so a question about the sauna project
         // pulls the days that mention it rather than only the last three. Failure here is
         // deliberately non-fatal — a chat turn without journal memory is worse, not broken.
-        journal = (await loadJournalContext(api, { query: message }))?.text;
+        const journalBackend = await privateJournalBackend(
+          (path) => api.request(path),
+          config.notesPath,
+        );
+        journal = (
+          await loadJournalContext(api, {
+            query: message,
+            backend: journalBackend,
+          })
+        )?.text;
         if (tasks.length)
           context = `Today/overdue tasks: ${tasks
             .map((t) => t.title)

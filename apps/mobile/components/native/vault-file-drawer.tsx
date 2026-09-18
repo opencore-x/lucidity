@@ -21,6 +21,8 @@ import { FONTS } from '@/lib/fonts';
 import { vaultRows, vaultTreeRows, type VaultTreeRow } from '@/lib/notes/vault-browser';
 import type { VaultFile } from '@/lib/notes/types';
 import { VaultFileRow } from './vault-file-row';
+import { useVaultSearch } from '@/hooks/useVaultSearch';
+import type { NotesSearchController } from '@/lib/vault-search/notes-controller';
 
 export function VaultFileDrawer({
   open,
@@ -35,7 +37,9 @@ export function VaultFileDrawer({
   error,
   refreshing,
   onRefresh,
+  searchSource,
 }: {
+  searchSource?: NotesSearchController;
   open: boolean;
   onClose(): void;
   onOpen(file: VaultFile): void;
@@ -60,6 +64,7 @@ export function VaultFileDrawer({
   const surface = dark ? '#191A1B' : '#F4F5F4';
   const [mounted, setMounted] = React.useState(open);
   const [query, setQuery] = React.useState('');
+  const search = useVaultSearch(searchSource, query, files, open);
   const [expanded, setExpanded] = React.useState<Set<string>>(() => new Set());
   const progress = React.useRef(new Animated.Value(open ? 1 : 0)).current;
   const selected = React.useRef<{ file: VaultFile; action: 'open' | 'delete' } | undefined>(
@@ -105,9 +110,12 @@ export function VaultFileDrawer({
   const rows = React.useMemo<VaultTreeRow[]>(
     () =>
       query.trim()
-        ? vaultRows(files, '', 'all', query).map((row) => ({ ...row, depth: 0 }))
+        ? (searchSource ? search.files : vaultRows(files, '', 'all', query)).map((row) => ({
+            ...row,
+            depth: 0,
+          }))
         : vaultTreeRows(files, expanded),
-    [files, query, expanded]
+    [files, query, expanded, searchSource, search.files]
   );
   const toggle = (path: string) =>
     setExpanded((previous) => {
@@ -226,7 +234,7 @@ export function VaultFileDrawer({
                 <Search size={17} strokeWidth={1.5} color={colors.mutedForeground} />
                 <TextInput
                   accessibilityLabel="Find a file"
-                  placeholder="Find a file…"
+                  placeholder="Search names and contents…"
                   placeholderTextColor={colors.mutedForeground}
                   value={query}
                   onChangeText={setQuery}
@@ -243,6 +251,22 @@ export function VaultFileDrawer({
                   }}
                 />
               </View>
+              {!!query.trim() &&
+                !!searchSource &&
+                (search.busy || search.pending > 0 || search.error) && (
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    style={{
+                      color: colors.mutedForeground,
+                      fontFamily: FONTS.regular,
+                      fontSize: 12,
+                    }}>
+                    {search.error ||
+                      (search.busy
+                        ? 'Searching your notes…'
+                        : 'Some note contents are still downloading or unavailable.')}
+                  </Text>
+                )}
             </View>
             <FlatList
               data={error ? [] : rows}
@@ -279,7 +303,7 @@ export function VaultFileDrawer({
               )}
               ListEmptyComponent={
                 <View style={{ padding: 20, gap: 12 }}>
-                  {loading ? (
+                  {loading || (!!query.trim() && search.busy) ? (
                     <ActivityIndicator accessibilityLabel="Loading files" />
                   ) : (
                     <Text

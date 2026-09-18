@@ -8,6 +8,8 @@ import { VaultBrowser } from '@/components/native/vault-browser';
 import { useVaultFiles, useImportVaultFiles, useWriteNote } from '@/hooks/useNotes';
 import { notesBackend, type VaultFile } from '@/lib/notes';
 import { useNoteDeletion } from '@/hooks/useNoteDeletion';
+import { notesSearch } from '@/lib/vault-search/notes';
+import { selectNoteSearchMatch } from '@/lib/vault-search/selection';
 
 export default function NotesScreen() {
   const router = useRouter();
@@ -48,6 +50,7 @@ export default function NotesScreen() {
   }
 
   function open(file: VaultFile) {
+    selectNoteSearchMatch(file);
     if (file.kind === 'note')
       router.push({ pathname: '/note/[id]', params: { id: file.path } } as Href);
     else void present(file, 'preview');
@@ -81,6 +84,7 @@ export default function NotesScreen() {
         }}
       />
       <VaultBrowser
+        searchSource={notesSearch}
         files={files.data ?? []}
         cloud={notesBackend.storage === 'icloud'}
         loading={files.isLoading}
@@ -114,6 +118,7 @@ export default function NotesScreen() {
         }
       />
       <VaultFileDrawer
+        searchSource={notesSearch}
         onDelete={(file) => void deletion.requestDelete(file)}
         busy={!!deletion.deletingPath}
         open={drawerOpen}
