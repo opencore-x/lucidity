@@ -37,8 +37,9 @@ the drawer also contains the sun/moon theme action. An open note uses a compact,
 truncated filename in its header and a lower blurred footer with the full filename
 and folder; the separate top identity row is removed. Nested folders, search,
 current-file selection and unsaved-draft protection are implemented and tested.
-Notes AI is planned separately in **#451**: reuse the composer for answers and
-draft edits, with Undo and the existing Save action. Ankit delegated this saving
+Notes AI is planned separately in **#451**: inline text/paragraph edits and
+contextual answers, with a compact prompt instead of the full chat interface.
+Reuse input/transport pieces, with Undo and the existing Save action. Ankit delegated this saving
 choice to Codex. Read [the AI editor plan](notes-ai-editor.md); it is not implemented.
 Journal #450 remains a documented feasibility/migration plan, with no data moved.
 Read [the Notes design review](notes-workspace-design.md) for the current

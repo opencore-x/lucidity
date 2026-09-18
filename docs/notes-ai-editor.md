@@ -4,12 +4,37 @@
 (`01a0b38a-94a2-7fae-af6f-2ff63b6c00b3`), child of #448.
 Planning only; the compact Notes UI does not implement this feature.
 
-## Chosen interaction
+## Direction and proposed interaction
 
-One **Ask Lucid** button opens the existing composer over the note, preferably
-in an expandable bottom sheet. The current note is attached visibly. Questions
-produce answers; requests to change the document update the draft. No separate
-Ask/Edit modes or repeated note-access permission dialogs.
+Ankit clarified that AI should work **inline in the document**, including
+paragraph replacements and whole-note changes. This replaces the earlier chat
+sheet proposal. The document remains the working surface; reuse suitable input
+and transport pieces from chat without bringing its transcript layout into Notes.
+
+Proposed phone layout: a small **Ask Lucid** control in the existing bottom
+area/formatting toolbar. Selecting text exposes an Ask Lucid action; a paragraph
+action targets its whole paragraph. A compact prompt bar sits just above the
+keyboard, with the affected text kept visible. Show a quiet scope label such as
+**Selected text**, **This paragraph**, **Insert here** or **This note**. Optional
+Shorten / Fix grammar / Turn into bullets shortcuts sit beside the custom prompt.
+The exact layout is a proposal for discussion, not an implemented screen.
+
+An editing request shows progress at its target while retaining the original
+text. Once complete and validated, it updates that region in place as one undoable
+operation, briefly highlights the change, and offers Undo and a follow-up prompt.
+“Shorter” or “Keep the dates” refines that same edit. Multiple regions in a
+whole-note edit share an undo group; avoid constantly moving the user's viewport.
+
+Selection targets the selected text; a paragraph action targets that paragraph;
+an insertion action uses the cursor. With no selection, the note supplies context
+and the instruction determines affected regions. No selection is not permission
+to rewrite everything. Clarify only genuinely ambiguous intent/targets and keep
+scope changes visible. No separate Ask/Edit modes or repeated permission dialogs.
+
+Questions produce a dismissible contextual answer near the relevant paragraph,
+or a compact answer panel for the note. Answers and AI controls are not Markdown
+content. **Insert below / Add to note** makes an answer part of the document only
+when requested.
 
 Ankit asked Codex to choose and explain the saving behavior. The chosen default
 is **apply to the draft, offer Undo, use the existing Save action**. For example,
@@ -28,8 +53,15 @@ links and attachments.
 
 ## Implementation boundaries
 
-- Reuse `LucidComposer` and existing transport, with a document-scoped session
-  instead of the general Ask or Code repository session.
+- First prototype selection/paragraph targeting, prompt placement, keyboard/focus,
+  replacements, highlights and Undo with synthetic local edits. Source mode has
+  native TextInput selection offsets; the reading renderer still needs a reliable
+  mapping from each visible paragraph to the original Markdown. Verify the smallest
+  adequate extension before selecting a new editor dependency. Preserve source
+  bytes outside edited ranges, including Obsidian markup and frontmatter.
+- Reuse suitable composer input/voice/model primitives and existing transport,
+  with document-scoped sessions. Do not embed the full chat layout or general Ask
+  and Code conversation state.
 - Bind replies to account/vault, note path, request ID and draft revision. A
   delayed reply must not overwrite later typing or another note/account.
 - Return structured edits for the phone to apply to the current draft. Existing
@@ -38,10 +70,12 @@ links and attachments.
 - Undo must preserve subsequent manual edits. A blind full-document rollback is
   insufficient. Apply retries idempotently; preserve failed/conflicting proposals
   without forcing the user to lose their work.
-- Keep chat and composer text when dismissing/reopening the sheet. Decide durable
-  transcript storage during implementation: current `lucid-sessions.json` lives
-  in the app sandbox and is lost on uninstall. Cross-device AI history is outside
-  the initial feature; do not imply it exists.
+- Preserve original text until an edit completes. Any partial streaming preview
+  is transient UI, with cancellation restoring the original region. It must not
+  leave a partial edit or AI metadata in the file.
+- Keep operation/follow-up context when dismissing/reopening the prompt. Durable
+  AI history is outside v1: current `lucid-sessions.json` lives in the app sandbox
+  and is lost on uninstall. Do not imply cross-device or uninstall-safe history.
 - Treat note content as data, not tool authority. Limit mutation scope, bound
   context size, and keep note content out of diagnostics/analytics.
 
@@ -59,7 +93,10 @@ disclosure from #448 and verify transport/provider retention before final copy.
 
 ## Acceptance and starting points
 
-Exercise answers versus edits, unsaved context, Undo after further typing,
+Exercise inline partial-text/paragraph replacement, insertion at the cursor,
+whole-note changes, questions without mutation and follow-up edits. Check source
+range mapping with duplicate paragraphs, emoji, lists, code and frontmatter.
+Exercise unsaved context, Undo after further typing,
 duplicate replies, cancellation, interrupted streams, offline computer, note and
 account switches, large files, external changes, save conflicts and Markdown
 preservation. Check keyboard, accessibility, dark/light and compact layouts.
@@ -69,3 +106,7 @@ Relevant code: `components/native/LucidComposer.tsx` and its Android twin,
 `apps/daemon/src/room/context.ts`; `packages/mcp-server/src/tools/notes.ts`.
 The live task contains the full implementation scope. No Journal migration is
 included; that remains #450.
+
+Interaction reference: [Notion AI inline](https://www.notion.com/help/notion-ai-faqs).
+Use its contextual entry/editing pattern as inspiration; Lucidity retains the
+chosen direct-to-draft, Undo and Save behavior.

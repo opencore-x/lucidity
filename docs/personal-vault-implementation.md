@@ -53,6 +53,18 @@ Cloud survival covers uploaded files, not changes that never reached iCloud.
 
 ## Current checkpoint
 
+### AI interaction clarification — 18 September
+
+Ankit clarified #451's UI: seamless inline text/paragraph edits and whole-note
+requests, rather than the existing chat-style interface. The live ticket and
+[AI editor plan](notes-ai-editor.md) now replace the chat-sheet proposal with a
+compact contextual prompt and changes inside the note. Direct draft edits, Undo
+and Save remain chosen. Proposed details include selection/paragraph/cursor
+targeting, a prompt above the keyboard, changed-region highlighting and temporary
+answers outside the Markdown. These details are for discussion; no AI code was
+implemented. Formatted reading needs reliable source-range mapping before it can
+offer this interaction; source mode already tracks native text selection.
+
 ### Compact document and AI plan — 18 September, 13:38 IST
 
 Ankit requested less space above the Markdown. The document navigation title now
