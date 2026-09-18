@@ -1,0 +1,143 @@
+# Mobile tasks: session handoff
+
+Saved at Ankit's request on **16 September 2026** for the next Codex session.
+Task numbers below belong to Lucidity project
+`019c3705-bee7-7d39-aed8-18bfd0344ae1`. Use `get_task` with that project ID and
+task number, or the UUID where provided. Recheck live status before acting.
+
+**18 September Notes/Vault update:** see
+[the implementation checkpoint](personal-vault-implementation.md) before resuming.
+The shared checkout is now based on main including Card Studio PR #346, on
+`feat/icloud-notes-workspace`. The Welcome-only bug was traced to the installed
+app's embedded `notesStorage: local`; Metro's iCloud flag did not change it.
+A combined SQLite + iCloud native build **0.2.5 (1286)** is installed, with embedded
+storage/runtime verified. iOS blocked launching it because the phone was locked;
+phone vault discovery is pending unlock. API and Metro run from this checkout.
+See the checkpoint's build command and artifact checks before reinstalling.
+
+Earlier reinstall context (superseded by the diagnosis above):
+At 09:31 IST, Ankit authorized replacing the iPhone app with the signed iCloud
+development build. It is installed and running; full-app Metro/API now run from
+this checkout at `mac-mini.local:8081` / `:3001`. Earlier temporary-checkout
+servers and the synthetic preview server were stopped. Keep the iCloud flag on
+when restarting Metro; see the latest checkpoint for exact state and logs.
+
+Earlier overnight status:
+The screen, documents and native backend are implemented and build/visual tests
+pass. Ankit moved his vault; read-only hashes are preserved. Device Markdown
+round-trip/uninstall proof passed, but new attachment propagation to the Mac is
+still unresolved. Main TestFlight is unchanged; validation build flag stays on.
+The existing Claude MCP path was repointed and needs a client restart. Journal
+feasibility is captured separately in [#450's plan](journal-personal-vault.md).
+
+**Latest design direction:** navigation stays **Notes**. The screen now uses an
+expandable file explorer and a Markdown Read/Edit workspace; vault marketing is
+deferred. Read [the Notes design review](notes-workspace-design.md) for the current
+presentation, skill references, screenshots and simulator validation scope.
+
+## Account blockers are cleared
+
+- **#4 — Apple Developer membership:** completed on 1 September. Paid signing
+  supports push and App Groups. Old descriptions saying the account is missing
+  are stale.
+- **#418 — Google Play setup:** completed. The organization, Lucidity app,
+  internal track, and EAS publishing credentials exist.
+- **Automated releases are verified:** the 15 September EAS workflow completed
+  every job, including both store submissions: Android **0.2.3 (1187)** and iOS
+  **0.2.3 (1186)**. These are verified historical releases, not necessarily the
+  newest builds.
+  [EAS run](https://expo.dev/accounts/ankitsejwal/projects/lucidity/workflows/01a0a4fc-f6e4-706c-a234-ba3e1a54c1ca)
+  · [GitHub run](https://github.com/opencore-x/lucidity/actions/runs/34967583800).
+
+## Completed during the task cleanup
+
+| Task | Outcome |
+| --- | --- |
+| #415 — Ship the first TestFlight build | Completed; first upload and later internal testing verified. |
+| #428 — Android release path and first internal-track upload | Completed; full automated build/submission verified. Device acceptance moved to #445. |
+| #433 — Move iOS builds to EAS | Completed; cloud build and submission verified. |
+| #434 — Set up a TestFlight internal testing group | Completed; internal testing already active. |
+
+Completion evidence is also saved in each task's comments. Do not reopen these
+based on their older descriptions.
+
+## Open implementation and acceptance tasks
+
+| Task | Remaining scope |
+| --- | --- |
+| #405 — Push delivery | APNs credential setup, device-token registration/storage, and delivery for existing notification events. Signing entitlement is unblocked. |
+| #363 — Push notifications for new messages | Shared token/send infrastructure, presence-aware delivery, conversation links, dead-token cleanup. |
+| #272 — Daemon-to-phone notifications | User-visible push for daemon alerts while the phone app is closed. |
+| #39 — Lock Screen Shortcuts | Manual shortcut works; native App Intent/Siri integration remains. Related unnumbered subtask: `019e8a0d-ef96-7539-a323-f9dbdc23e6b0`. |
+| #174 — iCloud device spike | Register/prove `iCloud.my.lucidity` and round-trip a note on a real device. |
+| #175 — iCloud configuration plugin | Draft exists; enable and validate entitlements and Files integration. In progress. |
+| #176 — Native iCloud file module | Implement and validate the production notes backend. |
+| #180 — iCloud download/conflict UX | Download placeholders, offline availability and conflicts. |
+| #181 — Migrate notes and repoint desktop | Move chosen markdown into the working iCloud vault and repoint desktop/daemon. |
+| #320 — Deck and additional cards | In progress; keep open as an ongoing product task. GitHub contribution card exists. Another agent is exploring additional options in Figma first. |
+| #45 — Lock Screen widget | Native widget feature; coordinate shared storage with #446. |
+| #445 — Physical Android Play installation/update | Verify a real tester's Play install and upgrade/data retention; automation itself is already complete. UUID `01a0a67c-2c3b-7e76-a204-0170c1a1f45b`. |
+| #446 — App Groups data sharing for widgets | New separate task for sharing Deck data and selected note previews with native iOS widgets. UUID `01a0a6b4-88a6-7ac2-a05b-be219f6964f1`. |
+
+Also reviewed, but not closed: **#416** (OTA updates still have independent
+configuration/device validation work), **#432** (local Xcode signing issue),
+and **#435** (headless credentials for the legacy local upload script). Cloud
+release success alone does not prove those separate tasks finished.
+
+## Notes, Deck and App Groups decisions
+
+- The current GitHub widget is an **in-app Deck card**. It does not require
+  App Groups. #320 and the ongoing Figma work stay open independently.
+- Native widgets on the iPhone Home Screen or Lock Screen run as extensions.
+  #446 tracks shared data for these extensions; #45 tracks the Lock Screen UI.
+- The app already declares **`group.com.lucidity.app`**. No new developer account
+  is needed. Shared storage and an actual WidgetKit consumer still need work.
+- Notes currently use `apps/mobile/lib/notes/sandboxBackend.ts`, storing markdown
+  in the app's private Documents/Lucidity directory.
+- Planned **iCloud** storage (`iCloud.my.lucidity`) syncs the notes vault between
+  devices. **App Groups** shares data locally between the app and extensions;
+  it does not provide device-to-device sync.
+- The proposed #446 design keeps the notes backend as the source of truth and
+  publishes only selected/pinned note IDs, titles and previews for widgets.
+  Do not move the whole vault into App Groups as part of that task.
+- No work on the other agent's Figma designs was requested in this session.
+
+## Next-session starting point
+
+Personal vault work resumed on 17 September under **#448**. Read
+[personal-vault-implementation.md](personal-vault-implementation.md) for current
+implementation checkpoints and the revised AI/privacy, quiet-sync, uninstall
+survival, and full-vault migration decisions before resuming notes work.
+
+Ask which open feature Ankit wants to pick up, or follow the new request. Read
+the matching task and latest comments. Preserve other agents' working changes.
+
+## TestFlight invitation follow-up — 16 September 2026
+
+- Ankit requested Rakesh as an **internal tester like Preeti**, then explicitly
+  chose the **Developer** role. Access stays limited to Lucidity.
+- **App Store Connect invitation sent and verified** on 16 September 2026 for
+  `rakeshsejwal@gmail.com`. Apple returned HTTP 201; invitation ID
+  `3d564469-4ba9-4f9c-8d7a-1ac825d8927c`. Verified role `DEVELOPER`, no
+  provisioning access, and exactly one visible app: Lucidity.my (`6809219961`).
+- **Next: Rakesh must accept Apple's account invitation.** At verification he
+  was still pending, absent from active users and from the internal TestFlight
+  tester selector. After acceptance, add him to **Neucleosoft group**
+  (`c1fa4594-e7e9-4322-8ab5-306dc2cef2b9`), the internal group containing Preeti,
+  and verify the TestFlight invitation/build access. Do not claim this final
+  enrollment or installation has happened yet.
+- The invitation expires at the API's recorded
+  `2026-09-18T14:40:44.133-07:00`; recheck live status rather than resending
+  blindly. Invitation acceptance is a separate step from TestFlight enrollment.
+- The existing App Store Connect API key supports reads but returned HTTP 403
+  for tester creation. No beta tester was created by that failed request.
+  The account-holder Chrome session was restored by Ankit and used to send the
+  successful, app-scoped user invitation. Use that authorized signed-in session
+  for remaining tester administration; do not broaden API-key permissions.
+- Read-only inspection found iOS **0.2.4 (1187)** valid and already in internal
+  beta testing. The external group had no builds and beta review had not been
+  submitted; external review is outside the user's chosen route.
+- The temporary read-only inspection/helper script is
+  `/private/tmp/lucidity-testflight-access-20260916.mjs`; its `add-tester` mode
+  attempted the superseded external route and must not be used for the pending
+  internal enrollment. Do not place credentials in this handoff.

@@ -6,6 +6,20 @@ export interface NoteSummary {
   title: string;
   /** Last-modified time, ms since epoch. */
   modifiedAt: number;
+  /** Opaque revision from a coordinated backend; used to protect concurrent edits. */
+  revision?: string;
+}
+
+export interface VaultFile extends NoteSummary {
+  kind: 'note' | 'document';
+  size?: number;
+  uploadError?: boolean;
+  hasConflicts?: boolean;
+}
+
+export interface VaultImportResult {
+  file?: VaultFile;
+  error?: string;
 }
 
 export interface NoteContent extends NoteSummary {
@@ -30,11 +44,26 @@ export interface SearchHit {
  * coordinated (iCloud) backend fits the same shape.
  */
 export interface NotesBackend {
+  storage?: 'icloud' | 'device';
+  listFiles?(): Promise<VaultFile[]>;
+  importFiles?(folder: string): Promise<VaultImportResult[]>;
+  presentDocument?(path: string, action: 'preview' | 'export'): Promise<void>;
   list(opts?: { limit?: number }): Promise<NoteSummary[]>;
   read(path: string): Promise<NoteContent>;
   /** `create` (default) refuses to clobber; `append` adds to the end; `overwrite` replaces. */
-  write(path: string, content: string, mode?: WriteMode): Promise<NoteSummary>;
+  write(
+    path: string,
+    content: string,
+    mode?: WriteMode,
+    expectedRevision?: string
+  ): Promise<NoteSummary>;
   /** Surgical find/replace; throws if `oldString` is absent or (without `replaceAll`) not unique. */
-  edit(path: string, oldString: string, newString: string, replaceAll?: boolean): Promise<NoteSummary>;
+  edit(
+    path: string,
+    oldString: string,
+    newString: string,
+    replaceAll?: boolean
+  ): Promise<NoteSummary>;
   search(query: string, opts?: { limit?: number }): Promise<SearchHit[]>;
+  subscribe?(listener: (reason: 'files' | 'account') => void): () => void;
 }

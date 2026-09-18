@@ -31,8 +31,9 @@ const defaultAuthenticate: RoomAuthenticator = async (c) => {
 
 /**
  * The hosted room/relay (#255): one WebSocket endpoint both the phone and the
- * daemon dial OUT to. It bridges them by userId and relays bytes opaquely (E2E
- * pass-through — it cannot read content). Co-located on the existing Hono/Render
+ * daemon dial OUT to. It bridges them by userId without interpreting message
+ * content. Frames are readable JSON, not end-to-end encrypted; forwarding them
+ * unchanged does not prevent server access. Co-located on the existing Hono/Render
  * API per the #267 spike (Option A: single Node `ws`, in-memory, single-instance).
  *
  *   phone (Clerk JWT) ─┐                       ┌─ daemon (luc_ key)
@@ -69,8 +70,8 @@ function roleFromQuery(value: string | undefined): Role | null {
 
 /**
  * True for the phone's `{"t":"ka"}` keepalive control frame. Cheap-guarded before a full
- * parse; like the routing envelope this reads only the control envelope, never content, so
- * E2E opacity holds. The phone can't observe protocol-level pongs, so we echo an app-level
+ * parse; like the routing envelope this reads only the control envelope. This is not
+ * an encryption boundary. The phone can't observe protocol-level pongs, so we echo an app-level
  * one (`{"t":"kb"}`) to give it proof the socket is really alive.
  */
 function isKeepalive(data: string | ArrayBuffer | Uint8Array): boolean {
@@ -288,7 +289,7 @@ export function createRoomHandler(
         observe();
         // Keepalive control frame: already marked alive above; echo a pong so the SENDER
         // has proof of life (RN can't see protocol pongs). Never forwarded to the peer —
-        // it's a routing/control header, not content, so E2E opacity holds.
+        // it's a routing/control header, not message content.
         if (isKeepalive(data)) {
           ws.send('{"t":"kb"}');
           return;

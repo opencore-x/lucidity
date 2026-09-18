@@ -8,4 +8,4 @@ import type { NotesBackend } from './types';
  */
 export const notesBackend: NotesBackend = sandboxBackend;
 
-export type { NotesBackend, NoteSummary, NoteContent, SearchHit, WriteMode } from './types';
+export type { NotesBackend, NoteSummary, NoteContent, SearchHit, WriteMode, VaultFile, VaultImportResult } from './types';

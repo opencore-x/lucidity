@@ -1,116 +1,113 @@
 import * as React from 'react';
-import { View, ActivityIndicator, Alert, useWindowDimensions } from 'react-native';
+import { Alert } from 'react-native';
 import { Stack, useRouter, type Href } from 'expo-router';
-import { Host, List, Section, Text as UIText } from '@expo/ui/swift-ui';
-import { useCollapsingTitle } from '@/lib/collapsingTitle';
-import { listStyle, refreshable, frame, foregroundStyle, padding } from '@/lib/ui/modifiers';
-import { useColorScheme } from '@/hooks/useColorScheme';
-import { layout } from '@/lib/layout';
-import { COLORS } from '@/lib/theme';
-import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { UserMenu } from '@/components/user-menu';
-import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
-import { NoteRow } from '@/components/native/NoteRow';
-import { ListBottomInset } from '@/components/native/ListBottomInset';
-import { useNotes, useWriteNote } from '@/hooks/useNotes';
-
-const MUTED_GRAY = '#8E8E93';
+import { useChromeInsets } from '@/components/tabbar/chrome';
+import { VaultBrowser } from '@/components/native/vault-browser';
+import { useVaultFiles, useImportVaultFiles, useWriteNote } from '@/hooks/useNotes';
+import { notesBackend, type VaultFile } from '@/lib/notes';
 
 export default function NotesScreen() {
-  const { colorScheme } = useColorScheme();
-  const scheme = colorScheme === 'dark' ? 'dark' : 'light';
-  const { scrollModifier, headerTitle } = useCollapsingTitle('Notes');
   const router = useRouter();
+  const files = useVaultFiles();
+  const importer = useImportVaultFiles();
+  const writer = useWriteNote();
+  const [opening, setOpening] = React.useState<string>();
+  const chrome = useChromeInsets();
 
-  const { data: notes = [], isLoading, refetch } = useNotes();
-  const writeNote = useWriteNote();
-  const { width: windowWidth } = useWindowDimensions();
-  const largeScreen = useIsLargeScreen();
-  // Center the grouped list into a readable column on a wide iPad; no-op on a phone (#304).
-  const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
+  async function present(file: VaultFile, action: 'preview' | 'export') {
+    if (!notesBackend.presentDocument) return;
+    setOpening(file.path);
+    try {
+      await notesBackend.presentDocument(file.path, action);
+    } catch (error) {
+      Alert.alert(
+        action === 'preview' ? 'Could not open file' : 'Could not export file',
+        error instanceof Error ? error.message : 'Please try again.',
+        [
+          { text: 'OK', style: 'cancel' },
+          ...(action === 'preview'
+            ? [
+                {
+                  text: 'Export a copy',
+                  onPress: () => {
+                    void present(file, 'export');
+                  },
+                },
+              ]
+            : []),
+        ]
+      );
+    } finally {
+      setOpening(undefined);
+    }
+  }
 
-  const onRefresh = React.useCallback(async () => {
-    await refetch();
-  }, [refetch]);
+  function open(file: VaultFile) {
+    if (file.kind === 'note')
+      router.push({ pathname: '/note/[id]', params: { id: file.path } } as Href);
+    else void present(file, 'preview');
+  }
 
-  const openNote = React.useCallback(
-    // The /note/[id] route is real; expo-router regenerates typed-route defs on dev start.
-    (path: string) =>
-      router.push({ pathname: '/note/[id]', params: { id: path } } as unknown as Href),
-    [router]
-  );
-
-  const handleCreate = React.useCallback(() => {
-    Alert.prompt('New note', 'File name', async (name) => {
-      const trimmed = (name ?? '').trim();
-      if (!trimmed) return;
-      const fileName = trimmed.toLowerCase().endsWith('.md') ? trimmed : `${trimmed}.md`;
-      const title = fileName.replace(/\.md$/i, '');
-      try {
-        await writeNote.mutateAsync({ path: fileName, content: `# ${title}\n\n`, mode: 'create' });
-        router.push({
-          pathname: '/note/[id]',
-          params: { id: fileName, edit: '1' },
-        } as unknown as Href);
-      } catch (e) {
-        Alert.alert('Could not create note', e instanceof Error ? e.message : String(e));
+  async function importFiles(folder: string) {
+    try {
+      const results = await importer.mutateAsync(folder);
+      const errors = results.filter((result) => result.error);
+      if (errors.length) {
+        const saved = results.filter((result) => result.file).length;
+        Alert.alert(
+          saved ? saved + ' files imported' : 'Could not import files',
+          errors.length + ' files could not be imported. ' + errors[0].error
+        );
       }
-    });
-  }, [writeNote, router]);
-
-  const headerRight = React.useCallback(
-    () => (
-      <View style={layout.row}>
-        <HeaderGlassButton systemImage="plus" onPress={handleCreate} />
-        <UserMenu />
-      </View>
-    ),
-    [handleCreate]
-  );
-
-  if (isLoading) {
-    return (
-      <>
-        <Stack.Screen options={{ title: 'Notes', headerRight }} />
-        <View style={[layout.center, { backgroundColor: COLORS[scheme].background }]}>
-          <ActivityIndicator size="large" />
-        </View>
-      </>
-    );
+    } catch (error) {
+      Alert.alert(
+        'Could not import files',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    }
   }
 
   return (
     <>
       <Stack.Screen
-        options={{ title: 'Notes', headerRight, headerTitle }}
+        options={{
+          title: 'Notes',
+          headerRight: () => <UserMenu />,
+        }}
       />
-      <Host style={{ flex: 1 }} colorScheme={scheme}>
-          <List
-            modifiers={[
-              ...(scrollModifier ? [scrollModifier] : []),
-              listStyle('insetGrouped'),
-              refreshable(onRefresh),
-              padding({ horizontal: gutter }),
-            ]}>
-            <Section>
-            {notes.length === 0 ? (
-              <UIText
-                modifiers={[
-                  foregroundStyle(MUTED_GRAY),
-                  frame({ maxWidth: Infinity, alignment: 'center' }),
-                  padding({ vertical: 56 }),
-                ]}>
-                No notes yet — tap + to create one.
-              </UIText>
-            ) : (
-              notes.map((note) => (
-                <NoteRow key={note.path} note={note} onOpen={() => openNote(note.path)} />
-              ))
-            )}
-            </Section>
-            <ListBottomInset />
-          </List>
-      </Host>
+      <VaultBrowser
+        files={files.data ?? []}
+        cloud={notesBackend.storage === 'icloud'}
+        loading={files.isLoading}
+        error={files.error?.message}
+        refreshing={files.isRefetching}
+        importing={importer.isPending}
+        opening={opening}
+        bottomInset={chrome.bottom}
+        onRefresh={() => {
+          void files.refetch();
+        }}
+        onOpen={open}
+        onCreate={async (path, title) => {
+          await writer.mutateAsync({ path, content: '# ' + title + '\n\n', mode: 'create' });
+          router.push({ pathname: '/note/[id]', params: { id: path, edit: '1' } } as Href);
+        }}
+        onImport={
+          notesBackend.importFiles
+            ? (folder) => {
+                void importFiles(folder);
+              }
+            : undefined
+        }
+        onExport={
+          notesBackend.presentDocument
+            ? (file) => {
+                void present(file, 'export');
+              }
+            : undefined
+        }
+      />
     </>
   );
 }

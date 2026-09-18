@@ -11,8 +11,9 @@ export function loadNotesContext(config: DaemonConfig): string | undefined {
   try {
     const ctx = readNotesContext(config.notesPath);
     return ctx.trim() ? ctx : undefined;
-  } catch (err) {
-    console.error(`[notes] could not read notes context: ${err instanceof Error ? err.message : String(err)}`);
+  } catch {
+    // Filesystem errors can include private document names and absolute paths.
+    console.error('[notes] could not read notes context; check the connected vault');
     return undefined;
   }
 }
