@@ -1,6 +1,7 @@
 import AppIntents
 import Foundation
-import QuickCapture
+// Match ExpoModulesProvider's generated import in the same app target.
+internal import QuickCapture
 
 /// Compiled in the main app target so Xcode extracts App Intents metadata.
 struct QuickCaptureIntent: AppIntent {
