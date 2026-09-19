@@ -394,8 +394,20 @@ export const LucidComposer = React.forwardRef<
       );
       return;
     }
-    const current = getSharedRoomClient()?.availability(feature, provider) ?? availability;
+    const client = getSharedRoomClient();
+    const current = client?.availability(feature, provider) ?? availability;
     if (!current.canSend) {
+      if (current.state === 'other_device' && client) {
+        Alert.alert(
+          current.title,
+          `${current.detail} Your draft will be kept; tap Send again after switching.`,
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Use on this device', onPress: () => client.useHere() },
+          ]
+        );
+        return;
+      }
       Alert.alert(current.title, current.detail, [
         { text: 'Keep editing', style: 'cancel' },
         ...(current.state === 'offline' && computer
@@ -456,20 +468,6 @@ export const LucidComposer = React.forwardRef<
         // nothing changes for the text composer.
         ...(inVoice ? [contentShape(shapes.rectangle()), onTapGesture(() => {})] : []),
       ]}>
-      {!availability.canSend ? (
-        <VStack spacing={4} alignment="leading">
-          <Button
-            onPress={() => router.push('/connect-computer')}
-            modifiers={[buttonStyle('plain')]}>
-            <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED_GRAY)]}>
-              {availability.title}
-            </Text>
-          </Button>
-          <Text modifiers={[font({ size: 12 }), foregroundStyle(MUTED_GRAY)]}>
-            {availability.detail}
-          </Text>
-        </VStack>
-      ) : null}
       {queuedFor ? (
         <VStack spacing={4} alignment="leading">
           <Text modifiers={[font({ size: 12 }), foregroundStyle(MUTED_GRAY)]}>

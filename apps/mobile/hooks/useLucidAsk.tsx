@@ -358,7 +358,7 @@ function useLucidAskState() {
         useComputerStore.getState().connection(accountId, s);
         setStatus(s);
         if (s !== 'open') setDaemonConnected(false); // stale once our socket drops
-        if (s === 'open') setYielded(null); // we hold the room again
+        // An open socket may still be read-only. Presence confirms control via onYield.
       },
       onClose: setCloseCode,
       onYield: setYielded,

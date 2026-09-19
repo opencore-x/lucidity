@@ -77,6 +77,7 @@ export type Availability = {
     | 'offline'
     | 'update'
     | 'permission'
+    | 'other_device'
     | 'provider'
     | 'ready';
   title: string;
@@ -139,9 +140,9 @@ export function computerAvailability(
     )
   )
     return blocked(
-      'permission',
-      'Observing another device',
-      'Saved and live output are available here. Choose Use here before sending requests or approval decisions.',
+      'other_device',
+      'Another device is in control',
+      'Only one device can send messages or approve actions at a time. Choose “Use on this device” to switch control here.',
     );
   const runtime = presence.runtime;
   if (

@@ -131,6 +131,11 @@ test('hello is bounded and strips unknown metadata rather than storing it', () =
 test('observers can recover output and inspect settings but cannot control work', () => {
   const observer = { ...ready, readOnly: true };
   assert.equal(computerAvailability(observer, 'online', 'ask').canSend, false);
+  // Switching devices has its own recovery action, separate from workspace permissions.
+  assert.equal(
+    computerAvailability(observer, 'online', 'ask').state,
+    'other_device',
+  );
   assert.equal(
     computerAvailability(observer, 'online', 'getConfig').canSend,
     true,
@@ -141,7 +146,7 @@ test('observers can recover output and inspect settings but cannot control work'
   );
   assert.match(
     computerAvailability(observer, 'online', 'permission').detail,
-    /Use here/,
+    /Use on this device/,
   );
 });
 test('legacy and encoded session provider affinity survive changed defaults', () => {

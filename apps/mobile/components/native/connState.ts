@@ -28,11 +28,11 @@ export function connStateOf(
   closeCode: number | null,
   yielded?: string | null
 ): ConnState {
-  if (status === 'open' && daemonConnected) return 'healthy'; // socket up AND daemon in the room
-  // Parked for another device (#221) — has to outrank everything below, or the moment before
-  // the socket actually closes reads as an ordinary 'connecting' and the toast says we're
-  // still trying. We aren't: nothing happens here until the human taps Use here.
+  // A read-only observer keeps an open socket and sees the computer online. The
+  // conflict must outrank transport health so Use here remains available. This
+  // also covers a client parked after another device explicitly took control.
   if (yielded) return 'otherDevice';
+  if (status === 'open' && daemonConnected) return 'healthy';
   if (status === 'connecting') return 'connecting';
   if (status === 'open') return 'daemonOffline'; // our socket's up, but the Mac's daemon isn't
   if (closeCode === 4401) return 'unauthorized';

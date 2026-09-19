@@ -297,10 +297,10 @@ export interface RoomClientOptions {
   onClose?: (code: number) => void;
   /** Daemon presence pushed by the server: is the Mac's daemon connected, and its name. */
   onPresence?: (daemonConnected: boolean, machine: string | null) => void;
-  /** Another device holds this user's single phone slot, so we've parked (#221). `rejected` =
-   *  someone was already here when we dialed; `evicted` = we had the room and a device asking to
-   *  take over replaced us. Either way we stop reconnecting until {@link LucidRoomClient.useHere}. */
-  onYield?: (outcome: DeviceYield) => void;
+  /** Another device controls the room. `rejected` includes a connected read-only observer;
+   *  `evicted` means another device took control. Null clears the warning when presence
+   *  confirms control is available here. Only device_conflict parks reconnection. */
+  onYield?: (outcome: DeviceYield | null) => void;
   /** Ms to wait for a first token before declaring the daemon unreachable. */
   firstTokenTimeoutMs?: number;
   /** Diagnostics tap (dev transparency panel) — fires on every connection lifecycle event. */
@@ -1358,7 +1358,7 @@ export class LucidRoomClient {
       if (parsed.success) {
         this.computerPresence = parsed.data;
         this.opts.onComputer?.(parsed.data);
-        if (parsed.data.readOnly) this.opts.onYield?.('rejected');
+        this.opts.onYield?.(parsed.data.readOnly ? 'rejected' : null);
       }
       const connected = msg.daemonConnected === true;
       const m = typeof msg.machine === 'string' ? msg.machine : null;

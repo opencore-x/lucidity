@@ -149,6 +149,55 @@ test('leaving forgets the device, so the next joiner is not turned away', () => 
   assert.equal(sim.closedWith(), undefined);
 });
 
+test('an observer regains control when the previous controller disconnects', () => {
+  const reg = new RoomRegistry();
+  const sim = fakeSocket();
+  const phone = fakeSocket();
+  reg.join('u1', 'phone', sim, { deviceId: 'sim' });
+  reg.join('u1', 'phone', phone, { deviceId: 'phone', observe: true });
+  assert.equal(reg.isObserver('u1', phone), true);
+  assert.equal(reg.peer('u1', 'phone'), sim);
+
+  reg.leave('u1', 'phone', sim);
+  assert.equal(reg.peer('u1', 'phone'), phone);
+  assert.equal(reg.isObserver('u1', phone), false);
+  assert.deepEqual(reg.phones('u1'), [phone]);
+
+  // Promotion must preserve device identity, or its next reconnect looks like a conflict.
+  const reconnected = fakeSocket();
+  reg.join('u1', 'phone', reconnected, { deviceId: 'phone', observe: true });
+  assert.equal(reg.peer('u1', 'phone'), reconnected);
+  assert.equal(reg.isObserver('u1', reconnected), false);
+  assert.deepEqual(phone.sent, []);
+  assert.equal(phone.closedWith(), 4409);
+});
+
+test('only one remaining observer is promoted, skipping clients that already left', () => {
+  const reg = new RoomRegistry();
+  const controller = fakeSocket();
+  const departed = fakeSocket();
+  const first = fakeSocket();
+  const second = fakeSocket();
+  reg.join('u1', 'phone', controller, { deviceId: 'controller' });
+  reg.join('u1', 'phone', departed, { deviceId: 'departed', observe: true });
+  reg.join('u1', 'phone', first, { deviceId: 'first', observe: true });
+  reg.join('u1', 'phone', second, { deviceId: 'second', observe: true });
+  reg.leave('u1', 'phone', departed);
+  assert.equal(reg.peer('u1', 'phone'), controller);
+
+  reg.leave('u1', 'phone', controller);
+  assert.equal(reg.peer('u1', 'phone'), first);
+  assert.equal(reg.isObserver('u1', first), false);
+  assert.equal(reg.isObserver('u1', second), true);
+  assert.deepEqual(reg.phones('u1'), [first, second]);
+
+  reg.leave('u1', 'phone', controller); // duplicate/late close cannot change control
+  assert.equal(reg.peer('u1', 'phone'), first);
+  reg.leave('u1', 'phone', first);
+  assert.equal(reg.peer('u1', 'phone'), second);
+  assert.equal(reg.isObserver('u1', second), false);
+});
+
 test('a notify that throws still lets the join finish', () => {
   const reg = new RoomRegistry();
   const dead = fakeSocket();
