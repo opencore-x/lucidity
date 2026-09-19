@@ -163,7 +163,11 @@ interface Turn {
 
 export class RoomRegistry {
   private readonly rooms = new Map<string, RoomPeers>();
-  private readonly observers = new Map<string, Set<PeerSocket>>();
+  // Keep device identity so a promoted observer can later reconnect as itself.
+  private readonly observers = new Map<
+    string,
+    Map<PeerSocket, string | undefined>
+  >();
   // Per-user buffered turns, keyed by requestId. Decoupled from `rooms` on purpose:
   // a turn must survive the phone leaving (that's the whole point) and even the
   // daemon leaving right after a `done`, so it can still be replayed on rejoin.
@@ -225,13 +229,15 @@ export class RoomRegistry {
         !!incumbentDevice &&
         opts.deviceId !== incumbentDevice;
       if (otherDevice && !opts.takeover && role === 'phone' && opts.observe) {
-        const observers = this.observers.get(userId) ?? new Set<PeerSocket>();
+        const observers =
+          this.observers.get(userId) ??
+          new Map<PeerSocket, string | undefined>();
         // Bound passive connections just like the replay buffers.
         if (observers.size >= 8) {
           socket.close(4410, 'too many observers');
           return false;
         }
-        observers.add(socket);
+        observers.set(socket, opts.deviceId);
         this.observers.set(userId, observers);
         return true;
       }
@@ -259,15 +265,28 @@ export class RoomRegistry {
    * are intentionally NOT dropped here — they outlive the sockets (see `turns`).
    */
   leave(userId: string, role: Role, socket: PeerSocket): void {
-    this.observers.get(userId)?.delete(socket);
-    if (!this.observers.get(userId)?.size) this.observers.delete(userId);
+    const observers = this.observers.get(userId);
+    observers?.delete(socket);
     const r = this.rooms.get(userId);
     if (!r) return;
     if (r[role] === socket) {
       delete r[role];
       delete r.devices?.[role];
       if (role === 'daemon') delete r.daemonMachine;
+      // An observer must not stay read-only after the actual controller leaves.
+      // Promote one waiting connection; onClose/onError publishes its new presence.
+      // A late close from a replaced controller never reaches this branch.
+      if (role === 'phone') {
+        const next = observers?.entries().next().value;
+        if (next) {
+          const [successor, deviceId] = next;
+          observers!.delete(successor);
+          r.phone = successor;
+          if (deviceId) (r.devices ??= {}).phone = deviceId;
+        }
+      }
     }
+    if (!observers?.size) this.observers.delete(userId);
     if (!r.phone && !r.daemon) this.rooms.delete(userId);
   }
 
@@ -284,7 +303,7 @@ export class RoomRegistry {
     const controller = this.peer(userId, 'phone');
     return [
       ...(controller ? [controller] : []),
-      ...(this.observers.get(userId) ?? []),
+      ...(this.observers.get(userId)?.keys() ?? []),
     ];
   }
 
@@ -321,7 +340,7 @@ export class RoomRegistry {
     }
 
     // Every client can observe; only the controller may mutate active work.
-    for (const observer of this.observers.get(userId) ?? []) {
+    for (const observer of this.observers.get(userId)?.keys() ?? []) {
       try {
         observer.send(data);
       } catch {

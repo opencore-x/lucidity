@@ -65,7 +65,7 @@ async function makeClient(
     lostGraceMs?: number;
     onAttentionBoard?: (boards: { label?: string; text: string }[], writtenAt: string) => void;
     onReposPush?: (repos: unknown[]) => void;
-    onYield?: (outcome: DeviceYield) => void;
+    onYield?: (outcome: DeviceYield | null) => void;
   } = {}
 ) {
   const sockets: FakeSocket[] = [];
@@ -727,12 +727,12 @@ test('an attention response resolves its pending request', async () => {
 // that matters is the ABSENCE of a reconnect after the conflict frame.
 
 test('a device conflict parks the client instead of redialing', async () => {
-  const yields: DeviceYield[] = [];
+  const yields: (DeviceYield | null)[] = [];
   const { client, socket, sockets } = await makeClient({ onYield: (o) => yields.push(o) });
   socket().open();
 
   socket().message({ type: 'device_conflict', outcome: 'rejected' });
-  assert.deepEqual(yields, ['rejected']);
+  assert.deepEqual(yields, [null, 'rejected']);
   assert.equal(client.getStatus(), 'closed');
   assert.equal(client.snapshot().yielded, 'rejected');
 
@@ -772,6 +772,47 @@ test('useHere reclaims the room with a takeover claim, once', async () => {
   assert.equal(sockets.length, 3);
   assert.doesNotMatch(urls[2]!, /takeover=1/);
   client.close();
+});
+
+test('an observing device can switch control before explicitly sending its draft', async (t) => {
+  const { client, socket, sockets, urls } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  socket().message({ ...client.getComputerPresence(), readOnly: true });
+
+  assert.equal(client.getStatus(), 'open');
+  assert.equal(client.availability('code').state, 'other_device');
+  assert.equal(client.availability('code').canSend, false);
+  assert.equal(client.availability('getConfig').canSend, true);
+
+  client.useHere();
+  await tick();
+  assert.equal(sockets.length, 2);
+  assert.match(urls[1]!, /takeover=1/);
+  socket().open();
+  assert.equal(client.availability('code').canSend, true);
+  // Switching control must not submit anything on its own.
+  assert.equal(client.snapshot().outbox, 0);
+  assert.equal(socket().sent.some((raw) => JSON.parse(raw).kind === 'code'), false);
+
+  client.code('repo', 'kept draft', NOOP);
+  assert.equal(socket().sent.filter((raw) => JSON.parse(raw).kind === 'code').length, 1);
+});
+
+test('live presence clears a previous observer warning when control becomes available', async (t) => {
+  const yields: (DeviceYield | null)[] = [];
+  const { client, socket, sockets } = await makeClient({ onYield: (o) => yields.push(o) });
+  t.after(() => client.close());
+  socket().open();
+  socket().message({ ...client.getComputerPresence(), readOnly: true });
+  assert.equal(yields.at(-1), 'rejected');
+  assert.equal(client.availability('code').canSend, false);
+
+  socket().message({ ...client.getComputerPresence(), readOnly: false });
+  assert.equal(yields.at(-1), null);
+  assert.equal(client.availability('code').canSend, true);
+  assert.equal(sockets.length, 1);
+  assert.equal(client.snapshot().outbox, 0);
 });
 
 test('a parked client requires explicit takeover before a new request', async () => {

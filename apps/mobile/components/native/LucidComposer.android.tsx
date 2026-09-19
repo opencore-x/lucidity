@@ -399,8 +399,20 @@ export const LucidComposer = React.forwardRef<
       );
       return;
     }
-    const current = getSharedRoomClient()?.availability(feature, provider) ?? availability;
+    const client = getSharedRoomClient();
+    const current = client?.availability(feature, provider) ?? availability;
     if (!current.canSend) {
+      if (current.state === 'other_device' && client) {
+        Alert.alert(
+          current.title,
+          `${current.detail} Your draft will be kept; tap Send again after switching.`,
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Use on this device', onPress: () => client.useHere() },
+          ]
+        );
+        return;
+      }
       Alert.alert(current.title, current.detail, [
         { text: 'Keep editing', style: 'cancel' },
         ...(current.state === 'offline' && computer
@@ -460,16 +472,6 @@ export const LucidComposer = React.forwardRef<
           backgroundColor: SURFACES[scheme].cardRaised,
         },
       ]}>
-      {!availability.canSend ? (
-        <Pressable accessibilityRole="button" onPress={() => router.push('/connect-computer')}>
-          <Text selectable style={{ color: accent, fontSize: 13 }}>
-            {availability.title}
-          </Text>
-          <Text selectable style={{ color: MUTED_GRAY, fontSize: 12 }}>
-            {availability.detail}
-          </Text>
-        </Pressable>
-      ) : null}
       {queuedFor ? (
         <View style={{ gap: 6 }}>
           <Text selectable style={{ color: MUTED_GRAY }}>

@@ -53,7 +53,10 @@ before(async () => {
   );
 
   port = await new Promise<number>((resolve) => {
-    server = serve({ fetch: app.fetch, port: 0 }, (info) => resolve(info.port));
+    server = serve(
+      { fetch: app.fetch, hostname: '127.0.0.1', port: 0 },
+      (info) => resolve(info.port),
+    );
     injectWebSocket(server);
   });
 });
@@ -65,11 +68,11 @@ after(() => {
 function connect(
   role: 'phone' | 'daemon',
   userId: string,
-  device?: { id: string; takeover?: boolean },
+  device?: { id: string; takeover?: boolean; observe?: boolean },
   key?: string,
 ) {
   const q = device
-    ? `&device=${device.id}${device.takeover ? '&takeover=1' : ''}`
+    ? `&device=${device.id}${device.takeover ? '&takeover=1' : ''}${device.observe ? '&observe=1' : ''}`
     : '';
   const ws = new WebSocket(
     `ws://127.0.0.1:${port}/api/room?role=${role}&userId=${userId}${q}`,
@@ -430,6 +433,47 @@ test('a second client observes an active turn but cannot execute or resolve appr
   observer.close();
   controller.ws.close();
   daemon.ws.close();
+});
+
+test('an observer can send after the controlling client disappears without reconnecting', async (t) => {
+  const userId = 'observer-recovers-control';
+  const daemon = connect('daemon', userId);
+  const controller = connect('phone', userId, { id: 'simulator' });
+  t.after(() => {
+    daemon.ws.terminate();
+    controller.ws.terminate();
+  });
+  await Promise.all([daemon.open, controller.open]);
+  const phone = connect('phone', userId, { id: 'phone', observe: true });
+  t.after(() => phone.ws.terminate());
+  await phone.open;
+  const latestPresence = () =>
+    phone.inbox
+      .map((raw) => JSON.parse(raw))
+      .filter((frame) => frame.type === 'presence')
+      .at(-1);
+  await waitFor(() => latestPresence()?.readOnly === true);
+
+  // While the simulator really is connected, sending is still blocked.
+  phone.ws.send(JSON.stringify({ id: 'blocked', kind: 'code' }));
+  await waitFor(() =>
+    phone.inbox.some((raw) => JSON.parse(raw).requestId === 'blocked'),
+  );
+  assert.equal(
+    daemon.inbox.some((raw) => JSON.parse(raw).id === 'blocked'),
+    false,
+  );
+
+  controller.ws.terminate();
+  await controller.closed;
+  await waitFor(() => latestPresence()?.readOnly === false);
+  assert.equal(phone.ws.readyState, WebSocket.OPEN);
+  assert.equal(daemon.inbox.length, 0); // no request is automatically submitted on promotion
+
+  phone.ws.send(JSON.stringify({ id: 'after-disconnect', kind: 'code' }));
+  await waitFor(() =>
+    daemon.inbox.some((raw) => JSON.parse(raw).id === 'after-disconnect'),
+  );
 });
 
 test('offline pull errors correlate with the original turn and defer only output recovery', async () => {
