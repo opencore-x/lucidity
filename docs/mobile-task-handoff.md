@@ -1,10 +1,16 @@
 # Mobile tasks: session handoff
 
+Current beta release: [EAS release receipt](eas-mobile-release-2026-09-19.md).
+The user explicitly authorized EAS after PR #347 merged. Android 0.2.5 (1191)
+was built and submitted successfully to Play internal testing. iOS 1191 was
+built through EAS local mode after the cloud quota was exhausted; its EAS
+submission is queued. Check the receipt before starting another build/upload.
+
 19 September follow-up: [private-vault implementation checkpoint](private-vault-work-checkpoint.md)
 tracks Notes content search #452 and private Journal #450. The owner confirmed
 #448 complete; dated acceptance notes below must not reopen it.
 
-Current local Notes beta build/submission progress (18 September):
+Earlier local Notes beta build/submission progress (18 September):
 [local release checkpoint](local-mobile-release-2026-09-18.md).
 
 Saved at Ankit's request on **16 September 2026** for the next Codex session.
