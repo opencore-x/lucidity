@@ -72,8 +72,12 @@ or `lucidity automations command <json-file>`. The command JSON follows
 ## Connections
 
 Public Pinterest boards use a bounded RSS sample: up to 25 recent pins and six
-reference images. This is a sample, not a complete board export. Private boards,
-unavailable feeds or broader access require an authenticated Pinterest MCP server.
+reference images. This path needs no Pinterest OAuth login, CLI or MCP server.
+It is a sample, not a complete board export. Private boards, unavailable feeds or
+broader access need a suitable authenticated integration. This version accepts
+explicitly selected read tools from a configured Pinterest MCP server; it does not
+include a built-in Pinterest OAuth connection or board-reorganization workflow.
+Pinterest's API uses [OAuth and scoped access](https://developers.pinterest.com/docs/getting-started/set-up-authentication-and-authorization/).
 
 Connection configuration is local to the computer. Both stdio and HTTP transports
 are supported. Example structure (never commit real credentials):
@@ -96,6 +100,12 @@ must be handled by that connection. Codex setup uses its stored native OAuth log
 
 The app reports whether a connection is configured. A run verifies actual access;
 missing/expired auth is a failed run, never a successful blank design.
+
+Inspect exported screenshots as well as node metadata. A font can be listed as
+available yet render blank in this environment. A run-specific revision can request
+a verified working font for the concept preview, clearly label the substitution,
+and retain native typography as an implementation requirement. This does not change
+permanent taste guidance or imply that the original font has been fixed.
 
 ## Schedule and recovery
 
