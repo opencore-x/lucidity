@@ -29,6 +29,7 @@ const snapshot: StudioSnapshot = {
       name: 'Guitar practice',
       goal: 'Make time for a little music.',
       color: 'green',
+      icon: 'guitar',
       archived: false,
       createdAt: start + 'T12:00:00Z',
       updatedAt: start + 'T12:00:00Z',

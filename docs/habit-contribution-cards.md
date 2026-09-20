@@ -1,15 +1,16 @@
 # Habit contribution cards
 
-Implements the owner-approved [A little, often board](https://www.figma.com/design/OGXz2VEZ5ty3otbhbK7V7X/Lucidity?node-id=615-215), approved designer run `01a0bff4-9b0e-7238-aad1-2f1a4f14fd40`, direction A. The implementation is separate from the Automations draft PR.
+Implements the owner-approved [A little, often board](https://www.figma.com/design/OGXz2VEZ5ty3otbhbK7V7X/Lucidity?node-id=615-215), approved designer run `01a0bff4-9b0e-7238-aad1-2f1a4f14fd40`, direction A, with the owner's 21 September refinement: use the existing coded GitHub front and retain the habit edit back, adding selectable icons. The feature branch also includes the Automations branch for the combined phone build.
 
 ## Product contract
 
 - **Keep Daily rhythm.** `habits` remains the existing card and management screen. `habit-contributions` is an independently added/removed Card Studio choice; neither is automatically added to the dashboard.
 - Both read the same habits and daily check-ins. The contribution option expands into one page per active habit, with an empty-state creation action when there are none. Info opens the existing habit manager for creation, dated check-ins, archive and restore.
-- Front: 13 Monday–Sunday columns of weeks, aligned month labels, one filled cell per logged day, today's outline, total repetitions, lifetime completion rate and longest consecutive daily streak. Before-start and future days are unavailable; unlogged days are not labelled failures.
+- Front: the GitHub card's neutral surface, small icon/name header, prominent lifetime check-in count and start date, 13 Monday–Sunday columns of weeks and a stated month range. Both cards share the same roomy grid geometry. Tap a square to inspect its date and logging state; today is selected initially. Before-start and future days are unavailable. The front no longer shows completion rate or longest streak. Earlier dated edits remain available through Info → Daily rhythm.
 - Footer: primary capsule, separate flip icon and circled Info icon. Pagination remains outside the 3:4 card.
-- Back: name, optional goal, six optional colour choices. Flipping preserves the unsaved draft; Save changes persists and returns to the graph. Existing clean drafts follow edits made on another device; dirty drafts submit only their changed fields.
+- Back: name, optional goal, six colour choices and 12 habit icons. Flipping preserves the unsaved draft; Save changes persists and returns to the graph. Existing clean drafts follow edits made on another device; dirty drafts submit only their changed fields.
 - A colour is randomly assigned once by the database when a habit is created. Migration 0042 also assigns existing habits once. Renames, app restarts and archive/restore do not reroll it. A saved override is shared across devices.
+- Migration 0043 defaults new and existing habits to the checkmark icon without changing colours or check-ins. Icon input is a fixed set of supported symbols. Older caches render the checkmark; older clients' partial updates preserve saved icons.
 - Light/dark palettes, readable filled cells, 44×48-point icon targets, labelled colour selection, native text scaling and an interior scroll view. At large text sizes primary labels shorten to “Save”, “Log” or “Undo”; accessible names retain the full action. The existing flipper honours Reduced Motion.
 
 ## Persistence and compatibility
@@ -20,16 +21,16 @@ Completion includes today and begins on the local creation day, or the earliest 
 
 The new client advertises `habitContributions=1` on snapshot and sync requests. Older clients receive their known card IDs on reads, writes and replayed receipts. These response projections never remove the contribution card from the account's canonical preferences. Add/remove remains opt-in and account-scoped.
 
-Creation, rename and colour changes retain the existing server-confirmed mutation contract. A failed edit keeps its draft. Daily check-ins and deck membership retain the existing durable offline outbox. This change also fixes creation's default goal being applied to partial edits, which previously erased the goal when only another field was changed.
+Creation, rename, colour and icon changes retain the existing server-confirmed mutation contract. A failed edit keeps its draft. Daily check-ins and deck membership retain the existing durable offline outbox. This change also fixes creation's default goal being applied to partial edits, which previously erased the goal when only another field was changed.
 
 ## Validation
 
 - Shared date/history tests: streaks crossing the 91-day boundary, idempotent undo, duplicates, future days, DST, leap days, year boundaries, old cache parsing and independent deck membership.
 - Mobile store tests: both habit views see the same check-in and undo across a simulated process restart; colours and per-habit flip state survive.
-- Real PostgreSQL integration tests run the repository migrations, backfill an existing habit, verify colour stability/overrides, complete history, ownership and older-client compatibility.
-- Native iPhone fixture exercises the actual card, SwiftUI host, flipper and card store with synthetic data. API requests are substituted only in this preview. It checks light/dark rendering, logging/undo, unsaved draft retention, saving a colour and the original card reading the same edited habit. This is not a signed-in production end-to-end test.
+- Real PostgreSQL integration tests run the repository migrations, backfill an existing habit, verify colour/icon stability and overrides, complete history, ownership and older-client compatibility.
+- Native iPhone fixture exercises the actual card, SwiftUI host, flipper and card store with synthetic data. API requests are substituted only in this preview. It checks light/dark rendering, date selection without logging, logging/undo, unsaved draft retention, saving colour/icon changes and the original card reading the same edited habit. This is not a signed-in production end-to-end test.
 - Full Android bundle export verifies platform resolution. Android device interaction testing remains part of release QA.
-- All 33 focused logic/store/API tests pass, plus the two native interaction scenarios (normal and largest accessibility text). Shared/DB/API/mobile type checks and focused mobile ESLint pass. The existing Android twin audit still reports the unrelated `icloud` symbol and 26 pre-existing modules; the new card includes its Android twin.
+- All 35 focused logic/store/API tests pass after the icon refinement, plus the two native interaction scenarios (normal and largest accessibility text). Shared/DB/API/mobile type checks and focused mobile ESLint pass. The existing Android twin audit still reports the unrelated `icloud` symbol and 26 pre-existing modules; the new card includes its Android twin.
 
 Native screenshots: [light](assets/habit-contributions/light.png), [dark](assets/habit-contributions/dark.png), [editor](assets/habit-contributions/editor.png).
 
@@ -47,4 +48,4 @@ xcrun simctl launch booted com.lucidity.app -RCT_jsLocation localhost:8097
 
 ## Release boundary
 
-This branch does not deploy or publish. Release requires migration `0042_habit_contribution_colors`, the updated API, then the mobile build/update. After release, open **Card Studio → Habit contributions → Add to deck**. Daily rhythm remains separately selectable. The broader habit-detection, quantified-goal and journal-backfill tasks remain outside this implementation.
+This branch does not deploy or publish. Release requires migrations `0042_habit_contribution_colors` and `0043_habit_icons`, the updated API, then the mobile build/update. The configured local API database is the shared hosted database, with migrations 0041–0043 still pending. Automatic approval review rejected applying the shared database changes under the local-phone-testing request; no shared migration has been applied. Migration tests use a disposable local database. After release, open **Card Studio → Habit contributions → Add to deck**. Daily rhythm remains separately selectable. The broader habit-detection, quantified-goal and journal-backfill tasks remain outside this implementation.

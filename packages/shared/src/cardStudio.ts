@@ -175,6 +175,21 @@ export function studioWeek(today: string, offset = 0) {
 
 export const HabitColorSchema = z.enum(['green', 'amber', 'berry', 'blue', 'coral', 'teal']);
 export type HabitColor = z.infer<typeof HabitColorSchema>;
+export const HabitIconSchema = z.enum([
+  'check',
+  'book',
+  'guitar',
+  'dumbbell',
+  'walk',
+  'water',
+  'leaf',
+  'heart',
+  'moon',
+  'pencil',
+  'code',
+  'music',
+]);
+export type HabitIcon = z.infer<typeof HabitIconSchema>;
 /** Recent editable days plus an immutable prefix keep lifetime statistics small and exact. */
 export const HabitHistorySchema = z.object({
   windowStart: StudioDateSchema,
@@ -189,6 +204,8 @@ export const HabitInputSchema = z.object({
   name: z.string().trim().min(1).max(80),
   goal: z.string().trim().max(80).default(''),
   color: HabitColorSchema.optional(),
+  // Optional for older clients/caches; the database supplies the default on creation.
+  icon: HabitIconSchema.optional(),
 });
 export const HabitSchema = HabitInputSchema.extend({
   id: z.string().uuid(),

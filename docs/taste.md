@@ -1,6 +1,6 @@
 # Taste
 
-Updated from the owner's direct feedback on 20 September 2026, after reviewing
+Updated from the owner's direct feedback through 21 September 2026, after reviewing
 the first Figma proposals and sharing a screenshot of the
 [Cards board](https://in.pinterest.com/opencoreX/cards/).
 
@@ -56,24 +56,27 @@ No exact palette, font family, gradient recipe or blur strength has been approve
 These are product choices recorded in the mobile handoff. They do not establish
 a universal personal palette, font preference, or preferred illustration style.
 
-## Habit contribution cards — 20 September 2026
+## Habit contribution cards — 21 September 2026
 
 The owner approved the three [Small things, well kept concepts](https://www.figma.com/design/OGXz2VEZ5ty3otbhbK7V7X/Lucidity?node-id=584-167)
 (hobby, relationship reminder and delivery), then supplied a more specific
 [habit reference](https://www.figma.com/design/OGXz2VEZ5ty3otbhbK7V7X/Lucidity?node-id=595-166).
 This is a refinement of the habit concept, not a rejection of the other cards.
 
-- Use a compact contribution grid across months: weekdays down, weeks across,
-  with month labels. The selected reference pairs the graph with a prominent
-  repetition count, completion rate and longest streak.
+- **Latest refinement:** use the existing coded GitHub card as the habit front's
+  reference. The owner prefers its information density, large contribution
+  squares and icons. Reuse its simple count, stated date range, roomy grid and
+  selected-day detail; the earlier completion-rate and longest-streak front
+  statistics are superseded. This explicit reuse applies to the habit card,
+  not every future LifeOS concept.
 - Let people create a habit simply. Automatically choose its graph colour at
   creation and keep that colour with the habit; do not rerandomise it on visits.
 - The owner liked the resulting habit-card bodies and requested the existing Deck
   footer style: a main action, a separate flip icon and a circled info icon. Keep
   that interaction grammar; the older black buttons do not require black here.
-- Flipping should expose an editable back with the habit name, optional goal and
-  optional colour picker. Automatic colour remains the default; a manual choice
-  should remain stable after saving.
+- Keep the current editable back with the habit name, optional goal and colour
+  picker. Add an icon picker, inspired by HabitKit. Automatic colour remains the
+  default; saved icon and colour choices remain stable across visits and devices.
 - The reference's pink graph is purposeful data colour. The earlier rejection
   of a generic violet glow does not rule out a pink or berry habit colour.
 - Approval of a Figma concept does not mean its app implementation has shipped.
@@ -86,10 +89,10 @@ to explore the visual treatment. Describe specific visual cues with references,
 separate hypotheses from explicit preferences, and note sample coverage honestly.
 
 The first LifeOS calibration compared three distinct card concepts and the owner
-approved the resulting set. The current request refines the habit concept using
-the more specific reference above. Show which reference cues survived in the
-actual rendered design. A proposal that only changes the headline or tint of the
-existing app's card has not met this brief.
+approved the resulting set. For broad LifeOS exploration, changing only a headline
+or tint remains insufficient. For the current habit implementation, the owner
+explicitly chose the coded GitHub front and the existing habit back. Follow that
+specific direction and show it in the actual rendered card.
 
 Confirmed lasting feedback belongs here. Feedback on one proposal stays with
 that run unless the owner asks to remember it across future work.

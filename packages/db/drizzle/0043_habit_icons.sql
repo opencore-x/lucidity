@@ -1,0 +1,1 @@
+ALTER TABLE "habits" ADD COLUMN "icon" varchar(24) DEFAULT 'check' NOT NULL;

@@ -46,6 +46,7 @@ export const habits = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     name: varchar('name', { length: 80 }).notNull(),
     goal: varchar('goal', { length: 80 }).notNull().default(''),
+    icon: varchar('icon', { length: 24 }).notNull().default('check'),
     color: varchar('color', { length: 16 })
       .notNull()
       .default(

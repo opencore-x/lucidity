@@ -6,6 +6,7 @@ import {
   changeCardPreferences,
   DEFAULT_CARD_PREFERENCES,
   HabitSchema,
+  HabitInputSchema,
   shiftStudioDate,
   type StudioHabit,
   type StudioSnapshot,
@@ -152,4 +153,12 @@ test('old caches still parse; missing full history is unknown, and both habit ca
   });
   assert.ok(removed.order.includes('habits'));
   assert.equal(removed.styles.habits, 'act');
+});
+
+test('habit icons remain optional for older caches and inputs, and accept only supported symbols', () => {
+  const old = HabitSchema.parse(habit([]));
+  assert.equal(old.icon, undefined);
+  assert.equal(HabitInputSchema.parse({ name: 'Read', icon: 'book' }).icon, 'book');
+  assert.equal(HabitSchema.parse({ ...old, icon: 'guitar' }).icon, 'guitar');
+  assert.equal(HabitInputSchema.safeParse({ name: 'Read', icon: '<svg />' }).success, false);
 });

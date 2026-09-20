@@ -171,6 +171,47 @@ describe(
       assert.equal(final.habits[0].history.totalBefore, 14);
     });
 
+    test('habit icons default for existing records, persist through partial edits, and respect ownership', async () => {
+      const alice = as(app, ALICE),
+        bob = as(app, BOB);
+      const created = await alice('POST', root + '/habits', { name: 'Read', color: 'amber' });
+      assert.equal(created.status, 201);
+      assert.equal(created.body.icon, 'check', 'older clients can still create habits');
+      const path = root + `/habits/${created.body.id}`;
+      const day = studioLocalDate(new Date(), 'UTC');
+      await alice('PUT', path + '/check-in', { day, timeZone: 'UTC', checked: true });
+      await db.execute(schema.sql`ALTER TABLE habits DROP COLUMN icon`);
+      await db.execute(
+        schema.sql.raw(
+          readFileSync(
+            new URL('../../../../packages/db/drizzle/0043_habit_icons.sql', import.meta.url),
+            'utf8'
+          )
+        )
+      );
+      const migrated = (await alice('GET', root + '?timeZone=UTC')).body.habits[0];
+      assert.equal(migrated.icon, 'check');
+      assert.equal(migrated.color, 'amber');
+      assert.deepEqual(migrated.days, [day]);
+      assert.equal((await alice('PATCH', path, { icon: 'book' })).body.icon, 'book');
+      await alice('PATCH', path, { name: 'Read daily', color: 'teal', archived: true });
+      await alice('PATCH', path, { archived: false });
+      const updated = (await alice('GET', root + '?timeZone=UTC')).body.habits[0];
+      assert.equal(updated.icon, 'book', 'partial updates from old clients preserve the icon');
+      assert.equal(updated.color, 'teal');
+      assert.deepEqual(updated.days, [day]);
+      assert.equal(
+        (await alice('PATCH', path, { icon: 'https://example.com/icon.svg' })).status,
+        400
+      );
+      assert.equal((await bob('PATCH', path, { icon: 'guitar' })).status, 404);
+      assert.equal((await alice('GET', root)).body.habits[0].icon, 'book');
+      assert.equal(
+        (await alice('POST', root + '/habits', { name: 'Walk', icon: 'walk' })).body.icon,
+        'walk'
+      );
+    });
+
     test('durable preference retries are atomic, isolated, and never reapply an old edit', async () => {
       const alice = as(app, ALICE),
         bob = as(app, BOB);

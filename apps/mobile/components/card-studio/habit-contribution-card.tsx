@@ -17,28 +17,31 @@ import {
   HABIT_COLORS,
   HabitColorSchema,
   buildHabitHistory,
-  habitContributionSummary,
-  habitContributionWeeks,
   shiftStudioDate,
   studioLocalDate,
   type CardStyle,
   type HabitColor,
+  type HabitIcon,
   type StudioHabit,
 } from '@lucidity/shared';
 import { useCardStudio, useStudioMutation } from '@/hooks/useCardStudio';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useCardInfo } from '@/components/native/deck/CardInfoContext';
 import { FONTS } from '@/lib/fonts';
+import { useCardColors } from '@/components/native/deck/useCardColors';
+import { HabitIconPicker } from './habit-icon-picker';
+import { HabitContributionFront } from './habit-contribution-front';
 import { FlippableCard, useCardFlip } from './flippable-card';
 
-type Draft = { name: string; goal: string; color: HabitColor };
+type Draft = { name: string; goal: string; color: HabitColor; icon: HabitIcon };
 const habitDraft = (habit: StudioHabit): Draft => ({
   name: habit.name,
   goal: habit.goal,
   color: habit.color ?? 'green',
+  icon: habit.icon ?? 'check',
 });
 const sameDraft = (a: Draft, b: Draft) =>
-  a.name === b.name && a.goal === b.goal && a.color === b.color;
+  a.name === b.name && a.goal === b.goal && a.color === b.color && a.icon === b.icon;
 function useToday(timeZone: string) {
   const [today, setToday] = React.useState(() => studioLocalDate(new Date(), timeZone));
   React.useEffect(() => {
@@ -212,95 +215,6 @@ function Footer({
   );
 }
 
-function ContributionGraph({
-  habit,
-  today,
-  start,
-  palette,
-}: {
-  habit: StudioHabit;
-  today: string;
-  start: string;
-  palette: Palette;
-}) {
-  const days = habit.history?.days ?? habit.days;
-  const weeks = habitContributionWeeks(days, today, start);
-  const logged = weeks.flat().filter((cell) => cell.state === 'logged').length;
-  return (
-    <View
-      accessible
-      accessibilityRole="image"
-      accessibilityLabel={`Last 13 weeks, ${logged} days logged. Columns are weeks, Monday to Sunday. Today is outlined. Days before this habit and future days are unavailable. Open Info to edit dated check-ins.`}
-      style={{ gap: 8 }}>
-      <View style={{ flexDirection: 'row', marginLeft: 24, height: 18 }}>
-        {weeks.map((week, index) => {
-          const first =
-            week.find((cell) => cell.day.endsWith('-01'))?.day ??
-            (index === 0 &&
-            !weeks.slice(1, 3).some((next) => next.some((cell) => cell.day.endsWith('-01')))
-              ? week[0]!.day
-              : undefined);
-          return (
-            <View key={week[0]!.day} style={{ flex: 1 }}>
-              {first && index < 12 && (
-                <Copy
-                  palette={palette}
-                  muted
-                  size={10}
-                  allowFontScaling={false}
-                  style={{ position: 'absolute', width: 42 }}>
-                  {new Date(first + 'T12:00:00Z').toLocaleDateString(undefined, {
-                    month: 'short',
-                    timeZone: 'UTC',
-                  })}
-                </Copy>
-              )}
-            </View>
-          );
-        })}
-      </View>
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        <View style={{ width: 16, gap: 2 }}>
-          {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((day, row) => (
-            <Copy
-              key={row}
-              palette={palette}
-              muted
-              size={9}
-              allowFontScaling={false}
-              style={{ height: 14, lineHeight: 14 }}>
-              {day}
-            </Copy>
-          ))}
-        </View>
-        {weeks.map((week) => (
-          <View key={week[0]!.day} style={{ flex: 1, gap: 2 }}>
-            {week.map((cell) => (
-              <View
-                key={cell.day}
-                style={{
-                  height: 14,
-                  width: '100%',
-                  maxWidth: 14,
-                  borderRadius: 2,
-                  backgroundColor:
-                    cell.state === 'logged'
-                      ? palette.accent
-                      : cell.state === 'unlogged'
-                        ? palette.unlogged
-                        : palette.unavailable,
-                  borderWidth: cell.today ? 1.5 : 0,
-                  borderColor: palette.foreground,
-                }}
-              />
-            ))}
-          </View>
-        ))}
-      </View>
-    </View>
-  );
-}
-
 function HabitEditor({
   draft,
   onDraft,
@@ -393,6 +307,15 @@ function HabitEditor({
           A colour is chosen for each new habit. Change it whenever you like.
         </Copy>
       </View>
+      <HabitIconPicker
+        value={draft.icon}
+        onChange={(icon) => onDraft({ ...draft, icon })}
+        disabled={disabled}
+        foreground={palette.foreground}
+        muted={palette.muted}
+        accent={palette.accent}
+        surface={palette.tint}
+      />
     </View>
   );
 }
@@ -430,20 +353,30 @@ function HabitFace({
   status?: string;
 }) {
   const editing = variant === 'act';
-  const palette = useHabitPalette(editing ? draft.color : (habit.color ?? 'green'));
-  const summary = habitContributionSummary(habit, today, timeZone);
+  const habitPalette = useHabitPalette(editing ? draft.color : (habit.color ?? 'green'));
+  const cardColors = useCardColors();
+  const palette = editing
+    ? habitPalette
+    : {
+        ...habitPalette,
+        background: cardColors.background,
+        foreground: cardColors.foreground,
+        muted: cardColors.muted,
+        unlogged: habitPalette.dark ? '#303533' : '#DDE2DF',
+        unavailable: habitPalette.dark ? '#252527' : '#E9E9ED',
+      };
   const checked = habit.days.includes(today);
-  const formatDate = (date: string) =>
-    new Date(date + 'T12:00:00Z').toLocaleDateString(undefined, {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-      timeZone: 'UTC',
-    });
   return (
     <View
       testID={`habit-contribution-${editing ? 'edit' : 'graph'}`}
-      style={[styles.card, { backgroundColor: palette.background, borderColor: palette.border }]}>
+      style={[
+        styles.card,
+        {
+          backgroundColor: palette.background,
+          borderColor: palette.border,
+          borderWidth: editing ? 1 : 0,
+        },
+      ]}>
       <ScrollView
         testID="habit-card-content"
         key={variant}
@@ -457,85 +390,12 @@ function HabitFace({
         {editing ? (
           <HabitEditor draft={draft} onDraft={onDraft} palette={palette} disabled={busy} />
         ) : (
-          <>
-            <View style={{ gap: 8, minHeight: 64 }}>
-              <Copy palette={palette} size={23} bold accessibilityRole="header">
-                {habit.name}
-              </Copy>
-              <Copy palette={palette} muted>
-                {habit.goal || 'A little, every day.'}
-              </Copy>
-            </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <Copy
-                palette={palette}
-                size={42}
-                bold
-                selectable
-                style={{ fontVariant: ['tabular-nums'] }}>
-                {summary?.total ?? '—'}
-              </Copy>
-              <View style={{ flex: 1, gap: 3 }}>
-                <Copy palette={palette} size={14}>
-                  total repetitions
-                </Copy>
-                <Copy palette={palette} size={10} muted>
-                  {summary
-                    ? `Since ${formatDate(summary.start)} · ${summary.eligibleDays} ${summary.eligibleDays === 1 ? 'day' : 'days'}`
-                    : 'Connect to load full history'}
-                </Copy>
-              </View>
-            </View>
-            <ContributionGraph
-              habit={habit}
-              today={today}
-              start={summary?.start ?? studioLocalDate(new Date(habit.createdAt), timeZone)}
-              palette={palette}
-            />
-            <View style={{ flexDirection: 'row', gap: 14, flexWrap: 'wrap' }}>
-              {(
-                [
-                  ['Logged', palette.accent],
-                  ['Not logged', palette.unlogged],
-                  ['Today', 'transparent'],
-                ] as const
-              ).map(([label, fill]) => (
-                <View key={label} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                  <View
-                    style={{
-                      width: 8,
-                      height: 8,
-                      borderRadius: 1,
-                      backgroundColor: fill,
-                      borderWidth: label === 'Today' ? 1 : 0,
-                      borderColor: palette.foreground,
-                    }}
-                  />
-                  <Copy palette={palette} size={10} muted>
-                    {label}
-                  </Copy>
-                </View>
-              ))}
-            </View>
-            <View style={{ flexDirection: 'row', gap: 12 }}>
-              <View style={{ flex: 1, gap: 3 }}>
-                <Copy palette={palette} size={23} bold selectable>
-                  {summary ? `${summary.completion}%` : '—'}
-                </Copy>
-                <Copy palette={palette} size={12} muted>
-                  Completion rate
-                </Copy>
-              </View>
-              <View style={{ flex: 1, gap: 3 }}>
-                <Copy palette={palette} size={23} bold selectable>
-                  {summary ? `${summary.longest} ${summary.longest === 1 ? 'day' : 'days'}` : '—'}
-                </Copy>
-                <Copy palette={palette} size={12} muted>
-                  Longest daily streak
-                </Copy>
-              </View>
-            </View>
-          </>
+          <HabitContributionFront
+            habit={habit}
+            today={today}
+            timeZone={timeZone}
+            colors={palette}
+          />
         )}
         {(preview || status) && (
           <Copy palette={palette} size={11} muted accessibilityLiveRegion="polite">
@@ -589,7 +449,7 @@ function ExistingHabit({ habit }: { habit: StudioHabit }) {
   const save = async () => {
     if (!draft.name.trim() || write.pending) return;
     const changes = Object.fromEntries(
-      (['name', 'goal', 'color'] as const)
+      (['name', 'goal', 'color', 'icon'] as const)
         .filter((key) => draft[key] !== base[key])
         .map((key) => [key, draft[key]])
     );
@@ -702,6 +562,7 @@ export function useHabitContributionPreview() {
       name: 'Guitar practice',
       goal: 'Make time for a little music.',
       color: 'green',
+      icon: 'guitar',
       archived: false,
       createdAt: '2026-07-01T12:00:00Z',
       updatedAt: '2026-07-01T12:00:00Z',

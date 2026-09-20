@@ -38,17 +38,24 @@ their period stated. Existing habits store binary check-ins; do not imply that
 cell intensity measures a quantity which has not been recorded. Unlogged days
 are not evidence of failure. Future days and days before creation are unavailable.
 
+The 21 September refinement explicitly reuses the existing coded GitHub front:
+small habit icon/name header, prominent lifetime count and start date, a 13-week
+range, the same roomy rounded contribution squares, and selected-day detail.
+Remove completion rate and longest streak from this face. Keep binary logged /
+not-logged colours; GitHub's activity intensity is not habit data.
+
 The first creation form should need only a name, with an optional goal. Logging
 today should offer an undo after success. Reuse the Deck footer's compact primary
 capsule, separate horizontal flip icon and circled info icon, with accessible
 44–48 point targets. The owner permits coloured actions rather than mandatory black.
-Flipping reveals an editor in the same card: name, optional goal and an optional
-colour picker. A manual colour choice overrides the initial random colour only
-when saved. Keep unsaved drafts across flips; do not silently discard edits.
+Flipping retains the current editor in the same card: name, optional goal, colour
+picker and an optional habit icon picker. A manual colour or icon choice takes
+effect only when saved. Keep unsaved drafts across flips; do not silently discard edits.
 Accessible history should support day-level review; tiny visualisation cells
 must not be the only way to interact.
-The current refinement is a Figma review; preserve the approved comparison and
-defer app implementation until it is in scope.
+App implementation is now authorized and lives in the separate Habit contributions
+Card Studio choice. Keep the existing Daily rhythm card alongside it, sharing the
+same habits and check-ins. Preserve the earlier Figma studies as design history.
 
 ### General workflow
 

@@ -2,9 +2,25 @@ import {
   shiftStudioDate,
   studioLocalDate,
   type HabitColor,
+  type HabitIcon,
   type HabitHistory,
   type StudioHabit,
 } from './cardStudio.js';
+
+export const HABIT_ICONS: Record<HabitIcon, string> = {
+  check: 'Checkmark',
+  book: 'Book',
+  guitar: 'Guitar',
+  dumbbell: 'Weights',
+  walk: 'Walking',
+  water: 'Water',
+  leaf: 'Leaf',
+  heart: 'Heart',
+  moon: 'Moon',
+  pencil: 'Pencil',
+  code: 'Code',
+  music: 'Music',
+};
 
 /** Colours are tokens, not arbitrary styles. Each has a readable light/dark treatment. */
 export const HABIT_COLORS: Record<

@@ -206,3 +206,10 @@ the same saved habits and check-ins. See [implementation and validation](habit-c
 for the Figma approval, colour persistence, flip-to-edit behavior and migration/API/mobile
 release order. This branch does not deploy the feature. The Automations work and broader
 habit-detection/quantified-goal tasks are separate.
+
+Latest owner refinement: reuse the coded GitHub contribution card's front layout and
+roomy squares, retain the habit edit back, and add a persistent icon picker alongside
+colours. The implementation adds `0043_habit_icons`; the configured local API still
+points at the shared hosted database and migrations 0041–0043 await explicit approval.
+Do not rerun those shared migrations as part of local UI verification. The feature
+branch includes both main through PR #352 and the still-separate Automations work.
