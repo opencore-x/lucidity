@@ -12,14 +12,43 @@ test('explicit remote design MCP maps HTTP auth and tool scopes without enabling
   const dir = mkdtempSync(join(tmpdir(), 'lucid-design-mcp-'));
   try {
     const configPath = join(dir, 'mcp.json');
-    writeFileSync(configPath, JSON.stringify({ mcpServers: { figma: { type: 'http', url: 'https://mcp.figma.com/mcp', headers: { Authorization: 'Bearer test-token' } } } }));
-    const config = codexRunConfig({ userPrompt: 'Design cards', mcp: { configPath, allowedTools: ['mcp__figma__get_screenshot', 'mcp__figma__use_figma'] } }, { mcp_servers: { personal: { command: 'other-server' } } });
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        mcpServers: {
+          figma: {
+            type: 'http',
+            url: 'https://mcp.figma.com/mcp',
+            headers: { Authorization: 'Bearer test-token' },
+          },
+        },
+      }),
+    );
+    const config = codexRunConfig(
+      {
+        userPrompt: 'Design cards',
+        mcp: {
+          configPath,
+          allowedTools: ['mcp__figma__get_screenshot', 'mcp__figma__use_figma'],
+        },
+      },
+      { mcp_servers: { personal: { command: 'other-server' } } },
+    );
     assert.deepEqual(config.mcp_servers, {
       personal: { command: 'other-server', enabled: false },
-      figma: { url: 'https://mcp.figma.com/mcp', http_headers: { Authorization: 'Bearer test-token' }, enabled: true, required: true, default_tools_approval_mode: 'approve', enabled_tools: ['get_screenshot', 'use_figma'] },
+      figma: {
+        url: 'https://mcp.figma.com/mcp',
+        http_headers: { Authorization: 'Bearer test-token' },
+        enabled: true,
+        required: true,
+        default_tools_approval_mode: 'approve',
+        enabled_tools: ['get_screenshot', 'use_figma'],
+      },
     });
     assert.equal(config['features.shell_tool'], false);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 class FakeCodex implements CodexConnection {
@@ -336,4 +365,54 @@ test('Codex discovery preserves recommendations across all catalog pages without
   assert.deepEqual(models[1]?.efforts, ['low']);
   assert.ok(!connection.calls.some((call) => call.method === 'turn/start'));
   assert.equal(connection.closed, true);
+});
+
+test('automation web access follows selected sources and read-only companion cannot regain a shell', () => {
+  const none = codexRunConfig({ userPrompt: 'Report', readTools: [] }, {});
+  assert.equal(none.web_search, 'disabled');
+  assert.equal(none['features.shell_tool'], false);
+  assert.equal(
+    codexRunConfig(
+      { userPrompt: 'Research', readTools: ['WebSearch', 'WebFetch'] },
+      {},
+    ).web_search,
+    'live',
+  );
+});
+
+test('native web and image tool activity participates in automation tool-call budgets', async () => {
+  const connection = new FakeCodex();
+  const executor = new CodexExecutor({ connect: () => connection });
+  const calls: string[] = [];
+  for await (const event of executor.runStream({
+    requestId: 'budget',
+    userPrompt: 'Research',
+    readTools: ['WebSearch'],
+  })) {
+    if (event.type === 'delta') {
+      for (const type of [
+        'webSearch',
+        'imageView',
+        'imageGeneration',
+        'dynamicToolCall',
+      ])
+        connection.events.push({
+          method: 'item/started',
+          params: {
+            threadId: 'thread',
+            turnId: 'turn',
+            item: { type, tool: 'custom-read' },
+          },
+        });
+      await executor.steer('budget', 'finish');
+    }
+    if (event.type === 'tool_call' && event.phase === 'start')
+      calls.push(event.name);
+  }
+  assert.deepEqual(calls, [
+    'WebSearch',
+    'View image',
+    'Generate image',
+    'custom-read',
+  ]);
 });

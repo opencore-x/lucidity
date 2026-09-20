@@ -1,17 +1,24 @@
-# Deck designer and automations
+# Automations implementation checkpoint
 
-Authorized 20 September 2026. Implement the agreed workflow: repo guidance, Pinterest references, editable Figma proposals, durable review history, scheduled jobs, and an explicit implementation handoff. Phone and CLI use the daemon as the single owner of runs and schedules.
+Authorized 20 September 2026: general Automations on the Dashboard, shared app/chat/MCP jobs, an optional creation skill, and a personal Deck designer as a test configuration. Existing Card Studio and the GitHub card remain complete.
 
-Existing Card Studio and GitHub card are complete. This work adds design exploration and automation management, not a replacement gallery or runtime for arbitrary generated UI.
+Draft PR: https://github.com/opencore-x/lucidity/pull/351. The general feature is reviewed in `/private/tmp/lucidity-automations-hub` on `feat/automations-hub`, based on the original `feat/deck-designer-automations` PR. Concurrent speech work and the owner's release/handoff/vault edits remain in the original checkout and are excluded from this PR.
 
-Implementation branch: `feat/deck-designer-automations`. Existing edits to release/handoff/vault documents belong to the user and must be preserved.
+## Implemented
 
-Architecture: shared validated contracts; atomic local job/run store; daemon scheduler and bounded provider runs; authenticated local HTTP and room transport; MCP tools for CLI/chat; account-scoped mobile cache and review screens. Native Figma/Pinterest connections are explicit and separate from task/memory tools. Designs remain proposals until selected for implementation. Scheduled runs do not merge or deploy code.
+- Dashboard clock-arrow entry with an attention indicator; Activity returns to the avatar menu. Settings keeps its Automations entry.
+- General hub with attention, running jobs, schedules, history and collapsed system maintenance. Creation uses a custom brief or a briefing, weekly plan, notes review or UI designer template. Drafts start paused, with a trial and review step before enabling a schedule.
+- Bounded general agent runs read selected tasks, journal, notes, project files or web sources and save reports. Source availability and provider tool access are enforced separately from prompt instructions. General jobs cannot manage their own schedules or write through the task/notes MCP tools.
+- UI designer accepts any product brief, optional Pinterest board and optional repository, and a Figma destination. Guidance lives in the job or in project `docs/taste.md` / `docs/design.md`. Lucidity's test guidance preserves the current 3:4 portrait Deck.
+- Persistent jobs, manual/daily/weekday/weekly/interval schedules, missed-run policy, cancellation, restart recovery, immutable run inputs and linked revisions. Acknowledging an error clears attention without changing its failure status. Editing preserves a temporary pause.
+- Authenticated room and local HTTP service, three MCP tools, CLI commands, and a portable `lucidity-automations` skill shipped in the npm package. Chat has a separate Automations capability; task access does not implicitly grant it.
 
-Pending setup input: user's Pinterest board and Figma destination links. No live design job is enabled until its source, destination, and provider connection are configured.
+## Validation
 
-Implemented: persistent jobs and run history (including legacy job import); timezone schedules, pause/resume, missed-run policy and restart recovery; Pinterest samples and explicit Figma MCP connections; taste drafts with conflict-checked repo saving; proposals, feedback, revisions and approved implementation worktrees; mobile setup/review screens; authenticated HTTP/room and CLI/MCP access.
+223 targeted tests pass across contracts, schedules, runners, provider policies, guidance storage, coding/worktree behavior and mobile cache/transport. Another 25 integration tests pass across real MCP stdio clients, authenticated local HTTP and room transport, including general automation creation through the MCP schema. Shared/runtime/MCP/daemon builds and mobile/API type checks pass. The new automation UI passes lint without warnings. Offline iOS JavaScript export succeeds. The skill validator passes, and a clean preview npm install resolves the packaged skill.
 
-Validation on 20 September 2026: 219 targeted tests passed across shared contracts, scheduler/storage, reference parsing, design and implementation limits, both provider adapters, coding/worktree regressions, mobile transport/cache, MCP stdio and authenticated room/gateway integration. Shared, runtime and MCP packages build; daemon, API and mobile type checks pass; new mobile UI lint passes. An offline iOS JavaScript export also succeeds. The MCP journal integration fixture was updated to answer the existing journal-storage lookup before testing hosted search.
+The local Mac Mini runs an isolated preview package under `~/.lucidity/previews/`; prior launch settings and the CLI wrapper are backed up under `~/.lucidity/backups/automations-20260920/`. The published npm installation remains present. The owner's existing Codex Figma OAuth login is reused via local design connection configuration; no credentials are in the repo.
 
-Release boundary: this branch has not been merged, deployed, installed on a device, or used for a paid inference run. No Figma credentials or live schedule have been created. Physical-device review and the first authenticated Pinterest-to-Figma run remain acceptance checks after setup. See `docs/deck-designer.md` for the exact setup and review workflow.
+A personal **Lucidity Deck designer** is registered through the real MCP tools, paused with a manual schedule. Its successful taste trial studied six images from a 25-pin public Pinterest sample and three screenshots from the owner's Figma file, then saved complete guidance drafts for review. Drafts were not adopted as permanent taste. An earlier trial was cancelled after correcting stale aspect-ratio guidance.
+
+The Figma proposal trial is in progress; record its actual result before claiming write acceptance. Physical-device visual review remains outstanding. The production API and mobile app have not been released from this branch. Existing GitHub checks reported account payment/spending restrictions before any jobs started; local passing checks do not establish hosted CI or cross-platform package acceptance.

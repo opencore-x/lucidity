@@ -310,3 +310,66 @@ test('designer supplies real reference images and saved guidance, scopes tools, 
     'Proposed taste\n',
   );
 });
+
+test('UI designer works without a repository or Pinterest and keeps accepted guidance with the job', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-general-designer-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const store = new AutomationStore(join(dir, 'automations'));
+  const provider: AgentExecutor = {
+    name: 'fake',
+    async run() {
+      throw new Error('Use streaming');
+    },
+    async *runStream(input) {
+      assert.match(input.userPrompt, /No Pinterest board was supplied/);
+      assert.doesNotMatch(input.userPrompt, /4:3|Lucidity Dashboard/);
+      assert.equal(input.permissionMode, undefined);
+      yield { type: 'session', sessionId: 'taste-session' };
+      yield {
+        type: 'done',
+        text: JSON.stringify({
+          outcome: 'ready',
+          summary: 'Draft product guidance, no Pinterest calibration',
+          tasteDraft: 'Hypotheses from the brief',
+          designDraft: 'A booking interface',
+        }),
+      };
+    },
+  };
+  const designer = createDeckDesigner({
+    directory: dir,
+    store,
+    config: { repos: [], repoRoots: [] } as unknown as DaemonConfig,
+    providers: { claude: provider, codex: provider },
+    references: async () => {
+      throw new Error('Must not fetch an absent board');
+    },
+  });
+  const service = new AutomationService({
+    store,
+    ...designer,
+    scheduledWork: () => true,
+  });
+  t.after(() => service.stop());
+  const { jobId } = await service.command({
+    action: 'save',
+    input: {
+      figmaUrl: 'https://www.figma.com/design/abc/Booking',
+      brief: 'Explore a booking interface',
+      schedule: { frequency: 'manual', timezone: 'Asia/Kolkata' },
+    },
+  });
+  const { runId } = await service.command({
+    action: 'run',
+    jobId,
+    stage: 'taste',
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(store.run(runId!).status, 'needs_review');
+  await service.command({ action: 'save-guidance', runId });
+  const input = store.jobs()[0]!.input!;
+  assert.equal(input.workflow, 'ui-designer');
+  if (input.workflow === 'ui-designer')
+    assert.equal(input.guidance?.design, 'A booking interface');
+  assert.equal(store.run(runId!).status, 'approved');
+});

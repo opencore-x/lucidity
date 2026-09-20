@@ -6,7 +6,7 @@ and Card Studio are already implemented.
 
 ## Dashboard Deck
 
-- Cards have a 4:3 aspect ratio and page horizontally with pagination outside the card.
+- Cards have a 3:4 portrait aspect ratio (width:height) and page horizontally with pagination outside the card.
 - Keep card actions and the information affordance inside each card.
 - Retain Glance/Act flipping, state preservation, and Reduced Motion behavior.
 - Card Studio has one gallery. Browsing does not change the user's installed

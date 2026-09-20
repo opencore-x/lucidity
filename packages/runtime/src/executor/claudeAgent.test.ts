@@ -18,11 +18,21 @@ test('remote design MCP retains HTTP configuration and read-only resource tools'
   const root = mkdtempSync(join(tmpdir(), 'lucid-claude-design-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const configPath = join(root, 'mcp.json');
-  const figma = { type: 'http', url: 'https://mcp.figma.com/mcp', headers: { Authorization: 'Bearer test-only' } };
+  const figma = {
+    type: 'http',
+    url: 'https://mcp.figma.com/mcp',
+    headers: { Authorization: 'Bearer test-only' },
+  };
   writeFileSync(configPath, JSON.stringify({ mcpServers: { figma } }));
-  const options = claudeAgentOptions({ userPrompt: 'Design', mcp: { configPath, allowedTools: ['mcp__figma__use_figma'] }, allowedTools: ['ListMcpResources', 'ReadMcpResource'] });
+  const options = claudeAgentOptions({
+    userPrompt: 'Design',
+    mcp: { configPath, allowedTools: ['mcp__figma__use_figma'] },
+    allowedTools: ['ListMcpResources', 'ReadMcpResource'],
+  });
   assert.deepEqual(options.mcpServers, { figma });
-  assert.ok(Array.isArray(options.tools) && options.tools.includes('ReadMcpResource'));
+  assert.ok(
+    Array.isArray(options.tools) && options.tools.includes('ReadMcpResource'),
+  );
   assert.ok(options.allowedTools?.includes('mcp__figma__use_figma'));
   assert.ok(options.disallowedTools?.includes('Bash'));
   assert.deepEqual(options.settingSources, []);
@@ -340,4 +350,17 @@ test('saved subscription logins omit token sources; API and ambiguous auth still
       () => requireClaudeSubscription(account),
       /subscription authentication/,
     );
+});
+
+test('automation source policy excludes native writes, web and inherited hooks unless selected', () => {
+  const options = claudeAgentOptions({
+    userPrompt: 'Review project',
+    permissionMode: 'plan',
+    readTools: ['Read', 'Glob', 'Grep'],
+  });
+  assert.deepEqual(options.tools, ['Read', 'Glob', 'Grep']);
+  assert.deepEqual(options.settingSources, []);
+  assert.ok(options.allowedTools?.includes('Read'));
+  assert.ok(!options.allowedTools?.includes('Bash'));
+  assert.ok(!options.allowedTools?.includes('WebSearch'));
 });

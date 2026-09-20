@@ -48,7 +48,9 @@ export async function automationRequest(
 }
 
 const schedule = z.object({
-  frequency: z.enum(['daily', 'weekly', 'interval']).default('weekly'),
+  frequency: z
+    .enum(['manual', 'daily', 'weekdays', 'weekly', 'interval'])
+    .default('weekly'),
   time: z.string().default('10:00'),
   dayOfWeek: z.number().int().min(0).max(6).default(0),
   everyHours: z
@@ -59,9 +61,11 @@ const schedule = z.object({
   timezone: z.string(),
 });
 const designer = z.object({
-  name: z.string().default('Deck designer'),
-  repoId: z.string(),
-  pinterestUrl: z.string().url(),
+  workflow: z.literal('ui-designer').default('ui-designer'),
+  name: z.string().default('UI designer'),
+  repoId: z.string().optional(),
+  pinterestUrl: z.string().url().optional(),
+  guidance: z.object({ taste: z.string(), design: z.string() }).optional(),
   figmaUrl: z.string().url(),
   brief: z.string(),
   provider: z.enum(['claude', 'codex']).default('codex'),
@@ -73,11 +77,32 @@ const designer = z.object({
   catchUp: z.enum(['skip', 'once']).default('skip'),
   schedule,
 });
+const agent = z.object({
+  workflow: z.literal('agent'),
+  template: z
+    .enum(['custom', 'daily-briefing', 'weekly-plan', 'notes-review'])
+    .default('custom'),
+  name: z.string(),
+  brief: z.string(),
+  sources: z
+    .array(z.enum(['tasks', 'journal', 'notes', 'repository', 'web']))
+    .max(5)
+    .default([]),
+  repoId: z.string().optional(),
+  provider: z.enum(['claude', 'codex']).default('codex'),
+  model: z.string().default('default'),
+  timeoutMinutes: z.number().int().min(1).max(60).default(10),
+  maxToolCalls: z.number().int().min(5).max(200).default(40),
+  reviewRequired: z.boolean().default(true),
+  enabled: z.boolean().default(false),
+  catchUp: z.enum(['skip', 'once']).default('skip'),
+  schedule,
+});
 const command = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('save'),
     jobId: z.string().optional(),
-    input: designer,
+    input: z.union([agent, designer]),
   }),
   z.object({ action: z.literal('schedule'), jobId: z.string(), schedule }),
   z.object({
@@ -89,8 +114,9 @@ const command = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('run'),
     jobId: z.string(),
-    stage: z.enum(['taste', 'design']).default('design'),
+    stage: z.enum(['taste', 'design', 'agent']).default('design'),
   }),
+  z.object({ action: z.literal('acknowledge'), runId: z.string() }),
   z.object({ action: z.literal('cancel'), runId: z.string() }),
   z.object({
     action: z.literal('review'),
@@ -160,7 +186,7 @@ export function registerAutomationTools(server: McpServer) {
   );
   server.tool(
     'manage_automation',
-    'Create/configure a Deck designer, change schedules, pause/resume, run, cancel, review, revise, save guidance or implement an approved direction. Run returns immediately with a durable runId; inspect get_automation_run for progress. Save drafts paused, run taste first, review it, then save-guidance only when the user accepts the repo guidance. Approval of a design requires its directionId; implement creates a dedicated coding branch and requests a draft PR. Never merge or deploy from an automation. User approval to enable a schedule authorizes its future design runs. A pausedUntil with enabled=true pauses until that date. Do not retry an uncertain mutation blindly; inspect saved jobs/runs first.',
+    'Create or edit an automation shared with the app: workflow=agent reads selected sources and saves a report, workflow=ui-designer creates proposals in a chosen Figma file. Agent templates: custom, daily-briefing, weekly-plan, notes-review. Sources: tasks, journal, notes (requires Notes connection), repository (requires repoId), web. No external writes in the general agent workflow. Use a plain-language brief for the goal and output. Change schedules, pause/resume, run, cancel, review, revise or acknowledge a result. Acknowledge clears attention without changing success/failure status. Run returns immediately with a durable runId; inspect get_automation_run for progress. Read existing jobs first to avoid duplicates. Save drafts paused (enabled=false), trial with run, then enable when the user requests recurring runs. A manual schedule never runs automatically; all schedules require an IANA timezone. Runs execute on the paired computer; missed runs skip by default or catchUp=once. For UI designer, Pinterest and repository are optional: collect the product brief and Figma file; study taste when useful, then save-guidance when the user accepts the draft. Guidance stays with the automation unless a repository is selected. Approval of a design requires its directionId; implement creates a dedicated coding branch and requests a draft PR. Never merge or deploy from an automation. User approval to enable a schedule authorizes its future runs. A pausedUntil with enabled=true pauses until that date. Do not retry an uncertain mutation blindly; inspect saved jobs/runs first.',
     { command },
     {
       readOnlyHint: false,

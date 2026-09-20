@@ -24,9 +24,12 @@ export interface McpWiring {
  * `--strict-mcp-config` (added by the executor) means only this server loads, so
  * the user's global `~/.claude` MCP servers never leak into Lucid's chat.
  */
-export function buildLucidityMcpConfig(config: DaemonConfig): McpWiring | undefined {
-  const { tasks, memory } = config.capabilities;
-  if (!tasks && !memory) return undefined;
+export function buildLucidityMcpConfig(
+  config: DaemonConfig,
+  directory = CONFIG_DIR,
+): McpWiring | undefined {
+  const { tasks, memory, automations } = config.capabilities;
+  if (!tasks && !memory && !automations) return undefined;
 
   // Resolve the built server entry (its package `main` → dist/index.js) and run it
   // with the same node that runs the daemon — robust under launchd (no PATH lookup).
@@ -35,7 +38,7 @@ export function buildLucidityMcpConfig(config: DaemonConfig): McpWiring | undefi
   const env: Record<string, string> = {
     LUCIDITY_API_KEY: config.apiKey,
     LUCIDITY_API_URL: config.apiUrl,
-    LUCIDITY_DAEMON_CONFIG_PATH: CONFIG_PATH,
+    ...(automations ? { LUCIDITY_DAEMON_CONFIG_PATH: CONFIG_PATH } : {}),
   };
   // Only expose memory tools (and the vault dir) when the memory capability is on.
   if (memory) env['LUCIDITY_VAULT_PATH'] = config.vaultPath;
@@ -48,7 +51,7 @@ export function buildLucidityMcpConfig(config: DaemonConfig): McpWiring | undefi
     },
   };
 
-  const configPath = join(CONFIG_DIR, 'mcp.json');
+  const configPath = join(directory, 'mcp.json');
   writeFileSync(configPath, JSON.stringify(mcpConfig, null, 2), 'utf8');
   try {
     chmodSync(configPath, 0o600); // holds the luc_ key in `env`
@@ -61,7 +64,22 @@ export function buildLucidityMcpConfig(config: DaemonConfig): McpWiring | undefi
   // task tools stay registered but unlisted here → denied.
   const allowedTools = tasks
     ? ['mcp__lucidity__*']
-    : ['mcp__lucidity__read_memory', 'mcp__lucidity__remember', 'mcp__lucidity__forget'];
+    : [
+        ...(memory
+          ? [
+              'mcp__lucidity__read_memory',
+              'mcp__lucidity__remember',
+              'mcp__lucidity__forget',
+            ]
+          : []),
+        ...(automations
+          ? [
+              'mcp__lucidity__get_automations',
+              'mcp__lucidity__get_automation_run',
+              'mcp__lucidity__manage_automation',
+            ]
+          : []),
+      ];
 
   return { configPath, allowedTools };
 }
@@ -69,10 +87,30 @@ export function buildLucidityMcpConfig(config: DaemonConfig): McpWiring | undefi
 /** Coding sessions may manage the computer's jobs even when companion task tools are off. */
 export function buildCodingMcpConfig(config: DaemonConfig): McpWiring {
   const configPath = join(CONFIG_DIR, 'coding-mcp.json');
-  writeFileSync(configPath, JSON.stringify({ mcpServers: { lucidity: {
-    command: process.execPath, args: [require.resolve('@lucidity/mcp-server')],
-    env: { LUCIDITY_API_KEY: config.apiKey, LUCIDITY_API_URL: config.apiUrl, LUCIDITY_DAEMON_CONFIG_PATH: CONFIG_PATH },
-  } } }), { mode: 0o600 });
+  writeFileSync(
+    configPath,
+    JSON.stringify({
+      mcpServers: {
+        lucidity: {
+          command: process.execPath,
+          args: [require.resolve('@lucidity/mcp-server')],
+          env: {
+            LUCIDITY_API_KEY: config.apiKey,
+            LUCIDITY_API_URL: config.apiUrl,
+            LUCIDITY_DAEMON_CONFIG_PATH: CONFIG_PATH,
+          },
+        },
+      },
+    }),
+    { mode: 0o600 },
+  );
   chmodSync(configPath, 0o600);
-  return { configPath, allowedTools: ['mcp__lucidity__get_automations', 'mcp__lucidity__get_automation_run', 'mcp__lucidity__manage_automation'] };
+  return {
+    configPath,
+    allowedTools: [
+      'mcp__lucidity__get_automations',
+      'mcp__lucidity__get_automation_run',
+      'mcp__lucidity__manage_automation',
+    ],
+  };
 }

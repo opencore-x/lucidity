@@ -7,7 +7,7 @@ or treat sample prompts from the implementation discussion as confirmed taste.
 ## Confirmed project choices
 
 - Use native navigation and platform-appropriate controls.
-- Preserve the Deck's 4:3 shape and the existing card interactions.
+- Preserve the Deck's 3:4 portrait shape (width:height) and the existing card interactions.
 - Keep the gallery simple: a single browsable collection and clear add/remove/style actions.
 - Support the app's light and dark themes.
 

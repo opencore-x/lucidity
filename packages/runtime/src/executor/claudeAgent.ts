@@ -92,13 +92,17 @@ export function claudeAgentOptions(
     includePartialMessages: true,
     extraArgs: { 'replay-user-messages': null },
     // Coding deliberately loads repo instructions. Companion sessions are isolated.
-    settingSources: input.permissionMode ? ['user', 'project', 'local'] : [],
+    settingSources:
+      input.permissionMode && !input.readTools
+        ? ['user', 'project', 'local']
+        : [],
     strictMcpConfig: true,
     mcpServers,
     permissionMode: input.permissionMode ?? 'default',
     allowDangerouslySkipPermissions:
       input.permissionMode === 'bypassPermissions',
     allowedTools: [
+      ...(input.readTools ?? []),
       ...(input.allowedTools ?? []),
       ...(input.mcp?.allowedTools ?? []),
     ],
@@ -107,9 +111,21 @@ export function claudeAgentOptions(
       ...(input.permissionMode ? [] : WRITE_TOOLS),
     ],
     // Do not allow a subagent to regain file/shell tools in a companion session.
-    tools: input.permissionMode
-      ? undefined
-      : ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', ...(input.mcp ? ['ListMcpResources', 'ReadMcpResource'] : [])],
+    tools: input.readTools
+      ? [
+          ...input.readTools,
+          ...(input.mcp ? ['ListMcpResources', 'ReadMcpResource'] : []),
+        ]
+      : input.permissionMode
+        ? undefined
+        : [
+            'Read',
+            'Glob',
+            'Grep',
+            'WebSearch',
+            'WebFetch',
+            ...(input.mcp ? ['ListMcpResources', 'ReadMcpResource'] : []),
+          ],
     canUseTool: async (toolName, toolInput, ctx) => {
       if (ctx.signal.aborted)
         return { behavior: 'deny', message: 'Turn ended.' };

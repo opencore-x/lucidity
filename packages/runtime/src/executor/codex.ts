@@ -81,6 +81,10 @@ export function codexRunConfig(
           };
   }
   config.mcp_servers = serversConfig;
+  if (input.readTools)
+    config.web_search = input.readTools.includes('WebSearch')
+      ? 'live'
+      : 'disabled';
   config.plugins = Object.fromEntries(
     Object.keys((inherited.plugins ?? {}) as object).map((name) => [
       name,
@@ -91,7 +95,14 @@ export function codexRunConfig(
     const servers = JSON.parse(readFileSync(input.mcp.configPath, 'utf8'))
       .mcpServers as Record<
       string,
-      { command?: string; args?: string[]; env?: Record<string, string>; type?: string; url?: string; headers?: Record<string, string> }
+      {
+        command?: string;
+        args?: string[];
+        env?: Record<string, string>;
+        type?: string;
+        url?: string;
+        headers?: Record<string, string>;
+      }
     >;
     for (const [name, server] of Object.entries(servers)) {
       const prefix = `mcp__${name}__`;
@@ -102,8 +113,16 @@ export function codexRunConfig(
       if (allowed.some((tool) => tool.includes('*') && tool !== '*'))
         throw new Error('Unsupported MCP tool pattern for Codex.');
       serversConfig[name] = {
-        ...(server.url ? { url: server.url, ...(server.headers ? { http_headers: server.headers } : {}) }
-          : { command: server.command!, ...(server.args ? { args: server.args } : {}), ...(server.env ? { env: server.env } : {}) }),
+        ...(server.url
+          ? {
+              url: server.url,
+              ...(server.headers ? { http_headers: server.headers } : {}),
+            }
+          : {
+              command: server.command!,
+              ...(server.args ? { args: server.args } : {}),
+              ...(server.env ? { env: server.env } : {}),
+            }),
         enabled: true,
         required: true,
         default_tools_approval_mode: 'approve',
@@ -339,7 +358,15 @@ export class CodexExecutor implements AgentExecutor {
                 ? 'Edit files'
                 : item.type === 'mcpToolCall'
                   ? `mcp__${item.server}__${item.tool}`
-                  : undefined;
+                  : item.type === 'webSearch'
+                    ? 'WebSearch'
+                    : item.type === 'imageView'
+                      ? 'View image'
+                      : item.type === 'imageGeneration'
+                        ? 'Generate image'
+                        : item.type === 'dynamicToolCall'
+                          ? (item.tool ?? 'Dynamic tool')
+                          : undefined;
           if (name)
             yield {
               type: 'tool_call',

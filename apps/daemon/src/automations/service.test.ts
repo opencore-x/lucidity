@@ -335,3 +335,99 @@ test('legacy job history is imported once without duplicating later mirrored run
   importJobHistory(f.store, f.dir);
   assert.equal(f.store.runs().length, 1);
 });
+
+test('manual and weekday schedules do not create surprise weekend runs', () => {
+  const schedule = input().schedule;
+  assert.equal(
+    nextOccurrence({ ...schedule, frequency: 'manual' }, new Date()),
+    null,
+  );
+  assert.equal(
+    nextOccurrence(
+      { ...schedule, frequency: 'weekdays' },
+      new Date('2026-09-18T12:00:00Z'),
+    ),
+    '2026-09-21T04:30:00.000Z',
+  );
+});
+
+test('general jobs share the scheduler, revision history and attention queue without Figma or a repo', async (t) => {
+  const f = fixture(t, async () => ({
+    status: 'needs_review',
+    summary: 'Proposed weekly plan',
+  }));
+  const { jobId } = await f.service.command({
+    action: 'save',
+    input: {
+      workflow: 'agent',
+      name: 'Plan',
+      brief: 'Plan next week',
+      sources: ['tasks'],
+      schedule: { frequency: 'manual', timezone: 'Asia/Kolkata' },
+    },
+  });
+  assert.equal(f.store.jobs()[0]!.kind, 'agent');
+  assert.equal(f.store.jobs()[0]!.nextRunAt, null);
+  await assert.rejects(
+    f.service.command({ action: 'enable', jobId, enabled: true }),
+    /Choose a schedule/,
+  );
+  const { runId } = await f.service.command({ action: 'run', jobId });
+  await settle();
+  assert.equal(f.store.run(runId!).stage, 'agent');
+  assert.equal(f.service.snapshot().pendingRuns[0]?.jobId, jobId);
+  await f.service.command({ action: 'acknowledge', runId });
+  assert.equal(f.service.snapshot().pendingRuns.length, 0);
+  assert.equal(f.store.run(runId!).status, 'needs_review');
+  const revised = await f.service.command({
+    action: 'revise',
+    runId,
+    feedback: 'Keep Monday free',
+  });
+  await settle();
+  assert.equal(f.store.run(revised.runId!).stage, 'agent');
+  assert.equal(
+    f.store.run(revised.runId!).feedback[0]?.text,
+    'Keep Monday free',
+  );
+  await assert.rejects(
+    f.service.command({ action: 'implement', runId }),
+    /UI design/,
+  );
+  await assert.rejects(
+    f.service.command({ action: 'save', jobId, input: input() }),
+    /separate automation/,
+  );
+});
+
+test('failed runs stay visible until acknowledged and retain their actual failure status', async (t) => {
+  const f = fixture(t, async () => {
+    throw new Error('Connection expired');
+  });
+  const { jobId } = await f.service.command({ action: 'save', input: input() });
+  const { runId } = await f.service.command({ action: 'run', jobId });
+  await settle();
+  assert.equal(f.service.snapshot().pendingRuns[0]?.status, 'failed');
+  await f.service.command({ action: 'acknowledge', runId });
+  assert.equal(f.service.snapshot().pendingRuns.length, 0);
+  assert.equal(f.store.run(runId!).status, 'failed');
+  assert.equal(f.store.run(runId!).error, 'Connection expired');
+});
+
+test('editing a temporarily paused job preserves its pause and next scheduled run', async (t) => {
+  const f = fixture(t);
+  const { jobId } = await f.service.command({ action: 'save', input: input() });
+  await f.service.command({
+    action: 'enable',
+    jobId,
+    enabled: true,
+    pausedUntil: '2026-10-16T08:00:00.000Z',
+  });
+  await f.service.command({
+    action: 'save',
+    jobId,
+    input: { ...input(), enabled: true, brief: 'Updated instructions' },
+  });
+  assert.equal(f.store.jobs()[0]!.pausedUntil, '2026-10-16T08:00:00.000Z');
+  assert.equal(f.store.jobs()[0]!.nextRunAt, '2026-10-18T04:30:00.000Z');
+});

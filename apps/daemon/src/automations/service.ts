@@ -7,18 +7,21 @@ import {
   type AutomationRun,
   type AutomationSchedule,
   type AutomationSnapshot,
+  type AutomationInput,
+  isDesignerInput,
 } from '@lucidity/shared';
 import { AutomationStore } from './store.js';
 
 export function nextOccurrence(
   schedule: AutomationSchedule,
   after: Date,
-): string {
+): string | null {
+  if (schedule.frequency === 'manual') return null;
   const [hour, minute] = schedule.time.split(':');
   const expression =
     schedule.frequency === 'interval'
       ? `0 */${schedule.everyHours} * * *`
-      : `${minute} ${hour} * * ${schedule.frequency === 'weekly' ? schedule.dayOfWeek : '*'}`;
+      : `${minute} ${hour} * * ${schedule.frequency === 'weekly' ? schedule.dayOfWeek : schedule.frequency === 'weekdays' ? '1-5' : '*'}`;
   const cron = new Cron(expression, {
     timezone: schedule.timezone,
     paused: true,
@@ -40,7 +43,10 @@ export interface AutomationServiceDeps {
     signal: AbortSignal,
   ) => Promise<Partial<AutomationRun>>;
   validateRepo: (id: string) => void;
-  saveGuidance: (run: AutomationRun) => Promise<void>;
+  saveGuidance: (run: AutomationRun) => Promise<string | void>;
+  validateInput?: (input: AutomationInput) => void;
+  computerName?: string;
+  supportedSources?: () => AutomationSnapshot['supportedSources'];
   connections: () => AutomationSnapshot['connections'];
   scheduledWork: () => boolean;
   now?: () => Date;
@@ -63,7 +69,7 @@ export class AutomationService {
         this.finish(run, {
           status: 'interrupted',
           error:
-            'The computer restarted before this run finished. Review any existing Figma output before retrying.',
+            'The computer restarted before this run finished. Review any saved or external output before retrying.',
         });
     }
   }
@@ -118,15 +124,14 @@ export class AutomationService {
       limit?: number;
     } = {},
   ): AutomationSnapshot {
+    const history = this.deps.store.runs();
     const all = options.runId
       ? [this.deps.store.run(options.runId)]
-      : this.deps.store
-          .runs()
-          .filter(
-            (run) =>
-              (!options.jobId || run.jobId === options.jobId) &&
-              (!options.before || run.id < options.before),
-          );
+      : history.filter(
+          (run) =>
+            (!options.jobId || run.jobId === options.jobId) &&
+            (!options.before || run.id < options.before),
+        );
     const limit = Math.min(30, Math.max(1, options.limit ?? 20));
     return {
       jobs: this.deps.store.jobs(),
@@ -141,12 +146,17 @@ export class AutomationService {
               summary: run.summary.slice(0, 4000),
             },
       ),
-      pendingRuns: this.deps.store.runs().flatMap((run) =>
-        run.status === 'running' || run.status === 'needs_review'
+      pendingRuns: history.flatMap((run) =>
+        (run.status === 'running' ||
+          run.status === 'needs_review' ||
+          run.status === 'failed' ||
+          run.status === 'interrupted') &&
+        !run.acknowledgedAt
           ? [
               {
                 id: run.id,
                 jobName: run.jobName,
+                jobId: run.jobId,
                 status: run.status,
                 startedAt: run.startedAt,
               },
@@ -156,6 +166,8 @@ export class AutomationService {
       ...(all.length > limit ? { nextBefore: all[limit - 1]!.id } : {}),
       connections: this.deps.connections(),
       scheduledWork: this.deps.scheduledWork(),
+      computerName: this.deps.computerName,
+      supportedSources: this.deps.supportedSources?.(),
     };
   }
   private job(id: string) {
@@ -179,21 +191,41 @@ export class AutomationService {
       jobId: string | undefined,
       message: string | undefined;
     if (command.action === 'save') {
-      this.deps.validateRepo(command.input.repoId);
+      if (command.input.repoId) this.deps.validateRepo(command.input.repoId);
       const previous = command.jobId ? this.job(command.jobId) : undefined;
-      if (previous && previous.kind !== 'deck-designer')
+      if (previous?.kind === 'builtin')
         throw new Error('Use schedule controls to edit a built-in job.');
+      if (previous?.input && previous.input.workflow !== command.input.workflow)
+        throw new Error(
+          'Create a separate automation to change workflow type.',
+        );
+      if (command.input.enabled) {
+        if (command.input.schedule.frequency === 'manual')
+          throw new Error('Choose a schedule before enabling recurring runs.');
+        this.deps.validateInput?.(command.input);
+      }
       jobId = previous?.id ?? uuidv7();
       const now = this.now().toISOString();
       this.saveJob({
         id: jobId,
-        kind: 'deck-designer',
+        kind: isDesignerInput(command.input) ? 'deck-designer' : 'agent',
         name: command.input.name,
         input: command.input,
         enabled: command.input.enabled,
+        pausedUntil: command.input.enabled ? previous?.pausedUntil : undefined,
         catchUp: command.input.catchUp,
         schedule: command.input.schedule,
-        nextRunAt: nextOccurrence(command.input.schedule, this.now()),
+        nextRunAt: nextOccurrence(
+          command.input.schedule,
+          new Date(
+            Math.max(
+              Date.parse(now),
+              command.input.enabled && previous?.pausedUntil
+                ? Date.parse(previous.pausedUntil)
+                : 0,
+            ),
+          ),
+        ),
         createdAt: previous?.createdAt ?? now,
         updatedAt: now,
       });
@@ -201,8 +233,17 @@ export class AutomationService {
       const job = this.job(command.jobId);
       if (command.action === 'schedule') {
         job.schedule = command.schedule;
+        if (command.schedule.frequency === 'manual') {
+          job.enabled = false;
+          if (job.input) job.input.enabled = false;
+        }
         if (job.input) job.input.schedule = command.schedule;
       } else {
+        if (command.enabled && job.schedule.frequency === 'manual')
+          throw new Error(
+            'Choose a schedule before turning this automation on. Run now is available anytime.',
+          );
+        if (command.enabled && job.input) this.deps.validateInput?.(job.input);
         if (command.pausedUntil && new Date(command.pausedUntil) <= this.now())
           throw new Error('Choose a pause end in the future');
         job.enabled = command.enabled;
@@ -211,14 +252,25 @@ export class AutomationService {
       }
       job.nextRunAt = nextOccurrence(
         job.schedule,
-        new Date(job.pausedUntil ?? this.now()),
+        new Date(
+          Math.max(
+            this.now().getTime(),
+            job.pausedUntil ? Date.parse(job.pausedUntil) : 0,
+          ),
+        ),
       );
       this.saveJob(job);
     } else if (command.action === 'run') {
       const job = this.job(command.jobId);
       runId = this.launch(
         job,
-        job.kind === 'builtin' ? 'builtin' : command.stage,
+        job.kind === 'builtin'
+          ? 'builtin'
+          : job.kind === 'agent'
+            ? 'agent'
+            : command.stage === 'agent'
+              ? 'design'
+              : command.stage,
         'manual',
       );
     } else if (command.action === 'cancel') {
@@ -233,15 +285,19 @@ export class AutomationService {
       const run = this.deps.store.run(command.runId);
       if (run.status === 'running')
         throw new Error('Wait for this run to finish before reviewing it');
-      if (command.action === 'review') {
+      if (command.action === 'acknowledge') {
+        run.acknowledgedAt = this.now().toISOString();
+        this.deps.store.saveRun(run);
+      } else if (command.action === 'review') {
         if (command.decision === 'approve') {
           if (!['needs_review', 'approved'].includes(run.status))
             throw new Error('Only a completed proposal can be approved');
-          if (!['design', 'revision'].includes(run.stage))
+          if (!['agent', 'design', 'revision'].includes(run.stage))
             throw new Error(
               'Choose a design proposal to approve. Save accepted taste drafts with save-guidance.',
             );
           if (
+            run.stage !== 'agent' &&
             !run.directions.some(
               (direction) => direction.id === command.directionId,
             )
@@ -258,17 +314,22 @@ export class AutomationService {
           !['needs_review', 'approved'].includes(run.status)
         )
           throw new Error('This run has no guidance ready to save');
-        await this.deps.saveGuidance(run);
+        const saved = await this.deps.saveGuidance(run);
         run.status = 'approved';
         this.deps.store.saveRun(run);
         message =
+          saved ??
           'Saved docs/taste.md and docs/design.md in the repository. Review and commit them so other worktrees can use them.';
       } else {
         const job = this.job(run.jobId);
-        if (!run.input || job.kind !== 'deck-designer')
-          throw new Error('This action is available for Deck designer runs');
+        if (!run.input || job.kind === 'builtin')
+          throw new Error('This action is available for custom automations');
         this.assertIdle(job.id);
         if (command.action === 'implement') {
+          if (!isDesignerInput(run.input) || !run.input.repoId)
+            throw new Error(
+              'Implementation requires a UI design created with a selected project repository.',
+            );
           if (run.status !== 'approved' || !run.selectedDirectionId)
             throw new Error('Approve a design direction before implementation');
           if (
@@ -302,7 +363,11 @@ export class AutomationService {
           this.deps.store.saveRun(run);
           runId = this.launch(
             { ...job, input: run.input },
-            run.stage === 'taste' ? 'taste' : 'revision',
+            run.stage === 'agent'
+              ? 'agent'
+              : run.stage === 'taste'
+                ? 'taste'
+                : 'revision',
             'manual',
             run,
           );
@@ -323,6 +388,7 @@ export class AutomationService {
       if (!this.deps.scheduledWork() && job.id !== 'builtin:prune') continue;
       if (!job.enabled || (job.pausedUntil && new Date(job.pausedUntil) > now))
         continue;
+      if (job.schedule.frequency === 'manual') continue;
       if (!job.nextRunAt) {
         this.saveJob({ ...job, nextRunAt: nextOccurrence(job.schedule, now) });
         continue;
@@ -341,7 +407,12 @@ export class AutomationService {
           id: uuidv7(),
           jobId: job.id,
           jobName: job.name,
-          stage: job.kind === 'builtin' ? 'builtin' : 'design',
+          stage:
+            job.kind === 'builtin'
+              ? 'builtin'
+              : job.kind === 'agent'
+                ? 'agent'
+                : 'design',
           trigger: 'scheduled',
           status: 'skipped',
           startedAt: at,
@@ -355,7 +426,11 @@ export class AutomationService {
       } else
         this.launch(
           job,
-          job.kind === 'builtin' ? 'builtin' : 'design',
+          job.kind === 'builtin'
+            ? 'builtin'
+            : job.kind === 'agent'
+              ? 'agent'
+              : 'design',
           late ? 'catch-up' : 'scheduled',
         );
     }

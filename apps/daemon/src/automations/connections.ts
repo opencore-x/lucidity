@@ -27,6 +27,7 @@ const Config = z.object({
 });
 export const FIGMA_READ_TOOLS = [
   'whoami',
+  'get_figma_skill',
   'get_metadata',
   'get_design_context',
   'get_screenshot',

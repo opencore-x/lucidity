@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AutomationCommandSchema,
+  AgentAutomationInputSchema,
   DeckDesignerInputSchema,
 } from './automations.js';
 import { HarnessRequestSchema } from './schemas/harness.js';
@@ -73,5 +74,43 @@ test('room automation read and write operations share validated command contract
       feedback: '   ',
     }).success,
     false,
+  );
+});
+
+test('general inputs enforce sources and budgets without requiring design setup', () => {
+  const input = {
+    workflow: 'agent',
+    name: 'Plan',
+    brief: 'Plan next week',
+    schedule: { frequency: 'manual', timezone: 'Asia/Kolkata' },
+  };
+  assert.equal(AgentAutomationInputSchema.parse(input).enabled, false);
+  assert.equal(
+    AgentAutomationInputSchema.safeParse({ ...input, sources: ['repository'] })
+      .success,
+    false,
+  );
+  assert.equal(
+    AgentAutomationInputSchema.safeParse({ ...input, sources: ['shell'] })
+      .success,
+    false,
+  );
+  assert.equal(
+    AgentAutomationInputSchema.safeParse({ ...input, timeoutMinutes: 0 })
+      .success,
+    false,
+  );
+  assert.equal(
+    AgentAutomationInputSchema.safeParse({ ...input, maxToolCalls: 1000 })
+      .success,
+    false,
+  );
+  assert.equal(
+    DeckDesignerInputSchema.safeParse({
+      figmaUrl: 'https://www.figma.com/design/abc/Interface',
+      brief: 'Create a booking screen',
+      schedule: input.schedule,
+    }).success,
+    true,
   );
 });

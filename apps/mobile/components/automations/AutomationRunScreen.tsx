@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Alert, Linking, View, Image } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import type { AutomationCommand } from '@lucidity/shared';
+import { type AutomationCommand, AUTOMATION_SOURCE_LABELS } from '@lucidity/shared';
 import { useAutomationStore } from '@/stores/automationStore';
 import { useComputerAvailability } from '@/stores/computerStore';
 import { Action, Copy, Field, Page, Panel, row, runRoute } from './controls';
@@ -80,18 +80,34 @@ export default function AutomationRunScreen() {
               <Copy muted>
                 {run.input.provider} · {run.input.model}
               </Copy>
-              <View style={row}>
-                <Action
-                  label="Pinterest board"
-                  secondary
-                  onPress={() => void Linking.openURL(run.input!.pinterestUrl)}
-                />
-                <Action
-                  label="Figma file"
-                  secondary
-                  onPress={() => void Linking.openURL(run.input!.figmaUrl)}
-                />
-              </View>
+              {run.input.workflow === 'agent' ? (
+                <Copy muted>
+                  Sources ·{' '}
+                  {run.input.sources.map((source) => AUTOMATION_SOURCE_LABELS[source]).join(', ') ||
+                    'Your instructions'}
+                </Copy>
+              ) : (
+                <View style={row}>
+                  {run.input.pinterestUrl && (
+                    <Action
+                      label="Pinterest board"
+                      secondary
+                      onPress={() => {
+                        if (run.input?.workflow === 'ui-designer' && run.input.pinterestUrl)
+                          void Linking.openURL(run.input.pinterestUrl);
+                      }}
+                    />
+                  )}
+                  <Action
+                    label="Figma file"
+                    secondary
+                    onPress={() => {
+                      if (run.input?.workflow === 'ui-designer')
+                        void Linking.openURL(run.input.figmaUrl);
+                    }}
+                  />
+                </View>
+              )}
             </Panel>
           )}
           {run.directions.map((direction) => (
@@ -153,7 +169,9 @@ export default function AutomationRunScreen() {
             run.designDraft &&
             run.status === 'needs_review' && (
               <Action
-                label="Save guidance to repo"
+                label={
+                  run.input?.repoId ? 'Save guidance to project' : 'Save guidance to automation'
+                }
                 disabled={disabled}
                 onPress={() => void act({ action: 'save-guidance', runId: id })}
               />
@@ -176,13 +194,18 @@ export default function AutomationRunScreen() {
                 <Field
                   label="Request changes"
                   multiline
-                  placeholder="Use B’s layout with A’s colours…"
+                  placeholder={
+                    run.stage === 'agent'
+                      ? 'Focus on deadlines next week and shorten the summary…'
+                      : 'Use B’s layout with A’s colours…'
+                  }
                   value={feedback}
                   onChangeText={setFeedback}
                 />
                 <Copy muted>
-                  Feedback applies to this design. To change lasting preferences, study your taste
-                  again and save the revised guidance.
+                  {run.stage === 'agent'
+                    ? 'Feedback is saved and used for the revision. Edit the automation to change its ongoing instructions.'
+                    : 'Feedback applies to this design. To change lasting preferences, study your taste again and save the revised guidance.'}
                 </Copy>
                 <Action
                   label="Create revision"
@@ -191,20 +214,23 @@ export default function AutomationRunScreen() {
                 />
               </Panel>
             )}
-          {run.status === 'approved' && run.selectedDirectionId && (
-            <Panel>
-              <Copy title>Make it a working card</Copy>
-              <Copy muted>
-                Implement the selected direction in a dedicated branch, run checks, and request a
-                draft PR for review.
-              </Copy>
-              <Action
-                label="Implement selected design"
-                disabled={disabled}
-                onPress={() => void act({ action: 'implement', runId: id })}
-              />
-            </Panel>
-          )}
+          {run.status === 'approved' &&
+            run.selectedDirectionId &&
+            run.input?.repoId &&
+            run.stage !== 'implementation' && (
+              <Panel>
+                <Copy title>Implement this design</Copy>
+                <Copy muted>
+                  Implement the selected direction in a dedicated branch, run checks, and request a
+                  draft PR for review.
+                </Copy>
+                <Action
+                  label="Implement selected design"
+                  disabled={disabled}
+                  onPress={() => void act({ action: 'implement', runId: id })}
+                />
+              </Panel>
+            )}
           {['failed', 'cancelled', 'interrupted', 'skipped'].includes(run.status) &&
             run.stage !== 'implementation' && (
               <Action
@@ -214,9 +240,20 @@ export default function AutomationRunScreen() {
                   void act({
                     action: 'run',
                     jobId: run.jobId,
-                    stage: run.stage === 'taste' ? 'taste' : 'design',
+                    stage:
+                      run.stage === 'agent' ? 'agent' : run.stage === 'taste' ? 'taste' : 'design',
                   })
                 }
+              />
+            )}
+          {!run.acknowledgedAt &&
+            (['failed', 'interrupted'].includes(run.status) ||
+              (run.stage === 'agent' && run.status === 'needs_review')) && (
+              <Action
+                label="Mark reviewed"
+                secondary
+                disabled={disabled}
+                onPress={() => void act({ action: 'acknowledge', runId: id })}
               />
             )}
           {!['running', 'archived'].includes(run.status) && (

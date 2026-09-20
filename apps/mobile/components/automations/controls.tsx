@@ -15,6 +15,9 @@ import { useAutomationStore } from '@/stores/automationStore';
 import { useComputerAvailability } from '@/stores/computerStore';
 import type { AutomationSchedule } from '@lucidity/shared';
 
+export const jobRoute = (id: string) => `/automation/${encodeURIComponent(id)}` as Href;
+export const editRoute = (id: string) =>
+  `/automation-create?jobId=${encodeURIComponent(id)}` as Href;
 export const runRoute = (id: string) => `/automation-run/${encodeURIComponent(id)}` as Href;
 
 export function useAutomationColors() {
@@ -141,7 +144,8 @@ export function Field({ label, ...props }: TextInputProps & { label: string }) {
 export const row = { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8 };
 export const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 export function scheduleLabel(schedule: AutomationSchedule) {
-  return `${schedule.frequency === 'weekly' ? `Every ${days[schedule.dayOfWeek]} at ${schedule.time}` : schedule.frequency === 'daily' ? `Daily at ${schedule.time}` : `Every ${schedule.everyHours} hours`} · ${schedule.timezone}`;
+  if (schedule.frequency === 'manual') return 'Run manually';
+  return `${schedule.frequency === 'weekly' ? `Every ${days[schedule.dayOfWeek]} at ${schedule.time}` : schedule.frequency === 'weekdays' ? `Weekdays at ${schedule.time}` : schedule.frequency === 'daily' ? `Daily at ${schedule.time}` : `Every ${schedule.everyHours} hours`} · ${schedule.timezone}`;
 }
 export function ScheduleFields({
   value,
@@ -153,15 +157,17 @@ export function ScheduleFields({
   return (
     <View style={{ gap: 12 }}>
       <View style={row}>
-        {(['weekly', 'daily', 'interval'] as const).map((frequency) => (
+        {(['manual', 'daily', 'weekdays', 'weekly', 'interval'] as const).map((frequency) => (
           <Action
             key={frequency}
             label={
-              frequency === 'interval'
-                ? 'Every few hours'
-                : frequency === 'daily'
-                  ? 'Daily'
-                  : 'Weekly'
+              {
+                manual: 'Manual',
+                daily: 'Daily',
+                weekdays: 'Weekdays',
+                weekly: 'Weekly',
+                interval: 'Every few hours',
+              }[frequency]
             }
             secondary
             selected={value.frequency === frequency}
@@ -182,21 +188,22 @@ export function ScheduleFields({
           ))}
         </View>
       )}
-      {value.frequency === 'interval' ? (
-        <Field
-          label="Hours between runs · 1, 2, 3, 4, 6, 8 or 12"
-          value={String(value.everyHours)}
-          keyboardType="number-pad"
-          onChangeText={(text) => onChange({ ...value, everyHours: Number(text) })}
-        />
-      ) : (
-        <Field
-          label="Time · 24-hour clock"
-          placeholder="10:00"
-          value={value.time}
-          onChangeText={(time) => onChange({ ...value, time })}
-        />
-      )}
+      {value.frequency !== 'manual' &&
+        (value.frequency === 'interval' ? (
+          <Field
+            label="Hours between runs · 1, 2, 3, 4, 6, 8 or 12"
+            value={String(value.everyHours)}
+            keyboardType="number-pad"
+            onChangeText={(text) => onChange({ ...value, everyHours: Number(text) })}
+          />
+        ) : (
+          <Field
+            label="Time · 24-hour clock"
+            placeholder="10:00"
+            value={value.time}
+            onChangeText={(time) => onChange({ ...value, time })}
+          />
+        ))}
       <Field
         label="Timezone"
         autoCapitalize="none"

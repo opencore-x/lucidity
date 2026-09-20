@@ -53,6 +53,9 @@ docs.local/
 .claude/*
 !.claude/settings.json
 !.claude/hooks/
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/lucidity-automations
 # Design artefacts are shared, not scratch. A mockup that lives only in the worktree it
 # was generated in is invisible to every other worktree and to anyone implementing from
 # it — which happened: the social concept was written here, then an agent in a Conductor
@@ -65,7 +68,8 @@ docs.local/
 quiz/
 
 # Fetched agent skills (regenerable from skills-lock.json). Commit the lockfile, not the cache.
-.agents/skills/
+.agents/skills/*
+!.agents/skills/lucidity-automations
 
 # Playwright MCP browser artifacts
 .playwright-mcp/

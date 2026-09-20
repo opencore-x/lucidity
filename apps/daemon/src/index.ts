@@ -27,6 +27,7 @@ import { LaneQueue } from './queue.js';
 import { AutomationStore } from './automations/store.js';
 import { AutomationService } from './automations/service.js';
 import { createDeckDesigner } from './automations/designer.js';
+import { createAgentAutomation } from './automations/agent.js';
 import { runAutomationsCli } from './automations/cli.js';
 import { importJobHistory } from './automations/history.js';
 import { setupDesign } from './automations/setup.js';
@@ -221,36 +222,108 @@ async function main(): Promise<void> {
   const turnLogs = new TurnLogStore();
   turnLogs.prune();
   const automationStore = new AutomationStore(join(CONFIG_DIR, 'automations'));
-  const designer = createDeckDesigner({ config, directory: CONFIG_DIR, store: automationStore, providers });
+  const designer = createDeckDesigner({
+    config,
+    directory: CONFIG_DIR,
+    store: automationStore,
+    providers,
+  });
+  const agentAutomation = createAgentAutomation({
+    config,
+    directory: CONFIG_DIR,
+    store: automationStore,
+    providers,
+  });
   const automations = new AutomationService({
-    store: automationStore, validateRepo: designer.validateRepo, saveGuidance: designer.saveGuidance,
-    connections: designer.connections, scheduledWork: () => config.scheduledWork !== false,
+    computerName: config.machineName,
+    supportedSources: agentAutomation.supportedSources,
+    validateInput: (input) => {
+      if (input.workflow === 'agent') agentAutomation.validateInput(input);
+      else {
+        if (input.repoId) designer.validateRepo(input.repoId);
+        if (!designer.connections().figma)
+          throw new Error(
+            'Connect Figma on this computer before enabling scheduled design runs.',
+          );
+      }
+    },
+    store: automationStore,
+    validateRepo: designer.validateRepo,
+    saveGuidance: designer.saveGuidance,
+    connections: designer.connections,
+    scheduledWork: () => config.scheduledWork !== false,
     logger: (message) => console.error(message),
     execute: async (job, run, signal) => {
-      if (job.kind === 'deck-designer') return designer.execute(job, run, signal);
+      if (job.kind === 'agent') return agentAutomation.execute(run, signal);
+      if (job.kind === 'deck-designer')
+        return designer.execute(job, run, signal);
       // Built-ins retain their existing delivery and JSONL history alongside the reviewable run.
       const bounded: typeof executor = Object.create(executor);
       bounded.run = (input) => executor.run({ ...input, signal });
       let result: import('./jobs/runner.js').JobResult | undefined;
       await runJob(job.id.replace('builtin:', ''), queue, async () => {
-        if (job.id === 'builtin:briefing') result = await runBriefing(config, bounded, deliverer, attention);
-        else if (job.id === 'builtin:weekly-review') result = await runWeeklyReview(config, bounded, deliverer);
-        else if (job.id === 'builtin:extraction') result = await runExtraction(config, bounded);
-        else if (job.id === 'builtin:prune') { turnLogs.prune(); result = { text: 'Expired conversation recovery logs removed.' }; }
-        else if (job.id === 'builtin:procurement') { await sweepStaleRequests(config.apiKey); result = { text: 'Checked procurement requests for stale activity.' }; }
-        else throw new Error('Unknown built-in automation');
+        if (job.id === 'builtin:briefing')
+          result = await runBriefing(config, bounded, deliverer, attention);
+        else if (job.id === 'builtin:weekly-review')
+          result = await runWeeklyReview(config, bounded, deliverer);
+        else if (job.id === 'builtin:extraction')
+          result = await runExtraction(config, bounded);
+        else if (job.id === 'builtin:prune') {
+          turnLogs.prune();
+          result = { text: 'Expired conversation recovery logs removed.' };
+        } else if (job.id === 'builtin:procurement') {
+          await sweepStaleRequests(config.apiKey);
+          result = { text: 'Checked procurement requests for stale activity.' };
+        } else throw new Error('Unknown built-in automation');
         return result;
       });
-      return { status: 'completed', summary: result!.text, costUsd: result!.costUsd, sessionId: result!.sessionId };
+      return {
+        status: 'completed',
+        summary: result!.text,
+        costUsd: result!.costUsd,
+        sessionId: result!.sessionId,
+      };
     },
   });
-  const timezone = config.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const daily = (time: string) => ({ frequency: 'daily' as const, time: time.padStart(5, '0'), timezone, dayOfWeek: 0, everyHours: 4 });
-  automations.registerBuiltin('builtin:briefing', 'Daily briefing', daily(config.briefingTime));
-  automations.registerBuiltin('builtin:weekly-review', 'Weekly review', { ...daily(config.weeklyReviewTime), frequency: 'weekly', dayOfWeek: config.weeklyReviewDay }, config.weeklyReview);
-  automations.registerBuiltin('builtin:extraction', 'Journal extraction', { ...daily('00:00'), frequency: 'interval', everyHours: EXTRACTION_INTERVAL_HOURS });
-  automations.registerBuiltin('builtin:prune', 'Recovery log cleanup', daily('03:30'));
-  automations.registerBuiltin('builtin:procurement', 'Procurement reminders', daily('09:30'));
+  const timezone =
+    config.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const daily = (time: string) => ({
+    frequency: 'daily' as const,
+    time: time.padStart(5, '0'),
+    timezone,
+    dayOfWeek: 0,
+    everyHours: 4,
+  });
+  automations.registerBuiltin(
+    'builtin:briefing',
+    'Daily briefing',
+    daily(config.briefingTime),
+  );
+  automations.registerBuiltin(
+    'builtin:weekly-review',
+    'Weekly review',
+    {
+      ...daily(config.weeklyReviewTime),
+      frequency: 'weekly',
+      dayOfWeek: config.weeklyReviewDay,
+    },
+    config.weeklyReview,
+  );
+  automations.registerBuiltin('builtin:extraction', 'Journal extraction', {
+    ...daily('00:00'),
+    frequency: 'interval',
+    everyHours: EXTRACTION_INTERVAL_HOURS,
+  });
+  automations.registerBuiltin(
+    'builtin:prune',
+    'Recovery log cleanup',
+    daily('03:30'),
+  );
+  automations.registerBuiltin(
+    'builtin:procurement',
+    'Procurement reminders',
+    daily('09:30'),
+  );
   importJobHistory(automationStore, join(CONFIG_DIR, 'runs'));
   automations.start();
 
@@ -282,6 +355,7 @@ async function main(): Promise<void> {
     capabilities: {
       tasks: config.capabilities.tasks,
       memory: config.capabilities.memory,
+      automations: config.capabilities.automations,
     },
     agent: chatAgent,
   });
@@ -405,7 +479,9 @@ async function main(): Promise<void> {
       : null;
 
   const tz = config.timezone ? ` ${config.timezone}` : '';
-  const next = automationStore.jobs().find((job) => job.id === 'builtin:briefing' && job.enabled)?.nextRunAt;
+  const next = automationStore
+    .jobs()
+    .find((job) => job.id === 'builtin:briefing' && job.enabled)?.nextRunAt;
   const weekly = config.weeklyReview
     ? `; weekly review ${config.weeklyReviewTime} (day ${config.weeklyReviewDay})`
     : '';

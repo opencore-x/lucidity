@@ -1,6 +1,6 @@
 # Deck designer and automations
 
-Open **Settings → Automations** or **Card Studio → Deck designer & automations**.
+Open the clock-arrow button at the top left of **Dashboard**, or **Settings → Automations**. Activity remains in the avatar menu.
 The paired computer owns the jobs, results and schedules. The app caches reviewed
 results by account; Claude Code and Codex use the same records through MCP.
 
@@ -13,12 +13,13 @@ results by account; Claude Code and Codex use the same records through MCP.
    `~/.lucidity/design-mcp.json`. Use the Codex provider for this connection. It does
    not copy Figma credentials into the repo or transfer credentials from a different
    app's Figma connector. A Full seat and edit access to the selected file are needed.
-3. In Automations, choose **Set up Deck designer**, select the repo, paste a full
-   Pinterest board URL and a Figma Design file URL, and save your brief. New designers
-   start paused. Choose the provider/model, maximum directions, time limit, tool-call
+3. In Automations, choose **Create automation → UI designer**. Add a product brief and
+   Figma Design file URL; a full Pinterest board URL and project repository are optional.
+   Save the automation paused. The UI designer is available to everyone; the Lucidity
+   Deck designer is our own saved configuration, not a job added to every account. Choose the provider/model, maximum directions, time limit, tool-call
    limit, schedule and timezone. Limits bound the run; they are not a guaranteed dollar cap.
-4. Choose **Study my taste**. Review the proposed `taste.md` and `design.md`, request
-   changes if needed, and choose **Save guidance to repo**. Saving compares the current
+4. Choose **Study taste**. Review the proposed `taste.md` and `design.md`, request
+   changes if needed, and save accepted guidance to the project or automation. Saving compares the current
    guidance with the run's snapshot to avoid overwriting later edits. Review and commit
    these files so new coding worktrees receive them.
 5. Choose **Run now**. Review the directions in the run detail and open their native
@@ -40,7 +41,7 @@ tools. Implementation uses the coding agent's normal auto permission policy. Act
 requiring interactive approval cannot be silently approved by an unattended job;
 the agent reports the remaining work for a follow-up coding session.
 
-Lasting preferences are saved as repo guidance; individual design feedback remains
+Lasting preferences are saved with the automation, or as repo guidance when a project is selected; individual design feedback remains
 with the run. For a lasting change, revise a taste run, review its updated draft,
 and save it. Existing repo guidance is supplied on every run, independently of the
 provider's conversation memory.
@@ -50,8 +51,8 @@ provider's conversation memory.
 Run `lucidity setup-mcp` to connect Claude Code or Codex to the paired Lucidity MCP
 entry. It exposes `get_automations`, `get_automation_run` and `manage_automation`.
 The installed clients must be restarted/reconnected to discover newly added tools.
-Code chat supplies these tools directly. Ask Lucid exposes them when its Tasks
-capability is enabled. Both CLI clients can manage a job regardless of which provider
+Code chat supplies these tools directly. Ask Lucid exposes them when its separate **Automations**
+capability is enabled. Enable it under **Automations → Create from chat**, or in computer settings; this restarts Lucid. Both CLI clients can manage a job regardless of which provider
 executes it. A local MCP client needs the daemon on that same computer to be running.
 
 Examples:
@@ -104,7 +105,7 @@ existing authenticated room. Observer devices can read history but cannot mutate
 
 The first startup imports the last 30 daily JSONL history files. Daily
 briefing, weekly review, journal extraction, procurement reminders and recovery-log
-cleanup appear alongside Deck designers. Their original schedules are migrated.
+cleanup appear alongside your custom automations. System maintenance is collapsed in the hub. Their original schedules are migrated.
 Changes in Automations apply live. Changing the corresponding legacy computer
 settings and restarting updates those built-ins deliberately.
 
@@ -126,5 +127,5 @@ separate; opening Automations refreshes results without depending on a notificat
 
 Tests cover persisted scheduling, restart recovery, review transitions, authentication,
 room transport, bounded reference parsing, and MCP mapping without paid inference.
-The first real run requires the owner's board, destination, and local Figma login.
+The first real design run requires the owner's destination and local Figma login, plus access to any selected reference board.
 Do not claim a live Pinterest-to-Figma run or physical-device acceptance until observed.

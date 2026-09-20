@@ -26,7 +26,9 @@ const isFigmaFile = (value: string) => {
   );
 };
 export const AutomationScheduleSchema = z.object({
-  frequency: z.enum(['daily', 'weekly', 'interval']).default('weekly'),
+  frequency: z
+    .enum(['manual', 'daily', 'weekdays', 'weekly', 'interval'])
+    .default('weekly'),
   time: z
     .string()
     .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
@@ -55,20 +57,23 @@ export const AutomationScheduleSchema = z.object({
 });
 export const DeckDesignerInputSchema = z
   .object({
-    name: z.string().trim().min(1).max(100).default('Deck designer'),
-    repoId: id,
-    pinterestUrl: httpsUrl.refine((value) => {
-      const url = parseUrl(value);
-      return (
-        !!url &&
-        !url.port &&
-        /^((www|[a-z]{2})\.)?pinterest\.com$/.test(url.hostname) &&
-        /^\/[\w-]+\/[\w-]+\/?$/.test(url.pathname) &&
-        !['search', 'pin', 'ideas', 'today', 'login', 'business'].includes(
-          url.pathname.split('/')[1]!,
-        )
-      );
-    }, 'Use a full Pinterest board link'),
+    workflow: z.literal('ui-designer').default('ui-designer'),
+    name: z.string().trim().min(1).max(100).default('UI designer'),
+    repoId: id.optional(),
+    pinterestUrl: httpsUrl
+      .refine((value) => {
+        const url = parseUrl(value);
+        return (
+          !!url &&
+          !url.port &&
+          /^((www|[a-z]{2})\.)?pinterest\.com$/.test(url.hostname) &&
+          /^\/[\w-]+\/[\w-]+\/?$/.test(url.pathname) &&
+          !['search', 'pin', 'ideas', 'today', 'login', 'business'].includes(
+            url.pathname.split('/')[1]!,
+          )
+        );
+      }, 'Use a full Pinterest board link')
+      .optional(),
     figmaUrl: httpsUrl.refine(isFigmaFile, 'Use a Figma Design file link'),
     brief: z.string().trim().min(1).max(8000),
     provider: z.enum(['claude', 'codex']).default('codex'),
@@ -79,11 +84,49 @@ export const DeckDesignerInputSchema = z
     enabled: z.boolean().default(false),
     catchUp: z.enum(['skip', 'once']).default('skip'),
     schedule: AutomationScheduleSchema,
+    guidance: z
+      .object({ taste: z.string().max(20000), design: z.string().max(20000) })
+      .optional(),
   })
   .strict();
+export const AutomationSourceSchema = z.enum([
+  'tasks',
+  'journal',
+  'notes',
+  'repository',
+  'web',
+]);
+export const AgentAutomationInputSchema = z
+  .object({
+    workflow: z.literal('agent'),
+    template: z
+      .enum(['custom', 'daily-briefing', 'weekly-plan', 'notes-review'])
+      .default('custom'),
+    name: z.string().trim().min(1).max(100),
+    brief: z.string().trim().min(1).max(8000),
+    sources: z.array(AutomationSourceSchema).max(5).default([]),
+    repoId: id.optional(),
+    provider: z.enum(['claude', 'codex']).default('codex'),
+    model: z.string().min(1).max(150).default('default'),
+    timeoutMinutes: z.number().int().min(1).max(60).default(10),
+    maxToolCalls: z.number().int().min(5).max(200).default(40),
+    reviewRequired: z.boolean().default(true),
+    enabled: z.boolean().default(false),
+    catchUp: z.enum(['skip', 'once']).default('skip'),
+    schedule: AutomationScheduleSchema,
+  })
+  .strict()
+  .refine((input) => !input.sources.includes('repository') || !!input.repoId, {
+    message: 'Choose a repository to use as a source',
+    path: ['repoId'],
+  });
+export const AutomationInputSchema = z.union([
+  AgentAutomationInputSchema,
+  DeckDesignerInputSchema,
+]);
 export const AutomationJobSchema = z.object({
   id,
-  kind: z.enum(['deck-designer', 'builtin']),
+  kind: z.enum(['agent', 'deck-designer', 'builtin']),
   name: z.string(),
   enabled: z.boolean(),
   schedule: AutomationScheduleSchema,
@@ -92,7 +135,7 @@ export const AutomationJobSchema = z.object({
   nextRunAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
-  input: DeckDesignerInputSchema.optional(),
+  input: AutomationInputSchema.optional(),
   configSignature: z.string().optional(),
 });
 export const DesignDirectionSchema = z.object({
@@ -117,7 +160,14 @@ export const AutomationRunSchema = z.object({
   id,
   jobId: id,
   jobName: z.string(),
-  stage: z.enum(['taste', 'design', 'revision', 'implementation', 'builtin']),
+  stage: z.enum([
+    'agent',
+    'taste',
+    'design',
+    'revision',
+    'implementation',
+    'builtin',
+  ]),
   trigger: z.enum(['manual', 'scheduled', 'catch-up']),
   status: z.enum([
     'running',
@@ -138,7 +188,8 @@ export const AutomationRunSchema = z.object({
   summary: z.string().default(''),
   error: z.string().optional(),
   parentRunId: id.optional(),
-  input: DeckDesignerInputSchema.optional(),
+  input: AutomationInputSchema.optional(),
+  acknowledgedAt: z.string().datetime().optional(),
   directions: z.array(DesignDirectionSchema).default([]),
   tasteDraft: z.string().optional(),
   designDraft: z.string().optional(),
@@ -154,7 +205,7 @@ export const AutomationCommandSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('save'),
     jobId: id.optional(),
-    input: DeckDesignerInputSchema,
+    input: AutomationInputSchema,
   }),
   z.object({
     action: z.literal('schedule'),
@@ -170,7 +221,7 @@ export const AutomationCommandSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('run'),
     jobId: id,
-    stage: z.enum(['taste', 'design']).default('design'),
+    stage: z.enum(['taste', 'design', 'agent']).default('design'),
   }),
   z.object({ action: z.literal('cancel'), runId: id }),
   z.object({
@@ -186,6 +237,7 @@ export const AutomationCommandSchema = z.discriminatedUnion('action', [
   }),
   z.object({ action: z.literal('implement'), runId: id }),
   z.object({ action: z.literal('save-guidance'), runId: id }),
+  z.object({ action: z.literal('acknowledge'), runId: id }),
 ]);
 export const AutomationSnapshotSchema = z.object({
   jobs: z.array(AutomationJobSchema),
@@ -195,7 +247,8 @@ export const AutomationSnapshotSchema = z.object({
       z.object({
         id,
         jobName: z.string(),
-        status: z.enum(['running', 'needs_review']),
+        jobId: id.optional(),
+        status: z.enum(['running', 'needs_review', 'failed', 'interrupted']),
         startedAt: z.string().datetime(),
       }),
     )
@@ -203,14 +256,25 @@ export const AutomationSnapshotSchema = z.object({
   nextBefore: z.string().optional(),
   scheduledWork: z.boolean(),
   connections: z.object({ figma: z.boolean(), pinterest: z.boolean() }),
+  computerName: z.string().optional(),
+  supportedSources: z.array(AutomationSourceSchema).optional(),
   message: z.string().optional(),
   runId: z.string().optional(),
   jobId: z.string().optional(),
 });
 export type AutomationSchedule = z.infer<typeof AutomationScheduleSchema>;
 export type DeckDesignerInput = z.infer<typeof DeckDesignerInputSchema>;
+export type AgentAutomationInput = z.infer<typeof AgentAutomationInputSchema>;
+export type AutomationInput = z.infer<typeof AutomationInputSchema>;
+export type AutomationSource = z.infer<typeof AutomationSourceSchema>;
 export type AutomationJob = z.infer<typeof AutomationJobSchema>;
 export type AutomationRun = z.infer<typeof AutomationRunSchema>;
 export type AutomationCommand = z.infer<typeof AutomationCommandSchema>;
 export type AutomationSnapshot = z.infer<typeof AutomationSnapshotSchema>;
 export type DesignResult = z.infer<typeof DesignResultSchema>;
+
+export function isDesignerInput(
+  input: AutomationInput,
+): input is DeckDesignerInput {
+  return input.workflow === 'ui-designer';
+}

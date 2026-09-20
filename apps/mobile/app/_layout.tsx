@@ -229,6 +229,8 @@ function Routes() {
           <Stack.Screen name="profile/edit/index" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="profile/edit/handle" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="card-studio" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="automation-create" options={LARGE_TITLE_SCREEN_OPTIONS} />
+          <Stack.Screen name="automation/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="automations" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="automation-run/[id]" options={LARGE_TITLE_SCREEN_OPTIONS} />
           <Stack.Screen name="habits" options={LARGE_TITLE_SCREEN_OPTIONS} />

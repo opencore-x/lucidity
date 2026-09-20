@@ -1,3 +1,4 @@
+import { installAutomationSkill } from './skill.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CONFIG_DIR, type DaemonConfig } from '../config.js';
@@ -6,11 +7,15 @@ import { CONFIG_DIR, type DaemonConfig } from '../config.js';
 export async function runAutomationsCli(config: DaemonConfig, args: string[]) {
   if (args.includes('--help')) {
     process.stdout.write(
-      'lucidity automations [list | get <run-id> | command <json-file>]\nCommands use the AutomationCommand contract; credentials stay on this computer.\n',
+      'lucidity automations [list | get <run-id> | command <json-file> | install-skill [claude|codex|both]]\nCommands use the AutomationCommand contract; credentials stay on this computer.\n',
     );
     return;
   }
   const [action = 'list', value] = args;
+  if (action === 'install-skill') {
+    process.stdout.write(installAutomationSkill(value).join('\n') + '\n');
+    return;
+  }
   const body =
     action === 'list'
       ? { kind: 'getAutomations' }
