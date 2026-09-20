@@ -2,6 +2,11 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+For UI or Deck design work, read `docs/taste.md` and `docs/design.md`. Treat
+unconfirmed taste hypotheses as hypotheses. Use Lucidity's automation tools to
+read saved runs and feedback before continuing a design from another client.
+See `docs/deck-designer.md` for setup and the review workflow.
+
 ## Project Overview
 
 Lucidity is a task management app built as a pnpm monorepo with Turborepo. It consists of a Hono REST API, an Expo React Native mobile app, a shared types/validation package, a Drizzle database package, and an MCP server for Claude integration.

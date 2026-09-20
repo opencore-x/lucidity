@@ -10,10 +10,11 @@ import {
   RefreshControl,
   useWindowDimensions,
 } from 'react-native';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useRouter, type Href } from 'expo-router';
 import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
-import { useUnreadCount } from '@/hooks/useNotifications';
+import { useAutomationRefresh } from '@/components/automations/controls';
+import { useAutomationStore } from '@/stores/automationStore';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Deck, preferredDeckHeight } from '@/components/native/deck/Deck';
 import { useVisibleDeckPages } from '@/components/native/deck/registry';
@@ -119,21 +120,23 @@ export default function DashboardScreen() {
   // and scrolls is better than one that's always in frame and always slightly wrong.
   const deckH = preferredDeckHeight(cardWidth);
 
-  const headerRight = React.useCallback(() => <UserMenu showActivity={false} />, []);
-
-  // Activity was only reachable through the avatar menu, which is two taps and a
-  // guess — nobody opens an account menu looking for what happened. The landing
-  // screen has a free corner opposite the avatar, and the yellow is the whole point:
-  // it's visible without opening anything, and it's the same yellow the Code tab's
-  // session fab wears when a reply is waiting. Still in the menu too, for every other
-  // screen. Its own pill rather than a badge on the avatar, so tapping it can't be
-  // mistaken for tapping "you".
+  const headerRight = React.useCallback(() => <UserMenu />, []);
   const router = useRouter();
-  const unread = useUnreadCount().data ?? 0;
-  const openActivity = React.useCallback(() => router.push('/notifications'), [router]);
+  useAutomationRefresh();
+  const needsAttention = useAutomationStore(
+    (state) => state.snapshot?.pendingRuns.some((run) => run.status !== 'running') ?? false
+  );
+  const openAutomations = React.useCallback(() => router.push('/automations' as Href), [router]);
   const headerLeft = React.useCallback(
-    () => <HeaderGlassButton systemImage="bell" onPress={openActivity} attention={unread > 0} />,
-    [openActivity, unread]
+    () => (
+      <HeaderGlassButton
+        systemImage="clock.arrow.circlepath"
+        accessibilityLabel={needsAttention ? 'Automations, results need attention' : 'Automations'}
+        onPress={openAutomations}
+        attention={needsAttention}
+      />
+    ),
+    [openAutomations, needsAttention]
   );
 
   return (

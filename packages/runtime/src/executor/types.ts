@@ -63,6 +63,8 @@ export interface ExecutorRunInput {
     | 'bypassPermissions';
   /** Tools to pre-approve (`--allowedTools`), the static first filter before auto mode. */
   allowedTools?: string[];
+  /** Native read tools available to a scoped automation. MCP tools are scoped separately. */
+  readTools?: Array<'Read' | 'Glob' | 'Grep' | 'WebSearch' | 'WebFetch'>;
 }
 
 /** Streaming event from {@link AgentExecutor.runStream}. */

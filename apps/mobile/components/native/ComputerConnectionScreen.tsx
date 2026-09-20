@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowUpRight,
@@ -510,6 +510,8 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
         {row('Conversations & drafts', <History size={20} color={c.muted} />, () =>
           router.push('/ask-lucid')
         )}
+        {separator}
+        {row('Automations', <History size={20} color={c.muted} />, () => router.push('/automations' as Href))}
         {!settings && configAvailability.canSend ? (
           <>
             {separator}

@@ -30,7 +30,7 @@ import { LARGE_TITLE_CONTENT_GAP } from '@/lib/headerConfig';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useTabSlots } from '@/hooks/useTabSlots';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { useMe } from '@/hooks/useMe';
 import { Monogram } from '@/components/native/Monogram';
 import { API_KEY_FOOTER } from '@/lib/apiKeyCopy';
@@ -193,6 +193,7 @@ export default function SettingsScreen() {
             chevron={chevron}
             onPress={() => router.push('/connect-computer')}
           />
+          <NavRow systemImage="clock.arrow.circlepath" label="Automations" accent={accent} chevron={chevron} onPress={() => router.push('/automations' as Href)} />
         </Section>
 
         {/* Not everyone here is a developer. Someone who only files purchase requests has a

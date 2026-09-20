@@ -134,7 +134,7 @@ try {
   for (const name of Object.keys(versions)) {
     if (!paths.includes(`${vendorPath(name)}/dist/index.js`)) throw new Error(`Archive is missing ${name}`);
   }
-  for (const required of ['bin/lucidity.js', 'bin/mcp.js', 'dist/index.js', 'dist/assets/lucid-icon.png', 'vendor/runtime/dist/persona/lucid.md']) {
+  for (const required of ['bin/lucidity.js', 'bin/mcp.js', 'dist/index.js', 'dist/assets/lucid-icon.png', 'dist/skills/lucidity-automations/SKILL.md', 'vendor/runtime/dist/persona/lucid.md']) {
     if (!paths.includes(required)) throw new Error(`Archive is missing ${required}`);
   }
   if (paths.some((path) => /(^|\/)(\.npmrc|\.env(?:\..*)?|\.git)(\/|$)/.test(path))) {

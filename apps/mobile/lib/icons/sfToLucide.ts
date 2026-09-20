@@ -88,6 +88,7 @@ const MAP: Record<string, LucideIcon> = {
   // objects and places
   calendar: Lucide.Calendar,
   clock: Lucide.Clock,
+  'clock.arrow.circlepath': Lucide.History,
   folder: Lucide.Folder,
   'folder.fill': Lucide.Folder,
   'flag.fill': Lucide.Flag,

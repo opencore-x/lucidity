@@ -39,7 +39,7 @@ export interface LucidHarnessDeps {
    */
   mcp?: { configPath: string; allowedTools?: string[] };
   /** Which capability groups `mcp` exposes, for an accurate tools statement. */
-  capabilities?: { tasks: boolean; memory: boolean };
+  capabilities?: { tasks: boolean; memory: boolean; automations?: boolean };
   /**
    * Raw shell + file access for the interactive chat (task #330 "Puny God"). When set,
    * `ask`/`askStream` run in `cwd` under this `permissionMode` — dropping the executor's
@@ -91,11 +91,11 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
 
   const chatExecutor = deps.chatExecutor ?? executor;
 
-  function streamFn(engine = executor): NonNullable<AgentExecutor['runStream']> {
+  function streamFn(
+    engine = executor,
+  ): NonNullable<AgentExecutor['runStream']> {
     if (!engine.runStream) {
-      throw new Error(
-        `Executor "${engine.name}" does not support streaming.`,
-      );
+      throw new Error(`Executor "${engine.name}" does not support streaming.`);
     }
     return engine.runStream.bind(engine);
   }
@@ -193,7 +193,10 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
       });
       // The board-only prompt has no delimiter to split on — its whole output is boards.
       return {
-        boards: parseBoards(result.text, [...input.tasks, ...(input.flagged ?? [])]),
+        boards: parseBoards(result.text, [
+          ...input.tasks,
+          ...(input.flagged ?? []),
+        ]),
         costUsd: result.costUsd,
       };
     },

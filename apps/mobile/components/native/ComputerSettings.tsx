@@ -100,6 +100,7 @@ interface RestartDraft {
   timezone: string;
   tasks: boolean;
   memory: boolean;
+  automations: boolean;
   agentMode: DaemonConfigView['agentMode'];
 }
 
@@ -114,6 +115,7 @@ function draftFrom(c: DaemonConfigView): RestartDraft {
     timezone: c.timezone ?? '',
     tasks: c.capabilities.tasks,
     memory: c.capabilities.memory,
+    automations: c.capabilities.automations ?? false,
     agentMode: c.agentMode,
   };
 }
@@ -134,6 +136,7 @@ function restartPatch(c: DaemonConfigView, d: RestartDraft): DaemonConfigPatch {
   const caps: NonNullable<DaemonConfigPatch['capabilities']> = {};
   if (d.tasks !== c.capabilities.tasks) caps.tasks = d.tasks;
   if (d.memory !== c.capabilities.memory) caps.memory = d.memory;
+  if (d.automations !== !!c.capabilities.automations) caps.automations = d.automations;
   if (Object.keys(caps).length) p.capabilities = caps;
   if (d.agentMode !== c.agentMode) p.agentMode = d.agentMode;
   return p;
@@ -586,7 +589,8 @@ function LucidDaemonScreen() {
                 <Text>
                   What Lucid’s chat tools may touch. Tasks lets it read and edit your Lucidity
                   tasks, projects and notes; Memory lets it update its own long-term memory.
-                  Changing these restarts Lucid.
+                  Automations lets it create and manage jobs on this computer. Changing these
+                  restarts Lucid.
                 </Text>
               }>
               <HStack>
@@ -595,6 +599,15 @@ function LucidDaemonScreen() {
                 <Toggle
                   isOn={draft.tasks}
                   onIsOnChange={(v) => patchDraft({ tasks: v })}
+                  modifiers={[labelsHidden()]}
+                />
+              </HStack>
+              <HStack>
+                <Text>Automations</Text>
+                <Spacer />
+                <Toggle
+                  isOn={draft.automations}
+                  onIsOnChange={(v) => patchDraft({ automations: v })}
                   modifiers={[labelsHidden()]}
                 />
               </HStack>

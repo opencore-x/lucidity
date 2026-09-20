@@ -5,6 +5,10 @@ import {
   SpeechModelIdSchema,
   SpeechTranscriptSchema,
 } from '../speech.js';
+import {
+  AutomationCommandSchema,
+  AutomationSnapshotSchema,
+} from '../automations.js';
 import { validatedCardSegments } from '../cardStatement.js';
 import {
   SENDER_KINDS,
@@ -341,7 +345,7 @@ const timeString = z
 // The capability dial the phone can flip (GitHub #98). `connected` is reserved and not
 // editable, so it's absent from the patch; the view reports it read-only.
 export const DaemonCapabilitiesPatchSchema = z
-  .object({ tasks: z.boolean(), memory: z.boolean() })
+  .object({ tasks: z.boolean(), memory: z.boolean(), automations: z.boolean() })
   .partial();
 
 // The daemon's config as shown to the phone — every displayable field, with secrets
@@ -374,6 +378,7 @@ export const DaemonConfigViewSchema = z.object({
     tasks: z.boolean(),
     memory: z.boolean(),
     connected: z.boolean(),
+    automations: z.boolean().optional(),
   }),
   // How much of the machine chat may touch (Puny God). Editable; restart-wired.
   agentMode: z.enum(AGENT_MODES),
@@ -466,6 +471,17 @@ export const HarnessRequestSchema = z.discriminatedUnion('kind', [
     kind: z.literal('transcribe'),
     audio: SpeechAudioSchema,
   }),
+  HarnessRequestBase.extend({
+    kind: z.literal('getAutomations'),
+    jobId: z.string().max(120).optional(),
+    runId: z.string().max(120).optional(),
+    before: z.string().max(120).optional(),
+    limit: z.number().int().min(1).max(30).optional(),
+  }),
+  HarnessRequestBase.extend({
+    kind: z.literal('automation'),
+    command: AutomationCommandSchema,
+  }),
   QueueControlRequestSchema,
   SteerRequestSchema,
   PermissionRequestSchema,
@@ -539,18 +555,20 @@ export const DeviceConflictSchema = z.object({
 // The cost of having no `requestId` is that the relay won't hold it for a phone that's offline,
 // so a push can be missed. The phone caches the last board and the daemon recomposes on its next
 // trigger, so a miss heals rather than persisting.
-export const AttentionBoardEntrySchema = z.object({
-  /** Short all-caps eyebrow for the card ("WORK", "SHIPPING"). Absent → the card says ATTENTION. */
-  label: z.string().optional(),
-  text: z.string(),
-  /** Existing task behind the card's Open task action. Older boards may have no target. */
-  taskId: z.string().min(1).optional(),
-  /** Optional AI-authored runs. Unknown/invalid styles fall back to the plain text. */
-  segments: z.unknown().optional(),
-}).transform(({ segments: input, ...board }) => {
-  const segments = validatedCardSegments(board.text, input);
-  return { ...board, ...(segments ? { segments } : {}) };
-});
+export const AttentionBoardEntrySchema = z
+  .object({
+    /** Short all-caps eyebrow for the card ("WORK", "SHIPPING"). Absent → the card says ATTENTION. */
+    label: z.string().optional(),
+    text: z.string(),
+    /** Existing task behind the card's Open task action. Older boards may have no target. */
+    taskId: z.string().min(1).optional(),
+    /** Optional AI-authored runs. Unknown/invalid styles fall back to the plain text. */
+    segments: z.unknown().optional(),
+  })
+  .transform(({ segments: input, ...board }) => {
+    const segments = validatedCardSegments(board.text, input);
+    return { ...board, ...(segments ? { segments } : {}) };
+  });
 
 export const AttentionBoardSchema = z.object({
   type: z.literal('attention_board'),
@@ -715,6 +733,10 @@ export const HarnessResponseSchema = z.discriminatedUnion('kind', [
   HarnessResponseBase.extend({
     kind: z.literal('transcription'),
     transcript: SpeechTranscriptSchema,
+  }),
+  HarnessResponseBase.extend({
+    kind: z.literal('automations'),
+    snapshot: AutomationSnapshotSchema,
   }),
   ControlResponseSchema,
   ModelsResponseSchema,

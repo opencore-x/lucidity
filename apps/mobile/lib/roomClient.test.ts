@@ -172,6 +172,8 @@ const presence = (socket: FakeSocket, daemonConnected: boolean) =>
         'code',
         'conduct',
         'getConfig',
+        'getAutomations',
+        'automation',
         'setConfig',
         'models',
         'steer',
@@ -962,4 +964,25 @@ test('even a legacy retryable error never replays uncertain coding work', async 
   await tick(2700);
   assert.equal(socket().sent.filter((frame) => JSON.parse(frame).kind === 'code').length, 1);
   client.close();
+});
+
+test('automation results are correlated and validated; writes return their durable run ID', async () => {
+  const { client, socket } = await makeClient();
+  try {
+    socket().open(); presence(socket(), true);
+    const promise = client.automations();
+    const request = JSON.parse(socket().sent.at(-1)!);
+    assert.equal(request.kind, 'getAutomations');
+    const snapshot = { jobs: [], runs: [], connections: { figma: true, pinterest: false }, scheduledWork: true };
+    socket().message({ kind: 'automations', requestId: request.id, snapshot });
+    assert.equal((await promise).connections.figma, true);
+    const command = client.manageAutomation({ action: 'run', jobId: 'designer', stage: 'design' });
+    const mutation = JSON.parse(socket().sent.at(-1)!);
+    assert.equal(mutation.kind, 'automation');
+    socket().message({ kind: 'automations', requestId: mutation.id, snapshot: { ...snapshot, runId: 'saved-run' } });
+    assert.equal((await command).runId, 'saved-run');
+    const malformed = client.automations();
+    socket().message({ kind: 'automations', requestId: JSON.parse(socket().sent.at(-1)!).id, snapshot: { runs: 'bad' } });
+    await assert.rejects(malformed, /Update Lucidity/);
+  } finally { client.close(); }
 });
