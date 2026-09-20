@@ -2,14 +2,22 @@ import * as React from 'react';
 import { ScrollView, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { useReducedMotion } from 'react-native-reanimated';
-import { CARD_CATALOG, type CardPreferences, type CardStyle } from '@lucidity/shared';
+import {
+  CARD_CATALOG,
+  type CardPreferences,
+  type CardStyle,
+  type StyledCardId,
+} from '@lucidity/shared';
 import { useCardColors } from '@/components/native/deck/useCardColors';
-import { StudioCard, type NewCardId } from './StudioCard';
+import { StudioCard } from './StudioCard';
+import { HabitContributionPreview, useHabitContributionPreview } from './habit-contribution-card';
 import { StudioButton, StudioText, ui } from './controls';
 import { DeckMembership } from './deck-membership';
 
 export const STYLE_LABELS = { glance: 'Glance', act: 'Act' } as const;
-export const STUDIO_VARIANTS = (['habits', 'focus', 'weekly-review'] as const).flatMap((id) =>
+export const STUDIO_VARIANTS = (
+  ['habit-contributions', 'habits', 'focus', 'weekly-review'] as const
+).flatMap((id) =>
   (['glance', 'act'] as const).map((style) => ({
     id,
     style,
@@ -18,7 +26,7 @@ export const STUDIO_VARIANTS = (['habits', 'focus', 'weekly-review'] as const).f
   }))
 );
 
-export function variantIndex(id: NewCardId, style: CardStyle) {
+export function variantIndex(id: StyledCardId, style: CardStyle) {
   return STUDIO_VARIANTS.findIndex((variant) => variant.id === id && variant.style === style);
 }
 
@@ -37,6 +45,7 @@ export const VariantCarousel = React.forwardRef<
     fontScale: number;
   }
 >(function VariantCarousel({ index, onSelect, preferences, width, fontScale }, ref) {
+  const habitPreview = useHabitContributionPreview();
   const colors = useCardColors();
   const reduceMotion = useReducedMotion();
   const scroll = React.useRef<ScrollView>(null);
@@ -133,7 +142,17 @@ export const VariantCarousel = React.forwardRef<
             accessibilityElementsHidden={i !== index}
             importantForAccessibility={i === index ? 'auto' : 'no-hide-descendants'}
             style={{ width: cardWidth, height }}>
-            <StudioCard id={variant.id} variant={variant.style} preview />
+            {variant.id === 'habit-contributions' ? (
+              <HabitContributionPreview
+                state={habitPreview}
+                variant={variant.style}
+                onFlip={() =>
+                  select(variantIndex(variant.id, variant.style === 'glance' ? 'act' : 'glance'))
+                }
+              />
+            ) : (
+              <StudioCard id={variant.id} variant={variant.style} preview />
+            )}
           </View>
         ))}
       </ScrollView>

@@ -9,9 +9,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { DEFAULT_CARD_PREFERENCES, type CardStyle } from '@lucidity/shared';
+import { DEFAULT_CARD_PREFERENCES, type CardStyle, type StyledCardId } from '@lucidity/shared';
 import { useCardStudio } from '@/hooks/useCardStudio';
-import type { NewCardId } from './StudioCard';
 
 const CardFlipContext = React.createContext<{
   style: CardStyle;
@@ -25,14 +24,16 @@ export const useCardFlip = () => React.useContext(CardFlipContext);
 /** One mounted card: turning it never resets its local state or duplicates data actions. */
 export function FlippableCard({
   id,
+  instanceId = id,
   children,
 }: {
-  id: NewCardId;
+  id: StyledCardId;
+  instanceId?: string;
   children: (style: CardStyle) => React.ReactNode;
 }) {
   const studio = useCardStudio();
   const defaultStyle = studio.data?.preferences.styles[id];
-  const remembered = studio.syncState.faces[id];
+  const remembered = studio.syncState.faces[instanceId];
   const savedStyle = remembered?.defaultStyle === defaultStyle ? remembered.face : defaultStyle;
   const reduceMotion = useReducedMotion();
   const rotation = useSharedValue(0);
@@ -100,7 +101,7 @@ export function FlippableCard({
     const next = face.style === 'glance' ? 'act' : 'glance';
     turnTo(next); // Animation starts in this event, without any network request.
     void studio.store
-      .setFace(id, next, defaultStyle ?? DEFAULT_CARD_PREFERENCES.styles[id])
+      .setFace(instanceId, next, defaultStyle ?? DEFAULT_CARD_PREFERENCES.styles[id])
       .catch(() =>
         Alert.alert('Couldn’t remember this view', 'Check available storage and try again.')
       );
@@ -108,7 +109,7 @@ export function FlippableCard({
   return (
     <CardFlipContext.Provider value={{ style: face.style, flip, disabled, saving: false }}>
       <Animated.View
-        testID={`flippable-${id}`}
+        testID={`flippable-${instanceId}`}
         pointerEvents={turning ? 'none' : 'auto'}
         style={[{ flex: 1 }, animated]}>
         {children(face.style)}

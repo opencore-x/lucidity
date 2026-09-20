@@ -5,6 +5,7 @@ export const CardIdSchema = z.enum([
   'today',
   'github',
   'habits',
+  'habit-contributions',
   'focus',
   'weekly-review',
 ]);
@@ -47,6 +48,13 @@ export const CARD_CATALOG: {
     styles: true,
   },
   {
+    id: 'habit-contributions',
+    name: 'Habit contributions',
+    description: 'A card for each habit. See the days you showed up, then flip to make it yours.',
+    source: 'Your habit check-ins, shared with Daily rhythm',
+    styles: true,
+  },
+  {
     id: 'focus',
     name: 'Focus',
     description: 'Protect a little time with a 25 or 50 minute session.',
@@ -65,32 +73,43 @@ export const CARD_CATALOG: {
 export const CardPreferencesSchema = z.object({
   order: z
     .array(CardIdSchema)
-    .max(6)
+    .max(7)
     .refine((ids) => new Set(ids).size === ids.length),
   styles: z.object({
     habits: CardStyleSchema,
+    'habit-contributions': CardStyleSchema.default('glance'),
     focus: CardStyleSchema,
     'weekly-review': CardStyleSchema,
   }),
   dismissed: z.array(z.string().max(240)).max(100),
 });
 export type CardPreferences = z.infer<typeof CardPreferencesSchema>;
+export type StyledCardId = keyof CardPreferences['styles'];
 export const DEFAULT_CARD_PREFERENCES: CardPreferences = {
   order: ['attention', 'today', 'github'],
-  styles: { habits: 'act', focus: 'act', 'weekly-review': 'act' },
+  styles: {
+    habits: 'act',
+    'habit-contributions': 'glance',
+    focus: 'act',
+    'weekly-review': 'act',
+  },
   dismissed: [],
 };
 export const CardPreferenceChangeSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('add'),
     id: CardIdSchema,
-    index: z.number().int().min(0).max(5).optional(),
+    index: z.number().int().min(0).max(6).optional(),
   }),
   z.object({ type: z.literal('remove'), id: CardIdSchema }),
-  z.object({ type: z.literal('move'), id: CardIdSchema, before: CardIdSchema.nullable() }),
+  z.object({
+    type: z.literal('move'),
+    id: CardIdSchema,
+    before: CardIdSchema.nullable(),
+  }),
   z.object({
     type: z.literal('style'),
-    id: z.enum(['habits', 'focus', 'weekly-review']),
+    id: z.enum(['habits', 'habit-contributions', 'focus', 'weekly-review']),
     style: CardStyleSchema,
   }),
   z.object({ type: z.literal('dismiss'), key: z.string().min(1).max(240) }),
@@ -154,9 +173,22 @@ export function studioWeek(today: string, offset = 0) {
   };
 }
 
+export const HabitColorSchema = z.enum(['green', 'amber', 'berry', 'blue', 'coral', 'teal']);
+export type HabitColor = z.infer<typeof HabitColorSchema>;
+/** Recent editable days plus an immutable prefix keep lifetime statistics small and exact. */
+export const HabitHistorySchema = z.object({
+  windowStart: StudioDateSchema,
+  firstDayBefore: StudioDateSchema.nullable(),
+  totalBefore: z.number().int().nonnegative(),
+  longestBefore: z.number().int().nonnegative(),
+  streakBefore: z.number().int().nonnegative(),
+  days: z.array(StudioDateSchema),
+});
+export type HabitHistory = z.infer<typeof HabitHistorySchema>;
 export const HabitInputSchema = z.object({
   name: z.string().trim().min(1).max(80),
   goal: z.string().trim().max(80).default(''),
+  color: HabitColorSchema.optional(),
 });
 export const HabitSchema = HabitInputSchema.extend({
   id: z.string().uuid(),
@@ -164,6 +196,8 @@ export const HabitSchema = HabitInputSchema.extend({
   createdAt: z.string(),
   updatedAt: z.string(),
   days: z.array(StudioDateSchema),
+  // Optional while old devices/caches transition; missing history is not a zero total.
+  history: HabitHistorySchema.optional(),
 });
 export type StudioHabit = z.infer<typeof HabitSchema>;
 export const FocusSessionSchema = z.object({
@@ -195,7 +229,10 @@ export const StudioSnapshotSchema = z.object({
   revision: z.number().int().nonnegative().default(0),
   preferences: CardPreferencesSchema,
   habits: z.array(HabitSchema),
-  focus: z.object({ active: FocusSessionSchema.nullable(), history: z.array(FocusSessionSchema) }),
+  focus: z.object({
+    active: FocusSessionSchema.nullable(),
+    history: z.array(FocusSessionSchema),
+  }),
   refreshedAt: z.string(),
   today: StudioDateSchema,
 });
@@ -206,7 +243,13 @@ export const WeeklyReviewSchema = z.object({
   total: z.number(),
   refreshedAt: z.string(),
   days: z.array(z.object({ date: StudioDateSchema, count: z.number() })),
-  projects: z.array(z.object({ id: z.string().nullable(), name: z.string(), count: z.number() })),
+  projects: z.array(
+    z.object({
+      id: z.string().nullable(),
+      name: z.string(),
+      count: z.number(),
+    })
+  ),
   tasks: z.array(z.object({ id: z.string(), title: z.string(), completedAt: z.string() })),
   nextOffset: z.number().nullable(),
 });
@@ -265,6 +308,15 @@ export function applyStudioCommand(
             days: command.checked
               ? [...new Set([...habit.days, command.day])].sort()
               : habit.days.filter((day) => day !== command.day),
+            history:
+              habit.history && command.day >= habit.history.windowStart
+                ? {
+                    ...habit.history,
+                    days: command.checked
+                      ? [...new Set([...habit.history.days, command.day])].sort()
+                      : habit.history.days.filter((day) => day !== command.day),
+                  }
+                : habit.history,
           }
     ),
   };

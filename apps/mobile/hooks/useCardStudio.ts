@@ -11,6 +11,8 @@ import {
   StudioAcknowledgmentSchema,
   FocusSessionSchema,
   HabitSchema,
+  buildHabitHistory,
+  studioLocalDate,
   type CardPreferenceChange,
   type StudioOperation,
 } from '@lucidity/shared';
@@ -63,7 +65,10 @@ function useStudioProvider() {
     queryFn: async ({ signal }) => {
       const generation = store.readGeneration;
       const snapshot = StudioSnapshotSchema.parse(
-        await apiClient('/api/card-studio?timeZone=' + encodeURIComponent(timeZone), { signal })
+        await apiClient(
+          '/api/card-studio?habitContributions=1&timeZone=' + encodeURIComponent(timeZone),
+          { signal }
+        )
       );
       if (active.current && !signal.aborted) await store.receive(snapshot, generation);
       return snapshot;
@@ -90,7 +95,7 @@ function useStudioProvider() {
         if (!active.current || controller.signal.aborted) throw new Error('Sync paused');
         if (!token) throw new SyncFailure('Sign in again to sync your cards.', 401);
         // Capture this provider's token, never another account's global token getter.
-        const response = await fetch(getApiUrl() + '/api/card-studio/sync', {
+        const response = await fetch(getApiUrl() + '/api/card-studio/sync?habitContributions=1', {
           method: 'POST',
           signal: controller.signal,
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -183,7 +188,7 @@ export function useCardStudio() {
 }
 
 export function useStudioMutation() {
-  const { userId, store, refetch, sync } = useCardStudio();
+  const { userId, store, refetch, sync, timeZone } = useCardStudio();
   const mutation = useMutation({
     mutationKey: ['card-studio-write', API_URL, userId],
     mutationFn: async ({
@@ -231,9 +236,12 @@ export function useStudioMutation() {
           ...data,
           habits: data.habits.some((item) => item.id === habit.id)
             ? data.habits.map((item) =>
-                item.id === habit.id ? { ...habit, days: item.days } : item
+                item.id === habit.id ? { ...habit, days: item.days, history: item.history } : item
               )
-            : [...data.habits, habit],
+            : [
+                ...data.habits,
+                { ...habit, history: buildHabitHistory([], studioLocalDate(new Date(), timeZone)) },
+              ],
         }));
       }
       // These server-confirmed operations (habit creation and focus sessions) have

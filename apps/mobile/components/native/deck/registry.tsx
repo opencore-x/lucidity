@@ -8,6 +8,7 @@ import { useAttentionPages } from './cards/AttentionCard';
 import { TodayCard } from './cards/TodayCard';
 import { GitHubCard } from './cards/GitHubCard';
 import { StudioCard } from './cards/StudioCard';
+import { HabitContributionCard } from './cards/HabitContributionCard';
 
 /** Expand hooks unconditionally, then apply account preferences to their results. */
 export function useVisibleDeckPages(): DeckPage[] {
@@ -16,11 +17,27 @@ export function useVisibleDeckPages(): DeckPage[] {
   const studio = useCardStudio();
   const router = useRouter();
   const preferences = studio.data?.preferences ?? DEFAULT_CARD_PREFERENCES;
+  const contributionPages = (studio.data?.habits ?? [])
+    .filter((habit) => !habit.archived)
+    .map((habit) => ({
+      id: `habit-contributions:${habit.id}`,
+      title: habit.name,
+      render: () => <HabitContributionCard habitId={habit.id} />,
+    }));
   const pages: Record<CardId, DeckPage[]> = {
     attention,
     today: [{ id: 'today', title: 'Today', render: () => <TodayCard /> }],
     github: [{ id: 'github', title: 'GitHub', render: () => <GitHubCard /> }],
     habits: [{ id: 'habits', title: 'Daily rhythm', render: () => <StudioCard id="habits" /> }],
+    'habit-contributions': contributionPages.length
+      ? contributionPages
+      : [
+          {
+            id: 'habit-contributions',
+            title: 'Habit contributions',
+            render: () => <HabitContributionCard />,
+          },
+        ],
     focus: [{ id: 'focus', title: 'Focus', render: () => <StudioCard id="focus" /> }],
     'weekly-review': [
       {

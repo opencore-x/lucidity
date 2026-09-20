@@ -171,3 +171,11 @@ the matching task and latest comments. Preserve other agents' working changes.
   `/private/tmp/lucidity-testflight-access-20260916.mjs`; its `add-tester` mode
   attempted the superseded external route and must not be used for the pending
   internal enrollment. Do not place credentials in this handoff.
+# Habit contribution implementation — 21 September 2026
+
+The approved habit contribution design is implemented in a separate `habit-contributions`
+Card Studio option; keep the existing `habits` / Daily rhythm deck alongside it. Both use
+the same saved habits and check-ins. See [implementation and validation](habit-contribution-cards.md)
+for the Figma approval, colour persistence, flip-to-edit behavior and migration/API/mobile
+release order. This branch does not deploy the feature. The Automations work and broader
+habit-detection/quantified-goal tasks are separate.

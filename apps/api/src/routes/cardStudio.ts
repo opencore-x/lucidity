@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { uuidv7 } from 'uuidv7';
 import {
@@ -33,6 +33,8 @@ import {
   shiftStudioDate,
   StudioOperationSchema,
   StudioAcknowledgmentSchema,
+  buildHabitHistory,
+  type CardPreferences,
 } from '@lucidity/shared';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
@@ -40,6 +42,13 @@ import { accessibleProjectIds, taskAccessCondition, assertTaskAccess } from '../
 import { badRequestError, createError, notFoundError } from '../lib/errors.js';
 
 const router = new Hono();
+// Older mobile builds reject unknown card IDs. Preserve the canonical preferences
+// while sending only cards the requesting build can render, including retry receipts.
+function visiblePreferences(c: Context, config: CardPreferences) {
+  if (c.req.query('habitContributions') === '1') return config;
+  const { 'habit-contributions': _style, ...styles } = config.styles;
+  return { ...config, order: config.order.filter((id) => id !== 'habit-contributions'), styles };
+}
 router.use('*', async (c, next) => {
   c.header('Cache-Control', 'private, no-store');
   await next();
@@ -100,13 +109,7 @@ router.get('/', async (c) => {
       .select({ habitId: habitCheckIns.habitId, day: habitCheckIns.day })
       .from(habitCheckIns)
       .innerJoin(habits, eq(habits.id, habitCheckIns.habitId))
-      .where(
-        and(
-          eq(habits.userId, user.id),
-          gte(habitCheckIns.day, shiftStudioDate(today, -89)),
-          lt(habitCheckIns.day, shiftStudioDate(today, 1))
-        )
-      ),
+      .where(and(eq(habits.userId, user.id), lt(habitCheckIns.day, shiftStudioDate(today, 1)))),
     db.select().from(focusSessions).where(activeCondition(user.id)).limit(1),
     db
       .select()
@@ -120,13 +123,23 @@ router.get('/', async (c) => {
       .orderBy(desc(focusSessions.startedAt))
       .limit(30),
   ]);
+  const daysByHabit = new Map<string, string[]>();
+  for (const check of checkIns) {
+    const days = daysByHabit.get(check.habitId) ?? [];
+    days.push(check.day);
+    daysByHabit.set(check.habitId, days);
+  }
   return c.json({
     revision: prefs.revision,
-    preferences: prefs.config,
+    preferences: visiblePreferences(c, prefs.config),
     today,
     habits: userHabits.map(({ userId: _user, ...habit }) => ({
       ...habit,
-      days: checkIns.filter((check) => check.habitId === habit.id).map((check) => check.day),
+      // Keep Daily rhythm's 90-day contract. The new card gets a bounded lifetime summary.
+      days: (daysByHabit.get(habit.id) ?? [])
+        .filter((day) => day >= shiftStudioDate(today, -89))
+        .sort(),
+      history: buildHabitHistory(daysByHabit.get(habit.id) ?? [], today),
     })),
     focus: { active: active[0] ?? null, history },
     refreshedAt: new Date().toISOString(),
@@ -147,14 +160,18 @@ router.post('/sync', async (c) => {
       );
     if (receipt) {
       // JSONB key order is not significant; compare normalized parsed commands.
-      const previous = StudioOperationSchema.parse({ ...operation, command: receipt.command });
+      const previous = StudioOperationSchema.parse({
+        ...operation,
+        command: receipt.command,
+      });
       if (JSON.stringify(previous.command) !== JSON.stringify(command))
         throw createError(
           'OPERATION_REUSED',
           'This change has already been used. Please try again.',
           422
         );
-      return c.json(StudioAcknowledgmentSchema.parse(receipt.acknowledgment));
+      const ack = StudioAcknowledgmentSchema.parse(receipt.acknowledgment);
+      return c.json({ ...ack, preferences: visiblePreferences(c, ack.preferences) });
     }
     if (command.type === 'check-in') {
       const today = studioLocalDate(new Date(), zone(command.timeZone));
@@ -203,7 +220,11 @@ router.post('/sync', async (c) => {
         ${JSON.stringify(acknowledgment)}::jsonb FROM acquired
       RETURNING operation_id
     `);
-    if (result.rows.length) return c.json(acknowledgment);
+    if (result.rows.length)
+      return c.json({
+        ...acknowledgment,
+        preferences: visiblePreferences(c, acknowledgment.preferences),
+      });
   }
   throw createError('CONFLICT', 'Your cards changed on another device. Retrying shortly.', 409);
 });
@@ -221,7 +242,7 @@ router.patch('/preferences', async (c) => {
         and(eq(cardPreferences.userId, user.id), eq(cardPreferences.revision, current.revision))
       )
       .returning();
-    if (updated) return c.json(config);
+    if (updated) return c.json(visiblePreferences(c, config));
   }
   throw createError('CONFLICT', 'Your cards changed on another device. Please try again.', 409);
 });
@@ -239,7 +260,11 @@ router.patch('/habits/:id', async (c) => {
   const user = await getCurrentUser(c);
   const id = parse(z.string().uuid(), c.req.param('id'));
   const input = parse(
-    HabitInputSchema.partial().extend({ archived: z.boolean().optional() }),
+    HabitInputSchema.partial().extend({
+      // Creation's default must not erase a goal when only the colour/name is patched.
+      goal: HabitInputSchema.shape.goal.removeDefault().optional(),
+      archived: z.boolean().optional(),
+    }),
     await c.req.json()
   );
   const [habit] = await db

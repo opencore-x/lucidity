@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { CARD_CATALOG, CardIdSchema, type CardId } from '@lucidity/shared';
+import { CARD_CATALOG, CardIdSchema, type CardId, type StyledCardId } from '@lucidity/shared';
 import { useCardStudio, useStudioMutation, useWeeklyReview } from '@/hooks/useCardStudio';
 import { useGitHubContributions } from '@/hooks/useGitHubContributions';
 import { useAttentionStore } from '@/stores/attentionStore';
@@ -65,9 +65,7 @@ export default function CardInfoScreen() {
   const router = useRouter();
   const [removedAt, setRemovedAt] = React.useState<number | null>(null);
   const added = studio.data?.preferences.order.includes(id);
-  const variant = card.styles
-    ? studio.data?.preferences.styles[id as 'habits' | 'focus' | 'weekly-review']
-    : undefined;
+  const variant = card.styles ? studio.data?.preferences.styles[id as StyledCardId] : undefined;
   const disabled = write.pending || !studio.data;
   const remove = async () => {
     const index = studio.data?.preferences.order.indexOf(id) ?? 0;
@@ -136,7 +134,7 @@ export default function CardInfoScreen() {
                   void write
                     .preference({
                       type: 'style',
-                      id: id as 'habits' | 'focus' | 'weekly-review',
+                      id: id as StyledCardId,
                       style,
                     })
                     .catch(() => {});
@@ -162,7 +160,13 @@ export default function CardInfoScreen() {
       )}
       {added ? (
         <StudioButton
-          label={id === 'attention' ? 'Remove this card type' : 'Remove from deck'}
+          label={
+            id === 'attention'
+              ? 'Remove this card type'
+              : id === 'habit-contributions'
+                ? 'Remove habit contribution cards'
+                : 'Remove from deck'
+          }
           secondary
           disabled={disabled}
           onPress={() => {
@@ -185,7 +189,25 @@ export default function CardInfoScreen() {
         Removing a card keeps its data, history, and connected accounts. Add it back any time in
         Card Studio.
       </StudioText>
-      {id === 'habits' && (
+      {id === 'habit-contributions' && (
+        <StudioPanel>
+          <StudioText bold>A little, often</StudioText>
+          <StudioText muted>
+            Each square is one day. Filled means logged; pale days are before the habit began or
+            still in the future. A missed check-in is simply not logged.
+          </StudioText>
+          <StudioText muted>
+            The graph shows 13 calendar weeks. Total repetitions, completion rate and longest daily
+            streak cover the habit’s full history, through today in your time zone. Earlier
+            check-ins recorded in Daily rhythm are included.
+          </StudioText>
+          <StudioText muted>
+            Flip a card to rename it, change its goal or choose a colour. Save changes applies your
+            edits. Logging and undoing today updates Daily rhythm too.
+          </StudioText>
+        </StudioPanel>
+      )}
+      {(id === 'habits' || id === 'habit-contributions') && (
         <StudioButton label="Manage habits" secondary onPress={() => router.replace('/habits')} />
       )}
       {id === 'focus' && (

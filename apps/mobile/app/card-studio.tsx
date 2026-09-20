@@ -193,7 +193,7 @@ export default function CardStudioScreen() {
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={{ gap: 6 }}
         style={{ flexGrow: 0, flexShrink: 0 }}>
-        {(['habits', 'focus', 'weekly-review'] as const).map((id) => (
+        {(['habit-contributions', 'habits', 'focus', 'weekly-review'] as const).map((id) => (
           <StudioButton
             key={id}
             label={CARD_CATALOG.find((card) => card.id === id)!.name}

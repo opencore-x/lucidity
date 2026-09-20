@@ -144,6 +144,8 @@ export default function DashboardScreen() {
       <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
+          automaticallyAdjustKeyboardInsets
+          keyboardShouldPersistTaps="handled"
           // The page is a fixed handful of blocks, not a list — an indicator here only ever
           // flickers over the card's edge on a short drag.
           showsVerticalScrollIndicator={false}
