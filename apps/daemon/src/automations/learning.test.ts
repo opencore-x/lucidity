@@ -195,3 +195,36 @@ test('Pinterest collector reaches later feed images while rejecting arbitrary im
   assert.ok(!fetched.some((url) => url.includes('localhost')));
   assert.equal(result.visualReferences![0]!.hash.length, 64);
 });
+
+test('automatically repairs a grouping overflow without repeating image analysis', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'lucid-learning-repair-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  let studies = 0,
+    groupings = 0;
+  const family = {
+    name: 'Glass',
+    description: 'Layered material',
+    confidence: 'medium',
+    sources: [source(1)],
+  };
+  const result = await learnReferences({
+    directory,
+    jobId: 'repair',
+    board: 'https://www.pinterest.com/me/cards/',
+    references: references(1),
+    signal: new AbortController().signal,
+    turn: async (prompt) => {
+      if (prompt.startsWith('VISUAL_REFERENCE_STUDY')) {
+        studies++;
+        return JSON.stringify({ observations: [observation(source(1))] });
+      }
+      groupings++;
+      return JSON.stringify({
+        families: groupings === 1 ? Array(9).fill(family) : [family],
+      });
+    },
+  });
+  assert.equal(studies, 1);
+  assert.equal(groupings, 2);
+  assert.equal(result.families.length, 1);
+});
