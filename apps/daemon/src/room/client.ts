@@ -44,6 +44,7 @@ import { LaneQueue } from '../queue.js';
 import { RoomTelemetry } from './telemetry.js';
 import { buildIncidentBundle, writeIncidentBundle } from './incidents.js';
 import { writeVoiceDiagBundle } from './voiceDiag.js';
+import type { SpeechService } from '../speech/service.js';
 
 /** Frame `type`s that carry recoverable turn output — the ones written to the durable
  *  turn log and stamped with a `seq`. Buffered responses (`kind` replies) and any other
@@ -131,6 +132,7 @@ export interface RepoInfo {
 }
 
 export interface DispatchDeps {
+  speech?: Pick<SpeechService, 'transcribe'>;
   turnQueue?: DurableTurnQueue;
   recordAcceptance?: boolean;
   runtime?: () => ComputerRuntime;
@@ -247,7 +249,23 @@ export async function dispatchRequest(
     return;
   }
   const parsed = HarnessRequestSchema.safeParse(json);
-  if (!parsed.success) return;
+  if (!parsed.success) {
+    const invalid = json as { id?: unknown; kind?: unknown } | null;
+    if (
+      invalid?.kind === 'transcribe' &&
+      typeof invalid.id === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        invalid.id,
+      )
+    ) {
+      send({
+        type: 'error',
+        requestId: invalid.id,
+        message: 'Use a supported audio recording under 10 MB.',
+      });
+    }
+    return;
+  }
   const req = parsed.data;
   deps.telemetry?.record('request', req.kind, req.id);
   if (req.kind === 'queue-control') {
@@ -670,6 +688,13 @@ export async function dispatchRequest(
           requestId: req.id,
           message: 'Cloning is not enabled on this daemon yet.',
         });
+    } else if (req.kind === 'transcribe') {
+      if (!deps.speech)
+        throw new Error(
+          'Speech recognition is not installed on this computer.',
+        );
+      const transcript = await deps.speech.transcribe(req.audio, signal);
+      send({ requestId: req.id, kind: 'transcription', transcript });
     } else if (req.kind === 'getConfig') {
       // Daemon Settings read: reply with the redacted config (secrets stripped).
       if (deps.getConfig)
@@ -774,6 +799,7 @@ export async function dispatchRequest(
 }
 
 export interface RoomClientOptions {
+  speech?: SpeechService;
   computerId?: string;
   providerHealth?: () => { claude: ProviderHealth; codex: ProviderHealth };
   onProviderHealth?: (listener: () => void) => () => void;
@@ -1077,6 +1103,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       listRepos,
       listPrs: (repoId, mode) => resolvePrs(repoId, mode, config),
       getConfig,
+      speech: opts.speech,
       setConfig: setConfig
         ? (patch, restart) => {
             const result = setConfig(patch, restart);

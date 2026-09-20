@@ -22,6 +22,34 @@ const ready: ComputerPresence = {
     },
   },
 };
+
+test('local speech needs its own capability but does not need a chat provider subscription', () => {
+  assert.equal(
+    computerAvailability(ready, 'online', 'transcribe').state,
+    'update',
+  );
+  const local: ComputerPresence = {
+    ...ready,
+    runtime: {
+      ...ready.runtime!,
+      features: ['transcribe'],
+      permissions: [],
+      providers: {
+        claude: { auth: 'login_required', allowance: 'unknown' },
+        codex: { auth: 'login_required', allowance: 'unknown' },
+      },
+    },
+  };
+  assert.equal(
+    computerAvailability(local, 'online', 'transcribe').canSend,
+    true,
+  );
+  assert.equal(
+    computerAvailability({ ...local, readOnly: true }, 'online', 'transcribe')
+      .state,
+    'other_device',
+  );
+});
 test('unpaired, unknown, offline and phone network are distinct', () => {
   assert.equal(computerAvailability(null, 'online').state, 'checking');
   assert.equal(

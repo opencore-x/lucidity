@@ -9,6 +9,8 @@ import {
 } from 'node:fs';
 import {
   AGENT_MODES,
+  DEFAULT_SPEECH_MODEL,
+  SpeechModelIdSchema,
   EFFORT_LEVELS,
   type AgentMode,
   type DaemonConfigView,
@@ -66,6 +68,8 @@ export interface Capabilities {
 }
 
 export interface DaemonConfig {
+  /** Local recording transcription, independent of the chat/code providers. */
+  sttModel?: string;
   /** Master switch for proactive jobs. Existing installations retain their behavior. */
   scheduledWork?: boolean;
   chatProvider?: 'claude' | 'codex';
@@ -357,7 +361,14 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
     ? expandHome(shellRaw)
     : join(homedir(), 'Projects');
 
+  const sttModel = SpeechModelIdSchema.safeParse(
+    obj['sttModel'] ?? DEFAULT_SPEECH_MODEL,
+  );
+  if (!sttModel.success)
+    fail(`${configPath}: "sttModel" must be a speech model ID.`);
+
   return {
+    sttModel: sttModel.data,
     apiKey,
     apiUrl,
     machineName,
@@ -393,6 +404,7 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
  *  patch (secrets, paths, repo allowlist) is ignored — the wire schema already excludes
  *  them, this is the authoritative second gate. `capabilities` is merged separately. */
 const EDITABLE_KEYS = [
+  'sttModel',
   'chatProvider',
   'codeProvider',
   'chatModel',
@@ -418,6 +430,7 @@ const EDITABLE_KEYS = [
  */
 export function configView(config: DaemonConfig): DaemonConfigView {
   return {
+    sttModel: config.sttModel ?? DEFAULT_SPEECH_MODEL,
     chatProvider: config.chatProvider ?? 'claude',
     codeProvider: config.codeProvider ?? 'claude',
     chatModel: config.chatModel,
@@ -611,6 +624,7 @@ export function applyPatchInMemory(
   config: DaemonConfig,
   patch: DaemonConfigPatch,
 ): void {
+  if (patch.sttModel !== undefined) config.sttModel = patch.sttModel;
   if (patch.chatProvider !== undefined)
     config.chatProvider = patch.chatProvider;
   if (patch.codeProvider !== undefined)

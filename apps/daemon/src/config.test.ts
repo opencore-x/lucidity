@@ -32,6 +32,21 @@ function withConfig(json: unknown, fn: (path: string) => void): void {
   }
 }
 
+test('speech selection persists and applies live without changing chat or requiring restart', () => {
+  withConfig({ apiKey: 'luc_test', chatModel: 'chat-model' }, (path) => {
+    const config = loadConfig(path);
+    assert.equal(configView(config).sttModel, 'parakeet-tdt-0.6b-v2');
+    const patch = { sttModel: 'parakeet-tdt-0.6b-v3' };
+    assert.equal(patchNeedsRestart(config, patch), false);
+    writeConfigPatch(path, patch);
+    applyPatchInMemory(config, patch);
+    assert.equal(configView(config).sttModel, patch.sttModel);
+    assert.equal(loadConfig(path).sttModel, patch.sttModel);
+    assert.equal(config.chatModel, 'chat-model');
+    assert.equal(JSON.parse(readFileSync(path, 'utf8')).apiKey, 'luc_test');
+  });
+});
+
 test('loadConfig: notesPath is optional and undefined by default', () => {
   withConfig({ apiKey: 'luc_test' }, (path) => {
     assert.equal(loadConfig(path).notesPath, undefined);

@@ -68,6 +68,7 @@ export type ComputerFeature =
   | 'journal'
   | 'incident'
   | 'voice-diag'
+  | 'transcribe'
   | 'cancel';
 export type Availability = {
   state:
