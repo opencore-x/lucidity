@@ -1,5 +1,29 @@
 # Mobile tasks: session handoff
 
+## Local phone integration — 21 September 2026
+
+- `feat/habit-contribution-cards` in `/private/tmp/lucidity-habit-contribution`
+  includes main/PR #352 and the still-open Dashboard Automations PR #351. Merge
+  `1ce55077` preserves habit cards, the clock entry point, automation tools and
+  computer speech. The main checkout's uncommitted work is untouched.
+- The iPhone selected by `luc-ios` has development build 0.2.5 (1310), with the
+  combined JavaScript served by Metro on 8081. No additional mobile native
+  dependencies were introduced by the Automations merge.
+- Local REST API is running on `http://mac-mini.local:3001`. The phone's Lucid
+  room deliberately uses `api.lucidity.my`; the rebuilt daemon uses that same
+  hosted relay. Its configuration matches the original configuration.
+- launchd and `~/.local/bin/lucidity` now run the daemon built in this worktree.
+  Keep the worktree and its dependency links while testing. The previous launcher
+  and configuration are backed up privately under
+  `~/.lucidity/backups/habit-automations-20260921-014933/`.
+- All six jobs and their enabled states were preserved. The Deck designer remains
+  paused. The rebuilt native helper advertises speech availability; the hosted
+  relay advertises both Automations and speech. 162 focused tests, package builds,
+  mobile/API type checks and the combined iOS bundle passed.
+- After the user explicitly approved the database step on 21 September, migrations
+  0041–0043 were applied and verified. The rebuilt local API successfully saves and
+  reads back habit colours/icons. Earlier missing-column failures are resolved.
+
 Current beta release: [EAS release receipt](eas-mobile-release-2026-09-19.md).
 The user explicitly authorized EAS after PR #347 merged. Android 0.2.5 (1191)
 was built and submitted successfully to Play internal testing. iOS 1191 was
@@ -171,3 +195,22 @@ the matching task and latest comments. Preserve other agents' working changes.
   `/private/tmp/lucidity-testflight-access-20260916.mjs`; its `add-tester` mode
   attempted the superseded external route and must not be used for the pending
   internal enrollment. Do not place credentials in this handoff.
+# Habit contribution implementation — 21 September 2026
+
+The approved habit contribution design is implemented in a separate `habit-contributions`
+Card Studio option; keep the existing `habits` / Daily rhythm deck alongside it. Both use
+the same saved habits and check-ins. See [implementation and validation](habit-contribution-cards.md)
+for the Figma approval, colour persistence, flip-to-edit behavior and migration/API/mobile
+release order. This branch does not deploy the feature. The Automations work and broader
+habit-detection/quantified-goal tasks are separate.
+
+Latest owner refinement: reuse the coded GitHub contribution card's front layout and
+roomy squares, retain the habit edit back, and add a persistent icon picker alongside
+colours. The feature branch includes both main through PR #352 and the still-separate
+Automations work. The user subsequently approved shared database migration after
+reporting failed habit saves: migrations 0041–0043 are applied and verified. The local
+API has been rebuilt and restarted with file watching, and an authenticated save/read
+round-trip for colour/icon changes passed. The temporary verification habit was removed;
+existing habits and Journal entries were not edited. Do not reapply those migrations.
+The latest footer wording is **Mark today / Marked today**, with a checkmark in both
+states and a second tap clearing today's check-in.

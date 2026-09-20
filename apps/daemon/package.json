@@ -1,6 +1,6 @@
 {
   "name": "@lucidity/daemon",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "bin": {
@@ -9,7 +9,7 @@
   },
   "main": "./dist/index.js",
   "scripts": {
-    "build": "tsc && mkdir -p dist/assets && cp -R assets/. dist/assets/",
+    "build": "tsc && mkdir -p dist/assets && cp -R assets/. dist/assets/ && cp -R skills dist/",
     "build:speech": "node scripts/build-speech.mjs",
     "reload": "pnpm build && launchctl kickstart -k gui/$(id -u)/my.lucidity.daemon",
     "dev": "tsx watch src/index.ts",

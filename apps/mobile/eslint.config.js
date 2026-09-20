@@ -10,6 +10,11 @@ module.exports = defineConfig([
     ignores: ['dist/*', 'vendor/*'],
   },
   {
+    // Preview Metro configs run as CommonJS in Node, where __dirname is provided.
+    files: ['scripts/**/metro.config.cjs'],
+    languageOptions: { globals: { __dirname: 'readonly' } },
+  },
+  {
     // eslint-config-expo@56 ships the new eslint-plugin-react-hooks rules at ERROR. Four of them
     // flag deliberate, load-bearing patterns used throughout this app — the `ref.current = state`
     // latest-value mirror, and resetting local state in an effect on a prop change — not bugs. On

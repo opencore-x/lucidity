@@ -3,7 +3,10 @@ import { Host, Button, Image } from '@expo/ui/swift-ui';
 // The system font on purpose, NOT `@/lib/ui/modifiers`' `font` — that one bakes DM Sans into
 // every call, which sends an SF Symbol down `Font.custom` and loses the symbol weight entirely.
 // A symbol takes its stroke from `.system(size:weight:)`, so it needs the unwrapped modifier.
-import { font as systemFont } from '@expo/ui/swift-ui/modifiers';
+import {
+  font as systemFont,
+  accessibilityLabel as labelModifier,
+} from '@expo/ui/swift-ui/modifiers';
 import { buttonStyle, frame, glassEffect } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { ATTENTION_YELLOW } from '@/lib/theme';
@@ -29,6 +32,7 @@ export function HeaderGlassButton({
   systemImage,
   onPress,
   attention = false,
+  accessibilityLabel,
 }: {
   systemImage: React.ComponentProps<typeof Image>['systemName'];
   onPress: () => void;
@@ -39,6 +43,7 @@ export function HeaderGlassButton({
    * being any size, and yellow already means this elsewhere in the app.
    */
   attention?: boolean;
+  accessibilityLabel?: string;
 }) {
   const { colorScheme } = useColorScheme();
   return (
@@ -46,6 +51,7 @@ export function HeaderGlassButton({
       <Button
         onPress={onPress}
         modifiers={[
+          ...(accessibilityLabel ? [labelModifier(accessibilityLabel)] : []),
           buttonStyle('plain'),
           frame({ width: SIZE, height: SIZE }),
           glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' }),

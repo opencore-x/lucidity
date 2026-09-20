@@ -5,6 +5,8 @@ import { CardStore, SyncFailure, type CardStoreRecord } from './card-store';
 import {
   DEFAULT_CARD_PREFERENCES,
   applyStudioCommand,
+  buildHabitHistory,
+  habitContributionSummary,
   type StudioSnapshot,
   type StudioOperation,
   type StudioAcknowledgment,
@@ -73,6 +75,65 @@ function server() {
     },
   };
 }
+
+test('both habit views share offline check-ins and undo after restart; faces are per habit', async () => {
+  const { store, storage } = await setup();
+  const id = randomUUID();
+  const today = initial().today;
+  await store.receive({
+    ...initial(),
+    habits: [
+      {
+        id,
+        name: 'Read',
+        goal: '',
+        color: 'berry',
+        archived: false,
+        createdAt: today + 'T00:00:00Z',
+        updatedAt: today + 'T00:00:00Z',
+        days: [],
+        history: buildHabitHistory([], today),
+      },
+    ],
+  });
+  const check: StudioOperation = {
+    version: 1,
+    id: randomUUID(),
+    command: { type: 'check-in', habitId: id, day: today, checked: true, timeZone: 'UTC' },
+  };
+  await store.enqueue(check);
+  await store.setFace(`habit-contributions:${id}`, 'act', 'glance');
+  await store.setFace('habits', 'glance', 'act');
+  await store.flush(async () => {
+    throw new Error('offline');
+  });
+  const restarted = new CardStore(storage);
+  restarted.setActive(true);
+  await restarted.hydrate();
+  const view = restarted.getSnapshot();
+  assert.deepEqual(view.data!.habits[0]!.days, [today]);
+  assert.equal(habitContributionSummary(view.data!.habits[0]!, today, 'UTC')!.total, 1);
+  assert.equal(view.faces[`habit-contributions:${id}`]!.face, 'act');
+  assert.equal(view.faces.habits!.face, 'glance');
+  assert.equal(view.data!.habits[0]!.color, 'berry');
+  await restarted.enqueue({
+    ...check,
+    id: randomUUID(),
+    command: {
+      ...check.command,
+      type: 'check-in',
+      habitId: id,
+      day: today,
+      timeZone: 'UTC',
+      checked: false,
+    },
+  });
+  assert.deepEqual(restarted.getSnapshot().data!.habits[0]!.days, []);
+  assert.equal(
+    habitContributionSummary(restarted.getSnapshot().data!.habits[0]!, today, 'UTC')!.total,
+    0
+  );
+});
 
 test('a tap updates the view before local persistence, with no premature saved claim', async () => {
   const { store, setGate } = await setup();

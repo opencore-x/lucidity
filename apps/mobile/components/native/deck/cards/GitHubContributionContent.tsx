@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ContributionGrid } from '@/components/card-studio/contribution-grid';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { GitHubContributionDay } from '@lucidity/shared';
 import { FONTS } from '@/lib/fonts';
@@ -66,7 +67,6 @@ export function GitHubContributionContent({ card }: { card: ReturnType<typeof us
   const window = githubCalendarWindow(snapshot.weeks, offset);
   const days = window.weeks.flatMap((week) => week.contributionDays);
   const selected = days.find((day) => day.date === selection?.date) ?? days[days.length - 1];
-  const step = Math.min(23, (width - 20) / 13);
   const month = (date: string) =>
     new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { month: 'short' });
   const firstDate = days[0].date;
@@ -134,48 +134,20 @@ export function GitHubContributionContent({ card }: { card: ReturnType<typeof us
           </Pressable>
         </View>
       </View>
-      <View style={{ flexDirection: 'row' }}>
-        <View
-          style={{ width: 20 }}
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants">
-          {['', 'M', '', 'W', '', 'F', ''].map((label, i) => (
-            <Text key={i} style={[styles.weekday, { height: step, color: colors.muted }]}>
-              {label}
-            </Text>
-          ))}
-        </View>
-        {window.weeks.map((week) => (
-          <View key={week.contributionDays[0].date}>
-            {Array.from({ length: 7 }, (_, weekday) => {
-              const day = week.contributionDays.find(
-                (day) => new Date(`${day.date}T12:00:00Z`).getUTCDay() === weekday
-              );
-              return day ? (
-                <Pressable
-                  key={day.date}
-                  accessibilityRole="button"
-                  accessibilityLabel={githubDayLabel(day)}
-                  accessibilityState={{ selected: selected?.date === day.date }}
-                  onPress={() => setSelection(day)}
-                  style={{ width: step, height: step, padding: 2 }}>
-                  <View
-                    style={{
-                      flex: 1,
-                      borderRadius: 3,
-                      backgroundColor: heatmap[day.contributionLevel],
-                      borderWidth: selected?.date === day.date ? 1.5 : 0,
-                      borderColor: colors.foreground,
-                    }}
-                  />
-                </Pressable>
-              ) : (
-                <View key={weekday} style={{ width: step, height: step }} />
-              );
-            })}
-          </View>
-        ))}
-      </View>
+      <ContributionGrid
+        width={width}
+        weeks={window.weeks.map((week) =>
+          week.contributionDays.map((day) => ({
+            date: day.date,
+            color: heatmap[day.contributionLevel],
+            label: githubDayLabel(day),
+          }))
+        )}
+        selectedDate={selected?.date}
+        onSelect={(date) => setSelection(days.find((day) => day.date === date) ?? null)}
+        foreground={colors.foreground}
+        muted={colors.muted}
+      />
       <Text
         style={[styles.selected, { color: colors.foreground }]}
         accessibilityLiveRegion="polite"
@@ -210,12 +182,6 @@ const styles = StyleSheet.create({
   arrow: { width: 44, height: 36, alignItems: 'center', justifyContent: 'center' },
   arrowText: { fontSize: 25 },
   disabled: { opacity: 0.25 },
-  weekday: {
-    fontFamily: FONTS.regular,
-    fontSize: 10,
-    textAlignVertical: 'center',
-    paddingTop: 3,
-  },
   selected: { fontFamily: FONTS.medium, fontSize: 12, marginTop: 4 },
   footer: { flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'space-between' },
   updated: {

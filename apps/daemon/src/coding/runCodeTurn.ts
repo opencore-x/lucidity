@@ -61,6 +61,9 @@ export interface CodeTurnRequest {
 export interface RunCodeTurnDeps {
   repos: RepoEntry[];
   executor: AgentExecutor;
+  mcp?: import('@lucidity/runtime').ExecutorRunInput['mcp'];
+  /** Record an unattended run's branch before inference so failures remain recoverable. */
+  onWorkspace?: (workspace: { branch: string }) => void;
   onApproval?: import('@lucidity/runtime').ExecutorRunInput['onApproval'];
   /** Serialize + send one wire message to the phone. */
   send: (obj: unknown) => void;
@@ -210,6 +213,7 @@ export async function runCodeTurn(
   // the live checkout and flag movedFrom for the phone's non-blocking notice. The
   // in-place workflow tells the agent to inspect that branch before editing and
   // committing; it must not switch branches to match stale phone state.
+  deps.onWorkspace?.({ branch: ws.branch });
   const movedFrom =
     ws.mode === 'in-place' &&
     req.expectedBranch &&
@@ -313,6 +317,7 @@ export async function runCodeTurn(
       images: req.images,
       cwd: ws.path,
       permissionMode: 'auto',
+      mcp: deps.mcp,
       model,
       effort,
       resume,

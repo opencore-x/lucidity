@@ -15,6 +15,8 @@ import {
 import { TurnLogStore } from '../turnLog.js';
 import { createAttentionPublisher } from '../attention.js';
 import { AgentControls } from '../agentControls.js';
+import { AutomationService } from '../automations/service.js';
+import { AutomationStore } from '../automations/store.js';
 
 // A shared turn-log store on a throwaway dir. Most tests inject their own `send`, which
 // bypasses the WAL entirely, so this stays empty for them; the `pull` tests build their
@@ -178,6 +180,48 @@ test('recording requests return a transcript without invoking the agent, with ca
     false,
   );
   assert.equal(deps.inFlight!.has(rid(962)), false);
+});
+
+test('phone automation reads and actions use the same durable service as the local gateway', async (t) => {
+  const { deps, sent } = harness();
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-room-automations-'));
+  const service = new AutomationService({
+    store: new AutomationStore(dir),
+    validateRepo: () => {},
+    saveGuidance: async () => {},
+    connections: () => ({ figma: false, pinterest: false }),
+    scheduledWork: () => true,
+    execute: async () => ({ summary: 'Finished' }),
+  });
+  t.after(async () => {
+    await service.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  deps.automations = service;
+  await dispatchRequest(
+    JSON.stringify({ id: rid(950), kind: 'getAutomations' }),
+    deps,
+  );
+  assert.equal((sent.at(-1) as { kind: string }).kind, 'automations');
+  await dispatchRequest(
+    JSON.stringify({
+      id: rid(951),
+      kind: 'automation',
+      command: {
+        action: 'save',
+        input: {
+          repoId: 'repo',
+          pinterestUrl: 'https://www.pinterest.com/you/board/',
+          figmaUrl: 'https://www.figma.com/design/abc/Deck',
+          brief: 'Design cards',
+          schedule: { timezone: 'Asia/Kolkata' },
+        },
+      },
+    }),
+    deps,
+  );
+  assert.equal(service.snapshot().jobs.length, 1);
+  assert.equal((sent.at(-1) as { requestId: string }).requestId, rid(951));
 });
 
 test('ask (stream) → delta events then a done event', async () => {
@@ -656,7 +700,13 @@ test('conduct → routes to the conductHandler with phase, prompt, and plan', as
   const seen: unknown[] = [];
   deps.conductHandler = async (req) => void seen.push(req);
   await dispatchRequest(
-    JSON.stringify({ id: rid(21), kind: 'conduct', repoId: 'r', phase: 'plan', prompt: 'ship it' }),
+    JSON.stringify({
+      id: rid(21),
+      kind: 'conduct',
+      repoId: 'r',
+      phase: 'plan',
+      prompt: 'ship it',
+    }),
     deps,
   );
   assert.deepEqual(seen, [
@@ -699,7 +749,13 @@ test('conduct → errors cleanly when the conductor is not enabled', async () =>
   const { deps, sent } = harness();
   deps.conductHandler = undefined;
   await dispatchRequest(
-    JSON.stringify({ id: rid(22), kind: 'conduct', repoId: 'r', phase: 'plan', prompt: 'x' }),
+    JSON.stringify({
+      id: rid(22),
+      kind: 'conduct',
+      repoId: 'r',
+      phase: 'plan',
+      prompt: 'x',
+    }),
     deps,
   );
   assert.equal(sent.length, 1);
@@ -1002,32 +1058,71 @@ test('attention → a failed compose keeps the cached board rather than nulling 
 // no 'close' behind it, and reconnection hung off 'close' alone. These pin the rule that decides
 // whether to dial again, so a dead-but-healthy daemon can't come back.
 test('needsRedial → dials when there is no socket at all', () => {
-  assert.equal(needsRedial({ stopped: false, readyState: undefined, reconnectPending: false }), true);
+  assert.equal(
+    needsRedial({
+      stopped: false,
+      readyState: undefined,
+      reconnectPending: false,
+    }),
+    true,
+  );
 });
 
 test('needsRedial → dials when the socket is closed or closing', () => {
   for (const readyState of [WebSocket.CLOSING, WebSocket.CLOSED]) {
-    assert.equal(needsRedial({ stopped: false, readyState, reconnectPending: false }), true);
+    assert.equal(
+      needsRedial({ stopped: false, readyState, reconnectPending: false }),
+      true,
+    );
   }
 });
 
 test('needsRedial → leaves a live or dialing socket alone', () => {
   for (const readyState of [WebSocket.OPEN, WebSocket.CONNECTING]) {
-    assert.equal(needsRedial({ stopped: false, readyState, reconnectPending: false }), false);
+    assert.equal(
+      needsRedial({ stopped: false, readyState, reconnectPending: false }),
+      false,
+    );
   }
 });
 
 test('needsRedial → never double-dials or fights a stopped client', () => {
-  assert.equal(needsRedial({ stopped: false, readyState: undefined, reconnectPending: true }), false);
-  assert.equal(needsRedial({ stopped: true, readyState: undefined, reconnectPending: false }), false);
+  assert.equal(
+    needsRedial({
+      stopped: false,
+      readyState: undefined,
+      reconnectPending: true,
+    }),
+    false,
+  );
+  assert.equal(
+    needsRedial({
+      stopped: true,
+      readyState: undefined,
+      reconnectPending: false,
+    }),
+    false,
+  );
 });
 
 test('cancel reaches a provider-owned worker without queuing behind its conductor', async () => {
   const { AgentControls } = await import('../agentControls.js');
   const { deps } = harness();
   const cancelled: string[] = [];
-  deps.controls = new AgentControls([{ name: 'worker-provider', run: async () => ({ text: '' }), interrupt: async (id) => { cancelled.push(id); return true; } }]);
-  await dispatchRequest(JSON.stringify({ id: rid(900), kind: 'cancel', targetId: rid(901) }), deps);
+  deps.controls = new AgentControls([
+    {
+      name: 'worker-provider',
+      run: async () => ({ text: '' }),
+      interrupt: async (id) => {
+        cancelled.push(id);
+        return true;
+      },
+    },
+  ]);
+  await dispatchRequest(
+    JSON.stringify({ id: rid(900), kind: 'cancel', targetId: rid(901) }),
+    deps,
+  );
   assert.deepEqual(cancelled, [rid(901)]);
 });
 
@@ -1063,21 +1158,50 @@ test('an accepted coding request is never executed twice across a reconnect', as
 test('the daemon refuses unready provider work even if a client bypasses its UI gate', async () => {
   const { deps, sent } = harness();
   let runs = 0;
-  deps.codeHandler = async () => { runs++; };
+  deps.codeHandler = async () => {
+    runs++;
+  };
   deps.runtime = () => ({
-    protocol: 1, features: ['code'], permissions: ['coding'],
+    protocol: 1,
+    features: ['code'],
+    permissions: ['coding'],
     defaults: { chat: 'claude', code: 'codex' },
     providers: {
-      claude: { auth: 'login_required', allowance: 'unknown', problem: 'login' },
-      codex: { auth: 'authenticated', allowance: 'exhausted', problem: 'allowance' },
+      claude: {
+        auth: 'login_required',
+        allowance: 'unknown',
+        problem: 'login',
+      },
+      codex: {
+        auth: 'authenticated',
+        allowance: 'exhausted',
+        problem: 'allowance',
+      },
     },
   });
-  await dispatchRequest(JSON.stringify({ id: rid(1001), kind: 'code', repoId: 'repo', prompt: 'edit fixture' }), deps);
+  await dispatchRequest(
+    JSON.stringify({
+      id: rid(1001),
+      kind: 'code',
+      repoId: 'repo',
+      prompt: 'edit fixture',
+    }),
+    deps,
+  );
   assert.equal(runs, 0);
   assert.match(JSON.stringify(sent), /Codex allowance/);
   sent.length = 0;
   // Legacy handles are Claude even when the current coding default is Codex.
-  await dispatchRequest(JSON.stringify({ id: rid(1002), kind: 'code', repoId: 'repo', prompt: 'continue', resume: 'legacy-session' }), deps);
+  await dispatchRequest(
+    JSON.stringify({
+      id: rid(1002),
+      kind: 'code',
+      repoId: 'repo',
+      prompt: 'continue',
+      resume: 'legacy-session',
+    }),
+    deps,
+  );
   assert.equal(runs, 0);
   assert.match(JSON.stringify(sent), /Claude needs sign-in/);
 });

@@ -1,0 +1,1 @@
+ALTER TABLE "habits" ADD COLUMN "color" varchar(16) DEFAULT (ARRAY['green', 'amber', 'berry', 'blue', 'coral', 'teal'])[1 + floor(random() * 6)::int] NOT NULL;

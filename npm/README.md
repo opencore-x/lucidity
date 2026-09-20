@@ -9,7 +9,7 @@ on your machine for scheduled briefings and interactive chat.
 Requires Node.js 22 or newer.
 
 ```sh
-npm install -g @opencorelabs/lucidity@0.3.0
+npm install -g @opencorelabs/lucidity@0.4.0
 lucidity setup
 ```
 
@@ -113,6 +113,8 @@ package; third-party dependencies retain their own licenses.
 From the repository root, install workspace dependencies and run:
 
 ```sh
+# On Apple Silicon macOS, build speech support for the public release first:
+npm run build:speech --prefix apps/daemon
 npm run pack:npm
 npm run verify:npm
 npm run verify:npm -- --local
@@ -121,8 +123,13 @@ npm run verify:npm -- --local
 This builds the agent and its workspace dependencies, vendors the internal
 libraries as local file dependencies with a private Zod 3 copy for MCP, writes the publishable archive to `dist/npm/`, and verifies the CLI
 and MCP server from isolated global and local installations. Publish that
-archive with `npm publish dist/npm/opencorelabs-lucidity-0.3.0.tgz --access public`.
+archive with `npm publish dist/npm/opencorelabs-lucidity-0.4.0.tgz --access public`.
 The private workspace packages do not need separate npm publications.
+
+When the speech helper has been built, the archive includes its executable,
+corresponding Swift source, pinned FluidAudio dependency and third-party notices.
+The helper runs only on Apple Silicon macOS; other platforms retain the regular CLI
+and MCP experience. The install verifier checks its startup without downloading models.
 
 The package workflow globally and locally installs the same archive on Windows, macOS, and Linux using
 Node.js 22. It verifies CLI/imports, platform-specific provider binaries (and absence

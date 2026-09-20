@@ -1,0 +1,54 @@
+---
+name: lucidity-automations
+description: Create, trial, schedule, review, revise, and troubleshoot Lucidity automations shared with the mobile app. Use when someone wants recurring work on their paired computer, asks about Lucidity jobs or run history, or wants a UI designer, briefing, notes review, or custom research automation.
+---
+
+# Lucidity automations
+
+Use Lucidity's `get_automations`, `get_automation_run`, and `manage_automation` MCP tools. They operate on the same jobs shown in the app's Automations screen. This skill supplies a workflow; it does not add permissions or start a separate scheduler.
+
+## Establish the job
+
+1. Read `get_automations`. Identify the computer, existing jobs, supported sources, connection configuration, and any relevant failures. Reuse the intended job instead of creating a duplicate. Connection flags indicate configuration, not verified authentication.
+2. Turn the user's idea into a concise name and instructions describing the goal, sources, and useful output. Ask only for missing details that affect execution: source/destination links, project when needed, or schedule/timezone. Honor decisions and authorization already provided.
+3. Choose the workflow:
+   - `agent`: read selected `tasks`, `journal`, `notes`, `repository`, or `web` sources and save a Markdown result. Templates are `custom`, `daily-briefing`, `weekly-plan`, `notes-review`. Notes needs a connected folder; repository needs an available `repoId`. This workflow proposes changes; it cannot apply external writes.
+   - `ui-designer`: create reviewable native Figma proposals from a product brief and destination `figmaUrl`. `pinterestUrl` and `repoId` are optional. Derive product rules from the brief and saved guidance; do not assume Lucidity cards, dimensions, or a particular aesthetic for other users.
+4. Save using `manage_automation` with `action=save`. New drafts use `enabled=false`; use `frequency=manual` when no recurring schedule was requested. Include an IANA timezone. Supported schedules: manual, daily, weekdays, weekly, or intervals of 1/2/3/4/6/8/12 hours. Explain that jobs run on the named computer while it is awake and connected. `catchUp=skip` is the default; `once` coalesces missed work into one run.
+
+Minimal general input (inside `command: {action: "save", input: ...}`):
+
+```json
+{
+  "workflow": "agent",
+  "template": "daily-briefing",
+  "name": "Morning priorities",
+  "brief": "Review my tasks and prepare a concise morning plan with source task links. Propose changes without modifying tasks.",
+  "sources": ["tasks"],
+  "reviewRequired": true,
+  "enabled": false,
+  "schedule": {"frequency": "daily", "time": "09:00", "timezone": "Asia/Kolkata"}
+}
+```
+
+Use the user's timezone rather than copying the example. Save provider/model and sensible `timeoutMinutes` / `maxToolCalls` limits. These bounds are not guaranteed spending caps.
+
+## Trial, review, and schedule
+
+- `run` starts asynchronously and returns a durable run ID. Inspect `get_automation_run` until it finishes, using bounded polling. Report **started** while it is running; report success only from the completed record.
+- The UI designer automatically studies available Pinterest images in small vision batches before generation. It keeps per-image observations in private per-job memory, reuses unchanged image analysis, and groups distinct visual families. `referenceStudy` reports the current feed coverage, observations and source links. Inferred visual evidence is used automatically; it is not a claim that the user approved every property in every pin. Explicit preferences and product rules take precedence. A public feed is a bounded recent sample, never proof that the whole board was studied.
+- `stage=taste` additionally proposes human-readable guidance without writing designs. Review drafts and use `save-guidance` when the user accepts them. This saves explicit project/automation guidance; the automatic reference-memory step does not depend on manually accepting a taste draft. Guidance is saved in the job, or `docs/taste.md` and `docs/design.md` when a repo is selected. Repo guidance should be reviewed and committed for other worktrees to receive it.
+- `stage=design` creates Figma proposals, then a separate read-only reviewer inspects screenshots against learned references and the brief. One bounded repair and re-review are allowed. Inspect `critiques` along with node links and the saved summary. A failed review stays failed and retains created artifacts. `revise` records user feedback and starts a linked revision; previous output remains available.
+- General reports and failures can be `acknowledge`d to clear attention while preserving their status/history. Do not hide a failure by calling it completed.
+- Enable the agreed recurring schedule with `enable`. Do not require a second confirmation if the user already authorized it. Pause with `enabled=false`, or `enabled=true` plus a future `pausedUntil` for a temporary pause.
+- A design `review` approval requires a real `directionId`. `implement` additionally needs a selected repository and creates a dedicated coding branch, requesting a draft PR. Only do this when implementation is in the user's scope. Design approval alone does not authorize merging or deployment.
+
+## Recover and explain
+
+Read saved jobs/runs after an uncertain mutation before retrying. Runs cannot overlap within one job. Restarts mark unfinished work interrupted, and cancellation preserves existing external edits. Inspect those edits before repeating a write.
+
+If tools are absent, run `lucidity setup-mcp` on the computer, then reconnect the coding client. The daemon must be running locally for these MCP tools. Lucid's companion chat needs the separate **Automations** capability; task access alone does not grant it. Code chat supplies the tools directly. Figma setup for Codex is `lucidity setup-design`; other authenticated transports are configured locally, never by committing credentials.
+
+CLI fallback: `lucidity automations list`, `get <run-id>`, or `command <json-file>` use the same service. An OS crontab, GitHub workflow, or client-local scheduled task is not a Lucidity automation and will not appear in the app.
+
+Finish with the saved name/ID, actual result or blocker, schedule state and next run, and where to review it. Never claim a job exists, a source was read, or a design was created without tool evidence.

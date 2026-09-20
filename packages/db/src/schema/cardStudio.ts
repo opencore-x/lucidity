@@ -46,6 +46,12 @@ export const habits = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     name: varchar('name', { length: 80 }).notNull(),
     goal: varchar('goal', { length: 80 }).notNull().default(''),
+    icon: varchar('icon', { length: 24 }).notNull().default('check'),
+    color: varchar('color', { length: 16 })
+      .notNull()
+      .default(
+        sql`(ARRAY['green', 'amber', 'berry', 'blue', 'coral', 'teal'])[1 + floor(random() * 6)::int]`
+      ),
     archived: boolean('archived').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -70,7 +76,9 @@ export const focusSessions = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
+    taskId: uuid('task_id').references(() => tasks.id, {
+      onDelete: 'set null',
+    }),
     taskTitle: varchar('task_title', { length: 500 }),
     durationSeconds: integer('duration_seconds').notNull(),
     elapsedSeconds: integer('elapsed_seconds').notNull().default(0),

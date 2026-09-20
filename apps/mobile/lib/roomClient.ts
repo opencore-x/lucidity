@@ -10,6 +10,9 @@ import {
   validatedCardSegments,
   type ComputerPresence,
   type ComputerProvider,
+  AutomationSnapshotSchema,
+  type AutomationSnapshot,
+  type AutomationCommand,
 } from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
 import type {
@@ -38,7 +41,12 @@ function readAttentionBoards(value: unknown): AttentionBoardEntry[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((board) => {
     if (!board || typeof board !== 'object') return [];
-    const entry = board as { label?: unknown; text?: unknown; taskId?: unknown; segments?: unknown };
+    const entry = board as {
+      label?: unknown;
+      text?: unknown;
+      taskId?: unknown;
+      segments?: unknown;
+    };
     if (typeof entry.text !== 'string' || !entry.text) return [];
     const segments = validatedCardSegments(entry.text, entry.segments);
     return [
@@ -177,6 +185,7 @@ export interface RoomSnapshot {
 }
 
 export interface AskCallbacks {
+  onAutomations?: (snapshot: AutomationSnapshot) => void;
   onQueueState?: (state: 'queued' | 'running', seq?: number) => void;
   onControl?: (result: { accepted: boolean; message?: string }) => void;
   onModels?: (models: AgentModelOption[]) => void;
@@ -243,9 +252,7 @@ export interface AskCallbacks {
   onVoiceDiag?: (ack: { written: boolean; path?: string }) => void;
   /** Reply to an `attention` pull (#320). Null when the daemon has nothing and couldn't
    *  compose — keep whatever is cached rather than clearing the Deck. */
-  onAttention?: (
-    reply: { boards: AttentionBoardEntry[]; writtenAt: string } | null
-  ) => void;
+  onAttention?: (reply: { boards: AttentionBoardEntry[]; writtenAt: string } | null) => void;
   /** The conductor produced (or, on a `run`, re-emitted with a parentTaskId) a fan-out plan.
    *  Subscribe each worker's stream here via {@link RoomClient.subscribeWorker}. */
   onFleetPlan?: (plan: FleetPlan) => void;
@@ -387,6 +394,7 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
       k === 'prs' ||
       k === 'config' ||
       k === 'transcription' ||
+      k === 'automations' ||
       k === 'incident' ||
       k === 'attention')
   ) {
@@ -1173,7 +1181,36 @@ export class LucidRoomClient {
     );
   }
 
-  /** Read the daemon's current config for the Computer Settings screen. */
+  /** Read durable jobs and results from the paired computer. */
+  automations(
+    options: { jobId?: string; runId?: string; before?: string; limit?: number } = {}
+  ): Promise<AutomationSnapshot> {
+    return this.automationRequest({ kind: 'getAutomations', ...options });
+  }
+
+  manageAutomation(command: AutomationCommand): Promise<AutomationSnapshot> {
+    return this.automationRequest({ kind: 'automation', command });
+  }
+
+  private automationRequest(request: {
+    kind: string;
+    [key: string]: unknown;
+  }): Promise<AutomationSnapshot> {
+    return new Promise((resolve, reject) => {
+      this.enqueue(request, {
+        onDelta: () => {},
+        onDone: () => {},
+        onError: (message) => reject(new Error(message)),
+        onAutomations: (snapshot) => {
+          const parsed = AutomationSnapshotSchema.safeParse(snapshot);
+          if (parsed.success) resolve(parsed.data);
+          else reject(new Error('Update Lucidity to read these automation results.'));
+        },
+      });
+    });
+  }
+
+  /** Read the daemon's current config for the Daemon Settings screen (buffered reply). */
   getConfig(cb: AskCallbacks['onConfig'], onError?: (m: string) => void): void {
     this.enqueue(
       { kind: 'getConfig' },
@@ -1607,6 +1644,8 @@ export class LucidRoomClient {
       cb.onRepos?.(resp.repos);
     } else if (resp.kind === 'prs') {
       cb.onPrs?.({ branch: resp.branch, prs: resp.prs, error: resp.error });
+    } else if (resp.kind === 'automations') {
+      cb.onAutomations?.(resp.snapshot);
     } else if (resp.kind === 'config') {
       const r = resp as ConfigResponse;
       cb.onConfig?.(r.config, {

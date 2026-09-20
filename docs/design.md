@@ -1,0 +1,85 @@
+# Lucidity design guidance
+
+Read `docs/taste.md` for aesthetic preferences and `docs/mobile-task-handoff.md`
+for current product decisions. The ongoing Deck parent is #320; the GitHub card
+and Card Studio are already implemented.
+
+## Dashboard Deck
+
+- Lucidity is a LifeOS: new concepts may cover hobbies, relationships, learning,
+  wellbeing, home, food, culture, money, travel or everyday logistics. Choose a
+  useful piece of information or action for each card instead of using one timer
+  template for every topic. The owner has explicitly granted topic freedom.
+- Cards have a 3:4 portrait aspect ratio (width:height) and page horizontally with pagination outside the card.
+- Keep card actions and the information affordance inside each card.
+- Retain Glance/Act flipping, state preservation, and Reduced Motion behavior.
+- Card Studio has one gallery. Browsing does not change the user's installed
+  cards or saved style. Add, remove, style selection, and undo must remain clear.
+- Use native typography, respect large text, keep accessible touch targets,
+  and check both iOS and Android as well as both themes.
+- Designs must include meaningful content, empty/loading/error states where
+  relevant, and realistic information density. Never invent live user data.
+- A Figma proposal is a design artifact. New working cards require implementation,
+  testing, and release before they appear in Card Studio.
+
+## Agent workflow
+
+### Current habit refinement
+
+The owner requested simple habit creation and automatically randomised graph
+colours after approving the three LifeOS concepts. Assign a colour once at
+creation and persist it across visits, edits and devices. A readable curated
+palette is preferable to arbitrary RGB values; randomness need not make every
+habit's colour unique. The user's reference is linked in `docs/taste.md`.
+
+Use a multi-month contribution grid, with seven weekday rows and week columns,
+rather than a monthly numbered calendar. Present honest logging statistics with
+their period stated. Existing habits store binary check-ins; do not imply that
+cell intensity measures a quantity which has not been recorded. Unlogged days
+are not evidence of failure. Future days and days before creation are unavailable.
+
+The 21 September refinement explicitly reuses the existing coded GitHub front:
+small habit icon/name header, prominent lifetime count and start date, a 13-week
+range, the same roomy rounded contribution squares, and selected-day detail.
+Remove completion rate and longest streak from this face. Keep binary logged /
+not-logged colours; GitHub's activity intensity is not habit data.
+
+The first creation form should need only a name, with an optional goal. Logging
+today should offer an undo after success. Reuse the Deck footer's compact primary
+capsule, separate horizontal flip icon and circled info icon, with accessible
+44–48 point targets. The owner permits coloured actions rather than mandatory black.
+Flipping retains the current editor in the same card: name, optional goal, colour
+picker and an optional habit icon picker. A manual colour or icon choice takes
+effect only when saved. Keep unsaved drafts across flips; do not silently discard edits.
+Accessible history should support day-level review; tiny visualisation cells
+must not be the only way to interact.
+App implementation is now authorized and lives in the separate Habit contributions
+Card Studio choice. Keep the existing Daily rhythm card alongside it, sharing the
+same habits and check-ins. Preserve the earlier Figma studies as design history.
+
+### General workflow
+
+Before UI work, read this file and `taste.md`. Preserve the Deck's geometry,
+navigation, action semantics and accessibility requirements. Existing components
+are reuse candidates; their current colours, surfaces and compositions are not a
+mandatory visual template for new card explorations. Custom visual treatments of
+charts, controls and surfaces must retain understandable states and usable targets.
+
+Use editable Figma frames, auto layout, variables and components. Create dated
+exploration pages in the configured file and retain earlier proposals for comparison.
+Start with one focused style study and inspect its screenshot against the specific
+reference cues before spending the run budget on many variants. Expand states and
+theme coverage after the direction is useful; record missing coverage explicitly.
+Reserve time and tool calls to return real node links and a complete result.
+
+The original LifeOS exploration compared three main card faces; the owner has
+approved that set. Follow the current habit refinement above for the next run.
+Explicitly record deferred Act faces, alternate themes and secondary states.
+Preserve 3:4 dimensions and in-card actions; concept approval alone does not make
+a proposal ready for implementation. An automated visual check is evidence,
+never owner approval.
+
+Store run-specific feedback and links in Lucidity's automation history. Confirmed
+guidance edits are reviewed in git and committed so other checkouts can use them.
+Implementation runs use a dedicated branch and draft PR; publishing and merging
+are separate actions.

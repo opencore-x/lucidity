@@ -1,5 +1,6 @@
 import { before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { Hono } from 'hono';
 import { uuidv7 } from 'uuidv7';
 import {
@@ -8,6 +9,8 @@ import {
   shiftStudioDate,
   StudioSnapshotSchema,
   WeeklyReviewSchema,
+  HabitColorSchema,
+  habitContributionSummary,
 } from '@lucidity/shared';
 import { as, ALICE, BOB, hasDb, setTestEnv, resetDatabase } from '../test/harness.js';
 import { isAppError } from '../lib/errors.js';
@@ -42,6 +45,173 @@ describe(
     );
     const root = '/api/card-studio';
 
+    test('older mobile builds can read and sync without removing the new card from other devices', async () => {
+      const alice = as(app, ALICE);
+      const op = {
+        version: 1,
+        id: uuidv7(),
+        command: { type: 'preferences', changes: [{ type: 'add', id: 'habit-contributions' }] },
+      };
+      const current = await alice('POST', root + '/sync?habitContributions=1', op);
+      assert.ok(current.body.preferences.order.includes('habit-contributions'));
+      const legacy = await alice('GET', root);
+      assert.ok(!legacy.body.preferences.order.includes('habit-contributions'));
+      assert.ok(!('habit-contributions' in legacy.body.preferences.styles));
+      const retry = await alice('POST', root + '/sync', op);
+      assert.ok(!retry.body.preferences.order.includes('habit-contributions'));
+      await alice('PATCH', root + '/preferences', { type: 'add', id: 'habits' });
+      const updated = await alice('GET', root + '?habitContributions=1');
+      assert.ok(updated.body.preferences.order.includes('habit-contributions'));
+      assert.ok(updated.body.preferences.order.includes('habits'));
+      const olderWrite = await alice('POST', root + '/sync', {
+        ...op,
+        id: uuidv7(),
+        command: {
+          type: 'preferences',
+          changes: [{ type: 'style', id: 'habits', style: 'glance' }],
+        },
+      });
+      assert.ok(!olderWrite.body.preferences.order.includes('habit-contributions'));
+      assert.ok(
+        (await alice('GET', root + '?habitContributions=1')).body.preferences.order.includes(
+          'habit-contributions'
+        )
+      );
+    });
+
+    test('the colour migration assigns existing habits once without changing check-ins', async () => {
+      const alice = as(app, ALICE);
+      const created = await alice('POST', root + '/habits', {
+        name: 'Existing habit',
+        goal: 'Keep this goal',
+      });
+      const day = studioLocalDate(new Date(), 'UTC');
+      await db.insert(schema.habitCheckIns).values({ habitId: created.body.id, day });
+      // Reproduce the exact pre-migration shape in this disposable test database.
+      await db.execute(schema.sql`ALTER TABLE habits DROP COLUMN color`);
+      await db.execute(
+        schema.sql.raw(
+          readFileSync(
+            new URL(
+              '../../../../packages/db/drizzle/0042_habit_contribution_colors.sql',
+              import.meta.url
+            ),
+            'utf8'
+          )
+        )
+      );
+      const migrated = (await alice('GET', root)).body.habits[0];
+      assert.ok(HabitColorSchema.safeParse(migrated.color).success);
+      assert.equal(migrated.goal, 'Keep this goal');
+      assert.deepEqual(migrated.days, [day]);
+      assert.equal((await alice('GET', root)).body.habits[0].color, migrated.color);
+    });
+
+    test('new and existing habit cards share records, persistent colours and complete lifetime statistics', async () => {
+      const alice = as(app, ALICE),
+        bob = as(app, BOB);
+      const created = await alice('POST', root + '/habits', {
+        name: 'Guitar',
+        goal: 'A little music',
+      });
+      assert.equal(created.status, 201);
+      const id = created.body.id;
+      const color = created.body.color;
+      assert.ok(HabitColorSchema.safeParse(color).success);
+      const today = studioLocalDate(new Date(), 'UTC');
+      // Seed real old history: the original view still reports only its last 90 days.
+      await db
+        .update(schema.habits)
+        .set({
+          createdAt: new Date(shiftStudioDate(today, -110) + 'T00:00:00Z'),
+        })
+        .where(schema.eq(schema.habits.id, id));
+      await db.insert(schema.habitCheckIns).values(
+        Array.from({ length: 105 }, (_, i) => ({
+          habitId: id,
+          day: shiftStudioDate(today, i - 104),
+        }))
+      );
+      const first = StudioSnapshotSchema.parse((await alice('GET', root + '?timeZone=UTC')).body);
+      const h = first.habits[0]!;
+      assert.equal(h.color, color);
+      assert.equal(h.days.length, 90);
+      assert.equal(h.history!.days.length, 91);
+      assert.equal(habitContributionSummary(h, today, 'UTC')!.total, 105);
+      assert.equal(habitContributionSummary(h, today, 'UTC')!.longest, 105);
+      await alice('PATCH', root + `/habits/${id}`, { name: 'Music' });
+      const renamed = (await alice('GET', root)).body.habits[0];
+      assert.equal(renamed.color, color, 'renaming never rerolls the colour');
+      assert.equal(renamed.goal, 'A little music', 'partial edits preserve the existing goal');
+      assert.equal(
+        (await alice('PATCH', root + `/habits/${id}`, { color: 'teal' })).body.color,
+        'teal'
+      );
+      assert.equal(
+        (await alice('PATCH', root + `/habits/${id}`, { color: '#123456' })).status,
+        400
+      );
+      assert.equal((await bob('PATCH', root + `/habits/${id}`, { color: 'blue' })).status, 404);
+      assert.deepEqual((await bob('GET', root)).body.habits, []);
+      await alice('PATCH', root + '/preferences', {
+        type: 'add',
+        id: 'habits',
+      });
+      await alice('PATCH', root + '/preferences', {
+        type: 'add',
+        id: 'habit-contributions',
+      });
+      await alice('PATCH', root + '/preferences', {
+        type: 'remove',
+        id: 'habit-contributions',
+      });
+      const final = (await alice('GET', root)).body;
+      assert.ok(final.preferences.order.includes('habits'));
+      assert.equal(final.habits[0].color, 'teal');
+      assert.equal(final.habits[0].history.totalBefore, 14);
+    });
+
+    test('habit icons default for existing records, persist through partial edits, and respect ownership', async () => {
+      const alice = as(app, ALICE),
+        bob = as(app, BOB);
+      const created = await alice('POST', root + '/habits', { name: 'Read', color: 'amber' });
+      assert.equal(created.status, 201);
+      assert.equal(created.body.icon, 'check', 'older clients can still create habits');
+      const path = root + `/habits/${created.body.id}`;
+      const day = studioLocalDate(new Date(), 'UTC');
+      await alice('PUT', path + '/check-in', { day, timeZone: 'UTC', checked: true });
+      await db.execute(schema.sql`ALTER TABLE habits DROP COLUMN icon`);
+      await db.execute(
+        schema.sql.raw(
+          readFileSync(
+            new URL('../../../../packages/db/drizzle/0043_habit_icons.sql', import.meta.url),
+            'utf8'
+          )
+        )
+      );
+      const migrated = (await alice('GET', root + '?timeZone=UTC')).body.habits[0];
+      assert.equal(migrated.icon, 'check');
+      assert.equal(migrated.color, 'amber');
+      assert.deepEqual(migrated.days, [day]);
+      assert.equal((await alice('PATCH', path, { icon: 'book' })).body.icon, 'book');
+      await alice('PATCH', path, { name: 'Read daily', color: 'teal', archived: true });
+      await alice('PATCH', path, { archived: false });
+      const updated = (await alice('GET', root + '?timeZone=UTC')).body.habits[0];
+      assert.equal(updated.icon, 'book', 'partial updates from old clients preserve the icon');
+      assert.equal(updated.color, 'teal');
+      assert.deepEqual(updated.days, [day]);
+      assert.equal(
+        (await alice('PATCH', path, { icon: 'https://example.com/icon.svg' })).status,
+        400
+      );
+      assert.equal((await bob('PATCH', path, { icon: 'guitar' })).status, 404);
+      assert.equal((await alice('GET', root)).body.habits[0].icon, 'book');
+      assert.equal(
+        (await alice('POST', root + '/habits', { name: 'Walk', icon: 'walk' })).body.icon,
+        'walk'
+      );
+    });
+
     test('durable preference retries are atomic, isolated, and never reapply an old edit', async () => {
       const alice = as(app, ALICE),
         bob = as(app, BOB);
@@ -68,7 +238,10 @@ describe(
       const next = {
         version: 1,
         id: uuidv7(),
-        command: { type: 'preferences', changes: [{ type: 'remove', id: 'habits' }] },
+        command: {
+          type: 'preferences',
+          changes: [{ type: 'remove', id: 'habits' }],
+        },
       };
       assert.equal((await alice('POST', root + '/sync', next)).status, 200);
       assert.equal((await alice('POST', root + '/sync', op)).status, 200);
@@ -129,11 +302,20 @@ describe(
       const taskId = uuidv7();
       await db.insert(schema.tasks).values({ id: taskId, userId: BOB.id, title: 'Private task' });
       const alice = as(app, ALICE);
-      const denied = await alice('POST', root + '/focus', { id: uuidv7(), minutes: 25, taskId });
+      const denied = await alice('POST', root + '/focus', {
+        id: uuidv7(),
+        minutes: 25,
+        taskId,
+      });
       assert.ok(denied.status === 403 || denied.status === 404);
       assert.equal((await alice('GET', root)).body.focus.active, null);
       assert.equal(
-        (await alice('PATCH', root + '/preferences', { type: 'add', id: 'unknown' })).status,
+        (
+          await alice('PATCH', root + '/preferences', {
+            type: 'add',
+            id: 'unknown',
+          })
+        ).status,
         400
       );
     });

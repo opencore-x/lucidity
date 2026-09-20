@@ -157,3 +157,18 @@ test('with no tools at all, there is no importance instruction to follow', () =>
   const note = buildChatToolsNote('Ankit', false);
   assert.doesNotMatch(note, /says something is important/);
 });
+
+test('automation chat capability explains real jobs independently of task access', () => {
+  const note = buildChatToolsNote('Ankit', true, {
+    tasks: false,
+    memory: false,
+    automations: true,
+  });
+  assert.match(note, /manage saved Lucidity automations/);
+  assert.match(note, /get_automations/);
+  assert.doesNotMatch(note, /creating, updating, completing, and deleting/);
+  assert.doesNotMatch(
+    buildChatToolsNote('Ankit', true, { tasks: true, memory: false }),
+    /manage saved Lucidity automations/,
+  );
+});

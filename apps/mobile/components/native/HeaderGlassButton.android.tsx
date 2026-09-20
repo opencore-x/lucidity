@@ -22,10 +22,12 @@ export function HeaderGlassButton({
   systemImage,
   onPress,
   attention = false,
+  accessibilityLabel,
 }: {
   systemImage: string;
   onPress: () => void;
   attention?: boolean;
+  accessibilityLabel?: string;
 }) {
   const { colorScheme } = useColorScheme();
   const dark = colorScheme === 'dark';
@@ -33,6 +35,7 @@ export function HeaderGlassButton({
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       android_ripple={{
         color: dark ? '#FFFFFF22' : '#00000018',
         borderless: true,

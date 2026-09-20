@@ -2,6 +2,11 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+For UI or Deck design work, read `docs/taste.md` and `docs/design.md`. Treat
+unconfirmed taste hypotheses as hypotheses. Use Lucidity's automation tools to
+read saved runs and feedback before continuing a design from another client.
+See `docs/deck-designer.md` for setup and the review workflow.
+
 ## Project Overview
 
 Lucidity is a task management app built as a pnpm monorepo with Turborepo. It consists of a Hono REST API, an Expo React Native mobile app, a shared types/validation package, a Drizzle database package, and an MCP server for Claude integration.
@@ -125,6 +130,14 @@ Each bundle records every stage transform, so a lost word can be pinned to the s
 New captures are surfaced at session start by `.claude/hooks/voice-diag-digest.sh`. Full design + phasing (auto-capture is a later step) in `.claude/HANDOFF-voice-diagnostics.md`.
 
 ## Gotchas
+
+**A local phone build still uses the hosted Lucid relay.** `EXPO_PUBLIC_API_URL`
+selects REST requests, while `useLucidAsk` deliberately calls
+`roomWsUrl(PROD_API_URL, deviceId)`. Repointing the daemon to localhost disconnects
+it from the phone even when local API health and an observer probe pass. Keep the
+daemon on the hosted relay for local mobile testing and verify its advertised
+features through that relay. The earlier env-store comment incorrectly described
+the room as following the build's REST target.
 
 Traps that have each cost real debugging time. They share a shape: the code looks
 correct, typecheck and lint pass, and the symptom points somewhere else entirely. Read

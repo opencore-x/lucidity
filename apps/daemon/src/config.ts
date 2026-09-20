@@ -65,6 +65,8 @@ export interface Capabilities {
   memory: boolean;
   /** Reserved for the Connected tier (Gmail/Drive/Calendar). Not honored yet. */
   connected: boolean;
+  /** Manage this computer’s saved jobs from Lucid chat. */
+  automations?: boolean;
 }
 
 export interface DaemonConfig {
@@ -156,7 +158,8 @@ const EXAMPLE = `{
   "allowInPlace": true,           // optional; may the phone code in a live checkout, not a worktree?
   "capabilities": {               // optional; Lucid's chat tools — all OFF by default
     "tasks": false,               //   read/edit/delete your Lucidity tasks, projects & notes
-    "memory": false               //   let Lucid update its own long-term memory
+    "memory": false,              //   let Lucid update its own long-term memory
+    "automations": false          //   create, run, and manage automations from chat
   },
   "agentMode": "off",             // optional; "auto" = Puny God (real shell + file edits in chat), "danger" = God mode
   "shellCwd": "~/Projects"        // optional; where Puny God's shell/edits run
@@ -604,7 +607,12 @@ export function patchNeedsRestart(
   )
     return true;
   if (patch.capabilities) {
-    const { tasks, memory } = patch.capabilities;
+    const { tasks, memory, automations } = patch.capabilities;
+    if (
+      automations !== undefined &&
+      automations !== !!config.capabilities.automations
+    )
+      return true;
     if (tasks !== undefined && tasks !== config.capabilities.tasks) return true;
     if (memory !== undefined && memory !== config.capabilities.memory)
       return true;
@@ -648,6 +656,8 @@ export function applyPatchInMemory(
   if (patch.machineName !== undefined) config.machineName = patch.machineName;
   if (patch.timezone !== undefined) config.timezone = patch.timezone;
   if (patch.capabilities) {
+    if (patch.capabilities.automations !== undefined)
+      config.capabilities.automations = patch.capabilities.automations;
     if (patch.capabilities.tasks !== undefined)
       config.capabilities.tasks = patch.capabilities.tasks;
     if (patch.capabilities.memory !== undefined)
@@ -726,6 +736,9 @@ export function parseCapabilities(
     tasks: obj['tasks'] === true,
     memory: obj['memory'] === true,
     connected: obj['connected'] === true,
+    ...('automations' in obj
+      ? { automations: obj['automations'] === true }
+      : {}),
   };
 }
 

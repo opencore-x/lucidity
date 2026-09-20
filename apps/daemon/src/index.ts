@@ -21,9 +21,16 @@ import {
   applyPatchInMemory,
   chatAgentFromConfig,
   CONFIG_PATH,
+  CONFIG_DIR,
 } from './config.js';
 import { LaneQueue } from './queue.js';
-import { Scheduler } from './scheduler.js';
+import { AutomationStore } from './automations/store.js';
+import { AutomationService } from './automations/service.js';
+import { createDeckDesigner } from './automations/designer.js';
+import { createAgentAutomation } from './automations/agent.js';
+import { runAutomationsCli } from './automations/cli.js';
+import { importJobHistory } from './automations/history.js';
+import { setupDesign } from './automations/setup.js';
 import { runJob } from './jobs/runner.js';
 import { runBriefing } from './jobs/briefing.js';
 import { runWeeklyReview } from './jobs/weeklyReview.js';
@@ -35,7 +42,7 @@ import { createChatServer } from './chat/server.js';
 import { ensureChatToken } from './chat/token.js';
 import { runChatCli } from './chat/client.js';
 import { createVault } from './vault.js';
-import { buildLucidityMcpConfig } from './mcp/config.js';
+import { buildLucidityMcpConfig, buildCodingMcpConfig } from './mcp/config.js';
 import { startRoomClient } from './room/client.js';
 import { SpeechService } from './speech/service.js';
 import { FluidAudioEngine } from './speech/fluidAudio.js';
@@ -88,6 +95,10 @@ function parseArgs(argv: string[]): CliArgs {
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  if (args.command === 'setup-design') {
+    await setupDesign(process.argv.slice(3));
+    return;
+  }
   if (args.command === 'setup-mcp') {
     await runClientSetup(process.argv.slice(3));
     return;
@@ -112,6 +123,10 @@ async function main(): Promise<void> {
   }
 
   const config = loadConfig();
+  if (args.command === 'automations') {
+    await runAutomationsCli(config, process.argv.slice(3));
+    return;
+  }
 
   // Interactive chat: a thin CLI client of the running daemon's chat server.
   if (args.command === 'chat') {
@@ -120,7 +135,7 @@ async function main(): Promise<void> {
   }
   if (args.command !== undefined) {
     console.error(
-      `Unknown command "${args.command}". Known: install, uninstall, status, chat. ` +
+      `Unknown command "${args.command}". Known: install, uninstall, status, chat, automations. ` +
         `(Use --run-now <job> to run a job once.)`,
     );
     process.exit(1);
@@ -152,6 +167,7 @@ async function main(): Promise<void> {
   // Chat/ask tool dial (GitHub #98): when the user opts a capability in, wire the
   // scoped Lucidity MCP server into both chat surfaces. Undefined = read-only.
   const mcp = buildLucidityMcpConfig(config);
+  const codingMcp = buildCodingMcpConfig(config);
 
   // Puny God (task #330): when agentMode is on, the interactive chat gets real Bash +
   // file edits under `shellCwd`. Undefined = the caged, tool-less default. Baked once
@@ -205,43 +221,113 @@ async function main(): Promise<void> {
     );
   }
 
-  // Default mode: run the scheduler in the foreground.
-  const scheduler = new Scheduler();
-  const briefingJob =
-    config.scheduledWork !== false
-      ? scheduler.scheduleDaily(
-          config.briefingTime,
-          () =>
-            void runJob('briefing', queue, () =>
-              runBriefing(config, executor, deliverer, attention),
-            ),
-          { timezone: config.timezone },
-        )
-      : undefined;
-  if (config.scheduledWork !== false && config.weeklyReview) {
-    scheduler.scheduleWeekly(
-      config.weeklyReviewDay,
-      config.weeklyReviewTime,
-      () =>
-        void runJob('weekly-review', queue, () =>
-          runWeeklyReview(config, executor, deliverer),
-        ),
-      { timezone: config.timezone },
-    );
-  }
-
-  // The journal sweep. Through the day rather than at a moment: something said at 9am
-  // shouldn't wait for tomorrow's briefing to be read, and the batch is capped, so a quiet
-  // week catching up costs the same as a busy one. It delivers nothing — this is the step
-  // that makes the briefing and the weekly review better, not another thing to read.
-  if (config.scheduledWork !== false) {
-    scheduler.scheduleEveryHours(
-      EXTRACTION_INTERVAL_HOURS,
-      () =>
-        void runJob('extraction', queue, () => runExtraction(config, executor)),
-      { timezone: config.timezone },
-    );
-  }
+  const turnLogs = new TurnLogStore();
+  turnLogs.prune();
+  const automationStore = new AutomationStore(join(CONFIG_DIR, 'automations'));
+  const designer = createDeckDesigner({
+    config,
+    directory: CONFIG_DIR,
+    store: automationStore,
+    providers,
+  });
+  const agentAutomation = createAgentAutomation({
+    config,
+    directory: CONFIG_DIR,
+    store: automationStore,
+    providers,
+  });
+  const automations = new AutomationService({
+    computerName: config.machineName,
+    supportedSources: agentAutomation.supportedSources,
+    validateInput: (input) => {
+      if (input.workflow === 'agent') agentAutomation.validateInput(input);
+      else {
+        if (input.repoId) designer.validateRepo(input.repoId);
+        if (!designer.connections().figma)
+          throw new Error(
+            'Connect Figma on this computer before enabling scheduled design runs.',
+          );
+      }
+    },
+    store: automationStore,
+    validateRepo: designer.validateRepo,
+    saveGuidance: designer.saveGuidance,
+    connections: designer.connections,
+    scheduledWork: () => config.scheduledWork !== false,
+    logger: (message) => console.error(message),
+    execute: async (job, run, signal) => {
+      if (job.kind === 'agent') return agentAutomation.execute(run, signal);
+      if (job.kind === 'deck-designer')
+        return designer.execute(job, run, signal);
+      // Built-ins retain their existing delivery and JSONL history alongside the reviewable run.
+      const bounded: typeof executor = Object.create(executor);
+      bounded.run = (input) => executor.run({ ...input, signal });
+      let result: import('./jobs/runner.js').JobResult | undefined;
+      await runJob(job.id.replace('builtin:', ''), queue, async () => {
+        if (job.id === 'builtin:briefing')
+          result = await runBriefing(config, bounded, deliverer, attention);
+        else if (job.id === 'builtin:weekly-review')
+          result = await runWeeklyReview(config, bounded, deliverer);
+        else if (job.id === 'builtin:extraction')
+          result = await runExtraction(config, bounded);
+        else if (job.id === 'builtin:prune') {
+          turnLogs.prune();
+          result = { text: 'Expired conversation recovery logs removed.' };
+        } else if (job.id === 'builtin:procurement') {
+          await sweepStaleRequests(config.apiKey);
+          result = { text: 'Checked procurement requests for stale activity.' };
+        } else throw new Error('Unknown built-in automation');
+        return result;
+      });
+      return {
+        status: 'completed',
+        summary: result!.text,
+        costUsd: result!.costUsd,
+        sessionId: result!.sessionId,
+      };
+    },
+  });
+  const timezone =
+    config.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const daily = (time: string) => ({
+    frequency: 'daily' as const,
+    time: time.padStart(5, '0'),
+    timezone,
+    dayOfWeek: 0,
+    everyHours: 4,
+  });
+  automations.registerBuiltin(
+    'builtin:briefing',
+    'Daily briefing',
+    daily(config.briefingTime),
+  );
+  automations.registerBuiltin(
+    'builtin:weekly-review',
+    'Weekly review',
+    {
+      ...daily(config.weeklyReviewTime),
+      frequency: 'weekly',
+      dayOfWeek: config.weeklyReviewDay,
+    },
+    config.weeklyReview,
+  );
+  automations.registerBuiltin('builtin:extraction', 'Journal extraction', {
+    ...daily('00:00'),
+    frequency: 'interval',
+    everyHours: EXTRACTION_INTERVAL_HOURS,
+  });
+  automations.registerBuiltin(
+    'builtin:prune',
+    'Recovery log cleanup',
+    daily('03:30'),
+  );
+  automations.registerBuiltin(
+    'builtin:procurement',
+    'Procurement reminders',
+    daily('09:30'),
+  );
+  importJobHistory(automationStore, join(CONFIG_DIR, 'runs'));
+  automations.start();
 
   // Interactive chat server (lite local gateway): loopback + token auth.
   const chatServer = createChatServer({
@@ -251,29 +337,9 @@ async function main(): Promise<void> {
     queue,
     mcp,
     chatAgent,
+    automations,
   });
   chatServer.listen(config.chatPort, '127.0.0.1');
-
-  // Durable per-turn write-ahead logs so a dropped reply can be pulled back by the phone.
-  // Prune stale logs on boot (reclaims a crashed run's leftovers) and daily thereafter.
-  const turnLogs = new TurnLogStore();
-  turnLogs.prune();
-  scheduler.scheduleDaily('03:30', () => turnLogs.prune(), {
-    timezone: config.timezone,
-  });
-
-  // Nag about procurement requests that have stopped moving. Just after the
-  // briefing rather than overnight, so the nudge lands when someone is at a desk
-  // and can act on it — a 3am notification is one you scroll past at 9.
-  if (config.scheduledWork !== false) {
-    scheduler.scheduleDaily(
-      '09:30',
-      () => void sweepStaleRequests(config.apiKey),
-      {
-        timezone: config.timezone,
-      },
-    );
-  }
 
   // Room client (free path): dial the hosted relay so the phone can reach Lucid,
   // serving ask/briefing/journal through the shared harness. Best-effort — it
@@ -291,6 +357,7 @@ async function main(): Promise<void> {
     capabilities: {
       tasks: config.capabilities.tasks,
       memory: config.capabilities.memory,
+      automations: config.capabilities.automations,
     },
     agent: chatAgent,
   });
@@ -305,6 +372,7 @@ async function main(): Promise<void> {
   const roomClient = startRoomClient({
     speech,
     config,
+    automations,
     harness,
     controls,
     models: (provider) => providers[provider].models(),
@@ -334,6 +402,7 @@ async function main(): Promise<void> {
             runCodeTurn(req, {
               repos: listAllowlist(config),
               executor,
+              mcp: codingMcp,
               onApproval: (approval) =>
                 controls.request(req.id, approval, ctx.signal, ctx.send),
               send: ctx.send,
@@ -425,7 +494,9 @@ async function main(): Promise<void> {
       : null;
 
   const tz = config.timezone ? ` ${config.timezone}` : '';
-  const next = briefingJob?.nextRun();
+  const next = automationStore
+    .jobs()
+    .find((job) => job.id === 'builtin:briefing' && job.enabled)?.nextRunAt;
   const weekly = config.weeklyReview
     ? `; weekly review ${config.weeklyReviewTime} (day ${config.weeklyReviewDay})`
     : '';
@@ -443,14 +514,14 @@ async function main(): Promise<void> {
 
   console.error(
     `[daemon] Lucid daemon started. Briefing ${config.briefingTime}${tz} → ${deliverer.name}${weekly}. ` +
-      `Scheduled work: ${config.scheduledWork !== false ? 'on' : 'off'}. Next briefing: ${next ? next.toISOString() : 'none'}. Chat on 127.0.0.1:${config.chatPort}. ` +
+      `Scheduled work: ${config.scheduledWork !== false ? 'on' : 'off'}. Next briefing: ${next ?? 'none'}. Chat on 127.0.0.1:${config.chatPort}. ` +
       `Room dialing ${config.apiUrl}. ${tools}.${shell} ${runtimeVersions}.`,
   );
 
   const shutdown = () => {
     console.error('[daemon] shutting down.');
     speech.dispose();
-    scheduler.stop();
+    void automations.stop();
     chatServer.close();
     branchWatcher?.stop();
     roomClient.stop();
