@@ -314,9 +314,9 @@ function useLucidAskState() {
   //
   // The cost is real and worth knowing: on a dev build REST points at the local API while
   // the socket points at prod, so server-pushed social frames (a live DM) are emitted by
-  // the local API into a relay the phone isn't listening to. To exercise live chat, either
-  // point the build's EXPO_PUBLIC_API_URL at prod or repoint the daemon at the local API —
-  // both ends have to agree on one host.
+  // the local API into a relay the phone isn't listening to. To exercise live social
+  // updates, point the build's EXPO_PUBLIC_API_URL at prod. Repointing only the daemon
+  // to the local API disconnects Lucid: this room URL still uses PROD_API_URL.
   //
   // The device id is read from the keychain, so the URL is null for the first frame or two and
   // the client below waits rather than dialing without one — an anonymous socket falls back to

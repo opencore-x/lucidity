@@ -8,14 +8,11 @@ export const PROD_API_URL = 'https://api.lucidity.my';
 const DEFAULT_DEV_URL = 'http://localhost:3001';
 
 /**
- * The API this build talks to, decided at build time and not switchable at runtime.
+ * The REST API this build talks to, decided at build time and not switchable at runtime.
  *
- * There used to be a Settings picker (Development/Production + an editable dev URL) and
- * a separate "room follows environment" toggle. All three are gone: a dev build already
- * carries the dev URL from `.env` and a production build carries the prod one, so the
- * switch only ever created ways for the app to be half-pointed at two backends — REST at
- * one host and the room WebSocket at another, which is exactly the split that made live
- * chat look broken while both halves were individually fine.
+ * A dev build carries the dev URL from `.env`; a production build carries the production
+ * URL. The Lucid room is separate: useLucidAsk deliberately uses PROD_API_URL in both
+ * builds. Keep the daemon on that hosted relay when testing against a local REST API.
  */
 /**
  * `process.env` FIRST, and `extra.apiUrl` only as the fallback. Both are build-time, but they

@@ -1,5 +1,32 @@
 # Mobile tasks: session handoff
 
+## Local phone integration — 21 September 2026
+
+- `feat/habit-contribution-cards` in `/private/tmp/lucidity-habit-contribution`
+  includes main/PR #352 and the still-open Dashboard Automations PR #351. Merge
+  `1ce55077` preserves habit cards, the clock entry point, automation tools and
+  computer speech. The main checkout's uncommitted work is untouched.
+- The iPhone selected by `luc-ios` has development build 0.2.5 (1310), with the
+  combined JavaScript served by Metro on 8081. No additional mobile native
+  dependencies were introduced by the Automations merge.
+- Local REST API is running on `http://mac-mini.local:3001`. The phone's Lucid
+  room deliberately uses `api.lucidity.my`; the rebuilt daemon uses that same
+  hosted relay. Its configuration matches the original configuration.
+- launchd and `~/.local/bin/lucidity` now run the daemon built in this worktree.
+  Keep the worktree and its dependency links while testing. The previous launcher
+  and configuration are backed up privately under
+  `~/.lucidity/backups/habit-automations-20260921-014933/`.
+- All six jobs and their enabled states were preserved. The Deck designer remains
+  paused. The rebuilt native helper advertises speech availability; the hosted
+  relay advertises both Automations and speech. 162 focused tests, package builds,
+  mobile/API type checks and the combined iOS bundle passed.
+- Database migrations 0041/0042 remain unapplied. Automatic approval review
+  rejected changing the shared production database under the local-testing
+  request. The user has a pending choice to approve those schema migrations or
+  use an isolated local database. Until resolved, Card Studio snapshot requests
+  fail on the missing habit `color` column. Do not treat the later daemon rebuild
+  request as migration approval.
+
 Current beta release: [EAS release receipt](eas-mobile-release-2026-09-19.md).
 The user explicitly authorized EAS after PR #347 merged. Android 0.2.5 (1191)
 was built and submitted successfully to Play internal testing. iOS 1191 was

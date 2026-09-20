@@ -131,6 +131,14 @@ New captures are surfaced at session start by `.claude/hooks/voice-diag-digest.s
 
 ## Gotchas
 
+**A local phone build still uses the hosted Lucid relay.** `EXPO_PUBLIC_API_URL`
+selects REST requests, while `useLucidAsk` deliberately calls
+`roomWsUrl(PROD_API_URL, deviceId)`. Repointing the daemon to localhost disconnects
+it from the phone even when local API health and an observer probe pass. Keep the
+daemon on the hosted relay for local mobile testing and verify its advertised
+features through that relay. The earlier env-store comment incorrectly described
+the room as following the build's REST target.
+
 Traps that have each cost real debugging time. They share a shape: the code looks
 correct, typecheck and lint pass, and the symptom points somewhere else entirely. Read
 this before concluding something is broken.
