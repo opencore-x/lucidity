@@ -78,6 +78,7 @@ const RESTART_POLL_TRIES = 12; // ~36s of retries before we ask the user to refr
 type LivePatch = Pick<
   DaemonConfigPatch,
   | 'chatProvider'
+  | 'sttModel'
   | 'codeProvider'
   | 'chatModel'
   | 'chatEffort'
@@ -408,6 +409,35 @@ function LucidDaemonScreen() {
               }
               onEffort={(v) => commitLive({ codeEffort: v as DaemonConfigView['chatEffort'] })}
             />
+
+            {config.speech ? (
+              <Section
+                title="Speech recognition"
+                footer={
+                  <Text>
+                    {config.speech.available
+                      ? 'Transcribes recordings on this computer. Models download on first use. This choice applies to your next recording.'
+                      : (config.speech.reason ??
+                        'Speech recognition is unavailable on this computer.')}
+                  </Text>
+                }>
+                <Picker
+                  label="Speech model"
+                  selection={config.sttModel}
+                  onSelectionChange={(value) => commitLive({ sttModel: String(value) })}
+                  modifiers={[pickerStyle('menu')]}>
+                  {config.speech.models.map((model) => (
+                    <Text key={model.id} modifiers={[tag(model.id)]}>
+                      {model.label}
+                    </Text>
+                  ))}
+                  {config.sttModel &&
+                  !config.speech.models.some((model) => model.id === config.sttModel) ? (
+                    <Text modifiers={[tag(config.sttModel)]}>Unavailable model</Text>
+                  ) : null}
+                </Picker>
+              </Section>
+            ) : null}
 
             <Section title="New repo workspace" footer={<Text>{WORKSPACE_FOOTER}</Text>}>
               <Picker

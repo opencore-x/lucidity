@@ -29,6 +29,7 @@ import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
 import { useModelSheetStore } from '@/stores/modelSheetStore';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import { READABLE_CONTENT_WIDTH } from '@/lib/responsive';
+import { ComputerSpeechSettings } from './ComputerSpeechSettings';
 
 function providerSummary(health: ProviderHealth) {
   if (health.auth === 'login_required' || health.problem === 'login')
@@ -89,6 +90,10 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
   const [showSetup, setShowSetup] = React.useState(false);
   const [showDetails, setShowDetails] = React.useState(false);
   const [retrying, setRetrying] = React.useState(false);
+
+  React.useEffect(() => {
+    if (configAvailability.canSend) useDaemonConfigStore.getState().hydrate();
+  }, [configAvailability.canSend]);
 
   React.useEffect(() => {
     const controller = new AbortController();
@@ -413,6 +418,7 @@ export function ComputerConnectionScreen({ settings = false }: { settings?: bool
             Existing conversations keep their provider. Providers and billing never switch
             automatically.
           </Text>
+          {settings ? <ComputerSpeechSettings /> : null}
         </View>
       ) : null}
 

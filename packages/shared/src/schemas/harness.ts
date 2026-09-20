@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import {
+  ComputerSpeechSchema,
+  SpeechAudioSchema,
+  SpeechModelIdSchema,
+  SpeechTranscriptSchema,
+} from '../speech.js';
 import { validatedCardSegments } from '../cardStatement.js';
 import {
   SENDER_KINDS,
@@ -342,6 +348,8 @@ export const DaemonCapabilitiesPatchSchema = z
 // (`apiKey`, `oauthToken`) redacted to a presence boolean. Read-only fields (paths,
 // repo allowlist, apiUrl) are included so the screen can surface the whole config.
 export const DaemonConfigViewSchema = z.object({
+  sttModel: SpeechModelIdSchema.optional(),
+  speech: ComputerSpeechSchema.optional(),
   // Editable, applied live. Two role-scoped model/effort pairs: `chat*` drives the
   // real-time turns a human waits on (Ask Lucid + voice), tuned for latency; `code*`
   // drives repo coding turns and the batch jobs (briefing/weekly/attention), tuned
@@ -387,6 +395,7 @@ export const DaemonConfigViewSchema = z.object({
 // and read-only fields are intentionally excluded, so the daemon rejects anything else.
 export const DaemonConfigPatchSchema = z
   .object({
+    sttModel: SpeechModelIdSchema,
     chatProvider: z.enum(['claude', 'codex']),
     codeProvider: z.enum(['claude', 'codex']),
     chatModel: z.string().min(1),
@@ -453,6 +462,10 @@ export const AttentionRequestSchema = HarnessRequestBase.extend({
 });
 
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
+  HarnessRequestBase.extend({
+    kind: z.literal('transcribe'),
+    audio: SpeechAudioSchema,
+  }),
   QueueControlRequestSchema,
   SteerRequestSchema,
   PermissionRequestSchema,
@@ -699,6 +712,10 @@ export const ModelsResponseSchema = HarnessResponseBase.extend({
 });
 
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
+  HarnessResponseBase.extend({
+    kind: z.literal('transcription'),
+    transcript: SpeechTranscriptSchema,
+  }),
   ControlResponseSchema,
   ModelsResponseSchema,
   AskResponseSchema,

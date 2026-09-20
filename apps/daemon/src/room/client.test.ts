@@ -116,6 +116,70 @@ test('ask (buffered) → AskResponse correlated by request id', async () => {
   ]);
 });
 
+test('recording requests return a transcript without invoking the agent, with cancellation and validation', async () => {
+  const { deps, sent } = harness({
+    ask: async () => {
+      throw new Error('must not execute an action');
+    },
+  });
+  const transcript = {
+    text: 'Add a task.',
+    modelId: 'test-model',
+    durationSeconds: 2,
+  };
+  const audio = { format: 'wav', base64: 'YWJj' };
+  deps.speech = {
+    transcribe: async (received) => {
+      assert.deepEqual(received, audio);
+      return transcript;
+    },
+  };
+  await dispatchRequest(
+    JSON.stringify({ id: rid(960), kind: 'transcribe', audio }),
+    deps,
+  );
+  assert.deepEqual(sent, [
+    { requestId: rid(960), kind: 'transcription', transcript },
+  ]);
+  sent.length = 0;
+  await dispatchRequest(
+    JSON.stringify({
+      id: rid(961),
+      kind: 'transcribe',
+      audio: { path: '/tmp/private' },
+    }),
+    deps,
+  );
+  assert.equal((sent[0] as unknown as { type: string }).type, 'error');
+  sent.length = 0;
+  deps.speech = {
+    transcribe: async (_, signal) =>
+      new Promise((_, reject) =>
+        signal!.addEventListener(
+          'abort',
+          () => reject(new DOMException('cancelled', 'AbortError')),
+          { once: true },
+        ),
+      ),
+  };
+  const pending = dispatchRequest(
+    JSON.stringify({ id: rid(962), kind: 'transcribe', audio }),
+    deps,
+  );
+  await dispatchRequest(
+    JSON.stringify({ id: rid(963), kind: 'cancel', targetId: rid(962) }),
+    deps,
+  );
+  await pending;
+  assert.equal(
+    sent.some(
+      (message) => (message as { kind?: string }).kind === 'transcription',
+    ),
+    false,
+  );
+  assert.equal(deps.inFlight!.has(rid(962)), false);
+});
+
 test('ask (stream) → delta events then a done event', async () => {
   const { deps, sent } = harness();
   await dispatchRequest(

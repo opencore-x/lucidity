@@ -34,6 +34,11 @@ below are for development and advanced setups. A signed consumer installer is la
 
 ## Providers and subscription usage
 
+Local recording transcription is a separate optional capability. On an Apple Silicon
+Mac, build the Parakeet helper with `pnpm --filter @lucidity/daemon build:speech`.
+The mobile computer settings then offers independent speech-model selection. See
+[computer speech setup and protocol](../../docs/computer-speech.md).
+
 Claude uses the pinned Agent SDK and its bundled runtime. Codex uses its pinned local App Server
 interface, with thread resume, mid-turn correction, interruption, and approval requests.
 Chat and coding have independent provider/model defaults; scheduled work uses the coding default.
