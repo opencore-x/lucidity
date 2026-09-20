@@ -119,6 +119,13 @@ test('learns automatically before designing, independently critiques and repairs
         };
       } else {
         if (input.userPrompt.startsWith('VISUAL_DESIGN_REPAIR')) repairs++;
+        else
+          assert.ok(
+            input.userPrompt.includes(
+              'The host then runs the separate reviewer',
+            ),
+            'design generation does not require automation/history tools to save its result',
+          );
         assert.ok(
           input.userPrompt.includes(ownerFeedback),
           'generation and repair preserve the latest owner feedback',
