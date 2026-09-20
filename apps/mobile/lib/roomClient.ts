@@ -1,5 +1,10 @@
 import {
   ComputerPresenceSchema,
+  SpeechAudioSchema,
+  SpeechTranscriptSchema,
+  SPEECH_REQUEST_TIMEOUT_MS,
+  type SpeechAudio,
+  type SpeechTranscript,
   computerAvailability,
   sessionProvider,
   validatedCardSegments,
@@ -226,6 +231,7 @@ export interface AskCallbacks {
     config: DaemonConfigView,
     meta: { needsRestart?: boolean; restarting?: boolean; error?: string }
   ) => void;
+  onTranscription?: (transcript: SpeechTranscript) => void;
   /** A `clone` turn finished — the new repo's id, ready to pick (#78). */
   onCloneResult?: (repoId: string) => void;
   /** The user stopped this turn — daemon confirmed the run was aborted. */
@@ -380,6 +386,7 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
       k === 'repos' ||
       k === 'prs' ||
       k === 'config' ||
+      k === 'transcription' ||
       k === 'incident' ||
       k === 'attention')
   ) {
@@ -1147,7 +1154,26 @@ export class LucidRoomClient {
     return this.control({ kind: 'permission', targetId, approvalId, decision });
   }
 
-  /** Read the daemon's current config for the Daemon Settings screen (buffered reply). */
+  /** Transcribe a complete recording on the paired computer without executing an action. */
+  transcribe(
+    audio: SpeechAudio,
+    onTranscription: (transcript: SpeechTranscript) => void,
+    onError: (message: string) => void
+  ): string | null {
+    const parsed = SpeechAudioSchema.safeParse(audio);
+    if (!parsed.success) {
+      queueMicrotask(() => onError('Use a supported audio recording under 10 MB.'));
+      return null;
+    }
+    // The caller keeps the recording until this succeeds. Reconnect never submits it again.
+    return this.enqueue(
+      { kind: 'transcribe', audio: parsed.data },
+      { onDelta: () => {}, onDone: () => {}, onError, onTranscription },
+      SPEECH_REQUEST_TIMEOUT_MS
+    );
+  }
+
+  /** Read the daemon's current config for the Computer Settings screen. */
   getConfig(cb: AskCallbacks['onConfig'], onError?: (m: string) => void): void {
     this.enqueue(
       { kind: 'getConfig' },
@@ -1573,6 +1599,10 @@ export class LucidRoomClient {
       cb.onControl?.(resp);
     } else if (resp.kind === 'models') {
       cb.onModels?.(resp.models);
+    } else if (resp.kind === 'transcription') {
+      const result = SpeechTranscriptSchema.safeParse(resp.transcript);
+      if (result.success) cb.onTranscription?.(result.data);
+      else cb.onError('The computer returned an invalid transcript. Keep the recording and retry.');
     } else if (resp.kind === 'repos') {
       cb.onRepos?.(resp.repos);
     } else if (resp.kind === 'prs') {

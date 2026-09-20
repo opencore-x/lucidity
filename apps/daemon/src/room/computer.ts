@@ -49,6 +49,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       'queue-control',
       'incident',
       'voice-diag',
+      ...(opts.speech?.view().available ? ['transcribe'] : []),
       ...(opts.models ? ['models'] : []),
       ...(opts.controls ? ['permission', 'steer'] : []),
       ...(opts.codeHandler ? ['code'] : []),

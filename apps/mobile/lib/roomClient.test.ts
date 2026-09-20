@@ -16,6 +16,60 @@ import {
 import type { FlightRecorderStore } from './flightRecorder';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
+
+test('audio requests deliver validated transcripts and preserve errors without running Ask', async (t) => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const transcripts: unknown[] = [];
+  const errors: string[] = [];
+  const audio = { format: 'm4a' as const, base64: 'YWJj' };
+  const id = client.transcribe(
+    audio,
+    (value) => transcripts.push(value),
+    (error) => errors.push(error)
+  );
+  const sent = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(sent.kind, 'transcribe');
+  assert.deepEqual(sent.audio, audio);
+  const transcript = { text: 'Add a task.', modelId: 'parakeet-tdt-0.6b-v2', durationSeconds: 2 };
+  socket().message({ requestId: id, kind: 'transcription', transcript });
+  assert.deepEqual(transcripts, [transcript]);
+  const second = client.transcribe(
+    audio,
+    () => assert.fail('malformed transcript'),
+    (error) => errors.push(error)
+  );
+  socket().message({ requestId: second, kind: 'transcription', transcript: { text: 10 } });
+  assert.match(errors[0]!, /invalid transcript/);
+  assert.equal(
+    socket().sent.some((frame) => JSON.parse(frame).kind === 'ask'),
+    false
+  );
+});
+
+test('audio capture fails clearly for offline computers and never enters an automatic outbox', async (t) => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  presence(socket(), false);
+  const errors: string[] = [];
+  const before = socket().sent.length;
+  client.transcribe(
+    { format: 'wav', base64: 'YWJj' },
+    () => assert.fail('offline'),
+    (message) => errors.push(message)
+  );
+  await tick();
+  assert.match(errors[0]!, /offline/);
+  assert.equal(socket().sent.length, before);
+  presence(socket(), true);
+  assert.equal(socket().sent.length, before);
+  const state = JSON.parse(
+    socket().sent.find((frame) => JSON.parse(frame).kind === 'transcribe') ?? 'null'
+  );
+  assert.equal(state, null);
+});
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
 /** A fake WebSocket the test drives by hand — open()/message()/drop() stand in for the network. */
@@ -125,6 +179,7 @@ const presence = (socket: FakeSocket, daemonConnected: boolean) =>
         'pull',
         'incident',
         'voice-diag',
+        'transcribe',
         'repos',
         'prs',
         'briefing',

@@ -402,6 +402,7 @@ export const HARNESS_REQUEST_KINDS = [
   // Phone ships a per-utterance capture of the Kokoro TTS pipeline so a Claude session can
   // localize where it drops words / collapses pauses (voice diagnostics).
   'voice-diag',
+  'transcribe',
   'steer',
   'permission',
   'models',

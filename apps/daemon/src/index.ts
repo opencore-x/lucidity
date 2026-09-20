@@ -37,6 +37,8 @@ import { runChatCli } from './chat/client.js';
 import { createVault } from './vault.js';
 import { buildLucidityMcpConfig } from './mcp/config.js';
 import { startRoomClient } from './room/client.js';
+import { SpeechService } from './speech/service.js';
+import { FluidAudioEngine } from './speech/fluidAudio.js';
 import { createSessionJournalSource } from './room/journalSource.js';
 import { TurnLogStore } from './turnLog.js';
 import { runCodeTurn } from './coding/runCodeTurn.js';
@@ -292,7 +294,16 @@ async function main(): Promise<void> {
     },
     agent: chatAgent,
   });
+  const speech = new SpeechService(
+    [new FluidAudioEngine()],
+    () => config.sttModel,
+  );
+  const speechConfigView = () => ({
+    ...configView(config),
+    speech: speech.view(),
+  });
   const roomClient = startRoomClient({
+    speech,
     config,
     harness,
     controls,
@@ -369,14 +380,15 @@ async function main(): Promise<void> {
     // setConfig persists to disk, applies the live half in-process (mutate `config` — the
     // job closures read it per run — and swap the executor's model/effort defaults), and
     // reports whether boot-wired fields changed so the phone can offer a restart.
-    getConfig: () => configView(config),
+    getConfig: speechConfigView,
     setConfig: (patch, restart) => {
+      if (patch.sttModel !== undefined) speech.validateModel(patch.sttModel);
       patch = normalizeProviderPatch(config, patch);
       const needsRestart = patchNeedsRestart(config, patch);
       writeConfigPatch(CONFIG_PATH, patch);
       applyPatchInMemory(config, patch);
       return {
-        config: configView(config),
+        config: speechConfigView(),
         needsRestart,
         restarting: needsRestart && restart,
       };
@@ -386,7 +398,10 @@ async function main(): Promise<void> {
     // socket dies. A foreground/dev daemon (no launchd) just exits — the dev restarts it.
     requestRestart: () => {
       console.error('[daemon] restarting to apply a config change.');
-      setTimeout(() => process.exit(0), RESTART_ACK_FLUSH_MS);
+      setTimeout(() => {
+        speech.dispose();
+        process.exit(0);
+      }, RESTART_ACK_FLUSH_MS);
     },
   });
 
@@ -434,6 +449,7 @@ async function main(): Promise<void> {
 
   const shutdown = () => {
     console.error('[daemon] shutting down.');
+    speech.dispose();
     scheduler.stop();
     chatServer.close();
     branchWatcher?.stop();
