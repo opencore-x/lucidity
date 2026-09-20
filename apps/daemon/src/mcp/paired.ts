@@ -8,6 +8,7 @@ try {
     throw new Error('Run lucidity setup-mcp to configure this MCP connection.');
   }
   Object.assign(process.env, pairedMcpEnvironment(configPath));
+  process.env.LUCIDITY_DAEMON_CONFIG_PATH = configPath;
   // Connecting task tools does not also grant access to local notes or memory.
   delete process.env.LUCIDITY_NOTES_PATH;
   delete process.env.LUCIDITY_VAULT_PATH;

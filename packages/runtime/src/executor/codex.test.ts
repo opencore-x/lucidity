@@ -1,9 +1,26 @@
 import test from 'node:test';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { CodexExecutor, codexRunConfig } from './codex.js';
 import { AsyncQueue } from './asyncQueue.js';
 import type { CodexConnection, RpcMessage } from './codexRpc.js';
 import type { ExecutorRunInput } from './types.js';
+
+test('explicit remote design MCP maps HTTP auth and tool scopes without enabling inherited servers', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-design-mcp-'));
+  try {
+    const configPath = join(dir, 'mcp.json');
+    writeFileSync(configPath, JSON.stringify({ mcpServers: { figma: { type: 'http', url: 'https://mcp.figma.com/mcp', headers: { Authorization: 'Bearer test-token' } } } }));
+    const config = codexRunConfig({ userPrompt: 'Design cards', mcp: { configPath, allowedTools: ['mcp__figma__get_screenshot', 'mcp__figma__use_figma'] } }, { mcp_servers: { personal: { command: 'other-server' } } });
+    assert.deepEqual(config.mcp_servers, {
+      personal: { command: 'other-server', enabled: false },
+      figma: { url: 'https://mcp.figma.com/mcp', http_headers: { Authorization: 'Bearer test-token' }, enabled: true, required: true, default_tools_approval_mode: 'approve', enabled_tools: ['get_screenshot', 'use_figma'] },
+    });
+    assert.equal(config['features.shell_tool'], false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 class FakeCodex implements CodexConnection {
   events = new AsyncQueue<RpcMessage>();

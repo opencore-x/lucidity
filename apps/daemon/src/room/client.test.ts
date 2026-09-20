@@ -15,6 +15,8 @@ import {
 import { TurnLogStore } from '../turnLog.js';
 import { createAttentionPublisher } from '../attention.js';
 import { AgentControls } from '../agentControls.js';
+import { AutomationService } from '../automations/service.js';
+import { AutomationStore } from '../automations/store.js';
 
 // A shared turn-log store on a throwaway dir. Most tests inject their own `send`, which
 // bypasses the WAL entirely, so this stays empty for them; the `pull` tests build their
@@ -114,6 +116,22 @@ test('ask (buffered) → AskResponse correlated by request id', async () => {
       costUsd: 0.01,
     },
   ]);
+});
+
+test('phone automation reads and actions use the same durable service as the local gateway', async (t) => {
+  const { deps, sent } = harness();
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-room-automations-'));
+  const service = new AutomationService({ store: new AutomationStore(dir), validateRepo: () => {}, saveGuidance: async () => {},
+    connections: () => ({ figma: false, pinterest: false }), scheduledWork: () => true, execute: async () => ({ summary: 'Finished' }) });
+  t.after(async () => { await service.stop(); rmSync(dir, { recursive: true, force: true }); });
+  deps.automations = service;
+  await dispatchRequest(JSON.stringify({ id: rid(950), kind: 'getAutomations' }), deps);
+  assert.equal((sent.at(-1) as { kind: string }).kind, 'automations');
+  await dispatchRequest(JSON.stringify({ id: rid(951), kind: 'automation', command: { action: 'save', input: {
+    repoId: 'repo', pinterestUrl: 'https://www.pinterest.com/you/board/', figmaUrl: 'https://www.figma.com/design/abc/Deck', brief: 'Design cards', schedule: { timezone: 'Asia/Kolkata' },
+  } } }), deps);
+  assert.equal(service.snapshot().jobs.length, 1);
+  assert.equal((sent.at(-1) as { requestId: string }).requestId, rid(951));
 });
 
 test('ask (stream) → delta events then a done event', async () => {

@@ -20,6 +20,7 @@ import type {
 } from '@lucidity/shared';
 import type { ExecutorStreamEvent, LucidHarness } from '@lucidity/runtime';
 import type { DaemonConfig } from '../config.js';
+import type { AutomationService } from '../automations/service.js';
 import type { Vault } from '../vault.js';
 import {
   loadAskContext,
@@ -174,6 +175,7 @@ export interface DispatchDeps {
   logger?: (msg: string) => void;
   /** Read the daemon's redacted config (`getConfig`, Daemon Settings). Absent → editing disabled. */
   getConfig?: () => DaemonConfigView;
+  automations?: AutomationService;
   /** Persist + live-apply a config patch (`setConfig`). Returns the new redacted config plus
    *  whether the change needs a restart and whether one was triggered. Absent → editing disabled. */
   setConfig?: (
@@ -670,6 +672,10 @@ export async function dispatchRequest(
           requestId: req.id,
           message: 'Cloning is not enabled on this daemon yet.',
         });
+    } else if (req.kind === 'getAutomations' || req.kind === 'automation') {
+      if (!deps.automations) throw new Error('Update Lucidity on your computer to use automations.');
+      const snapshot = req.kind === 'getAutomations' ? deps.automations.snapshot(req) : await deps.automations.command(req.command);
+      send({ requestId: req.id, kind: 'automations', snapshot });
     } else if (req.kind === 'getConfig') {
       // Daemon Settings read: reply with the redacted config (secrets stripped).
       if (deps.getConfig)
@@ -796,6 +802,7 @@ export interface RoomClientOptions {
   cloneHandler?: CloneHandler;
   /** Read the daemon's redacted config for the phone's Daemon Settings screen. */
   getConfig?: () => DaemonConfigView;
+  automations?: AutomationService;
   /** Persist + live-apply a config patch from Daemon Settings; reports restart intent. */
   setConfig?: (
     patch: DaemonConfigPatch,
@@ -1077,6 +1084,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       listRepos,
       listPrs: (repoId, mode) => resolvePrs(repoId, mode, config),
       getConfig,
+      automations: opts.automations,
       setConfig: setConfig
         ? (patch, restart) => {
             const result = setConfig(patch, restart);

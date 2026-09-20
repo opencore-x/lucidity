@@ -5,6 +5,9 @@ import {
   validatedCardSegments,
   type ComputerPresence,
   type ComputerProvider,
+  AutomationSnapshotSchema,
+  type AutomationSnapshot,
+  type AutomationCommand,
 } from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
 import type {
@@ -172,6 +175,7 @@ export interface RoomSnapshot {
 }
 
 export interface AskCallbacks {
+  onAutomations?: (snapshot: AutomationSnapshot) => void;
   onQueueState?: (state: 'queued' | 'running', seq?: number) => void;
   onControl?: (result: { accepted: boolean; message?: string }) => void;
   onModels?: (models: AgentModelOption[]) => void;
@@ -380,6 +384,7 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
       k === 'repos' ||
       k === 'prs' ||
       k === 'config' ||
+      k === 'automations' ||
       k === 'incident' ||
       k === 'attention')
   ) {
@@ -1147,6 +1152,26 @@ export class LucidRoomClient {
     return this.control({ kind: 'permission', targetId, approvalId, decision });
   }
 
+  /** Read durable jobs and results from the paired computer. */
+  automations(options: { jobId?: string; runId?: string; before?: string; limit?: number } = {}): Promise<AutomationSnapshot> {
+    return this.automationRequest({ kind: 'getAutomations', ...options });
+  }
+
+  manageAutomation(command: AutomationCommand): Promise<AutomationSnapshot> {
+    return this.automationRequest({ kind: 'automation', command });
+  }
+
+  private automationRequest(request: { kind: string; [key: string]: unknown }): Promise<AutomationSnapshot> {
+    return new Promise((resolve, reject) => {
+      this.enqueue(request, { onDelta: () => {}, onDone: () => {}, onError: (message) => reject(new Error(message)),
+        onAutomations: (snapshot) => {
+          const parsed = AutomationSnapshotSchema.safeParse(snapshot);
+          if (parsed.success) resolve(parsed.data);
+          else reject(new Error('Update Lucidity to read these automation results.'));
+        } });
+    });
+  }
+
   /** Read the daemon's current config for the Daemon Settings screen (buffered reply). */
   getConfig(cb: AskCallbacks['onConfig'], onError?: (m: string) => void): void {
     this.enqueue(
@@ -1577,6 +1602,8 @@ export class LucidRoomClient {
       cb.onRepos?.(resp.repos);
     } else if (resp.kind === 'prs') {
       cb.onPrs?.({ branch: resp.branch, prs: resp.prs, error: resp.error });
+    } else if (resp.kind === 'automations') {
+      cb.onAutomations?.(resp.snapshot);
     } else if (resp.kind === 'config') {
       const r = resp as ConfigResponse;
       cb.onConfig?.(r.config, {

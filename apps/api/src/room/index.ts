@@ -310,6 +310,7 @@ export function createRoomHandler(
             ![
               'pull',
               'getConfig',
+              'getAutomations',
               'models',
               'repos',
               'prs',

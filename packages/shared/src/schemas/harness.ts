@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AutomationCommandSchema, AutomationSnapshotSchema } from '../automations.js';
 import { validatedCardSegments } from '../cardStatement.js';
 import {
   SENDER_KINDS,
@@ -453,6 +454,8 @@ export const AttentionRequestSchema = HarnessRequestBase.extend({
 });
 
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
+  HarnessRequestBase.extend({ kind: z.literal('getAutomations'), jobId: z.string().max(120).optional(), runId: z.string().max(120).optional(), before: z.string().max(120).optional(), limit: z.number().int().min(1).max(30).optional() }),
+  HarnessRequestBase.extend({ kind: z.literal('automation'), command: AutomationCommandSchema }),
   QueueControlRequestSchema,
   SteerRequestSchema,
   PermissionRequestSchema,
@@ -699,6 +702,7 @@ export const ModelsResponseSchema = HarnessResponseBase.extend({
 });
 
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
+  HarnessResponseBase.extend({ kind: z.literal('automations'), snapshot: AutomationSnapshotSchema }),
   ControlResponseSchema,
   ModelsResponseSchema,
   AskResponseSchema,

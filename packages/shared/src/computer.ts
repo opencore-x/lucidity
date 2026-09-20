@@ -64,6 +64,8 @@ export type ComputerFeature =
   | 'prs'
   | 'clone'
   | 'getConfig'
+  | 'getAutomations'
+  | 'automation'
   | 'setConfig'
   | 'journal'
   | 'incident'
@@ -135,7 +137,7 @@ export function computerAvailability(
   }
   if (
     presence.readOnly &&
-    !['pull', 'getConfig', 'models', 'repos', 'prs', 'journal'].includes(
+    !['pull', 'getConfig', 'getAutomations', 'models', 'repos', 'prs', 'journal'].includes(
       feature,
     )
   )

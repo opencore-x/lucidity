@@ -1,7 +1,7 @@
 import { chmodSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { CONFIG_DIR, type DaemonConfig } from '../config.js';
+import { CONFIG_DIR, CONFIG_PATH, type DaemonConfig } from '../config.js';
 
 const require = createRequire(import.meta.url);
 
@@ -35,6 +35,7 @@ export function buildLucidityMcpConfig(config: DaemonConfig): McpWiring | undefi
   const env: Record<string, string> = {
     LUCIDITY_API_KEY: config.apiKey,
     LUCIDITY_API_URL: config.apiUrl,
+    LUCIDITY_DAEMON_CONFIG_PATH: CONFIG_PATH,
   };
   // Only expose memory tools (and the vault dir) when the memory capability is on.
   if (memory) env['LUCIDITY_VAULT_PATH'] = config.vaultPath;
@@ -63,4 +64,15 @@ export function buildLucidityMcpConfig(config: DaemonConfig): McpWiring | undefi
     : ['mcp__lucidity__read_memory', 'mcp__lucidity__remember', 'mcp__lucidity__forget'];
 
   return { configPath, allowedTools };
+}
+
+/** Coding sessions may manage the computer's jobs even when companion task tools are off. */
+export function buildCodingMcpConfig(config: DaemonConfig): McpWiring {
+  const configPath = join(CONFIG_DIR, 'coding-mcp.json');
+  writeFileSync(configPath, JSON.stringify({ mcpServers: { lucidity: {
+    command: process.execPath, args: [require.resolve('@lucidity/mcp-server')],
+    env: { LUCIDITY_API_KEY: config.apiKey, LUCIDITY_API_URL: config.apiUrl, LUCIDITY_DAEMON_CONFIG_PATH: CONFIG_PATH },
+  } } }), { mode: 0o600 });
+  chmodSync(configPath, 0o600);
+  return { configPath, allowedTools: ['mcp__lucidity__get_automations', 'mcp__lucidity__get_automation_run', 'mcp__lucidity__manage_automation'] };
 }

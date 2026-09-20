@@ -56,6 +56,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       ...(opts.cloneHandler ? ['clone'] : []),
       ...(opts.attention ? ['attention'] : []),
       ...(opts.getConfig ? ['getConfig'] : []),
+      ...(opts.automations ? ['getAutomations', 'automation'] : []),
       ...(opts.setConfig ? ['setConfig'] : []),
     ],
     permissions: [

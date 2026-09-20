@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import type {
   query,
   SDKMessage,
@@ -10,6 +13,20 @@ import {
   claudeAgentOptions,
   requireClaudeSubscription,
 } from './claudeAgent.js';
+
+test('remote design MCP retains HTTP configuration and read-only resource tools', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'lucid-claude-design-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const configPath = join(root, 'mcp.json');
+  const figma = { type: 'http', url: 'https://mcp.figma.com/mcp', headers: { Authorization: 'Bearer test-only' } };
+  writeFileSync(configPath, JSON.stringify({ mcpServers: { figma } }));
+  const options = claudeAgentOptions({ userPrompt: 'Design', mcp: { configPath, allowedTools: ['mcp__figma__use_figma'] }, allowedTools: ['ListMcpResources', 'ReadMcpResource'] });
+  assert.deepEqual(options.mcpServers, { figma });
+  assert.ok(Array.isArray(options.tools) && options.tools.includes('ReadMcpResource'));
+  assert.ok(options.allowedTools?.includes('mcp__figma__use_figma'));
+  assert.ok(options.disallowedTools?.includes('Bash'));
+  assert.deepEqual(options.settingSources, []);
+});
 
 test('companion policy cannot regain shell or subagents, and approvals default to deny', async () => {
   const options = claudeAgentOptions({ userPrompt: 'hello' });

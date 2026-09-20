@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -12,7 +12,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
  * Fake credentials and isolated vaults keep tests away from the user's data. */
 async function connect(
   t: TestContext,
-  options: { notes?: boolean; memory?: boolean; apiUrl?: string } = {},
+  options: { notes?: boolean; memory?: boolean; apiUrl?: string; daemonConfig?: string } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'lucidity-mcp-'));
   const client = new Client({ name: 'lucidity-mcp-test', version: '1.0.0' });
@@ -36,6 +36,7 @@ async function connect(
       LUCIDITY_API_URL: options.apiUrl ?? 'http://127.0.0.1:1',
       LUCIDITY_NOTES_PATH: options.notes ? root : '',
       LUCIDITY_VAULT_PATH: options.memory ? root : '',
+      LUCIDITY_DAEMON_CONFIG_PATH: options.daemonConfig ?? '',
     },
     stderr: 'pipe',
   });
@@ -50,6 +51,28 @@ async function connect(
   }
   return { client, root };
 }
+
+test('paired stdio clients discover automation tools and authenticate to their local daemon', { timeout: 15000 }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'lucidity-mcp-daemon-'));
+  const server = createServer((req, res) => {
+    assert.equal(req.url, '/automations');
+    assert.equal(req.headers.authorization, 'Bearer local-test-token');
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ jobs: [{ name: 'Deck designer' }], runs: [] }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.close(); rmSync(root, { recursive: true, force: true }); });
+  const port = (server.address() as { port: number }).port;
+  const config = join(root, 'config.json');
+  writeFileSync(config, JSON.stringify({ apiKey: 'luc_test_key_not_a_real_credential', chatPort: port }));
+  writeFileSync(join(root, 'chat-token'), 'local-test-token');
+  const { client } = await connect(t, { daemonConfig: config });
+  const { tools } = await client.listTools();
+  for (const name of ['get_automations', 'get_automation_run', 'manage_automation']) assert.ok(tools.some((tool) => tool.name === name));
+  const result = await client.callTool({ name: 'get_automations', arguments: {} });
+  assert.ok(!result.isError);
+  assert.match(JSON.stringify(result.content), /Deck designer/);
+});
 
 test(
   'stdio initialization exposes instructions and annotated tools without Claude configuration',
@@ -207,7 +230,9 @@ test('journal tools retrieve dated evidence and distinguish API failures from no
       'Bearer luc_test_key_not_a_real_credential',
     );
     res.setHeader('Content-Type', 'application/json');
-    if (url.pathname === '/api/journal/search') {
+    if (url.pathname === '/api/journal/storage') {
+      res.end(JSON.stringify({ mode: 'server' }));
+    } else if (url.pathname === '/api/journal/search') {
       res.end(
         JSON.stringify({
           matches: [
@@ -258,9 +283,10 @@ test('journal tools retrieve dated evidence and distinguish API failures from no
   });
   assert.ok(!search.isError);
   assert.match(JSON.stringify(search.content), /2026-07-31/);
-  assert.equal(requests[0]!.searchParams.get('q'), 'Jaquar & steam');
-  assert.equal(requests[0]!.searchParams.get('offset'), '1');
-  assert.equal(requests[0]!.searchParams.get('limit'), '1');
+  const searchRequest = requests.find((url) => url.pathname === '/api/journal/search')!;
+  assert.equal(searchRequest.searchParams.get('q'), 'Jaquar & steam');
+  assert.equal(searchRequest.searchParams.get('offset'), '1');
+  assert.equal(searchRequest.searchParams.get('limit'), '1');
   const day = await client.callTool({
     name: 'read_journal_day',
     arguments: { date: '2026-07-31' },

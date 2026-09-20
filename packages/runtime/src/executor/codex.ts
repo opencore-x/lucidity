@@ -91,7 +91,7 @@ export function codexRunConfig(
     const servers = JSON.parse(readFileSync(input.mcp.configPath, 'utf8'))
       .mcpServers as Record<
       string,
-      { command: string; args?: string[]; env?: Record<string, string> }
+      { command?: string; args?: string[]; env?: Record<string, string>; type?: string; url?: string; headers?: Record<string, string> }
     >;
     for (const [name, server] of Object.entries(servers)) {
       const prefix = `mcp__${name}__`;
@@ -102,7 +102,8 @@ export function codexRunConfig(
       if (allowed.some((tool) => tool.includes('*') && tool !== '*'))
         throw new Error('Unsupported MCP tool pattern for Codex.');
       serversConfig[name] = {
-        ...server,
+        ...(server.url ? { url: server.url, ...(server.headers ? { http_headers: server.headers } : {}) }
+          : { command: server.command!, ...(server.args ? { args: server.args } : {}), ...(server.env ? { env: server.env } : {}) }),
         enabled: true,
         required: true,
         default_tools_approval_mode: 'approve',

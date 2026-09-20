@@ -109,7 +109,7 @@ export function claudeAgentOptions(
     // Do not allow a subagent to regain file/shell tools in a companion session.
     tools: input.permissionMode
       ? undefined
-      : ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'],
+      : ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', ...(input.mcp ? ['ListMcpResources', 'ReadMcpResource'] : [])],
     canUseTool: async (toolName, toolInput, ctx) => {
       if (ctx.signal.aborted)
         return { behavior: 'deny', message: 'Turn ended.' };

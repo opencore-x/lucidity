@@ -20,8 +20,10 @@ import { LaneQueue } from '../queue.js';
 import { createVault } from '../vault.js';
 import { loadNotesContext } from '../notesContext.js';
 import type { McpWiring } from '../mcp/config.js';
+import type { AutomationService } from '../automations/service.js';
 
 export interface ChatServerDeps {
+  automations?: AutomationService;
   config: DaemonConfig;
   executor: AgentExecutor;
   token: string;
@@ -38,6 +40,7 @@ function readBody(req: IncomingMessage): Promise<string> {
     let data = '';
     req.on('data', (c) => {
       data += c;
+      if (data.length > 128_000) { reject(new Error('Request body too large')); req.destroy(); }
     });
     req.on('end', () => resolve(data));
     req.on('error', reject);
@@ -72,7 +75,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
       res.end(JSON.stringify({ ok: true }));
       return;
     }
-    if (req.method !== 'POST' || req.url !== '/chat') {
+    if (req.method !== 'POST' || !['/chat', '/automations'].includes(req.url ?? '')) {
       res.writeHead(404);
       res.end('not found');
       return;
@@ -80,6 +83,23 @@ export function createChatServer(deps: ChatServerDeps): Server {
     if (req.headers['authorization'] !== `Bearer ${token}`) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+    if (req.url === '/automations') {
+      res.setHeader('Content-Type', 'application/json');
+      if (!deps.automations) { res.writeHead(503); res.end(JSON.stringify({ error: 'Automations are unavailable on this daemon' })); return; }
+      try {
+        const body = JSON.parse(await readBody(req));
+        // The same shared wire contract validates HTTP and room callers.
+        const { HarnessRequestSchema } = await import('@lucidity/shared');
+        const { uuidv7 } = await import('uuidv7');
+        const request = HarnessRequestSchema.parse({ ...body, id: uuidv7() });
+        if (request.kind !== 'getAutomations' && request.kind !== 'automation') throw new Error('Expected an automation request');
+        const snapshot = request.kind === 'getAutomations' ? deps.automations.snapshot(request) : await deps.automations.command(request.command);
+        res.writeHead(200); res.end(JSON.stringify(snapshot));
+      } catch (error) {
+        res.writeHead(400); res.end(JSON.stringify({ error: error instanceof Error ? error.message : 'Invalid automation request' }));
+      }
       return;
     }
 

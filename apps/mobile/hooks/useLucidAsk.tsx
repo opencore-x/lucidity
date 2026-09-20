@@ -3,6 +3,7 @@ import { workingLogText } from '@/lib/workingLog';
 import { useComputerStore, useComputerAvailability } from '@/stores/computerStore';
 import { useComputerDraftStore, restoreRejectedDraft } from '@/stores/computerDraftStore';
 import * as React from 'react';
+import { useAutomationStore } from '@/stores/automationStore';
 import { Alert, AppState } from 'react-native';
 import Constants from 'expo-constants';
 import { useAuth } from '@clerk/clerk-expo';
@@ -336,6 +337,7 @@ function useLucidAskState() {
   );
 
   React.useEffect(() => {
+    void useAutomationStore.getState().activate(accountId ?? null);
     if (!accountId) return;
     void useComputerStore.getState().activate(accountId);
     void useComputerDraftStore.getState().activate(accountId);

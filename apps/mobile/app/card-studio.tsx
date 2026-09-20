@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { View, ScrollView, useWindowDimensions } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { Plus, Minus, ArrowLeftRight, Info, X } from 'lucide-react-native';
 import { CARD_CATALOG, DEFAULT_CARD_PREFERENCES, type CardId } from '@lucidity/shared';
 import { useCardStudio, useStudioMutation } from '@/hooks/useCardStudio';
@@ -262,6 +262,11 @@ export default function CardStudioScreen() {
           </StudioPanel>
         );
       })}
+      <StudioPanel>
+        <StudioText bold size={20}>Explore new designs</StudioText>
+        <StudioText muted>Use your references to create and review new Deck directions.</StudioText>
+        <StudioButton label="Deck designer & automations" secondary onPress={() => router.push('/automations' as Href)} />
+      </StudioPanel>
     </StudioScreen>
   );
 }

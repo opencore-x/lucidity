@@ -35,7 +35,7 @@ const require = createRequire(import.meta.url);
 const runtimeRequire = createRequire(require.resolve('@lucidity/runtime'));
 
 /** Always use the tested, bundled official CLI; no shell or npm shim execution. */
-function clientCommand(id: ClientId): { command: string; prefix: string[] } {
+export function clientCommand(id: ClientId): { command: string; prefix: string[] } {
   if (id === 'codex')
     return {
       command: process.execPath,
