@@ -53,4 +53,69 @@ Mobile builds must stay in the cloud because local disk space is limited.
 - Render's `lucidity-api` automatically deploys commits to main. Verify the merged
   commit is live before treating the production mobile release as ready.
 
-Build, submission, merge and registry receipts will be added as they complete.
+## Merge and production verification
+
+- PR #353 merged as `45a8f2e62879a7cf79bc0b5ac530f9912c64a1b5`; PR #351 is
+  also marked merged. The merged tree exactly matches the tested release head
+  `8600137ab14fbcb71ee3d194698a9b218bf82c18`.
+- Render deployment `dep-dao5p3ss728c73bcro00` is **live** on that commit.
+- Authenticated production Card Studio readback returns **200**, with all three
+  habits exposing saved colours and icons. The first probe reached the outgoing
+  old deployment and returned a preferences-schema error; the new deployment
+  resolves it without changing saved preferences.
+- Local daemon **0.4.0** was rebuilt (including the native speech helper) and
+  restarted through `my.lucidity.daemon`. Loopback health passes, a single daemon
+  owns port 4849, and its hosted connection advertises Automations and speech.
+  All six automation definitions match the pre-restart snapshot; Deck designer
+  remains paused. No automation runs were active when restarted.
+- The existing phone Metro/API processes remain available. No local native
+  mobile build was performed. The disposable test database was stopped/removed;
+  approximately 3 GiB disk space remains free.
+
+## Android cloud release
+
+- Mobile **0.2.6 (1192)**, source `45a8f2e62879a7cf79bc0b5ac530f9912c64a1b5`.
+- [EAS build](https://expo.dev/accounts/ankitsejwal/projects/lucidity/builds/e9b5bca4-786b-480a-966c-b6c6446562d2): **FINISHED**.
+- [Automatic Play submission](https://expo.dev/accounts/ankitsejwal/projects/lucidity/submissions/c657c248-59cc-45a8-8c99-c92abe73e0a7): **FINISHED**, existing internal track,
+  release status `COMPLETED`. Google Play upload completed at
+  **2026-09-20 22:40:13 UTC**. Physical Android installation is not verified.
+  This is not public production rollout.
+- Cloud Expo Doctor passes **18/21** checks: no duplicate native dependencies.
+  Remaining findings are local EAS CLI/config-plugins dependencies and suggested
+  package updates. These are recorded separately from eventual build success.
+- Downloaded AAB: **78,850,553 bytes**; ZIP integrity and JAR signature verification
+  pass. SHA-256: `5f0c9eca47db4c3507630dcec81fab7b341ec033ab490c75c756476c3b098333`.
+- Creation, build status, build log and submission status receipts use the prefix
+  `/private/tmp/lucidity-release-android-`.
+
+## Computer package
+
+- Prepared archive: `dist/npm/opencorelabs-lucidity-0.4.0.tgz`, **1,321 files**,
+  **4,838,436 bytes**. Fresh global and local installations under Node 22 pass,
+  including the packaged native speech helper, provider binaries, Codex RPC,
+  34 MCP tools, standalone registration and configuration preservation.
+- Publication is still pending npm reauthentication and the final release step.
+  Publish this verified archive, then run `npm run verify:npm -- --published`
+  under Node 22 to compare registry integrity and test a fresh registry install.
+- TestFlight remains pending EAS iOS quota/plan change; no iOS build/submission
+  was created for 0.2.6. Do not substitute a local native build or claim tester
+  availability from a queued submission.
+
+
+## Preserved release artifacts and remaining actions
+
+Artifacts and logs are saved in
+`~/.lucidity/releases/0.2.6-eas-2026-09-21/`, including the AAB, verified npm
+archive, pack report, checksums, cloud receipts and installation logs.
+
+- Enable EAS iOS cloud capacity before requesting another iOS build. Use the
+  merged product source, `production` profile and existing TestFlight destination.
+  The most recent usage check still reports Free / iOS 15 of 15 builds.
+- Renew npm authentication with `npm login` on the Mac. The last `npm whoami`
+  returned HTTP 401; neither standard npm token environment variable is set.
+  The unanswered interactive login was cancelled, without changing credentials.
+- Publish the verified **0.4.0** tarball as the final release step, then verify
+  registry integrity and a fresh registry installation. Registry **0.3.0** was
+  latest at preparation; recheck before publishing to avoid duplicate releases.
+- Do not rerun the successful Android build/submission. No iOS 0.2.6 build or
+  npm 0.4.0 publication has been completed by this session.
