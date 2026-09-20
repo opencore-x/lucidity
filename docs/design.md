@@ -24,6 +24,28 @@ and Card Studio are already implemented.
 
 ## Agent workflow
 
+### Current habit refinement
+
+The owner requested simple habit creation and automatically randomised graph
+colours after approving the three LifeOS concepts. Assign a colour once at
+creation and persist it across visits, edits and devices. A readable curated
+palette is preferable to arbitrary RGB values; randomness need not make every
+habit's colour unique. The user's reference is linked in `docs/taste.md`.
+
+Use a multi-month contribution grid, with seven weekday rows and week columns,
+rather than a monthly numbered calendar. Present honest logging statistics with
+their period stated. Existing habits store binary check-ins; do not imply that
+cell intensity measures a quantity which has not been recorded. Unlogged days
+are not evidence of failure. Future days and days before creation are unavailable.
+
+The first creation form should need only a name, with an optional goal. Logging
+today should offer an undo after success, and accessible history should support
+day-level review. Tiny visualisation cells must not be the only way to interact.
+The current refinement is a Figma review; preserve the approved comparison and
+defer app implementation until it is in scope.
+
+### General workflow
+
 Before UI work, read this file and `taste.md`. Preserve the Deck's geometry,
 navigation, action semantics and accessibility requirements. Existing components
 are reuse candidates; their current colours, surfaces and compositions are not a
@@ -37,10 +59,12 @@ reference cues before spending the run budget on many variants. Expand states an
 theme coverage after the direction is useful; record missing coverage explicitly.
 Reserve time and tool calls to return real node links and a complete result.
 
-For the current LifeOS concept exploration, compare three main card faces first.
-Defer Act faces, alternate themes and secondary states explicitly. Preserve the
-3:4 dimensions and in-card actions; do not label this concept comparison ready for
-implementation. An automated visual check is evidence, never owner approval.
+The original LifeOS exploration compared three main card faces; the owner has
+approved that set. Follow the current habit refinement above for the next run.
+Explicitly record deferred Act faces, alternate themes and secondary states.
+Preserve 3:4 dimensions and in-card actions; concept approval alone does not make
+a proposal ready for implementation. An automated visual check is evidence,
+never owner approval.
 
 Store run-specific feedback and links in Lucidity's automation history. Confirmed
 guidance edits are reviewed in git and committed so other checkouts can use them.

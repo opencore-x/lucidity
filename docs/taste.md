@@ -56,6 +56,22 @@ No exact palette, font family, gradient recipe or blur strength has been approve
 These are product choices recorded in the mobile handoff. They do not establish
 a universal personal palette, font preference, or preferred illustration style.
 
+## Habit contribution cards — 20 September 2026
+
+The owner approved the three [Small things, well kept concepts](https://www.figma.com/design/OGXz2VEZ5ty3otbhbK7V7X/Lucidity?node-id=584-167)
+(hobby, relationship reminder and delivery), then supplied a more specific
+[habit reference](https://www.figma.com/design/OGXz2VEZ5ty3otbhbK7V7X/Lucidity?node-id=595-166).
+This is a refinement of the habit concept, not a rejection of the other cards.
+
+- Use a compact contribution grid across months: weekdays down, weeks across,
+  with month labels. The selected reference pairs the graph with a prominent
+  repetition count, completion rate and longest streak.
+- Let people create a habit simply. Automatically choose its graph colour at
+  creation and keep that colour with the habit; do not rerandomise it on visits.
+- The reference's pink graph is purposeful data colour. The earlier rejection
+  of a generic violet glow does not rule out a pink or berry habit colour.
+- Approval of a Figma concept does not mean its app implementation has shipped.
+
 ## Calibration
 
 Study the configured Pinterest board and the existing Figma file. Read the current
@@ -63,10 +79,11 @@ UI to preserve behaviour and geometry; use the owner's confirmed reference direc
 to explore the visual treatment. Describe specific visual cues with references,
 separate hypotheses from explicit preferences, and note sample coverage honestly.
 
-For the next calibration, explore three distinct LifeOS card concepts, including
-the hobby contribution graph, before expanding any one into a full set of variants.
-Show which reference cues survived in the actual rendered design. A proposal that
-only changes the headline or tint of the existing app's card has not met this brief.
+The first LifeOS calibration compared three distinct card concepts and the owner
+approved the resulting set. The current request refines the habit concept using
+the more specific reference above. Show which reference cues survived in the
+actual rendered design. A proposal that only changes the headline or tint of the
+existing app's card has not met this brief.
 
 Confirmed lasting feedback belongs here. Feedback on one proposal stays with
 that run unless the owner asks to remember it across future work.
