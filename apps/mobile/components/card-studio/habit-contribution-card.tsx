@@ -12,7 +12,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Check, FlipHorizontal2, Info, Plus, Undo2 } from 'lucide-react-native';
+import { Check, FlipHorizontal2, Info, Plus } from 'lucide-react-native';
 import {
   HABIT_COLORS,
   HabitColorSchema,
@@ -156,13 +156,14 @@ function Footer({
   checked?: boolean;
 }) {
   const ink = checked && !editing ? palette.accent : palette.onAccent;
+  const checkInAction = !editing && checked !== undefined;
   const { fontScale } = useWindowDimensions();
   const compactLabel = editing
     ? 'Save'
     : checked
-      ? 'Undo'
-      : label === 'Log today'
-        ? 'Log'
+      ? 'Marked'
+      : label === 'Mark today'
+        ? 'Mark'
         : label === 'Create a habit'
           ? 'Create'
           : label;
@@ -171,7 +172,14 @@ function Footer({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={label}
-        accessibilityState={{ disabled: !!disabled, busy: !!busy }}
+        accessibilityHint={
+          checkInAction && checked ? 'Tap again to clear today’s check-in.' : undefined
+        }
+        accessibilityState={{
+          disabled: !!disabled,
+          busy: !!busy,
+          ...(checkInAction ? { selected: checked } : {}),
+        }}
         disabled={disabled || busy}
         onPress={onPress}
         style={({ pressed }) => [
@@ -193,7 +201,7 @@ function Footer({
               {fontScale > 1.5 ? compactLabel : label}
             </Copy>
             {!editing &&
-              (checked ? <Undo2 size={16} color={ink} /> : <Plus size={16} color={ink} />)}
+              (checkInAction ? <Check size={16} color={ink} /> : <Plus size={16} color={ink} />)}
           </>
         )}
       </Pressable>
@@ -405,7 +413,7 @@ function HabitFace({
       </ScrollView>
       <Footer
         palette={palette}
-        label={editing ? 'Save changes' : checked ? 'Undo today' : 'Log today'}
+        label={editing ? 'Save changes' : checked ? 'Marked today' : 'Mark today'}
         busy={busy}
         disabled={editing && !draft.name.trim()}
         editing={editing}

@@ -74,6 +74,9 @@ This is a refinement of the habit concept, not a rejection of the other cards.
 - The owner liked the resulting habit-card bodies and requested the existing Deck
   footer style: a main action, a separate flip icon and a circled info icon. Keep
   that interaction grammar; the older black buttons do not require black here.
+- For the habit action, use **Mark today / Marked today** with a checkmark. The owner
+  rejected “Log today +”, “Undo today” and the undo-arrow icon. A second tap still
+  clears today's mark; the checked state communicates completion.
 - Keep the current editable back with the habit name, optional goal and colour
   picker. Add an icon picker, inspired by HabitKit. Automatic colour remains the
   default; saved icon and colour choices remain stable across visits and devices.

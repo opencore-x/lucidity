@@ -209,7 +209,11 @@ habit-detection/quantified-goal tasks are separate.
 
 Latest owner refinement: reuse the coded GitHub contribution card's front layout and
 roomy squares, retain the habit edit back, and add a persistent icon picker alongside
-colours. The implementation adds `0043_habit_icons`; the configured local API still
-points at the shared hosted database and migrations 0041–0043 await explicit approval.
-Do not rerun those shared migrations as part of local UI verification. The feature
-branch includes both main through PR #352 and the still-separate Automations work.
+colours. The feature branch includes both main through PR #352 and the still-separate
+Automations work. The user subsequently approved shared database migration after
+reporting failed habit saves: migrations 0041–0043 are applied and verified. The local
+API has been rebuilt and restarted with file watching, and an authenticated save/read
+round-trip for colour/icon changes passed. The temporary verification habit was removed;
+existing habits and Journal entries were not edited. Do not reapply those migrations.
+The latest footer wording is **Mark today / Marked today**, with a checkmark in both
+states and a second tap clearing today's check-in.
