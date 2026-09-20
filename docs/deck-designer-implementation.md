@@ -66,8 +66,9 @@ Final run `01a0bff4-9b0e-7238-aad1-2f1a4f14fd40` saved
 with three 354 × 472 Glance faces and a matching habit editor. The host's separate
 screenshot review passed with eight inspected proposal/detail/reference nodes;
 a fresh paired MCP read confirmed `needs_review`, no error, and the manual,
-disabled job with no next run. Root inspected the final screenshot. The footer
-revision awaits owner approval; no habit implementation or release occurred.
+disabled job with no next run. Root inspected the final screenshot. The owner then approved the footer/edit
+revision; paired MCP confirms `approved` with direction A selected. No habit
+implementation or release occurred.
 
 The trial exposed two reporting problems, now fixed and regression-tested:
 reviews can inspect more frames than there are design directions, and design
@@ -79,4 +80,3 @@ finalisation. Nine focused tests, shared/daemon builds and formatting checks
 pass. The existing local preview has the tested fixes with backups; published
 npm and the mobile release were not changed. Details and original image copies
 are in ignored `docs.local/deck-designer/habit-refinement-2026-09-20.md`.
-
