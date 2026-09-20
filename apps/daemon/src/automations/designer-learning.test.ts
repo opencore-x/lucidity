@@ -182,8 +182,13 @@ test('learns automatically before designing, independently critiques and repairs
   assert.equal(store.run('run-one').critiques!.length, 2);
   assert.deepEqual(
     store.run('run-one').critiques![1]!.inspected,
-    [url, ...detailFrames, ownerReference],
-    'a board review retains detail and reference screenshots beyond the direction count',
+    [url],
+    'the original inspected field stays readable by clients limited to three roots',
+  );
+  assert.deepEqual(
+    store.run('run-one').critiques![1]!.additionalInspected,
+    [...detailFrames, ownerReference],
+    'a board review retains its extra detail and reference screenshots separately',
   );
   assert.equal(store.run('run-one').referenceStudy!.studied, 1);
   assert.equal(repairs, 1);

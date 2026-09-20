@@ -189,6 +189,9 @@ export const DesignCritiqueSchema = z.object({
   // One direction can contain several frames, plus owner-selected references.
   // This is screenshot evidence, not the (at most three) direction list.
   inspected: z.array(httpsUrl).min(1).max(40),
+  // Persist extra evidence separately so older clients can still read the
+  // original inspected field as the at-most-three proposal roots.
+  additionalInspected: z.array(httpsUrl).max(40).optional(),
   references: z.array(httpsUrl).max(25),
   issues: z
     .array(

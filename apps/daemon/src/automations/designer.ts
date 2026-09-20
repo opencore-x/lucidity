@@ -527,7 +527,15 @@ Data: ${JSON.stringify({ directions: parsed.directions, brief: input.brief, feed
               throw new Error('Visual review referred to an unknown direction');
             if (critique.verdict === 'pass' && critique.issues.length)
               throw new Error('Visual review passed with unresolved issues');
-            run.critiques.push(critique);
+            run.critiques.push({
+              ...critique,
+              inspected: parsed.directions.map(
+                (direction) => direction.figmaUrl,
+              ),
+              additionalInspected: critique.inspected.filter(
+                (url) => !expected.has(key(url)),
+              ),
+            });
             deps.store.saveRun(run);
             if (critique.verdict === 'pass') break;
             if (attempt === 1)
