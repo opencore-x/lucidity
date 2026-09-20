@@ -68,6 +68,12 @@ This is a refinement of the habit concept, not a rejection of the other cards.
   repetition count, completion rate and longest streak.
 - Let people create a habit simply. Automatically choose its graph colour at
   creation and keep that colour with the habit; do not rerandomise it on visits.
+- The owner liked the resulting habit-card bodies and requested the existing Deck
+  footer style: a main action, a separate flip icon and a circled info icon. Keep
+  that interaction grammar; the older black buttons do not require black here.
+- Flipping should expose an editable back with the habit name, optional goal and
+  optional colour picker. Automatic colour remains the default; a manual choice
+  should remain stable after saving.
 - The reference's pink graph is purposeful data colour. The earlier rejection
   of a generic violet glow does not rule out a pink or berry habit colour.
 - Approval of a Figma concept does not mean its app implementation has shipped.

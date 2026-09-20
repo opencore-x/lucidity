@@ -186,7 +186,9 @@ export const ReferenceStudySchema = z.object({
 export const DesignCritiqueSchema = z.object({
   verdict: z.enum(['pass', 'revise']),
   summary: z.string().min(1).max(4000),
-  inspected: z.array(httpsUrl).min(1).max(3),
+  // One direction can contain several frames, plus owner-selected references.
+  // This is screenshot evidence, not the (at most three) direction list.
+  inspected: z.array(httpsUrl).min(1).max(40),
   references: z.array(httpsUrl).max(25),
   issues: z
     .array(

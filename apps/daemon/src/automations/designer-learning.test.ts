@@ -17,6 +17,10 @@ const pin = 'https://www.pinterest.com/pin/1/';
 const url = 'https://www.figma.com/design/abc/Card?node-id=1-2';
 const ownerReference =
   'https://www.figma.com/design/abc/References?node-id=9-9';
+const detailFrames = [
+  'https://www.figma.com/design/abc/Card?node-id=1-3',
+  'https://www.figma.com/design/abc/Card?node-id=1-4',
+];
 const ownerFeedback = `Reject the purple timer. Explore a hobby contribution graph instead. Inspect this selected reference: ${ownerReference}`;
 const observation = {
   source: pin,
@@ -49,7 +53,9 @@ test('learns automatically before designing, independently critiques and repairs
   let studies = 0,
     reviews = 0,
     repairs = 0,
-    missingScreenshot = false;
+    missingScreenshot = false,
+    omitProposal = false,
+    screenshotLimit = Infinity;
   const provider: AgentExecutor = {
     name: 'fixture',
     async run() {
@@ -83,16 +89,22 @@ test('learns automatically before designing, independently critiques and repairs
         );
         assert.ok(!input.mcp!.allowedTools!.includes('mcp__figma__use_figma'));
         assert.ok(input.userPrompt.includes('Instrument glass'));
+        const inspected = [
+          ...(omitProposal ? [] : [url]),
+          ...detailFrames,
+          ownerReference,
+        ];
         if (!missingScreenshot)
-          yield {
-            type: 'tool_call',
-            name: 'mcp__figma__get_screenshot',
-            phase: 'start',
-          };
+          for (const _ of inspected.slice(0, screenshotLimit))
+            yield {
+              type: 'tool_call',
+              name: 'mcp__figma__get_screenshot',
+              phase: 'start',
+            };
         text = {
           verdict: reviews === 1 ? 'revise' : 'pass',
           summary: 'Compared actual material depth with source',
-          inspected: [url],
+          inspected,
           references: [pin, ownerReference],
           issues:
             reviews === 1
@@ -168,6 +180,11 @@ test('learns automatically before designing, independently critiques and repairs
   );
   assert.equal(first.status, 'needs_review');
   assert.equal(store.run('run-one').critiques!.length, 2);
+  assert.deepEqual(
+    store.run('run-one').critiques![1]!.inspected,
+    [url, ...detailFrames, ownerReference],
+    'a board review retains detail and reference screenshots beyond the direction count',
+  );
   assert.equal(store.run('run-one').referenceStudy!.studied, 1);
   assert.equal(repairs, 1);
   await designer.execute(
@@ -194,5 +211,27 @@ test('learns automatically before designing, independently critiques and repairs
     store.run('run-three').directions[0]!.figmaUrl,
     url,
     'a failed review retains the actual artifact',
+  );
+  missingScreenshot = false;
+  omitProposal = true;
+  await assert.rejects(
+    designer.execute(
+      { input } as AutomationJob,
+      run('run-four'),
+      new AbortController().signal,
+    ),
+    /every proposal screenshot/,
+    'detail and reference screenshots cannot replace the required proposal root',
+  );
+  omitProposal = false;
+  screenshotLimit = 1;
+  await assert.rejects(
+    designer.execute(
+      { input } as AutomationJob,
+      run('run-five'),
+      new AbortController().signal,
+    ),
+    /every proposal screenshot/,
+    'the reviewer must fetch enough screenshots to support every reported node',
   );
 });
