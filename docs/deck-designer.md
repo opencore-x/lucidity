@@ -71,13 +71,31 @@ or `lucidity automations command <json-file>`. The command JSON follows
 
 ## Connections
 
-Public Pinterest boards use a bounded RSS sample: up to 25 recent pins and six
-reference images. This path needs no Pinterest OAuth login, CLI or MCP server.
+Public Pinterest boards use a bounded RSS sample of up to 25 recent pins. The
+collector attempts every distinct available image in that sample, with per-image
+and aggregate download bounds. This path needs no Pinterest OAuth login, CLI or MCP server.
 It is a sample, not a complete board export. Private boards, unavailable feeds or
 broader access need a suitable authenticated integration. This version accepts
 explicitly selected read tools from a configured Pinterest MCP server; it does not
 include a built-in Pinterest OAuth connection or board-reorganization workflow.
 Pinterest's API uses [OAuth and scoped access](https://developers.pinterest.com/docs/getting-started/set-up-authentication-and-authorization/).
+
+Before generation, the designer studies available images in batches of six without
+access to the existing app or external tools. It records specific materials,
+colours, typography, composition, data displays and controls, then groups distinct
+visual families. Each observation retains its source URL and image hash. Private
+per-job memory under `~/.lucidity/automations/learning/` avoids reanalyzing unchanged
+images; new/changed images are studied automatically. Interrupted runs retain
+completed study batches. Explicit user preferences remain separate from inferred
+evidence, and inference never rewrites project guidance on its own.
+
+Generation receives the learned evidence and representative images from multiple
+families. A separate read-only turn fetches proposal screenshots and critiques
+reference fidelity and usability. It can trigger one targeted repair followed by
+another review. The same time/tool budget covers the entire loop. The run saves
+coverage, observations, visual families and critique results; a failed or interrupted
+review preserves already-created proposal links. This is an agent review, not a
+guarantee of aesthetic quality or a substitute for the owner's design approval.
 
 Connection configuration is local to the computer. Both stdio and HTTP transports
 are supported. Example structure (never commit real credentials):

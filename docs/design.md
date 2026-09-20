@@ -20,10 +20,18 @@ and Card Studio are already implemented.
 
 ## Agent workflow
 
-Before UI work, read this file and `taste.md`. Preserve existing components and
-interactions unless the brief explicitly changes them. Use editable Figma frames,
-auto layout, variables and components. Create dated exploration pages in the
-configured file and retain earlier proposals for comparison.
+Before UI work, read this file and `taste.md`. Preserve the Deck's geometry,
+navigation, action semantics and accessibility requirements. Existing components
+are reuse candidates; their current colours, surfaces and compositions are not a
+mandatory visual template for new card explorations. Custom visual treatments of
+charts, controls and surfaces must retain understandable states and usable targets.
+
+Use editable Figma frames, auto layout, variables and components. Create dated
+exploration pages in the configured file and retain earlier proposals for comparison.
+Start with one focused style study and inspect its screenshot against the specific
+reference cues before spending the run budget on many variants. Expand states and
+theme coverage after the direction is useful; record missing coverage explicitly.
+Reserve time and tool calls to return real node links and a complete result.
 
 Store run-specific feedback and links in Lucidity's automation history. Confirmed
 guidance edits are reviewed in git and committed so other checkouts can use them.

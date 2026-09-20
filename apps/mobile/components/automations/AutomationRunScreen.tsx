@@ -13,6 +13,7 @@ export default function AutomationRunScreen() {
   const available = useComputerAvailability('automation');
   const run = state.snapshot?.runs.find((run) => run.id === id);
   const [feedback, setFeedback] = React.useState('');
+  const [showReferences, setShowReferences] = React.useState(false);
   const disabled = state.saving || !available.canSend;
   const act = async (command: AutomationCommand) => {
     try {
@@ -110,6 +111,62 @@ export default function AutomationRunScreen() {
               )}
             </Panel>
           )}
+          {run.referenceStudy && (
+            <Panel>
+              <Copy title>What the designer learned</Copy>
+              <Copy muted>
+                Studied {run.referenceStudy.studied} of {run.referenceStudy.discovered} pins in the
+                public sample · {run.referenceStudy.reused} reused from visual memory. This is
+                recent feed coverage, not the entire board.
+              </Copy>
+              {run.referenceStudy.families.map((family, index) => (
+                <View key={`${family.name}-${index}`} style={{ gap: 4 }}>
+                  <Copy title>{family.name}</Copy>
+                  <Copy>{family.description}</Copy>
+                  <Copy muted>
+                    {family.confidence} confidence · {family.sources.length} references
+                  </Copy>
+                </View>
+              ))}
+              <Copy muted>
+                These are inferred visual patterns. Your explicit preferences and product rules
+                remain separate.
+              </Copy>
+              <Action
+                secondary
+                label={
+                  showReferences ? 'Hide reference observations' : 'Show reference observations'
+                }
+                onPress={() => setShowReferences((value) => !value)}
+              />
+              {showReferences &&
+                run.referenceStudy.observations.map((observation) => (
+                  <View key={observation.source} style={{ gap: 4 }}>
+                    <Copy>{observation.summary}</Copy>
+                    <Copy muted>{observation.transferableIdeas.join(' · ')}</Copy>
+                    <Action
+                      secondary
+                      label="Open reference"
+                      onPress={() => void Linking.openURL(observation.source)}
+                    />
+                  </View>
+                ))}
+            </Panel>
+          )}
+          {run.critiques?.map((critique, index) => (
+            <Panel key={index}>
+              <Copy title>
+                Visual review {index + 1} ·{' '}
+                {critique.verdict === 'pass' ? 'Passed' : 'Changes needed'}
+              </Copy>
+              <Copy>{critique.summary}</Copy>
+              {critique.issues.map((issue, issueIndex) => (
+                <Copy key={issueIndex}>
+                  {issue.directionId}: {issue.issue} {issue.change}
+                </Copy>
+              ))}
+            </Panel>
+          ))}
           {run.directions.map((direction) => (
             <Panel key={direction.id}>
               <Copy title>

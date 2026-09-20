@@ -215,6 +215,25 @@ test('designer supplies real reference images and saved guidance, scopes tools, 
       assert.ok(
         input.mcp?.allowedTools?.includes('mcp__figma__get_screenshot'),
       );
+      if (input.userPrompt.startsWith('VISUAL_DESIGN_CRITIQUE')) {
+        assert.ok(!input.mcp?.allowedTools?.includes('mcp__figma__use_figma'));
+        yield {
+          type: 'tool_call',
+          name: 'mcp__figma__get_screenshot',
+          phase: 'start',
+        };
+        yield {
+          type: 'done',
+          text: JSON.stringify({
+            verdict: 'pass',
+            summary: 'Visible reference character',
+            inspected: ['https://www.figma.com/design/abc/Deck?node-id=1-2'],
+            references: ['https://www.pinterest.com/pin/1/'],
+            issues: [],
+          }),
+        };
+        return;
+      }
       if (write)
         yield {
           type: 'tool_call',

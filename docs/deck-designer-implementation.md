@@ -26,3 +26,17 @@ The first Figma proposal trial failed because SF Pro rendered blank despite bein
 The existing weekly review ran and completed during the test, confirming that the local scheduler is active. The final preview was activated only after all automation runs finished, and an authenticated history read passed after restart.
 
 Physical-device visual review remains outstanding. The production API and mobile app have not been released from this branch. Current GitHub checks reported account payment/spending restrictions before any jobs started; local passing checks do not establish hosted CI or cross-platform package acceptance.
+
+## Automatic visual learning follow-up — 20 September 2026
+
+The owner rejected the first proposals as too close to the existing app and clarified that the designer should learn the reference styles itself. Confirmed feedback is in `docs/taste.md`; it does not substitute for the following implementation:
+
+- Attempt every distinct available image in the recent 25-pin public feed, with bounded downloads and explicit coverage. No whole-board access claim.
+- Analyze images in batches of six, with no tools or existing-app context. Cache validated source-linked observations by job, board and image hash; study only new/changed images on later runs.
+- Group separate visual families instead of averaging them into one neutral treatment. Use this inferred evidence automatically while keeping explicit user preferences and product rules separate.
+- Supply representative images and learned observations to generation. A separate read-only turn fetches proposal screenshots, critiques reference fidelity/usability, and can trigger one targeted repair and re-review. Preserve artifacts if review fails.
+- Expose learning coverage, observations, families and critique history in run detail and MCP results. The same bounded time/tool budget covers every phase.
+
+Validation for this follow-up: 31 automation/shared tests and 7 MCP/computer-room integration tests pass; package builds, daemon/mobile type checks, modified UI lint and skill validation pass. An isolated `automations-learning-20260920` package is installed locally. The new one-direction live trial is `01a0bf44-da70-77ee-9033-ba2512778033`; it has independently studied 24 available images and is still running. Record its actual result before claiming successful visual acceptance. Recurrence remains paused/manual.
+
+Future ideas are recorded under the ongoing Deck parent: **#453** Studio authoring workspace with pin-based art direction, **#454** swipe/pairwise visual feedback, **#455** community submissions with owner/security review. The current learning correction is **#456**. Existing Card Studio gallery and the GitHub card remain complete; these future ideas do not reopen them.

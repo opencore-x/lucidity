@@ -1,4 +1,17 @@
 import type { ExecutorImage } from '@lucidity/runtime';
+import { createHash } from 'node:crypto';
+
+export interface VisualReference {
+  source: string;
+  title: string;
+  hash: string;
+  image: ExecutorImage;
+}
+export interface PinterestReferences {
+  pins: ReturnType<typeof parsePinterestFeed>;
+  images: ExecutorImage[];
+  visualReferences?: VisualReference[];
+}
 
 const decode = (text: string) =>
   text
@@ -67,7 +80,7 @@ export async function readPinterest(
   board: string,
   signal: AbortSignal,
   request = fetch,
-) {
+): Promise<PinterestReferences> {
   const feed = await request(pinterestFeedUrl(board), {
     signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
     redirect: 'error',
@@ -79,13 +92,24 @@ export async function readPinterest(
     throw new Error(
       'No public Pinterest references were returned. For a private board, configure a Pinterest connection on your computer.',
     );
-  const images: ExecutorImage[] = [];
-  for (const pin of pins.slice(0, 6)) {
+  const visualReferences: VisualReference[] = [];
+  const seen = new Set<string>();
+  let bytes = 0;
+  for (const pin of pins) {
+    if (
+      !/^https:\/\/(?:[a-z]{2}\.|www\.)?pinterest\.com\/pin\/\d+\/?$/.test(
+        pin.link,
+      )
+    )
+      continue;
+    if (seen.has(pin.link)) continue;
+    seen.add(pin.link);
     if (!pin.image) continue;
     try {
       const url = new URL(pin.image);
       if (
         url.protocol !== 'https:' ||
+        url.port ||
         !/(^|\.)pinimg\.com$/.test(url.hostname) ||
         url.username ||
         url.password
@@ -101,13 +125,22 @@ export async function readPinterest(
         !['image/jpeg', 'image/png', 'image/webp'].includes(mediaType)
       )
         continue;
-      images.push({
-        mediaType,
-        dataBase64: (await bounded(response, 2_000_000)).toString('base64'),
+      const data = await bounded(response, 2_000_000);
+      if (bytes + data.length > 24_000_000) continue;
+      bytes += data.length;
+      visualReferences.push({
+        source: pin.link,
+        title: pin.title,
+        hash: createHash('sha256').update(data).digest('hex'),
+        image: { mediaType, dataBase64: data.toString('base64') },
       });
     } catch {
       if (signal.aborted) throw new Error('Reference lookup cancelled');
     }
   }
-  return { pins, images };
+  return {
+    pins,
+    images: visualReferences.slice(0, 6).map((ref) => ref.image),
+    visualReferences,
+  };
 }

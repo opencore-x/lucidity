@@ -156,6 +156,48 @@ export const DesignResultSchema = z.object({
   tasteDraft: z.string().max(20000).optional(),
   designDraft: z.string().max(20000).optional(),
 });
+export const VisualObservationSchema = z.object({
+  source: httpsUrl,
+  summary: z.string().min(1).max(1600),
+  materials: z.array(z.string().max(180)).max(8),
+  colours: z.array(z.string().max(180)).max(8),
+  typography: z.string().max(700),
+  composition: z.string().max(700),
+  dataAndControls: z.array(z.string().max(250)).max(10),
+  transferableIdeas: z.array(z.string().max(350)).max(6),
+});
+export const VisualFamilySchema = z.object({
+  name: z.string().min(1).max(120),
+  description: z.string().min(1).max(1200),
+  sources: z.array(httpsUrl).min(1).max(25),
+  confidence: z.enum(['low', 'medium', 'high']),
+});
+export const ReferenceStudySchema = z.object({
+  board: httpsUrl,
+  coverage: z.literal('recent-public-sample'),
+  discovered: z.number().int().nonnegative(),
+  available: z.number().int().nonnegative(),
+  studied: z.number().int().nonnegative(),
+  reused: z.number().int().nonnegative(),
+  unavailable: z.number().int().nonnegative(),
+  families: z.array(VisualFamilySchema).max(8),
+  observations: z.array(VisualObservationSchema).max(25),
+});
+export const DesignCritiqueSchema = z.object({
+  verdict: z.enum(['pass', 'revise']),
+  summary: z.string().min(1).max(4000),
+  inspected: z.array(httpsUrl).min(1).max(3),
+  references: z.array(httpsUrl).max(25),
+  issues: z
+    .array(
+      z.object({
+        directionId: z.string().max(40),
+        issue: z.string().min(1).max(1000),
+        change: z.string().min(1).max(1000),
+      }),
+    )
+    .max(12),
+});
 export const AutomationRunSchema = z.object({
   id,
   jobId: id,
@@ -194,6 +236,8 @@ export const AutomationRunSchema = z.object({
   tasteDraft: z.string().optional(),
   designDraft: z.string().optional(),
   guidance: z.object({ taste: z.string(), design: z.string() }).optional(),
+  referenceStudy: ReferenceStudySchema.optional(),
+  critiques: z.array(DesignCritiqueSchema).max(2).optional(),
   selectedDirectionId: z.string().optional(),
   branch: z.string().optional(),
   pullRequestUrl: httpsUrl.optional(),
