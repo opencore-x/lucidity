@@ -156,7 +156,7 @@ export default function AutomationRunScreen() {
           {run.critiques?.map((critique, index) => (
             <Panel key={index}>
               <Copy title>
-                Visual review {index + 1} ·{' '}
+                Automated visual check {index + 1} ·{' '}
                 {critique.verdict === 'pass' ? 'Passed' : 'Changes needed'}
               </Copy>
               <Copy>{critique.summary}</Copy>

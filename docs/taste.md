@@ -11,6 +11,20 @@ and restrained accents must not override the explicit feedback below.
 
 ## Confirmed visual direction
 
+- The owner rejected **Violet instrument** as generic "AI generated purple slop."
+  A violet glow, gradient button and segmented chart did not make the composition
+  compelling. Its automated visual check passed, but the owner did not approve it.
+  Do not reuse that treatment as a successful example or infer a preference for
+  purple from its presence in the board sample.
+- The owner's three selected references emphasize a portrait filling a card with
+  atmosphere and a soft coloured shadow, useful everyday-delivery cards with lime
+  accents and tailored status controls, and varied photographic culture/community
+  cards. Study their actual images. Photography, content hierarchy and composition
+  matter as much as surface effects; do not replace them with a generic glow.
+- Lucidity is a LifeOS. The designer has freedom to propose new card topics across
+  life, rather than repeatedly redesigning the Focus timer. The owner specifically
+  suggested a simple, visually satisfying hobby contribution graph inspired by
+  HabitKit. Shareability is a design aspiration, not a prediction of virality.
 - Explore cards with their own visual character. The first Quiet progress and
   Focus field proposals felt too similar to the existing app and missed what the
   owner likes about the references.
@@ -49,7 +63,8 @@ UI to preserve behaviour and geometry; use the owner's confirmed reference direc
 to explore the visual treatment. Describe specific visual cues with references,
 separate hypotheses from explicit preferences, and note sample coverage honestly.
 
-For the next calibration, refine one card before building a full set of variants.
+For the next calibration, explore three distinct LifeOS card concepts, including
+the hobby contribution graph, before expanding any one into a full set of variants.
 Show which reference cues survived in the actual rendered design. A proposal that
 only changes the headline or tint of the existing app's card has not met this brief.
 

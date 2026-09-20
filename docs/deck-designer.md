@@ -97,6 +97,15 @@ coverage, observations, visual families and critique results; a failed or interr
 review preserves already-created proposal links. This is an agent review, not a
 guarantee of aesthetic quality or a substitute for the owner's design approval.
 
+For exact visual art direction, keep selected reference images on a separate page
+in the destination Figma file and include their node links in the brief or revision
+feedback. Generation, critique and repair all receive the latest owner feedback;
+changed scope and explicitly selected images take precedence over the older brief
+and inferred board families. The reviewer is instructed to inspect those images
+as well as the proposals. It may cite owner-supplied Figma references that are not
+part of the public Pinterest sample. A rejected proposal stays rejected even if
+an earlier automated check passed.
+
 Connection configuration is local to the computer. Both stdio and HTTP transports
 are supported. Example structure (never commit real credentials):
 

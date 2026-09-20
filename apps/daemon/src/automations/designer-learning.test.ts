@@ -15,6 +15,9 @@ import { AutomationStore } from './store.js';
 
 const pin = 'https://www.pinterest.com/pin/1/';
 const url = 'https://www.figma.com/design/abc/Card?node-id=1-2';
+const ownerReference =
+  'https://www.figma.com/design/abc/References?node-id=9-9';
+const ownerFeedback = `Reject the purple timer. Explore a hobby contribution graph instead. Inspect this selected reference: ${ownerReference}`;
 const observation = {
   source: pin,
   summary: 'Layered violet glass with segmented data',
@@ -74,6 +77,10 @@ test('learns automatically before designing, independently critiques and repairs
         };
       } else if (input.userPrompt.startsWith('VISUAL_DESIGN_CRITIQUE')) {
         reviews++;
+        assert.ok(
+          input.userPrompt.includes(ownerFeedback),
+          'reviewer receives the latest rejection and changed scope',
+        );
         assert.ok(!input.mcp!.allowedTools!.includes('mcp__figma__use_figma'));
         assert.ok(input.userPrompt.includes('Instrument glass'));
         if (!missingScreenshot)
@@ -86,7 +93,7 @@ test('learns automatically before designing, independently critiques and repairs
           verdict: reviews === 1 ? 'revise' : 'pass',
           summary: 'Compared actual material depth with source',
           inspected: [url],
-          references: [pin],
+          references: [pin, ownerReference],
           issues:
             reviews === 1
               ? [
@@ -100,6 +107,10 @@ test('learns automatically before designing, independently critiques and repairs
         };
       } else {
         if (input.userPrompt.startsWith('VISUAL_DESIGN_REPAIR')) repairs++;
+        assert.ok(
+          input.userPrompt.includes(ownerFeedback),
+          'generation and repair preserve the latest owner feedback',
+        );
         assert.ok(input.userPrompt.includes('Instrument glass'));
         yield {
           type: 'tool_call',
@@ -148,7 +159,7 @@ test('learns automatically before designing, independently critiques and repairs
     startedAt: new Date().toISOString(),
     summary: '',
     directions: [],
-    feedback: [],
+    feedback: [{ at: new Date().toISOString(), text: ownerFeedback }],
   });
   const first = await designer.execute(
     { input } as AutomationJob,

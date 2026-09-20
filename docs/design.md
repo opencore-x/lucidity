@@ -6,6 +6,10 @@ and Card Studio are already implemented.
 
 ## Dashboard Deck
 
+- Lucidity is a LifeOS: new concepts may cover hobbies, relationships, learning,
+  wellbeing, home, food, culture, money, travel or everyday logistics. Choose a
+  useful piece of information or action for each card instead of using one timer
+  template for every topic. The owner has explicitly granted topic freedom.
 - Cards have a 3:4 portrait aspect ratio (width:height) and page horizontally with pagination outside the card.
 - Keep card actions and the information affordance inside each card.
 - Retain Glance/Act flipping, state preservation, and Reduced Motion behavior.
@@ -32,6 +36,11 @@ Start with one focused style study and inspect its screenshot against the specif
 reference cues before spending the run budget on many variants. Expand states and
 theme coverage after the direction is useful; record missing coverage explicitly.
 Reserve time and tool calls to return real node links and a complete result.
+
+For the current LifeOS concept exploration, compare three main card faces first.
+Defer Act faces, alternate themes and secondary states explicitly. Preserve the
+3:4 dimensions and in-card actions; do not label this concept comparison ready for
+implementation. An automated visual check is evidence, never owner approval.
 
 Store run-specific feedback and links in Lucidity's automation history. Confirmed
 guidance edits are reviewed in git and committed so other checkouts can use them.
