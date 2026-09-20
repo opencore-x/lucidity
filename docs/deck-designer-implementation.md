@@ -50,3 +50,33 @@ The owner rejected Violet instrument despite its automated pass. That earlier ac
 A revision-path bug omitted run feedback from the independent critique and repair prompts. Both now receive it, prioritize the latest owner scope and selected references, and distinguish automated checks from owner approval. A regression test covers changed topics and rejection reaching generation, critique and repair. Owner-provided reference nodes in the selected Figma file can be cited alongside public-board evidence. The app label now says “Automated visual check.”
 
 The exact reference images are preserved on Figma page `581:166`, nodes `581:168`, `581:169`, `581:170`, and in ignored local reference files. The Mac Mini runs isolated preview `automations-lifeos-20260920`. Linked revision `01a0bf6e-e1e2-7536-9915-9e17b4435be3` completed in about 16 minutes with status `needs_review`. [Small things, well kept](https://www.figma.com/design/OGXz2VEZ5ty3otbhbK7V7X/Lucidity?node-id=584-167) contains three editable 354 × 472 primary faces: a guitar practice heatmap, a portrait-led relationship reminder and a delivery arrival/status card. The independent reviewer inspected all three exact owner references, the comparison board and each card; its check passed. Root verified the final screenshot, and a fresh MCP read confirms the saved result and archived parent rejection. Owner aesthetic approval is still pending. Act faces, secondary states and alternate themes are deferred; the photograph is a credited study placeholder and all data is illustrative. Six focused designer tests, package rebuild and the modified UI lint pass for this correction. Recurrence remains paused/manual with no next run; no app implementation or release occurred.
+
+
+## Habit contribution cards and edit back — 20 September 2026
+
+The owner approved the three LifeOS concepts, then requested habit contribution
+cards with simple creation and an automatically assigned graph colour. After
+liking the resulting card bodies, the owner requested the existing Deck footer
+(capsule action, separate flip and circled Info), an editable back and optional
+manual colour selection. These confirmed rules are in `docs/taste.md` and
+`docs/design.md`.
+
+Final run `01a0bff4-9b0e-7238-aad1-2f1a4f14fd40` saved
+[A little, often — finalised footer revision](https://www.figma.com/design/OGXz2VEZ5ty3otbhbK7V7X/Lucidity?node-id=615-215)
+with three 354 × 472 Glance faces and a matching habit editor. The host's separate
+screenshot review passed with eight inspected proposal/detail/reference nodes;
+a fresh paired MCP read confirmed `needs_review`, no error, and the manual,
+disabled job with no next run. Root inspected the final screenshot. The footer
+revision awaits owner approval; no habit implementation or release occurred.
+
+The trial exposed two reporting problems, now fixed and regression-tested:
+reviews can inspect more frames than there are design directions, and design
+workers must return their result while the host saves the independent critique.
+Extra screenshot evidence is validated and retained separately from the original
+proposal-root field so existing mobile clients remain able to read the result.
+The two failed attempts remain in history, acknowledged after the successful
+finalisation. Nine focused tests, shared/daemon builds and formatting checks
+pass. The existing local preview has the tested fixes with backups; published
+npm and the mobile release were not changed. Details and original image copies
+are in ignored `docs.local/deck-designer/habit-refinement-2026-09-20.md`.
+
