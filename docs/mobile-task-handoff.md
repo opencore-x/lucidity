@@ -1,9 +1,24 @@
 # Mobile tasks: session handoff
 
+## Cloud release — 21 September 2026
+
+PR #353 and its included Automations PR #351 are merged. Release source is
+`45a8f2e62879a7cf79bc0b5ac530f9912c64a1b5`; the production API is live and
+authenticated habit colour/icon readback passes. The local daemon is rebuilt
+and restarted at **0.4.0**, preserving all six jobs and the paused designer.
+
+Android **0.2.6 (1192)** built successfully on EAS and its Play internal
+submission finished successfully. iOS cloud capacity is exhausted (15/15 free builds, resets
+1 October); the owner was asked to enable capacity. **Do not substitute a
+local mobile build**: the current release request explicitly avoids it for
+disk space. npm **0.4.0** is packaged and verified; publication is the final
+step and needs renewed `npm login`. See [the current release receipt](eas-mobile-release-2026-09-21.md)
+for live build links and preserved artifacts before starting any duplicate work.
+
 ## Local phone integration — 21 September 2026
 
 - `feat/habit-contribution-cards` in `/private/tmp/lucidity-habit-contribution`
-  includes main/PR #352 and the still-open Dashboard Automations PR #351. Merge
+  includes main/PR #352 and Dashboard Automations PR #351 (now merged). Merge
   `1ce55077` preserves habit cards, the clock entry point, automation tools and
   computer speech. The main checkout's uncommitted work is untouched.
 - The iPhone selected by `luc-ios` has development build 0.2.5 (1310), with the
@@ -24,7 +39,7 @@
   0041–0043 were applied and verified. The rebuilt local API successfully saves and
   reads back habit colours/icons. Earlier missing-column failures are resolved.
 
-Current beta release: [EAS release receipt](eas-mobile-release-2026-09-19.md).
+Previous beta release: [EAS release receipt](eas-mobile-release-2026-09-19.md).
 The user explicitly authorized EAS after PR #347 merged. Android 0.2.5 (1191)
 was built and submitted successfully to Play internal testing. iOS 1191 was
 built through EAS local mode after the cloud quota was exhausted; its EAS
