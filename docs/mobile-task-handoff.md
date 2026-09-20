@@ -20,12 +20,9 @@
   paused. The rebuilt native helper advertises speech availability; the hosted
   relay advertises both Automations and speech. 162 focused tests, package builds,
   mobile/API type checks and the combined iOS bundle passed.
-- Database migrations 0041/0042 remain unapplied. Automatic approval review
-  rejected changing the shared production database under the local-testing
-  request. The user has a pending choice to approve those schema migrations or
-  use an isolated local database. Until resolved, Card Studio snapshot requests
-  fail on the missing habit `color` column. Do not treat the later daemon rebuild
-  request as migration approval.
+- After the user explicitly approved the database step on 21 September, migrations
+  0041–0043 were applied and verified. The rebuilt local API successfully saves and
+  reads back habit colours/icons. Earlier missing-column failures are resolved.
 
 Current beta release: [EAS release receipt](eas-mobile-release-2026-09-19.md).
 The user explicitly authorized EAS after PR #347 merged. Android 0.2.5 (1191)

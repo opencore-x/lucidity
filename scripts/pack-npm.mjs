@@ -44,7 +44,8 @@ function copyPackage(path, destination) {
   for (const directory of ['dist', 'src']) {
     cpSync(join(root, path, directory), join(destination, directory), {
       recursive: true,
-      filter: (source) => !/\.(?:test|spec)\.[cm]?[jt]s(?:\.map)?$/.test(source)
+      filter: (source) => basename(source) !== '.gitignore'
+        && !/\.(?:test|spec)\.[cm]?[jt]s(?:\.map)?$/.test(source)
         && !/\.(?:test|spec)\.d\.ts(?:\.map)?$/.test(source)
         && !['__tests__', '__fixtures__'].includes(basename(source)),
     });
@@ -97,12 +98,29 @@ try {
 
   const destination = join(staging, 'lucidity');
   copyPackage('apps/daemon', destination);
+  const speechHelper = 'dist/assets/speech/lucidity-speech';
+  const hasSpeechHelper = existsSync(join(destination, speechHelper));
+  if (hasSpeechHelper) {
+    // Ship the corresponding source, pinned dependency and notices with the binary.
+    const speech = join(root, 'apps/daemon/native/speech');
+    const source = join(destination, 'native/speech');
+    mkdirSync(source, { recursive: true });
+    for (const name of ['Package.swift', 'Package.resolved', 'Sources']) {
+      cpSync(join(speech, name), join(source, name), { recursive: true });
+    }
+    const dependency = join(speech, '.build/checkouts/FluidAudio');
+    const notices = join(destination, 'dist/assets/speech/licenses/FluidAudio');
+    mkdirSync(notices, { recursive: true });
+    for (const name of ['LICENSE', 'ThirdPartyLicenses']) {
+      cpSync(join(dependency, name), join(notices, name), { recursive: true });
+    }
+  }
   cpSync(join(root, 'npm/bin'), join(destination, 'bin'), { recursive: true });
   cpSync(join(root, 'npm/README.md'), join(destination, 'README.md'));
   const publicManifest = readJson(join(root, 'npm/package.json'));
   const manifest = {
     ...publicManifest,
-    files: [...publicManifest.files, 'vendor'],
+    files: [...publicManifest.files, 'vendor', ...(hasSpeechHelper ? ['native'] : [])],
     dependencies: { ...external, ...Object.fromEntries(internal.map((pkg) => [pkg.name, `file:${vendorPath(pkg.name)}`])) },
   };
   writeJson(join(destination, 'package.json'), manifest);
@@ -136,6 +154,11 @@ try {
   }
   for (const required of ['bin/lucidity.js', 'bin/mcp.js', 'dist/index.js', 'dist/assets/lucid-icon.png', 'dist/skills/lucidity-automations/SKILL.md', 'vendor/runtime/dist/persona/lucid.md']) {
     if (!paths.includes(required)) throw new Error(`Archive is missing ${required}`);
+  }
+  if (hasSpeechHelper) {
+    for (const required of [speechHelper, 'native/speech/Sources/lucidity-speech/Speech.swift', 'native/speech/Package.resolved', 'dist/assets/speech/licenses/FluidAudio/LICENSE']) {
+      if (!paths.includes(required)) throw new Error(`Archive is missing ${required}`);
+    }
   }
   if (paths.some((path) => /(^|\/)(\.npmrc|\.env(?:\..*)?|\.git)(\/|$)/.test(path))) {
     throw new Error('Archive contains local configuration');

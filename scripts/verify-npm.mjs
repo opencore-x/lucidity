@@ -84,6 +84,19 @@ try {
     assert.ok(existsSync(join(bin, `${name}${process.platform === 'win32' ? '.cmd' : ''}`)));
   }
   assert.ok(existsSync(join(installed, 'dist/assets/lucid-icon.png')));
+  const speechHelper = join(installed, 'dist/assets/speech/lucidity-speech');
+  if (existsSync(speechHelper)) {
+    assert.ok(existsSync(join(installed, 'native/speech/Sources/lucidity-speech/Speech.swift')));
+    assert.ok(existsSync(join(installed, 'dist/assets/speech/licenses/FluidAudio/LICENSE')));
+    if (process.platform === 'darwin' && process.arch === 'arm64') {
+      const reply = execFileSync(speechHelper, [], {
+        input: JSON.stringify({ id: 'package-check', model: 'invalid', path: '', modelDirectory: '' }) + '\n',
+        encoding: 'utf8', timeout: 10_000, stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      assert.deepEqual(JSON.parse(reply), { id: 'package-check', error: 'Unknown Parakeet model.' });
+      console.log('Packaged speech helper starts and replies without downloading a model.');
+    }
+  }
 
   for (const name of ['shared', 'runtime', 'notes', 'mcp-server']) {
     assert.ok(require.resolve(`@lucidity/${name}`).startsWith(consumer), `${name} must resolve inside the installation`);
