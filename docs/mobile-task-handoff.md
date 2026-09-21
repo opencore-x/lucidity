@@ -8,10 +8,12 @@ authenticated habit colour/icon readback passes. The local daemon is rebuilt
 and restarted at **0.4.0**, preserving all six jobs and the paused designer.
 
 Android **0.2.6 (1192)** built successfully on EAS and its Play internal
-submission finished successfully. iOS cloud capacity is exhausted (15/15 free builds, resets
-1 October); the owner was asked to enable capacity. **Do not substitute a
-local mobile build**: the current release request explicitly avoids it for
-disk space. npm **0.4.0** is packaged and verified; publication is the final
+submission finished successfully. The user subsequently authorized a **local
+iOS build and TestFlight submission**, with disk cleanup as needed, to bypass
+the exhausted cloud quota. That instruction supersedes the earlier cloud-only
+restriction. Production iOS **0.2.6 (1193)** built locally, passed signed-artifact checks,
+and its EAS submission finished. App Store Connect confirms **VALID / IN_BETA_TESTING**:
+the build is available to internal TestFlight testers. npm **0.4.0** is packaged and verified; publication is the final
 step and needs renewed `npm login`. See [the current release receipt](eas-mobile-release-2026-09-21.md)
 for live build links and preserved artifacts before starting any duplicate work.
 
