@@ -71,6 +71,8 @@ export type ComputerFeature =
   | 'incident'
   | 'voice-diag'
   | 'transcribe'
+  | 'voice-capture'
+  | 'voice-capture-status'
   | 'cancel';
 export type Availability = {
   state:

@@ -18,7 +18,7 @@ export function hashApiKey(rawKey: string): string {
 export async function getUserByApiKey(rawKey: string) {
   // Native capture capabilities are scoped to /quick-capture. Never accept
   // them as general API credentials, even if a hash were copied between tables.
-  if (rawKey.startsWith('luc_qc_')) return null;
+  if (rawKey.startsWith('luc_qc_') || rawKey.startsWith('luc_wc_')) return null;
   const hash = hashApiKey(rawKey);
 
   if (rawKey.startsWith('luc_pc_')) {

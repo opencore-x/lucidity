@@ -58,6 +58,12 @@ export class QuickCaptureRegistration {
     this.setAccount(null);
   }
 
+  reconnect() {
+    this.cancel();
+    this.clearCredential();
+    void this.refresh();
+  }
+
   private clearCredential() {
     const previous = this.deps.native.clearAccount();
     if (previous) void this.deps.revoke(previous).catch(() => {});

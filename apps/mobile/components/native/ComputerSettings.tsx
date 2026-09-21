@@ -1,4 +1,5 @@
 import { useComputerAvailability } from '@/stores/computerStore';
+import { watchCaptureRegistration } from '@/lib/quickCapture/watch';
 import { ComputerConnectionScreen } from './ComputerConnectionScreen';
 import {
   agentModelChoices,
@@ -442,6 +443,31 @@ function LucidDaemonScreen() {
               </Section>
             ) : null}
 
+            {watchCaptureRegistration && (
+              <Section
+                title="Apple Watch"
+                footer={
+                  <Text>
+                    Open Lucidity on your Watch to record a task or instruction. Reconnect after
+                    changing computers. Earlier recordings stay with their original connection.
+                  </Text>
+                }>
+                <Button
+                  onPress={() => {
+                    try {
+                      watchCaptureRegistration?.reconnect();
+                      Alert.alert(
+                        'Watch connection',
+                        'Open Lucidity on your Watch. Your connection will refresh when setup completes.'
+                      );
+                    } catch {
+                      Alert.alert('Couldn’t reconnect', 'Unlock your iPhone and try again.');
+                    }
+                  }}>
+                  <Text>Reconnect Watch capture</Text>
+                </Button>
+              </Section>
+            )}
             <Section title="New repo workspace" footer={<Text>{WORKSPACE_FOOTER}</Text>}>
               <Picker
                 selection={defaultWorkspaceMode}

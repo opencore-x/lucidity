@@ -1,0 +1,39 @@
+name: Watch capture native
+
+on:
+  pull_request:
+    paths:
+      - 'apps/mobile/watch/**'
+      - 'apps/mobile/modules/quick-capture/**'
+      - '.github/workflows/watch-capture.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/mobile/watch/**'
+      - 'apps/mobile/modules/quick-capture/**'
+      - '.github/workflows/watch-capture.yml'
+
+concurrency:
+  group: watch-capture-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test --package-path apps/mobile/watch
+      - run: swift test --package-path apps/mobile/modules/quick-capture
+      # The SDK check does not need a simulator runtime or a signing identity.
+      # Packaging and real Watch background behavior still require a device build.
+      - name: Typecheck the watchOS application
+        run: |
+          xcrun --sdk watchsimulator swiftc -typecheck \
+            -target arm64-apple-watchos10.0-simulator \
+            -sdk "$(xcrun --sdk watchsimulator --show-sdk-path)" \
+            apps/mobile/watch/Core/Capture.swift \
+            apps/mobile/watch/WatchCredentialStore.swift \
+            apps/mobile/watch/CaptureTransfers.swift \
+            apps/mobile/watch/CaptureModel.swift \
+            apps/mobile/watch/LucidityWatchApp.swift

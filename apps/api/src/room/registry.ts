@@ -296,6 +296,10 @@ export class RoomRegistry {
     return this.rooms.get(userId)?.[role];
   }
 
+  device(userId: string, role: Role): string | undefined {
+    return this.rooms.get(userId)?.devices?.[role];
+  }
+
   isObserver(userId: string, socket: PeerSocket): boolean {
     return this.observers.get(userId)?.has(socket) ?? false;
   }

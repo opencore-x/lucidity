@@ -46,6 +46,11 @@ import { RoomTelemetry } from './telemetry.js';
 import { buildIncidentBundle, writeIncidentBundle } from './incidents.js';
 import { writeVoiceDiagBundle } from './voiceDiag.js';
 import type { SpeechService } from '../speech/service.js';
+import { VoiceCaptureService } from '../speech/captures.js';
+import { CONFIG_DIR } from '../config.js';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { uuidv7 } from 'uuidv7';
 
 /** Frame `type`s that carry recoverable turn output — the ones written to the durable
  *  turn log and stamped with a `seq`. Buffered responses (`kind` replies) and any other
@@ -134,6 +139,7 @@ export interface RepoInfo {
 
 export interface DispatchDeps {
   speech?: Pick<SpeechService, 'transcribe'>;
+  captures?: Pick<VoiceCaptureService, 'submit' | 'status'>;
   turnQueue?: DurableTurnQueue;
   recordAcceptance?: boolean;
   runtime?: () => ComputerRuntime;
@@ -269,6 +275,49 @@ export async function dispatchRequest(
     return;
   }
   const req = parsed.data;
+  if (req.kind === 'voice-capture' || req.kind === 'voice-capture-status') {
+    try {
+      if (!deps.captures)
+        throw new Error(
+          'Update Lucidity on your computer to receive Watch recordings.',
+        );
+      // Existing receipts remain readable even if the provider later signs out.
+      const previous = deps.captures.status(req.credentialId, req.captureId);
+      if (req.kind === 'voice-capture' && !previous && deps.runtime) {
+        for (const feature of ['transcribe', 'ask']) {
+          const availability = computerAvailability(
+            {
+              type: 'presence',
+              daemonConnected: true,
+              runtime: deps.runtime(),
+            },
+            'online',
+            feature,
+          );
+          if (!availability.canSend)
+            throw new Error(`${availability.title}. ${availability.detail}`);
+        }
+      }
+      const receipt =
+        req.kind === 'voice-capture'
+          ? deps.captures.submit(req.credentialId, {
+              captureId: req.captureId,
+              audio: req.audio,
+            })
+          : previous;
+      send({ requestId: req.id, kind: 'voice-capture', receipt });
+    } catch (error) {
+      send({
+        type: 'error',
+        requestId: req.id,
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Voice capture is unavailable.',
+      });
+    }
+    return;
+  }
   deps.telemetry?.record('request', req.kind, req.id);
   if (req.kind === 'queue-control') {
     try {
@@ -695,7 +744,9 @@ export async function dispatchRequest(
         throw new Error(
           'Speech recognition is not installed on this computer.',
         );
-      const transcript = await deps.speech.transcribe(req.audio, signal);
+      const transcript = await onLane('speech', () =>
+        deps.speech!.transcribe(req.audio, signal),
+      );
       send({ requestId: req.id, kind: 'transcription', transcript });
     } else if (req.kind === 'getAutomations' || req.kind === 'automation') {
       if (!deps.automations)
@@ -810,6 +861,7 @@ export async function dispatchRequest(
 
 export interface RoomClientOptions {
   speech?: SpeechService;
+  capturesDir?: string;
   computerId?: string;
   providerHealth?: () => { claude: ProviderHealth; codex: ProviderHealth };
   onProviderHealth?: (listener: () => void) => () => void;
@@ -1000,6 +1052,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   // sent after re-dialing must still be able to find and abort it.
   const inFlight = new Map<string, AbortController>();
   let durableQueue: DurableTurnQueue | undefined;
+  let captures: VoiceCaptureService | undefined;
 
   // Send to whatever socket is CURRENT, read fresh each call — an in-flight turn started
   // on a socket that later dropped must deliver its remaining frames to the reconnected
@@ -1115,6 +1168,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       listPrs: (repoId, mode) => resolvePrs(repoId, mode, config),
       getConfig,
       speech: opts.speech,
+      captures,
       automations: opts.automations,
       setConfig: setConfig
         ? (patch, restart) => {
@@ -1146,6 +1200,63 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       : undefined,
   });
   durableQueue.wake();
+
+  if (opts.speech) {
+    // Never resume another account's queued commands after replacing credentials.
+    const account = createHash('sha256')
+      .update(`${config.apiUrl}\n${config.apiKey}`)
+      .digest('hex');
+    try {
+      captures = new VoiceCaptureService({
+        directory:
+          opts.capturesDir ?? join(CONFIG_DIR, 'voice-captures', account),
+        logger: log,
+        transcribe: (audio, signal) =>
+          executionLanes.run('speech', () =>
+            opts.speech!.transcribe(audio, signal),
+          ),
+        act: async (transcript, signal) => {
+          let answer: string | undefined;
+          let failure: string | undefined;
+          await dispatch(
+            JSON.stringify({
+              id: uuidv7(),
+              kind: 'ask',
+              prompt: transcript,
+              stream: false,
+            }),
+            {
+              signal,
+              recordAcceptance: false,
+              // The Watch has no approval UI. Provider defaults deny requests that
+              // require an interactive decision; the user's existing tool scope applies.
+              controls: undefined,
+              send: (frame) => {
+                const result = frame as {
+                  kind?: string;
+                  type?: string;
+                  text?: string;
+                  message?: string;
+                };
+                if (result.kind === 'ask') answer = result.text;
+                if (result.type === 'error') failure = result.message;
+              },
+            },
+          );
+          if (failure || answer === undefined)
+            throw new Error('Voice action did not finish.');
+          return answer;
+        },
+      });
+      captures.wake();
+    } catch {
+      // Preserve the receipt ledger: disabling capture prevents replay while
+      // leaving the computer's other features available.
+      log(
+        'Voice capture is disabled because its saved receipts could not be opened.',
+      );
+    }
+  }
 
   function connect(): void {
     if (stopped) return;
@@ -1230,6 +1341,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   function stop(): void {
     if (stopped) return;
     stopped = true;
+    captures?.stop();
     durableQueue?.stop();
     clearInterval(redialWatchdog);
     unsubscribeHealth?.();

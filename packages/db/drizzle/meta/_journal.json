@@ -309,6 +309,13 @@
       "when": 1789939382704,
       "tag": "0043_habit_icons",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1790021267646,
+      "tag": "0044_watch_voice_capture",
+      "breakpoints": true
     }
   ]
 }

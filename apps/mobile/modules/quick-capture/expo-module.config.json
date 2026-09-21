@@ -1,6 +1,7 @@
 {
   "platforms": ["apple"],
   "apple": {
-    "modules": ["QuickCaptureModule"]
+    "modules": ["QuickCaptureModule", "WatchCaptureModule"],
+    "appDelegateSubscribers": ["WatchCaptureAppDelegateSubscriber"]
   }
 }
