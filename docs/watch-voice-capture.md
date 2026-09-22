@@ -92,11 +92,18 @@ Roll out in this order:
 - The running Mac mini advertises speech availability. Its installed helper and
   cached Parakeet v2 transcribed a synthetic M4A successfully.
 
-A complete Watch asset build and real-device recording/background upload test
-remain pending. Xcode has watchOS 26.5 SDKs but no Watch simulator runtime;
-asset compilation requires that runtime even for this device build. Download was
-stopped because the Mac had only about 4 GiB free before native verification.
-The user confirmed that the Watch is paired with **Ankit’s iPhone 14 Pro**.
-That iPhone is available to Xcode; the physical Watch is not yet listed.
-This implementation has not deployed the
-new API/database or replaced the running daemon or installed mobile binaries.
+The user installed the watchOS 26.5 runtime on 22 September. The complete
+unsigned `LucidityWatch` device target now builds successfully in Xcode,
+including its asset catalog and app bundle. GitHub connectivity has recovered
+and the feature branch is pushed.
+
+Real-device recording/background upload verification remains pending. The user
+confirmed **Apple Watch Series 4, watchOS 10.6.2**, paired with **Ankit’s iPhone
+14 Pro**. That phone is connected by USB with Developer Mode enabled; the Watch
+is not yet listed. For Series 5 and older, Apple requires the Watch and Mac to
+share a Bonjour-compatible Wi-Fi network even when the phone is connected by
+cable. Developer Mode must be enabled on the Watch too. See
+[Apple’s pairing instructions](https://developer.apple.com/documentation/xcode/pairing-your-devices-with-your-mac).
+
+The new API/database, daemon capture support, and phone/Watch binaries have not
+been deployed.
