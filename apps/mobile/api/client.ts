@@ -1,6 +1,9 @@
 import { useApiNetworkStore } from '@/stores/apiNetworkStore';
 import { Platform } from 'react-native';
 import { API_URL } from '@/stores/envStore';
+import { AuthSessionChangedError, sessionFetch } from '@/lib/auth/requestSession';
+
+export { setTokenGetter, type TokenGetter } from '@/lib/auth/requestSession';
 
 // Fixed by the build — there is no runtime environment switch any more, so this no
 // longer has to be re-resolved per request.
@@ -13,14 +16,6 @@ export const getApiUrl = () => {
   return baseUrl;
 };
 
-export type TokenGetter = () => Promise<string | null>;
-
-let tokenGetter: TokenGetter | null = null;
-
-export function setTokenGetter(getter: TokenGetter) {
-  tokenGetter = getter;
-}
-
 /**
  * The authenticated request, handing back the raw `Response`.
  *
@@ -32,21 +27,12 @@ export function setTokenGetter(getter: TokenGetter) {
  * nobody would maintain.
  */
 export async function apiFetch(endpoint: string, options: RequestInit = {}): Promise<Response> {
-  const token = tokenGetter ? await tokenGetter() : null;
-
   try {
-    const response = await fetch(`${getApiUrl()}${endpoint}`, {
-      ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token && { Authorization: `Bearer ${token}` }),
-        ...options.headers,
-      },
-    });
+    const response = await sessionFetch(`${getApiUrl()}${endpoint}`, options);
     useApiNetworkStore.setState({ status: 'online', checkedAt: Date.now() });
     return response;
   } catch (error) {
-    if (!options.signal?.aborted)
+    if (!(error instanceof AuthSessionChangedError) && !options.signal?.aborted)
       useApiNetworkStore.setState({ status: 'offline', checkedAt: Date.now() });
     throw error;
   }
