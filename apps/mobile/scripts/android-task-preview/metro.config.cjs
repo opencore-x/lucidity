@@ -1,0 +1,27 @@
+const path = require('node:path');
+const config = require('../../metro.config.js');
+const rewrite = config.server.rewriteRequestUrl;
+config.server.rewriteRequestUrl = (url) => {
+  const result = rewrite(url);
+  if (
+    !url.includes('/.expo/.virtual-metro-entry.bundle') &&
+    !url.includes('/expo-router/entry.bundle')
+  )
+    return result;
+  const target = new URL(result, 'http://localhost:8099');
+  target.pathname = '/apps/mobile/scripts/android-task-preview/index.bundle';
+  return result.startsWith('/') ? target.pathname + target.search : target.toString();
+};
+const resolve = config.resolver.resolveRequest;
+const apiClient = path.resolve(__dirname, '../../api/client.ts');
+config.resolver.resolveRequest = (context, name, platform) => {
+  if (name === 'expo-router')
+    return { type: 'sourceFile', filePath: path.join(__dirname, 'router.ts') };
+  if (name === '@/lib/notifications')
+    return { type: 'sourceFile', filePath: path.join(__dirname, 'notifications.ts') };
+  const result = resolve(context, name, platform);
+  return result.filePath === apiClient
+    ? { type: 'sourceFile', filePath: path.join(__dirname, 'api.ts') }
+    : result;
+};
+module.exports = config;
