@@ -30,6 +30,12 @@ import { CardStudioProvider } from '@/hooks/useCardStudio';
 
 export { AppErrorBoundary as ErrorBoundary } from '@/components/AppErrorBoundary';
 
+// Match the API URL's build-time environment. Android debug builds can retain an
+// older app.config asset while Metro serves a bundle for a different environment.
+const clerkPublishableKey =
+  process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ||
+  Constants.expoConfig?.extra?.clerkPublishableKey;
+
 export default function RootLayout() {
   const { colorScheme } = useColorScheme();
   const [fontsLoaded, setFontsLoaded] = React.useState(false);
@@ -75,9 +81,7 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <ClerkProvider
-        publishableKey={Constants.expoConfig?.extra?.clerkPublishableKey}
-        tokenCache={tokenCache}>
+      <ClerkProvider publishableKey={clerkPublishableKey} tokenCache={tokenCache}>
         <ApiProvider>
           <ThemeProvider value={NAV_THEME[colorScheme === 'dark' ? 'dark' : 'light']}>
             <BottomSheetModalProvider>
