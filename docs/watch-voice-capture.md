@@ -95,12 +95,22 @@ Roll out in this order:
 The user installed the watchOS 26.5 runtime on 22 September. The complete
 unsigned `LucidityWatch` device target now builds successfully in Xcode,
 including its asset catalog and app bundle. GitHub connectivity has recovered
-and the feature branch is pushed.
+and [draft PR #356](https://github.com/opencore-x/lucidity/pull/356) is open.
+The Watch simulator target also builds. Simulator launch verification was stopped
+when free disk space fell below 300 MiB; its temporary device data and build
+intermediates were cleared, while both app bundles were retained.
+
+GitHub Actions did not start any verification steps: the account has a payment
+or Actions spending-limit issue. The failed check badges are infrastructure
+failures; the local validation above passed.
 
 Real-device recording/background upload verification remains pending. The user
 confirmed **Apple Watch Series 4, watchOS 10.6.2**, paired with **Ankit’s iPhone
 14 Pro**. That phone is connected by USB with Developer Mode enabled; the Watch
-is not yet listed. For Series 5 and older, Apple requires the Watch and Mac to
+is not yet listed. All three devices are now on the same Xiaomi 2.4 GHz Wi-Fi,
+but the Watch still does not appear in `xcdevice` or Instruments. The user reports
+that Developer Mode is not listed on the Watch; Xcode’s pairing window is the next
+check. For Series 5 and older, Apple requires the Watch and Mac to
 share a Bonjour-compatible Wi-Fi network even when the phone is connected by
 cable. Developer Mode must be enabled on the Watch too. See
 [Apple’s pairing instructions](https://developer.apple.com/documentation/xcode/pairing-your-devices-with-your-mac).
