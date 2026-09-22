@@ -109,11 +109,62 @@ confirmed **Apple Watch Series 4, watchOS 10.6.2**, paired with **Ankit’s iPho
 14 Pro**. That phone is connected by USB with Developer Mode enabled; the Watch
 is not yet listed. All three devices are now on the same Xiaomi 2.4 GHz Wi-Fi,
 but the Watch still does not appear in `xcdevice` or Instruments. The user reports
-that Developer Mode is not listed on the Watch; Xcode’s pairing window is the next
-check. For Series 5 and older, Apple requires the Watch and Mac to
+that Developer Mode is not listed on the Watch. The Xcode Devices and Simulators
+screenshot shows only the iPhone. The user subsequently confirmed that the
+Series 4 is listed in the iPhone's Watch app, so companion pairing is confirmed;
+Xcode discovery remains unresolved. For Series 5 and older, Apple requires the Watch and Mac to
 share a Bonjour-compatible Wi-Fi network even when the phone is connected by
 cable. Developer Mode must be enabled on the Watch too. See
 [Apple’s pairing instructions](https://developer.apple.com/documentation/xcode/pairing-your-devices-with-your-mac).
 
 The new API/database, daemon capture support, and phone/Watch binaries have not
 been deployed.
+
+## Restart handoff — 22 September 2026
+
+The owner is restarting the Mac to recover disk space. **Lucidity task #139,
+Quick capture: Add new task from Watch**, contains the Codex session ID and resume
+command. The task UUID is `019c6b22-2c76-7383-bc93-4df2626db68a`, in project
+`019c3705-bee7-7d39-aed8-18bfd0344ae1`. Read its latest comment before resuming.
+
+- All implementation is on `feat/watch-voice-capture`, in the isolated worktree
+  `/private/tmp/lucidity-watch-voice`, pushed to draft PR #356. Another agent uses
+  the main checkout; do not overwrite its work. Temporary paths may be cleaned by
+  macOS, so recover the branch from GitHub into a new worktree if needed.
+- The Watch is **Series 4 / watchOS 10.6.2**, paired with **Ankit's iPhone 14 Pro**
+  on iOS 26.5.2. The iPhone Watch app lists it. The phone is USB-connected,
+  unlocked, and has Developer Mode enabled. The Watch is worn/unlocked but its
+  Developer Mode setting is absent. Mac, phone, and Watch are on Xiaomi 2.4 GHz
+  Wi-Fi. Xcode 26.6 still does not discover the Watch. Do not repeat the already
+  answered pairing/Wi-Fi questions or assume that installing a simulator fixes
+  physical discovery.
+- The watchOS 26.5 runtime is installed. Both full unsigned Watch device and
+  simulator targets build; the device target supports watchOS 10. Simulator UI
+  acceptance did not run: startup exhausted disk space. Only this session's
+  previously unused test simulator was shut down/erased, and this session's build
+  intermediates were removed. Device Support symbols, installed runtimes, release
+  archives, and other agents' worktrees/dependencies were preserved. Last free
+  space before restart was about 1 GiB; check again before starting a build.
+- Local validation: 216 API + 299 daemon + 240 mobile + 84 shared + 13 Swift tests
+  passed (852 total). API tests used fresh Postgres with real migrations. Relevant
+  TypeScript checks passed; the iPhone QuickCapture pod, including the new Watch
+  module, compiled. GitHub Actions jobs never started because their annotations
+  report account payments/spending limits; do not describe this as a test failure.
+- Retained Watch bundles, if temporary files survive, are under
+  `/private/tmp/lucidity-watch-xcode-build/{Debug-watchos,Debug-watchsimulator}/LucidityWatch.app`.
+  Build/test logs are `/private/tmp/lucidity-watch-*.log`. No Watch simulator is
+  intentionally left running, and the temporary test Postgres was stopped.
+- The live daemon previously ran from
+  `/private/tmp/lucidity-habit-contribution/apps/daemon/dist/index.js` via launchd.
+  Its existing Parakeet v2 helper and cached models transcribed synthetic audio
+  successfully. That does not deploy this PR's capture support. Recheck the live
+  launcher and coordinate with the other agent before replacing it.
+
+After restart: read task #139 and this file, check disk/network/device discovery,
+resolve Watch development pairing, then follow the rollout order above. A new
+native iPhone build is required; installed TestFlight build 1193 has no Watch
+capture module. Configure the real production API/Clerk build environment before
+building the companion (the generated project's early prebuild used a placeholder
+API URL). Preserve the existing iCloud settings. Complete actual microphone,
+background upload, transcription, and action/result tests on the Series 4 before
+marking this task complete. Watch full-flow acceptance also has existing task #137.
