@@ -96,5 +96,7 @@ A complete Watch asset build and real-device recording/background upload test
 remain pending. Xcode has watchOS 26.5 SDKs but no Watch simulator runtime;
 asset compilation requires that runtime even for this device build. Download was
 stopped because the Mac had only about 4 GiB free before native verification.
-No Apple Watch was visible to Xcode. This implementation has not deployed the
+The user confirmed that the Watch is paired with **Ankit’s iPhone 14 Pro**.
+That iPhone is available to Xcode; the physical Watch is not yet listed.
+This implementation has not deployed the
 new API/database or replaced the running daemon or installed mobile binaries.
