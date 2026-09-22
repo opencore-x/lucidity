@@ -1,13 +1,13 @@
-import test, { before, describe } from 'node:test';
+import test, { beforeEach, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { hasDb, setTestEnv, resetDatabase, as, ALICE, BOB, CAROL } from '../test/harness.js';
 
-describe('organization invitation isolation', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () => {
+describe('organization privacy and access', { skip: !hasDb && 'set TEST_DATABASE_URL' }, () => {
   let alice: ReturnType<typeof as>;
   let bob: ReturnType<typeof as>;
   let carol: ReturnType<typeof as>;
 
-  before(async () => {
+  beforeEach(async () => {
     setTestEnv();
     const { createApp } = await import('../app.js');
     const { db } = await import('../lib/db.js');
@@ -47,8 +47,11 @@ describe('organization invitation isolation', { skip: !hasDb && 'set TEST_DATABA
     for (const role of ['member', 'owner']) {
       if (role === 'owner') {
         assert.equal(
-          (await alice('PATCH', `/api/organizations/${shared.body.id}/members/${BOB.id}`, { role }))
-            .status,
+          (
+            await alice('PATCH', `/api/organizations/${shared.body.id}/members/${BOB.id}`, {
+              role,
+            })
+          ).status,
           200
         );
       }
@@ -172,5 +175,116 @@ describe('organization invitation isolation', { skip: !hasDb && 'set TEST_DATABA
         assert.match(res.headers.get('Cache-Control') ?? '', /no-store/);
       }
     }
+  });
+
+  test('a profile hides unrelated organization affiliations from a signed-in stranger', async () => {
+    const org = await alice('POST', '/api/organizations', { name: 'Confidential affiliation' });
+    assert.equal(org.status, 201);
+    const profile = await carol('GET', '/api/users/by-handle/alice/organizations');
+    assert.equal(profile.status, 200);
+    assert.deepEqual(profile.body, []);
+
+    const project = await alice('POST', '/api/projects', { name: 'Shared personal project' });
+    assert.equal(project.status, 201);
+    assert.equal(
+      (
+        await alice('POST', `/api/projects/${project.body.id}/members`, {
+          identifier: '@carol',
+          access: 'edit',
+        })
+      ).status,
+      201
+    );
+    const collaboratorProfile = await carol('GET', '/api/users/by-handle/alice/organizations');
+    assert.equal(collaboratorProfile.status, 200);
+    assert.deepEqual(collaboratorProfile.body, []);
+    const ownProfile = await alice('GET', '/api/users/by-handle/alice/organizations');
+    assert.equal(
+      ownProfile.body.some((row: { id: string }) => row.id === org.body.id),
+      true
+    );
+  });
+
+  test('an organization public profile cannot reveal people or their roles to outsiders', async () => {
+    const org = await alice('POST', '/api/organizations', { name: 'Private roster' });
+    const profile = await carol('GET', `/api/organizations/by-handle/${org.body.handle}`);
+    assert.equal(profile.status, 200);
+    assert.equal(profile.body.viewerRole, null);
+    assert.deepEqual(profile.body.members, []);
+    const ownProfile = await alice('GET', `/api/organizations/by-handle/${org.body.handle}`);
+    assert.equal(
+      ownProfile.body.members.some((row: { userId: string }) => row.userId === ALICE.id),
+      true
+    );
+  });
+
+  test('only mutual active affiliations appear, with the profile owner’s role', async () => {
+    const shared = await alice('POST', '/api/organizations', { name: 'Mutual affiliation' });
+    const hidden = await alice('POST', '/api/organizations', { name: 'Unrelated affiliation' });
+    assert.equal(
+      (
+        await alice('POST', `/api/organizations/${shared.body.id}/members`, {
+          identifier: '@bob',
+          role: 'member',
+        })
+      ).status,
+      201
+    );
+    const profile = await bob('GET', '/api/users/by-handle/alice/organizations');
+    assert.equal(profile.status, 200);
+    assert.deepEqual(
+      profile.body.map((row: { id: string }) => row.id),
+      [shared.body.id]
+    );
+    assert.equal(
+      profile.body.find((row: { id: string }) => row.id === shared.body.id)?.role,
+      'owner'
+    );
+    assert.equal(
+      profile.body.some((row: { id: string }) => row.id === hidden.body.id),
+      false
+    );
+    const ownOrgs = await bob('GET', '/api/organizations');
+    const ownIds = new Set(ownOrgs.body.map((row: { id: string }) => row.id));
+    assert.ok(profile.body.every((row: { id: string }) => ownIds.has(row.id)));
+
+    assert.equal(
+      (await alice('POST', `/api/organizations/${shared.body.id}/members/${BOB.id}/suspend`, {}))
+        .status,
+      200
+    );
+    const suspendedViewer = await bob('GET', '/api/users/by-handle/alice/organizations');
+    assert.equal(
+      suspendedViewer.body.some((row: { id: string }) => row.id === shared.body.id),
+      false
+    );
+    const suspendedPerson = await alice('GET', '/api/users/by-handle/bob/organizations');
+    assert.equal(
+      suspendedPerson.body.some((row: { id: string }) => row.id === shared.body.id),
+      false
+    );
+    const suspendedOrgProfile = await bob(
+      'GET',
+      `/api/organizations/by-handle/${shared.body.handle}`
+    );
+    assert.equal(suspendedOrgProfile.body.viewerRole, null);
+    assert.deepEqual(suspendedOrgProfile.body.members, []);
+
+    assert.equal(
+      (await alice('POST', `/api/organizations/${shared.body.id}/members/${BOB.id}/unsuspend`, {}))
+        .status,
+      200
+    );
+    const restored = await bob('GET', '/api/users/by-handle/alice/organizations');
+    assert.ok(restored.body.some((row: { id: string }) => row.id === shared.body.id));
+    assert.equal(
+      (await alice('DELETE', `/api/organizations/${shared.body.id}/members/${BOB.id}`)).status,
+      204
+    );
+    const removed = await bob('GET', '/api/users/by-handle/alice/organizations');
+    assert.equal(
+      removed.body.some((row: { id: string }) => row.id === shared.body.id),
+      false
+    );
   });
 });

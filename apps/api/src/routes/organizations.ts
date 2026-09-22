@@ -355,22 +355,27 @@ router.get('/by-handle/:handle', async (c) => {
     for (const r of rows) if (r.projectId) counts.set(r.projectId, r.open);
   }
 
-  const people = await db
-    .select({
-      userId: organizationMembers.userId,
-      role: organizationMembers.role,
-      name: users.name,
-      handle: users.handle,
-      avatarUrl: users.avatarUrl,
-    })
-    .from(organizationMembers)
-    .innerJoin(users, eq(organizationMembers.userId, users.id))
-    .where(
-      and(
-        eq(organizationMembers.organizationId, org.id),
-        isNull(organizationMembers.suspendedAt),
-      ),
-    );
+  // Names and roles disclose a person's affiliation. The public organization
+  // page must not bypass the privacy boundary on individual profiles.
+  const people =
+    viewerRole === null
+      ? []
+      : await db
+          .select({
+            userId: organizationMembers.userId,
+            role: organizationMembers.role,
+            name: users.name,
+            handle: users.handle,
+            avatarUrl: users.avatarUrl,
+          })
+          .from(organizationMembers)
+          .innerJoin(users, eq(organizationMembers.userId, users.id))
+          .where(
+            and(
+              eq(organizationMembers.organizationId, org.id),
+              isNull(organizationMembers.suspendedAt),
+            ),
+          );
 
   return c.json({
     id: org.id,
@@ -380,7 +385,7 @@ router.get('/by-handle/:handle', async (c) => {
     description: org.description,
     createdAt: org.createdAt,
     viewerRole,
-    memberCount: people.length,
+    memberCount: viewerRole === null ? await memberCount(org.id) : people.length,
     // Capped: a profile header wants a handful of faces, not a directory.
     members: people.slice(0, 12),
     projects: visibleProjects.map((p) => ({ ...p, openTasks: counts.get(p.id) ?? 0 })),
