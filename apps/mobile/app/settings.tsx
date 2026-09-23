@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useWindowDimensions } from 'react-native';
+import { Platform, useWindowDimensions } from 'react-native';
 import Constants from 'expo-constants';
 import { version as packageVersion } from '../package.json';
 import {
@@ -194,6 +194,15 @@ export default function SettingsScreen() {
             onPress={() => router.push('/connect-computer')}
           />
           <NavRow systemImage="clock.arrow.circlepath" label="Automations" accent={accent} chevron={chevron} onPress={() => router.push('/automations' as Href)} />
+          {Platform.OS === 'ios' && (
+            <NavRow
+              systemImage="applewatch"
+              label="Apple Watch"
+              accent={accent}
+              chevron={chevron}
+              onPress={() => router.push('/apple-watch' as Href)}
+            />
+          )}
         </Section>
 
         {/* Not everyone here is a developer. Someone who only files purchase requests has a
