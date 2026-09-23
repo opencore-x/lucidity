@@ -316,6 +316,13 @@
       "when": 1790161195924,
       "tag": "0044_comment_agent_provider",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1790161195925,
+      "tag": "0045_watch_voice_capture",
+      "breakpoints": true
     }
   ]
 }

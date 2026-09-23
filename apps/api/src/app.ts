@@ -32,6 +32,7 @@ import standupRouter from './routes/standup.js';
 import githubRouter from './routes/github.js';
 import cardStudioRouter from './routes/cardStudio.js';
 import quickCaptureRouter from './routes/quickCapture.js';
+import { createWatchCaptureRouter } from './routes/watchCapture.js';
 
 /**
  * Build the app without starting a server.
@@ -104,6 +105,7 @@ export function createApp() {
   app.route('/api/github', githubRouter);
   app.route('/api/card-studio', cardStudioRouter);
   app.route('/api/quick-capture', quickCaptureRouter);
+  app.route('/api/watch', createWatchCaptureRouter());
   app.route('/api/organizations', organizationRouter);
   app.route('/api/projects', projectMemberRouter); // :id/members/* before /:id
   app.route('/api/projects', projectRouter);

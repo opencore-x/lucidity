@@ -94,9 +94,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // Android retains its existing runtime; iOS selects its native boundary below.
   runtimeVersion: '3',
   ios: {
-    // The combined iCloud/Journal + App Intent binary must not share OTA bundles
-    // with earlier binaries that contain only one of these native integrations.
-    runtimeVersion: iCloudVaultEnabled ? '6-icloud-journal-quick-capture' : '4-quick-capture',
+    // Watch pairing requires the native WatchCapture module. Keep OTA bundles
+    // separate from older App Intent and iCloud/Journal binaries.
+    runtimeVersion: iCloudVaultEnabled ? '7-icloud-journal-watch-capture' : '5-watch-capture',
     supportsTablet: true,
     bundleIdentifier: 'com.lucidity.app',
     buildNumber: iosBuildNumber,
@@ -199,6 +199,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // ActivityIndicator in the app was spinning in. See the plugin.
     './plugins/withAndroidAccent',
     './plugins/withAppIntents',
+    './plugins/withWatchCapture',
     // Attach photos to Lucid (#157): library + camera permission strings for the composer
     // attach button. Downscaling/paste use expo-image-manipulator/expo-clipboard (no plugin).
     [

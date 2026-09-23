@@ -9,7 +9,7 @@ let package = Package(
   platforms: [.iOS(.v17), .macOS(.v14)],
   products: [.library(name: "QuickCapture", targets: ["QuickCapture"])],
   targets: [
-    .target(name: "QuickCapture", path: "ios", exclude: ["QuickCaptureModule.swift", "QuickCapture.podspec"]),
+    .target(name: "QuickCapture", path: "ios", exclude: ["QuickCaptureModule.swift", "WatchCaptureModule.swift", "QuickCapture.podspec"]),
     .target(name: "QuickCaptureIntents", dependencies: ["QuickCapture"], path: "native"),
     .testTarget(name: "QuickCaptureTests", dependencies: ["QuickCapture"], path: "Tests"),
   ]

@@ -42,11 +42,13 @@ public final class QuickCaptureStore: QuickCaptureCredentialStore, @unchecked Se
   private let lock = NSLock()
   private let defaults: UserDefaults
   private let service: String
+  private let tokenPrefix: String
   private let installationKey = "lucidity.quick-capture.installation"
 
-  public init(defaults: UserDefaults = .standard, service: String = "com.lucidity.quick-capture") {
+  public init(defaults: UserDefaults = .standard, service: String = "com.lucidity.quick-capture", tokenPrefix: String = "luc_qc_") {
     self.defaults = defaults
     self.service = service
+    self.tokenPrefix = tokenPrefix
   }
 
   private var query: [String: Any] {
@@ -108,7 +110,7 @@ public final class QuickCaptureStore: QuickCaptureCredentialStore, @unchecked Se
       guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw QuickCaptureError.storage }
       let credential = QuickCaptureCredential(
         id: UUID().uuidString.lowercased(),
-        token: "luc_qc_" + bytes.map { String(format: "%02x", $0) }.joined(),
+        token: tokenPrefix + bytes.map { String(format: "%02x", $0) }.joined(),
         userId: userId, sessionId: sessionId, apiURL: apiURL,
         installationId: try installation(), expiresAt: 0)
       try write(credential)

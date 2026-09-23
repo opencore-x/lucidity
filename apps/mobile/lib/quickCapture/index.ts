@@ -1,5 +1,6 @@
 import QuickCapture from '../../modules/quick-capture/src/QuickCaptureModule';
 import { QuickCaptureRegistration } from './registration';
+import { watchCaptureRegistration } from './watch';
 
 export const quickCaptureRegistration = QuickCapture
   ? new QuickCaptureRegistration({
@@ -39,5 +40,10 @@ export function disableQuickCapture() {
     quickCaptureRegistration?.disable();
   } catch {
     /* remote sign-out still revokes access */
+  }
+  try {
+    watchCaptureRegistration?.disable();
+  } catch {
+    /* Session revocation still applies. */
   }
 }

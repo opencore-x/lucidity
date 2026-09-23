@@ -9,6 +9,7 @@ import {
 } from '@lucidity/shared';
 import { computerStore, type ComputerStore } from './computers.js';
 import { trackCredential, credentialEpoch } from './credentialSockets.js';
+import { CaptureBridge } from './captureBridge.js';
 
 /**
  * Resolves a handshake to a userId (or null to reject). The default uses the
@@ -41,6 +42,7 @@ const defaultAuthenticate: RoomAuthenticator = async (c) => {
  */
 
 const registry = new RoomRegistry();
+export const captureBridge = new CaptureBridge(registry);
 
 // Render imposes no idle WS timeout, but app-level ping/pong is still required to
 // reap half-open sockets. We track each peer's raw `ws` socket for the sweep.
@@ -267,6 +269,7 @@ export function createRoomHandler(
         const raw = ws.raw as Aliveable | undefined;
         if (raw) raw.isAlive = true;
         const data = evt.data as string | ArrayBuffer | Uint8Array;
+        if (role === 'daemon' && captureBridge.receive(userId, data)) return;
         // Only the active authenticated daemon may publish computer metadata.
         if (
           role === 'daemon' &&
