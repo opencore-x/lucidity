@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { getAuth } from '@hono/clerk-auth';
 import { z } from 'zod';
 import { uuidv7 } from 'uuidv7';
 import { captureJobs, captureServiceState, featureGrants, tasks, projects, users, organizations, eq, and, sql, desc } from '@lucidity/db';
@@ -61,7 +62,7 @@ captureReviewRouter.post('/:id/analysis', async c => {
   if (!z.uuid().safeParse(c.req.param('id')).success) return c.json({ error: 'Invalid task' }, 400);
   const user = await getCurrentUser(c);
   const input = z.object({ action: z.enum(['apply', 'dismiss', 'undo', 'acknowledge']) }).strict().safeParse(await c.req.json().catch(() => null));
-  if (!input.success) return c.json({ error: 'Choose apply, dismiss, or undo.' }, 400);
+  if (!input.success) return c.json({ error: 'Choose apply, dismiss, undo, or acknowledge.' }, 400);
   const [task] = await db.select().from(tasks).where(eq(tasks.id, c.req.param('id')));
   if (!task || task.userId !== user.id) return c.json({ error: 'Suggestion not found' }, 404);
   await assertTaskAccess(user.id, task, 'write');
@@ -125,6 +126,8 @@ smartCaptureRouter.use('/grants/*', async (c, next) => {
   // Agent/computer/shortcut API keys must not administer paid access, even when
   // they belong to the service operator. Require an authenticated human session.
   if (callerUsedApiKey(c)) return c.json({ error: 'Not found' }, 404);
+  const session = getAuth(c);
+  if (!session?.userId || !session.sessionId) return c.json({ error: 'Not found' }, 404);
   const user = await getCurrentUser(c);
   const operators = (process.env.LUCIDITY_BILLING_ADMIN_IDS ?? '').split(',').map(s => s.trim());
   if (!operators.includes(user.id)) return c.json({ error: 'Not found' }, 404);

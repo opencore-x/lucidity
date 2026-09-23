@@ -335,9 +335,10 @@ describe('backend smart capture with real migrations', { skip: !hasDb && 'set TE
   test('billing administration requires a human operator session and validates recipients', async () => {
     assert.equal((await as(app, ALICE)('GET', '/api/smart-capture/grants/')).status, 404);
     const sessionApp = new Hono();
+    let sessionId: string | undefined = 'test_session';
     await db.update(s.users).set({ clerkId: 'test_operator', avatarUrl: 'fixture' }).where(s.eq(s.users.id, ALICE.id));
     sessionApp.use('*', async (c, next) => {
-      c.set('clerkAuth', (() => ({ userId: 'test_operator', sessionId: 'test_session' })) as never);
+      c.set('clerkAuth', (() => ({ userId: 'test_operator', sessionId })) as never);
       await next();
     });
     sessionApp.route('/api/smart-capture', (await import('./smartCapture.js')).smartCaptureRouter);
@@ -347,6 +348,9 @@ describe('backend smart capture with real migrations', { skip: !hasDb && 'set TE
     });
     assert.equal((await send({ ...input, userId: uuidv7() })).status, 404);
     assert.equal((await send({ ...input, userId: undefined, organizationId: uuidv7() })).status, 404);
+    sessionId = undefined;
+    assert.equal((await send(input)).status, 404);
+    sessionId = 'test_session';
     assert.equal((await send(input)).status, 201);
   });
 
