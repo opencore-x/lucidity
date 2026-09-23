@@ -1,5 +1,5 @@
 import { Section, Text, Button, HStack } from '@expo/ui/swift-ui';
-import { disabled, foregroundStyle } from '@/lib/ui/modifiers';
+import { buttonStyle, disabled, foregroundStyle } from '@/lib/ui/modifiers';
 import type { Task } from '@lucidity/shared';
 import { useSmartCapture } from '@/hooks/useSmartCapture';
 
@@ -23,14 +23,14 @@ export function SmartCaptureSection({
         <>
           <Text>Suggested changes applied</Text>
           <Button
-            modifiers={[disabled(review.busy)]}
+            modifiers={[buttonStyle('borderless'), disabled(review.busy)]}
             onPress={() => review.decide.mutate('undo')}
           >
             <Text>Undo changes</Text>
           </Button>
           <Button
-            modifiers={[disabled(review.busy)]}
-            onPress={() => review.decide.mutate('dismiss')}
+            modifiers={[buttonStyle('borderless'), disabled(review.busy)]}
+            onPress={() => review.decide.mutate('acknowledge')}
           >
             <Text>Done</Text>
           </Button>
@@ -39,7 +39,7 @@ export function SmartCaptureSection({
         <>
           {data.duplicate ? (
             <Button
-              modifiers={[disabled(review.busy)]}
+              modifiers={[buttonStyle('borderless'), disabled(review.busy)]}
               onPress={() => review.open.mutate()}
             >
               <Text>{`Possible duplicate: ${data.duplicate.title}`}</Text>
@@ -49,14 +49,14 @@ export function SmartCaptureSection({
           <HStack>
             {data.status === 'ready' && (data.project || data.date) ? (
               <Button
-                modifiers={[disabled(review.busy)]}
+                modifiers={[buttonStyle('borderless'), disabled(review.busy)]}
                 onPress={() => review.decide.mutate('apply')}
               >
                 <Text>Apply suggestions</Text>
               </Button>
             ) : null}
             <Button
-              modifiers={[disabled(review.busy)]}
+              modifiers={[buttonStyle('borderless'), disabled(review.busy)]}
               onPress={() => review.decide.mutate('dismiss')}
             >
               <Text>Dismiss</Text>

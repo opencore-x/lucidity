@@ -44,7 +44,7 @@ export function SmartCaptureSection({
           </TextButton>
           <TextButton
             enabled={!review.busy}
-            onClick={() => review.decide.mutate('dismiss')}
+            onClick={() => review.decide.mutate('acknowledge')}
           >
             <Text>Done</Text>
           </TextButton>

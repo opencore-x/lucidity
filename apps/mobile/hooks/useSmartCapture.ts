@@ -28,12 +28,12 @@ export function useSmartCapture(
     retry: false,
     refetchInterval: (q) =>
       q.state.dataUpdateCount < 30 &&
-      ['pending', 'processing'].includes(q.state.data?.status ?? '')
-        ? 2000
+      typeof q.state.data?.pollAfterMs === 'number'
+        ? q.state.data.pollAfterMs
         : false,
   });
   const decide = useMutation({
-    mutationFn: (action: 'apply' | 'dismiss' | 'undo') =>
+    mutationFn: (action: 'apply' | 'dismiss' | 'undo' | 'acknowledge') =>
       apiClient<Task>(`/api/tasks/${task.id}/analysis`, {
         method: 'POST',
         body: JSON.stringify({ action }),
