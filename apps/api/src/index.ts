@@ -1,6 +1,7 @@
 import { serve } from '@hono/node-server';
 import { createApp } from './app.js';
 import { startRoomHeartbeat } from './room/index.js';
+import { startSmartCaptureWorker } from './smartCapture/worker.js';
 
 const { app, injectWebSocket } = createApp();
 
@@ -20,3 +21,7 @@ const server = serve(
 // room's heartbeat sweep (reaps half-open phone/daemon sockets).
 injectWebSocket(server);
 startRoomHeartbeat();
+const stopSmartCapture = startSmartCaptureWorker();
+process.once('SIGTERM', () => {
+  void stopSmartCapture().finally(() => server.close(() => process.exit(0)));
+});

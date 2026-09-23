@@ -46,6 +46,10 @@ export const tasks = pgTable('tasks', {
   // mostly-web concern; recording them is not, so it happens now.
   previousIdentifiers: jsonb('previous_identifiers').$type<string[]>().notNull().default([]),
   dueDate: timestamp('due_date'),
+  dueDatePrecision: varchar('due_date_precision', { length: 8 }),
+  dueTimeZone: varchar('due_time_zone', { length: 100 }),
+  captureContext: jsonb('capture_context'),
+  captureRevision: integer('capture_revision').notNull().default(0),
   reminderAt: timestamp('reminder_at'),
   completedAt: timestamp('completed_at'),
   recurringFrequency: varchar('recurring_frequency', { length: 20 }),
