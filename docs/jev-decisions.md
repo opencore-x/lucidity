@@ -14,7 +14,8 @@ slice, not the complete task-command router, billing product or movie card.
 
 1. Save the task immediately through the existing API. A database trigger creates
    one durable analysis job for an eligible new root task in the same transaction.
-   This covers both regular creation and the native quick-capture receipt/insert.
+   This covers app/web captures and the native quick-capture receipt/insert with
+   capture metadata; internal and already-interpreted task producers are excluded.
    Retried operations do not create extra tasks or analysis jobs.
 2. A background API worker reserves quota, rechecks access and calls Jev once with
    bundled intent, project, date and duplicate questions. Task creation does not
@@ -28,24 +29,31 @@ slice, not the complete task-command router, billing product or movie card.
    are preserved. No automatic title rewriting, reminder or priority change occurs.
 
 Eligible capture currently means a new, incomplete root task whose creator has
-an applicable grant at insertion time. Existing tasks and subtasks are not
-backfilled. Editing an existing title does not enqueue another paid analysis.
+an applicable grant at insertion time and valid capture metadata from `app`, `web`,
+or `shortcut`. Tasks with both project and due date, procurement tasks, completed
+tasks and subtasks are excluded. Metadata-less legacy and internal producers
+(Journal proposals, agents, MCP and Watch through MCP) do not enqueue. A future
+raw-capture producer may explicitly supply `analyze: true` with original metadata;
+`analyze: false` always opts out. Existing tasks are not backfilled. Editing an existing title does not enqueue another paid analysis.
 Applying a suggestion does not enqueue itself. Task creation still works for
 ordinary free accounts and when Jev is unavailable or disabled.
 
 ### Calendar interpretation
 
 Clients send `captureContext` with the original `capturedAt`, IANA `timeZone` and
-`source` (`app`, `web`, `watch`, `shortcut`, `mcp`, `daemon`, or `api`). The mobile
-mutation stamps this before its offline queue; shortcut retries retain the same
-payload. Legacy clients can omit metadata: project/duplicate suggestions still
-work, but dates are not guessed without a timezone. Context is immutable after
-creation. Optional `lockedFields: ['project', 'date']` lets clients preserve an
-explicit Inbox/no-date selection as distinct from an untouched default.
+`source`. App/web mutations stamp it before sending; shortcut network retries
+retain the same payload. Legacy clients can omit metadata and save normally,
+without enqueueing Jev. Context is immutable after creation. Both app/web hooks
+send `lockedFields` for supplied project/date fields, including explicit null
+(Inbox/no date); omitted fields remain eligible. Creating from the Inbox view
+preserves that placement. Subsequent manual edits invalidate saved suggestions.
 
 English date phrases are parsed with Chrono against capture time, with forward
 interpretation for omitted dates/years. Temporal performs calendar validation and
-conversion in the **target date's** IANA timezone, including DST. For a capture
+conversion in the **target date's** IANA timezone, including DST. Omitted years
+and weekdays roll by calendar day; an afternoon capture does not move a date-only
+deadline that is today into next year/week. Dotted AM/PM clocks and relative hours
+are supported. Past deadlines are declined at capture, processing and apply time. For a capture
 on 23 September 2026 in India:
 
 - “Walk Sunday at 6 pm” can propose 27 September at 18:00 Asia/Kolkata.
@@ -71,8 +79,15 @@ candidates come from the newest 200 accessible root tasks, so older or different
 worded duplicates can be missed. No notes, journal, audio or credentials enter
 this state. The provider receives this bounded context, not only the new title.
 
-All selected IDs must be from those candidate lists. Company-funded analysis is
-restricted to that company's projects/tasks and excludes personal Inbox context.
+All selected IDs must be from those candidate lists. Personal grants only analyze
+the creator's Inbox and owned personal projects, excluding organization and shared
+personal-project data. Company tasks require an active organization grant as the
+organization's opt-in; a personal gift cannot authorize that transmission.
+Company-funded analysis is restricted to that company's projects/tasks and
+excludes personal Inbox context. Project context is omitted when placement is
+locked. Procurement projects and request tasks are excluded from candidates.
+Private requests and their descendants also follow request visibility in general
+task lists, direct reads/writes, search, comments and public project links.
 Read and write permissions are checked again when reviewing/applying proposals.
 Only the capturing user sees the saved analysis, even for shared tasks.
 
@@ -93,7 +108,7 @@ provides access independently of payment and organization permissions:
 
 Each grant records one user or organization, monthly limit, optional per-member
 limit, grantor, reason, start, optional expiry and revocation. Organization access
-also requires active membership. Membership alone does not grant personal Inbox
+also requires active membership with a non-guest role. Membership alone does not grant personal Inbox
 analysis; give that user a personal grant if intended. For organization work,
 the company grant takes precedence over a personal grant, with no silent fallback
 to personal allowance when the company pool is exhausted.
@@ -101,15 +116,20 @@ to personal allowance when the company pool is exhausted.
 One bundled capture uses one operation. Shared database locks enforce pool/member
 limits across API replicas. Periods reset at the start of each **UTC calendar
 month**, not the subscription anniversary. A service-wide daily UTC request cap
-includes failed/refunded reservations as a separate spending control.
+counts indexed provider-attempt reservations as a separate spending control.
 
 Successful analysis consumes allowance even if the user later edits/deletes the
 task or dismisses the result. Resolved provider failures release user allowance;
 the daily cap still includes the attempt. An expired worker lease marks an
 indeterminate request failed and keeps its reservation, rather than retrying a
 potentially billed call. Task deletion erases saved suggestion/undo content but
-retains the usage record. There are no automatic retries or rollover replays of
-skipped captures. New captures can use the next period's allowance.
+retains the usage record. Authentication/billing failures pause all workers for
+15 minutes; rate limiting starts at 30 seconds, with exponential backoff up to an
+hour. Those jobs remain pending and do not consume user allowance. Actual failed
+provider attempts still count toward the daily spending cap. Hitting that cap
+keeps jobs pending until the next UTC day. Monthly-quota skips are terminal; new
+captures can use the next period's allowance. Pending jobs can use a replacement
+grant after the old grant is revoked.
 
 Provider token usage, reported cost and client latency are stored separately from
 product units. Missing cost means unknown, not free. Grant replacement is an
@@ -120,28 +140,45 @@ allows operators to list, create and revoke grants; it does not verify payment.
 
 ## Server rollout
 
-Nothing in this change deploys the API, runs a production migration, installs a
-production key, or grants access to existing users. The feature is off by default.
+The feature is off by default. Render auto-deploys `main`, and the API start
+command (`node dist/index.js`) does **not** run migrations. Disabling Jev does not
+protect task reads from missing schema columns. **Apply the production migration
+before merging the API change.** There is no automatic deployment migration step.
 
-1. Apply migration `packages/db/drizzle/0045_smart_capture.sql` using the normal
-   deployment migration process **before** starting the updated API. It adds
-   task metadata, grants, the outbox, and atomic claim/review functions.
-2. Build the workspace dependencies and updated API. `@lucidity/decisions` is a
-   lightweight package; the backend does not load daemon/chat executor SDKs.
-3. Provision `AI_GATEWAY_API_KEY` as a server secret for the intended Vercel team.
-   Set `JEV_CAPTURE_DAILY_LIMIT` to an explicit positive cap. Add stable Lucidity
-   operator UUIDs to `LUCIDITY_BILLING_ADMIN_IDS` (comma-separated).
-4. Create a limited test grant through the authenticated operator API, then set
-   `JEV_CAPTURE_ENABLED=true` and restart the API. The worker runs in the persistent
-   API process. Invalid enabled configuration fails startup; disabled configuration
-   does not read credentials or start requests.
-5. Release the client changes and verify real captures on devices before expanding
-   access. WatchOS source is absent from this checkout: its producer should supply
-   capture metadata when creating the task. Its existing daemon transcription
-   dependency is unchanged; this backend integration does not make that offline.
+1. Review the final branch and verify the production database already records
+   Watch migration `0045_watch_voice_capture`. The new migration is
+   `packages/db/drizzle/0046_smart_capture.sql`; its snapshot extends Watch's 0045
+   and retains `watch_capture_credentials`. Preserve the handwritten functions
+   and triggers when regenerating metadata: `db:generate` cannot recreate them.
+2. From the approved release checkout, with the intended Render production
+   `DATABASE_URL` supplied securely to the migration process, run
+   `pnpm --filter @lucidity/db db:migrate`. Verify the Drizzle ledger records 0046,
+   all four capture tables/functions exist, and existing Watch credentials and
+   ordinary task operations still work. The migration is additive and old API
+   writes remain compatible. Do not use `db:push` or remove Watch's migration.
+3. Only after that succeeds, merge/deploy the reviewed API with
+   `JEV_CAPTURE_ENABLED=false`. Build its workspace dependencies, including
+   `@lucidity/decisions`; the backend does not load daemon executor SDKs.
+4. Supply the server-only `AI_GATEWAY_API_KEY`, explicit positive
+   `JEV_CAPTURE_DAILY_LIMIT`, and stable operator UUIDs in
+   `LUCIDITY_BILLING_ADMIN_IDS`. A staged Render environment update becomes live
+   on the next deployment, including auto-deploys triggered by unrelated merges.
+5. Use a human operator Clerk session to create one small pilot grant, then enable
+   `JEV_CAPTURE_ENABLED=true` and restart. Invalid provider settings log a sanitized
+   reason and disable Jev while the rest of the API continues running. Local
+   workers against non-loopback databases also require the explicit
+   `JEV_CAPTURE_ALLOW_REMOTE_DATABASE=true` override; [Render sets `RENDER=true`](https://render.com/docs/environment-variables#render).
+   Verify which database a developer `.env` targets before enabling local work.
+6. Release clients after the API. The Swift Shortcut change requires a native
+   build; the JS review UI can use the existing runtime. Native capture can fall
+   back to the old title/operation-ID payload after a definite legacy 400, but
+   never after uncertain delivery. Test Apply/Dismiss on iOS/Android devices.
+   Watch voice capture remains on its merged daemon/Lucid/MCP path and is excluded
+   from Jev. Preserving Watch recording time/timezone through that strict protocol
+   and implementing the direct fast path remain #457 work.
 
-Operator endpoints (all require existing Lucidity authentication; only configured
-operators may manage grants):
+Operator endpoints (grant routes require a human Clerk session for a configured
+operator; long-lived `luc_` API keys are rejected even for an operator):
 
 ```text
 GET  /api/smart-capture/access?project_id=<optional-project-uuid>
@@ -149,7 +186,7 @@ GET  /api/smart-capture/grants/
 POST /api/smart-capture/grants/
 POST /api/smart-capture/grants/<grant-uuid>/revoke
 GET  /api/tasks/<task-uuid>/analysis
-POST /api/tasks/<task-uuid>/analysis   { "action": "apply" | "dismiss" | "undo" }
+POST /api/tasks/<task-uuid>/analysis   { "action": "apply" | "dismiss" | "undo" | "acknowledge" }
 ```
 
 Example grant body for a synthetic or deliberately selected test user:
@@ -167,11 +204,14 @@ Use `organizationId` instead of `userId` for an organization pool and optionally
 supply `memberLimit`. Start/expiry values are ISO timestamps. Existing active or
 expired-but-unrevoked grants must be revoked before replacement. Organization
 owners and client-supplied payment metadata cannot grant premium access.
+`acknowledge` closes an applied review via Done; `dismiss` cannot hide an unchanged
+applied result, so a racing Apply/Dismiss leaves Undo available.
 
 Setting `JEV_CAPTURE_ENABLED=false` and restarting stops new provider work while
 preserving ordinary capture and existing review results. Eligible captures can
 queue while the worker is disabled; on re-enabling, unchanged queued tasks are
-processed against current grants and quotas. Leave the additive schema in place
+processed against current grants and quotas. Clients do not poll disabled workers
+and honor the shared cooldown while the provider is paused. Leave the additive schema in place
 when disabling the feature.
 
 ## Client transport and local evaluation
@@ -210,13 +250,14 @@ quick-capture idempotency, concurrent apply, undo, manual edits and task deletio
 The API suite runs against real migrations in an isolated local PostgreSQL DB.
 Native Swift tests verify capture metadata and identical retry payloads.
 
-Validation on 24 September 2026: 230 API tests, 250 mobile tests, 178 runtime
-tests, 86 shared tests, 14 MCP tests, 13 decision tests and 3 credential tests
-passed, along with 10 native Swift tests. Mobile/API/daemon type checks, the web
-production build and a clean local npm archive installation passed. The Android
-twin audit reports the same 26 missing twins and two missing icons as the starting
-revision; this change adds an Android twin for its new review section. Full
-native-device UI validation and watchOS validation have not been performed.
+The original implementation's 230 API-test report preceded the Watch/main merge.
+The review fixes add regressions for private requests, organization context,
+producer eligibility, guest allowances, shared failure backoff, deferred daily
+caps, human-only grants, legacy native payloads, explicit field choices, and
+shutdown with a real room WebSocket. A separate disposable-database upgrade check
+uses the official Drizzle migrator from Watch 0045, preserves a seeded Watch
+credential/task, applies 0046 and reruns it without changes. Full native-device UI
+validation and the deferred Watch fast path are not covered by those checks.
 
 Live synthetic evaluation exposed an overly broad intent question. Restricting it
 to the new task improved suggestions without changing the field thresholds. A
