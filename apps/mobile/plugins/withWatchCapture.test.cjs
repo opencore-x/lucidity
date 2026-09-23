@@ -8,7 +8,7 @@ const xcode = require('xcode');
 const plist = require('@expo/plist').default;
 const { configureWatchProject } = require('./withWatchCapture');
 
-test('prebuild creates an embedded single-target Watch app and is repeatable', () => {
+test('prebuild embeds the complication in the Watch app and is repeatable', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lucidity-watch-plugin-'));
   try {
     const template = path.join(path.dirname(require.resolve('expo/package.json')), 'template.tgz');
@@ -63,6 +63,41 @@ test('prebuild creates an embedded single-target Watch app and is repeatable', (
     assert.equal(info.WKRunsIndependentlyOfCompanionApp, false);
     assert.deepEqual(info.UIBackgroundModes, ['audio']);
     assert.equal(info.CFBundleVersion, '7');
+    assert.deepEqual(info.CFBundleURLTypes[0].CFBundleURLSchemes, ['lucidity-watch']);
+    const targets = restored.pbxNativeTargetSection();
+    const complicationId = Object.keys(targets).find((key) =>
+      !key.endsWith('_comment') && targets[key].name === '"LucidityWatchComplications"');
+    assert.ok(complicationId);
+    const complication = targets[complicationId];
+    assert.equal(complication.productType, '"com.apple.product-type.app-extension"');
+    const dependencies = restored.hash.project.objects.PBXTargetDependency;
+    assert.ok(target.dependencies.some((dep) => dependencies[dep.value].target === complicationId));
+    assert.ok(!host.dependencies.some((dep) => dependencies[dep.value].target === complicationId));
+    const copyPhases = restored.hash.project.objects.PBXCopyFilesBuildPhase;
+    const widgetEmbed = target.buildPhases.map((phase) => copyPhases[phase.value])
+      .find((phase) => phase?.name === '"Embed App Extensions"');
+    assert.ok(widgetEmbed);
+    assert.equal(Number(widgetEmbed.dstSubfolderSpec), 13);
+    assert.equal(widgetEmbed.files.length, 1);
+    assert.equal(restored.pbxBuildFileSection()[widgetEmbed.files[0].value].fileRef,
+      complication.productReference);
+    for (const phase of host.buildPhases.map((p) => copyPhases[p.value]).filter(Boolean)) {
+      assert.ok(!phase.files.some((f) =>
+        restored.pbxBuildFileSection()[f.value].fileRef === complication.productReference));
+    }
+    for (const config of restored.pbxXCConfigurationList()[complication.buildConfigurationList].buildConfigurations) {
+      const settings = restored.pbxXCBuildConfigurationSection()[config.value].buildSettings;
+      assert.equal(settings.SDKROOT, 'watchos');
+      assert.equal(settings.WATCHOS_DEPLOYMENT_TARGET, '10.0');
+      assert.equal(settings.APPLICATION_EXTENSION_API_ONLY, 'YES');
+      assert.equal(settings.PRODUCT_BUNDLE_IDENTIFIER, '"com.lucidity.test.watchkitapp.complications"');
+      assert.equal(String(settings.CURRENT_PROJECT_VERSION), '7');
+    }
+    const widgetInfo = plist.parse(fs.readFileSync(
+      path.join(platformRoot, 'LucidityWatchComplications/Info.plist'), 'utf8'));
+    assert.equal(widgetInfo.NSExtension.NSExtensionPointIdentifier, 'com.apple.widgetkit-extension');
+    assert.equal(widgetInfo.CFBundleVersion, info.CFBundleVersion);
+    assert.equal(restored.pbxSourcesBuildPhaseObj(complicationId).files.length, 1);
     const sources = restored.pbxSourcesBuildPhaseObj(targetId).files;
     assert.equal(sources.length, 5);
     for (const entry of sources) {

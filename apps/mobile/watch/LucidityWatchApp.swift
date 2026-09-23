@@ -16,6 +16,7 @@ final class CaptureAppDelegate: NSObject, WKApplicationDelegate {
 @main struct LucidityWatchApp: App {
   @WKApplicationDelegateAdaptor(CaptureAppDelegate.self) var delegate
   @StateObject private var model = CaptureModel.shared
+  @State private var recorderLaunch = UUID()
   @Environment(\.scenePhase) private var phase
   var body: some Scene {
     WindowGroup {
@@ -62,6 +63,12 @@ final class CaptureAppDelegate: NSObject, WKApplicationDelegate {
             }
           }
         }.navigationTitle("Lucidity")
+      }
+      .id(recorderLaunch)
+      .onOpenURL { url in
+        guard url.scheme == "lucidity-watch", url.host == "record" else { return }
+        // Return from any capture detail to the recorder, without starting audio.
+        recorderLaunch = UUID()
       }
       .onChange(of: phase) { _, phase in model.foreground(phase == .active) }
       .onAppear { model.foreground(true) }

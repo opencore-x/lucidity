@@ -78,6 +78,27 @@ to the paired computer. Parakeet transcribes it there, then the normal Lucid
 The Watch does not use Apple dictation or run a speech model. The computer's
 existing speech model setting also applies to Watch captures.
 
+## Watch face shortcut
+
+The Watch app includes a WidgetKit extension, `LucidityWatchComplications`, with
+circular, corner, inline and rectangular layouts. It displays a microphone and,
+where space permits, Lucidity's name. Tapping opens `lucidity-watch://record`,
+returning to the recorder even if the app was showing an older capture. It does
+not start the microphone automatically. The static launcher needs no network,
+shared credentials or periodic timeline refreshes.
+
+The Expo plugin embeds the extension in the Watch app's `PlugIns` directory,
+adds its target dependency and signing metadata, and registers the Watch URL
+scheme. Both targets retain watchOS 10 / Series 4 support. The packaging test
+checks nested embedding, matching versions, extension settings and repeatability.
+Signed Release build 1343 passes, including both arm64_32 and arm64; phone, Watch
+and extension signatures pass, and the extension profile includes the real Watch.
+Real face placement and tapping the shortcut are pending owner verification.
+
+After the updated Watch app arrives: hold the watch face, choose **Edit**, swipe
+to **Complications**, select a compatible slot and choose **Lucidity**. Press the
+Digital Crown to save. See [Apple's complication instructions](https://support.apple.com/en-kg/guide/watch/apd8d0b9c582/watchos).
+
 ## Flow and limits
 
 1. Open the updated iPhone app while signed in with a connected computer. It
