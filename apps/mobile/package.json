@@ -96,6 +96,7 @@
   },
   "devDependencies": {
     "@expo/config-plugins": "^57.0.6",
+    "@expo/plist": "0.8.1",
     "@types/node": "^20.19.35",
     "@types/react": "~19.2.10",
     "@types/react-test-renderer": "19.1.0",
@@ -109,6 +110,7 @@
     "sharp": "0.34.5",
     "tsx": "^4.23.9",
     "typescript": "~5.9.2",
+    "xcode": "3.0.1",
     "zod": "^4.3.6"
   },
   "expo": {

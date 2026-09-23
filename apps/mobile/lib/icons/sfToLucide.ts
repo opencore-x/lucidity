@@ -86,6 +86,7 @@ const MAP: Record<string, LucideIcon> = {
   'speaker.slash.fill': Lucide.VolumeX,
 
   // objects and places
+  applewatch: Lucide.Watch,
   calendar: Lucide.Calendar,
   clock: Lucide.Clock,
   'clock.arrow.circlepath': Lucide.History,

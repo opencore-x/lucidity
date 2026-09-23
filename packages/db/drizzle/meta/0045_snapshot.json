@@ -1,5 +1,5 @@
 {
-  "id": "e6ce5372-42a5-40bc-8e8e-5e4aefbc85a1",
+  "id": "cad3805b-b56e-4efa-a4cc-31669ef054cd",
   "prevId": "b6a38769-b0ba-4267-b441-366287b9394c",
   "version": "7",
   "dialect": "postgresql",
@@ -1624,31 +1624,6 @@
           "type": "timestamp",
           "primaryKey": false,
           "notNull": false
-        },
-        "due_date_precision": {
-          "name": "due_date_precision",
-          "type": "varchar(8)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "due_time_zone": {
-          "name": "due_time_zone",
-          "type": "varchar(100)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "capture_context": {
-          "name": "capture_context",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "capture_revision": {
-          "name": "capture_revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
         },
         "reminder_at": {
           "name": "reminder_at",
@@ -4282,8 +4257,8 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.capture_jobs": {
-      "name": "capture_jobs",
+    "public.watch_capture_credentials": {
+      "name": "watch_capture_credentials",
       "schema": "",
       "columns": {
         "id": {
@@ -4292,109 +4267,47 @@
           "primaryKey": true,
           "notNull": true
         },
-        "task_id": {
-          "name": "task_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "original_task_id": {
-          "name": "original_task_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
         "user_id": {
           "name": "user_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
-        "grant_id": {
-          "name": "grant_id",
-          "type": "uuid",
+        "clerk_user_id": {
+          "name": "clerk_user_id",
+          "type": "varchar(256)",
           "primaryKey": false,
           "notNull": true
         },
-        "version": {
-          "name": "version",
-          "type": "varchar(40)",
+        "session_id": {
+          "name": "session_id",
+          "type": "varchar(256)",
           "primaryKey": false,
           "notNull": true
         },
-        "task_revision": {
-          "name": "task_revision",
-          "type": "integer",
+        "phone_device_id": {
+          "name": "phone_device_id",
+          "type": "varchar(128)",
           "primaryKey": false,
           "notNull": true
         },
-        "status": {
-          "name": "status",
-          "type": "varchar(24)",
+        "computer_id": {
+          "name": "computer_id",
+          "type": "varchar(128)",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'pending'"
+          "notNull": true
         },
-        "token": {
-          "name": "token",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "lease_until": {
-          "name": "lease_until",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "charged": {
-          "name": "charged",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "reserved_at": {
-          "name": "reserved_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "finished_at": {
-          "name": "finished_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "suggestions": {
-          "name": "suggestions",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "previous": {
-          "name": "previous",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "applied_revision": {
-          "name": "applied_revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reason": {
-          "name": "reason",
+        "key_hash": {
+          "name": "key_hash",
           "type": "varchar(64)",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
-        "metrics": {
-          "name": "metrics",
-          "type": "jsonb",
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "created_at": {
           "name": "created_at",
@@ -4405,81 +4318,11 @@
         }
       },
       "indexes": {
-        "capture_jobs_task_version": {
-          "name": "capture_jobs_task_version",
-          "columns": [
-            {
-              "expression": "original_task_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "version",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "capture_jobs_pending": {
-          "name": "capture_jobs_pending",
-          "columns": [
-            {
-              "expression": "status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "capture_jobs_allowance": {
-          "name": "capture_jobs_allowance",
-          "columns": [
-            {
-              "expression": "grant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "reserved_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"capture_jobs\".\"charged\"",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "capture_jobs_user": {
-          "name": "capture_jobs_user",
+        "watch_capture_credentials_user_idx": {
+          "name": "watch_capture_credentials_user_idx",
           "columns": [
             {
               "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -4492,22 +4335,9 @@
         }
       },
       "foreignKeys": {
-        "capture_jobs_task_id_tasks_id_fk": {
-          "name": "capture_jobs_task_id_tasks_id_fk",
-          "tableFrom": "capture_jobs",
-          "tableTo": "tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "capture_jobs_user_id_users_id_fk": {
-          "name": "capture_jobs_user_id_users_id_fk",
-          "tableFrom": "capture_jobs",
+        "watch_capture_credentials_user_id_users_id_fk": {
+          "name": "watch_capture_credentials_user_id_users_id_fk",
+          "tableFrom": "watch_capture_credentials",
           "tableTo": "users",
           "columnsFrom": [
             "user_id"
@@ -4517,220 +4347,20 @@
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
-        },
-        "capture_jobs_grant_id_feature_grants_id_fk": {
-          "name": "capture_jobs_grant_id_feature_grants_id_fk",
-          "tableFrom": "capture_jobs",
-          "tableTo": "feature_grants",
-          "columnsFrom": [
-            "grant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "watch_capture_credentials_key_hash_unique": {
+          "name": "watch_capture_credentials_key_hash_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "key_hash"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.feature_grants": {
-      "name": "feature_grants",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "organization_id": {
-          "name": "organization_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "feature": {
-          "name": "feature",
-          "type": "varchar(64)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source": {
-          "name": "source",
-          "type": "varchar(32)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "monthly_limit": {
-          "name": "monthly_limit",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "member_limit": {
-          "name": "member_limit",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "granted_by": {
-          "name": "granted_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reason": {
-          "name": "reason",
-          "type": "varchar(500)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "starts_at": {
-          "name": "starts_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "ends_at": {
-          "name": "ends_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "revoked_at": {
-          "name": "revoked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "feature_grants_user_active": {
-          "name": "feature_grants_user_active",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "feature",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"feature_grants\".\"revoked_at\" is null and \"feature_grants\".\"user_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "feature_grants_org_active": {
-          "name": "feature_grants_org_active",
-          "columns": [
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "feature",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"feature_grants\".\"revoked_at\" is null and \"feature_grants\".\"organization_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "feature_grants_user_id_users_id_fk": {
-          "name": "feature_grants_user_id_users_id_fk",
-          "tableFrom": "feature_grants",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "feature_grants_organization_id_organizations_id_fk": {
-          "name": "feature_grants_organization_id_organizations_id_fk",
-          "tableFrom": "feature_grants",
-          "tableTo": "organizations",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "feature_grants_granted_by_users_id_fk": {
-          "name": "feature_grants_granted_by_users_id_fk",
-          "tableFrom": "feature_grants",
-          "tableTo": "users",
-          "columnsFrom": [
-            "granted_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "feature_grants_subject": {
-          "name": "feature_grants_subject",
-          "value": "(\"feature_grants\".\"user_id\" is null) <> (\"feature_grants\".\"organization_id\" is null)"
-        },
-        "feature_grants_limits": {
-          "name": "feature_grants_limits",
-          "value": "\"feature_grants\".\"monthly_limit\" > 0 and (\"feature_grants\".\"member_limit\" is null or \"feature_grants\".\"member_limit\" > 0)"
-        },
-        "feature_grants_source": {
-          "name": "feature_grants_source",
-          "value": "\"feature_grants\".\"source\" in ('subscription', 'complimentary', 'sponsored')"
-        },
-        "feature_grants_dates": {
-          "name": "feature_grants_dates",
-          "value": "\"feature_grants\".\"ends_at\" is null or \"feature_grants\".\"ends_at\" > \"feature_grants\".\"starts_at\""
-        }
-      },
       "isRLSEnabled": false
     }
   },
@@ -4741,14 +4371,6 @@
       "values": [
         "human",
         "agent"
-      ]
-    },
-    "public.comment_agent_provider": {
-      "name": "comment_agent_provider",
-      "schema": "public",
-      "values": [
-        "claude",
-        "codex"
       ]
     },
     "public.comment_source": {
@@ -4888,6 +4510,14 @@
         "pending",
         "accepted",
         "rejected"
+      ]
+    },
+    "public.comment_agent_provider": {
+      "name": "comment_agent_provider",
+      "schema": "public",
+      "values": [
+        "claude",
+        "codex"
       ]
     }
   },

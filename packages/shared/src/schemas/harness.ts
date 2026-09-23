@@ -1,5 +1,9 @@
 import { z } from 'zod';
 import {
+  VoiceCaptureAudioSchema,
+  VoiceCaptureReceiptSchema,
+} from '../voiceCapture.js';
+import {
   ComputerSpeechSchema,
   SpeechAudioSchema,
   SpeechModelIdSchema,
@@ -468,6 +472,17 @@ export const AttentionRequestSchema = HarnessRequestBase.extend({
 
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   HarnessRequestBase.extend({
+    kind: z.literal('voice-capture'),
+    credentialId: z.uuid(),
+    captureId: z.uuid(),
+    audio: VoiceCaptureAudioSchema,
+  }),
+  HarnessRequestBase.extend({
+    kind: z.literal('voice-capture-status'),
+    credentialId: z.uuid(),
+    captureId: z.uuid(),
+  }),
+  HarnessRequestBase.extend({
     kind: z.literal('transcribe'),
     audio: SpeechAudioSchema,
   }),
@@ -730,6 +745,10 @@ export const ModelsResponseSchema = HarnessResponseBase.extend({
 });
 
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
+  HarnessResponseBase.extend({
+    kind: z.literal('voice-capture'),
+    receipt: VoiceCaptureReceiptSchema.nullable(),
+  }),
   HarnessResponseBase.extend({
     kind: z.literal('transcription'),
     transcript: SpeechTranscriptSchema,

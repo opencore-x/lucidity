@@ -10,6 +10,9 @@ import type { DaemonConfig } from '../config.js';
 import type { Vault } from '../vault.js';
 import { startRoomClient } from './client.js';
 import { TurnLogStore } from '../turnLog.js';
+import { SpeechService } from '../speech/service.js';
+import { randomUUID } from 'node:crypto';
+import type { VoiceCaptureReceipt } from '@lucidity/shared';
 
 /** A turn-log store on a throwaway dir, cleaned up after the test file. */
 function tmpTurnStore(): TurnLogStore {
@@ -27,6 +30,107 @@ function tmpTurnStore(): TurnLogStore {
 
 const rid = (n: number) =>
   `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
+
+test(
+  'Watch capture accepts once, completes while disconnected and recovers its result on reconnect',
+  { timeout: 10000 },
+  async () => {
+    const { server, wss, port } = await startTestServer();
+    const capturesDir = mkdtempSync(join(tmpdir(), 'watch-room-captures-'));
+    const captureId = randomUUID(),
+      credentialId = randomUUID();
+    const capture = {
+      kind: 'voice-capture',
+      id: rid(810),
+      captureId,
+      credentialId,
+      audio: { format: 'm4a', base64: Buffer.from('test').toString('base64') },
+    };
+    let actions = 0,
+      connected = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const speech = new SpeechService(
+      [
+        {
+          models: [{ id: 'fixture', label: 'fixture', description: '' }],
+          availability: () => ({ available: true }),
+          dispose() {},
+          async transcribe() {
+            await gate;
+            return { text: 'Add a task to buy milk', durationSeconds: 1 };
+          },
+        },
+      ],
+      () => 'fixture',
+    );
+    let resolveDone!: (value: VoiceCaptureReceipt) => void;
+    const done = new Promise<VoiceCaptureReceipt>((resolve) => {
+      resolveDone = resolve;
+    });
+    wss.on('connection', (ws) => {
+      connected++;
+      const first = connected === 1;
+      ws.on('message', (raw) => {
+        const response = JSON.parse(raw.toString());
+        if (response.kind !== 'voice-capture') return;
+        if (first) {
+          assert.equal(response.receipt.state, 'queued');
+          ws.terminate();
+          release();
+        } else if (response.receipt?.state === 'done')
+          resolveDone(response.receipt);
+        else
+          setTimeout(
+            () =>
+              ws.readyState === 1 &&
+              ws.send(
+                JSON.stringify({
+                  id: rid(813),
+                  kind: 'voice-capture-status',
+                  credentialId,
+                  captureId,
+                }),
+              ),
+            20,
+          );
+      });
+      ws.send(JSON.stringify(first ? capture : { ...capture, id: rid(811) }));
+    });
+    const client = startRoomClient({
+      computerId: 'watch-fixture',
+      config: baseConfig(port),
+      vault: fakeVault,
+      turnLogs: tmpTurnStore(),
+      capturesDir,
+      speech,
+      harness: {
+        ...fakeHarness,
+        async ask(input) {
+          assert.equal(input.prompt, 'Add a task to buy milk');
+          assert.equal(input.onApproval, undefined);
+          actions++;
+          return { text: 'Added: Buy milk' };
+        },
+      },
+      logger: () => {},
+    });
+    try {
+      const result = await done;
+      assert.equal(result.result, 'Added: Buy milk');
+      assert.equal(actions, 1);
+      assert.ok(connected >= 2);
+    } finally {
+      client.stop();
+      speech.dispose();
+      wss.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      rmSync(capturesDir, { recursive: true, force: true });
+    }
+  },
+);
 
 test(
   'real daemon socket: acknowledged follow-ups finish with the phone disconnected',

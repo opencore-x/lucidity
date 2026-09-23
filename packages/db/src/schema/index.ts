@@ -22,3 +22,4 @@ export * from './computerCredentials.js';
 export * from './cardStudio.js';
 export * from './quickCapture.js';
 export * from './smartCapture.js';
+export * from './watchCapture.js';

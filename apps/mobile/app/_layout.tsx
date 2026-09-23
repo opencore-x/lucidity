@@ -168,6 +168,10 @@ function Routes() {
           />
           <Stack.Screen name="voice" options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'Voice' }} />
           <Stack.Screen
+            name="apple-watch"
+            options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'Apple Watch' }}
+          />
+          <Stack.Screen
             name="journal/index"
             options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'Journal' }}
           />

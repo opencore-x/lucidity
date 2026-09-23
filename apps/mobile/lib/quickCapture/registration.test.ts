@@ -162,3 +162,19 @@ test('cold launch retains a registered native credential without a new request',
   assert.deepEqual(f.revoked, []);
   restarted.suspend();
 });
+
+test('Watch reconnect revokes its old credential and ignores a late registration reply', async () => {
+  const f = fixture();
+  f.registration.setAccount(account('alice'));
+  const oldId = f.current()!.id;
+  f.registration.reconnect();
+  assert.deepEqual(f.revoked, [oldId]);
+  assert.notEqual(f.current()!.id, oldId);
+  f.complete(0);
+  await flush();
+  assert.equal(f.current()!.expiresAt, 0);
+  f.complete(1);
+  await flush();
+  assert.ok(f.current()!.expiresAt > Date.now());
+  f.registration.suspend();
+});

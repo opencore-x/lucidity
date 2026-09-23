@@ -405,6 +405,8 @@ export const HARNESS_REQUEST_KINDS = [
   // localize where it drops words / collapses pauses (voice diagnostics).
   'voice-diag',
   'transcribe',
+  'voice-capture',
+  'voice-capture-status',
   'steer',
   'permission',
   'models',
