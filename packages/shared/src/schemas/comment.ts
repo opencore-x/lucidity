@@ -10,6 +10,8 @@ export const CreateCommentSchema = z.object({
    * because the MCP server already sends it.
    */
   source: z.enum(COMMENT_SOURCE_VALUES).default('user'),
+  /** Optional provider claim for agent comments; never inferred from legacy source. */
+  agentProvider: z.enum(['claude', 'codex']).nullable().optional(),
 });
 
 export const CommentSchema = CreateCommentSchema.extend({

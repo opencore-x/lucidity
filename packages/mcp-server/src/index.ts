@@ -25,7 +25,7 @@ const server = new McpServer(
       'Use search_journal for past events and visits; read_journal_day for dated context. ' +
       'Resolve IDs with list/search, then get_task. Paginate list_tasks; get_task_stats counts. ' +
       'complete_task toggles completion and advances recurrence; check before repeating. ' +
-      'Note paths are vault-relative; memory shares MEMORY.md. AI comments use source="claude" for all clients.',
+      'Note paths are vault-relative; memory shares MEMORY.md. AI comments: source="claude", agent_provider="claude" or "codex" when known.',
   },
 );
 

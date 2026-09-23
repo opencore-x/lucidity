@@ -51,6 +51,11 @@ export function createApp() {
   if (process.env.NODE_ENV !== 'test') app.use('*', logger());
   app.use('*', cors());
   app.route('/', publicInformationRouter);
+  // Account-specific responses must not survive a sign-out in HTTP caches.
+  app.use('/api/*', async (c, next) => {
+    c.header('Cache-Control', 'private, no-store');
+    await next();
+  });
   // Public setup pages bootstrap Clerk in the browser. Validating their cookies
   // here can turn an old/new instance cookie mismatch into a server error before
   // the sign-in UI has a chance to recover during the production cutover.

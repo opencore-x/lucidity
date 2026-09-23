@@ -4,7 +4,11 @@ import { db } from '../lib/db.js';
 import { comments, tasks, users, projects, eq, and, sql } from '@lucidity/db';
 import { CreateCommentSchema, UpdateCommentSchema, taskIdentifier } from '@lucidity/shared';
 import { getCurrentUser, callerUsedApiKey } from '../lib/auth.js';
-import { deriveAuthorKind, sourceForAuthorKind } from '../lib/attribution.js';
+import {
+  deriveAuthorKind,
+  sourceForAuthorKind,
+  providerForAuthorKind,
+} from '../lib/attribution.js';
 import { assertTaskAccess } from '../lib/authz.js';
 import { notifyAll } from '../lib/notify.js';
 
@@ -42,6 +46,7 @@ router.get('/:taskId/comments', async (c) => {
       createdAt: comments.createdAt,
       updatedAt: comments.updatedAt,
       authorKind: comments.authorKind,
+      agentProvider: comments.agentProvider,
       authorName: users.name,
       authorAvatarUrl: users.avatarUrl,
       authorHandle: users.handle,
@@ -87,10 +92,14 @@ router.post('/:taskId/comments', async (c) => {
     claimsAgent: parsed.data.source === 'claude',
   });
   const source = sourceForAuthorKind(authorKind);
+  const agentProvider = providerForAuthorKind(authorKind, parsed.data.agentProvider);
 
   const [newComment] = await db
     .insert(comments)
-    .values({ id, taskId, userId: user.id, content: parsed.data.content, source, authorKind })
+    .values({
+      id, taskId, userId: user.id, content: parsed.data.content,
+      source, authorKind, agentProvider,
+    })
     .returning();
 
   // The people this concerns: whoever raised it and whoever is doing it. `notify`

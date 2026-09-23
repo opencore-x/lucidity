@@ -1,4 +1,4 @@
-import type { SenderKind } from '@lucidity/shared';
+import type { Comment, SenderKind } from '@lucidity/shared';
 
 /**
  * Who a comment is attributed to, as a pure decision.
@@ -35,4 +35,12 @@ export function deriveAuthorKind(input: {
  */
 export function sourceForAuthorKind(kind: SenderKind): 'user' | 'claude' {
   return kind === 'agent' ? 'claude' : 'user';
+}
+
+/** Provider is caller-reported display metadata, allowed only after agent attribution. */
+export function providerForAuthorKind(
+  kind: SenderKind,
+  provider: Comment['agentProvider'],
+): Comment['agentProvider'] {
+  return kind === 'agent' ? provider ?? null : null;
 }

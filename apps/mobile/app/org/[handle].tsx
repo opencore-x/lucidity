@@ -268,31 +268,33 @@ export default function OrgProfileScreen() {
             </Section>
           ) : null}
 
-          <Section title="People">
-            {org.members.map((m) => (
-              <Button
-                key={m.userId}
-                onPress={() => (m.handle ? router.push(`/profile/${m.handle}`) : undefined)}
-                modifiers={[buttonStyle('plain')]}>
-                <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
-                  <Monogram
-                    name={m.name}
-                    handle={m.handle}
-                    avatarUrl={m.avatarUrl}
-                    size={28}
-                  />
-                  <UIText>{m.name}</UIText>
-                  <Spacer />
-                  <OrgRoleChip role={m.role} />
-                </HStack>
-              </Button>
-            ))}
-            {org.memberCount > org.members.length ? (
-              <UIText modifiers={[font({ size: 13 }), foregroundStyle(MUTED)]}>
-                {`and ${org.memberCount - org.members.length} more`}
-              </UIText>
-            ) : null}
-          </Section>
+          {org.viewerRole ? (
+            <Section title="People">
+              {org.members.map((m) => (
+                <Button
+                  key={m.userId}
+                  onPress={() => (m.handle ? router.push(`/profile/${m.handle}`) : undefined)}
+                  modifiers={[buttonStyle('plain')]}>
+                  <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
+                    <Monogram
+                      name={m.name}
+                      handle={m.handle}
+                      avatarUrl={m.avatarUrl}
+                      size={28}
+                    />
+                    <UIText>{m.name}</UIText>
+                    <Spacer />
+                    <OrgRoleChip role={m.role} />
+                  </HStack>
+                </Button>
+              ))}
+              {org.memberCount > org.members.length ? (
+                <UIText modifiers={[font({ size: 13 }), foregroundStyle(MUTED)]}>
+                  {`and ${org.memberCount - org.members.length} more`}
+                </UIText>
+              ) : null}
+            </Section>
+          ) : null}
 
           {org.viewerRole ? (
             <Section>

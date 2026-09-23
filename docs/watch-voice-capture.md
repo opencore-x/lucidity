@@ -18,11 +18,12 @@
   temporary launch path disappeared. Loopback health passes; the preserved
   Parakeet v2 helper transcribes synthetic M4A successfully. Keep this workspace
   until the launch agent and CLI are moved to a durable installation.
-- Built and installed **Lucidity 0.2.6 (1339)** on the iPhone, including the
+- Built and installed **Lucidity 0.2.6 (1342)** on the iPhone, including the
   signed Watch app. Both signatures pass verification; Watch includes `arm64_32`
   and supports watchOS 10. The iPhone launched with an embedded production bundle,
-  live authentication, iCloud Production and the existing App Group. Actual Watch
-  installation via the iPhone Watch app is awaiting owner confirmation.
+  live authentication, iCloud Production and the existing App Group. The owner confirms the real Lucidity app is installed and launching on the
+  Series 4. A transfer socket timeout blocked installation until the subsequent
+  successful retry; no signing rejection was found.
 - Native build exposed undeclared `@expo/plist` and test `xcode` dependencies.
   Added the already-locked versions in commit `8714308a`, pushed to PR #356.
   Frozen-lockfile validation, the Watch plugin test and signed Release build pass.
@@ -40,8 +41,17 @@
   23 September at 11:00 UTC. The iPhone registered its Watch credential at
   11:00:31 UTC, and unauthenticated capture-status requests correctly return 401.
   The PR remains unmerged; later main deployments can replace this trial API.
-- Actual Watch installation and real recording → transcription → action/result
-  acceptance remain pending. About 8.5 GiB remains after the native build.
+- Real recording → transcription → action/result acceptance remains pending.
+  Owner sent two recordings; at 18:58 IST no new tasks or daemon capture receipts
+  exist. Production main auto-deployed `c69ea7c7` at 18:42 IST and replaced the
+  trial API, so `/api/watch/captures` now returns 404. Preserve the Watch recordings
+  and use Retry connection after restoring the combined API.
+- Merged current main to preserve its privacy fixes. Main owns migration 0044
+  (comment agent provider); Watch is now 0045 with guarded creation to preserve
+  credentials already installed by the earlier trial. The trial-to-merged
+  migration path and repeat execution preserve an existing credential. Production
+  is missing the new comment column; combined migration/deployment is prepared,
+  not yet applied. The original Watch migration must not be replayed.
   PR #356 remains draft and task #139 remains in progress. Diagnostic success
   does not complete the voice-capture feature.
 
@@ -122,7 +132,8 @@ An OTA update alone cannot install this feature.
 
 Roll out in this order:
 
-1. Apply database migration `0044_watch_voice_capture.sql`.
+1. Apply pending migrations, including `0044_comment_agent_provider.sql` and
+   `0045_watch_voice_capture.sql`. The latter preserves the earlier trial table.
 2. Deploy the API's Watch endpoints and room bridge.
 3. Build/update the daemon with Watch capture support and an installed speech
    helper (`pnpm --filter @lucidity/daemon build:speech`, then daemon build).

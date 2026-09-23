@@ -83,6 +83,7 @@ export default function OrganizationScreen() {
   const updateOrg = useUpdateOrganization(id);
 
   const [identifier, setIdentifier] = React.useState('');
+  const [roleEdits, setRoleEdits] = React.useState<Record<string, OrgRole>>({});
 
   // Every identity field goes through here so a rejected handle (taken, reserved,
   // malformed) says so rather than silently reverting the field.
@@ -96,6 +97,42 @@ export default function OrganizationScreen() {
   );
 
   const isAdmin = org?.viewerRole === 'owner' || org?.viewerRole === 'admin';
+  const isOwner = org?.viewerRole === 'owner';
+
+  const clearRoleEdit = (userId: string) =>
+    setRoleEdits((edits) => {
+      const next = { ...edits };
+      delete next[userId];
+      return next;
+    });
+
+  const handleRoleChange = (userId: string, name: string, current: OrgRole, next: unknown) => {
+    if (!ORG_ROLE_VALUES.includes(next as OrgRole) || next === current) return;
+    const role = next as OrgRole;
+    Alert.alert(
+      `Change ${name}'s role?`,
+      role === 'owner'
+        ? `Make ${name} an owner of ${org?.name}? They will be able to manage this organization's settings and members.`
+        : `Set their role in ${org?.name} to ${ROLE_LABEL[role]}?`,
+      [
+        { text: 'Cancel', style: 'cancel', onPress: () => clearRoleEdit(userId) },
+        {
+          text: `Make ${ROLE_LABEL[role]}`,
+          onPress: () =>
+            setRole.mutate(
+              { userId, role },
+              {
+                onSuccess: () => clearRoleEdit(userId),
+                onError: (e) => {
+                  clearRoleEdit(userId);
+                  Alert.alert('Could not change role', e.message);
+                },
+              }
+            ),
+        },
+      ]
+    );
+  };
 
   const onRefresh = React.useCallback(async () => {
     await Promise.all([refetchOrg(), refetchMembers(), refetchRequests()]);
@@ -172,8 +209,8 @@ export default function OrganizationScreen() {
               footer={
                 <Text>
                   The handle is the organization&apos;s address — lucidity.my/
-                  {org.handle} — and shares one namespace with people&apos;s handles, so
-                  no two can be the same.
+                  {org.handle} — and shares one namespace with people&apos;s handles, so no two can
+                  be the same.
                 </Text>
               }>
               <EditableField
@@ -209,9 +246,7 @@ export default function OrganizationScreen() {
                 value={org.avatarUrl ?? ''}
                 allowEmpty
                 placeholder="Logo image URL"
-                onCommit={(avatarUrl) =>
-                  commitUpdate({ avatarUrl: avatarUrl.trim() || null })
-                }
+                onCommit={(avatarUrl) => commitUpdate({ avatarUrl: avatarUrl.trim() || null })}
               />
             </Section>
           ) : null}
@@ -221,8 +256,7 @@ export default function OrganizationScreen() {
               title={`Waiting to join (${requests.length})`}
               footer={
                 <Text>
-                  Someone who followed the invite link, or whose email matches a verified
-                  domain.
+                  Someone who followed the invite link, or whose email matches a verified domain.
                 </Text>
               }>
               {requests.map((r) => (
@@ -259,8 +293,8 @@ export default function OrganizationScreen() {
               title="Add someone"
               footer={
                 <Text>
-                  Works for anyone who already has a Lucidity account. Everyone else needs
-                  the invite link below.
+                  Works for anyone who already has a Lucidity account. Everyone else needs the
+                  invite link below.
                 </Text>
               }>
               <HStack spacing={8}>
@@ -292,20 +326,32 @@ export default function OrganizationScreen() {
                   ) : null}
                 </VStack>
                 <Spacer />
-                {isAdmin && m.userId !== myUserId ? (
+                {isAdmin && m.userId !== myUserId && (isOwner || m.role !== 'owner') ? (
                   <>
                     <Picker
-                      selection={m.role}
-                      onSelectionChange={(v) =>
-                        setRole.mutate({ userId: m.userId, role: v as OrgRole })
-                      }
+                      selection={roleEdits[m.userId] ?? m.role}
+                      onSelectionChange={(v) => {
+                        // A native selection event only edits a draft. Changing
+                        // access requires the explicit Save and confirmation.
+                        if (ORG_ROLE_VALUES.includes(v as OrgRole)) {
+                          setRoleEdits((edits) => ({ ...edits, [m.userId]: v as OrgRole }));
+                        }
+                      }}
                       modifiers={[pickerStyle('menu')]}>
-                      {ORG_ROLE_VALUES.map((role) => (
+                      {ORG_ROLE_VALUES.filter((role) => isOwner || role !== 'owner').map((role) => (
                         <Text key={role} modifiers={[tag(role)]}>
                           {ROLE_LABEL[role]}
                         </Text>
                       ))}
                     </Picker>
+                    {roleEdits[m.userId] && roleEdits[m.userId] !== m.role ? (
+                      <Button
+                        label="Save"
+                        onPress={() =>
+                          handleRoleChange(m.userId, m.name, m.role, roleEdits[m.userId])
+                        }
+                      />
+                    ) : null}
                     {!m.suspendedAt ? (
                       <Image
                         systemName="person.crop.circle.badge.minus"
@@ -333,8 +379,8 @@ export default function OrganizationScreen() {
               title="Invite link"
               footer={
                 <Text>
-                  Anyone with this link can ask to join, whatever their email address.
-                  Resetting it is how you revoke it — there is no separate revoke.
+                  Anyone with this link can ask to join, whatever their email address. Resetting it
+                  is how you revoke it — there is no separate revoke.
                 </Text>
               }>
               <Button onPress={handleShareLink} modifiers={[buttonStyle('plain')]}>

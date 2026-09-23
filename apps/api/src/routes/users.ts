@@ -145,13 +145,13 @@ router.get('/by-handle/:handle', async (c) => {
 /**
  * GET /api/users/by-handle/:handle/organizations — which orgs they're in.
  *
- * Public, because org membership is part of who someone is here (same call
- * GitHub makes). Suspended memberships are omitted, and so are guests: a
- * contractor scoped to one project isn't "part of" the company, and listing them
- * would leak the engagement.
+ * Organization affiliations are private. The profile owner can see their own
+ * active affiliations; another viewer sees only organizations they also belong
+ * to. Connections, shared projects, and knowing a handle do not widen this list.
+ * Guest affiliations and suspended memberships are never listed.
  */
 router.get('/by-handle/:handle/organizations', async (c) => {
-  await getCurrentUser(c);
+  const caller = await getCurrentUser(c);
 
   const parsed = HandleSchema.safeParse(c.req.param('handle'));
   if (!parsed.success) return c.json({ error: 'User not found' }, 404);
@@ -161,6 +161,16 @@ router.get('/by-handle/:handle/organizations', async (c) => {
     .from(users)
     .where(handleMatches(parsed.data));
   if (!other) return c.json({ error: 'User not found' }, 404);
+
+  const viewerOrganizations = db
+    .select({ organizationId: organizationMembers.organizationId })
+    .from(organizationMembers)
+    .where(
+      and(
+        eq(organizationMembers.userId, caller.id),
+        isNull(organizationMembers.suspendedAt),
+      ),
+    );
 
   const rows = await db
     .select({
@@ -177,6 +187,9 @@ router.get('/by-handle/:handle/organizations', async (c) => {
         eq(organizationMembers.userId, other.id),
         isNull(organizationMembers.suspendedAt),
         ne(organizationMembers.role, 'guest'),
+        other.id === caller.id
+          ? undefined
+          : inArray(organizationMembers.organizationId, viewerOrganizations),
       ),
     )
     .orderBy(organizations.name);
