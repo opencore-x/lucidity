@@ -84,3 +84,6 @@ export { CODEX_RUNTIME_VERSION } from './executor/codexRpc.js';
 export { ProviderRouter, encodeSession, decodeSession } from './executor/providerRouter.js';
 export type { AgentProvider, ExecutorApproval, ExecutorModel } from './executor/types.js';
 export { HealthAwareExecutor, providerFailure } from './executor/health.js';
+
+// Bounded decisions, independent of subscription-backed chat/coding executors.
+export * from '@lucidity/decisions';
