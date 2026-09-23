@@ -13,6 +13,40 @@ Markdown uses the existing Android renderer inside `RNHostView`.
 The sheet reuses the existing task, project, assignee, milestone, comment, reminder,
 and undo hooks. The Android login flow is unchanged.
 
+## Visual proposal — 23 September
+
+The restored controls work, but the current stack of large cards gives status and
+empty sections too much space. The owner requested a design closer to the quality
+of the iOS task sheet. The [editable Figma study](https://www.figma.com/design/OGXz2VEZ5ty3otbhbK7V7X/Lucidity?node-id=619-7726)
+explores a compact native Android layout. This is a proposal, not an implemented
+or approved redesign.
+
+- Lead with the task identifier, title, and a small status selector. Put Refresh
+  and Delete in the overflow menu; preserve the existing delete and undo behavior.
+- Render the description inline. An empty description needs one invitation to
+  add it, rather than a titled card containing multiple empty-state labels.
+- Use compact subtask rows, a progress count, and a clear add action. Preserve
+  completion, nested navigation/back, reorder actions, delete, and undo.
+- Group project, assignee, due date, and priority in single-line property rows.
+  A visibly labelled disclosure expands milestone, parent, recurrence, and
+  reminder controls within the same group. Its supporting text names those
+  fields so their availability is clear.
+- Put comments after task details, with a count and a compact add-comment entry.
+  Preserve the existing authors, Markdown, agent attribution, and delete undo.
+- Use the app's DM Sans typeface, neutral surfaces, semantic status colour,
+  native menus/dialogs, and at least 48dp action targets. Allow rows and title
+  text to grow with accessibility font settings.
+
+The study includes a populated dark view, a light empty view, and an expanded
+details scroll state. The expanded state isolates that part of the scrollable
+content; description and subtasks remain above it. Content is illustrative.
+Earlier Figma work and the current app implementation are unchanged.
+
+Before implementation is complete, check small screens and large text, long
+titles and values, the keyboard, comment expansion/composition, loading/error and
+read-only states, nested-task navigation, and the full existing feature checklist
+below. These interactions have not been validated by the static proposal.
+
 | Capability             | Android behavior                                                                                                                                                  |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Title and description  | Edit and save within the sheet; description renders Markdown. Failed saves keep the editor and its draft.                                                         |
