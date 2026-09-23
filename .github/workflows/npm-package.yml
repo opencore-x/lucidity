@@ -7,6 +7,7 @@ on:
       - 'scripts/*npm.mjs'
       - 'apps/daemon/**'
       - 'packages/runtime/**'
+      - 'packages/decisions/**'
       - 'packages/shared/**'
       - 'packages/notes/**'
       - 'packages/mcp-server/**'
