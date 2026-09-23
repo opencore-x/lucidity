@@ -459,7 +459,7 @@ function CommentRow({
             modifiers={[
               resizable(),
               frame({ width: 20, height: 20 }),
-              clipShape('circle'),
+              ...(agent.provider === 'claude' ? [clipShape('circle')] : []),
               accessibilityLabel(`${agent.name} AI comment`),
             ]}
           />

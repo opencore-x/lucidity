@@ -58,7 +58,7 @@ approved Lucide artwork through native `Icon` controls; see
 
 ### AI comment marks — 23 September
 
-Both platforms now show the Claude mark or Codex terminal icon beside the person
+Both platforms now show the Claude mark or LobeHub Codex logo beside the person
 the agent acted for, with “via Claude” / “via Codex” labels and accessible icon
 descriptions. Historical comments without a recorded provider show neutral
 sparkles and “via Lucid”; legacy `source: 'claude'` also meant Codex and cannot
