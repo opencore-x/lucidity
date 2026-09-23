@@ -6,20 +6,19 @@ other features had never been ported into that editor.
 
 Expo UI provides native Android components through `@expo/ui/jetpack-compose`.
 SwiftUI imports still require a platform implementation. The task sheet now uses
-Compose's `Host`, `ModalBottomSheet`, `LazyColumn`, menus, text fields, checkbox,
-switch, slider, and date/time dialogs with the installed `@expo/ui` 57.0.7 API.
+Compose's `Host`, `ModalBottomSheet`, `LazyColumn`, menus, text fields, toggleable
+surfaces, slider, and date/time dialogs with the installed `@expo/ui` 57.0.7 API.
 Markdown uses the existing Android renderer inside `RNHostView`.
 
 The sheet reuses the existing task, project, assignee, milestone, comment, reminder,
 and undo hooks. The Android login flow is unchanged.
 
-## Visual proposal — 23 September
+## Approved layout — 23 September
 
-The restored controls work, but the current stack of large cards gives status and
-empty sections too much space. The owner requested a design closer to the quality
-of the iOS task sheet. The [editable Figma study](https://www.figma.com/design/OGXz2VEZ5ty3otbhbK7V7X/Lucidity?node-id=619-7726)
-explores a compact native Android layout. This is a proposal, not an implemented
-or approved redesign.
+The owner approved the [compact Figma study](https://www.figma.com/design/OGXz2VEZ5ty3otbhbK7V7X/Lucidity?node-id=619-7726)
+and requested Android implementation. The native sheet now follows this layout,
+replacing the large stack of cards while retaining the existing data and mutation
+hooks. The implementation is in the shared draft PR; it has not been released.
 
 - Lead with the task identifier, title, and a small status selector. Put Refresh
   and Delete in the overflow menu; preserve the existing delete and undo behavior.
@@ -32,20 +31,30 @@ or approved redesign.
   reminder controls within the same group. Its supporting text names those
   fields so their availability is clear.
 - Put comments after task details, with a count and a compact add-comment entry.
-  Preserve the existing authors, Markdown, agent attribution, and delete undo.
+  Posting expands the comments. Preserve the existing authors, Markdown, agent
+  attribution, and delete undo.
 - Use the app's DM Sans typeface, neutral surfaces, semantic status colour,
   native menus/dialogs, and at least 48dp action targets. Allow rows and title
-  text to grow with accessibility font settings.
+  text to grow with accessibility font settings. Below 360dp or at 130% text
+  size and above, property labels and values stack vertically to avoid splitting
+  labels into fragments.
 
 The study includes a populated dark view, a light empty view, and an expanded
 details scroll state. The expanded state isolates that part of the scrollable
 content; description and subtasks remain above it. Content is illustrative.
-Earlier Figma work and the current app implementation are unchanged.
+Earlier Figma work remains available for comparison. The iOS sheet is unchanged.
 
-Before implementation is complete, check small screens and large text, long
-titles and values, the keyboard, comment expansion/composition, loading/error and
-read-only states, nested-task navigation, and the full existing feature checklist
-below. These interactions have not been validated by the static proposal.
+Priority keeps its exact numeric value and expands the existing native slider.
+A selected due date opens Change date / Clear due date; clearing it also clears
+recurrence. Reminder expands its add/off and native date/time controls. Explicit
+subtask overflow buttons preserve reorder and delete actions alongside completion
+and nested navigation.
+
+The task sheet has local light/dark surface tokens, leaving other Android screens
+unchanged. Optional Markdown typography props give descriptions and comments the
+same DM Sans scale; other renderer callers keep their defaults. Icons use the
+approved Lucide artwork through native `Icon` controls; see
+`apps/mobile/assets/icons/task-sheet/README.md` for source and generation details.
 
 | Capability             | Android behavior                                                                                                                                                  |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -66,14 +75,14 @@ native drag gesture. Both change the same order through the same API.
 The preview runs the real Android task sheet and real query/mutation hooks against
 an in-memory API. It uses synthetic tasks, projects, and people. It never connects
 to Lucidity or Clerk. Reminder scheduling and profile navigation are recorded in
-the Metro log instead of leaving the preview.
+the Metro log instead of leaving the preview. It loads the app fonts and includes
+an empty task as well as the populated task.
 
 ```sh
 cd apps/mobile
 EXPO_OVERRIDE_METRO_CONFIG=scripts/android-task-preview/metro.config.cjs \
-  pnpm exec expo start --go --localhost --port 8099
-adb reverse tcp:8099 tcp:8099
-adb shell am start -a android.intent.action.VIEW -d exp://127.0.0.1:8099
+  pnpm exec expo start --go --lan --port 8099
+adb shell am start -a android.intent.action.VIEW -d exp://10.0.2.2:8099 -p host.exp.exponent
 ```
 
 Use Expo Go for SDK 57. The launcher includes light/dark theme, read-only access,
@@ -81,6 +90,25 @@ and a failed-save scenario. A separate Metro port keeps the preview away from th
 user's running development app.
 
 ## Validation
+
+23 September layout follow-up:
+
+- Mobile type check, 247 tests, focused task-sheet/preview/icon-generator lint,
+  and the full Android production Hermes export pass. The touched Markdown
+  renderer has the same 12 pre-existing ref-cache lint warnings as `HEAD`, with
+  zero errors. All 18 local icon assets are nonempty and included in the export.
+- Android 36.1 / Expo Go 57: checked dark/populated and light/empty views, inline
+  description editing, title save failure/draft retention/retry, status choices,
+  subtask completion/creation/reordering/nested navigation, comment creation and
+  delete/undo, refresh, assignee/milestone/parent menus, due date save/clear,
+  recurrence, numeric priority, reminder add/off and date/time dialogs.
+- Read-only tasks retain their data without mutation actions. At 360dp and 150%
+  system text size, long titles/subtasks wrap and expanded property rows stack
+  their labels/values. The emulator's display and font settings were restored.
+- All task mutations above used the isolated synthetic API. Store publication,
+  physical-device checks, and production task mutation remain separate steps.
+
+Earlier feature restoration checks:
 
 - Mobile type check and all 247 mobile tests pass, including task removal/loading,
   access, parent cycles, project move cleanup, and date conversion regressions.

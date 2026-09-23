@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { registerRootComponent } from 'expo';
 import { Button, Text, View } from 'react-native';
+import { useFonts } from 'expo-font';
+import { FONT_ASSETS } from '../../lib/fonts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { GlobalTaskSheet } from '../../components/TaskSheet/GlobalTaskSheet.android';
 import { useSheetStore } from '../../stores/sheetStore';
@@ -12,10 +14,13 @@ const client = new QueryClient({
   defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 });
 function Fixture() {
+  const [fontsLoaded] = useFonts(FONT_ASSETS);
   const { colorScheme, setColorScheme } = useColorScheme();
   const toast = useToastStore();
   const open = () => useSheetStore.getState().openSheet(tasks[0]);
-  React.useEffect(open, []);
+  React.useEffect(() => {
+    if (fontsLoaded) open();
+  }, [fontsLoaded]);
   return (
     <View
       style={{
@@ -24,13 +29,22 @@ function Fixture() {
         paddingHorizontal: 24,
         gap: 20,
         backgroundColor: colorScheme === 'dark' ? '#121212' : '#fafafa',
-      }}
-    >
-      <Text style={{ color: colorScheme === 'dark' ? 'white' : 'black', fontSize: 24 }}>
+      }}>
+      <Text
+        style={{
+          color: colorScheme === 'dark' ? 'white' : 'black',
+          fontSize: 24,
+        }}>
         Android task preview
       </Text>
       <Text style={{ color: '#888' }}>Synthetic data · no account or network access</Text>
       <Button title="Open task" onPress={open} />
+      <Button
+        title="Empty task"
+        onPress={() =>
+          useSheetStore.getState().openSheet(tasks.find((task) => task.id === 'empty-task')!)
+        }
+      />
       <Button
         title="Change theme"
         onPress={() => setColorScheme(colorScheme === 'dark' ? 'light' : 'dark')}

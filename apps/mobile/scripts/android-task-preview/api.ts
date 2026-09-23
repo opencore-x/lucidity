@@ -1,7 +1,12 @@
 import type { Task, Project, Comment } from '@lucidity/shared';
 
 // Synthetic, isolated data. The preview never connects to Lucidity or Clerk.
-export const me = { id: 'preview-user', name: 'Alex Morgan', handle: 'alex', avatarUrl: null };
+export const me = {
+  id: 'preview-user',
+  name: 'Alex Morgan',
+  handle: 'alex',
+  avatarUrl: null,
+};
 const now = new Date();
 export const projects: Project[] = [
   {
@@ -10,7 +15,7 @@ export const projects: Project[] = [
     organizationId: null,
     key: 'APP',
     previousKeys: [],
-    name: 'Android launch',
+    name: 'Lucidity',
     description: null,
     color: null,
     isArchived: false,
@@ -42,9 +47,9 @@ const base: Task = {
   userId: me.id,
   projectId: projects[0].id,
   parentTaskId: null,
-  title: 'Prepare Android launch',
+  title: 'Polish the Android task sheet',
   description:
-    '**Native controls**, with all task options.\n\n- Review the release notes\n- Verify reminders and subtasks',
+    'Bring the everyday details closer. Keep **every task option** familiar, quick, and easy to reach.',
   status: 'in_progress',
   priority: 700,
   assigneeId: me.id,
@@ -67,7 +72,7 @@ export let tasks: Task[] = [
   {
     ...base,
     id: 'child-one',
-    title: 'Check notifications',
+    title: 'Refine spacing and hierarchy',
     description: 'Verify on a device.',
     parentTaskId: base.id,
     taskNumber: 43,
@@ -78,7 +83,7 @@ export let tasks: Task[] = [
   {
     ...base,
     id: 'child-two',
-    title: 'Review release notes',
+    title: 'Restore every task option',
     description: null,
     parentTaskId: base.id,
     taskNumber: 44,
@@ -102,6 +107,20 @@ export let tasks: Task[] = [
     parentTaskId: null,
     taskNumber: 46,
     position: 4,
+    previousIdentifiers: [],
+  },
+  {
+    ...base,
+    id: 'empty-task',
+    title: 'Test 1',
+    description: null,
+    taskNumber: 47,
+    status: 'pending',
+    assigneeId: null,
+    milestoneId: null,
+    dueDate: null,
+    reminderAt: null,
+    recurringFrequency: null,
     previousIdentifiers: [],
   },
 ];
@@ -156,10 +175,22 @@ export async function apiClient<T>(path: string, options?: RequestInit): Promise
   else if (url.pathname === '/api/projects') result = projects;
   else if (/^\/api\/projects\/[^/]+\/members$/.test(url.pathname))
     result = [
-      { userId: 'collaborator', name: 'Sam Lee', handle: 'sam', avatarUrl: null, access: 'edit' },
+      {
+        userId: 'collaborator',
+        name: 'Sam Lee',
+        handle: 'sam',
+        avatarUrl: null,
+        access: 'edit',
+      },
     ];
   else if (url.pathname === '/api/milestones')
-    result = [{ id: 'preview-milestone', name: 'Public beta', projectId: projects[0].id }];
+    result = [
+      {
+        id: 'preview-milestone',
+        name: 'Public beta',
+        projectId: projects[0].id,
+      },
+    ];
   else if (url.pathname === '/api/tasks/reorder') {
     body.taskIds.forEach((id: string, index: number) => {
       const task = tasks.find((row) => row.id === id);

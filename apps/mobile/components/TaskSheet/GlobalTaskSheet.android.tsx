@@ -1,6 +1,20 @@
 import * as React from 'react';
-import { Column, Host, ModalBottomSheet, type ModalBottomSheetRef } from '@expo/ui/jetpack-compose';
-import { fillMaxHeight, fillMaxWidth } from '@expo/ui/jetpack-compose/modifiers';
+import {
+  Column,
+  Row,
+  Host,
+  ModalBottomSheet,
+  type ModalBottomSheetRef,
+} from '@expo/ui/jetpack-compose';
+import {
+  background,
+  clip,
+  fillMaxHeight,
+  fillMaxWidth,
+  height,
+  size,
+  Shapes,
+} from '@expo/ui/jetpack-compose/modifiers';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import type { Task, UpdateTask } from '@lucidity/shared';
@@ -22,8 +36,9 @@ import { useUndoableDeleteTask } from '@/hooks/useUndoableDeleteTask';
 import { useComments, useCreateComment, useUndoableDeleteComment } from '@/hooks/useComments';
 import { patchTasks, snapshotTasks, restoreTasks } from '@/hooks/taskCache';
 import { canEditSheetTask, taskListConfirmsRemoval } from '@/lib/taskSheet';
-import { HOST_SEED, SURFACES } from '@/lib/androidTheme';
+import { HOST_SEED } from '@/lib/androidTheme';
 import { TaskSheetContent } from './TaskSheetContent.android';
+import { TASK_SHEET_COLORS } from './taskSheetTheme.android';
 
 /** Expo UI's Android implementation uses Compose, with the same app hooks as iOS. */
 export function GlobalTaskSheet() {
@@ -36,8 +51,7 @@ export function GlobalTaskSheet() {
       style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
       pointerEvents="box-none"
       colorScheme={colorScheme}
-      seedColor={HOST_SEED}
-    >
+      seedColor={HOST_SEED}>
       <AndroidTaskSheet key={root.id} rootId={root.id} />
     </Host>
   );
@@ -66,15 +80,31 @@ function AndroidTaskSheet({ rootId }: { rootId: string }) {
     <ModalBottomSheet
       ref={sheet}
       skipPartiallyExpanded
-      containerColor={SURFACES[colorScheme].background}
-      contentColor={SURFACES[colorScheme].foreground}
+      containerColor={TASK_SHEET_COLORS[colorScheme].background}
+      contentColor={TASK_SHEET_COLORS[colorScheme].foreground}
       sheetGesturesEnabled={!editing && !closing}
-      properties={{ shouldDismissOnBackPress: !editing, shouldDismissOnClickOutside: !editing }}
+      properties={{
+        shouldDismissOnBackPress: !editing,
+        shouldDismissOnClickOutside: !editing,
+      }}
       onDismissRequest={() => {
         const state = useSheetStore.getState();
         if (state.taskStack[0]?.id === rootId) state.resetState();
-      }}
-    >
+      }}>
+      <ModalBottomSheet.DragHandle>
+        <Row
+          horizontalArrangement="center"
+          verticalAlignment="center"
+          modifiers={[fillMaxWidth(), height(20)]}>
+          <Column
+            modifiers={[
+              size(32, 4),
+              clip(Shapes.RoundedCorner(2)),
+              background(TASK_SHEET_COLORS[colorScheme].muted),
+            ]}
+          />
+        </Row>
+      </ModalBottomSheet.DragHandle>
       <TaskDetails
         key={`${stack.length}:${task.id}`}
         snapshot={task}
@@ -236,7 +266,7 @@ function TaskDetails({
           projects.isError ||
           comments.isError ||
           (task.projectId && (milestones.isError || assignees.isError))
-            ? 'Some task details could not be loaded. Tap Refresh to retry.'
+            ? 'Some task details could not be loaded. Use Refresh in the task menu to retry.'
             : null)
         }
         hasParent={depth > 0}
@@ -253,7 +283,11 @@ function TaskDetails({
                 status: 'pending',
                 priority: 500,
               });
-            else await createComment.mutateAsync({ taskId: task.id, content: text.trim() });
+            else
+              await createComment.mutateAsync({
+                taskId: task.id,
+                content: text.trim(),
+              });
           })
         }
         onToggleSubtask={(id) => {

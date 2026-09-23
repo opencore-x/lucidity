@@ -29,6 +29,8 @@ type Theme = {
   codeBg: string;
   rule: string;
   link: string;
+  fontFamily?: string;
+  bodySize?: number;
 };
 
 function themeFor(dark: boolean): Theme {
@@ -200,7 +202,7 @@ function InlineText({
     <Text
       style={[
         styles.block,
-        { color: theme.text, fontSize: size, lineHeight: leading(size) },
+        { color: theme.text, fontSize: size, lineHeight: leading(size), fontFamily: theme.fontFamily },
         weight === 'semibold' ? styles.semibold : null,
       ]}>
       {runs.length ? runs : (token?.content ?? '')}
@@ -297,7 +299,7 @@ function renderBlocks(
       }
       case 'paragraph_open': {
         out.push(
-          <InlineText key={key} token={tokens[i + 1]} theme={theme} size={16} keyBase={key} breaks={breaks} />
+          <InlineText key={key} token={tokens[i + 1]} theme={theme} size={theme.bodySize ?? 16} keyBase={key} breaks={breaks} />
         );
         i = findClose(tokens, i) + 1;
         break;
@@ -371,6 +373,9 @@ export function MarkdownView({
   content,
   dark,
   breaks,
+  fontFamily,
+  fontSize,
+  color,
 }: {
   content: string;
   dark: boolean;
@@ -378,8 +383,15 @@ export function MarkdownView({
    *  of being collapsed into flowing prose. For narration/working logs, where the model's own
    *  line-by-line layout is the content, not incidental wrapping. */
   breaks?: boolean;
+  /** Optional presentation overrides for compact native surfaces such as task details. */
+  fontFamily?: string;
+  fontSize?: number;
+  color?: string;
 }) {
-  const theme = React.useMemo(() => themeFor(dark), [dark]);
+  const theme = React.useMemo(() => ({
+    ...themeFor(dark), fontFamily, bodySize: fontSize,
+    ...(color ? { text: color } : {}),
+  }), [dark, fontFamily, fontSize, color]);
   // Re-parsing the whole (growing) message on every streamed flush is cheap in JS, but rebuilding
   // every block's view subtree each time is not — late in a long reply it blows the frame budget
   // and text lands in clumps. So cache each rendered block by its source-derived key and reuse the
