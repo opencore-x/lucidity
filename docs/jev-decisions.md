@@ -80,8 +80,8 @@ worded duplicates can be missed. No notes, journal, audio or credentials enter
 this state. The provider receives this bounded context, not only the new title.
 
 All selected IDs must be from those candidate lists. Personal grants only analyze
-the creator's Inbox and owned personal projects, excluding organization and shared
-personal-project data. Company tasks require an active organization grant as the
+the creator's Inbox and owned personal projects, excluding organization data and personal projects owned
+by other users. Company tasks require an active organization grant as the
 organization's opt-in; a personal gift cannot authorize that transmission.
 Company-funded analysis is restricted to that company's projects/tasks and
 excludes personal Inbox context. Project context is omitted when placement is
