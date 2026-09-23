@@ -44,7 +44,7 @@ export function ProjectGroup({
     if (!title) return
     createTask.mutate({
       title,
-      projectId: inbox ? undefined : project.id,
+      projectId: inbox ? null : project.id,
     })
     setNewTitle('')
   }

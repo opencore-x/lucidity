@@ -1,3 +1,4 @@
+import { createCaptureContext } from '@lucidity/shared';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { uuidv7 } from 'uuidv7';
 import { tasksApi } from '@/api/tasks';
@@ -70,9 +71,7 @@ export function useCreateTask() {
       // same object the mutationFn will send.) This is why an open task sheet survives the
       // create: the id never changes underneath it.
       if (!newTask.id) newTask.id = uuidv7();
-      newTask.captureContext ??= {
-        capturedAt: new Date().toISOString(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, source: 'app',
-      };
+      newTask.captureContext = createCaptureContext('app', newTask);
 
       // Cancel any outgoing refetches
       await cancelTaskFetches(queryClient);
