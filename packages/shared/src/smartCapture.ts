@@ -8,8 +8,30 @@ export const CaptureContextSchema = z.object({
   source: z.enum(['app', 'web', 'watch', 'shortcut', 'mcp', 'daemon', 'api']),
   // Explicit selection of Inbox/no date can be distinguished from an untouched default.
   lockedFields: z.array(z.enum(['project', 'date'])).max(2).optional(),
+  // Automated producers must explicitly request analysis of an unstructured capture.
+  analyze: z.boolean().optional(),
 });
 export type CaptureContext = z.infer<typeof CaptureContextSchema>;
+
+/** Omitted fields are untouched defaults; explicit null means Inbox/no date. */
+export function createCaptureContext(source: 'app' | 'web', input: {
+  projectId?: string | null;
+  dueDate?: unknown;
+  captureContext?: CaptureContext;
+}): CaptureContext {
+  const existing = input.captureContext;
+  return {
+    capturedAt: new Date().toISOString(),
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    source,
+    ...existing,
+    lockedFields: [...new Set([
+      ...(existing?.lockedFields ?? []),
+      ...(input.projectId !== undefined ? ['project' as const] : []),
+      ...(input.dueDate !== undefined ? ['date' as const] : []),
+    ])],
+  };
+}
 
 /** Preserve the captured calendar date and show timed deadlines in their original zone. */
 export function formatCapturedDueDate(task: {
@@ -37,4 +59,5 @@ export type SmartCaptureReview = {
   date?: { dueDate: string; label: string; precision: 'date' | 'time'; timeZone: string };
   duplicate?: { id: string; title: string };
   message?: string;
+  pollAfterMs?: number | null;
 };

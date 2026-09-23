@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CaptureContextSchema, formatCapturedDueDate } from './smartCapture.js';
+import { CaptureContextSchema, formatCapturedDueDate, createCaptureContext } from './smartCapture.js';
 
 test('captured calendar date survives UTC conversion and timed deadlines keep their zone', () => {
   const date = formatCapturedDueDate({ dueDate: '2026-11-12T18:30:00Z', dueDatePrecision: 'date', dueTimeZone: 'Asia/Kolkata' });
@@ -15,4 +15,14 @@ test('capture metadata requires a real timezone and supports explicit empty-fiel
   assert.equal(CaptureContextSchema.safeParse(context).success, true);
   assert.equal(CaptureContextSchema.safeParse({ ...context, timeZone: 'Bad/Zone' }).success, false);
   assert.equal(CaptureContextSchema.safeParse({ ...context, capturedAt: 'next week' }).success, false);
+});
+
+
+test('capture producers distinguish untouched defaults from explicit Inbox and no-date choices', () => {
+  assert.deepEqual(createCaptureContext('app', {}).lockedFields, []);
+  assert.deepEqual(createCaptureContext('web', { projectId: null, dueDate: null }).lockedFields, ['project', 'date']);
+  const original = createCaptureContext('app', { projectId: null });
+  const retry = createCaptureContext('app', { projectId: null, captureContext: original });
+  assert.equal(retry.capturedAt, original.capturedAt);
+  assert.deepEqual(retry.lockedFields, ['project']);
 });

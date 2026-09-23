@@ -38,6 +38,7 @@ export const captureJobs = pgTable('capture_jobs', {
   version: varchar('version', { length: 40 }).notNull(),
   taskRevision: integer('task_revision').notNull(),
   status: varchar('status', { length: 24 }).notNull().default('pending'),
+  availableAt: timestamp('available_at', { withTimezone: true }).defaultNow().notNull(),
   token: uuid('token'),
   leaseUntil: timestamp('lease_until', { withTimezone: true }),
   charged: boolean('charged').notNull().default(false),
@@ -55,3 +56,18 @@ export const captureJobs = pgTable('capture_jobs', {
   index('capture_jobs_allowance').on(t.grantId, t.reservedAt).where(sql`${t.charged}`),
   index('capture_jobs_user').on(t.userId, t.createdAt),
 ]);
+
+/** Attempts survive refunds/retries so the daily cap cannot be bypassed. */
+export const captureAttempts = pgTable('capture_attempts', {
+  id: uuid('id').primaryKey(),
+  jobId: uuid('job_id').references(() => captureJobs.id, { onDelete: 'set null' }),
+  reservedAt: timestamp('reserved_at', { withTimezone: true }).defaultNow().notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true }),
+}, t => [index('capture_attempts_reserved').on(t.reservedAt)]);
+
+/** Shared cooldown prevents another replica from draining a failed provider's queue. */
+export const captureServiceState = pgTable('capture_service_state', {
+  id: varchar('id', { length: 32 }).primaryKey(),
+  pausedUntil: timestamp('paused_until', { withTimezone: true }),
+  failures: integer('failures').default(0).notNull(),
+});

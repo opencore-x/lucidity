@@ -1,11 +1,12 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { uuidv7 } from 'uuidv7';
-import { captureJobs, featureGrants, tasks, projects, eq, and, sql, desc } from '@lucidity/db';
+import { captureJobs, captureServiceState, featureGrants, tasks, projects, users, organizations, eq, and, sql, desc } from '@lucidity/db';
 import type { CaptureSuggestions } from '@lucidity/decisions';
 import type { SmartCaptureReview } from '@lucidity/shared';
 import { db } from '../lib/db.js';
-import { getCurrentUser } from '../lib/auth.js';
+import { getCurrentUser, callerUsedApiKey } from '../lib/auth.js';
+import { smartCaptureConfig } from '../smartCapture/config.js';
 import { accessibleProjectIds, assertAssignable, assertProjectAccess, assertTaskAccess } from '../lib/authz.js';
 
 export const captureReviewRouter = new Hono();
@@ -21,6 +22,11 @@ captureReviewRouter.get('/:id/analysis', async c => {
   if (!job) return c.json(null);
   const suggestions = (job.suggestions ?? {}) as Partial<CaptureSuggestions>;
   const review: SmartCaptureReview = { status: job.status as SmartCaptureReview['status'] };
+  review.pollAfterMs = null;
+  if (smartCaptureConfig().enabled && ['pending', 'processing'].includes(job.status)) {
+    const [service] = await db.select().from(captureServiceState).where(eq(captureServiceState.id, 'jev'));
+    review.pollAfterMs = Math.max(2000, job.availableAt.getTime() - Date.now(), (service?.pausedUntil?.getTime() ?? 0) - Date.now());
+  }
   if (job.status === 'ready' && job.taskRevision !== task.captureRevision) review.status = 'stale';
   if (job.status === 'applied' && job.appliedRevision !== task.captureRevision) review.status = 'stale';
   if (review.status === 'ready' || review.status === 'applied') {
@@ -54,7 +60,7 @@ captureReviewRouter.get('/:id/analysis', async c => {
 captureReviewRouter.post('/:id/analysis', async c => {
   if (!z.uuid().safeParse(c.req.param('id')).success) return c.json({ error: 'Invalid task' }, 400);
   const user = await getCurrentUser(c);
-  const input = z.object({ action: z.enum(['apply', 'dismiss', 'undo']) }).strict().safeParse(await c.req.json().catch(() => null));
+  const input = z.object({ action: z.enum(['apply', 'dismiss', 'undo', 'acknowledge']) }).strict().safeParse(await c.req.json().catch(() => null));
   if (!input.success) return c.json({ error: 'Choose apply, dismiss, or undo.' }, 400);
   const [task] = await db.select().from(tasks).where(eq(tasks.id, c.req.param('id')));
   if (!task || task.userId !== user.id) return c.json({ error: 'Suggestion not found' }, 404);
@@ -107,7 +113,7 @@ smartCaptureRouter.get('/access', async c => {
   const grant = (result as unknown as { rows: { id: string; source: string; monthly_limit: number; member_limit: number | null; used: number; member_used: number }[] }).rows[0];
   const now = new Date();
   const resetsAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
-  return c.json({ enabled: process.env.JEV_CAPTURE_ENABLED === 'true', eligible: Boolean(grant),
+  return c.json({ enabled: smartCaptureConfig().enabled, eligible: Boolean(grant),
     remaining: grant ? Math.max(0, Math.min(grant.monthly_limit - grant.used,
       grant.member_limit === null ? Infinity : grant.member_limit - grant.member_used)) : 0,
     resetsAt });
@@ -116,6 +122,9 @@ smartCaptureRouter.get('/access', async c => {
 // Lucidity service operators only. Being an organization owner is not permission
 // to grant oneself a paid feature. No client-writable Clerk metadata is trusted.
 smartCaptureRouter.use('/grants/*', async (c, next) => {
+  // Agent/computer/shortcut API keys must not administer paid access, even when
+  // they belong to the service operator. Require an authenticated human session.
+  if (callerUsedApiKey(c)) return c.json({ error: 'Not found' }, 404);
   const user = await getCurrentUser(c);
   const operators = (process.env.LUCIDITY_BILLING_ADMIN_IDS ?? '').split(',').map(s => s.trim());
   if (!operators.includes(user.id)) return c.json({ error: 'Not found' }, 404);
@@ -126,6 +135,10 @@ smartCaptureRouter.post('/grants/', async c => {
   const user = await getCurrentUser(c);
   const input = GrantInput.safeParse(await c.req.json().catch(() => null));
   if (!input.success) return c.json({ error: input.error.flatten() }, 400);
+  const recipient = input.data.userId
+    ? await db.select({ id: users.id }).from(users).where(eq(users.id, input.data.userId))
+    : await db.select({ id: organizations.id }).from(organizations).where(eq(organizations.id, input.data.organizationId!));
+  if (!recipient.length) return c.json({ error: 'Recipient not found' }, 404);
   const startsAt = input.data.startsAt ? new Date(input.data.startsAt) : new Date();
   const endsAt = input.data.endsAt ? new Date(input.data.endsAt) : null;
   if (endsAt && endsAt <= startsAt) return c.json({ error: 'Expiry must follow the start date.' }, 400);
