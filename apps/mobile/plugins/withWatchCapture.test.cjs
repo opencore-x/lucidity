@@ -60,6 +60,7 @@ test('prebuild creates an embedded single-target Watch app and is repeatable', (
     );
     assert.equal(info.WKApplication, true);
     assert.equal(info.WKCompanionAppBundleIdentifier, 'com.lucidity.test');
+    assert.equal(info.WKRunsIndependentlyOfCompanionApp, false);
     assert.deepEqual(info.UIBackgroundModes, ['audio']);
     assert.equal(info.CFBundleVersion, '7');
     const sources = restored.pbxSourcesBuildPhaseObj(targetId).files;

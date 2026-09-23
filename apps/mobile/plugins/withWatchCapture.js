@@ -33,7 +33,9 @@ function configureWatchProject(
       CFBundleVersion: buildNumber,
       WKApplication: true,
       WKCompanionAppBundleIdentifier: bundleIdentifier,
-      WKRunsIndependentlyOfCompanionApp: true,
+      // Initial account setup requires the iPhone's WatchConnectivity bridge.
+      // Direct Watch networking after setup does not make installation independent.
+      WKRunsIndependentlyOfCompanionApp: false,
       NSMicrophoneUsageDescription: 'Record instructions for Lucid on your connected computer.',
       UIBackgroundModes: ['audio'],
       ITSAppUsesNonExemptEncryption: false,
