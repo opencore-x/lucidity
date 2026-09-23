@@ -37,18 +37,22 @@ export function captureDates(text: string, capturedAt: string, timeZone?: string
   if (!timeZone) return { candidates: [], notices: ['missing_timezone'] };
   try {
     const reference = Temporal.Instant.from(capturedAt).toZonedDateTimeISO(timeZone);
-    // Do not choose US vs international ordering on the user's behalf.
-    if (/(?<![\d-])\b\d{1,2}[/.\-]\d{1,2}(?:[/.\-]\d{2,4})?\b/.test(text))
-      return { candidates: [], notices: ['ambiguous_numeric_date'] };
-    const parsed = en.casual.parse(text, {
+    // Normalize a dotted clock, without treating quantities such as 2.5 kg as dates.
+    const normalized = text.replace(/\b(\d{1,2})\.(\d{2})(\s*[ap]\.?m\.?\b)/gi, '$1:$2$3');
+    const parsed = en.casual.parse(normalized, {
       instant: new Date(capturedAt),
       timezone: reference.offsetNanoseconds / 60_000_000_000,
-    }, { forwardDate: true });
+    }, { forwardDate: false });
     const candidates: CaptureDate[] = [];
     const notices: string[] = [];
     for (const result of parsed.slice(0, 4)) {
       const start = result.start;
-      if (result.end || /\bevery\b|\beach\b|\bdaily\b|\bweekly\b|\bmonthly\b/i.test(text)) {
+      // Inspect only a recognized date span, so unrelated decimal quantities do
+      // not invalidate a separate "tomorrow". ISO dates are unambiguous.
+      if (/(?<![\d-])\b\d{1,2}[/.\-]\d{1,2}(?:[/.\-]\d{2,4})?\b/.test(result.text)) {
+        notices.push('ambiguous_numeric_date'); continue;
+      }
+      if (result.end || /\b(?:every|each)\s+(?:(?:other|\d+)\s+)?(?:day|week|month|year|morning|evening|night|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b(?:daily|weekly|monthly|yearly)\b/i.test(text)) {
         notices.push('range_or_recurrence');
         continue;
       }
@@ -60,17 +64,31 @@ export function captureDates(text: string, capturedAt: string, timeZone?: string
       }
       // Explicit timezone abbreviations require a separate policy; never silently
       // interpret EST/IST/etc as the capture timezone.
-      if (start.isCertain('timezoneOffset')) {
+      const relativeTime = /\b(?:in\s+\d+\s+(?:hours?|minutes?)|\d+\s+(?:hours?|minutes?)\s+from now)\b/i.test(result.text);
+      if (start.isCertain('timezoneOffset') && !relativeTime) {
         notices.push('explicit_timezone');
         continue;
       }
       try {
-        const date = Temporal.ZonedDateTime.from({
+        let day = Temporal.PlainDate.from({ year: start.get('year')!, month: start.get('month')!, day: start.get('day')! }, { overflow: 'reject' });
+        const today = reference.toPlainDate();
+        // Roll omitted years/weekdays by calendar day, never Chrono's implied noon.
+        if (Temporal.PlainDate.compare(day, today) < 0 && !start.isCertain('year')) {
+          if (start.isCertain('month') && start.isCertain('day')) day = day.add({ years: 1 });
+          else if (start.isCertain('weekday') && !/\b(?:last|previous)\b/i.test(result.text)) day = day.add({ days: 7 });
+        }
+        let date = relativeTime ? Temporal.Instant.from(start.date().toISOString()).toZonedDateTimeISO(timeZone) : Temporal.ZonedDateTime.from({
           timeZone,
-          year: start.get('year')!, month: start.get('month')!, day: start.get('day')!,
+          year: day.year, month: day.month, day: day.day,
           hour: timed ? start.get('hour')! : 0,
           minute: timed ? start.get('minute') ?? 0 : 0,
         }, { overflow: 'reject', disambiguation: 'reject' });
+        if (timed && !start.isCertain('day') && !start.isCertain('weekday') &&
+          Temporal.ZonedDateTime.compare(date, reference) < 0) date = date.add({ days: 1 });
+        if (Temporal.PlainDate.compare(date.toPlainDate(), today) < 0 ||
+          (timed && Temporal.ZonedDateTime.compare(date, reference) < 0)) {
+          notices.push('past_date'); continue;
+        }
         const precision = timed ? 'time' : 'date';
         const instant = date.toInstant().toString();
         const label = new Intl.DateTimeFormat('en', {
@@ -103,7 +121,7 @@ const INTENT = {
 export async function analyzeCapture(client: DecisionClient, input: CaptureInput,
   thresholds: { project: number; date: number; duplicate: number }, signal?: AbortSignal) {
   const dates = input.dateLocked ? { candidates: [], notices: [] } : captureDates(input.text, input.capturedAt, input.timeZone);
-  const projects = input.projects.slice(0, 20);
+  const projects = input.projectLocked ? [] : input.projects.slice(0, 20);
   const duplicates = input.duplicates.slice(0, 15);
   const questions: Record<string, DecisionQuestion> = { intent: INTENT };
   if (!input.projectLocked && projects.length) questions.project = {

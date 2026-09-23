@@ -34,6 +34,23 @@ test('calendar conversion uses target-date DST and declines nonexistent or repea
   assert.equal(captureDates('November 1 at 1:30 am', reference, 'America/New_York').candidates.length, 0);
 });
 
+test('same-day date-only deadlines do not roll over after noon', () => {
+  for (const capturedAt of ['2026-11-13T04:30:00Z', '2026-11-13T09:30:00Z', '2026-11-13T18:00:00Z'])
+    assert.equal(captureDates('due 13 Nov', capturedAt, 'Asia/Kolkata').candidates[0]?.localDate, '2026-11-13');
+  for (const capturedAt of ['2026-09-27T04:30:00Z', '2026-09-27T09:30:00Z'])
+    assert.equal(captureDates('Walk Sunday', capturedAt, 'Asia/Kolkata').candidates[0]?.localDate, '2026-09-27');
+  assert.equal(captureDates('due 13 Nov', '2026-11-14T09:30:00Z', 'Asia/Kolkata').candidates[0]?.localDate, '2027-11-13');
+});
+
+test('dotted times, quantities, relative hours and ordinary each wording are understood', () => {
+  assert.equal(captureDates('Call mom at 6.30 pm tomorrow', reference, 'Asia/Kolkata').candidates[0]?.dueDate, '2026-09-24T13:00:00Z');
+  for (const text of ['Buy 2.5 kg rice tomorrow', 'Give each child a book tomorrow'])
+    assert.equal(captureDates(text, reference, 'Asia/Kolkata').candidates[0]?.localDate, '2026-09-24');
+  assert.equal(captureDates('Take pills in 2 hours', reference, 'Asia/Kolkata').candidates[0]?.dueDate, '2026-09-23T19:00:00Z');
+  assert.equal(captureDates('Take pills in 2 hours', '2026-03-08T06:30:00Z', 'America/New_York').candidates[0]?.dueDate, '2026-03-08T08:30:00Z');
+  assert.deepEqual(captureDates('Pay rent yesterday', reference, 'Asia/Kolkata').notices, ['past_date']);
+});
+
 function scripted(choices: Record<string, string>, confidence = 1, inspect?: (r: DecisionRequest<Record<string, DecisionQuestion>>) => void): DecisionClient {
   return { async evaluate<Q extends Record<string, DecisionQuestion>>(r: DecisionRequest<Q>): Promise<DecisionResult<Q>> {
     inspect?.(r);
@@ -64,6 +81,7 @@ test('one batched call returns only shortlisted IDs and code-computed dates', as
 test('explicit fields, ambiguous intent, low confidence, and unsupported IDs cannot become changes', async () => {
   const locked = await analyzeCapture(scripted({ intent: 'single', duplicate: 'none' }, 1, r => {
     assert.equal(r.questions.project, undefined); assert.equal(r.questions.date, undefined);
+    assert.deepEqual((r.state as { projects: unknown[] }).projects, []);
   }), { ...input, projectLocked: true, dateLocked: true }, thresholds);
   assert.equal(locked.suggestions?.date, undefined);
   for (const choices of [
