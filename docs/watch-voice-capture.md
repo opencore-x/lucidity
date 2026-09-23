@@ -21,8 +21,8 @@
 - Built and installed **Lucidity 0.2.6 (1342)** on the iPhone, including the
   signed Watch app. Both signatures pass verification; Watch includes `arm64_32`
   and supports watchOS 10. The iPhone launched with an embedded production bundle,
-  live authentication, iCloud Production and the existing App Group. The owner confirms the real Lucidity app is installed and launching on the
-  Series 4. A transfer socket timeout blocked installation until the subsequent
+  live authentication, iCloud Production and the existing App Group. The owner
+  confirms the real Lucidity app is installed and launching on the Series 4. A transfer socket timeout blocked installation until the subsequent
   successful retry; no signing rejection was found.
 - Native build exposed undeclared `@expo/plist` and test `xcode` dependencies.
   Added the already-locked versions in commit `8714308a`, pushed to PR #356.
@@ -37,21 +37,31 @@
   still passes. Cleanup receipt: `.context/watch-resume/disk-cleanup-20260923.json`.
 - Owner approved migration 0044 and deployment of tested commit `67f577aa`.
   Migration is applied, its hash/table/constraints/indexes verified. Render
-  deployment `dep-dapr0ku7bikc738gpaq0` is **live** at that commit, verified
-  23 September at 11:00 UTC. The iPhone registered its Watch credential at
+  deployment `dep-dapr0ku7bikc738gpaq0` went live at that commit on
+  23 September at 11:00 UTC (superseded by the recovery below). The iPhone registered its Watch credential at
   11:00:31 UTC, and unauthenticated capture-status requests correctly return 401.
   The PR remains unmerged; later main deployments can replace this trial API.
 - Real recording → transcription → action/result acceptance remains pending.
   Owner sent two recordings; at 18:58 IST no new tasks or daemon capture receipts
   exist. Production main auto-deployed `c69ea7c7` at 18:42 IST and replaced the
-  trial API, so `/api/watch/captures` now returns 404. Preserve the Watch recordings
-  and use Retry connection after restoring the combined API.
+  trial API, causing Watch endpoints to return 404. That outage is now resolved
+  by the approved recovery below. Keep saved recordings and use Retry connection.
 - Merged current main to preserve its privacy fixes. Main owns migration 0044
   (comment agent provider); Watch is now 0045 with guarded creation to preserve
   credentials already installed by the earlier trial. The trial-to-merged
-  migration path and repeat execution preserve an existing credential. Production
-  is missing the new comment column; combined migration/deployment is prepared,
-  not yet applied. The original Watch migration must not be replayed.
+  migration path and repeat execution preserve an existing credential. Owner
+  approved the combined recovery; pending migrations are applied and verified,
+  including the missing comment-provider column. Existing credential ID/expiry
+  remain unchanged. Do not replay the original Watch migration.
+- Recovery deployment `dep-daptmajncjis73fmf6v0` is **live** at `c01aebe0`,
+  finished 23 September 14:02:44 UTC / 19:32:44 IST. Both upload and status routes
+  return expected 401 to unauthenticated probes; API health passes and daemon
+  reconnects. Owner asked to retry one saved recording; actual transcription,
+  task creation and Watch result are still awaiting verification.
+- Recovery validation: shared/database/API builds, frozen lockfile, Watch plugin
+  and 18 focused Watch/privacy/comment tests pass. Final API run passed226/227;
+  the unchanged Journal0041 SQL function failed its concurrent acceptance test.
+  The earlier full run passed227/227. Do not describe final full-suite as green.
   PR #356 remains draft and task #139 remains in progress. Diagnostic success
   does not complete the voice-capture feature.
 
