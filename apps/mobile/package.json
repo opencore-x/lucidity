@@ -96,6 +96,7 @@
   },
   "devDependencies": {
     "@expo/config-plugins": "^57.0.6",
+    "@expo/plist": "0.8.1",
     "@types/node": "^20.19.35",
     "@types/react": "~19.2.10",
     "babel-preset-expo": "57.0.4",
@@ -106,7 +107,8 @@
     "prettier": "^3.6.2",
     "sharp": "0.34.5",
     "tsx": "^4.23.9",
-    "typescript": "~5.9.2"
+    "typescript": "~5.9.2",
+    "xcode": "3.0.1"
   },
   "expo": {
     "install": {
