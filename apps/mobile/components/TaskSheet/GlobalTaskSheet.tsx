@@ -38,6 +38,7 @@ import {
   contentShape,
   shapes,
   resizable,
+  accessibilityLabel,
   clipShape,
   listStyle,
   font,
@@ -78,6 +79,8 @@ import {
 } from '@/utils/helpers';
 import type { Task, UpdateTask, Comment } from '@lucidity/shared';
 import { taskIdentifier } from '@lucidity/shared';
+import { commentAgent, commentAuthorLabel } from '@/lib/commentAttribution';
+import { commentAgentAsset } from './commentAgentAssets';
 
 // Match the tinted, larger SF Symbols that Picker rows render automatically.
 const ICON_BLUE = '#0A84FF';
@@ -89,27 +92,30 @@ const MENU_VALUE_GRAY = '#8E8E93';
 // Subtask checkbox: green when complete, systemGray3 ring when not.
 const SUBTASK_DONE_GREEN = '#22C55E';
 const CHECKBOX_GRAY = '#C7C7CC';
-// Claude comment avatar tint (sparkles fallback while the logo loads).
-const CLAUDE_PURPLE = '#A855F7';
 // iOS system red for the destructive delete action.
 const DESTRUCTIVE_RED = '#FF3B30';
 
-// The native Image renders local images by file:// URI, so resolve the bundled
-// Claude logo to a cached file path once (downloadAsync caches + sets localUri).
-const claudeLogoAsset = Asset.fromModule(require('@/assets/images/claude-logo.png'));
-function useClaudeLogoUri(): string | null {
-  const [uri, setUri] = React.useState<string | null>(claudeLogoAsset.localUri ?? null);
+// Native Image needs a file URI. Associate cached state with the source asset so
+// changing provider/theme never flashes the previous logo while the new one loads.
+function useAgentLogoUri(module: number | null): string | null {
+  const asset = React.useMemo(
+    () => module === null ? null : Asset.fromModule(module),
+    [module],
+  );
+  const [loaded, setLoaded] = React.useState<{ asset: Asset; uri: string } | null>(null);
   React.useEffect(() => {
-    if (uri) return;
+    if (!asset || asset.localUri) return;
     let active = true;
-    claudeLogoAsset.downloadAsync().then((a) => {
-      if (active) setUri(a.localUri ?? null);
-    });
+    asset.downloadAsync()
+      .then((downloaded) => {
+        if (active && downloaded.localUri) setLoaded({ asset, uri: downloaded.localUri });
+      })
+      .catch(() => { /* Keep the AI fallback when an asset cannot be loaded. */ });
     return () => {
       active = false;
     };
-  }, [uri]);
-  return uri;
+  }, [asset]);
+  return asset?.localUri ?? (loaded?.asset === asset ? loaded?.uri ?? null : null);
 }
 
 // BFS over parentTaskId to collect every descendant of a task — excluded from the
@@ -419,40 +425,26 @@ function NativeUndoBar() {
   );
 }
 
-/** One comment: author row (avatar + @name + relative time) + markdown body. */
-/**
- * How a comment's author is labelled.
- *
- * An agent comment reads "@ankit · via Lucid" — the PERSON it acted for, not the agent's
- * own name. That's the point of the attribution work: comments used to be signed with a
- * hardcoded "@claude", which lost track of whose intent they carried. Falls back to the
- * display name when someone hasn't claimed a handle yet, so this never renders a bare '@'.
- */
-function authorLabel(comment: Comment, fallbackName: string): string {
-  const who = comment.authorHandle
-    ? `@${comment.authorHandle}`
-    : (comment.authorName || fallbackName);
-  return comment.authorKind === 'agent' ? `${who} · via Lucid` : who;
-}
-
+/** Agent marks identify the provider; the author label still names the person it acted for. */
 function CommentRow({
   comment,
   displayName,
-  claudeLogoUri,
   avatarUrl,
   onPressAuthor,
 }: {
   comment: Comment;
   displayName: string;
-  claudeLogoUri: string | null;
   avatarUrl: string | null;
   onPressAuthor?: () => void;
 }) {
   // Branch on authorKind, not `source`. `source` is the legacy field and the server now
   // keeps the two in lockstep, but authorKind is the one that means what it says.
-  const isClaude = comment.authorKind === 'agent';
+  const agent = commentAgent(comment);
   const { colorScheme } = useColorScheme();
-  const avatarLocalUri = useRemoteImageUri(isClaude ? null : avatarUrl);
+  const agentLogoUri = useAgentLogoUri(
+    agent ? commentAgentAsset(agent.provider, colorScheme === 'dark') : null,
+  );
+  const avatarLocalUri = useRemoteImageUri(agent ? null : avatarUrl);
   return (
     <VStack
       spacing={4}
@@ -461,21 +453,27 @@ function CommentRow({
       {/* Top padding gives each comment's header row (avatar · @user · time) breathing
           room above it, separating one comment from the previous row. */}
       <HStack spacing={6} modifiers={[padding({ bottom: 8 })]}>
-        {isClaude && claudeLogoUri ? (
+        {agent && agentLogoUri ? (
           <Image
-            uiImage={claudeLogoUri}
-            modifiers={[resizable(), frame({ width: 20, height: 20 }), clipShape('circle')]}
+            uiImage={agentLogoUri}
+            modifiers={[
+              resizable(),
+              frame({ width: 20, height: 20 }),
+              clipShape('circle'),
+              accessibilityLabel(`${agent.name} AI comment`),
+            ]}
           />
-        ) : !isClaude && avatarLocalUri ? (
+        ) : !agent && avatarLocalUri ? (
           <Image
             uiImage={avatarLocalUri}
             modifiers={[resizable(), frame({ width: 20, height: 20 }), clipShape('circle')]}
           />
         ) : (
           <Image
-            systemName={isClaude ? 'sparkles' : 'person.crop.circle.fill'}
+            systemName={agent ? 'sparkles' : 'person.crop.circle.fill'}
             size={16}
-            color={isClaude ? CLAUDE_PURPLE : MENU_VALUE_GRAY}
+            color={MENU_VALUE_GRAY}
+            modifiers={agent ? [accessibilityLabel('AI comment')] : []}
           />
         )}
         <Text
@@ -515,7 +513,6 @@ function CommentsSection({
   const { user } = useUser();
   const { data: comments } = useComments(taskId);
   const { deleteComment } = useUndoableDeleteComment();
-  const claudeLogoUri = useClaudeLogoUri();
   const router = useRouter();
 
   const userName = user?.username || user?.fullName?.toLowerCase().replace(/\s+/g, '') || 'you';
@@ -561,8 +558,7 @@ function CommentsSection({
                 <CommentRow
                   key={c.id}
                   comment={c}
-                  displayName={authorLabel(c, userName)}
-                  claudeLogoUri={claudeLogoUri}
+                  displayName={commentAuthorLabel(c, userName)}
                   avatarUrl={c.authorAvatarUrl ?? null}
                   onPressAuthor={
                     c.authorHandle ? () => openProfile(c.authorHandle!) : undefined
@@ -581,8 +577,7 @@ function CommentsSection({
                   <CommentRow
                     key={c.id}
                     comment={c}
-                    displayName={authorLabel(c, userName)}
-                    claudeLogoUri={claudeLogoUri}
+                    displayName={commentAuthorLabel(c, userName)}
                     avatarUrl={c.authorAvatarUrl ?? null}
                     onPressAuthor={
                       c.authorHandle ? () => openProfile(c.authorHandle!) : undefined

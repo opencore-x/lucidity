@@ -129,7 +129,8 @@ export let comments: Comment[] = [
     id: 'comment-one',
     taskId: base.id,
     userId: me.id,
-    content: 'The **Android checklist** is ready.\n\nPlease verify the reminder before release.',
+    content:
+      'The **Android checklist** is ready.\n\nPlease verify the reminder before release.',
     source: 'user',
     authorKind: 'human',
     authorName: me.name,
@@ -140,9 +141,37 @@ export let comments: Comment[] = [
   },
   {
     id: 'comment-two',
+    agentProvider: 'claude',
     taskId: base.id,
     userId: 'collaborator',
     content: 'Reviewed the subtasks and linked the milestone.',
+    source: 'claude',
+    authorKind: 'agent',
+    authorName: 'Sam Lee',
+    authorHandle: 'sam',
+    authorAvatarUrl: null,
+    createdAt: now,
+    updatedAt: now,
+  },
+  {
+    id: 'comment-codex',
+    taskId: base.id,
+    userId: me.id,
+    content: 'Checked the Android controls and larger text layout.',
+    source: 'claude',
+    authorKind: 'agent',
+    agentProvider: 'codex',
+    authorName: me.name,
+    authorHandle: me.handle,
+    authorAvatarUrl: null,
+    createdAt: now,
+    updatedAt: now,
+  },
+  {
+    id: 'comment-legacy-agent',
+    taskId: base.id,
+    userId: 'collaborator',
+    content: 'Earlier AI comment; the provider was not recorded.',
     source: 'claude',
     authorKind: 'agent',
     authorName: 'Sam Lee',
@@ -218,7 +247,7 @@ export async function apiClient<T>(path: string, options?: RequestInit): Promise
     } else {
       const scope = url.searchParams.get('project_id');
       const rows = tasks.filter(
-        (task) => !scope || task.projectId === (scope === 'none' ? null : scope)
+        (task) => !scope || task.projectId === (scope === 'none' ? null : scope),
       );
       result = { tasks: rows, total: rows.length, hasMore: false };
     }

@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { apiRequest } from '../client.js';
+import { commentProvider } from '../commentProvider.js';
 
 interface Comment {
   id: string;
@@ -8,12 +9,15 @@ interface Comment {
   userId: string;
   content: string;
   source: string;
+  agentProvider?: 'claude' | 'codex' | null;
   createdAt: string;
   updatedAt: string;
 }
 
 function formatComment(c: Comment): string {
-  const sourceLabel = c.source === 'claude' ? ' (AI)' : '';
+  const sourceLabel = c.source === 'claude'
+    ? ` (${c.agentProvider === 'codex' ? 'Codex' : c.agentProvider === 'claude' ? 'Claude' : 'AI'})`
+    : '';
   const date = new Date(c.createdAt).toLocaleDateString();
   return `[${date}${sourceLabel}] ${c.content}`;
 }
@@ -62,6 +66,10 @@ export function registerCommentTools(server: McpServer) {
         .enum(['user', 'claude'])
         .optional()
         .describe("Comment source: 'user' (default) for human-authored text; 'claude' is the legacy API value for AI-generated comments from any client, including Codex"),
+      agent_provider: z
+        .enum(['claude', 'codex'])
+        .optional()
+        .describe('Provider that wrote the AI comment. Set this when known; otherwise a recognized MCP client name is used. Omit for human comments.'),
     },
     {
       readOnlyHint: false,
@@ -69,9 +77,14 @@ export function registerCommentTools(server: McpServer) {
       idempotentHint: false,
       openWorldHint: false,
     },
-    async ({ task_id, content, source }) => {
+    async ({ task_id, content, source, agent_provider }) => {
       const body: Record<string, unknown> = { content };
-      if (source) body['source'] = source;
+      const resolvedSource = source ?? (agent_provider ? 'claude' : undefined);
+      if (resolvedSource) body['source'] = resolvedSource;
+      if (resolvedSource === 'claude') {
+        const provider = agent_provider ?? commentProvider(server.server.getClientVersion()?.name);
+        if (provider) body['agentProvider'] = provider;
+      }
 
       const comment = await apiRequest<Comment>(
         `/api/tasks/${task_id}/comments`,

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deriveAuthorKind, sourceForAuthorKind } from './attribution.js';
+import { deriveAuthorKind, sourceForAuthorKind, providerForAuthorKind } from './attribution.js';
 
 test('a Clerk session can never claim agent authorship', () => {
   // The anti-impersonation case, and the reason this is a pure function: it can't be
@@ -32,4 +32,14 @@ test('every combination resolves to exactly one kind', () => {
       .filter((i) => deriveAuthorKind(i) === 'agent'),
   );
   assert.deepEqual(agentCases, [{ viaApiKey: true, claimsAgent: true }]);
+});
+
+test('provider metadata cannot turn a human or Clerk comment into an agent comment', () => {
+  for (const provider of ['claude', 'codex'] as const) {
+    const clerkKind = deriveAuthorKind({ viaApiKey: false, claimsAgent: true });
+    assert.equal(providerForAuthorKind(clerkKind, provider), null);
+    assert.equal(providerForAuthorKind('human', provider), null);
+    assert.equal(providerForAuthorKind('agent', provider), provider);
+  }
+  assert.equal(providerForAuthorKind('agent', undefined), null);
 });

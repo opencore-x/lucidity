@@ -22,6 +22,7 @@ import {
   MilestoneIcon,
   Plus,
   Repeat2,
+  Sparkles,
   UserRound,
   X,
 } from './taskSheetIcons.android';
@@ -72,6 +73,8 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { SURFACES } from '@/lib/androidTheme';
 import { FONTS } from '@/lib/fonts';
 import { TASK_SHEET_COLORS } from './taskSheetTheme.android';
+import { commentAgentAsset } from './commentAgentAssets';
+import { commentAgent, commentAuthorLabel } from '@/lib/commentAttribution';
 import type { Assignee } from '@/hooks/useAssignees';
 import { MarkdownView } from '@/components/native/MarkdownView.android';
 import {
@@ -714,13 +717,21 @@ function CommentBody({
   onOpenAuthor: (handle: string) => void;
 }) {
   const colors = useMaterialColors();
-  const who = comment.authorHandle
-    ? `@${comment.authorHandle}`
-    : comment.authorName || 'Unknown author';
+  const agent = commentAgent(comment);
+  const agentAsset = agent ? commentAgentAsset(agent.provider, dark) : null;
   return (
     <Column verticalArrangement={{ spacedBy: 6 }} modifiers={[fillMaxWidth()]}>
       <Row verticalAlignment="center" horizontalArrangement={{ spacedBy: 8 }}>
-        {comment.authorAvatarUrl ? (
+        {agent && agentAsset ? (
+          <Icon
+            source={agentAsset}
+            size={20}
+            tint={null}
+            contentDescription={`${agent.name} AI comment`}
+          />
+        ) : agent ? (
+          <TaskIcon icon={Sparkles} size={20} label="AI comment" />
+        ) : comment.authorAvatarUrl ? (
           <RNHostView matchContents style={{ position: 'absolute' }}>
             <RNImage
               accessibilityIgnoresInvertColors
@@ -734,7 +745,7 @@ function CommentBody({
           onClick={() => comment.authorHandle && onOpenAuthor(comment.authorHandle)}
           modifiers={[weight(1)]}>
           <Text maxLines={2} overflow="ellipsis" modifiers={[fillMaxWidth()]}>
-            {comment.authorKind === 'agent' ? `${who} · via Lucid` : who}
+            {commentAuthorLabel(comment, 'Unknown author')}
           </Text>
         </TextButton>
       </Row>

@@ -42,7 +42,7 @@ hooks. The implementation is in the shared draft PR; it has not been released.
 The study includes a populated dark view, a light empty view, and an expanded
 details scroll state. The expanded state isolates that part of the scrollable
 content; description and subtasks remain above it. Content is illustrative.
-Earlier Figma work remains available for comparison. The iOS sheet is unchanged.
+Earlier Figma work remains available for comparison. The iOS sheet's layout is unchanged.
 
 Priority keeps its exact numeric value and expands the existing native slider.
 A selected due date opens Change date / Clear due date; clearing it also clears
@@ -55,6 +55,33 @@ unchanged. Optional Markdown typography props give descriptions and comments the
 same DM Sans scale; other renderer callers keep their defaults. Icons use the
 approved Lucide artwork through native `Icon` controls; see
 `apps/mobile/assets/icons/task-sheet/README.md` for source and generation details.
+
+### AI comment marks — 23 September
+
+Both platforms now show the Claude mark or Codex terminal icon beside the person
+the agent acted for, with “via Claude” / “via Codex” labels and accessible icon
+descriptions. Historical comments without a recorded provider show neutral
+sparkles and “via Lucid”; legacy `source: 'claude'` also meant Codex and cannot
+identify the provider. Human comments retain their existing avatar/profile links.
+Artwork is bundled locally and supports both themes.
+
+The API persists optional `agentProvider` only for comments already attributed
+to an agent. The MCP tool accepts `agent_provider`, or resolves known provider
+client names for an AI comment. Unknown/multi-provider hosts need the explicit
+field. This is caller-reported display metadata, not a verified identity.
+
+Apply migration `0044_comment_agent_provider.sql` **before deploying the API**.
+Then release the MCP server and mobile app. Older APIs/mobile clients remain
+compatible with the optional field; historical comments are not reclassified.
+The migration was exercised only on disposable local PostgreSQL, not production.
+
+Validation: 250 mobile tests, 14 MCP tests, and 8 focused API attribution tests
+pass, including real database creation/list/edit and MCP transport with Claude,
+Codex and unknown clients. Mobile/API type checks, MCP build, and iOS/Android
+production Hermes exports pass. Focused mobile lint has zero errors and three
+existing iOS task-sheet warnings. Android preview covers Claude, Codex, unknown
+AI and human comments, both themes, accessible marks and author navigation.
+iOS runtime visual verification remains pending.
 
 | Capability             | Android behavior                                                                                                                                                  |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -25,6 +25,7 @@ const icons = {
   MilestoneIcon: 'milestone',
   Plus: 'plus',
   Repeat2: 'repeat-2',
+  Sparkles: 'sparkles',
   UserRound: 'user-round',
   X: 'x',
 };
