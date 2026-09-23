@@ -141,6 +141,7 @@ router.delete('/credential', async (c) => {
 });
 
 router.post('/tasks', async (c) => {
+  c.header('X-Lucidity-Capture-Context', '1');
   const [credential] = await db
     .select()
     .from(credentials)
@@ -167,7 +168,7 @@ router.post('/tasks', async (c) => {
       RETURNING task_id, user_id
     )
     INSERT INTO tasks (id, user_id, title, capture_context)
-    SELECT task_id, user_id, ${title}, ${JSON.stringify(captureContext ?? null)}::jsonb FROM claim
+    SELECT task_id, user_id, ${title}, ${captureContext ? JSON.stringify(captureContext) : null}::jsonb FROM claim
   `);
   const [receipt] = await db
     .select()

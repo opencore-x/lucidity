@@ -218,6 +218,12 @@ describe(
       assert.equal(task!.userId, ALICE.id);
       assert.equal(task!.projectId, null);
       assert.equal(task!.title, 'Personal task');
+      const stored = await db.execute(schema.sql`select capture_context is null as absent from tasks where id = ${task!.id}::uuid`);
+      assert.equal((stored as unknown as { rows: { absent: boolean }[] }).rows[0]?.absent, true);
+      assert.equal(response.headers.get('X-Lucidity-Capture-Context'), '1');
+      const invalid = await capture(randomUUID(), '');
+      assert.equal(invalid.status, 400);
+      assert.equal(invalid.headers.get('X-Lucidity-Capture-Context'), '1');
     });
 
     test('concurrent retries create one task and cannot recreate it after deletion', async () => {

@@ -11,13 +11,14 @@ private final class MemoryStore: QuickCaptureCredentialStore, @unchecked Sendabl
 }
 
 private final class StubURLProtocol: URLProtocol {
+  static var headers: [String: String] = [:]
   static var handler: ((URLRequest) throws -> (Int, Data))!
   override class func canInit(with request: URLRequest) -> Bool { true }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
     do {
       let (status, data) = try Self.handler(request)
-      let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+      let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: Self.headers)!
       client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
       client?.urlProtocol(self, didLoad: data)
       client?.urlProtocolDidFinishLoading(self)
@@ -39,7 +40,7 @@ final class QuickCaptureTests: XCTestCase {
     store = MemoryStore()
     client = QuickCaptureClient(session: session, store: store)
   }
-  override func tearDown() { session.invalidateAndCancel(); StubURLProtocol.handler = nil }
+  override func tearDown() { session.invalidateAndCancel(); StubURLProtocol.handler = nil; StubURLProtocol.headers = [:] }
 
   private func body(_ request: URLRequest) throws -> [String: Any] {
     var data = request.httpBody ?? Data()
@@ -148,6 +149,58 @@ final class QuickCaptureTests: XCTestCase {
     do { _ = try await client.addTask(title: "Task"); XCTFail("Must fail") }
     catch QuickCaptureError.notConfirmed { } catch { XCTFail("\(error)") }
     XCTAssertEqual(count, 2)
+  }
+
+
+  func testLegacyAPIRejectsMetadataThenAcceptsTheSameOperationWithoutIt() async throws {
+    var payloads: [[String: Any]] = []
+    StubURLProtocol.handler = { request in
+      payloads.append(try self.body(request))
+      if payloads.count == 1 { return (400, Data()) }
+      return (200, Data("{\"id\":\"\(self.taskID)\"}".utf8))
+    }
+    let result = try await client.addTask(title: "Buy milk")
+    XCTAssertEqual(result, taskID)
+    XCTAssertEqual(payloads.count, 2)
+    XCTAssertNotNil(payloads[0]["captureContext"])
+    XCTAssertNil(payloads[1]["captureContext"])
+    XCTAssertEqual(payloads[0]["operationId"] as? String, payloads[1]["operationId"] as? String)
+    XCTAssertEqual(payloads[0]["title"] as? String, payloads[1]["title"] as? String)
+  }
+
+  func testLegacyFallbackKeepsItsBodyOnASubsequentNetworkRetry() async throws {
+    var payloads: [[String: Any]] = []
+    StubURLProtocol.handler = { request in
+      payloads.append(try self.body(request))
+      if payloads.count == 1 { return (400, Data()) }
+      if payloads.count == 2 { return (503, Data()) }
+      return (200, Data("{\"id\":\"\(self.taskID)\"}".utf8))
+    }
+    _ = try await client.addTask(title: "Buy milk")
+    XCTAssertEqual(payloads.count, 3)
+    XCTAssertEqual(payloads[1] as NSDictionary, payloads[2] as NSDictionary)
+  }
+
+  func testUncertainDeliveryNeverChangesThePayloadForALegacyAPI() async {
+    var payloads: [[String: Any]] = []
+    StubURLProtocol.handler = { request in
+      payloads.append(try self.body(request))
+      if payloads.count == 1 { throw URLError(.timedOut) }
+      return (400, Data())
+    }
+    do { _ = try await client.addTask(title: "Buy milk"); XCTFail("Must remain uncertain") }
+    catch QuickCaptureError.notConfirmed { } catch { XCTFail("\(error)") }
+    XCTAssertEqual(payloads.count, 2)
+    XCTAssertEqual(payloads[0] as NSDictionary, payloads[1] as NSDictionary)
+  }
+
+  func testNewAPIValidationErrorsDoNotStripMetadataAndRetry() async {
+    var count = 0
+    StubURLProtocol.headers = ["X-Lucidity-Capture-Context": "1"]
+    StubURLProtocol.handler = { _ in count += 1; return (400, Data()) }
+    do { _ = try await client.addTask(title: "Buy milk"); XCTFail("Must fail validation") }
+    catch QuickCaptureError.invalidTitle { } catch { XCTFail("\(error)") }
+    XCTAssertEqual(count, 1)
   }
 
   func testKeychainSurvivesRestartButNotAccountSwitchSignOutOrReinstall() throws {

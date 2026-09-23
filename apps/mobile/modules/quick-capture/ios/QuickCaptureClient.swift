@@ -33,15 +33,28 @@ public struct QuickCaptureClient {
     // Retry once with the SAME operation ID. A lost response cannot duplicate
     // the task; the server commits its receipt and the task atomically.
     var deliveryUncertain = false
-    for attempt in 0...1 {
+    var networkRetries = 0
+    var usedLegacyFallback = false
+    while true {
       guard try store.current()?.id == credential.id else { throw QuickCaptureError.accountChanged }
       do {
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw QuickCaptureError.notConfirmed }
         if response.statusCode == 401 || response.statusCode == 403 { throw QuickCaptureError.signIn }
-        if response.statusCode == 400 { throw QuickCaptureError.invalidTitle }
+        if response.statusCode == 400 {
+          // Old/rolled-back APIs strictly reject captureContext before inserting.
+          // Change the payload only after a definite rejection, never after a
+          // timeout/5xx that may already have committed this operation ID.
+          if !usedLegacyFallback && !deliveryUncertain && response.value(forHTTPHeaderField: "X-Lucidity-Capture-Context") == nil {
+            usedLegacyFallback = true
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["operationId": operationId, "title": title])
+            continue
+          }
+          if deliveryUncertain { throw QuickCaptureError.notConfirmed }
+          throw QuickCaptureError.invalidTitle
+        }
         if response.statusCode == 409 { throw QuickCaptureError.notConfirmed }
-        if response.statusCode >= 500, attempt == 0 { deliveryUncertain = true; continue }
+        if response.statusCode >= 500, networkRetries == 0 { deliveryUncertain = true; networkRetries += 1; continue }
         guard response.statusCode == 200,
           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
           let id = json["id"] as? String, UUID(uuidString: id) != nil
@@ -51,13 +64,12 @@ public struct QuickCaptureClient {
         if error.code == .cancelled { throw CancellationError() }
         let couldNotConnect = error.code == .notConnectedToInternet || error.code == .cannotFindHost || error.code == .cannotConnectToHost
         if !couldNotConnect { deliveryUncertain = true }
-        if attempt == 0 { continue }
+        if networkRetries == 0 { networkRetries += 1; continue }
         if couldNotConnect && !deliveryUncertain {
           throw QuickCaptureError.unavailable
         }
         throw QuickCaptureError.notConfirmed
       }
     }
-    throw QuickCaptureError.notConfirmed
   }
 }
