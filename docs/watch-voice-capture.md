@@ -1,5 +1,57 @@
 # Watch voice capture
 
+## Current continuation checkpoint — 23 September 2026
+
+- Recovered PR #356 at `67f577aa` into the persistent Conductor workspace
+  `/Users/ankitsejwal/conductor/workspaces/lucidity/seoul`, on
+  `resume-watchos-pr-session`. The old temporary worktree disappeared after reboot.
+- The owner installed and opened the separate **Watch Setup** diagnostic on the
+  Series 4 and confirmed its green check / **Watch setup works**. The iPhone
+  companion independently reports **Paired: Yes / Watch app installed: Yes**.
+  CoreDevice now lists the Watch as paired/available, but direct device queries
+  time out. Its Developer Mode setting is unverified.
+  Do not repeat registration or installation troubleshooting without new evidence.
+- The Watch is registered with the existing developer team. Signed-in Xcode
+  automatic signing generated a development profile including it. Use that
+  account; the existing API key cannot register devices or create bundle IDs.
+- Rebuilt and restored the computer daemon from this workspace after its old
+  temporary launch path disappeared. Loopback health passes; the preserved
+  Parakeet v2 helper transcribes synthetic M4A successfully. Keep this workspace
+  until the launch agent and CLI are moved to a durable installation.
+- Built and installed **Lucidity 0.2.6 (1339)** on the iPhone, including the
+  signed Watch app. Both signatures pass verification; Watch includes `arm64_32`
+  and supports watchOS 10. The iPhone launched with an embedded production bundle,
+  live authentication, iCloud Production and the existing App Group. Actual Watch
+  installation via the iPhone Watch app is awaiting owner confirmation.
+- Native build exposed undeclared `@expo/plist` and test `xcode` dependencies.
+  Added the already-locked versions in commit `8714308a`, pushed to PR #356.
+  Frozen-lockfile validation, the Watch plugin test and signed Release build pass.
+  API and dependency builds pass. The full daemon suite passed
+  298/299 tests; its native helper timeout test passed on isolated rerun.
+- **Disk blocker cleared:** owner-authorized cache cleanup recovered 15.56 GB,
+  leaving 16.88 GB (15.72 GiB) free. Removed unused pnpm packages, inactive Gradle
+  caches, browser/Figma caches, cached Expo downloads, and rotated Autodesk logs.
+  Shared runtimes/DeviceSupport, release archives, other workspaces, installed
+  dependencies, and the running Android emulator were preserved. Daemon health
+  still passes. Cleanup receipt: `.context/watch-resume/disk-cleanup-20260923.json`.
+- Owner approved migration 0044 and deployment of tested commit `67f577aa`.
+  Migration is applied, its hash/table/constraints/indexes verified. Render
+  deployment `dep-dapr0ku7bikc738gpaq0` is **live** at that commit, verified
+  23 September at 11:00 UTC. The iPhone registered its Watch credential at
+  11:00:31 UTC, and unauthenticated capture-status requests correctly return 401.
+  The PR remains unmerged; later main deployments can replace this trial API.
+- Actual Watch installation and real recording → transcription → action/result
+  acceptance remain pending. About 8.5 GiB remains after the native build.
+  PR #356 remains draft and task #139 remains in progress. Diagnostic success
+  does not complete the voice-capture feature.
+
+Detailed local logs and recovery receipts are in `.context/watch-resume/`, with
+the latest notes in `checkpoint.md`. The dated verification and restart sections
+below describe the earlier state; this checkpoint supersedes their deployment
+and device-setup status.
+
+## Feature
+
 The first Watch app records an instruction and sends the completed M4A recording
 to the paired computer. Parakeet transcribes it there, then the normal Lucid
 `ask` path interprets and acts on it using the user's existing tool permissions.
