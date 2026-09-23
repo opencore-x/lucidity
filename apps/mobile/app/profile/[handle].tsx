@@ -350,7 +350,15 @@ export default function ProfileScreen() {
                   </Section>
 
                   {orgs.length > 0 ? (
-                    <Section title="Organizations">
+                    <Section
+                      title={isSelf ? 'Organizations' : 'Organizations in common'}
+                      footer={
+                        !isSelf ? (
+                          <UIText>
+                            {`@${person!.handle}'s roles in the organizations you both belong to.`}
+                          </UIText>
+                        ) : undefined
+                      }>
                       {orgs.map((o) => (
                         <Button
                           key={o.id}

@@ -5,7 +5,6 @@ import { ClerkProvider, useAuth } from '@clerk/clerk-expo';
 import { tokenCache } from '@clerk/clerk-expo/token-cache';
 import Constants from 'expo-constants';
 import { ThemeProvider } from 'expo-router/react-navigation';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PortalHost } from '@rn-primitives/portal';
 import { Toast } from '@/components/Toast';
 import { DevBadge } from '@/components/DevBadge';
@@ -28,11 +27,14 @@ import { GlobalRequestSheet } from '@/components/RequestSheet/GlobalRequestSheet
 import { GlobalModelSheet } from '@/components/native/GlobalModelSheet';
 import { KokoroProvider } from '@/lib/voice/tts/KokoroProvider';
 import { CardStudioProvider } from '@/hooks/useCardStudio';
-import { useNoteSearchSelection } from '@/lib/vault-search/selection';
 
 export { AppErrorBoundary as ErrorBoundary } from '@/components/AppErrorBoundary';
 
-const queryClient = new QueryClient();
+// Match the API URL's build-time environment. Android debug builds can retain an
+// older app.config asset while Metro serves a bundle for a different environment.
+const clerkPublishableKey =
+  process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ||
+  Constants.expoConfig?.extra?.clerkPublishableKey;
 
 export default function RootLayout() {
   const { colorScheme } = useColorScheme();
@@ -79,25 +81,21 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <ClerkProvider
-        publishableKey={Constants.expoConfig?.extra?.clerkPublishableKey}
-        tokenCache={tokenCache}>
-        <QueryClientProvider client={queryClient}>
-          <ApiProvider>
-            <ThemeProvider value={NAV_THEME[colorScheme === 'dark' ? 'dark' : 'light']}>
-              <BottomSheetModalProvider>
-                <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
-                <Routes />
-                <PortalHost />
-                <Toast />
-                <DevBadge />
-                {/* Mounts the on-device Kokoro TTS engine only while it's the selected reply
+      <ClerkProvider publishableKey={clerkPublishableKey} tokenCache={tokenCache}>
+        <ApiProvider>
+          <ThemeProvider value={NAV_THEME[colorScheme === 'dark' ? 'dark' : 'light']}>
+            <BottomSheetModalProvider>
+              <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
+              <Routes />
+              <PortalHost />
+              <Toast />
+              <DevBadge />
+              {/* Mounts the on-device Kokoro TTS engine only while it's the selected reply
                     voice (#293); renders null otherwise. Safe here — lazy + guarded. */}
-                <KokoroProvider />
-              </BottomSheetModalProvider>
-            </ThemeProvider>
-          </ApiProvider>
-        </QueryClientProvider>
+              <KokoroProvider />
+            </BottomSheetModalProvider>
+          </ThemeProvider>
+        </ApiProvider>
       </ClerkProvider>
     </GestureHandlerRootView>
   );
@@ -107,16 +105,6 @@ SplashScreen.preventAutoHideAsync();
 
 function Routes() {
   const { isSignedIn, isLoaded, userId } = useAuth();
-  const privateIdentity = React.useRef(userId);
-  React.useEffect(() => {
-    if (privateIdentity.current !== userId) {
-      for (const prefix of ['journal', 'journal-storage', 'proposals', 'notes'])
-        queryClient.removeQueries({ queryKey: [prefix] });
-      useNoteSearchSelection.setState({ path: '', match: undefined });
-      privateIdentity.current = userId;
-    }
-  }, [userId]);
-
   // Set up quick actions for signed-in users
   useQuickActions();
   useNativeQuickCapture();

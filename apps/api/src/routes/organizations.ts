@@ -33,6 +33,7 @@ import {
   isReservedOrgHandle,
   ORG_HANDLE_MAX_LENGTH,
   ORG_CAPABILITY_DEFAULTS,
+  ORG_ROLE_RANK,
   orgCapabilityAllows,
   type OrgCapability,
   type OrgRole,
@@ -131,6 +132,13 @@ async function assertCapability(
 /** A bearer credential for joining, so it wants real entropy, not a uuid. */
 function newInviteToken(): string {
   return randomBytes(24).toString('base64url');
+}
+
+/** Invitation capability never grants permission to mint a higher role. */
+function assertCanGrantRole(actorRole: OrgRole, role: OrgRole): void {
+  if (ORG_ROLE_RANK[role] > ORG_ROLE_RANK[actorRole]) {
+    throw forbiddenError('You cannot grant a role higher than your own');
+  }
 }
 
 // POST /api/organizations { name, handle? }
@@ -347,22 +355,27 @@ router.get('/by-handle/:handle', async (c) => {
     for (const r of rows) if (r.projectId) counts.set(r.projectId, r.open);
   }
 
-  const people = await db
-    .select({
-      userId: organizationMembers.userId,
-      role: organizationMembers.role,
-      name: users.name,
-      handle: users.handle,
-      avatarUrl: users.avatarUrl,
-    })
-    .from(organizationMembers)
-    .innerJoin(users, eq(organizationMembers.userId, users.id))
-    .where(
-      and(
-        eq(organizationMembers.organizationId, org.id),
-        isNull(organizationMembers.suspendedAt),
-      ),
-    );
+  // Names and roles disclose a person's affiliation. The public organization
+  // page must not bypass the privacy boundary on individual profiles.
+  const people =
+    viewerRole === null
+      ? []
+      : await db
+          .select({
+            userId: organizationMembers.userId,
+            role: organizationMembers.role,
+            name: users.name,
+            handle: users.handle,
+            avatarUrl: users.avatarUrl,
+          })
+          .from(organizationMembers)
+          .innerJoin(users, eq(organizationMembers.userId, users.id))
+          .where(
+            and(
+              eq(organizationMembers.organizationId, org.id),
+              isNull(organizationMembers.suspendedAt),
+            ),
+          );
 
   return c.json({
     id: org.id,
@@ -372,7 +385,7 @@ router.get('/by-handle/:handle', async (c) => {
     description: org.description,
     createdAt: org.createdAt,
     viewerRole,
-    memberCount: people.length,
+    memberCount: viewerRole === null ? await memberCount(org.id) : people.length,
     // Capped: a profile header wants a handful of faces, not a directory.
     members: people.slice(0, 12),
     projects: visibleProjects.map((p) => ({ ...p, openTasks: counts.get(p.id) ?? 0 })),
@@ -405,11 +418,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 router.post('/:id/invitations', async (c) => {
   const user = await getCurrentUser(c);
   const organizationId = c.req.param('id');
-  await assertOrgRole(user.id, organizationId, 'admin');
+  const actorRole = await assertOrgRole(user.id, organizationId, 'admin');
 
   const body = await c.req.json().catch(() => ({}));
   const parsed = CreateInvitationSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+  assertCanGrantRole(actorRole, parsed.data.role);
   const email = parsed.data.email.trim().toLowerCase();
 
   // Already here? Say so first. It's true whether or not email is configured, and
@@ -768,10 +782,11 @@ router.get('/:id/members', async (c) => {
 router.post('/:id/members', async (c) => {
   const user = await getCurrentUser(c);
   const id = c.req.param('id');
-  await assertCapability(user.id, id, 'invitations');
+  const actorRole = await assertCapability(user.id, id, 'invitations');
 
   const parsed = InviteOrganizationMemberSchema.safeParse(await c.req.json());
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+  assertCanGrantRole(actorRole, parsed.data.role);
 
   const classified = classifyInvitee(parsed.data.identifier);
   if (!classified) return c.json({ error: 'Not a valid @handle or email' }, 400);

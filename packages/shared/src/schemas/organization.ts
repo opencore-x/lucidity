@@ -68,7 +68,7 @@ export const UpdateOrganizationSchema = z.object({
 /**
  * An organization's public profile — the GitHub-shaped page. What it contains
  * depends on the viewer: a member sees every project, everyone else sees only
- * the public ones. The org's existence isn't a secret; its work is.
+ * the public ones. People and their roles are returned only to active members.
  */
 export const OrganizationProfileSchema = z.object({
   id: z.uuidv7(),
@@ -101,7 +101,8 @@ export const OrganizationProfileSchema = z.object({
   ),
 });
 
-/** One org on someone's profile — "part of". */
+/** An active affiliation: own profile, or an organization shared with the viewer.
+ * `role` belongs to the person whose profile is being viewed, not the viewer. */
 export const UserOrganizationSchema = z.object({
   id: z.uuidv7(),
   name: z.string(),

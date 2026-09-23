@@ -1,115 +1,325 @@
 import * as React from 'react';
-import { Alert, Text, View } from 'react-native';
-import { TASK_STATUS_VALUES, type Task } from '@lucidity/shared';
+import {
+  Column,
+  Row,
+  Host,
+  ModalBottomSheet,
+  type ModalBottomSheetRef,
+} from '@expo/ui/jetpack-compose';
+import {
+  background,
+  clip,
+  fillMaxHeight,
+  fillMaxWidth,
+  height,
+  size,
+  Shapes,
+} from '@expo/ui/jetpack-compose/modifiers';
+import { useQueryClient } from '@tanstack/react-query';
+import { useRouter } from 'expo-router';
+import type { Task, UpdateTask } from '@lucidity/shared';
+import { useColorScheme } from '@/hooks/useColorScheme';
 import { useSheetStore } from '@/stores/sheetStore';
-import { useProject } from '@/hooks/useProjects';
-import { useTasks, useUpdateTask, useDeleteTask } from '@/hooks/useTasks';
-import { EntityEditor, EditorAction, EditorField } from '@/components/native/EntityEditor.android';
+import { useToastStore } from '@/stores/toastStore';
+import { useProjects } from '@/hooks/useProjects';
+import { useAssigneeOptions } from '@/hooks/useAssignees';
+import { useMilestones } from '@/hooks/useMilestones';
+import { useMe } from '@/hooks/useMe';
+import {
+  useTasks,
+  useUpdateTask,
+  useToggleTask,
+  useCreateTask,
+  useReorderTasks,
+} from '@/hooks/useTasks';
+import { useUndoableDeleteTask } from '@/hooks/useUndoableDeleteTask';
+import { useComments, useCreateComment, useUndoableDeleteComment } from '@/hooks/useComments';
+import { patchTasks, snapshotTasks, restoreTasks } from '@/hooks/taskCache';
+import { canEditSheetTask, taskListConfirmsRemoval } from '@/lib/taskSheet';
+import { HOST_SEED } from '@/lib/androidTheme';
+import { TaskSheetContent } from './TaskSheetContent.android';
+import { TASK_SHEET_COLORS } from './taskSheetTheme.android';
 
-const STATUS_LABELS: Record<Task['status'], string> = {
-  pending: 'Pending',
-  in_progress: 'In progress',
-  completed: 'Completed',
-  blocked: 'Blocked',
-  deferred: 'Deferred',
-};
-
+/** Expo UI's Android implementation uses Compose, with the same app hooks as iOS. */
 export function GlobalTaskSheet() {
-  const presented = useSheetStore((s) => s.isPresented);
-  const task = useSheetStore((s) => s.taskStack.at(-1));
-  const close = useSheetStore((s) => s.resetState);
-  return presented && task ? (
-    <EntityEditor title="Task" onClose={close}>
-      <TaskEditor key={task.id} task={task} />
-    </EntityEditor>
-  ) : null;
+  const presented = useSheetStore((state) => state.isPresented);
+  const root = useSheetStore((state) => state.taskStack[0]);
+  const { colorScheme } = useColorScheme();
+  if (!presented || !root) return null;
+  return (
+    <Host
+      style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
+      pointerEvents="box-none"
+      colorScheme={colorScheme}
+      seedColor={HOST_SEED}>
+      <AndroidTaskSheet key={root.id} rootId={root.id} />
+    </Host>
+  );
 }
 
-function TaskEditor({ task }: { task: Task }) {
-  const [title, setTitle] = React.useState(task.title);
-  const [description, setDescription] = React.useState(task.description ?? '');
-  const [status, setStatus] = React.useState(task.status);
-  const project = useProject(task.projectId ?? '');
-  // Unknown access stays read-only until the API resolves it. Inbox tasks are personal.
-  const canEdit =
-    !task.projectId || project.data?.userAccess === 'owner' || project.data?.userAccess === 'edit';
-  const update = useUpdateTask();
-  const remove = useDeleteTask();
-  const children = useTasks({ projectId: task.projectId });
-  const close = useSheetStore((s) => s.resetState);
-  const drillDown = useSheetStore((s) => s.drillDown);
-  const goBack = useSheetStore((s) => s.goBack);
-  const depth = useSheetStore((s) => s.taskStack.length);
-  const pending = update.isPending || remove.isPending;
-  const failure = (error: Error) => Alert.alert('Could not save task', error.message);
-  const save = () => {
-    if (!canEdit || !title.trim() || pending) return;
-    update.mutate(
-      {
-        id: task.id,
-        data: { title: title.trim(), description: description.trim() || null, status },
-      },
-      { onSuccess: close, onError: failure }
-    );
-  };
-  const deleteTask = () =>
-    Alert.alert('Delete task', `Delete “${task.title}” and its subtasks?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => {
-          if (canEdit && !pending) remove.mutate(task.id, { onSuccess: close, onError: failure });
-        },
-      },
-    ]);
+function AndroidTaskSheet({ rootId }: { rootId: string }) {
+  const sheet = React.useRef<ModalBottomSheetRef>(null);
+  const { colorScheme } = useColorScheme();
+  const [editing, setEditing] = React.useState(false);
+  const [closing, setClosing] = React.useState(false);
+  const stack = useSheetStore((state) => state.taskStack);
+  const task = stack.at(-1);
+  const close = React.useCallback(async () => {
+    if (closing) return;
+    setClosing(true);
+    try {
+      await sheet.current?.hide();
+    } finally {
+      // A late dismiss callback must not clear a different task opened in the meantime.
+      const state = useSheetStore.getState();
+      if (state.taskStack[0]?.id === rootId) state.resetState();
+    }
+  }, [closing, rootId]);
+  if (!task) return null;
   return (
-    <>
-      {depth > 1 ? <EditorAction label="Back to parent task" onPress={goBack} /> : null}
-      <EditorField
-        label="Title"
-        value={title}
-        onChangeText={setTitle}
-        editable={canEdit && !pending}
-        maxLength={500}
-      />
-      <EditorField
-        label="Description"
-        value={description}
-        onChangeText={setDescription}
-        editable={canEdit && !pending}
-        multiline
-      />
-      {!canEdit ? (
-        <Text style={{ color: '#8E8E93' }}>
-          {project.isPending ? 'Checking access…' : 'Read-only task'}
-        </Text>
-      ) : null}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4 }}>
-        {TASK_STATUS_VALUES.map((value) => (
-          <EditorAction
-            key={value}
-            label={`${status === value ? '✓ ' : ''}${STATUS_LABELS[value]}`}
-            onPress={() => setStatus(value)}
-            disabled={!canEdit || pending}
+    <ModalBottomSheet
+      ref={sheet}
+      skipPartiallyExpanded
+      containerColor={TASK_SHEET_COLORS[colorScheme].background}
+      contentColor={TASK_SHEET_COLORS[colorScheme].foreground}
+      sheetGesturesEnabled={!editing && !closing}
+      properties={{
+        shouldDismissOnBackPress: !editing,
+        shouldDismissOnClickOutside: !editing,
+      }}
+      onDismissRequest={() => {
+        const state = useSheetStore.getState();
+        if (state.taskStack[0]?.id === rootId) state.resetState();
+      }}>
+      <ModalBottomSheet.DragHandle>
+        <Row
+          horizontalArrangement="center"
+          verticalAlignment="center"
+          modifiers={[fillMaxWidth(), height(20)]}>
+          <Column
+            modifiers={[
+              size(32, 4),
+              clip(Shapes.RoundedCorner(2)),
+              background(TASK_SHEET_COLORS[colorScheme].muted),
+            ]}
           />
-        ))}
-      </View>
-      {canEdit ? (
-        <EditorAction
-          label={pending ? 'Saving…' : 'Save task'}
-          onPress={save}
-          disabled={pending || !title.trim()}
-        />
-      ) : null}
-      {children.data
-        ?.filter((child) => child.parentTaskId === task.id)
-        .map((child) => (
-          <EditorAction key={child.id} label={child.title} onPress={() => drillDown(child)} />
-        ))}
-      {canEdit ? (
-        <EditorAction label="Delete task" onPress={deleteTask} disabled={pending} destructive />
-      ) : null}
-    </>
+        </Row>
+      </ModalBottomSheet.DragHandle>
+      <TaskDetails
+        key={`${stack.length}:${task.id}`}
+        snapshot={task}
+        depth={stack.length - 1}
+        onClose={() => void close()}
+        onEditingChange={setEditing}
+      />
+    </ModalBottomSheet>
   );
+}
+
+function TaskDetails({
+  snapshot,
+  depth,
+  onClose,
+  onEditingChange,
+}: {
+  snapshot: Task;
+  depth: number;
+  onClose: () => void;
+  onEditingChange: (editing: boolean) => void;
+}) {
+  const queryClient = useQueryClient();
+  const router = useRouter();
+  const { colorScheme } = useColorScheme();
+  const list = useTasks({ projectId: snapshot.projectId ?? null });
+  const projects = useProjects();
+  const allTasks = list.data ?? [];
+  const task = allTasks.find((row) => row.id === snapshot.id) ?? snapshot;
+  const project = projects.data?.find((row) => row.id === task.projectId);
+  const assignees = useAssigneeOptions(project);
+  const milestones = useMilestones(task.projectId);
+  const comments = useComments(task.id);
+  const me = useMe();
+  const update = useUpdateTask();
+  const toggle = useToggleTask();
+  const createTask = useCreateTask();
+  const createComment = useCreateComment();
+  const reorder = useReorderTasks();
+  const { deleteTask } = useUndoableDeleteTask();
+  const { deleteComment } = useUndoableDeleteComment();
+  const [error, setError] = React.useState<string | null>(null);
+  const [refreshing, setRefreshing] = React.useState(false);
+  const inFlight = React.useRef(false);
+  const [busy, setBusy] = React.useState(false);
+  const canEdit = canEditSheetTask(task, project);
+  const undoVisible = useToastStore((state) => state.visible);
+  const undoMessage = useToastStore((state) => state.message);
+  const undo = useToastStore((state) => state.handleUndo);
+  const drillDown = useSheetStore((state) => state.drillDown);
+  const goBack = useSheetStore((state) => state.goBack);
+
+  // Cached task fields are authoritative. A stack entry identifies the task and only
+  // supplies a fallback while its scoped list is loading, not a second editable copy.
+  const syncTask = (updated: Task) => {
+    const state = useSheetStore.getState();
+    if (state.taskStack[depth]?.id === updated.id) state.updateTaskAt(depth, updated);
+  };
+  const taskRemoved = taskListConfirmsRemoval(task.id, list);
+  React.useEffect(() => {
+    if (busy || !taskRemoved) return;
+    if (depth > 0) useSheetStore.getState().popToDepth(depth);
+    else onClose();
+  }, [taskRemoved, busy, depth, onClose]);
+
+  const perform = async (operation: () => Promise<unknown>): Promise<boolean> => {
+    if (!canEdit || inFlight.current) return false;
+    inFlight.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await operation();
+      return true;
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not save. Please try again.');
+      return false;
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  };
+  const updateTask = (data: UpdateTask) =>
+    perform(async () => {
+      const updated = await update.mutateAsync({ id: task.id, data });
+      syncTask(updated);
+    });
+  const refresh = async () => {
+    if (refreshing || busy) return;
+    setRefreshing(true);
+    setError(null);
+    try {
+      const results = await Promise.all([
+        list.refetch(),
+        projects.refetch(),
+        comments.refetch(),
+        ...(task.projectId ? [milestones.refetch(), assignees.refetch()] : []),
+      ]);
+      if (results.flat().some((result) => result.isError))
+        setError('Some task details could not be refreshed. Please try again.');
+    } finally {
+      setRefreshing(false);
+    }
+  };
+  const moveSubtask = (id: string, direction: -1 | 1) => {
+    const children = allTasks.filter((row) => row.parentTaskId === task.id);
+    const index = children.findIndex((row) => row.id === id);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= children.length) return;
+    [children[index], children[target]] = [children[target], children[index]];
+    void perform(async () => {
+      const previous = snapshotTasks(queryClient);
+      const ranks = new Map(children.map((row, rank) => [row.id, rank]));
+      patchTasks(queryClient, (rows) => {
+        const ordered = rows
+          .filter((row) => ranks.has(row.id))
+          .sort((a, b) => ranks.get(a.id)! - ranks.get(b.id)!);
+        let next = 0;
+        return rows.map((row) => (ranks.has(row.id) ? ordered[next++] : row));
+      });
+      try {
+        await reorder.mutateAsync(children.map((row) => row.id));
+      } catch (failure) {
+        restoreTasks(queryClient, previous);
+        throw failure;
+      }
+    });
+  };
+  const removeTask = (id: string) => {
+    if (!canEdit || busy) return;
+    deleteTask(id);
+    if (id === task.id) {
+      if (depth > 0) goBack();
+      else onClose();
+    }
+  };
+
+  return (
+    <TaskSheetFrame>
+      <TaskSheetContent
+        task={task}
+        allTasks={allTasks}
+        projects={projects.data ?? []}
+        assignees={assignees.assignees}
+        milestones={milestones.data ?? []}
+        comments={comments.data ?? []}
+        currentUserId={me.data?.id}
+        dark={colorScheme === 'dark'}
+        canEdit={canEdit}
+        checkingAccess={!!task.projectId && projects.isPending}
+        loading={list.isPending}
+        commentsLoading={comments.isPending}
+        assigneesLoading={assignees.isLoading || assignees.isError}
+        milestonesLoading={milestones.isPending || milestones.isError}
+        busy={busy}
+        refreshing={refreshing}
+        error={
+          error ??
+          (list.isError ||
+          projects.isError ||
+          comments.isError ||
+          (task.projectId && (milestones.isError || assignees.isError))
+            ? 'Some task details could not be loaded. Use Refresh in the task menu to retry.'
+            : null)
+        }
+        hasParent={depth > 0}
+        undoMessage={undoVisible ? undoMessage : null}
+        onUpdate={updateTask}
+        onCreate={(mode, text) =>
+          perform(async () => {
+            if (!text.trim()) throw new Error('Enter some text first.');
+            if (mode === 'subtask')
+              await createTask.mutateAsync({
+                title: text.trim(),
+                parentTaskId: task.id,
+                projectId: task.projectId,
+                status: 'pending',
+                priority: 500,
+              });
+            else
+              await createComment.mutateAsync({
+                taskId: task.id,
+                content: text.trim(),
+              });
+          })
+        }
+        onToggleSubtask={(id) => {
+          void perform(() => toggle.mutateAsync(id));
+        }}
+        onMoveSubtask={moveSubtask}
+        onDeleteSubtask={removeTask}
+        onDeleteComment={(id) => {
+          if (
+            canEdit &&
+            !busy &&
+            comments.data?.some((comment) => comment.id === id && comment.userId === me.data?.id)
+          )
+            deleteComment(task.id, id);
+        }}
+        onOpenSubtask={drillDown}
+        onOpenAuthor={(handle) => {
+          onClose();
+          router.push(`/profile/${handle}`);
+        }}
+        onDelete={() => removeTask(task.id)}
+        onRefresh={() => void refresh()}
+        onBack={goBack}
+        onClose={onClose}
+        onUndo={undo}
+        onEditingChange={onEditingChange}
+      />
+    </TaskSheetFrame>
+  );
+}
+
+// A bounded native viewport lets LazyColumn scroll and gives the keyboard room to resize it.
+function TaskSheetFrame({ children }: { children: React.ReactNode }) {
+  return <Column modifiers={[fillMaxWidth(), fillMaxHeight(0.94)]}>{children}</Column>;
 }

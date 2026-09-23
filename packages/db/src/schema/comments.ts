@@ -19,6 +19,7 @@ export const commentSourceEnum = pgEnum('comment_source', ['user', 'claude']);
  * both are now derived server-side from how the caller authenticated.
  */
 export const authorKindEnum = pgEnum('author_kind', ['human', 'agent']);
+export const commentAgentProviderEnum = pgEnum('comment_agent_provider', ['claude', 'codex']);
 
 export const comments = pgTable('comments', {
   id: uuid('id').primaryKey(),
@@ -31,6 +32,8 @@ export const comments = pgTable('comments', {
   content: text('content').notNull(),
   source: commentSourceEnum('source').default('user').notNull(),
   authorKind: authorKindEnum('author_kind').default('human').notNull(),
+  // Unknown for historical AI comments: source='claude' was also used by Codex.
+  agentProvider: commentAgentProviderEnum('agent_provider'),
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),
 });

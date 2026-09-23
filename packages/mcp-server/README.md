@@ -160,6 +160,10 @@ client guidance; the API and local vault checks still enforce access.
 `complete_task` toggles state, so repeating it can
 undo a completion or advance a recurring task again. `create_comment.source`
 uses the legacy API value `claude` for AI-authored comments from any client,
-including Codex.
+including Codex. Set `agent_provider` to `claude` or `codex` when known;
+otherwise recognized Claude/Codex MCP client names supply it automatically for AI
+comments. Generic hosts remain unknown unless the caller supplies the provider.
+Human comments never carry provider attribution. The API stores this as optional
+`agentProvider`; old comments remain unknown because their legacy source is ambiguous.
 
 See [/docs/mcp-server.md](../../docs/mcp-server.md) for architecture and auth design.

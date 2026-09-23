@@ -23,10 +23,14 @@ async function connect(
     memory?: boolean;
     apiUrl?: string;
     daemonConfig?: string;
+    clientName?: string;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'lucidity-mcp-'));
-  const client = new Client({ name: 'lucidity-mcp-test', version: '1.0.0' });
+  const client = new Client({
+    name: options.clientName ?? 'lucidity-mcp-test',
+    version: '1.0.0',
+  });
   t.after(async () => {
     try {
       await client.close();
@@ -368,3 +372,54 @@ test('journal tools retrieve dated evidence and distinguish API failures from no
     /does not mean there are no entries/,
   );
 });
+
+test(
+  'comment provider survives MCP transport without mislabelling unknown hosts or human comments',
+  { timeout: 20000 },
+  async (t) => {
+    const bodies: Record<string, unknown>[] = [];
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString());
+      bodies.push(body);
+      res.setHeader('Content-Type', 'application/json');
+      res.end(
+        JSON.stringify({ ...body, id: 'comment', createdAt: new Date().toISOString() }),
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => {
+      server.close();
+    });
+    const apiUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    for (const [clientName, expected] of [
+      ['codex_mcp_client', 'codex'],
+      ['claude-code', 'claude'],
+      ['multi-provider-host', undefined],
+    ] as const) {
+      const { client } = await connect(t, { apiUrl, clientName });
+      const post = async (args: Record<string, unknown>) => {
+        const result = await client.callTool({
+          name: 'create_comment',
+          arguments: { task_id: 'task', content: 'Reviewed', ...args },
+        });
+        assert.ok(!result.isError);
+        return bodies.at(-1)!;
+      };
+      assert.equal((await post({ source: 'claude' })).agentProvider, expected);
+      assert.equal(
+        (await post({ source: 'claude', agent_provider: 'codex' })).agentProvider,
+        'codex',
+      );
+      const explicit = await post({ agent_provider: 'claude' });
+      assert.equal(explicit.source, 'claude');
+      assert.equal(explicit.agentProvider, 'claude');
+      assert.equal(
+        (await post({ source: 'user', agent_provider: 'codex' })).agentProvider,
+        undefined,
+      );
+      assert.equal((await post({})).agentProvider, undefined);
+    }
+  },
+);
