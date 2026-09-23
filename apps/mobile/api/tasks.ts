@@ -77,7 +77,9 @@ export const tasksApi = {
   create: (data: CreateTask) =>
     apiClient<Task>('/api/tasks', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({ ...data, captureContext: data.captureContext ?? {
+        capturedAt: new Date().toISOString(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, source: 'app',
+      } }),
     }),
 
   update: (id: string, data: UpdateTask) =>

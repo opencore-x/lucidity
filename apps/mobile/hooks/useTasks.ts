@@ -70,6 +70,9 @@ export function useCreateTask() {
       // same object the mutationFn will send.) This is why an open task sheet survives the
       // create: the id never changes underneath it.
       if (!newTask.id) newTask.id = uuidv7();
+      newTask.captureContext ??= {
+        capturedAt: new Date().toISOString(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, source: 'app',
+      };
 
       // Cancel any outgoing refetches
       await cancelTaskFetches(queryClient);

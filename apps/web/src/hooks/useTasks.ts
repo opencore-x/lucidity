@@ -34,6 +34,9 @@ export function useCreateTask() {
         body: JSON.stringify(data),
       }),
     onMutate: async (newTask) => {
+      newTask.captureContext ??= {
+        capturedAt: new Date().toISOString(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, source: 'web',
+      }
       await queryClient.cancelQueries({ queryKey: ['tasks'] })
       const previousTasks = queryClient.getQueryData<Task[]>(['tasks'])
 

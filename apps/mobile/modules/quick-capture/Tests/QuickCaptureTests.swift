@@ -41,7 +41,7 @@ final class QuickCaptureTests: XCTestCase {
   }
   override func tearDown() { session.invalidateAndCancel(); StubURLProtocol.handler = nil }
 
-  private func body(_ request: URLRequest) throws -> [String: String] {
+  private func body(_ request: URLRequest) throws -> [String: Any] {
     var data = request.httpBody ?? Data()
     if let stream = request.httpBodyStream {
       stream.open(); defer { stream.close() }
@@ -52,7 +52,7 @@ final class QuickCaptureTests: XCTestCase {
         data.append(buffer, count: count)
       }
     }
-    return try JSONSerialization.jsonObject(with: data) as! [String: String]
+    return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
   }
 
   func testConfirmedCaptureUsesPrivateEndpointAndTrimmedTitle() async throws {
@@ -61,8 +61,12 @@ final class QuickCaptureTests: XCTestCase {
       XCTAssertEqual(request.httpMethod, "POST")
       XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-only-capability")
       let payload = try self.body(request)
-      XCTAssertEqual(payload["title"], "Buy milk")
-      XCTAssertNotNil(UUID(uuidString: payload["operationId"]!))
+      XCTAssertEqual(payload["title"] as? String, "Buy milk")
+      XCTAssertNotNil(UUID(uuidString: try XCTUnwrap(payload["operationId"] as? String)))
+      let context = try XCTUnwrap(payload["captureContext"] as? [String: String])
+      XCTAssertEqual(context["source"], "shortcut")
+      XCTAssertEqual(context["timeZone"], TimeZone.current.identifier)
+      XCTAssertNotNil(ISO8601DateFormatter().date(from: try XCTUnwrap(context["capturedAt"])))
       return (200, Data("{\"id\":\"\(self.taskID)\"}".utf8))
     }
     let result = try await client.addTask(title: "  Buy milk\n")
@@ -70,7 +74,7 @@ final class QuickCaptureTests: XCTestCase {
   }
 
   func testLostResponseRetriesExactlyTheSameOperation() async throws {
-    var bodies: [[String: String]] = []
+    var bodies: [[String: Any]] = []
     StubURLProtocol.handler = { request in
       bodies.append(try self.body(request))
       if bodies.count == 1 { throw URLError(.timedOut) }
@@ -78,7 +82,7 @@ final class QuickCaptureTests: XCTestCase {
     }
     _ = try await client.addTask(title: "Retry safely")
     XCTAssertEqual(bodies.count, 2)
-    XCTAssertEqual(bodies[0], bodies[1])
+    XCTAssertEqual(bodies[0] as NSDictionary, bodies[1] as NSDictionary)
   }
 
   func testServiceFailureRetriesOnceWithoutClaimingSuccess() async {

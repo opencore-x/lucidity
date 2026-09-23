@@ -21,7 +21,14 @@ public struct QuickCaptureClient {
     request.timeoutInterval = 8
     request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    request.httpBody = try JSONSerialization.data(withJSONObject: ["operationId": operationId, "title": title])
+    request.httpBody = try JSONSerialization.data(withJSONObject: [
+      "operationId": operationId, "title": title,
+      "captureContext": [
+        "capturedAt": ISO8601DateFormatter().string(from: Date()),
+        "timeZone": TimeZone.current.identifier,
+        "source": "shortcut",
+      ],
+    ])
 
     // Retry once with the SAME operation ID. A lost response cannot duplicate
     // the task; the server commits its receipt and the task atomically.

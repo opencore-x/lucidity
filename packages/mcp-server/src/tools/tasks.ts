@@ -294,7 +294,9 @@ export function registerTaskTools(server: McpServer) {
       priority,
       recurring_frequency,
     }) => {
-      const body: Record<string, unknown> = { title };
+      const body: Record<string, unknown> = { title, captureContext: {
+        capturedAt: new Date().toISOString(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, source: 'mcp',
+      } };
       if (description) body['description'] = description;
       if (project_id) body['projectId'] = project_id;
       if (milestone_id) body['milestoneId'] = milestone_id;

@@ -245,6 +245,7 @@ function TaskDetails({
     <TaskSheetFrame>
       <TaskSheetContent
         task={task}
+        onCaptureUpdated={syncTask}
         allTasks={allTasks}
         projects={projects.data ?? []}
         assignees={assignees.assignees}
