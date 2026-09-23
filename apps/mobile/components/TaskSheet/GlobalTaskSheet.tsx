@@ -1,4 +1,3 @@
-import { formatCapturedDueDate } from '@lucidity/shared';
 import * as React from 'react';
 import { Asset } from 'expo-asset';
 import {
@@ -80,7 +79,7 @@ import {
   formatRelativeTime,
 } from '@/utils/helpers';
 import type { Task, UpdateTask, Comment } from '@lucidity/shared';
-import { taskIdentifier } from '@lucidity/shared';
+import { taskIdentifier, formatCapturedDueDate } from '@lucidity/shared';
 import { commentAgent, commentAuthorLabel } from '@/lib/commentAttribution';
 import { commentAgentAsset } from './commentAgentAssets';
 

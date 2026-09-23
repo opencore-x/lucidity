@@ -1,4 +1,4 @@
-import { formatCapturedDueDate } from '@lucidity/shared';
+import { formatCapturedDueDate } from '@lucidity/shared'
 import * as React from 'react'
 import type { Task, Comment } from '@lucidity/shared'
 import {
