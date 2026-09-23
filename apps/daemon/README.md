@@ -105,6 +105,12 @@ chmod 600 ~/.lucidity/config.json
 
 ## Commands
 
+Jev decision evaluation is available through `lucidity decisions smoke` and
+`lucidity decisions evaluate <request.json>`. These explicit commands use Vercel
+AI Gateway, independently of subscription chat/coding, and never change tasks.
+See [Jev integration and credentials](../../docs/jev-decisions.md). No live route
+uses Jev by default.
+
 The `lucidity` command (and the `lucidity-daemon` alias) is the entry point. `install` links it onto your PATH.
 
 | Command                            | What it does                                                                                                                                |
