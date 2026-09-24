@@ -364,3 +364,166 @@ test('automation source policy excludes native writes, web and inherited hooks u
   assert.ok(!options.allowedTools?.includes('Bash'));
   assert.ok(!options.allowedTools?.includes('WebSearch'));
 });
+
+function commandQuery(
+  events: unknown[],
+  received: SDKUserMessage[],
+  commands = [
+    { name: 'compact', description: 'Compact', argumentHint: 'instructions' },
+    {
+      name: 'clear',
+      description: 'Clear',
+      argumentHint: '[name]',
+      aliases: ['reset'],
+    },
+    { name: 'context', description: 'Context', argumentHint: '' },
+    { name: 'usage', description: 'Usage', argumentHint: '' },
+    { name: 'theme', description: 'Terminal theme', argumentHint: '' },
+  ],
+): typeof query {
+  return ((args: Parameters<typeof query>[0]) =>
+    Object.assign(
+      (async function* () {
+        const input = (args.prompt as AsyncIterable<SDKUserMessage>)[
+          Symbol.asyncIterator
+        ]();
+        received.push((await input.next()).value!);
+        for (const event of events) yield event;
+      })(),
+      {
+        close() {},
+        async accountInfo() {
+          return { apiProvider: 'firstParty', tokenSource: 'claude.ai' };
+        },
+        async supportedCommands() {
+          return commands;
+        },
+      },
+    )) as typeof query;
+}
+
+test('Claude discovers supported conversation commands without sending a prompt', async () => {
+  const received: SDKUserMessage[] = [];
+  const executor = new ClaudeAgentExecutor({
+    query: commandQuery([], received),
+  });
+  const commands = await executor.commands();
+  assert.deepEqual(
+    commands.map((c) => c.name),
+    ['compact', 'clear', 'context', 'usage'],
+  );
+  assert.equal(commands.find((c) => c.name === 'clear')?.clearsContext, true);
+  assert.equal(received.length, 0);
+});
+
+test('Claude clear preserves the reset session ID and reports a useful result', async () => {
+  const received: SDKUserMessage[] = [];
+  const executor = new ClaudeAgentExecutor({
+    query: commandQuery(
+      [
+        { type: 'conversation_reset', session_id: 'old' },
+        { type: 'system', subtype: 'init', session_id: 'new' },
+        {
+          type: 'result',
+          subtype: 'success',
+          is_error: false,
+          result: '',
+          session_id: 'new',
+        },
+      ],
+      received,
+    ),
+  });
+  const events = [];
+  for await (const event of executor.runStream({
+    userPrompt: '/RESET',
+    resume: 'old',
+  }))
+    events.push(event);
+  const done = events.at(-1)!;
+  assert.deepEqual(received[0]?.message.content, [
+    { type: 'text', text: '/clear' },
+  ]);
+  assert.equal(done.type, 'done');
+  if (done.type === 'done') {
+    assert.equal(done.sessionId, 'new');
+    assert.match(done.text, /Context cleared/);
+  }
+  assert.deepEqual(
+    events.filter((e) => e.type === 'tool_call').map((e) => e.name),
+    ['/clear', '/clear'],
+  );
+});
+
+test('Claude local command output is retained and empty compaction is not reported as success', async () => {
+  const executor = new ClaudeAgentExecutor({
+    query: commandQuery(
+      [
+        {
+          type: 'system',
+          subtype: 'local_command_output',
+          content: 'Usage details',
+          session_id: 's',
+        },
+        {
+          type: 'result',
+          subtype: 'success',
+          is_error: false,
+          result: '',
+          session_id: 's',
+        },
+      ],
+      [],
+    ),
+  });
+  assert.equal(
+    (await executor.run({ userPrompt: '/usage', resume: 's' })).text,
+    'Usage details',
+  );
+  const noCompact = new ClaudeAgentExecutor({
+    query: commandQuery(
+      [
+        {
+          type: 'result',
+          subtype: 'success',
+          is_error: false,
+          result: 'Not enough messages to compact.',
+          session_id: 's',
+        },
+      ],
+      [],
+    ),
+  });
+  assert.equal(
+    (await noCompact.run({ userPrompt: '/compact', resume: 's' })).text,
+    'Not enough messages to compact.',
+  );
+});
+
+test('Claude rejects unavailable commands and attachments without sending them to the model', async () => {
+  const received: SDKUserMessage[] = [];
+  const executor = new ClaudeAgentExecutor({
+    query: commandQuery([], received),
+  });
+  await assert.rejects(
+    executor.run({ userPrompt: '/theme', resume: 's' }),
+    /not supported/,
+  );
+  await assert.rejects(
+    executor.run({ userPrompt: '/compact' }),
+    /Start a conversation/,
+  );
+  await assert.rejects(
+    executor.run({ userPrompt: '/clear name', resume: 's' }),
+    /does not accept/,
+  );
+  await assert.rejects(
+    executor.run({
+      userPrompt: '/compact',
+      resume: 's',
+      images: [{ mediaType: 'image/png', dataBase64: 'abc' }],
+    }),
+    /without image/,
+  );
+  assert.equal(received.length, 0);
+});

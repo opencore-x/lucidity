@@ -5,6 +5,7 @@ import type { AgentProvider, ExecutorModel } from '@lucidity/runtime';
 import { WebSocket } from 'ws';
 import {
   HarnessRequestSchema,
+  type AgentCommandOption,
   computerAvailability,
   type ComputerRuntime,
   type ProviderHealth,
@@ -145,6 +146,7 @@ export interface DispatchDeps {
   runtime?: () => ComputerRuntime;
   controls?: AgentControls;
   models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
+  commands?: (provider: AgentProvider) => Promise<AgentCommandOption[]>;
   harness: LucidHarness;
   askContext: (query?: string) => Promise<AskContext>;
   briefingContext: () => Promise<BriefingContext>;
@@ -434,6 +436,26 @@ export async function dispatchRequest(
           message: 'Live controls are unavailable on this daemon.',
         };
     send({ kind: 'control', requestId: req.id, ...result });
+    return;
+  }
+  if (req.kind === 'commands') {
+    try {
+      if (!deps.commands)
+        throw new Error('Update Lucidity on your computer to use commands.');
+      send({
+        kind: 'commands',
+        requestId: req.id,
+        provider: req.provider,
+        commands: await deps.commands(req.provider),
+      });
+    } catch (error) {
+      send({
+        type: 'error',
+        requestId: req.id,
+        message:
+          error instanceof Error ? error.message : 'Command discovery failed.',
+      });
+    }
     return;
   }
   if (req.kind === 'models') {
@@ -870,6 +892,7 @@ export interface RoomClientOptions {
   onProviderHealth?: (listener: () => void) => () => void;
   controls?: AgentControls;
   models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
+  commands?: (provider: AgentProvider) => Promise<AgentCommandOption[]>;
   config: DaemonConfig;
   harness: LucidHarness;
   vault: Vault;
@@ -1153,6 +1176,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       runtime: opts.providerHealth ? () => computerRuntime(opts) : undefined,
       controls: opts.controls,
       models: opts.models,
+      commands: opts.commands,
       askContext,
       briefingContext,
       send: turnSend,

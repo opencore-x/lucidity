@@ -1,4 +1,5 @@
 import {
+  type AgentCommandOption,
   ComputerPresenceSchema,
   SpeechAudioSchema,
   SpeechTranscriptSchema,
@@ -189,6 +190,7 @@ export interface AskCallbacks {
   onQueueState?: (state: 'queued' | 'running', seq?: number) => void;
   onControl?: (result: { accepted: boolean; message?: string }) => void;
   onModels?: (models: AgentModelOption[]) => void;
+  onCommands?: (commands: AgentCommandOption[]) => void;
   onSession?: (sessionId: string, seq?: number) => void;
   onApproval?: (
     approval: {
@@ -387,6 +389,7 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
     typeof m.requestId === 'string' &&
     (k === 'control' ||
       k === 'models' ||
+      k === 'commands' ||
       k === 'ask' ||
       k === 'briefing' ||
       k === 'journal' ||
@@ -1139,6 +1142,23 @@ export class LucidRoomClient {
     );
   }
 
+  listCommands(provider: 'claude' | 'codex'): Promise<AgentCommandOption[]> {
+    const available = this.availability('commands', provider);
+    if (this.status !== 'open' || !available.canSend)
+      return Promise.reject(new Error(available.detail || 'Connect to Lucid to load commands.'));
+    return new Promise((resolve, reject) => {
+      this.enqueue(
+        { kind: 'commands', provider },
+        {
+          onDelta: () => {},
+          onDone: () => {},
+          onError: (message) => reject(new Error(message)),
+          onCommands: resolve,
+        }
+      );
+    });
+  }
+
   listModels(provider: 'claude' | 'codex'): Promise<AgentModelOption[]> {
     if (this.status !== 'open')
       return Promise.reject(new Error('Connect to Lucid to load models.'));
@@ -1657,6 +1677,8 @@ export class LucidRoomClient {
       cb.onDone(resp.text, { sessionId, costUsd: resp.costUsd });
     } else if (resp.kind === 'control') {
       cb.onControl?.(resp);
+    } else if (resp.kind === 'commands') {
+      cb.onCommands?.(resp.commands);
     } else if (resp.kind === 'models') {
       cb.onModels?.(resp.models);
     } else if (resp.kind === 'transcription') {

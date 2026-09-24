@@ -1,5 +1,9 @@
 import type { AgentExecutor, ExecutorStreamEvent } from '@lucidity/runtime';
-import type { WorkspaceMode, HarnessImage } from '@lucidity/shared';
+import {
+  parseAgentCommand,
+  type WorkspaceMode,
+  type HarnessImage,
+} from '@lucidity/shared';
 import type { RepoEntry } from '../config.js';
 import { resolveRepo } from './repos.js';
 import {
@@ -161,6 +165,15 @@ export async function runCodeTurn(
   const { repos, executor, send, signal, model, effort, baseDir } = deps;
   const idleMs = deps.idleMs ?? STREAM_IDLE_MS;
   const mode: WorkspaceMode = req.mode ?? 'worktree';
+  const command = parseAgentCommand(req.prompt);
+  if (command && !req.resume) {
+    send({
+      type: 'error',
+      requestId: req.id,
+      message: 'Start a conversation before using commands.',
+    });
+    return;
+  }
 
   const repo = resolveRepo(req.repoId, repos);
   if (!repo) {
@@ -262,6 +275,10 @@ export async function runCodeTurn(
         phase: ev.phase,
       });
     } else if (ev.type === 'done') {
+      if (command) {
+        send({ ...ev, requestId: req.id });
+        return;
+      }
       const { diff, paths, tree } = await turnChanges(ws, baseTree).catch(
         () => ({ diff: '', paths: [] as string[], tree: '' }),
       );
@@ -309,9 +326,10 @@ export async function runCodeTurn(
     // `timeoutMs` overrides the executor's default 120s wall-clock cap with a wide
     // backstop; a coding turn is idle-guarded here instead (see CODE_TURN_MAX_MS).
     runStream({
-      userPrompt: ws.mode === 'in-place'
-        ? `${IN_PLACE_CODING_WORKFLOW}\n\nUser request:\n${req.prompt}`
-        : req.prompt,
+      userPrompt:
+        ws.mode === 'in-place' && !command
+          ? `${IN_PLACE_CODING_WORKFLOW}\n\nUser request:\n${req.prompt}`
+          : req.prompt,
       requestId: req.id,
       onApproval: deps.onApproval,
       images: req.images,

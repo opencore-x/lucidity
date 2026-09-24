@@ -226,6 +226,7 @@ export default function WorkerScreen() {
       <ChatBeam thinking={sending} scheme={scheme} />
       <View style={{ flex: 1 }}>
         <ChatSurface
+          commandSessionId={workerLane?.resume}
           draftKey={`worker:${id}`}
           supportsImages={false}
           provider={sessionProvider(workerLane?.resume)}

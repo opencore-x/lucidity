@@ -416,3 +416,114 @@ test('native web and image tool activity participates in automation tool-call bu
     'custom-read',
   ]);
 });
+
+test('Codex compaction resumes the same thread and waits past the RPC acknowledgement', async () => {
+  const connection = new FakeCodex();
+  const request = connection.request.bind(connection);
+  connection.request = async <T>(method: string, params: any): Promise<T> => {
+    const result = await request<T>(method, params);
+    if (method === 'thread/compact/start') {
+      connection.events.push({
+        method: 'turn/started',
+        params: { threadId: 'thread', turn: { id: 'compact-turn' } },
+      });
+      connection.events.push({
+        method: 'turn/completed',
+        params: {
+          threadId: 'other-thread',
+          turn: { id: 'compact-turn', status: 'completed' },
+        },
+      });
+    }
+    return result;
+  };
+  const executor = new CodexExecutor({ connect: () => connection });
+  const iterator = executor
+    .runStream({
+      userPrompt: '/compact',
+      resume: 'existing',
+      requestId: 'compact',
+    })
+    [Symbol.asyncIterator]();
+  assert.equal((await iterator.next()).value.type, 'session');
+  assert.equal((await iterator.next()).value.type, 'tool_call');
+  let settled = false;
+  const next = iterator.next().then((value) => {
+    settled = true;
+    return value;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, false, 'acknowledgement is not completion');
+  assert.ok(
+    connection.calls.some((call) => call.method === 'thread/compact/start'),
+  );
+  assert.ok(!connection.calls.some((call) => call.method === 'turn/start'));
+  connection.events.push({
+    method: 'turn/completed',
+    params: {
+      threadId: 'thread',
+      turn: { id: 'compact-turn', status: 'completed' },
+    },
+  });
+  assert.deepEqual((await next).value, {
+    type: 'tool_call',
+    name: 'Compact conversation',
+    phase: 'end',
+  });
+  const done = (await iterator.next()).value;
+  assert.equal(done.type, 'done');
+  assert.equal(done.sessionId, 'thread');
+  assert.match(done.text, /compacted/);
+  await iterator.return?.();
+  assert.ok(connection.closed);
+});
+
+test('Codex rejects unsupported or fresh commands before starting an ordinary model turn', async () => {
+  const connection = new FakeCodex();
+  const executor = new CodexExecutor({ connect: () => connection });
+  await assert.rejects(
+    executor.run({ userPrompt: '/clear', resume: 'thread' }),
+    /not supported/,
+  );
+  await assert.rejects(
+    executor.run({ userPrompt: '/compact' }),
+    /Start a conversation/,
+  );
+  await assert.rejects(
+    executor.run({ userPrompt: '/compact keep tests', resume: 'thread' }),
+    /does not accept/,
+  );
+  assert.equal(connection.calls.length, 0);
+});
+
+test('failed Codex compaction reports the provider error without a successful done event', async () => {
+  const connection = new FakeCodex();
+  const request = connection.request.bind(connection);
+  connection.request = async <T>(method: string, params: any): Promise<T> => {
+    const result = await request<T>(method, params);
+    if (method === 'thread/compact/start') {
+      connection.events.push({
+        method: 'turn/started',
+        params: { threadId: 'thread', turn: { id: 'compact-turn' } },
+      });
+      connection.events.push({
+        method: 'turn/completed',
+        params: {
+          threadId: 'thread',
+          turn: {
+            id: 'compact-turn',
+            status: 'failed',
+            error: { message: 'Compaction failed' },
+          },
+        },
+      });
+    }
+    return result;
+  };
+  const executor = new CodexExecutor({ connect: () => connection });
+  await assert.rejects(
+    executor.run({ userPrompt: '/compact', resume: 'thread' }),
+    /Compaction failed/,
+  );
+  assert.ok(connection.closed);
+});

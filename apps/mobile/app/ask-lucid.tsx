@@ -28,6 +28,7 @@ export default function AskLucidScreen() {
         }
         placeholder="Ask Lucid…"
         draftKey="chat"
+        commandSessionId={sessionIds['']}
         provider={provider}
         onSubmit={(text, images) => ask(text, { images })}
         onStop={() => stop('')}

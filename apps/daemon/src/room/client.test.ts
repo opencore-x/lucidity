@@ -1217,3 +1217,33 @@ test('project planning bypasses personal chat context and marks structured outpu
   assert.deepEqual((received as { projectPlan: unknown }).projectPlan, context);
   assert.ok(sent.some((frame) => (frame as { purpose?: string }).purpose === 'project-plan'));
 });
+
+test('command discovery returns the selected provider catalog and surfaces failures', async () => {
+  const { deps, sent } = harness();
+  const commands = [
+    { name: 'compact', description: 'Compact', argumentHint: '' },
+  ];
+  deps.commands = async (provider) => {
+    assert.equal(provider, 'codex');
+    return commands;
+  };
+  await dispatchRequest(
+    JSON.stringify({ id: rid(900), kind: 'commands', provider: 'codex' }),
+    deps,
+  );
+  assert.deepEqual(sent, [
+    { kind: 'commands', requestId: rid(900), provider: 'codex', commands },
+  ]);
+  deps.commands = async () => {
+    throw new Error('Command discovery timed out.');
+  };
+  await dispatchRequest(
+    JSON.stringify({ id: rid(901), kind: 'commands', provider: 'claude' }),
+    deps,
+  );
+  assert.deepEqual(sent.at(-1), {
+    type: 'error',
+    requestId: rid(901),
+    message: 'Command discovery timed out.',
+  });
+});

@@ -997,6 +997,7 @@ function JumpToNewestFab({
  */
 export function ChatSurface({
   draftKey,
+  commandSessionId,
   feature,
   provider,
   supportsImages,
@@ -1027,6 +1028,7 @@ export function ChatSurface({
   feature?: 'ask' | 'code' | 'conduct';
   provider?: 'claude' | 'codex';
   draftKey?: string;
+  commandSessionId?: string;
   messages: AskMessage[];
   emptyHint: string;
   /** Teaching note above `emptyHint` on an empty transcript. Absent → nothing to teach. */
@@ -1552,6 +1554,7 @@ export function ChatSurface({
                 role={composerRole}
                 feature={feature}
                 draftKey={draftKey}
+                commandSessionId={commandSessionId}
                 provider={provider}
                 supportsImages={supportsImages}
               />

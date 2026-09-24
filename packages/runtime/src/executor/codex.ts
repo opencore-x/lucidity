@@ -1,3 +1,4 @@
+import { parseAgentCommand, type AgentCommandOption } from '@lucidity/shared';
 import { readFileSync } from 'node:fs';
 import {
   CodexRpc,
@@ -191,6 +192,16 @@ export class CodexExecutor implements AgentExecutor {
     }
   }
 
+  async commands(): Promise<AgentCommandOption[]> {
+    return [
+      {
+        name: 'compact',
+        description: 'Summarize older messages to free up context.',
+        argumentHint: '',
+      },
+    ];
+  }
+
   async run(input: ExecutorRunInput): Promise<ExecutorResult> {
     for await (const event of this.runStream(input))
       if (event.type === 'done') return event;
@@ -200,6 +211,19 @@ export class CodexExecutor implements AgentExecutor {
   async *runStream(
     input: ExecutorRunInput,
   ): AsyncIterable<ExecutorStreamEvent> {
+    const command = parseAgentCommand(input.userPrompt);
+    if (command) {
+      if (command.name !== 'compact')
+        throw new Error(
+          `/${command.name} is not supported by Codex in Lucidity.`,
+        );
+      if (!input.resume)
+        throw new Error('Start a conversation before using /compact.');
+      if (command.arguments || input.images?.length)
+        throw new Error(
+          '/compact does not accept arguments or images with Codex.',
+        );
+    }
     let threadId = '';
     let turnId = '';
     let ended = false;
@@ -207,6 +231,10 @@ export class CodexExecutor implements AgentExecutor {
     let owner: ReturnType<LiveTurns['open']>;
     try {
       owner = this.turns.open(input, async (text) => {
+        if (command)
+          throw new Error(
+            'Wait for the command to finish before sending a message.',
+          );
         if (!turnId || ended)
           throw new Error('Codex has no active turn to steer.');
         const params: TurnSteerParams = {
@@ -317,17 +345,30 @@ export class CodexExecutor implements AgentExecutor {
         model: input.model,
         effort: input.effort as TurnStartParams['effort'],
       };
-      const turn = await rpc.request<{ turn: { id: string } }>(
-        'turn/start',
-        start,
-      );
-      turnId = turn.turn.id;
+      if (command) {
+        yield {
+          type: 'tool_call',
+          name: 'Compact conversation',
+          phase: 'start',
+        };
+        await rpc.request('thread/compact/start', { threadId });
+      } else {
+        const turn = await rpc.request<{ turn: { id: string } }>(
+          'turn/start',
+          start,
+        );
+        turnId = turn.turn.id;
+      }
       let finalText = '';
       let streamedText = '';
       for await (const event of rpc.events) {
         owner.check();
         const p = event.params ?? {};
         if (p.threadId !== threadId) continue;
+        if (command && event.method === 'turn/started' && !turnId) {
+          turnId = (p.turn as { id: string }).id;
+          continue;
+        }
         if (p.turnId && p.turnId !== turnId) continue;
         if (
           event.method === 'item/agentMessage/delta' &&
@@ -387,9 +428,17 @@ export class CodexExecutor implements AgentExecutor {
             throw new Error(
               completed.error?.message ?? `Codex turn ${completed.status}.`,
             );
+          if (command)
+            yield {
+              type: 'tool_call',
+              name: 'Compact conversation',
+              phase: 'end',
+            };
           yield {
             type: 'done',
-            text: (finalText || streamedText).trim(),
+            text: command
+              ? 'Conversation compacted. You can continue here.'
+              : (finalText || streamedText).trim(),
             sessionId: threadId,
           };
           return;

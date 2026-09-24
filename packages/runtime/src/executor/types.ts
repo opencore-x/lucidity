@@ -96,6 +96,8 @@ export interface AgentExecutor {
   /** Interrupt a turn owned by this adapter, including conductor workers. */
   interrupt?(requestId: string): Promise<boolean>;
   models?(): Promise<ExecutorModel[]>;
+  /** Commands implemented by this adapter and available in the provider runtime. */
+  commands?(): Promise<import('@lucidity/shared').AgentCommandOption[]>;
   dispose?(): Promise<void>;
 
   run(input: ExecutorRunInput): Promise<ExecutorResult>;

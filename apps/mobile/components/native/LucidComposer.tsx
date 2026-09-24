@@ -1,3 +1,5 @@
+import { useAgentCommands } from '@/hooks/useAgentCommands';
+import { commandDraftProblem } from '@/lib/agentCommands';
 import { useNativeTextChange } from '@/hooks/useNativeTextChange';
 import { useRouter } from 'expo-router';
 import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
@@ -47,7 +49,12 @@ import {
   // would shadow it silently.
   onSubmit as onSubmitModifier,
 } from '@/lib/ui/modifiers';
-import { claudeModelLabel, effortLabel } from '@lucidity/shared';
+import {
+  claudeModelLabel,
+  effortLabel,
+  parseAgentCommand,
+  findAgentCommand,
+} from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import {
   useDaemonConfigStore,
@@ -226,6 +233,7 @@ export const LucidComposer = React.forwardRef<
     provider?: 'claude' | 'codex';
     supportsImages?: boolean;
     draftKey?: string;
+    commandSessionId?: string;
     placeholder: string;
     onSubmit: (text: string, images?: ComposerImage[]) => void;
     /** Present while a turn can be stopped; independent of whether sending is disabled. */
@@ -251,6 +259,7 @@ export const LucidComposer = React.forwardRef<
     feature = role === 'chat' ? 'ask' : 'code',
     provider,
     supportsImages = true,
+    commandSessionId,
     draftKey = role === 'chat' ? 'chat' : 'code',
   },
   ref
@@ -267,6 +276,14 @@ export const LucidComposer = React.forwardRef<
   // The daemon's live model/effort (shared with the Daemon Settings screen). Null until the
   // config hydrates or when the Mac's daemon is offline → the pill shows a muted placeholder.
   const daemonConfig = useDaemonConfigStore((s) => s.config);
+  const commandProvider =
+    provider ??
+    (role === 'code' ? daemonConfig?.codeProvider : daemonConfig?.chatProvider) ??
+    'claude';
+  const commandCatalog = useAgentCommands(
+    commandProvider,
+    feature !== 'conduct' && !!commandSessionId
+  );
   const openModelSheet = useModelSheetStore((s) => s.open);
   const voiceHintSeen = useEnvStore((s) => s.voiceHintSeen);
   const setVoiceHintSeen = useEnvStore((s) => s.setVoiceHintSeen);
@@ -386,8 +403,51 @@ export const LucidComposer = React.forwardRef<
     [textState]
   );
 
-  const submit = () => {
+  const chooseCommand = (name: string) => {
+    const next = `/${name}`;
+    valueRef.current = next;
+    textState.set(next);
+    setHasText(true);
+    onChangeTextRef.current?.(next);
+    void fieldRef.current?.focus();
+  };
+  const commandHint = !commandSessionId
+    ? 'Start a conversation first'
+    : commandCatalog.loading
+      ? 'Loading commands…'
+      : commandCatalog.error
+        ? 'Could not load commands — retry'
+        : 'No commands available';
+
+  const submit = (confirmedClear = false) => {
     const v = valueRef.current.trim();
+    const problem = commandDraftProblem(v, {
+      enabled: feature !== 'conduct',
+      sessionId: commandSessionId,
+      busy: canStop,
+      images: images.length,
+      ...commandCatalog,
+    });
+    if (problem) {
+      Alert.alert('Cannot run command', problem);
+      return;
+    }
+    const command = parseAgentCommand(v);
+    if (
+      command &&
+      findAgentCommand(commandCatalog.commands, command.name)?.clearsContext &&
+      !confirmedClear
+    ) {
+      Alert.alert(
+        'Clear conversation context?',
+        'Earlier messages stay visible here, but future replies will no longer use them.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Clear context', style: 'destructive', onPress: () => submit(true) },
+        ]
+      );
+      return;
+    }
     // Send on text OR attachments — an image with no caption is a valid "look at this".
     if ((!v && images.length === 0) || disabled) return;
     if (images.length && !supportsImages) {
@@ -565,7 +625,7 @@ export const LucidComposer = React.forwardRef<
             // in a view of our own, which can read modifiers directly.
             //
             // Length is constant, per the rule about modifier arrays and RNHostView.
-            onSubmitModifier(submit),
+            onSubmitModifier(() => submit()),
           ]}
         />
       )}
@@ -595,7 +655,7 @@ export const LucidComposer = React.forwardRef<
                   modifiers={micHitSlop()}
                 />
               }
-              modifiers={[buttonStyle('plain'), accessibilityLabel('Attach a photo')]}>
+              modifiers={[buttonStyle('plain'), accessibilityLabel('Attachments and commands')]}>
               <Button
                 label="Photo Library"
                 systemImage="photo.on.rectangle"
@@ -606,6 +666,21 @@ export const LucidComposer = React.forwardRef<
                 systemImage="camera"
                 onPress={() => void takePhoto().then(addImages)}
               />
+              {feature !== 'conduct' ? (
+                <Menu label="Commands">
+                  {commandCatalog.commands.length ? (
+                    commandCatalog.commands.map((c) => (
+                      <Button
+                        key={c.name}
+                        label={`/${c.name}`}
+                        onPress={() => chooseCommand(c.name)}
+                      />
+                    ))
+                  ) : (
+                    <Button label={commandHint} onPress={commandCatalog.refresh} />
+                  )}
+                </Menu>
+              ) : null}
               {canPaste ? (
                 <Button
                   label="Paste"
@@ -668,7 +743,7 @@ export const LucidComposer = React.forwardRef<
               </Button>
             ) : (
               <Button
-                onPress={submit}
+                onPress={() => submit()}
                 modifiers={[buttonStyle('plain'), accessibilityLabel('Send message')]}>
                 <Image
                   systemName="arrow.up.circle.fill"

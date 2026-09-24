@@ -1,3 +1,8 @@
+import {
+  findAgentCommand,
+  parseAgentCommand,
+  type AgentCommandOption,
+} from '@lucidity/shared';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {
@@ -171,6 +176,24 @@ export function requireClaudeSubscription(account: AccountInfo): void {
   }
 }
 
+/** Only expose commands whose state/output lifecycle Lucidity handles. */
+function chatCommands(
+  commands: Awaited<ReturnType<Query['supportedCommands']>>,
+): AgentCommandOption[] {
+  return ['compact', 'clear', 'context', 'usage'].flatMap((name) => {
+    const command = commands.find((entry) => entry.name === name);
+    return command
+      ? [
+          {
+            ...command,
+            argumentHint: name === 'compact' ? command.argumentHint : '',
+            clearsContext: name === 'clear',
+          },
+        ]
+      : [];
+  });
+}
+
 /** The pinned SDK owns its matching native CLI; no PATH-selected Claude binary. */
 export class ClaudeAgentExecutor implements AgentExecutor {
   readonly name = 'claude-agent-sdk';
@@ -236,6 +259,38 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     }
   }
 
+  async commands(): Promise<AgentCommandOption[]> {
+    const incoming = new AsyncQueue<SDKUserMessage>();
+    const abortController = new AbortController();
+    const active = (this.options.query ?? query)({
+      prompt: incoming,
+      options: {
+        ...claudeAgentOptions({ userPrompt: '' }, this.options.oauthToken),
+        abortController,
+      },
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        (async () => {
+          requireClaudeSubscription(await active.accountInfo());
+          return chatCommands(await active.supportedCommands());
+        })(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('Command discovery timed out.')),
+            15_000,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      incoming.end();
+      abortController.abort();
+      active.close();
+    }
+  }
+
   async run(input: ExecutorRunInput): Promise<ExecutorResult> {
     for await (const event of this.runStream(input))
       if (event.type === 'done') return event;
@@ -245,12 +300,25 @@ export class ClaudeAgentExecutor implements AgentExecutor {
   async *runStream(
     input: ExecutorRunInput,
   ): AsyncIterable<ExecutorStreamEvent> {
+    const command = parseAgentCommand(input.userPrompt);
+    if (command && !input.resume)
+      throw new Error('Start a conversation before using commands.');
+    if (command && input.images?.length)
+      throw new Error('Send commands without image attachments.');
     const incoming = new AsyncQueue<SDKUserMessage>();
+    let commandOutput = '';
+    let compacted = false;
+    let cleared = false;
+    let commandName = command?.name;
     let active: Query | undefined;
     let ended = false;
     let ready = false;
     const pending = new Set<string>();
     const owner = this.turns.open(input, async (text) => {
+      if (command)
+        throw new Error(
+          'Wait for the command to finish before sending a message.',
+        );
       if (ended || !active || !ready)
         throw new Error('Claude has no active turn to steer.');
       const update = message({ userPrompt: text }, 'now');
@@ -258,7 +326,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       incoming.push(update);
     });
     const toolNames = new Map<string, string>();
-    const initial = message(input);
+    let initial = message(input);
     try {
       owner.check();
       active = (this.options.query ?? query)({
@@ -270,12 +338,43 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       });
       requireClaudeSubscription(await active.accountInfo());
       owner.check();
+      if (command) {
+        const supported = findAgentCommand(
+          chatCommands(await active.supportedCommands()),
+          command.name,
+        );
+        if (!supported)
+          throw new Error(
+            `/${command.name} is not supported by Claude in Lucidity.`,
+          );
+        if (supported.name !== 'compact' && command.arguments)
+          throw new Error(
+            `/${supported.name} does not accept arguments in Lucidity.`,
+          );
+        commandName = supported.name;
+        initial = message({
+          ...input,
+          userPrompt: `/${commandName}${command.arguments ? ` ${command.arguments}` : ''}`,
+        });
+        yield { type: 'tool_call', name: `/${commandName}`, phase: 'start' };
+      }
       incoming.push(initial);
       ready = true;
       for await (const event of active) {
         owner.check();
         if (event.type === 'system' && event.subtype === 'init')
           yield { type: 'session', sessionId: event.session_id };
+        if (
+          event.type === 'system' &&
+          event.subtype === 'local_command_output' &&
+          command
+        ) {
+          commandOutput += event.content;
+          yield { type: 'delta', text: event.content };
+        }
+        if (event.type === 'system' && event.subtype === 'compact_boundary')
+          compacted = true;
+        if (event.type === 'conversation_reset') cleared = true;
         if (event.type === 'user' && event.uuid) pending.delete(event.uuid);
         if (event.type === 'stream_event') {
           const e = event.event;
@@ -314,9 +413,18 @@ export class ClaudeAgentExecutor implements AgentExecutor {
           // query. Keep consuming until its echoed user message and result arrive.
           if (pending.size) continue;
           ended = true;
+          if (command)
+            yield { type: 'tool_call', name: `/${commandName}`, phase: 'end' };
           yield {
             type: 'done',
-            text: event.result.trim(),
+            text:
+              event.result.trim() ||
+              commandOutput.trim() ||
+              (compacted
+                ? 'Conversation compacted. You can continue here.'
+                : cleared
+                  ? 'Context cleared. Earlier messages remain in this chat, but future replies start with empty context.'
+                  : ''),
             sessionId: event.session_id,
             costUsd: event.total_cost_usd,
           };

@@ -432,6 +432,8 @@ test('a second client observes an active turn but cannot execute or resolve appr
   );
   observer.send(JSON.stringify({ id: 'read-automations', kind: 'getAutomations' }));
   await waitFor(() => daemon.inbox.some((frame) => JSON.parse(frame).id === 'read-automations'));
+  observer.send(JSON.stringify({ id: 'read-commands', kind: 'commands', provider: 'codex' }));
+  await waitFor(() => daemon.inbox.some((frame) => JSON.parse(frame).id === 'read-commands'));
   observer.send(JSON.stringify({ id: 'change-automations', kind: 'automation', command: { action: 'run', jobId: 'job' } }));
   await waitFor(() => inbox.some((frame) => frame.requestId === 'change-automations'));
   assert.ok(!daemon.inbox.some((frame) => JSON.parse(frame).id === 'change-automations'));

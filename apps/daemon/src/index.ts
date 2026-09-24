@@ -381,6 +381,7 @@ async function main(): Promise<void> {
     harness,
     controls,
     models: (provider) => providers[provider].models(),
+    commands: (provider) => providers[provider].commands(),
     providerHealth: () => ({
       claude: providers.claude.health(),
       codex: providers.codex.health(),
