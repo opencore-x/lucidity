@@ -226,6 +226,8 @@ export default function WorkerScreen() {
       <ChatBeam thinking={sending} scheme={scheme} />
       <View style={{ flex: 1 }}>
         <ChatSurface
+          commandSessionId={workerLane?.resume}
+          commandContext={activeRepo ? { repoId: activeRepo, workerId, mode: 'worktree' } : undefined}
           draftKey={`worker:${id}`}
           supportsImages={false}
           provider={sessionProvider(workerLane?.resume)}

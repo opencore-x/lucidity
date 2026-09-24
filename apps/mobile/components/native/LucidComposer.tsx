@@ -1,3 +1,6 @@
+import { useAgentCommands } from '@/hooks/useAgentCommands';
+import { CommandHints } from './CommandHints';
+import { agentCommandHints, agentCommandCompletion, commandDraftProblem } from '@/lib/agentCommands';
 import { useNativeTextChange } from '@/hooks/useNativeTextChange';
 import { useRouter } from 'expo-router';
 import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
@@ -47,7 +50,12 @@ import {
   // would shadow it silently.
   onSubmit as onSubmitModifier,
 } from '@/lib/ui/modifiers';
-import { claudeModelLabel, effortLabel } from '@lucidity/shared';
+import {
+  claudeModelLabel,
+  effortLabel,
+  parseAgentCommand,
+  findAgentCommand,
+} from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import {
   useDaemonConfigStore,
@@ -226,6 +234,8 @@ export const LucidComposer = React.forwardRef<
     provider?: 'claude' | 'codex';
     supportsImages?: boolean;
     draftKey?: string;
+    commandSessionId?: string;
+    commandContext?: import('@lucidity/shared').AgentCommandContext;
     placeholder: string;
     onSubmit: (text: string, images?: ComposerImage[]) => void;
     /** Present while a turn can be stopped; independent of whether sending is disabled. */
@@ -251,6 +261,8 @@ export const LucidComposer = React.forwardRef<
     feature = role === 'chat' ? 'ask' : 'code',
     provider,
     supportsImages = true,
+    commandSessionId,
+    commandContext,
     draftKey = role === 'chat' ? 'chat' : 'code',
   },
   ref
@@ -267,12 +279,29 @@ export const LucidComposer = React.forwardRef<
   // The daemon's live model/effort (shared with the Daemon Settings screen). Null until the
   // config hydrates or when the Mac's daemon is offline → the pill shows a muted placeholder.
   const daemonConfig = useDaemonConfigStore((s) => s.config);
+  const commandProvider =
+    provider ??
+    (role === 'code' ? daemonConfig?.codeProvider : daemonConfig?.chatProvider) ??
+    'claude';
+  const commandCatalog = useAgentCommands(
+    commandProvider,
+    feature !== 'conduct' && !!commandSessionId,
+    commandContext
+  );
   const openModelSheet = useModelSheetStore((s) => s.open);
   const voiceHintSeen = useEnvStore((s) => s.voiceHintSeen);
   const setVoiceHintSeen = useEnvStore((s) => s.setVoiceHintSeen);
   const textState = useNativeState('');
   const valueRef = React.useRef('');
+  const [value, setValue] = React.useState('');
   const fieldRef = React.useRef<TextFieldRef>(null);
+  const commandCaret = React.useRef<number | null>(null);
+  React.useLayoutEffect(() => {
+    if (commandCaret.current === null) return;
+    const caret = commandCaret.current;
+    commandCaret.current = null;
+    void fieldRef.current?.setSelection(caret, caret);
+  }, [value]);
   const canStop = !!onStop;
   const recording = voice?.recording ?? false;
   const stopping = voice?.stopping ?? false;
@@ -297,6 +326,7 @@ export const LucidComposer = React.forwardRef<
   };
   useNativeTextChange(textState, (text) => {
     valueRef.current = text;
+    setValue(text);
     setHasText(text.trim().length > 0);
     onChangeTextRef.current?.(text);
   });
@@ -305,6 +335,7 @@ export const LucidComposer = React.forwardRef<
     const draft = useComputerDraftStore.getState().drafts[draftKey];
     const text = draft?.text ?? '';
     valueRef.current = text;
+    setValue(text);
     textState.set(text);
     setHasText(text.trim().length > 0);
     setImages(draft?.images ?? []);
@@ -377,6 +408,7 @@ export const LucidComposer = React.forwardRef<
       // on switch (`focus: false`, leaving the keyboard state untouched).
       setText: (t: string, opts?: { focus?: boolean }) => {
         valueRef.current = t;
+        setValue(t);
         textState.set(t);
         setHasText(t.trim().length > 0);
         onChangeTextRef.current?.(t);
@@ -386,8 +418,57 @@ export const LucidComposer = React.forwardRef<
     [textState]
   );
 
-  const submit = () => {
+  const chooseCommand = (name: string) => {
+    const next = agentCommandCompletion(name, commandCatalog.commands);
+    commandCaret.current = next.length;
+    valueRef.current = next;
+    setValue(next);
+    textState.set(next);
+    setHasText(true);
+    onChangeTextRef.current?.(next);
+    void fieldRef.current?.focus();
+  };
+  const commandHint = !commandSessionId
+    ? 'Start a conversation first'
+    : commandCatalog.loading
+      ? 'Loading commands…'
+      : commandCatalog.error
+        ? 'Could not load commands — retry'
+        : 'No commands available';
+
+  const hints = feature !== 'conduct' && !inVoice ? agentCommandHints(value, commandCatalog.commands) : null;
+  const hintsMessage = !commandSessionId ? 'Start a conversation to use commands.'
+    : commandCatalog.error ?? (commandCatalog.loading ? 'Loading commands…' : hints?.length ? undefined : 'No matching commands.');
+
+  const submit = (confirmedClear = false) => {
     const v = valueRef.current.trim();
+    const problem = commandDraftProblem(v, {
+      enabled: feature !== 'conduct',
+      sessionId: commandSessionId,
+      busy: canStop,
+      images: images.length,
+      ...commandCatalog,
+    });
+    if (problem) {
+      Alert.alert('Cannot run command', problem);
+      return;
+    }
+    const command = parseAgentCommand(v);
+    if (
+      command &&
+      findAgentCommand(commandCatalog.commands, command.name)?.clearsContext &&
+      !confirmedClear
+    ) {
+      Alert.alert(
+        'Clear conversation context?',
+        'Earlier messages stay visible here, but future replies will no longer use them.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Clear context', style: 'destructive', onPress: () => submit(true) },
+        ]
+      );
+      return;
+    }
     // Send on text OR attachments — an image with no caption is a valid "look at this".
     if ((!v && images.length === 0) || disabled) return;
     if (images.length && !supportsImages) {
@@ -430,6 +511,7 @@ export const LucidComposer = React.forwardRef<
     onSubmit(v, images.length ? images : undefined);
     if (valueRef.current.trim() !== v) return;
     valueRef.current = '';
+    setValue('');
     textState.set('');
     setHasText(false);
     setImages([]);
@@ -471,6 +553,10 @@ export const LucidComposer = React.forwardRef<
         // nothing changes for the text composer.
         ...(inVoice ? [contentShape(shapes.rectangle()), onTapGesture(() => {})] : []),
       ]}>
+      {hints !== null ? (
+        <CommandHints commands={hints} message={hintsMessage} onSelect={chooseCommand}
+          onRetry={commandSessionId && commandCatalog.error ? commandCatalog.refresh : undefined} />
+      ) : null}
       {queuedFor ? (
         <VStack spacing={4} alignment="leading">
           <Text modifiers={[font({ size: 12 }), foregroundStyle(MUTED_GRAY)]}>
@@ -565,7 +651,7 @@ export const LucidComposer = React.forwardRef<
             // in a view of our own, which can read modifiers directly.
             //
             // Length is constant, per the rule about modifier arrays and RNHostView.
-            onSubmitModifier(submit),
+            onSubmitModifier(() => submit()),
           ]}
         />
       )}
@@ -595,7 +681,7 @@ export const LucidComposer = React.forwardRef<
                   modifiers={micHitSlop()}
                 />
               }
-              modifiers={[buttonStyle('plain'), accessibilityLabel('Attach a photo')]}>
+              modifiers={[buttonStyle('plain'), accessibilityLabel('Attachments and commands')]}>
               <Button
                 label="Photo Library"
                 systemImage="photo.on.rectangle"
@@ -606,6 +692,21 @@ export const LucidComposer = React.forwardRef<
                 systemImage="camera"
                 onPress={() => void takePhoto().then(addImages)}
               />
+              {feature !== 'conduct' ? (
+                <Menu label="Commands">
+                  {commandCatalog.commands.length ? (
+                    commandCatalog.commands.map((c) => (
+                      <Button
+                        key={c.name}
+                        label={`/${c.name}`}
+                        onPress={() => chooseCommand(c.name)}
+                      />
+                    ))
+                  ) : (
+                    <Button label={commandHint} onPress={commandCatalog.refresh} />
+                  )}
+                </Menu>
+              ) : null}
               {canPaste ? (
                 <Button
                   label="Paste"
@@ -668,7 +769,7 @@ export const LucidComposer = React.forwardRef<
               </Button>
             ) : (
               <Button
-                onPress={submit}
+                onPress={() => submit()}
                 modifiers={[buttonStyle('plain'), accessibilityLabel('Send message')]}>
                 <Image
                   systemName="arrow.up.circle.fill"

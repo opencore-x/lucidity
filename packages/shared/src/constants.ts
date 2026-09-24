@@ -410,6 +410,7 @@ export const HARNESS_REQUEST_KINDS = [
   'steer',
   'permission',
   'models',
+  'commands',
 ] as const;
 
 // Union of provider effort levels. Model pickers filter this list by provider capabilities.

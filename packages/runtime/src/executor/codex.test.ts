@@ -416,3 +416,339 @@ test('native web and image tool activity participates in automation tool-call bu
     'custom-read',
   ]);
 });
+
+test('Codex compaction resumes the same thread and waits past the RPC acknowledgement', async () => {
+  const connection = new FakeCodex();
+  const request = connection.request.bind(connection);
+  connection.request = async <T>(method: string, params: any): Promise<T> => {
+    const result = await request<T>(method, params);
+    if (method === 'thread/compact/start') {
+      connection.events.push({
+        method: 'turn/started',
+        params: { threadId: 'thread', turn: { id: 'compact-turn' } },
+      });
+      connection.events.push({
+        method: 'turn/completed',
+        params: {
+          threadId: 'other-thread',
+          turn: { id: 'compact-turn', status: 'completed' },
+        },
+      });
+    }
+    return result;
+  };
+  const executor = new CodexExecutor({ connect: () => connection });
+  const iterator = executor
+    .runStream({
+      userPrompt: '/compact',
+      resume: 'existing',
+      requestId: 'compact',
+    })
+    [Symbol.asyncIterator]();
+  assert.equal((await iterator.next()).value.type, 'session');
+  assert.equal((await iterator.next()).value.type, 'tool_call');
+  let settled = false;
+  const next = iterator.next().then((value) => {
+    settled = true;
+    return value;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, false, 'acknowledgement is not completion');
+  assert.ok(
+    connection.calls.some((call) => call.method === 'thread/compact/start'),
+  );
+  assert.ok(!connection.calls.some((call) => call.method === 'turn/start'));
+  connection.events.push({
+    method: 'turn/completed',
+    params: {
+      threadId: 'thread',
+      turn: { id: 'compact-turn', status: 'completed' },
+    },
+  });
+  assert.deepEqual((await next).value, {
+    type: 'tool_call',
+    name: 'Compact conversation',
+    phase: 'end',
+  });
+  const done = (await iterator.next()).value;
+  assert.equal(done.type, 'done');
+  assert.equal(done.sessionId, 'thread');
+  assert.match(done.text, /compacted/);
+  await iterator.return?.();
+  assert.ok(connection.closed);
+});
+
+test('Codex rejects unsupported or fresh commands before starting an ordinary model turn', async () => {
+  const connection = new FakeCodex();
+  const executor = new CodexExecutor({ connect: () => connection });
+  await assert.rejects(
+    executor.run({ userPrompt: '/theme', resume: 'thread' }),
+    /not supported/,
+  );
+  await assert.rejects(
+    executor.run({ userPrompt: '/compact' }),
+    /Start a conversation/,
+  );
+  await assert.rejects(
+    executor.run({ userPrompt: '/compact keep tests', resume: 'thread' }),
+    /does not accept/,
+  );
+  assert.equal(connection.calls.length, 0);
+});
+
+test('failed Codex compaction reports the provider error without a successful done event', async () => {
+  const connection = new FakeCodex();
+  const request = connection.request.bind(connection);
+  connection.request = async <T>(method: string, params: any): Promise<T> => {
+    const result = await request<T>(method, params);
+    if (method === 'thread/compact/start') {
+      connection.events.push({
+        method: 'turn/started',
+        params: { threadId: 'thread', turn: { id: 'compact-turn' } },
+      });
+      connection.events.push({
+        method: 'turn/completed',
+        params: {
+          threadId: 'thread',
+          turn: {
+            id: 'compact-turn',
+            status: 'failed',
+            error: { message: 'Compaction failed' },
+          },
+        },
+      });
+    }
+    return result;
+  };
+  const executor = new CodexExecutor({ connect: () => connection });
+  await assert.rejects(
+    executor.run({ userPrompt: '/compact', resume: 'thread' }),
+    /Compaction failed/,
+  );
+  assert.ok(connection.closed);
+});
+
+test('Codex catalog exposes only implemented controls and limits workspace commands to coding', async () => {
+  const executor = new CodexExecutor();
+  assert.deepEqual(
+    (await executor.commands()).map((c) => c.name),
+    ['compact', 'new', 'status', 'rename'],
+  );
+  assert.deepEqual(
+    (await executor.commands({ cwd: '/repo', permissionMode: 'auto' })).map(
+      (c) => c.name,
+    ),
+    ['compact', 'new', 'status', 'rename', 'review', 'skills'],
+  );
+  assert.equal(
+    (await executor.commands()).find((c) => c.name === 'new')?.clearsContext,
+    true,
+  );
+});
+
+test('Codex clear creates fresh context without resuming or prompting the old thread', async () => {
+  const connection = new FakeCodex();
+  const executor = new CodexExecutor({ connect: () => connection });
+  const done = await executor.run({
+    userPrompt: '/CLEAR',
+    resume: 'old',
+    cwd: '/repo',
+  });
+  assert.match(done.sessionId!, /^lucidity-codex-empty:/);
+  assert.match(done.text, /Context cleared/);
+  assert.equal(connection.calls.length, 0);
+  assert.ok(
+    !connection.calls.some((c) =>
+      ['thread/resume', 'turn/start'].includes(c.method),
+    ),
+  );
+});
+
+test('Codex rename preserves arguments and status renders limits without account identifiers', async () => {
+  const connection = new FakeCodex();
+  const request = connection.request.bind(connection);
+  connection.request = async <T>(method: string, params: any): Promise<T> => {
+    const result = await request<T>(method, params);
+    if (method === 'account/rateLimits/read')
+      return {
+        accountId: 'private-account',
+        rateLimitsByLimitId: {
+          codex: {
+            limitName: 'Codex',
+            primary: {
+              usedPercent: 25,
+              windowDurationMins: 300,
+              resetsAt: null,
+            },
+          },
+        },
+      } as T;
+    return result;
+  };
+  let executor = new CodexExecutor({ connect: () => connection });
+  await executor.run({ userPrompt: '/rename Vacation Plans', resume: 's' });
+  assert.deepEqual(
+    connection.calls.find((c) => c.method === 'thread/name/set')?.params,
+    { threadId: 'thread', name: 'Vacation Plans' },
+  );
+  executor = new CodexExecutor({ connect: () => connection });
+  const done = await executor.run({
+    userPrompt: '/status',
+    resume: 's',
+    model: 'gpt-6-astra',
+    effort: 'high',
+    cwd: '/repo',
+  });
+  assert.match(done.text, /gpt-6-astra/);
+  assert.match(done.text, /25% used/);
+  assert.match(done.text, /high/);
+  assert.match(done.text, /repo/);
+  assert.doesNotMatch(done.text, /private-account/);
+  assert.ok(!connection.calls.some((c) => c.method === 'turn/start'));
+});
+
+test('Codex review streams review output and waits for its matching turn to complete', async () => {
+  for (const args of ['', 'focus on authentication']) {
+    const connection = new FakeCodex();
+    const request = connection.request.bind(connection);
+    connection.request = async <T>(method: string, params: any): Promise<T> => {
+      const result = await request<T>(method, params);
+      if (method !== 'review/start') return result;
+      assert.deepEqual(
+        params.target,
+        args
+          ? { type: 'custom', instructions: args }
+          : { type: 'uncommittedChanges' },
+      );
+      assert.equal(params.delivery, 'inline');
+      connection.events.push({
+        method: 'turn/completed',
+        params: {
+          threadId: 'thread',
+          turn: { id: 'other', status: 'completed' },
+        },
+      });
+      connection.events.push({
+        method: 'item/completed',
+        params: {
+          threadId: 'thread',
+          turnId: 'review-turn',
+          item: { type: 'exitedReviewMode', review: 'Found one issue.' },
+        },
+      });
+      connection.events.push({
+        method: 'turn/completed',
+        params: {
+          threadId: 'thread',
+          turn: { id: 'review-turn', status: 'completed' },
+        },
+      });
+      return { turn: { id: 'review-turn' } } as T;
+    };
+    const executor = new CodexExecutor({ connect: () => connection });
+    const done = await executor.run({
+      userPrompt: `/review ${args}`,
+      resume: 's',
+      cwd: '/repo',
+      permissionMode: 'auto',
+    });
+    assert.equal(done.text, 'Found one issue.');
+    assert.ok(
+      !connection.calls.some((c) =>
+        ['turn/start', 'thread/compact/start'].includes(c.method),
+      ),
+    );
+  }
+});
+
+test('Codex skills reports enabled skills and loader errors without invoking a skill', async () => {
+  const connection = new FakeCodex();
+  const request = connection.request.bind(connection);
+  connection.request = async <T>(method: string, params: any): Promise<T> => {
+    const result = await request<T>(method, params);
+    if (method !== 'skills/list') return result;
+    assert.deepEqual(params.cwds, ['/repo']);
+    return {
+      data: [
+        {
+          skills: [
+            { name: 'verify', description: 'Verify code', enabled: true },
+            { name: 'hidden', description: 'Disabled', enabled: false },
+          ],
+          errors: [{ message: 'Malformed frontmatter' }],
+        },
+      ],
+    } as T;
+  };
+  const executor = new CodexExecutor({ connect: () => connection });
+  const done = await executor.run({
+    userPrompt: '/skills',
+    resume: 's',
+    cwd: '/repo',
+    permissionMode: 'auto',
+  });
+  assert.match(done.text, /\$verify/);
+  assert.match(done.text, /Malformed frontmatter/);
+  assert.doesNotMatch(done.text, /hidden/);
+  assert.ok(!connection.calls.some((c) => c.method === 'turn/start'));
+});
+
+test('Codex reset markers survive status checks and start a new thread on the next prompt', async () => {
+  const connection = new FakeCodex();
+  const request = connection.request.bind(connection);
+  connection.request = async <T>(method: string, params: any): Promise<T> => {
+    const result = await request<T>(method, params);
+    if (method === 'account/rateLimits/read')
+      return { rateLimitsByLimitId: null, rateLimits: {} } as T;
+    if (method === 'turn/start')
+      connection.events.push({
+        method: 'turn/completed',
+        params: {
+          threadId: 'thread',
+          turn: { id: 'turn', status: 'completed' },
+        },
+      });
+    return result;
+  };
+  const executor = new CodexExecutor({ connect: () => connection });
+  const reset = await executor.run({ userPrompt: '/new', resume: 'old' });
+  const status = await executor.run({
+    userPrompt: '/status',
+    resume: reset.sessionId,
+  });
+  assert.equal(status.sessionId, reset.sessionId);
+  const compact = await executor.run({
+    userPrompt: '/compact',
+    resume: reset.sessionId,
+  });
+  assert.match(compact.text, /Not enough/);
+  await assert.rejects(
+    executor.run({ userPrompt: '/rename Name', resume: reset.sessionId }),
+    /Send a message/,
+  );
+  // A real next process gets a fresh event queue, just as the adapter's default transport does.
+  connection.events = new AsyncQueue<RpcMessage>();
+  const done = await executor.run({
+    userPrompt: 'Hello',
+    resume: reset.sessionId,
+  });
+  assert.equal(done.sessionId, 'thread');
+  assert.ok(!connection.calls.some((c) => c.method === 'thread/resume'));
+  assert.equal(
+    connection.calls.filter((c) => c.method === 'thread/start').length,
+    2,
+  );
+});
+
+test('a cancelled Codex clear cannot replace the current session', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    new CodexExecutor().run({
+      userPrompt: '/new',
+      resume: 'old',
+      signal: controller.signal,
+    }),
+    { name: 'AbortError' },
+  );
+});

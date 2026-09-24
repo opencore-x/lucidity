@@ -997,6 +997,8 @@ function JumpToNewestFab({
  */
 export function ChatSurface({
   draftKey,
+  commandSessionId,
+  commandContext,
   feature,
   provider,
   supportsImages,
@@ -1027,6 +1029,8 @@ export function ChatSurface({
   feature?: 'ask' | 'code' | 'conduct';
   provider?: 'claude' | 'codex';
   draftKey?: string;
+  commandSessionId?: string;
+  commandContext?: import('@lucidity/shared').AgentCommandContext;
   messages: AskMessage[];
   emptyHint: string;
   /** Teaching note above `emptyHint` on an empty transcript. Absent → nothing to teach. */
@@ -1552,6 +1556,8 @@ export function ChatSurface({
                 role={composerRole}
                 feature={feature}
                 draftKey={draftKey}
+                commandSessionId={commandSessionId}
+                commandContext={commandContext}
                 provider={provider}
                 supportsImages={supportsImages}
               />

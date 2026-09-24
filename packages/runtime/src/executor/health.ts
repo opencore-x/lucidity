@@ -75,6 +75,9 @@ export class HealthAwareExecutor implements AgentExecutor {
     })();
     return this.check;
   }
+  async commands(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>) {
+    return (await this.executor.commands?.(input)) ?? [];
+  }
   async run(input: ExecutorRunInput) {
     try {
       const result = await this.executor.run(input);

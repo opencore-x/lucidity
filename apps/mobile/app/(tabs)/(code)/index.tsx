@@ -595,6 +595,8 @@ export default function CodeScreen() {
         // fades its own content out as it passes beneath the bar.
         <View style={{ flex: 1 }}>
           <ChatSurface
+            commandSessionId={activeRepo && !showBoard ? sessionIds[activeRepo] : undefined}
+            commandContext={activeRepo ? { repoId: activeRepo, mode: activeMode } : undefined}
             draftKey={`code:${activeRepo ?? 'none'}`}
             supportsImages={!showBoard}
             feature={showBoard ? 'conduct' : 'code'}

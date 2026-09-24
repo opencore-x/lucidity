@@ -324,6 +324,7 @@ export function createRoomHandler(
               'getConfig',
               'getAutomations',
               'models',
+              'commands',
               'repos',
               'prs',
               'journal',

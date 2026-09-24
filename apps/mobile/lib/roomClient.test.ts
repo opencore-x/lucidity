@@ -177,6 +177,7 @@ const presence = (socket: FakeSocket, daemonConnected: boolean) =>
         'automation',
         'setConfig',
         'models',
+        'commands',
         'steer',
         'permission',
         'pull',
@@ -1013,4 +1014,21 @@ test('project planning retains its durable ID across reconnect and never enters 
   socket().open();
   socket().message({ type: 'done', requestId: id, purpose: 'project-plan', text: '{"status":"ready"}', seq: 1 });
   assert.deepEqual(observed, []);
+});
+
+test('command catalogs are correlated, provider-specific, and fail promptly when offline', async (t) => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const result = client.listCommands('codex');
+  const sent = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(sent.kind, 'commands');
+  assert.equal(sent.provider, 'codex');
+  const commands = [{ name: 'compact', description: 'Compact conversation', argumentHint: '' }];
+  socket().message({ kind: 'commands', requestId: sent.id, provider: 'codex', commands });
+  assert.deepEqual(await result, commands);
+  presence(socket(), false);
+  const before = socket().sent.length;
+  await assert.rejects(client.listCommands('claude'), /offline|Open Lucidity/);
+  assert.equal(socket().sent.length, before);
 });

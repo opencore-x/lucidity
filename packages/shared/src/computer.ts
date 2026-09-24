@@ -57,6 +57,7 @@ export type ComputerFeature =
   | 'briefing'
   | 'attention'
   | 'models'
+  | 'commands'
   | 'steer'
   | 'permission'
   | 'pull'
@@ -140,9 +141,16 @@ export function computerAvailability(
   }
   if (
     presence.readOnly &&
-    !['pull', 'getConfig', 'getAutomations', 'models', 'repos', 'prs', 'journal'].includes(
-      feature,
-    )
+    ![
+      'pull',
+      'getConfig',
+      'getAutomations',
+      'models',
+      'commands',
+      'repos',
+      'prs',
+      'journal',
+    ].includes(feature)
   )
     return blocked(
       'other_device',

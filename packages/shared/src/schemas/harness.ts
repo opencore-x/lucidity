@@ -451,6 +451,16 @@ export const ModelsRequestSchema = HarnessRequestBase.extend({
   provider: AgentProviderSchema,
 });
 
+export const CommandsRequestSchema = HarnessRequestBase.extend({
+  kind: z.literal('commands'),
+  provider: AgentProviderSchema,
+  context: z.object({
+    repoId: z.string().min(1),
+    mode: z.enum(['worktree', 'in-place']).optional(),
+    workerId: z.string().min(1).optional(),
+  }).optional(),
+});
+
 // Read the daemon's current config for the Daemon Settings screen.
 export const GetConfigRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('getConfig'),
@@ -504,6 +514,7 @@ export const HarnessRequestSchema = z.discriminatedUnion('kind', [
   SteerRequestSchema,
   PermissionRequestSchema,
   ModelsRequestSchema,
+  CommandsRequestSchema,
   AskRequestSchema,
   BriefingRequestSchema,
   JournalRequestSchema,
@@ -747,6 +758,21 @@ export const ModelsResponseSchema = HarnessResponseBase.extend({
   models: z.array(AgentModelOptionSchema),
 });
 
+export const CommandsResponseSchema = HarnessResponseBase.extend({
+  kind: z.literal('commands'),
+  provider: AgentProviderSchema,
+  commands: z.array(
+    z.object({
+      name: z.string(),
+      description: z.string(),
+      argumentHint: z.string(),
+      acceptsArguments: z.boolean().optional(),
+      aliases: z.array(z.string()).optional(),
+      clearsContext: z.boolean().optional(),
+    }),
+  ),
+});
+
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
   HarnessResponseBase.extend({
     kind: z.literal('voice-capture'),
@@ -762,6 +788,7 @@ export const HarnessResponseSchema = z.discriminatedUnion('kind', [
   }),
   ControlResponseSchema,
   ModelsResponseSchema,
+  CommandsResponseSchema,
   AskResponseSchema,
   BriefingResponseSchema,
   JournalResponseSchema,

@@ -1,3 +1,4 @@
+import { parseAgentCommand } from '@lucidity/shared';
 import { randomUUID } from 'node:crypto';
 import type { ExecutorRunInput } from './types.js';
 
@@ -50,6 +51,8 @@ export class LiveTurns {
         'This turn is no longer running. Queue a new message instead.',
       );
     if (!text.trim()) throw new Error('A correction cannot be empty.');
+    if (parseAgentCommand(text))
+      throw new Error('Send commands after the current response finishes.');
     await turn.steer(text);
   }
 

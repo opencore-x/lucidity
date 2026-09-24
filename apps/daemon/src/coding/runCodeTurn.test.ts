@@ -674,3 +674,73 @@ test('managed provider failures keep the committing turn and queued follow-up in
     assert.ok(!sent.some((frame) => frame.freshStart));
   } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
 });
+
+test('slash commands bypass coding instructions and do not commit unrelated workspace changes', async () => {
+  const repo = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), 'lucid-command-wt-'));
+  try {
+    const executor = fakeExecutor([
+      [{ type: 'done', text: 'Compacted', sessionId: 'same' }],
+    ]);
+    const sent: any[] = [];
+    await runCodeTurn(
+      {
+        id: UUID,
+        repoId: 'osm',
+        prompt: '/compact',
+        resume: 'same',
+        mode: 'in-place',
+      },
+      {
+        repos: [{ id: 'osm', path: repo }],
+        executor,
+        send: (o) => sent.push(o),
+        allowInPlace: true,
+        baseDir,
+      },
+    );
+    assert.equal(executor.calls[0]?.userPrompt, '/compact');
+    assert.equal(executor.calls[0]?.resume, 'same');
+    assert.equal(
+      sent.some((event) => event.type === 'code_result'),
+      false,
+    );
+    assert.equal(sent.at(-1)?.type, 'done');
+    const before = executor.calls.length;
+    await runCodeTurn(
+      { id: UUID, repoId: 'osm', prompt: '/clear', mode: 'worktree' },
+      {
+        repos: [{ id: 'osm', path: repo }],
+        executor,
+        send: (o) => sent.push(o),
+        baseDir,
+      },
+    );
+    assert.equal(executor.calls.length, before);
+    assert.match(sent.at(-1)?.message, /Start a conversation/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+
+test('a slash skill keeps code results and recovery snapshots while preserving dispatch syntax', async () => {
+  const repo = initRepo();
+  try {
+    const sent: any[] = [];
+    const executor = writingExecutor('skill.txt', 'from a skill\n');
+    const original = executor.runStream!.bind(executor);
+    executor.runStream = async function* (input) {
+      assert.equal(input.userPrompt, '/project:fix tests');
+      assert.match(input.systemPrompt!, /Local git commits are authorized/);
+      yield* original(input);
+    };
+    await runCodeTurn({ id: UUID, repoId: 'osm', mode: 'in-place', resume: 's', prompt: '/project:fix tests' }, {
+      repos: [{ id: 'osm', path: repo } as any], executor, allowInPlace: true,
+      send: (o) => sent.push(o),
+    });
+    assert.match(sent.find(m => m.type === 'code_result')?.diff, /skill.txt/);
+    assert.equal(execFileSync('git', ['show', 'refs/lucid/turns/osm:skill.txt'], { cwd: repo, encoding: 'utf8' }), 'from a skill\n');
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
