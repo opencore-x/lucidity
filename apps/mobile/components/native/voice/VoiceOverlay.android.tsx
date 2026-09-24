@@ -1,3 +1,4 @@
+import { stoppableTurn } from '@/lib/chat-transcript';
 import { useModelSheetStore } from '@/stores/modelSheetStore';
 import { sessionProvider, claudeModelLabel } from '@lucidity/shared';
 import { useComputerAvailability } from '@/stores/computerStore';
@@ -224,7 +225,7 @@ export function VoiceOverlay() {
   const insets = useSafeAreaInsets();
 
   const messages = sessions[''] ?? EMPTY_MESSAGES;
-  const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
+  const sending = !!stoppableTurn(messages);
 
   const voiceMode = useEnvStore((s) => s.voiceMode);
 

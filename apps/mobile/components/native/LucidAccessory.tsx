@@ -1,3 +1,4 @@
+import { isActiveTurn } from '@/lib/chat-transcript';
 import * as React from 'react';
 import { useRouter } from 'expo-router';
 import {
@@ -30,7 +31,6 @@ import {
   ACCENT,
   MUTED,
   shortRepo,
-  streamingTurnOf,
   useThinkingWord,
 } from '@/components/native/lucidChat';
 import { useLucid, type AskMessage } from '@/hooks/useLucidAsk';
@@ -50,7 +50,8 @@ const startedAt = (turn: AskMessage): number => Number(turn.id.replace(/^l-/, ''
 const labelOf = (session: string): string => (session === '' ? 'Lucid' : shortRepo(session));
 /** The current activity for a turn: its last tool name, or undefined before any tool runs.
  *  Tools carry only a name, not the target file — see the plan's follow-up note. */
-const activityOf = (turn: AskMessage): string | undefined => turn.tools?.at(-1)?.name;
+const activityOf = (turn: AskMessage): string | undefined =>
+  turn.state === 'interrupted' ? 'Reconnecting…' : turn.tools?.at(-1)?.name;
 const menuIconOf = (it: Item): SFSymbol =>
   it.state === 'done' ? 'checkmark.circle' : it.session === '' ? 'sparkles' : 'terminal';
 
@@ -107,7 +108,7 @@ export function LucidAccessory() {
       Object.entries(sessions)
         .filter(([session]) => session !== CHAT_SESSION)
         .map(([session, msgs]) => {
-          const turn = streamingTurnOf(msgs);
+          const turn = msgs.findLast(isActiveTurn);
           return turn ? ({ session, state: 'working', turn } as const) : null;
         })
         .filter((w): w is Extract<Item, { state: 'working' }> => w != null)

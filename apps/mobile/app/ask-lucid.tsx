@@ -1,3 +1,4 @@
+import { stoppableTurn } from '@/lib/chat-transcript';
 import { sessionProvider } from '@lucidity/shared';
 import * as React from 'react';
 import { Stack } from 'expo-router';
@@ -33,7 +34,7 @@ export default function AskLucidScreen() {
         onSteerQueued={(id) => steerQueued('', id)}
         onResend={(id) => resend('', id)}
         onDropQueued={(id) => dropQueued('', id)}
-        sending={messages.some((m) => !m.observed && m.state === 'streaming')}
+        sending={!!stoppableTurn(messages)}
         scheme={scheme}
         dark={scheme === 'dark'}
         topInset={insets.top + 44}

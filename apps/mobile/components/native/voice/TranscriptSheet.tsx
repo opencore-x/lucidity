@@ -1,3 +1,4 @@
+import { stoppableTurn } from '@/lib/chat-transcript';
 import * as React from 'react';
 import { Host, BottomSheet, Group } from '@expo/ui/swift-ui';
 import {
@@ -32,7 +33,7 @@ export function TranscriptSheet() {
 
   const { sessions, setViewing } = useLucid();
   const messages = sessions[''] ?? EMPTY_MESSAGES;
-  const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
+  const sending = !!stoppableTurn(messages);
 
   /**
    * The Ask screen used to do this from `useFocusEffect`, and it was the ONLY caller of

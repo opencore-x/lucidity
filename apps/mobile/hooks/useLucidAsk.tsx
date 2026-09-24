@@ -1,5 +1,5 @@
 import { observeTurn } from '@/lib/observedTurn';
-import { interruptTurn } from '@/lib/chat-transcript';
+import { interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
 import { ProjectCaptureProvider } from '@/hooks/useProjectCapture';
 import { workingLogText } from '@/lib/workingLog';
 import { useComputerStore, useComputerAvailability } from '@/stores/computerStore';
@@ -1030,19 +1030,17 @@ function useLucidAskState() {
   // `cancelled` (e.g. a hung Bash) can't leave the turn pinned 'streaming', with a dead stop
   // button and a composer stuck disabled. `onCancelled` flips state → 'cancelled', which drops
   // `sending` and re-enables the composer so the user can ask again.
-  // Stop the turn that's actually on the wire. Targets `runningRef` rather than the first
-  // streaming message: with a queue there can be several unsettled turns in a transcript, and the
-  // oldest one is not necessarily the live one. Queued turns behind it are untouched — stopping
-  // the current answer isn't the same as abandoning everything you lined up.
+  // Prefer the computer's running receipt, falling back to the latest local active turn after
+  // a relaunch. Queued turns behind it are untouched; stopping does not abandon waiting prompts.
   const stop = React.useCallback(
     (session: string) => {
       const client = clientRef.current;
-      const runningId = runningRef.current[session];
-      if (!client || !runningId) return;
-      const running = (sessions[session] ?? []).find((m) => m.id === runningId);
+      if (!client) return;
+      // A restored/reconnecting turn may have no runningRef until the next queue receipt.
+      const running = stoppableTurn(sessionsRef.current[session] ?? [], runningRef.current[session]);
       if (running?.requestId) client.stop(running.requestId);
     },
-    [sessions]
+    []
   );
 
   const dropQueued = React.useCallback((session: string, lucidId: string) => {
