@@ -1,5 +1,6 @@
 import { useAgentCommands } from '@/hooks/useAgentCommands';
-import { commandDraftProblem } from '@/lib/agentCommands';
+import { CommandHints } from './CommandHints';
+import { agentCommandHints, agentCommandCompletion, commandDraftProblem } from '@/lib/agentCommands';
 import { useRouter } from 'expo-router';
 import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
 import { useComputerDraftStore } from '@/stores/computerDraftStore';
@@ -233,6 +234,7 @@ export const LucidComposer = React.forwardRef<
     supportsImages?: boolean;
     draftKey?: string;
     commandSessionId?: string;
+    commandContext?: import('@lucidity/shared').AgentCommandContext;
     placeholder: string;
     onSubmit: (text: string, images?: ComposerImage[]) => void;
     /** Present while a turn can be stopped; independent of whether sending is disabled. */
@@ -259,6 +261,7 @@ export const LucidComposer = React.forwardRef<
     provider,
     supportsImages = true,
     commandSessionId,
+    commandContext,
     draftKey = role === 'chat' ? 'chat' : 'code',
   },
   ref
@@ -283,7 +286,8 @@ export const LucidComposer = React.forwardRef<
     'claude';
   const commandCatalog = useAgentCommands(
     commandProvider,
-    feature !== 'conduct' && !!commandSessionId
+    feature !== 'conduct' && !!commandSessionId,
+    commandContext
   );
   const openModelSheet = useModelSheetStore((s) => s.open);
   const voiceHintSeen = useEnvStore((s) => s.voiceHintSeen);
@@ -406,7 +410,7 @@ export const LucidComposer = React.forwardRef<
   }));
 
   const chooseCommand = (name: string) => {
-    const next = `/${name}`;
+    const next = agentCommandCompletion(name, commandCatalog.commands);
     valueRef.current = next;
     caretRef.current = next.length;
     setValue(next);
@@ -421,6 +425,10 @@ export const LucidComposer = React.forwardRef<
       : commandCatalog.error
         ? 'Could not load commands — retry'
         : 'No commands available';
+
+  const hints = feature !== 'conduct' && !inVoice ? agentCommandHints(value, commandCatalog.commands) : null;
+  const hintsMessage = !commandSessionId ? 'Start a conversation to use commands.'
+    : commandCatalog.error ?? (commandCatalog.loading ? 'Loading commands…' : hints?.length ? undefined : 'No matching commands.');
 
   const submit = (confirmedClear = false) => {
     const v = valueRef.current.trim();
@@ -548,6 +556,10 @@ export const LucidComposer = React.forwardRef<
           backgroundColor: SURFACES[scheme].cardRaised,
         },
       ]}>
+      {hints !== null ? (
+        <CommandHints commands={hints} message={hintsMessage} onSelect={chooseCommand}
+          onRetry={commandSessionId && commandCatalog.error ? commandCatalog.refresh : undefined} />
+      ) : null}
       {queuedFor ? (
         <View style={{ gap: 6 }}>
           <Text selectable style={{ color: MUTED_GRAY }}>

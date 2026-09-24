@@ -176,22 +176,21 @@ export function requireClaudeSubscription(account: AccountInfo): void {
   }
 }
 
-/** Only expose commands whose state/output lifecycle Lucidity handles. */
+// The SDK already filters terminal-only commands. These additional commands either
+// launch server-owned workflows or change process settings that Lucidity reapplies
+// on the next turn. Keep those out until they can update Lucidity's own controls.
+const CLIENT_OWNED_COMMANDS = new Set([
+  'model', 'effort', 'config', 'fast', 'autocompact', 'mcp',
+  '__remote-workflow', 'workflow-launch-exec', 'theme', 'terminal-setup',
+]);
+
+/** Include bundled, user, project, plugin and MCP commands advertised by this query. */
 function chatCommands(
   commands: Awaited<ReturnType<Query['supportedCommands']>>,
 ): AgentCommandOption[] {
-  return ['compact', 'clear', 'context', 'usage'].flatMap((name) => {
-    const command = commands.find((entry) => entry.name === name);
-    return command
-      ? [
-          {
-            ...command,
-            argumentHint: name === 'compact' ? command.argumentHint : '',
-            clearsContext: name === 'clear',
-          },
-        ]
-      : [];
-  });
+  return commands
+    .filter((command) => !CLIENT_OWNED_COMMANDS.has(command.name) && !command.name.startsWith('__'))
+    .map((command) => ({ ...command, acceptsArguments: true, clearsContext: command.name === 'clear' }));
 }
 
 /** The pinned SDK owns its matching native CLI; no PATH-selected Claude binary. */
@@ -259,13 +258,13 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     }
   }
 
-  async commands(): Promise<AgentCommandOption[]> {
+  async commands(input: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'> = {}): Promise<AgentCommandOption[]> {
     const incoming = new AsyncQueue<SDKUserMessage>();
     const abortController = new AbortController();
     const active = (this.options.query ?? query)({
       prompt: incoming,
       options: {
-        ...claudeAgentOptions({ userPrompt: '' }, this.options.oauthToken),
+        ...claudeAgentOptions({ ...input, userPrompt: '' }, this.options.oauthToken),
         abortController,
       },
     });
@@ -346,10 +345,6 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         if (!supported)
           throw new Error(
             `/${command.name} is not supported by Claude in Lucidity.`,
-          );
-        if (supported.name !== 'compact' && command.arguments)
-          throw new Error(
-            `/${supported.name} does not accept arguments in Lucidity.`,
           );
         commandName = supported.name;
         initial = message({

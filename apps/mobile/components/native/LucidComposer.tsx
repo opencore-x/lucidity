@@ -1,5 +1,6 @@
 import { useAgentCommands } from '@/hooks/useAgentCommands';
-import { commandDraftProblem } from '@/lib/agentCommands';
+import { CommandHints } from './CommandHints';
+import { agentCommandHints, agentCommandCompletion, commandDraftProblem } from '@/lib/agentCommands';
 import { useNativeTextChange } from '@/hooks/useNativeTextChange';
 import { useRouter } from 'expo-router';
 import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
@@ -234,6 +235,7 @@ export const LucidComposer = React.forwardRef<
     supportsImages?: boolean;
     draftKey?: string;
     commandSessionId?: string;
+    commandContext?: import('@lucidity/shared').AgentCommandContext;
     placeholder: string;
     onSubmit: (text: string, images?: ComposerImage[]) => void;
     /** Present while a turn can be stopped; independent of whether sending is disabled. */
@@ -260,6 +262,7 @@ export const LucidComposer = React.forwardRef<
     provider,
     supportsImages = true,
     commandSessionId,
+    commandContext,
     draftKey = role === 'chat' ? 'chat' : 'code',
   },
   ref
@@ -282,14 +285,23 @@ export const LucidComposer = React.forwardRef<
     'claude';
   const commandCatalog = useAgentCommands(
     commandProvider,
-    feature !== 'conduct' && !!commandSessionId
+    feature !== 'conduct' && !!commandSessionId,
+    commandContext
   );
   const openModelSheet = useModelSheetStore((s) => s.open);
   const voiceHintSeen = useEnvStore((s) => s.voiceHintSeen);
   const setVoiceHintSeen = useEnvStore((s) => s.setVoiceHintSeen);
   const textState = useNativeState('');
   const valueRef = React.useRef('');
+  const [value, setValue] = React.useState('');
   const fieldRef = React.useRef<TextFieldRef>(null);
+  const commandCaret = React.useRef<number | null>(null);
+  React.useLayoutEffect(() => {
+    if (commandCaret.current === null) return;
+    const caret = commandCaret.current;
+    commandCaret.current = null;
+    void fieldRef.current?.setSelection(caret, caret);
+  }, [value]);
   const canStop = !!onStop;
   const recording = voice?.recording ?? false;
   const stopping = voice?.stopping ?? false;
@@ -314,6 +326,7 @@ export const LucidComposer = React.forwardRef<
   };
   useNativeTextChange(textState, (text) => {
     valueRef.current = text;
+    setValue(text);
     setHasText(text.trim().length > 0);
     onChangeTextRef.current?.(text);
   });
@@ -322,6 +335,7 @@ export const LucidComposer = React.forwardRef<
     const draft = useComputerDraftStore.getState().drafts[draftKey];
     const text = draft?.text ?? '';
     valueRef.current = text;
+    setValue(text);
     textState.set(text);
     setHasText(text.trim().length > 0);
     setImages(draft?.images ?? []);
@@ -394,6 +408,7 @@ export const LucidComposer = React.forwardRef<
       // on switch (`focus: false`, leaving the keyboard state untouched).
       setText: (t: string, opts?: { focus?: boolean }) => {
         valueRef.current = t;
+        setValue(t);
         textState.set(t);
         setHasText(t.trim().length > 0);
         onChangeTextRef.current?.(t);
@@ -404,8 +419,10 @@ export const LucidComposer = React.forwardRef<
   );
 
   const chooseCommand = (name: string) => {
-    const next = `/${name}`;
+    const next = agentCommandCompletion(name, commandCatalog.commands);
+    commandCaret.current = next.length;
     valueRef.current = next;
+    setValue(next);
     textState.set(next);
     setHasText(true);
     onChangeTextRef.current?.(next);
@@ -418,6 +435,10 @@ export const LucidComposer = React.forwardRef<
       : commandCatalog.error
         ? 'Could not load commands — retry'
         : 'No commands available';
+
+  const hints = feature !== 'conduct' && !inVoice ? agentCommandHints(value, commandCatalog.commands) : null;
+  const hintsMessage = !commandSessionId ? 'Start a conversation to use commands.'
+    : commandCatalog.error ?? (commandCatalog.loading ? 'Loading commands…' : hints?.length ? undefined : 'No matching commands.');
 
   const submit = (confirmedClear = false) => {
     const v = valueRef.current.trim();
@@ -490,6 +511,7 @@ export const LucidComposer = React.forwardRef<
     onSubmit(v, images.length ? images : undefined);
     if (valueRef.current.trim() !== v) return;
     valueRef.current = '';
+    setValue('');
     textState.set('');
     setHasText(false);
     setImages([]);
@@ -531,6 +553,10 @@ export const LucidComposer = React.forwardRef<
         // nothing changes for the text composer.
         ...(inVoice ? [contentShape(shapes.rectangle()), onTapGesture(() => {})] : []),
       ]}>
+      {hints !== null ? (
+        <CommandHints commands={hints} message={hintsMessage} onSelect={chooseCommand}
+          onRetry={commandSessionId && commandCatalog.error ? commandCatalog.refresh : undefined} />
+      ) : null}
       {queuedFor ? (
         <VStack spacing={4} alignment="leading">
           <Text modifiers={[font({ size: 12 }), foregroundStyle(MUTED_GRAY)]}>

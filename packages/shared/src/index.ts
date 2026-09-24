@@ -434,4 +434,4 @@ export * from './automations.js';
 export * from './automationTemplates.js';
 
 export { parseAgentCommand, findAgentCommand } from './agentCommands.js';
-export type { AgentCommandOption } from './agentCommands.js';
+export type { AgentCommandOption, AgentCommandContext } from './agentCommands.js';

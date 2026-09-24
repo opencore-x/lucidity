@@ -97,7 +97,7 @@ export interface AgentExecutor {
   interrupt?(requestId: string): Promise<boolean>;
   models?(): Promise<ExecutorModel[]>;
   /** Commands implemented by this adapter and available in the provider runtime. */
-  commands?(): Promise<import('@lucidity/shared').AgentCommandOption[]>;
+  commands?(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>): Promise<import('@lucidity/shared').AgentCommandOption[]>;
   dispose?(): Promise<void>;
 
   run(input: ExecutorRunInput): Promise<ExecutorResult>;

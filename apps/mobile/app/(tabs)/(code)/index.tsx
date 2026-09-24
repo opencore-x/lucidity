@@ -596,6 +596,7 @@ export default function CodeScreen() {
         <View style={{ flex: 1 }}>
           <ChatSurface
             commandSessionId={activeRepo && !showBoard ? sessionIds[activeRepo] : undefined}
+            commandContext={activeRepo ? { repoId: activeRepo, mode: activeMode } : undefined}
             draftKey={`code:${activeRepo ?? 'none'}`}
             supportsImages={!showBoard}
             feature={showBoard ? 'conduct' : 'code'}

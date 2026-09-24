@@ -379,6 +379,10 @@ function commandQuery(
     { name: 'context', description: 'Context', argumentHint: '' },
     { name: 'usage', description: 'Usage', argumentHint: '' },
     { name: 'theme', description: 'Terminal theme', argumentHint: '' },
+    { name: 'model', description: 'Model', argumentHint: '<model>' },
+    { name: '__remote-workflow', description: 'Internal', argumentHint: '' },
+    { name: 'verify', description: 'Verify code', argumentHint: '' },
+    { name: 'project:Audit_tests', description: 'Audit tests', argumentHint: '<scope>', aliases: ['audit'] },
   ],
 ): typeof query {
   return ((args: Parameters<typeof query>[0]) =>
@@ -410,7 +414,7 @@ test('Claude discovers supported conversation commands without sending a prompt'
   const commands = await executor.commands();
   assert.deepEqual(
     commands.map((c) => c.name),
-    ['compact', 'clear', 'context', 'usage'],
+    ['compact', 'clear', 'context', 'usage', 'verify', 'project:Audit_tests'],
   );
   assert.equal(commands.find((c) => c.name === 'clear')?.clearsContext, true);
   assert.equal(received.length, 0);
@@ -514,8 +518,8 @@ test('Claude rejects unavailable commands and attachments without sending them t
     /Start a conversation/,
   );
   await assert.rejects(
-    executor.run({ userPrompt: '/clear name', resume: 's' }),
-    /does not accept/,
+    executor.run({ userPrompt: '/model next', resume: 's' }),
+    /not supported/,
   );
   await assert.rejects(
     executor.run({
@@ -526,4 +530,30 @@ test('Claude rejects unavailable commands and attachments without sending them t
     /without image/,
   );
   assert.equal(received.length, 0);
+});
+
+
+test('Claude dispatches discovered skills and aliases with arguments without a model fallback', async () => {
+  for (const prompt of ['/AUDIT src/tests', '/verify check the login flow', '/clear Vacation']) {
+    const received: SDKUserMessage[] = [];
+    const executor = new ClaudeAgentExecutor({ query: commandQuery([
+      { type: 'result', subtype: 'success', is_error: false, result: 'Completed', session_id: 's' },
+    ], received) });
+    const result = await executor.run({ userPrompt: prompt, resume: 's' });
+    assert.equal(result.text, 'Completed');
+    assert.deepEqual(received[0]?.message.content, [{ type: 'text', text:
+      prompt.startsWith('/AUDIT') ? '/project:Audit_tests src/tests' : prompt }]);
+  }
+});
+
+test('Claude discovery uses the same project settings and MCP scope as execution', async () => {
+  let options: Parameters<typeof query>[0]['options'];
+  const fake = commandQuery([], []);
+  const executor = new ClaudeAgentExecutor({ query: ((args) => {
+    options = args.options;
+    return fake(args);
+  }) as typeof query });
+  await executor.commands({ cwd: '/checkout', permissionMode: 'auto' });
+  assert.equal(options?.cwd, '/checkout');
+  assert.deepEqual(options?.settingSources, ['user', 'project', 'local']);
 });

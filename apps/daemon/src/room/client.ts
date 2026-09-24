@@ -6,6 +6,7 @@ import { WebSocket } from 'ws';
 import {
   HarnessRequestSchema,
   type AgentCommandOption,
+  type AgentCommandContext,
   computerAvailability,
   type ComputerRuntime,
   type ProviderHealth,
@@ -146,7 +147,7 @@ export interface DispatchDeps {
   runtime?: () => ComputerRuntime;
   controls?: AgentControls;
   models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
-  commands?: (provider: AgentProvider) => Promise<AgentCommandOption[]>;
+  commands?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<AgentCommandOption[]>;
   harness: LucidHarness;
   askContext: (query?: string) => Promise<AskContext>;
   briefingContext: () => Promise<BriefingContext>;
@@ -446,7 +447,7 @@ export async function dispatchRequest(
         kind: 'commands',
         requestId: req.id,
         provider: req.provider,
-        commands: await deps.commands(req.provider),
+        commands: await deps.commands(req.provider, req.context),
       });
     } catch (error) {
       send({
@@ -892,7 +893,7 @@ export interface RoomClientOptions {
   onProviderHealth?: (listener: () => void) => () => void;
   controls?: AgentControls;
   models?: (provider: AgentProvider) => Promise<ExecutorModel[]>;
-  commands?: (provider: AgentProvider) => Promise<AgentCommandOption[]>;
+  commands?: (provider: AgentProvider, context?: AgentCommandContext) => Promise<AgentCommandOption[]>;
   config: DaemonConfig;
   harness: LucidHarness;
   vault: Vault;

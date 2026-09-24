@@ -48,6 +48,7 @@ import { SpeechService } from './speech/service.js';
 import { FluidAudioEngine } from './speech/fluidAudio.js';
 import { createSessionJournalSource } from './room/journalSource.js';
 import { TurnLogStore } from './turnLog.js';
+import { commandContext } from './coding/commandContext.js';
 import { runCodeTurn } from './coding/runCodeTurn.js';
 import { runConductTurn } from './coding/conduct.js';
 import { cloneRepo } from './coding/cloneRepo.js';
@@ -381,7 +382,10 @@ async function main(): Promise<void> {
     harness,
     controls,
     models: (provider) => providers[provider].models(),
-    commands: (provider) => providers[provider].commands(),
+    commands: (provider, context) => providers[provider].commands({
+      ...commandContext(context, config),
+      mcp: context ? codingMcp : mcp,
+    }),
     providerHealth: () => ({
       claude: providers.claude.health(),
       codex: providers.codex.health(),

@@ -723,3 +723,24 @@ test('slash commands bypass coding instructions and do not commit unrelated work
     rmSync(baseDir, { recursive: true, force: true });
   }
 });
+
+
+test('a slash skill keeps code results and recovery snapshots while preserving dispatch syntax', async () => {
+  const repo = initRepo();
+  try {
+    const sent: any[] = [];
+    const executor = writingExecutor('skill.txt', 'from a skill\n');
+    const original = executor.runStream!.bind(executor);
+    executor.runStream = async function* (input) {
+      assert.equal(input.userPrompt, '/project:fix tests');
+      assert.match(input.systemPrompt!, /Local git commits are authorized/);
+      yield* original(input);
+    };
+    await runCodeTurn({ id: UUID, repoId: 'osm', mode: 'in-place', resume: 's', prompt: '/project:fix tests' }, {
+      repos: [{ id: 'osm', path: repo } as any], executor, allowInPlace: true,
+      send: (o) => sent.push(o),
+    });
+    assert.match(sent.find(m => m.type === 'code_result')?.diff, /skill.txt/);
+    assert.equal(execFileSync('git', ['show', 'refs/lucid/turns/osm:skill.txt'], { cwd: repo, encoding: 'utf8' }), 'from a skill\n');
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});

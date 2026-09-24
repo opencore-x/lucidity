@@ -1223,12 +1223,13 @@ test('command discovery returns the selected provider catalog and surfaces failu
   const commands = [
     { name: 'compact', description: 'Compact', argumentHint: '' },
   ];
-  deps.commands = async (provider) => {
+  deps.commands = async (provider, context) => {
     assert.equal(provider, 'codex');
+    assert.deepEqual(context, { repoId: 'project', workerId: 'worker', mode: 'worktree' });
     return commands;
   };
   await dispatchRequest(
-    JSON.stringify({ id: rid(900), kind: 'commands', provider: 'codex' }),
+    JSON.stringify({ id: rid(900), kind: 'commands', provider: 'codex', context: { repoId: 'project', workerId: 'worker', mode: 'worktree' } }),
     deps,
   );
   assert.deepEqual(sent, [

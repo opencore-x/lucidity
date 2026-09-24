@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseAgentCommand } from '@lucidity/shared';
-import { commandDraftProblem } from './agentCommands';
+import { agentCommandHints, agentCommandCompletion, commandDraftProblem } from './agentCommands';
 
 const ready = {
   enabled: true,
@@ -44,6 +44,41 @@ test('Claude aliases and compaction instructions follow the advertised catalog',
   assert.equal(commandDraftProblem('/reset', { ...ready, commands }), undefined);
   assert.equal(
     commandDraftProblem('/compact preserve pending work', { ...ready, commands }),
+    undefined
+  );
+});
+
+test('slash hints filter names and aliases without intercepting arguments or paths', () => {
+  const commands = [
+    { name: 'compact', description: 'Free context', argumentHint: 'instructions' },
+    { name: 'clear', description: 'Reset', argumentHint: '', aliases: ['new'] },
+    {
+      name: 'project:Audit_tests',
+      description: 'Audit',
+      argumentHint: '<scope>',
+      aliases: ['audit'],
+    },
+  ];
+  assert.equal(agentCommandHints('/', commands)?.length, 3);
+  assert.deepEqual(
+    agentCommandHints('/NE', commands)?.map((c) => c.name),
+    ['clear']
+  );
+  assert.deepEqual(
+    agentCommandHints(' /project:A', commands)?.map((c) => c.name),
+    ['project:Audit_tests']
+  );
+  assert.deepEqual(agentCommandHints('/missing', commands), []);
+  for (const text of ['ordinary /text', '/compact keep tests', '/Users/name/project', '/clear '])
+    assert.equal(agentCommandHints(text, commands), null);
+  assert.equal(agentCommandCompletion('AUDIT', commands), '/project:Audit_tests ');
+  assert.equal(agentCommandCompletion('clear', commands), '/clear');
+  assert.equal(commandDraftProblem('/project:Audit_tests src', { ...ready, commands }), undefined);
+  assert.equal(
+    commandDraftProblem('/verify the changes', {
+      ...ready,
+      commands: [{ name: 'verify', description: '', argumentHint: '', acceptsArguments: true }],
+    }),
     undefined
   );
 });

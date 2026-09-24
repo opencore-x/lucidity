@@ -1142,13 +1142,13 @@ export class LucidRoomClient {
     );
   }
 
-  listCommands(provider: 'claude' | 'codex'): Promise<AgentCommandOption[]> {
+  listCommands(provider: 'claude' | 'codex', context?: import('@lucidity/shared').AgentCommandContext): Promise<AgentCommandOption[]> {
     const available = this.availability('commands', provider);
     if (this.status !== 'open' || !available.canSend)
       return Promise.reject(new Error(available.detail || 'Connect to Lucid to load commands.'));
     return new Promise((resolve, reject) => {
       this.enqueue(
-        { kind: 'commands', provider },
+        { kind: 'commands', provider, ...(context ? { context } : {}) },
         {
           onDelta: () => {},
           onDone: () => {},

@@ -166,6 +166,10 @@ export async function runCodeTurn(
   const idleMs = deps.idleMs ?? STREAM_IDLE_MS;
   const mode: WorkspaceMode = req.mode ?? 'worktree';
   const command = parseAgentCommand(req.prompt);
+  // Skills are real coding turns. Only conversation controls skip file-result handling.
+  const maintenance = command && [
+    'compact', 'clear', 'reset', 'new', 'context', 'usage', 'cost', 'stats', 'status', 'rename', 'name',
+  ].includes(command.name);
   if (command && !req.resume) {
     send({
       type: 'error',
@@ -275,7 +279,7 @@ export async function runCodeTurn(
         phase: ev.phase,
       });
     } else if (ev.type === 'done') {
-      if (command) {
+      if (maintenance) {
         send({ ...ev, requestId: req.id });
         return;
       }
@@ -330,6 +334,7 @@ export async function runCodeTurn(
         ws.mode === 'in-place' && !command
           ? `${IN_PLACE_CODING_WORKFLOW}\n\nUser request:\n${req.prompt}`
           : req.prompt,
+      ...(command && ws.mode === 'in-place' ? { systemPrompt: IN_PLACE_CODING_WORKFLOW } : {}),
       requestId: req.id,
       onApproval: deps.onApproval,
       images: req.images,

@@ -454,6 +454,11 @@ export const ModelsRequestSchema = HarnessRequestBase.extend({
 export const CommandsRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('commands'),
   provider: AgentProviderSchema,
+  context: z.object({
+    repoId: z.string().min(1),
+    mode: z.enum(['worktree', 'in-place']).optional(),
+    workerId: z.string().min(1).optional(),
+  }).optional(),
 });
 
 // Read the daemon's current config for the Daemon Settings screen.
@@ -761,6 +766,7 @@ export const CommandsResponseSchema = HarnessResponseBase.extend({
       name: z.string(),
       description: z.string(),
       argumentHint: z.string(),
+      acceptsArguments: z.boolean().optional(),
       aliases: z.array(z.string()).optional(),
       clearsContext: z.boolean().optional(),
     }),
