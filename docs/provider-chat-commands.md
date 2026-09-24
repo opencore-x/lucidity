@@ -7,17 +7,24 @@ the draft without submitting it. The catalog follows the conversation's provider
 when the default provider changes. Send commands after the active response has
 finished; offline, unavailable, or unsupported commands stay editable as drafts.
 
-| Provider | Commands exposed in Lucidity                                           |
-| -------- | ---------------------------------------------------------------------- |
-| Codex    | `/compact`                                                             |
-| Claude   | SDK-discovered built-ins, bundled skills, project/user commands, plugin skills and MCP prompts |
+| Provider | Commands exposed in Lucidity                                                                                    |
+| -------- | --------------------------------------------------------------------------------------------------------------- |
+| Codex    | `/compact`, `/new` (alias `/clear`), `/status`, `/rename`; coding workspaces also offer `/review` and `/skills` |
+| Claude   | SDK-discovered built-ins, bundled skills, project/user commands, plugin skills and MCP prompts                  |
 
 Claude's catalog is discovered with the conversation workspace's settings and MCP
 scope. Namespaced commands and SDK aliases are supported, and arguments are passed
 through to the SDK, including commands without a published argument hint. Claude's
 `/compact` accepts optional summarization instructions. Codex's compact
-operation accepts no arguments. `/clear` asks for confirmation, keeps the visible
-transcript, and records the SDK's new session ID for subsequent messages.
+operation accepts no arguments. Codex uses explicit app-server operations for its controls; it
+does not pass terminal commands to the model. `/review` reviews uncommitted changes
+by default, or accepts custom review instructions. `/skills` lists enabled workspace
+skills, and `/status` reports model, effort, workspace and account usage windows.
+`/rename` updates the provider thread title. `/new` and its `/clear` alias ask for
+confirmation and keep the visible transcript. Codex records a durable reset marker
+until the next message creates a persisted provider thread; status checks preserve
+that marker. Rename becomes available after that first message. Claude's `/clear`
+records the SDK's new session ID immediately.
 
 Command discovery uses the additive `commands` computer feature and request/reply
 kind. Update the daemon and mobile JavaScript together. The relay also permits

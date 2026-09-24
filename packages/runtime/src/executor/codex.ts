@@ -1,5 +1,10 @@
-import { parseAgentCommand, type AgentCommandOption } from '@lucidity/shared';
+import {
+  parseAgentCommand,
+  findAgentCommand,
+  type AgentCommandOption,
+} from '@lucidity/shared';
 import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import {
   CodexRpc,
   initializeCodex,
@@ -20,6 +25,16 @@ import type { TurnStartParams } from './codexProtocol/v2/TurnStartParams.js';
 import type { TurnSteerParams } from './codexProtocol/v2/TurnSteerParams.js';
 import type { ModelListResponse } from './codexProtocol/v2/ModelListResponse.js';
 import type { UserInput } from './codexProtocol/v2/UserInput.js';
+import type { ReviewStartParams } from './codexProtocol/v2/ReviewStartParams.js';
+import type { ThreadSetNameParams } from './codexProtocol/v2/ThreadSetNameParams.js';
+import type { GetAccountRateLimitsResponse } from './codexProtocol/v2/GetAccountRateLimitsResponse.js';
+import type { SkillsListResponse } from './codexProtocol/v2/SkillsListResponse.js';
+
+// App-server does not persist an empty thread until its first turn. Keep a durable
+// reset marker in Lucidity's provider session envelope until that turn starts.
+const EMPTY_SESSION_PREFIX = 'lucidity-codex-empty:';
+const isEmptySession = (id?: string) =>
+  id?.startsWith(EMPTY_SESSION_PREFIX) ?? false;
 
 function userInput(
   input: Pick<ExecutorRunInput, 'userPrompt' | 'images'>,
@@ -56,7 +71,10 @@ export function codexRunConfig(
     'features.code_mode_only': false,
     'features.skill_mcp_dependency_install': false,
     'features.workspace_dependencies': false,
-    'features.hooks': !!input.permissionMode && input.permissionMode !== 'plan' && !input.noTools,
+    'features.hooks':
+      !!input.permissionMode &&
+      input.permissionMode !== 'plan' &&
+      !input.noTools,
     model_provider: 'openai',
   };
   // config/read expands optional fields to null; those cannot round-trip to TOML.
@@ -192,13 +210,48 @@ export class CodexExecutor implements AgentExecutor {
     }
   }
 
-  async commands(): Promise<AgentCommandOption[]> {
+  async commands(
+    input: Pick<ExecutorRunInput, 'cwd' | 'permissionMode'> = {},
+  ): Promise<AgentCommandOption[]> {
     return [
       {
         name: 'compact',
         description: 'Summarize older messages to free up context.',
         argumentHint: '',
       },
+      {
+        name: 'new',
+        aliases: ['clear'],
+        description:
+          'Start fresh context while keeping earlier messages visible.',
+        argumentHint: '',
+        clearsContext: true,
+      },
+      {
+        name: 'status',
+        description: 'Show the model, workspace and account limits.',
+        argumentHint: '',
+      },
+      {
+        name: 'rename',
+        description: 'Rename the provider conversation.',
+        argumentHint: '<name>',
+      },
+      ...(input.cwd && input.permissionMode
+        ? [
+            {
+              name: 'review',
+              description:
+                'Review uncommitted changes or give review instructions.',
+              argumentHint: '[instructions]',
+            },
+            {
+              name: 'skills',
+              description: 'List skills available in this workspace.',
+              argumentHint: '',
+            },
+          ]
+        : []),
     ];
   }
 
@@ -211,19 +264,52 @@ export class CodexExecutor implements AgentExecutor {
   async *runStream(
     input: ExecutorRunInput,
   ): AsyncIterable<ExecutorStreamEvent> {
-    const command = parseAgentCommand(input.userPrompt);
+    if (input.signal?.aborted) throw abortError();
+    let command = parseAgentCommand(input.userPrompt);
     if (command) {
-      if (command.name !== 'compact')
+      const supported = findAgentCommand(
+        await this.commands(input),
+        command.name,
+      );
+      if (!supported)
         throw new Error(
           `/${command.name} is not supported by Codex in Lucidity.`,
         );
       if (!input.resume)
-        throw new Error('Start a conversation before using /compact.');
-      if (command.arguments || input.images?.length)
+        throw new Error('Start a conversation before using commands.');
+      if (
+        (!supported.argumentHint && command.arguments) ||
+        input.images?.length
+      )
         throw new Error(
-          '/compact does not accept arguments or images with Codex.',
+          `/${supported.name} does not accept ${input.images?.length ? 'images' : 'arguments'} with Codex.`,
         );
+      if (supported.name === 'rename' && !command.arguments)
+        throw new Error('Enter a name after /rename.');
+      command = { ...command, name: supported.name };
     }
+    if (command?.name === 'new') {
+      const sessionId = `${EMPTY_SESSION_PREFIX}${randomUUID()}`;
+      yield { type: 'session', sessionId };
+      yield {
+        type: 'done',
+        text: 'Context cleared. Earlier messages remain visible here.',
+        sessionId,
+      };
+      return;
+    }
+    if (isEmptySession(input.resume) && command?.name === 'compact') {
+      yield {
+        type: 'done',
+        text: 'Not enough messages to compact.',
+        sessionId: input.resume,
+      };
+      return;
+    }
+    if (isEmptySession(input.resume) && command?.name === 'rename')
+      throw new Error(
+        'Send a message in the new conversation before renaming it.',
+      );
     let threadId = '';
     let turnId = '';
     let ended = false;
@@ -330,28 +416,111 @@ export class CodexExecutor implements AgentExecutor {
         developerInstructions: input.systemPrompt,
         config: codexRunConfig(input, inherited.config),
       };
-      const thread = input.resume
-        ? await rpc.request<{ thread: { id: string } }>('thread/resume', {
-            ...params,
-            threadId: input.resume,
-          } satisfies ThreadResumeParams)
-        : await rpc.request<{ thread: { id: string } }>('thread/start', params);
+      type ThreadInfo = {
+        thread: { id: string };
+        model?: string;
+        reasoningEffort?: string | null;
+        cwd?: string;
+      };
+      const thread =
+        input.resume && !isEmptySession(input.resume)
+          ? await rpc.request<ThreadInfo>('thread/resume', {
+              ...params,
+              threadId: input.resume,
+            } satisfies ThreadResumeParams)
+          : await rpc.request<ThreadInfo>('thread/start', params);
       threadId = thread.thread.id;
+      const sessionId =
+        isEmptySession(input.resume) &&
+        command &&
+        ['status', 'skills'].includes(command.name)
+          ? input.resume!
+          : threadId;
       // Publish affinity before tools run, so an interrupted first turn can resume safely.
-      yield { type: 'session', sessionId: threadId };
+      yield { type: 'session', sessionId };
+      // These controls finish with their RPC response and never start an inference turn.
+      if (command && ['status', 'rename', 'skills'].includes(command.name)) {
+        yield { type: 'tool_call', name: `/${command.name}`, phase: 'start' };
+        let text = '';
+        if (command.name === 'rename') {
+          await rpc.request('thread/name/set', {
+            threadId,
+            name: command.arguments,
+          } satisfies ThreadSetNameParams);
+          text = `Conversation renamed to ${command.arguments}.`;
+        }
+        if (command.name === 'status') {
+          const limits = await rpc.request<GetAccountRateLimitsResponse>(
+            'account/rateLimits/read',
+            {},
+          );
+          const buckets = limits.rateLimitsByLimitId
+            ? Object.values(limits.rateLimitsByLimitId).filter(Boolean)
+            : [limits.rateLimits];
+          text = [
+            `Model: ${thread.model ?? input.model ?? 'Provider default'}`,
+            `Effort: ${input.effort ?? thread.reasoningEffort ?? 'Provider default'}`,
+            `Workspace: ${thread.cwd ?? input.cwd ?? 'Default'}`,
+            ...buckets.flatMap((bucket) =>
+              [bucket?.primary, bucket?.secondary].flatMap((window) =>
+                window
+                  ? [
+                      `${bucket?.limitName ?? 'Usage'} (${window.windowDurationMins ? `${window.windowDurationMins} min` : 'window'}): ${window.usedPercent}% used${window.resetsAt ? `; resets ${new Date(window.resetsAt * 1000).toISOString()}` : ''}`,
+                    ]
+                  : [],
+              ),
+            ),
+          ].join('\n');
+        }
+        if (command.name === 'skills') {
+          const result = await rpc.request<SkillsListResponse>('skills/list', {
+            cwds: [input.cwd!],
+            forceReload: true,
+          });
+          text =
+            result.data
+              .flatMap((entry) => [
+                ...entry.skills
+                  .filter((skill) => skill.enabled)
+                  .map((skill) => `- $${skill.name}: ${skill.description}`),
+                ...entry.errors.map(
+                  (error) => `Could not load skill: ${error.message}`,
+                ),
+              ])
+              .join('\n') || 'No skills are available in this workspace.';
+        }
+        owner.check();
+        ended = true;
+        yield { type: 'tool_call', name: `/${command.name}`, phase: 'end' };
+        yield { type: 'done', text, sessionId };
+        return;
+      }
       const start: TurnStartParams = {
         threadId,
         input: userInput(input),
         model: input.model,
         effort: input.effort as TurnStartParams['effort'],
       };
-      if (command) {
+      if (command?.name === 'compact') {
         yield {
           type: 'tool_call',
           name: 'Compact conversation',
           phase: 'start',
         };
         await rpc.request('thread/compact/start', { threadId });
+      } else if (command?.name === 'review') {
+        yield { type: 'tool_call', name: '/review', phase: 'start' };
+        const review = await rpc.request<{ turn: { id: string } }>(
+          'review/start',
+          {
+            threadId,
+            delivery: 'inline',
+            target: command.arguments
+              ? { type: 'custom', instructions: command.arguments }
+              : { type: 'uncommittedChanges' },
+          } satisfies ReviewStartParams,
+        );
+        turnId = review.turn.id;
       } else {
         const turn = await rpc.request<{ turn: { id: string } }>(
           'turn/start',
@@ -386,7 +555,13 @@ export class CodexExecutor implements AgentExecutor {
             phase?: string;
             tool?: string;
             server?: string;
+            review?: string;
           };
+          if (
+            item.type === 'exitedReviewMode' &&
+            event.method === 'item/completed'
+          )
+            finalText = item.review ?? finalText;
           if (
             item.type === 'agentMessage' &&
             event.method === 'item/completed' &&
@@ -431,14 +606,18 @@ export class CodexExecutor implements AgentExecutor {
           if (command)
             yield {
               type: 'tool_call',
-              name: 'Compact conversation',
+              name:
+                command.name === 'compact'
+                  ? 'Compact conversation'
+                  : `/${command.name}`,
               phase: 'end',
             };
           yield {
             type: 'done',
-            text: command
-              ? 'Conversation compacted. You can continue here.'
-              : (finalText || streamedText).trim(),
+            text:
+              command?.name === 'compact'
+                ? 'Conversation compacted. You can continue here.'
+                : (finalText || streamedText).trim(),
             sessionId: threadId,
           };
           return;

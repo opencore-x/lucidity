@@ -24,6 +24,10 @@ const roots = [
   'TurnInterruptParams',
   'ModelListResponse',
   'AgentMessageDeltaNotification',
+  'ReviewStartParams',
+  'ThreadSetNameParams',
+  'GetAccountRateLimitsResponse',
+  'SkillsListResponse',
 ];
 const check = process.argv.includes('--check');
 const seen = new Set();

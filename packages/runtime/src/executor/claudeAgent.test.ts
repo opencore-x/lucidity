@@ -557,3 +557,14 @@ test('Claude discovery uses the same project settings and MCP scope as execution
   assert.equal(options?.cwd, '/checkout');
   assert.deepEqual(options?.settingSources, ['user', 'project', 'local']);
 });
+
+test('Claude command failures retain their reason and silent successes have a receipt', async () => {
+  const failed = new ClaudeAgentExecutor({ query: commandQuery([
+    { type: 'result', subtype: 'error_max_turns', is_error: true, errors: ['Review reached its turn limit.'], session_id: 's' },
+  ], []) });
+  await assert.rejects(failed.run({ userPrompt: '/verify', resume: 's' }), /Review reached its turn limit/);
+  const silent = new ClaudeAgentExecutor({ query: commandQuery([
+    { type: 'result', subtype: 'success', is_error: false, result: '', session_id: 's' },
+  ], []) });
+  assert.equal((await silent.run({ userPrompt: '/verify', resume: 's' })).text, '/verify completed.');
+});

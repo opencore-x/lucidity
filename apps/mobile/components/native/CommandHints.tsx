@@ -19,7 +19,7 @@ export type CommandHintsProps = {
 /** Lives inside the composer so its width and keyboard position always match. */
 export function CommandHints({ commands, message, onSelect, onRetry }: CommandHintsProps) {
   return (
-    <VStack spacing={4} alignment="leading" modifiers={[frame({ maxWidth: Infinity })]}>
+    <VStack spacing={4} alignment="leading" modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
       <Text modifiers={[font({ size: 12, weight: 'semibold' }), foregroundStyle('#8E8E93')]}>
         Commands
       </Text>

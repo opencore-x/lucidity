@@ -401,6 +401,10 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         } else if (event.type === 'result') {
           if (event.subtype !== 'success' || event.is_error) {
             throw new Error(
+              (command &&
+                (event.subtype === 'success'
+                  ? event.result
+                  : event.errors.join('\n'))) ||
               `Claude could not complete the turn (${event.subtype}). Check subscription access and usage limits.`,
             );
           }
@@ -419,7 +423,9 @@ export class ClaudeAgentExecutor implements AgentExecutor {
                 ? 'Conversation compacted. You can continue here.'
                 : cleared
                   ? 'Context cleared. Earlier messages remain in this chat, but future replies start with empty context.'
-                  : ''),
+                  : command
+                    ? `/${commandName} completed.`
+                    : ''),
             sessionId: event.session_id,
             costUsd: event.total_cost_usd,
           };
