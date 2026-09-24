@@ -78,6 +78,12 @@ test('#project matches names and keys, longest first, and #12 stays a task refer
   assert.deepEqual(school.map((t) => t.kind), ['project']);
 });
 
+test('a project named exactly what was typed beats another project\'s key', () => {
+  const clash = [{ id: 'p-ops', name: 'Ops', key: null }, { id: 'p-operations', name: 'Operations', key: 'OPS' }];
+  const [token] = parse('Rotate keys #Ops', WED_EVENING, { projects: clash });
+  assert.equal(token?.kind === 'project' && token.projectId, 'p-ops');
+});
+
 test('keep-as-text dismissals are respected per phrase', () => {
   const tokens = parse('Walk Sunday at 6 pm #health');
   const ignore = tokens.map((t) => t.key);

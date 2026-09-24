@@ -91,26 +91,27 @@ function validDate(d: CalendarDate): boolean {
 
 const minutesOf = (t: ClockTime) => t.hour * 60 + t.minute;
 
-/** `#Name` or `#KEY`, longest name first, ending at a word boundary. */
+/** `#Name` or `#KEY`, ending at a word boundary. Any name beats any key, then longest first. */
 function findProject(text: string, projects: QuickAddProject[], ignore: ReadonlySet<string>) {
-  const byLength = [...projects].sort((a, b) => b.name.length - a.name.length);
+  const labels = [
+    ...[...projects].sort((a, b) => b.name.length - a.name.length).map((project) => ({ project, label: project.name })),
+    ...projects.map((project) => ({ project, label: project.key ?? '' })),
+  ].filter(({ label }) => label.trim());
   for (let i = text.indexOf('#'); i !== -1; i = text.indexOf('#', i + 1)) {
     if (i > 0 && !/[\s(]/.test(text[i - 1]!)) continue;
     const rest = text.slice(i + 1);
     if (/^\d/.test(rest)) continue;
     const lower = rest.toLowerCase();
-    for (const project of byLength) {
-      for (const label of [project.name, project.key].filter((l): l is string => !!l?.trim())) {
-        const candidate = label.toLowerCase();
-        if (!lower.startsWith(candidate)) continue;
-        const after = rest[candidate.length];
-        if (after !== undefined && !/[\s.,;:!?)]/.test(after)) continue;
-        const token: QuickAddProjectToken = {
-          kind: 'project', key: `project:${candidate}`, start: i, end: i + 1 + candidate.length,
-          text: text.slice(i, i + 1 + candidate.length), projectId: project.id, name: project.name,
-        };
-        if (!ignore.has(token.key)) return token;
-      }
+    for (const { project, label } of labels) {
+      const candidate = label.toLowerCase();
+      if (!lower.startsWith(candidate)) continue;
+      const after = rest[candidate.length];
+      if (after !== undefined && !/[\s.,;:!?)]/.test(after)) continue;
+      const token: QuickAddProjectToken = {
+        kind: 'project', key: `project:${candidate}`, start: i, end: i + 1 + candidate.length,
+        text: text.slice(i, i + 1 + candidate.length), projectId: project.id, name: project.name,
+      };
+      if (!ignore.has(token.key)) return token;
     }
   }
   return null;
