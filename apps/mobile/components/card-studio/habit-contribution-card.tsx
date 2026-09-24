@@ -11,6 +11,12 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
 import { Check, FlipHorizontal2, Info, Plus } from 'lucide-react-native';
 import {
@@ -132,6 +138,47 @@ function IconButton({
     </Pressable>
   );
 }
+/** Both labels share one measured footprint; a check-in only fades the text, never the capsule. */
+function CheckInLabel({ checked, compact }: { checked: boolean; compact: boolean }) {
+  const reduceMotion = useReducedMotion();
+  const progress = useSharedValue(checked ? 1 : 0);
+  React.useEffect(() => {
+    progress.set(withTiming(checked ? 1 : 0, { duration: reduceMotion ? 0 : 160 }));
+  }, [checked, progress, reduceMotion]);
+  const markStyle = useAnimatedStyle(() => ({ opacity: 1 - progress.get() }));
+  const markedStyle = useAnimatedStyle(() => ({ opacity: progress.get() }));
+  const marked = compact ? 'Marked' : 'Marked today';
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={{ flexShrink: 1 }}>
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.6}
+        style={[styles.primaryLabel, { opacity: 0 }]}>
+        {marked}
+      </Text>
+      <Animated.Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.6}
+        style={[styles.primaryLabel, StyleSheet.absoluteFill, markStyle]}>
+        {compact ? 'Mark' : 'Mark today'}
+      </Animated.Text>
+      <Animated.Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.6}
+        style={[styles.primaryLabel, StyleSheet.absoluteFill, markedStyle]}>
+        {marked}
+      </Animated.Text>
+    </View>
+  );
+}
+
 function Footer({
   palette,
   label,
@@ -155,7 +202,7 @@ function Footer({
   onInfo: () => void;
   checked?: boolean;
 }) {
-  const ink = checked && !editing ? palette.accent : palette.onAccent;
+  const ink = '#1C1C1E';
   const checkInAction = !editing && checked !== undefined;
   const { fontScale } = useWindowDimensions();
   const compactLabel = editing
@@ -176,7 +223,7 @@ function Footer({
           checkInAction && checked ? 'Tap again to clear today’s check-in.' : undefined
         }
         accessibilityState={{
-          disabled: !!disabled,
+          disabled: !!(disabled || busy),
           busy: !!busy,
           ...(checkInAction ? { selected: checked } : {}),
         }}
@@ -185,26 +232,33 @@ function Footer({
         style={({ pressed }) => [
           styles.primary,
           {
-            backgroundColor: checked && !editing ? palette.tint : palette.accent,
+            backgroundColor: '#FFFFFF',
             opacity: disabled ? 0.45 : pressed ? 0.7 : 1,
           },
         ]}>
-        {busy ? (
-          <ActivityIndicator color={ink} />
+        {checkInAction ? (
+          <CheckInLabel checked={!!checked} compact={fontScale > 1.5} />
         ) : (
-          <>
-            <Copy
-              palette={palette}
-              size={14}
-              bold
-              style={{ color: ink, flexShrink: 1, textAlign: 'center' }}>
-              {fontScale > 1.5 ? compactLabel : label}
-            </Copy>
-            {!editing &&
-              (checkInAction ? <Check size={16} color={ink} /> : <Plus size={16} color={ink} />)}
-          </>
+          <Text numberOfLines={2} style={styles.primaryLabel}>
+            {fontScale > 1.5 ? compactLabel : label}
+          </Text>
         )}
+        <View
+          style={styles.primaryIcon}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants">
+          {busy ? (
+            <ActivityIndicator size="small" color={ink} />
+          ) : !editing ? (
+            checkInAction ? (
+              <Check size={17} color={ink} />
+            ) : (
+              <Plus size={17} color={ink} />
+            )
+          ) : null}
+        </View>
       </Pressable>
+      <View style={{ flex: 1 }} />
       {onFlip && (
         <IconButton
           label={editing ? 'Show habit contributions' : 'Edit this habit'}
@@ -622,15 +676,23 @@ const styles = StyleSheet.create({
   footer: { flexDirection: 'row', alignItems: 'center', gap: 12, flexShrink: 0 },
   primary: {
     minHeight: 48,
-    borderRadius: 28,
+    borderRadius: 30,
     paddingVertical: 12,
-    paddingHorizontal: 12,
-    flex: 1,
+    paddingHorizontal: 20,
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 10,
   },
+  primaryLabel: {
+    fontFamily: FONTS.semibold,
+    fontSize: 15,
+    color: '#1C1C1E',
+    textAlign: 'center',
+    flexShrink: 1,
+  },
+  primaryIcon: { width: 20, height: 20, alignItems: 'center', justifyContent: 'center' },
   iconButton: { width: 44, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   input: { minHeight: 48, borderRadius: 12, padding: 14, fontSize: 15, fontFamily: FONTS.regular },
 });
