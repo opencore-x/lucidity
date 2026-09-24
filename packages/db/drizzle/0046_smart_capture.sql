@@ -202,17 +202,27 @@ BEGIN
   RETURN NEXT j;
 END $$;
 --> statement-breakpoint
-CREATE FUNCTION defer_task_capture(jid uuid, claim_token uuid, failure text) RETURNS void LANGUAGE plpgsql AS $$
-DECLARE delay_seconds integer; failures_so_far integer;
+-- Circuit state is independent of whether the failed request is safe to replay.
+-- Network/5xx failures remain terminal, but must not drain untouched captures.
+CREATE FUNCTION pause_capture_service(failure text) RETURNS timestamptz LANGUAGE plpgsql AS $$
+DECLARE delay_seconds integer; failures_so_far integer; resume_at timestamptz;
 BEGIN
   PERFORM pg_advisory_xact_lock(55457);
   UPDATE capture_service_state SET failures = least(failures + 1, 8) WHERE id = 'jev'
     RETURNING failures INTO failures_so_far;
   delay_seconds := least(3600, (CASE WHEN failure IN ('authentication', 'billing') THEN 900 ELSE 30 END)
     * power(2, greatest(0, failures_so_far - 1)))::integer;
-  UPDATE capture_service_state SET paused_until = now() + make_interval(secs => delay_seconds) WHERE id = 'jev';
+  UPDATE capture_service_state SET paused_until = greatest(paused_until, now() + make_interval(secs => delay_seconds))
+    WHERE id = 'jev' RETURNING paused_until INTO resume_at;
+  RETURN resume_at;
+END $$;
+--> statement-breakpoint
+CREATE FUNCTION defer_task_capture(jid uuid, claim_token uuid, failure text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE resume_at timestamptz;
+BEGIN
+  resume_at := pause_capture_service(failure);
   UPDATE capture_jobs SET status = 'pending', charged = false, token = NULL, lease_until = NULL,
-    reason = failure, available_at = now() + make_interval(secs => delay_seconds)
+    reason = failure, available_at = resume_at
     WHERE id = jid AND token = claim_token AND status = 'processing';
 END $$;
 --> statement-breakpoint

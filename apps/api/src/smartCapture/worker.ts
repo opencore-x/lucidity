@@ -28,6 +28,7 @@ export async function processNextCapture(options: {
   if (!job || job.status !== 'processing' || !job.taskId || !job.token) return true;
   const token = job.token;
   let providerStarted = false;
+  const pauseService = (reason: string) => db.execute(sql`select pause_capture_service(${reason})`);
   const finishFailure = async (reason: string) => {
     await db.update(captureJobs).set({ status: 'failed', reason, charged: providerStarted,
       finishedAt: new Date(), token: null }).where(and(eq(captureJobs.id, id),
@@ -88,7 +89,14 @@ export async function processNextCapture(options: {
       await db.execute(sql`select defer_task_capture(${id}::uuid, ${token}::uuid, ${result.reason})`);
       return false;
     }
-    if (result.ok) await db.update(captureServiceState).set({ failures: 0 }).where(eq(captureServiceState.id, 'jev'));
+    const outage = !result.ok && ['unavailable', 'timeout', 'invalid_response'].includes(result.reason);
+    // Do not replay an uncertain/billed request. Pause all replicas before
+    // finishing this job so the rest of the queue survives a provider outage.
+    if (outage) await pauseService(result.reason);
+    if (result.ok) await db.update(captureServiceState).set({ failures: 0 }).where(and(
+      eq(captureServiceState.id, 'jev'),
+      sql`(${captureServiceState.pausedUntil} IS NULL OR ${captureServiceState.pausedUntil} <= now())`,
+    ));
     if (suggestions?.date) {
       const date = suggestions.date;
       const today = new Intl.DateTimeFormat('en-CA', { timeZone: date.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
@@ -115,9 +123,14 @@ export async function processNextCapture(options: {
       FROM tasks t WHERE j.id = ${id}::uuid AND j.token = ${token}::uuid
         AND j.status = 'processing' AND t.id = j.task_id
     `);
+    if (outage) return false;
   } catch {
     // No raw provider exceptions, task text, SQL bindings, or credentials in logs.
     await finishFailure('processing_failed');
+    if (providerStarted && !options.signal?.aborted) {
+      await pauseService('processing_failed');
+      return false;
+    }
   }
   return true;
 }

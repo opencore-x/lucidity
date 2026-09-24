@@ -2,6 +2,8 @@ import { before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { uuidv7 } from 'uuidv7';
 import { Hono } from 'hono';
+import { JevDecisionClient } from '@lucidity/decisions';
+import { createCaptureContext } from '@lucidity/shared';
 import type { DecisionClient, DecisionQuestion, DecisionRequest, DecisionResult, AnswerFor } from '@lucidity/decisions';
 import { ALICE, BOB, CAROL, as, hasDb, setTestEnv, resetDatabase } from '../test/harness.js';
 
@@ -184,7 +186,10 @@ describe('backend smart capture with real migrations', { skip: !hasDb && 'set TE
   test('resolved failures release user allowance, while the daily provider fuse counts attempts', async () => {
     await grant({ monthlyLimit: 1 }); await create(); fail = 'unavailable'; await work(1);
     assert.equal((await jobs())[0]?.charged, false);
-    fail = false; await create(); await work(1);
+    fail = false; await create();
+    // The brief outage pause expires before the daily fuse is evaluated.
+    await db.update(s.captureServiceState).set({ pausedUntil: null });
+    await work(1);
     assert.equal(calls, 1);
     assert.equal((await jobs())[1]?.reason, 'service_limit');
   });
@@ -294,6 +299,78 @@ describe('backend smart capture with real migrations', { skip: !hasDb && 'set TE
     });
   }
 
+
+  for (const failure of ['5xx', 'network', 'timeout', 'invalid_response'] as const) {
+    test(`${failure} leaves one terminal job and pauses the remaining queue without replay`, async () => {
+      await grant();
+      for (let i = 0; i < 5; i++) await create();
+      const broken = new JevDecisionClient({
+        apiKey: 'synthetic-test-key', timeoutMs: 10,
+        fetch: async (_input, init) => {
+          calls++;
+          if (failure === 'network') throw new Error('Synthetic network error');
+          if (failure === 'timeout') return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new Error('Synthetic timeout')), { once: true });
+          });
+          return new Response('{}', { status: failure === '5xx' ? 503 : 200 });
+        },
+      });
+      assert.equal(await processNext({ client: broken, dailyLimit: 100 }), false);
+      await Promise.all(Array.from({ length: 5 }, () => work()));
+      assert.equal(calls, 1);
+      const rows = await jobs();
+      const failed = rows.find(j => j.status === 'failed')!;
+      assert.equal(failed.reason, failure === '5xx' || failure === 'network' ? 'unavailable' : failure);
+      assert.equal(failed.charged, false);
+      assert.equal(rows.filter(j => j.status === 'pending').length, 4);
+      assert.equal((await db.select().from(s.captureAttempts)).length, 1);
+      const [state] = await db.select().from(s.captureServiceState);
+      assert.equal(state!.failures, 1);
+      assert.ok(state!.pausedUntil!.getTime() > Date.now() + 20_000);
+      const poll = await as(app, ALICE)('GET', `/api/tasks/${rows.find(j => j.status === 'pending')!.taskId}/analysis`);
+      assert.ok(poll.body.pollAfterMs > 2000);
+      // Service recovers. Only untouched captures run; the uncertain job is never replayed.
+      await db.update(s.captureServiceState).set({ pausedUntil: null });
+      while (await work()) { /* drain */ }
+      assert.equal(calls, 5);
+      assert.equal((await jobs()).filter(j => j.status === 'ready').length, 4);
+      assert.equal((await jobs()).find(j => j.id === failed.id)?.status, 'failed');
+      assert.equal((await db.select().from(s.captureAttempts)).length, 5);
+    });
+  }
+
+  test('repeated outages back off exponentially without shortening a longer shared pause', async () => {
+    await grant(); await create(); await create(); fail = 'unavailable';
+    await work();
+    await db.update(s.captureServiceState).set({ pausedUntil: null });
+    await work();
+    const [state] = await db.select().from(s.captureServiceState);
+    assert.equal(state!.failures, 2);
+    assert.ok(state!.pausedUntil!.getTime() > Date.now() + 50_000);
+    const tomorrow = new Date(Date.now() + 86_400_000);
+    await db.update(s.captureServiceState).set({ pausedUntil: tomorrow });
+    await db.execute(s.sql`select pause_capture_service('unavailable')`);
+    assert.equal((await db.select().from(s.captureServiceState))[0]!.pausedUntil!.getTime(), tomorrow.getTime());
+  });
+
+  test('a late successful response does not reset a newer outage cooldown', async () => {
+    await grant(); await create();
+    beforeAnswer = async () => { await db.execute(s.sql`select pause_capture_service('unavailable')`); };
+    await work();
+    assert.equal((await db.select().from(s.captureServiceState))[0]!.failures, 1);
+  });
+
+  test('unexpected post-send errors keep the indeterminate reservation and pause the queue', async () => {
+    await grant(); await create(); await create();
+    beforeAnswer = async () => { throw new Error('Synthetic unclassified provider error'); };
+    assert.equal(await work(), false);
+    assert.equal(await work(), false);
+    assert.equal(calls, 1);
+    const rows = await jobs();
+    assert.equal(rows[0]!.reason, 'processing_failed'); assert.equal(rows[0]!.charged, true);
+    assert.equal(rows[1]!.status, 'pending');
+  });
+
   test('the daily cap defers jobs until the next UTC day without skipping them permanently', async () => {
     await grant(); await create(); await create();
     await work(1); await work(1); assert.equal(calls, 1);
@@ -352,6 +429,18 @@ describe('backend smart capture with real migrations', { skip: !hasDb && 'set TE
     assert.equal((await send(input)).status, 404);
     sessionId = 'test_session';
     assert.equal((await send(input)).status, 201);
+  });
+
+  test('app and web Inbox captures get project suggestions while explicit Inbox choices remain locked', async () => {
+    const pid = await project(); await grant();
+    for (const source of ['app', 'web'] as const) {
+      const fromInbox = await create({ projectId: undefined, captureContext: createCaptureContext(source, { projectId: undefined }) });
+      await work();
+      assert.equal((await as(app, ALICE)('GET', `/api/tasks/${fromInbox.id}/analysis`)).body.project?.id, pid);
+      const chosenInbox = await create({ projectId: null, captureContext: createCaptureContext(source, { projectId: null }) });
+      await work();
+      assert.equal((await as(app, ALICE)('GET', `/api/tasks/${chosenInbox.id}/analysis`)).body.project, undefined);
+    }
   });
 
   test('explicit Inbox/no-date choices suppress proposals, and stale queued dates cannot be applied', async () => {
