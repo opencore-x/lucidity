@@ -229,20 +229,32 @@ describe('backend smart capture with real migrations', { skip: !hasDb && 'set TE
     return id;
   };
 
-  test('personal grants exclude company projects, descriptions, and duplicate titles', async () => {
+  test('personal grants offer company project names, never their descriptions or tasks', async () => {
     const org = await organization('Client B');
     const pid = await project(ALICE.id, org);
-    await db.update(s.projects).set({ name: 'Secret Client B', description: 'Confidential merger' }).where(s.eq(s.projects.id, pid));
+    await db.update(s.projects).set({ name: 'Client B rollout', description: 'Confidential merger' }).where(s.eq(s.projects.id, pid));
     await create({ projectId: pid, title: 'Walk through secret company acquisition' });
+    // A colleague's personal project shared with Alice: also a name only.
+    const shared = await project(BOB.id, undefined, 'BOBP');
+    await db.update(s.projects).set({ name: 'Bob garden', description: 'Bob private notes' }).where(s.eq(s.projects.id, shared));
+    await db.insert(s.projectMembers).values({ id: uuidv7(), projectId: shared, userId: ALICE.id, access: 'edit', invitedBy: BOB.id });
     const ownProject = await project();
+    await db.update(s.projects).set({ description: 'Own description' }).where(s.eq(s.projects.id, ownProject));
     await grant();
     await create(); await work();
-    assert.ok(JSON.stringify(lastState).includes('Health'));
-    assert.ok(!JSON.stringify(lastState).includes('Secret'));
-    assert.ok(!JSON.stringify(lastState).includes('Confidential'));
-    assert.ok(!JSON.stringify(lastState).includes('acquisition'));
+    const sent = JSON.stringify(lastState);
+    assert.ok(sent.includes('Health') && sent.includes('Own description'));
+    assert.ok(sent.includes('Client B rollout') && sent.includes('Bob garden'));
+    assert.ok(!sent.includes('Confidential') && !sent.includes('Bob private notes'));
+    assert.ok(!sent.includes('acquisition'), 'company task titles never become duplicate candidates');
+    // The closest name is offered first, and applying files the Inbox capture into the company.
+    const capture = await create({ title: 'Client B rollout checklist' }); await work();
+    const suggestion = await as(app, ALICE)('GET', `/api/tasks/${capture.id}/analysis`);
+    assert.equal(suggestion.body.project?.id, pid);
+    assert.equal((await review(capture.id, 'apply')).status, 200);
+    assert.equal((await as(app, ALICE)('GET', `/api/tasks/${capture.id}`)).body.projectId, pid);
     await create({ projectId: pid });
-    assert.equal(await work(), false); // Personal grant is not company consent.
+    assert.equal(await work(), false); // A task captured inside the company still needs its grant.
     await create({ projectId: ownProject }); await work();
     assert.deepEqual((lastState as { projects: unknown[] }).projects, []);
   });

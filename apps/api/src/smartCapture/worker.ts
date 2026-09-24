@@ -49,11 +49,21 @@ export async function processNextCapture(options: {
     const projectScope = grant.organizationId ? eq(projects.organizationId, grant.organizationId)
       : and(isNull(projects.organizationId), eq(projects.userId, job.userId));
     const writable = await accessibleProjectIds(job.userId, 'write');
-    let destinations = !projectLocked && writable.length ? await db.select({
+    // A personal capture may be filed into any project the user can write to, including a
+    // company's, so "prep Neucleosoft invoice" can suggest the Neucleosoft project. Projects the
+    // user doesn't own go to the provider as a name only; their descriptions and tasks never do.
+    // Company-funded analysis stays inside that company.
+    const rows = !projectLocked && writable.length ? await db.select({
       id: projects.id, name: projects.name, description: projects.description,
+      organizationId: projects.organizationId, userId: projects.userId,
     }).from(projects).where(and(inArray(projects.id, writable), eq(projects.isArchived, false),
-      projectScope, sql`${projects.key} IS DISTINCT FROM 'PROC'`)) : [];
-    destinations = destinations.sort((a, b) => overlap(task.title, b.name) - overlap(task.title, a.name)).slice(0, 20);
+      grant.organizationId ? projectScope : undefined, sql`${projects.key} IS DISTINCT FROM 'PROC'`)) : [];
+    const destinations = rows
+      .sort((a, b) => overlap(task.title, b.name) - overlap(task.title, a.name)).slice(0, 20)
+      .map(p => ({
+        id: p.id, name: p.name,
+        description: grant.organizationId || (p.organizationId === null && p.userId === job.userId) ? p.description : null,
+      }));
     let readable = await accessibleProjectIds(job.userId, 'read');
     const scopedProjects = readable.length ? await db.select({ id: projects.id }).from(projects)
       .where(and(inArray(projects.id, readable), projectScope, sql`${projects.key} IS DISTINCT FROM 'PROC'`)) : [];
