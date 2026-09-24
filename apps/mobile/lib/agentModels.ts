@@ -19,11 +19,12 @@ export function agentModelChoices(
       ...recommended,
       id: 'default',
       label: 'Provider default',
+      isDefault: false,
       description:
         recommended?.id === 'default'
           ? recommended.description
           : recommended
-            ? `Recommended: ${recommended.label}`
+            ? `Currently ${recommended.label}`
             : 'Let the provider choose its default model',
       efforts: recommended?.efforts ?? [],
       defaultEffort: recommended?.defaultEffort,

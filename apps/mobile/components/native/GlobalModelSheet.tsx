@@ -1,11 +1,3 @@
-import { useComputerAvailability } from '@/stores/computerStore';
-import {
-  agentModelChoices,
-  agentEffortChoices,
-  agentModelDescription,
-  findAgentModel,
-} from '@/lib/agentModels';
-import { useAgentModels } from '@/hooks/useAgentModels';
 import * as React from 'react';
 import {
   Host,
@@ -17,6 +9,10 @@ import {
   Image,
   Button,
   Spacer,
+  Form,
+  Section,
+  Picker,
+  ProgressView,
 } from '@expo/ui/swift-ui';
 import {
   frame,
@@ -27,75 +23,100 @@ import {
   presentationDetents,
   presentationDragIndicator,
   disabled,
+  fixedSize,
+  pickerStyle,
+  tag,
+  accessibilityIdentifier,
+  accessibilityLabel,
+  accessibilityValue,
+  contentShape,
+  shapes,
 } from '@/lib/ui/modifiers';
-import { effortLabel, type DaemonConfigView } from '@lucidity/shared';
+import { effortLabel } from '@lucidity/shared';
+import { useComputerAvailability } from '@/stores/computerStore';
+import {
+  agentModelChoices,
+  agentEffortChoices,
+  agentModelDescription,
+  findAgentModel,
+} from '@/lib/agentModels';
+import { useAgentModels } from '@/hooks/useAgentModels';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useModelSheetStore } from '@/stores/modelSheetStore';
 import { useDaemonConfigStore, roleModel, roleEffort } from '@/stores/daemonConfigStore';
 
-const MUTED_GRAY = '#8E8E93';
-
-type Effort = DaemonConfigView['chatEffort'];
-
-/** The sheet's title tells you which pair you're editing, so a single sheet serves both pills. */
-const ROLE_TITLE = {
-  chat: 'Chat & Voice model',
-  code: 'Coding model',
-} as const;
-
-/** One selectable row: label + blurb on the left, a checkmark when it's the current value. */
+/** A wrapping, full-width target with a reserved checkmark column. */
 function OptionRow({
   label,
   blurb,
   selected,
   accent,
+  muted,
   onPress,
+  enabled,
+  id,
 }: {
   label: string;
-  blurb: string;
+  blurb?: string;
   selected: boolean;
   accent: string;
+  muted: string;
   onPress: () => void;
+  enabled: boolean;
+  id: string;
 }) {
   return (
-    <Button onPress={onPress} modifiers={[buttonStyle('plain')]}>
-      <HStack modifiers={[frame({ maxWidth: Infinity }), padding({ vertical: 6 })]}>
-        <VStack alignment="leading" spacing={2}>
-          <Text modifiers={[font({ size: 17 })]}>{label}</Text>
-          <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED_GRAY)]}>{blurb}</Text>
+    <Button
+      onPress={onPress}
+      modifiers={[
+        buttonStyle('plain'),
+        disabled(!enabled),
+        accessibilityIdentifier(id),
+        accessibilityLabel(label),
+        accessibilityValue(selected ? 'Selected' : 'Not selected'),
+      ]}>
+      <HStack
+        spacing={12}
+        modifiers={[
+          frame({ maxWidth: Infinity, minHeight: 44 }),
+          padding({ vertical: 4 }),
+          contentShape(shapes.rectangle()),
+        ]}>
+        <VStack
+          alignment="leading"
+          spacing={4}
+          modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+          <Text modifiers={[font({ size: 17 }), fixedSize({ horizontal: false, vertical: true })]}>
+            {label}
+          </Text>
+          {blurb ? (
+            <Text
+              modifiers={[
+                font({ size: 13 }),
+                foregroundStyle(muted),
+                fixedSize({ horizontal: false, vertical: true }),
+              ]}>
+              {blurb}
+            </Text>
+          ) : null}
         </VStack>
-        <Spacer />
-        {selected ? <Image systemName="checkmark" size={16} color={accent} /> : null}
+        <HStack modifiers={[frame({ width: 20 })]}>
+          {selected ? <Image systemName="checkmark" size={16} color={accent} /> : null}
+        </HStack>
       </HStack>
     </Button>
   );
 }
 
-/**
- * The composer model/effort picker — a native two-level BottomSheet mirroring the Claude iOS
- * app: "Select model" (level 0) with an "Effort" row that drills into the effort list (level 1,
- * stacked on top). Mounted once at the signed-in app root (like {@link GlobalTaskSheet}), driven
- * by {@link useModelSheetStore}, reading/writing the shared {@link useDaemonConfigStore} so the
- * pill and the Daemon Settings screen stay in sync. Selecting writes live (no restart).
- *
- * Canonical @expo/ui sheet pattern: each BottomSheet sits in its own zero-size absolute Host, the
- * content `Group` carries `frame({ maxWidth: Infinity })`, and the drilled-in effort sheet is
- * nested inside the model sheet's content (0-height anchor) so SwiftUI stacks it natively.
- */
+/** A single bounded sheet: native scrolling for the catalog and an inline effort page. */
 export function GlobalModelSheet() {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const accent = scheme === 'dark' ? '#0A84FF' : '#007AFF';
-
-  const isPresented = useModelSheetStore((s) => s.isPresented);
-  const level = useModelSheetStore((s) => s.level);
-  const close = useModelSheetStore((s) => s.close);
-  const onDismissed = useModelSheetStore((s) => s.onDismissed);
-  const drillToEffort = useModelSheetStore((s) => s.drillToEffort);
-  const back = useModelSheetStore((s) => s.back);
-  const role = useModelSheetStore((s) => s.role);
-
-  const config = useDaemonConfigStore((s) => s.config);
+  const muted = scheme === 'dark' ? '#AEAEB2' : '#48484A';
+  const { isPresented, level, close, onDismissed, drillToEffort, back, role } =
+    useModelSheetStore();
+  const { config, saving, setProvider, setModel, setEffort } = useDaemonConfigStore();
   const provider = config?.[`${role}Provider`] ?? 'claude';
   const availability = useComputerAvailability('models');
   const writable = useComputerAvailability('setConfig');
@@ -103,22 +124,12 @@ export function GlobalModelSheet() {
     provider,
     isPresented && availability.canSend
   );
-  const setProvider = useDaemonConfigStore((s) => s.setProvider);
-  const setModel = useDaemonConfigStore((s) => s.setModel);
-  const setEffort = useDaemonConfigStore((s) => s.setEffort);
-
-  const currentModel = config ? roleModel(config, role) : undefined;
-  const currentEffort: Effort | null = config ? roleEffort(config, role) : null;
-
-  const choices = agentModelChoices(models, currentModel);
-  const selectedModel = findAgentModel(models, currentModel ?? 'default');
-
-  const groupModifiers = [
-    frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: 'topLeading' }),
-    padding({ top: 20, leading: 8, trailing: 8 }),
-    presentationDetents(['medium', 'large']),
-    presentationDragIndicator('visible'),
-  ];
+  const currentModel = config ? roleModel(config, role) : 'default';
+  const currentEffort = config ? roleEffort(config, role) : 'auto';
+  const selected = findAgentModel(models, currentModel);
+  const enabled = !!config && writable.canSend && !saving;
+  const notice = !writable.canSend ? writable : !availability.canSend ? availability : null;
+  const effortPage = level === 1;
 
   return (
     <Host style={{ position: 'absolute' }} pointerEvents="none" colorScheme={scheme}>
@@ -128,93 +139,142 @@ export function GlobalModelSheet() {
           if (!open) close();
         }}
         onDismiss={onDismissed}>
-        <Group modifiers={groupModifiers}>
-          <VStack spacing={8} alignment="leading" modifiers={[padding({ horizontal: 8 })]}>
-            <Text modifiers={[font({ size: 22, weight: 'bold' }), padding({ bottom: 8 })]}>
-              {ROLE_TITLE[role]}
-            </Text>
-            {!availability.canSend ? (
-              <Text>
-                {availability.title}. {availability.detail}
+        <Group
+          modifiers={[
+            presentationDetents(['medium', 'large']),
+            presentationDragIndicator('visible'),
+          ]}>
+          <VStack spacing={0} modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
+            <HStack spacing={12} modifiers={[padding({ top: 24, bottom: 12, horizontal: 20 })]}>
+              {effortPage ? (
+                <Button
+                  label="Back"
+                  onPress={back}
+                  modifiers={[accessibilityIdentifier('model-picker-back')]}
+                />
+              ) : null}
+              <Text
+                modifiers={[
+                  font({ size: 20, weight: 'semibold' }),
+                  fixedSize({ horizontal: false, vertical: true }),
+                ]}>
+                {effortPage
+                  ? 'Reasoning effort'
+                  : role === 'chat'
+                    ? 'Chat & Voice model'
+                    : 'Coding model'}
               </Text>
-            ) : null}
-            <HStack spacing={20} modifiers={[disabled(!writable.canSend || !config)]}>
+              <Spacer />
+              {saving ? <ProgressView /> : null}
               <Button
-                onPress={() => setProvider(role, 'claude')}
-                label={provider === 'claude' ? '✓ Claude' : 'Claude'}
-              />
-              <Button
-                onPress={() => setProvider(role, 'codex')}
-                label={provider === 'codex' ? '✓ Codex' : 'Codex'}
+                label="Done"
+                onPress={close}
+                modifiers={[accessibilityIdentifier('model-picker-done')]}
               />
             </HStack>
-            <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED_GRAY)]}>
-              Defaults for new conversations. Open conversations keep their provider.
-            </Text>
-            {loading ? <Text>Loading models…</Text> : null}
-            {error ? (
-              <>
-                <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED_GRAY)]}>{error}</Text>
-                <Button onPress={refresh} label="Retry" />
-              </>
-            ) : null}
-            {choices.map((m) => (
-              <OptionRow
-                key={m.id}
-                label={m.label}
-                blurb={agentModelDescription(m, models)}
-                selected={m.id === currentModel}
-                accent={accent}
-                onPress={() => {
-                  if (!writable.canSend || !config) return;
-                  setModel(role, m.id, m);
-                  close();
-                }}
-              />
-            ))}
-            {/* Drill-in row for effort — mirrors the reference's "Effort  Extra ›". */}
-            <Button onPress={drillToEffort} modifiers={[buttonStyle('plain')]}>
-              <HStack modifiers={[frame({ maxWidth: Infinity }), padding({ vertical: 10 })]}>
-                <Text modifiers={[font({ size: 17 })]}>Effort</Text>
-                <Spacer />
-                <Text modifiers={[font({ size: 17 }), foregroundStyle(MUTED_GRAY)]}>
-                  {effortLabel(currentEffort)}
-                </Text>
-                <Image systemName="chevron.right" size={13} color={MUTED_GRAY} />
-              </HStack>
-            </Button>
-
-            {/* The effort sheet, stacked on top when drilled in (0-height anchor so it adds
-                no layout here). Copies the task sheet's nested-BottomSheet recursion. */}
-            <HStack modifiers={[frame({ height: 0 })]}>
-              <BottomSheet
-                isPresented={isPresented && level >= 1}
-                onIsPresentedChange={(open) => {
-                  if (!open) back();
-                }}>
-                <Group modifiers={groupModifiers}>
-                  <VStack spacing={8} alignment="leading" modifiers={[padding({ horizontal: 8 })]}>
-                    <Text modifiers={[font({ size: 22, weight: 'bold' }), padding({ bottom: 8 })]}>
-                      Effort
+            <Form
+              key={effortPage ? 'effort' : 'models'}
+              modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
+              {notice ? (
+                <Section>
+                  <Text modifiers={[fixedSize({ horizontal: false, vertical: true })]}>
+                    {notice.title}. {notice.detail}
+                  </Text>
+                </Section>
+              ) : null}
+              {!config && !notice ? (
+                <Section>
+                  <Text>Loading settings…</Text>
+                </Section>
+              ) : null}
+              {error ? (
+                <Section>
+                  <Text>{error}</Text>
+                  <Button label="Retry loading models" onPress={refresh} />
+                </Section>
+              ) : null}
+              {effortPage ? (
+                <Section
+                  title={selected?.label ?? currentModel}
+                  footer={
+                    <Text>
+                      Higher effort spends more time reasoning. Applies to the next message using
+                      this provider.
                     </Text>
-                    {agentEffortChoices(selectedModel, currentEffort ?? undefined).map((e) => (
+                  }>
+                  {loading ? <ProgressView /> : null}
+                  {agentEffortChoices(selected, currentEffort).map((option) => (
+                    <OptionRow
+                      key={option.value}
+                      id={`effort-${option.value}`}
+                      label={option.label}
+                      blurb={option.blurb}
+                      selected={option.value === currentEffort}
+                      accent={accent}
+                      muted={muted}
+                      enabled={enabled && !loading}
+                      onPress={() => setEffort(role, option.value)}
+                    />
+                  ))}
+                </Section>
+              ) : (
+                <>
+                  <Section
+                    footer={
+                      <Text>
+                        New conversations use this provider. Existing conversations keep theirs.
+                      </Text>
+                    }>
+                    <Picker
+                      label="Provider"
+                      selection={provider}
+                      onSelectionChange={(value) => setProvider(role, value)}
+                      modifiers={[pickerStyle('segmented'), disabled(!enabled)]}>
+                      <Text modifiers={[tag('claude')]}>Claude</Text>
+                      <Text modifiers={[tag('codex')]}>Codex</Text>
+                    </Picker>
+                    <Button
+                      onPress={drillToEffort}
+                      modifiers={[
+                        buttonStyle('plain'),
+                        accessibilityIdentifier('model-picker-effort'),
+                      ]}>
+                      <HStack
+                        spacing={8}
+                        modifiers={[frame({ minHeight: 44 }), contentShape(shapes.rectangle())]}>
+                        <Text>Effort</Text>
+                        <Spacer />
+                        <Text modifiers={[foregroundStyle(muted)]}>
+                          {effortLabel(currentEffort)}
+                        </Text>
+                        <Image systemName="chevron.right" size={13} color={muted} />
+                      </HStack>
+                    </Button>
+                  </Section>
+                  <Section title="Model">
+                    {loading ? (
+                      <HStack spacing={10}>
+                        <ProgressView />
+                        <Text>Loading models…</Text>
+                      </HStack>
+                    ) : null}
+                    {agentModelChoices(models, currentModel).map((option) => (
                       <OptionRow
-                        key={e.value}
-                        label={e.label}
-                        blurb={e.blurb}
-                        selected={e.value === (currentEffort ?? 'auto')}
+                        key={option.id}
+                        id={`model-${option.id}`}
+                        label={option.label}
+                        blurb={agentModelDescription(option, models)}
+                        selected={option.id === currentModel}
                         accent={accent}
-                        onPress={() => {
-                          if (!writable.canSend || !config) return;
-                          setEffort(role, e.value);
-                          back();
-                        }}
+                        muted={muted}
+                        enabled={enabled && !loading}
+                        onPress={() => setModel(role, option.id, option)}
                       />
                     ))}
-                  </VStack>
-                </Group>
-              </BottomSheet>
-            </HStack>
+                  </Section>
+                </>
+              )}
+            </Form>
           </VStack>
         </Group>
       </BottomSheet>

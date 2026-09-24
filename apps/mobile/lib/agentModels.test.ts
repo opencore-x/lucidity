@@ -23,7 +23,7 @@ const models = [
 test('catalog recommendations work without any known model names', () => {
   assert.equal(findAgentModel(models, 'default'), models[0]);
   assert.equal(findAgentModel(models, 'pinned-id'), models[0]);
-  assert.equal(agentModelChoices(models)[0]?.description, 'Recommended: New model');
+  assert.equal(agentModelChoices(models)[0]?.description, 'Currently New model');
   assert.match(agentModelDescription(models[1]!, models), /Suggested upgrade: New model/);
 });
 
@@ -73,4 +73,22 @@ test('effort selection preserves valid choices and uses recommendations when inv
     agentEffortChoices(models[0]).map((e) => e.value),
     ['auto', 'low', 'max']
   );
+});
+
+test('default descriptions do not repeat recommendations and advertised High/XHigh remain selectable', () => {
+  const catalog = [
+    {
+      id: 'model-a',
+      label: 'Model A',
+      isDefault: true,
+      efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+    },
+  ];
+  const options = agentModelChoices(catalog, 'model-a');
+  assert.equal(agentModelDescription(options[0]!, catalog), 'Currently Model A');
+  for (const selection of ['default', 'model-a']) {
+    const choices = agentEffortChoices(findAgentModel(catalog, selection));
+    assert.ok(choices.some((option) => option.value === 'high' && option.label === 'High'));
+    assert.ok(choices.some((option) => option.value === 'xhigh' && option.label === 'XHigh'));
+  }
 });

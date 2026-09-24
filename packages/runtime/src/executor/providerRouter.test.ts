@@ -79,3 +79,27 @@ test('provider defaults omit overrides for new and resumed turns; explicit choic
   assert.equal(calls[2]?.model, 'saved-model');
   assert.equal(calls[2]?.effort, 'max');
 });
+
+test('live High and XHigh settings reach the next message of an existing same-provider conversation', async () => {
+  const calls: ExecutorRunInput[] = [];
+  const engine: AgentExecutor = {
+    name: 'fixture',
+    async run(input) {
+      calls.push(input);
+      return { text: 'ok', sessionId: 'thread' };
+    },
+  };
+  let effort = 'medium';
+  const router = new ProviderRouter({ claude: engine, codex: engine }, () => ({
+    provider: 'codex',
+    model: 'model-a',
+    effort,
+  }));
+  let reply = await router.run({ userPrompt: 'first' });
+  for (const next of ['high', 'xhigh']) {
+    effort = next;
+    reply = await router.run({ userPrompt: 'next', resume: reply.sessionId });
+    assert.equal(calls.at(-1)?.effort, next);
+    assert.equal(calls.at(-1)?.resume, 'thread');
+  }
+});

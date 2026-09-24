@@ -421,7 +421,7 @@ export const EFFORT_LEVELS = [
 ] as const;
 
 // Reasoning-effort levels with display labels/blurbs for the phone's picker (values are
-// `EFFORT_LEVELS`). `auto` leaves the choice to the provider. "Extra" is the friendly name for `xhigh`.
+// `EFFORT_LEVELS`). `auto` leaves the choice to the provider; keep XHigh recognizable in the UI.
 export const EFFORT_OPTIONS = [
   {
     value: 'auto',
@@ -431,7 +431,7 @@ export const EFFORT_OPTIONS = [
   { value: 'low', label: 'Low', blurb: 'Fastest, least thorough' },
   { value: 'medium', label: 'Medium', blurb: 'Quick, some reasoning' },
   { value: 'high', label: 'High', blurb: 'Thorough reasoning' },
-  { value: 'xhigh', label: 'Extra', blurb: 'Deeper reasoning' },
+  { value: 'xhigh', label: 'XHigh', blurb: 'Extra-high reasoning' },
   { value: 'max', label: 'Max', blurb: 'Very thorough reasoning' },
   {
     value: 'ultra',
