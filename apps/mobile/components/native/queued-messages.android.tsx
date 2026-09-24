@@ -40,7 +40,8 @@ export function QueueStrip({
       style={{
         alignSelf: 'stretch',
         borderRadius: 18,
-        marginBottom: 8,
+        // Both surfaces stretch to the same parent width.
+        marginBottom: 12,
         overflow: 'hidden',
         backgroundColor: SURFACES[scheme].cardRaised,
       }}>

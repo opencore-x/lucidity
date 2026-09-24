@@ -56,7 +56,8 @@ export function QueueStrip({
         frame({ maxWidth: Infinity }),
         glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 18 }),
         background(FAB_SCRIM[scheme], shapes.roundedRectangle({ cornerRadius: 18 })),
-        padding({ horizontal: 8, bottom: 8 }),
+        // Match the composer's outer inset and leave a clear gap between the two surfaces.
+        padding({ horizontal: 8, bottom: 12 }),
       ]}>
       <Button
         onPress={() => setOpen((value) => !value)}
