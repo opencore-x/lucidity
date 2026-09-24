@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { Project } from '@lucidity/shared';
+import { parseQuickAdd } from '@lucidity/shared/quick-add';
+import { applyChoices, dateChipLabel, quickAddDraft, quickAddProjects } from './quickAdd';
+
+// Wednesday 23 September 2026, 17:30 local.
+const now = new Date(2026, 8, 23, 17, 30);
+const projects = [{ id: 'p-health', name: 'Health', key: 'HLTH' }];
+
+test('only projects a task can be filed into are offered', () => {
+  const rows = [
+    { id: 'a', name: 'Health', key: 'HLTH', isArchived: false, userAccess: 'owner' },
+    { id: 'b', name: 'Old', key: 'OLD', isArchived: true, userAccess: 'owner' },
+    { id: 'c', name: 'Shared', key: 'SHR', isArchived: false, userAccess: 'view' },
+    { id: 'd', name: 'Procurement', key: 'PROC', isArchived: false, userAccess: 'edit' },
+  ] as unknown as Project[];
+  assert.deepEqual(quickAddProjects(rows).map((p) => p.id), ['a']);
+});
+
+test('a draft strips the recognised words and sets local due date and project', () => {
+  const text = 'Walk on Sunday at 6 pm #health';
+  const draft = quickAddDraft(text, parseQuickAdd(text, { now, projects }));
+  assert.equal(draft.title, 'Walk');
+  assert.equal(draft.projectId, 'p-health');
+  assert.equal(draft.dueDate?.getTime(), new Date(2026, 8, 27, 18, 0).getTime());
+});
+
+test('date-only deadlines land on local midnight, like the task sheet pickers', () => {
+  const text = 'File taxes tomorrow';
+  const draft = quickAddDraft(text, parseQuickAdd(text, { now, projects }));
+  assert.equal(draft.dueDate?.getTime(), new Date(2026, 8, 24).getTime());
+});
+
+test('a choice made from a chip replaces what was recognised', () => {
+  const text = 'Walk Sunday #health';
+  const tokens = parseQuickAdd(text, { now, projects });
+  const date = tokens.find((t) => t.kind === 'date')!;
+  const project = tokens.find((t) => t.kind === 'project')!;
+  const chosen = applyChoices(tokens, {
+    [date.key]: { kind: 'date', date: { year: 2026, month: 10, day: 2 }, time: { hour: 7, minute: 15 } },
+    [project.key]: { kind: 'project', projectId: 'p-home', name: 'Home' },
+  });
+  const draft = quickAddDraft(text, chosen);
+  assert.equal(draft.dueDate?.getTime(), new Date(2026, 9, 2, 7, 15).getTime());
+  assert.equal(draft.projectId, 'p-home');
+  assert.equal(draft.title, 'Walk');
+});
+
+test('chip labels read like a person would say the date', () => {
+  assert.equal(dateChipLabel({ year: 2026, month: 9, day: 23 }, null, now), 'Today');
+  assert.equal(dateChipLabel({ year: 2026, month: 9, day: 24 }, { hour: 18, minute: 0 }, now), 'Tomorrow, 6:00 PM');
+  assert.equal(dateChipLabel({ year: 2026, month: 9, day: 27 }, null, now), 'Sun');
+  assert.equal(dateChipLabel({ year: 2026, month: 10, day: 4 }, null, now), 'Sun 4 Oct');
+  assert.equal(dateChipLabel({ year: 2027, month: 1, day: 5 }, null, now), 'Tue 5 Jan 2027');
+});

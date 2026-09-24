@@ -1,0 +1,95 @@
+import {
+  stripQuickAdd,
+  type CalendarDate,
+  type ClockTime,
+  type QuickAddProject,
+  type QuickAddToken,
+} from '@lucidity/shared/quick-add';
+import { PROCUREMENT_PROJECT_KEY, type Project } from '@lucidity/shared';
+
+/**
+ * Platform-neutral half of the composer's quick add (Lucidity #459). Both TaskComposer twins
+ * render chips from these; neither imports the other, so this file must not grow a twin.
+ */
+
+/** What the typist chose from a chip, laid over what the parser recognised. */
+export type QuickAddChoice =
+  | { kind: 'date'; date: CalendarDate; time: ClockTime | null }
+  | { kind: 'project'; projectId: string; name: string };
+
+export type QuickAddDraft = { title: string; dueDate?: Date; projectId?: string };
+
+/** Projects a new task may be filed into: not archived, not view-only, not the procurement queue. */
+export function quickAddProjects(projects: readonly Project[] | undefined): QuickAddProject[] {
+  return (projects ?? [])
+    .filter((p) => !p.isArchived && p.userAccess !== 'view' && p.key !== PROCUREMENT_PROJECT_KEY)
+    .map((p) => ({ id: p.id, name: p.name, key: p.key }));
+}
+
+export function applyChoices(
+  tokens: readonly QuickAddToken[],
+  choices: Readonly<Record<string, QuickAddChoice>>
+): QuickAddToken[] {
+  return tokens.map((token) => {
+    const choice = choices[token.key];
+    if (!choice || choice.kind !== token.kind) return token;
+    return choice.kind === 'date'
+      ? { ...token, date: choice.date, time: choice.time } as QuickAddToken
+      : { ...token, projectId: choice.projectId, name: choice.name } as QuickAddToken;
+  });
+}
+
+/** A due date in the device's zone. Date-only deadlines stay at local midnight, like the pickers. */
+export function localDue(date: CalendarDate, time: ClockTime | null): Date {
+  return new Date(date.year, date.month - 1, date.day, time?.hour ?? 0, time?.minute ?? 0, 0, 0);
+}
+
+export function calendarOf(value: Date): CalendarDate {
+  return { year: value.getFullYear(), month: value.getMonth() + 1, day: value.getDate() };
+}
+
+export function clockOf(value: Date): ClockTime {
+  return { hour: value.getHours(), minute: value.getMinutes() };
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** 18:05 → "6:05 PM". Built by hand: Hermes' and Node's ICU disagree on commas and spaces. */
+export function clockLabel(time: ClockTime): string {
+  const hour = time.hour % 12 || 12;
+  return `${hour}:${String(time.minute).padStart(2, '0')} ${time.hour < 12 ? 'AM' : 'PM'}`;
+}
+
+/** "Today", "Tomorrow", "Sun" within the week, otherwise "Sun 4 Oct"; the year only when it differs. */
+export function dateChipLabel(date: CalendarDate, time: ClockTime | null, now = new Date()): string {
+  const target = localDue(date, null);
+  const today = localDue(calendarOf(now), null);
+  const days = Math.round((target.getTime() - today.getTime()) / 86_400_000);
+  const weekday = WEEKDAYS[target.getDay()]!;
+  const year = date.year !== now.getFullYear() ? ` ${date.year}` : '';
+  const day =
+    days === 0 ? 'Today'
+      : days === 1 ? 'Tomorrow'
+        : days > 1 && days < 7 ? weekday
+          : `${weekday} ${date.day} ${MONTHS[date.month - 1]}${year}`;
+  return time ? `${day}, ${clockLabel(time)}` : day;
+}
+
+/** Title with the recognised words removed, plus the fields they set. */
+export function quickAddDraft(text: string, tokens: readonly QuickAddToken[]): QuickAddDraft {
+  const draft: QuickAddDraft = { title: stripQuickAdd(text, tokens) };
+  for (const token of tokens) {
+    if (token.kind === 'date') draft.dueDate = localDue(token.date, token.time);
+    else draft.projectId = token.projectId;
+  }
+  return draft;
+}
+
+/** Only the fields quick add actually set, so a screen's own defaults still apply to the rest. */
+export function draftFields(draft: QuickAddDraft | undefined): { dueDate?: Date; projectId?: string } {
+  return {
+    ...(draft?.dueDate ? { dueDate: draft.dueDate } : {}),
+    ...(draft?.projectId ? { projectId: draft.projectId } : {}),
+  };
+}
