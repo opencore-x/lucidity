@@ -77,7 +77,8 @@ export function useQuickAdd(text: string, config: QuickAddConfig | undefined): Q
     (current: string) =>
       quickAddDraft(
         current,
-        applyChoices(parseQuickAdd(current, { now: new Date(), projects, dates, ignore }), choices)
+        applyChoices(parseQuickAdd(current, { now: new Date(), projects, dates, ignore }), choices),
+        ignore
       ),
     [projects, dates, ignore, choices]
   );

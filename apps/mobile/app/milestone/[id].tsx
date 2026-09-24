@@ -45,7 +45,7 @@ import { SwipeableTaskRow } from '@/components/native/SwipeableTaskRow';
 import { useSubtaskProgressMap } from '@/hooks/useSubtaskProgress';
 import { TaskComposer } from '@/components/native/TaskComposer';
 import type { QuickAddConfig } from '@/hooks/useQuickAdd';
-import type { QuickAddDraft } from '@/lib/quickAdd';
+import { draftFields, type QuickAddDraft } from '@/lib/quickAdd';
 import { EditableField } from '@/components/native/EditableField';
 import { PillButton } from '@/components/native/PillButton';
 import { SegmentTab } from '@/components/native/SegmentTab';
@@ -176,11 +176,13 @@ export default function MilestoneScreen() {
   const handleSubmitTask = React.useCallback(
     (title: string, draft?: QuickAddDraft) => {
       if (milestone) {
+        // The milestone fixes the project, so only the date from quick add applies.
+        const { dueDate } = draftFields(draft);
         createTask.mutate({
           title,
           projectId: milestone.projectId,
           milestoneId: milestone.id,
-          ...(draft?.dueDate ? { dueDate: draft.dueDate } : {}),
+          ...(dueDate !== undefined ? { dueDate } : {}),
         });
       }
     },

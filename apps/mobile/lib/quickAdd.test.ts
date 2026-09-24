@@ -54,3 +54,16 @@ test('chip labels read like a person would say the date', () => {
   assert.equal(dateChipLabel({ year: 2026, month: 10, day: 4 }, null, now), 'Sun 4 Oct');
   assert.equal(dateChipLabel({ year: 2027, month: 1, day: 5 }, null, now), 'Tue 5 Jan 2027');
 });
+
+test('a date kept as text is sent as a deliberate "no date"', async () => {
+  const { draftFields } = await import('./quickAdd');
+  const text = 'Call mom tomorrow';
+  const [date] = parseQuickAdd(text, { now, projects });
+  const kept = parseQuickAdd(text, { now, projects, ignore: [date!.key] });
+  const draft = quickAddDraft(text, kept, [date!.key]);
+  assert.equal(draft.title, 'Call mom tomorrow');
+  assert.equal(draft.noDate, true);
+  assert.deepEqual(draftFields(draft), { dueDate: null });
+  // Nothing recognised and nothing declined: the screen's defaults apply untouched.
+  assert.deepEqual(draftFields(quickAddDraft('Buy milk', [])), {});
+});
