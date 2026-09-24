@@ -224,6 +224,39 @@ export function projectSuggestions(text: string, projects: readonly QuickAddProj
   return scored.length ? { start, query, projects: scored } : null;
 }
 
+const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * Words for a date and time that read naturally in a title and parse back to exactly the same
+ * value: "today", "tomorrow", a weekday within the week, otherwise "28 Sep" (with the year only
+ * when it differs). Used to rewrite the title when a chip is changed, so the text never
+ * disagrees with the chip.
+ */
+export function datePhrase(
+  date: CalendarDate,
+  time: ClockTime | null,
+  options: { now: Date; timeZone?: string }
+): string {
+  const today = partsIn(options.now, options.timeZone);
+  const days = dayNumber(date) - dayNumber(today);
+  const weekday = new Date(Date.UTC(date.year, date.month - 1, date.day)).getUTCDay();
+  const day =
+    days === 0 ? 'today'
+      : days === 1 ? 'tomorrow'
+        : days > 1 && days < 7 ? WEEKDAY_NAMES[weekday]!
+          : `${date.day} ${MONTH_NAMES[date.month - 1]}${date.year !== today.year ? ` ${date.year}` : ''}`;
+  if (!time) return day;
+  const hour = time.hour % 12 || 12;
+  const minute = time.minute ? `:${String(time.minute).padStart(2, '0')}` : '';
+  return `${day} at ${hour}${minute}${time.hour < 12 ? 'am' : 'pm'}`;
+}
+
+/** The text with one recognised token's words replaced. */
+export function replaceToken(text: string, token: QuickAddToken, replacement: string): string {
+  return `${text.slice(0, token.start)}${replacement}${text.slice(token.end)}`;
+}
+
 /** Replace the `#fragment` at `start` with the chosen project's full name. */
 export function completeProject(text: string, start: number, project: QuickAddProject): string {
   return `${text.slice(0, start)}#${project.name} `;
