@@ -96,10 +96,12 @@ function Chips({
   const colors = useMaterialColors();
   return (
     <FlowRow horizontalArrangement={{ spacedBy: 8 }} verticalArrangement={{ spacedBy: 4 }}>
+      {/* Keyed by kind, not by the words: editing a chip rewrites them, and a remount would
+          close its popover mid-pick. There is at most one of each. */}
       {quickAdd.tokens.map((token) =>
         token.kind === 'date' ? (
           <DateChip
-            key={token.key}
+            key={token.kind}
             token={token}
             quickAdd={quickAdd}
             accent={accent}
@@ -108,7 +110,7 @@ function Chips({
           />
         ) : (
           <ProjectChip
-            key={token.key}
+            key={token.kind}
             token={token}
             quickAdd={quickAdd}
             accent={accent}

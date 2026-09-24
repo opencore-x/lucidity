@@ -10,6 +10,7 @@ import {
   applyChoices,
   quickAddDraft,
   quickAddProjects,
+  rewriteForChoice,
   type QuickAddChoice,
   type QuickAddDraft,
 } from '@/lib/quickAdd';
@@ -28,6 +29,7 @@ export type QuickAdd = {
   projects: QuickAddProject[];
   /** Leave the words as they are and stop recognising them. */
   keepAsText: (key: string) => void;
+  /** Rewrites the field's words to the new value; falls back to an override if it can't. */
   choose: (key: string, choice: QuickAddChoice) => void;
   /** The text with the `#fragment` at the end replaced by the chosen project. */
   complete: (text: string, project: QuickAddProject) => string;
@@ -38,7 +40,12 @@ export type QuickAdd = {
  * Live recognition for the task composer. Pure parsing on every change: nothing here waits on
  * the network, so it keeps up with typing and dictation alike.
  */
-export function useQuickAdd(text: string, config: QuickAddConfig | undefined): QuickAdd | null {
+export function useQuickAdd(
+  text: string,
+  config: QuickAddConfig | undefined,
+  /** Write new text into the field, used when a chip change rewrites the words. */
+  onRewrite: (next: string) => void
+): QuickAdd | null {
   const [ignore, setIgnore] = React.useState<string[]>([]);
   const [choices, setChoices] = React.useState<Record<string, QuickAddChoice>>({});
   const projects = config?.projects;
@@ -60,8 +67,14 @@ export function useQuickAdd(text: string, config: QuickAddConfig | undefined): Q
 
   const keepAsText = React.useCallback((key: string) => setIgnore((prev) => [...prev, key]), []);
   const choose = React.useCallback(
-    (key: string, choice: QuickAddChoice) => setChoices((prev) => ({ ...prev, [key]: choice })),
-    []
+    (key: string, choice: QuickAddChoice) => {
+      // The chip may have been opened before the last keystroke, so fall back to its kind.
+      const token = tokens.find((t) => t.key === key) ?? tokens.find((t) => t.kind === choice.kind);
+      const next = token ? rewriteForChoice(text, token, choice, projects ?? []) : null;
+      if (next !== null) onRewrite(next);
+      else setChoices((prev) => ({ ...prev, [key]: choice }));
+    },
+    [tokens, text, projects, onRewrite]
   );
   const complete = React.useCallback(
     (current: string, project: QuickAddProject) => {
