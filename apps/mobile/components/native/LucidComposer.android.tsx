@@ -214,7 +214,7 @@ export type ComposerVoice = {
   /** Leave the session, discarding anything in flight. There's no button for this — the transcript
    *  tap outside the composer is what calls it (#316). */
   onClose: () => void;
-  /** Which voice engine is live — a small caption by the mic ("Basic" = Apple, "Advanced" = Whisper). */
+  /** Voice engine name, announced with the mic's accessibility label. */
   tierLabel?: string;
 };
 
@@ -594,6 +594,7 @@ export const LucidComposer = React.forwardRef<
             }}
             accessibilityRole="button"
             accessibilityLabel="Model and effort"
+            testID="composer-model"
             android_ripple={{ color: dark ? '#FFFFFF1F' : '#0000000F' }}
             style={[styles.pill, { backgroundColor: dark ? '#FFFFFF1A' : '#0000000D' }]}>
             <Text
@@ -605,14 +606,12 @@ export const LucidComposer = React.forwardRef<
               {daemonConfig ? claudeModelLabel(roleModel(daemonConfig, role)) : 'Model'}
             </Text>
             {daemonConfig ? (
-              <Text numberOfLines={1} style={[styles.pillLabel, { color: MUTED_GRAY }]}>
+              <Text numberOfLines={1} style={{ fontSize: 14, color: MUTED_GRAY }}>
                 {effortLabel(roleEffort(daemonConfig, role))}
               </Text>
             ) : null}
           </Pressable>
           <View style={styles.spacer} />
-          {/* Which voice engine is live, captioned by the mic (not while typing or streaming). */}
-          {showMic && voice?.tierLabel ? <Text style={styles.tier}>{voice.tierLabel}</Text> : null}
           <View style={styles.sendControls}>
             {stopButton}
             {showMic && voice ? (
@@ -623,7 +622,9 @@ export const LucidComposer = React.forwardRef<
                 hitSlop={HIT_SLOP}
                 android_ripple={ripple}
                 accessibilityRole="button"
-                accessibilityLabel="Talk to Lucid">
+                accessibilityLabel={
+                  voice.tierLabel ? `Talk to Lucid · ${voice.tierLabel} voice` : 'Talk to Lucid'
+                }>
                 <SfIcon name="waveform" size={28} color={accent} />
               </Pressable>
             ) : (
@@ -685,7 +686,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   pillLabel: { fontSize: 14, flexShrink: 1 },
-  tier: { fontSize: 12, color: MUTED_GRAY },
   transcribing: { fontSize: 16, color: MUTED_GRAY },
   voiceBox: { minHeight: VOICE_BOX, justifyContent: 'center' },
   voiceStack: { alignSelf: 'stretch', gap: 6 },

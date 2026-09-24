@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Alert, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
@@ -74,7 +74,7 @@ export function TaskComposer({
   placeholder: string;
   /** With `quickAdd`, `text` is the title with recognised words removed and `draft` carries the
    *  due date and project they set. */
-  onSubmit: (text: string, draft?: QuickAddDraft) => void;
+  onSubmit: (text: string, draft?: QuickAddDraft) => void | Promise<void>;
   /** Dismiss the bar. Never called when `persistent`, there is nothing to dismiss. */
   onClose?: () => void;
   surface?: boolean;
@@ -104,6 +104,8 @@ export function TaskComposer({
   const [hasText, setHasText] = React.useState(false);
   /** A chip's menu or dialog is open. Same guard as iOS: it must not read as abandoning the bar. */
   const pickerRef = React.useRef(false);
+  const [submitting, setSubmitting] = React.useState(false);
+  const submittingRef = React.useRef(false);
   // Held in a ref so `write`'s stable closure always calls the latest callback.
   const onChangeTextRef = React.useRef(onChangeText);
   onChangeTextRef.current = onChangeText;
@@ -223,14 +225,25 @@ export function TaskComposer({
     if (metrics) measureLift(metrics.screenY);
   }, [measureLift]);
 
-  const submit = () => {
+  const submit = async () => {
+    if (submittingRef.current) return;
     // Sending mid-dictation takes what's landed so far and drops the rest. The field is about to
     // be emptied (or unmounted), so a capture left running would keep the mic hot with nowhere to
     // put the words.
     if (busyRef.current) voice.cancel();
     const v = valueRef.current.trim();
     const draft = v && recognised ? recognised.draft(v) : undefined;
-    if (v) onSubmit(draft?.title ?? v, draft);
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      if (v) await onSubmit(draft?.title ?? v, draft);
+    } catch (error) {
+      Alert.alert('Could not save', error instanceof Error ? error.message : 'Your text is kept here. Try again.');
+      return;
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
     if (!persistent) {
       onClose?.();
       return;
@@ -244,6 +257,7 @@ export function TaskComposer({
   };
 
   const close = () => {
+    if (submittingRef.current) return;
     if (busyRef.current) voice.cancel();
     onClose?.();
   };
@@ -286,6 +300,7 @@ export function TaskComposer({
       <TextInput
         ref={fieldRef}
         value={value}
+        editable={!submitting}
         // The transient bar is opened by a tap and wants the keyboard immediately; a chat
         // input is already there when you arrive, and Messages doesn't grab focus either.
         autoFocus={!persistent}
@@ -314,7 +329,7 @@ export function TaskComposer({
           // Android reaches this by fewer routes than iOS does: a `Pressable` is not focusable in
           // touch mode, so the ✕ and the mic do not blur the field, and the back key clearing the
           // IME does. Tapping the list behind the bar leaves it open rather than dismissing it.
-          if (!persistent && !busyRef.current && !pickerRef.current) onClose?.();
+          if (!persistent && !busyRef.current && !pickerRef.current && !submittingRef.current) onClose?.();
         }}
         style={[styles.field, { color: COLORS[scheme].foreground }]}
       />
@@ -343,7 +358,7 @@ export function TaskComposer({
           </Pressable>
         )}
         <View style={styles.spacer} />
-        {voice.stopping ? (
+        {submitting ? <ActivityIndicator color={accent} /> : voice.stopping ? (
           // The capture is over and the engine is unwinding its native job. Say so, rather than
           // leaving a control that looks tappable but is inert for the ~1s it takes.
           <Text style={styles.transcribing}>Transcribing…</Text>

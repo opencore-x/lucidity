@@ -39,6 +39,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
     protocol: COMPUTER_PROTOCOL,
     features: [
       'ask',
+      'project-plan',
       'briefing',
       'journal',
       'repos',

@@ -1,0 +1,160 @@
+import * as React from 'react';
+import { VStack, HStack, Button, Image, Text, ProgressView, Spacer } from '@expo/ui/swift-ui';
+import {
+  frame,
+  padding,
+  glassEffect,
+  background,
+  shapes,
+  contentShape,
+  buttonStyle,
+  font,
+  foregroundStyle,
+  lineLimit,
+  disabled,
+  accessibilityLabel,
+  accessibilityIdentifier,
+  accessibilityHint,
+  accessibilityValue,
+} from '@/lib/ui/modifiers';
+import type { AskMessage } from '@/hooks/useLucidAsk';
+import { isPendingTurn } from '@/lib/chat-transcript';
+import {
+  ACCENT,
+  FAB_SCRIM,
+  streamingTurnOf,
+  promptFor,
+  canSteerQueued,
+  useQueuedSteering,
+} from './lucidChatShared';
+
+/** Pending messages only. The current run already has its place in the transcript. */
+export function QueueStrip({
+  messages,
+  scheme,
+  onDrop,
+  onSteer,
+}: {
+  messages: AskMessage[];
+  scheme: 'dark' | 'light';
+  onDrop?: (lucidId: string) => void;
+  onSteer?: (lucidId: string) => Promise<void>;
+}) {
+  const [open, setOpen] = React.useState(true);
+  const { pendingId, send } = useQueuedSteering(onSteer);
+  const queued = messages.filter(isPendingTurn);
+  const title = `${queued.length} ${queued.some((m) => m.state === 'sending') ? 'pending' : 'queued'}`;
+  const running = streamingTurnOf(messages);
+  const muted = scheme === 'dark' ? '#AEAEB2' : '#48484A';
+  React.useEffect(() => {
+    if (!queued.length) setOpen(true);
+  }, [queued.length]);
+  if (!queued.length) return null;
+
+  return (
+    <VStack
+      spacing={0}
+      modifiers={[
+        frame({ maxWidth: Infinity }),
+        glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 18 }),
+        background(FAB_SCRIM[scheme], shapes.roundedRectangle({ cornerRadius: 18 })),
+        // Match the composer's outer inset and leave a clear gap between the two surfaces.
+        padding({ horizontal: 8, bottom: 12 }),
+      ]}>
+      <Button
+        onPress={() => setOpen((value) => !value)}
+        modifiers={[
+          buttonStyle('plain'),
+          accessibilityLabel(`${title} messages`),
+          accessibilityValue(open ? 'Expanded' : 'Collapsed'),
+          accessibilityIdentifier('queue-toggle'),
+        ]}>
+        <HStack
+          spacing={8}
+          modifiers={[
+            frame({ maxWidth: Infinity, minHeight: 44 }),
+            padding({ horizontal: 14 }),
+            contentShape(shapes.rectangle()),
+          ]}>
+          <Text modifiers={[font({ size: 13, weight: 'medium' }), foregroundStyle(muted)]}>
+            {title}
+          </Text>
+          <Spacer />
+          <Image systemName={open ? 'chevron.down' : 'chevron.up'} size={12} color={muted} />
+        </HStack>
+      </Button>
+      {open ? (
+        <VStack spacing={4} modifiers={[padding({ leading: 14, trailing: 6, bottom: 8 })]}>
+          {queued.map((message) => {
+            const textOnly = canSteerQueued(messages, message.id);
+            const canSend = !!running && !running.observed && textOnly && pendingId === null;
+            return (
+              <HStack key={message.id} spacing={4} modifiers={[frame({ maxWidth: Infinity })]}>
+                <VStack
+                  alignment="leading"
+                  spacing={3}
+                  modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+                  <Text modifiers={[font({ size: 14 }), lineLimit(2)]}>
+                    {promptFor(messages, message.id)}
+                  </Text>
+                  {message.state === 'sending' ? (
+                    <Text modifiers={[font({ size: 12 }), foregroundStyle(muted)]}>Sending…</Text>
+                  ) : null}
+                </VStack>
+                {onSteer ? (
+                  <Button
+                    onPress={() => void send(message.id)}
+                    modifiers={[
+                      buttonStyle('plain'),
+                      disabled(!canSend),
+                      accessibilityIdentifier(`queue-send-${message.id}`),
+                      accessibilityLabel('Send to current turn'),
+                      accessibilityHint(
+                        message.state === 'sending'
+                          ? 'Waiting for the computer to receive this message'
+                          : textOnly
+                            ? 'Send this message into the current response now'
+                            : 'Messages with photos wait for their own turn'
+                      ),
+                    ]}>
+                    <HStack
+                      modifiers={[
+                        frame({ width: 44, height: 44 }),
+                        contentShape(shapes.rectangle()),
+                      ]}>
+                      {pendingId === message.id || message.state === 'sending' ? (
+                        <ProgressView />
+                      ) : (
+                        <Image systemName="arrow.up" size={20} color={canSend ? ACCENT : muted} />
+                      )}
+                    </HStack>
+                  </Button>
+                ) : null}
+                {onDrop ? (
+                  <Button
+                    onPress={() => onDrop(message.id)}
+                    modifiers={[
+                      buttonStyle('plain'),
+                      disabled(pendingId === message.id || message.state !== 'queued'),
+                      accessibilityIdentifier(`queue-remove-${message.id}`),
+                      accessibilityLabel('Remove queued message'),
+                    ]}>
+                    <Image
+                      systemName="xmark"
+                      size={14}
+                      color={muted}
+                      modifiers={[
+                        frame({ width: 44, height: 44 }),
+                        contentShape(shapes.rectangle()),
+                      ]}
+                    />
+                  </Button>
+                ) : null}
+              </HStack>
+            );
+          })}
+        </VStack>
+      ) : null}
+    </VStack>
+  );
+}

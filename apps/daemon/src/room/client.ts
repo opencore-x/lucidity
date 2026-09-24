@@ -243,7 +243,7 @@ export async function dispatchRequest(
     harness,
     askContext,
     briefingContext,
-    send,
+    send: sendFrame,
     signal: outerSignal,
     inFlight,
     attention,
@@ -266,7 +266,7 @@ export async function dispatchRequest(
         invalid.id,
       )
     ) {
-      send({
+      sendFrame({
         type: 'error',
         requestId: invalid.id,
         message: 'Use a supported audio recording under 10 MB.',
@@ -275,6 +275,8 @@ export async function dispatchRequest(
     return;
   }
   const req = parsed.data;
+  const send = (frame: unknown) => sendFrame(req.kind === 'ask' && req.projectPlan
+    ? { ...(frame as Record<string, unknown>), purpose: 'project-plan' } : frame);
   if (req.kind === 'voice-capture' || req.kind === 'voice-capture-status') {
     try {
       if (!deps.captures)
@@ -584,8 +586,9 @@ export async function dispatchRequest(
     if (req.kind === 'ask') {
       await onLane('room:ask', async () => {
         const base = {
-          ...(await askContext(req.prompt)),
+          ...(req.projectPlan ? { user: { name: '' } } : await askContext(req.prompt)),
           prompt: req.prompt,
+          projectPlan: req.projectPlan,
           images: req.images,
           requestId: req.id,
           onApproval: deps.controls
@@ -606,7 +609,7 @@ export async function dispatchRequest(
           // attempt with a first-output deadline. Yields nothing in time → retry once
           // fresh so the turn still lands and a new session id is captured. A user
           // cancel (`signal.aborted`) must not retry. Mirrors runCodeTurn.
-          const resumed = req.resume
+          const resumed = req.resume && !req.projectPlan
             ? await consumeResumed(
                 (sig) =>
                   harness.askStream({
@@ -634,7 +637,7 @@ export async function dispatchRequest(
               onEvent(ev);
           }
         } else {
-          const reply = await harness.ask({ ...base, resume: req.resume });
+          const reply = await harness.ask({ ...base, resume: req.projectPlan ? undefined : req.resume });
           send({
             requestId: req.id,
             kind: 'ask',

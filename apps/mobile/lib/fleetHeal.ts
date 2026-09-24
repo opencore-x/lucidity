@@ -1,4 +1,5 @@
 import type { AskMessage } from '@/hooks/useLucidAsk';
+import { interruptTurn } from './chat-transcript';
 import type { WorkerLane } from '@/hooks/useFleet';
 
 /**
@@ -45,7 +46,7 @@ export function healLanes(workers: Record<string, WorkerLane>): Record<string, W
     const messages = saved.flatMap((m) => {
       if (m.role !== 'lucid') return [m];
       if (m.requestId && ['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? ''))
-        return [{ ...m, state: 'interrupted' as const, note: undefined }];
+        return [interruptTurn(m)];
       if (m.state === 'queued')
         return [
           {

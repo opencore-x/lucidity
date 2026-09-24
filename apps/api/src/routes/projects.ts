@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import projectCaptureRouter from './projectCapture.js';
 import { z } from 'zod';
 import { db } from '../lib/db.js';
 import { eq, and, sql, inArray, projects, tasks } from '@lucidity/db';
@@ -25,6 +26,7 @@ const VisibilitySchema = z.object({
 });
 
 const router = new Hono();
+router.route('/capture', projectCaptureRouter);
 
 /**
  * Is `key` already spoken for in this namespace — either as some project's

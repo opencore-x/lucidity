@@ -38,7 +38,7 @@ export function codexRunConfig(
   inherited: Record<string, unknown>,
 ): NonNullable<ThreadStartParams['config']> {
   const config: NonNullable<ThreadStartParams['config']> = {
-    'features.shell_tool': !!input.permissionMode,
+    'features.shell_tool': !!input.permissionMode && !input.noTools,
     'features.apps': false,
     'features.multi_agent': false,
     'features.multi_agent_v2': false,
@@ -55,7 +55,7 @@ export function codexRunConfig(
     'features.code_mode_only': false,
     'features.skill_mcp_dependency_install': false,
     'features.workspace_dependencies': false,
-    'features.hooks': !!input.permissionMode && input.permissionMode !== 'plan',
+    'features.hooks': !!input.permissionMode && input.permissionMode !== 'plan' && !input.noTools,
     model_provider: 'openai',
   };
   // config/read expands optional fields to null; those cannot round-trip to TOML.
@@ -91,7 +91,8 @@ export function codexRunConfig(
       { enabled: false },
     ]),
   );
-  if (input.mcp) {
+  if (input.noTools) config.web_search = 'disabled';
+  if (input.mcp && !input.noTools) {
     const servers = JSON.parse(readFileSync(input.mcp.configPath, 'utf8'))
       .mcpServers as Record<
       string,

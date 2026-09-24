@@ -1,10 +1,8 @@
 import { create } from 'zustand';
 
 /**
- * Drives the composer's model/effort BottomSheet (a two-level native sheet, mirroring the
- * task sheet's stacked-recursion). `level` 0 is "Select model"; drilling in presents the
- * "Effort" sheet stacked on top (`level` 1). State-driven, like `sheetStore` — the native
- * `BottomSheet` reads `isPresented`/`level`, never an imperative ref.
+ * Drives one model/effort sheet. Level 0 shows models; level 1 replaces the
+ * scrollable body with effort choices, without stacking another native modal.
  */
 import type { ModelRole } from '@/stores/daemonConfigStore';
 
