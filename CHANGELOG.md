@@ -9,12 +9,12 @@ These changes are prepared but have not shipped in a public release.
 
 ### Added
 
-- **API / iOS / Android / web:** Optional Jev smart capture saves tasks immediately
-  and offers project, date and duplicate suggestions with Apply, Dismiss and Undo.
-  Includes operator-managed personal/company allowances and bounded provider
-  retries. Disabled by default; requires migration 0046 before deploying the API,
-  a server-held Gateway key, an eligible grant and updated clients. Shortcuts need
-  a new native build; Watch/MCP captures remain on their existing path.
+- **iOS / Android / web:** Optional Jev smart capture offers project, date and
+  duplicate suggestions with Apply, Dismiss and Undo after saving a task. Inbox
+  captures can receive project suggestions; explicitly choosing Inbox preserves
+  placement. Requires updated clients, an enabled API and an eligible grant.
+  Shortcuts need a new native build; Watch/MCP captures remain on their existing
+  path. The API foundation is deployed below, with Jev still disabled.
 - **Daemon / CLI:** Add explicit Jev evaluation and synthetic smoke commands for
   development. Requires an updated daemon; starting it does not call the provider
   or change Claude/Codex credentials.
@@ -40,10 +40,6 @@ These changes are prepared but have not shipped in a public release.
 
 ### Fixed
 
-- **API:** Private procurement requests and their subtasks respect request
-  visibility across task lists, search, comments and public project links.
-  API shutdown closes room WebSockets so deployments cannot leave phones and
-  computers attached to the old process indefinitely.
 - **iOS / Android:** Task shortcuts keep a visible fill on grouped list backgrounds.
   On iOS, Today replaces its loading sentence cleanly and the inline clock aligns
   with the other symbols. Board-writing instructions now account for both light
@@ -69,6 +65,27 @@ These changes are prepared but have not shipped in a public release.
   shows connection details, and keeps setup instructions under “Set up another
   computer.” This prevents an already connected computer from appearing to need
   setup again. Awaiting an app update.
+
+## API a2755a4c — 2026-09-24
+
+Deployed to production as `dep-daq8sf6q1p3s73e9v7r0` after applying migration
+`0046_smart_capture`; existing tasks and Watch credentials were preserved.
+[Change details](https://github.com/opencore-x/lucidity/pull/359).
+
+### Added
+
+- **API:** Add the backend for optional Jev smart capture, with scoped provider
+  context, operator-managed allowances, a daily spending cap and shared outage
+  pauses. **Jev remains disabled in production** and no pilot grants were created.
+  Enabling it requires a server-held Gateway key, an eligible grant and updated
+  clients. Mobile, web and daemon releases remain separate.
+
+### Fixed
+
+- **API:** Private procurement requests and their subtasks respect request
+  visibility across task lists, search, comments and public project links.
+  API shutdown closes room WebSockets so deployments cannot leave phones and
+  computers attached to the old process indefinitely.
 
 ## API 5049b26a — 2026-09-15
 
