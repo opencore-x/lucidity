@@ -27,6 +27,9 @@ import {
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useEnvStore } from '@/stores/envStore';
+import { useQuickAdd, type QuickAddConfig } from '@/hooks/useQuickAdd';
+import type { QuickAddDraft } from '@/lib/quickAdd';
+import { QuickAddBar } from './QuickAddBar';
 
 const MUTED_GRAY = '#8E8E93';
 const ICON_BLUE = '#0A84FF';
@@ -81,9 +84,12 @@ export function TaskComposer({
   persistent = false,
   bottomInset = 0,
   onChangeText,
+  quickAdd,
 }: {
   placeholder: string;
-  onSubmit: (text: string) => void;
+  /** With `quickAdd`, `text` is the title with recognised words removed and `draft` carries the
+   *  due date and project they set. */
+  onSubmit: (text: string, draft?: QuickAddDraft) => void;
   /** Dismiss the bar. Never called when `persistent` — there's nothing to dismiss. */
   onClose?: () => void;
   surface?: boolean;
@@ -94,6 +100,8 @@ export function TaskComposer({
   /** Every change to the value — typed, dictated, or cleared by a send. The chat uses it to
    *  fire its typing ping (which throttles itself, so this doesn't need to). */
   onChangeText?: (text: string) => void;
+  /** Recognise dates, times and `#project` while typing (Lucidity #459). Task composers only. */
+  quickAdd?: QuickAddConfig;
 }) {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
@@ -117,6 +125,11 @@ export function TaskComposer({
   /** Drives the trailing control: an empty composer has nothing to send, so the mic takes that
    *  slot. Tracked in React (not just `valueRef`) so the button swaps as you type. */
   const [hasText, setHasText] = React.useState(false);
+  /** The value again, as React state, for quick add to parse. The field itself never needs it. */
+  const [text, setText] = React.useState('');
+  const recognised = useQuickAdd(text, quickAdd);
+  /** A chip's popover is open. It takes focus from the field, which must not close the bar. */
+  const pickerRef = React.useRef(false);
   // Held in a ref so `write`'s stable closure always calls the latest callback.
   const onChangeTextRef = React.useRef(onChangeText);
   onChangeTextRef.current = onChangeText;
@@ -127,6 +140,7 @@ export function TaskComposer({
    *  positioned to keep typing where the sentence ended. */
   const write = React.useCallback((next: string) => {
     valueRef.current = next;
+    setText(next);
     stateRef.current.value = next;
     onChangeTextRef.current?.(next);
     void fieldRef.current?.setSelection(next.length, next.length);
@@ -151,11 +165,12 @@ export function TaskComposer({
     busyRef.current = busy;
   }, [busy]);
 
-  useNativeTextChange(textState, (text) => {
-    valueRef.current = text;
-    setHasText(text.trim().length > 0);
-    onChangeTextRef.current?.(text);
-    if (!busyRef.current) baseRef.current = text;
+  useNativeTextChange(textState, (next) => {
+    valueRef.current = next;
+    setText(next);
+    setHasText(next.trim().length > 0);
+    onChangeTextRef.current?.(next);
+    if (!busyRef.current) baseRef.current = next;
   });
 
   React.useEffect(() => {
@@ -177,7 +192,8 @@ export function TaskComposer({
     // put the words.
     if (busyRef.current) voice.cancel();
     const v = textState.get().trim();
-    if (v) onSubmit(v);
+    const draft = v && recognised ? recognised.draft(v) : undefined;
+    if (v) onSubmit(draft?.title ?? v, draft);
     if (!persistent) {
       onClose?.();
       return;
@@ -241,10 +257,27 @@ export function TaskComposer({
           // losing focus is at least as likely to be the mic button or the audio session as it is
           // to be the user. Closing on it would dismiss the composer, and the transcript with it,
           // the instant you started talking. The ✕ is the deliberate way out mid-dictation.
-          if (!persistent && !focused && !busyRef.current) onClose?.();
+          if (!persistent && !focused && !busyRef.current && !pickerRef.current) onClose?.();
         }}
         modifiers={[textFieldStyle('plain'), frame({ maxWidth: Infinity, minHeight: CONTROL_BOX })]}
       />
+      {recognised ? (
+        <QuickAddBar
+          quickAdd={recognised}
+          scheme={scheme}
+          onComplete={(project) => {
+            const next = recognised.complete(valueRef.current, project);
+            write(next);
+            setHasText(next.trim().length > 0);
+            baseRef.current = next;
+          }}
+          onPickerChange={(open) => {
+            pickerRef.current = open;
+            // Back to typing where they left off once the popover is gone.
+            if (!open) void fieldRef.current?.focus();
+          }}
+        />
+      ) : null}
       <HStack spacing={8} alignment="center" modifiers={[frame({ maxWidth: Infinity })]}>
         {/* Nothing to close in chat mode. The way out of a dictation there is the stop button
             the mic turns into, which lands the transcript in the field. */}
