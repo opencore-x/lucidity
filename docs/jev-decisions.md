@@ -82,12 +82,18 @@ candidates come from the newest 200 accessible root tasks, so older or different
 worded duplicates can be missed. No notes, journal, audio or credentials enter
 this state. The provider receives this bounded context, not only the new title.
 
-All selected IDs must be from those candidate lists. Personal grants only analyze
-the creator's Inbox and owned personal projects, excluding organization data and personal projects owned
-by other users. Company tasks require an active organization grant as the
-organization's opt-in; a personal gift cannot authorize that transmission.
-Company-funded analysis is restricted to that company's projects/tasks and
-excludes personal Inbox context. Project context is omitted when placement is
+All selected IDs must be from those candidate lists. Personal grants analyze
+the creator's Inbox and owned personal projects. Their project candidates are
+every project the creator can write to, including company projects and colleagues'
+shared projects, so "prep Neucleosoft invoice" can suggest the Neucleosoft
+project. Projects the creator does not own are sent as a name only: never their
+descriptions, and never their tasks as duplicate candidates. Decided on 24
+September 2026 after the stricter "no company data at all" rule meant an Inbox
+capture could never be filed into a company project; an organization admin
+switch to turn this off comes before outside teams join. Tasks captured inside a
+company project still require that organization's grant. Company-funded analysis
+is restricted to that company's projects/tasks and excludes personal Inbox
+context. Project context is omitted when placement is
 locked. Procurement projects and request tasks are excluded from candidates.
 Private requests and their descendants also follow request visibility in general
 task lists, direct reads/writes, search, comments and public project links.
