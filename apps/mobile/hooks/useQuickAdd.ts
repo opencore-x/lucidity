@@ -70,11 +70,11 @@ export function useQuickAdd(
     (key: string, choice: QuickAddChoice) => {
       // The chip may have been opened before the last keystroke, so fall back to its kind.
       const token = tokens.find((t) => t.key === key) ?? tokens.find((t) => t.kind === choice.kind);
-      const next = token ? rewriteForChoice(text, token, choice, projects ?? []) : null;
+      const next = token ? rewriteForChoice(text, token, choice, projects ?? [], new Date(), ignore) : null;
       if (next !== null) onRewrite(next);
       else setChoices((prev) => ({ ...prev, [key]: choice }));
     },
-    [tokens, text, projects, onRewrite]
+    [tokens, text, projects, ignore, onRewrite]
   );
   const complete = React.useCallback(
     (current: string, project: QuickAddProject) => {
