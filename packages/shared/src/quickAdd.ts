@@ -61,12 +61,21 @@ const ORDINARY_WORD = /^(?:sun|sat|wed|morning|afternoon|evening|night)$/i;
 const LEADING_PREPOSITION = /(?:^|\s)(?:on|at|by|due|before|for)\s*$/i;
 
 function partsIn(date: Date, timeZone?: string) {
+  // The phone reads its own zone, which needs no Intl. That keeps "is 9am still ahead?" off each
+  // JS engine's handling of 24-hour formatting options.
+  if (!timeZone) {
+    return {
+      year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate(),
+      hour: date.getHours(), minute: date.getMinutes(), second: date.getSeconds(),
+    };
+  }
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric',
     hour: 'numeric', minute: 'numeric', second: 'numeric',
   }).formatToParts(date);
   const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
-  return { year: get('year'), month: get('month'), day: get('day'), hour: get('hour'), minute: get('minute'), second: get('second') };
+  // Some engines write midnight as 24 even with h23.
+  return { year: get('year'), month: get('month'), day: get('day'), hour: get('hour') % 24, minute: get('minute'), second: get('second') };
 }
 
 /** Minutes east of UTC for `timeZone` at `date`, the shape Chrono's reference expects. */
