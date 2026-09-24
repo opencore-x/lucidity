@@ -95,14 +95,16 @@ export function rewriteForChoice(
   token: QuickAddToken,
   choice: QuickAddChoice,
   projects: readonly QuickAddProject[],
-  now = new Date()
+  now = new Date(),
+  /** Words kept as text. New words matching one would be ignored too, so they can't be written. */
+  ignore: readonly string[] = []
 ): string | null {
   const next = replaceToken(
     text,
     token,
     choice.kind === 'date' ? datePhrase(choice.date, choice.time, { now }) : `#${choice.name}`
   );
-  const again = parseQuickAdd(next, { now, projects: [...projects] }).find((t) => t.kind === choice.kind);
+  const again = parseQuickAdd(next, { now, projects: [...projects], ignore }).find((t) => t.kind === choice.kind);
   if (!again) return null;
   if (again.kind === 'project') return choice.kind === 'project' && again.projectId === choice.projectId ? next : null;
   if (choice.kind !== 'date') return null;

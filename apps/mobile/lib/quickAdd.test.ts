@@ -89,3 +89,19 @@ test('changing a chip rewrites the words in the field, not just the saved value'
     null
   );
 });
+
+test('a chip change never writes words the typist already kept as text', async () => {
+  const { rewriteForChoice } = await import('./quickAdd');
+  // "Sunday" is kept as text, then the tomorrow chip is changed to Sunday. Writing "due Sunday"
+  // would make the new words match the kept ones and the chip would vanish.
+  const text = 'Sunday standup notes, due tomorrow';
+  const ignore = ['date:sunday'];
+  const [tomorrow] = parseQuickAdd(text, { now, ignore });
+  assert.equal(tomorrow?.text, 'tomorrow');
+  const sunday = { kind: 'date' as const, date: { year: 2026, month: 9, day: 27 }, time: null };
+  assert.equal(rewriteForChoice(text, tomorrow!, sunday, [], now, ignore), null);
+  // The caller keeps it as an override instead, and that is what gets saved.
+  const draft = quickAddDraft(text, applyChoices(parseQuickAdd(text, { now, ignore }), { [tomorrow!.key]: sunday }), ignore);
+  assert.equal(draft.title, 'Sunday standup notes');
+  assert.equal(draft.dueDate?.getTime(), new Date(2026, 8, 27).getTime());
+});
