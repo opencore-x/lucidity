@@ -39,6 +39,9 @@ import {
   font,
   foregroundStyle,
   accessibilityLabel,
+  accessibilityIdentifier,
+  fixedSize,
+  layoutPriority,
   lineLimit,
   // Aliased: this component already takes an `onSubmit` PROP, and the modifier of the same name
   // would shadow it silently.
@@ -212,7 +215,7 @@ export type ComposerVoice = {
   /** Leave the session, discarding anything in flight. There's no button for this — the transcript
    *  tap outside the composer is what calls it (#316). */
   onClose: () => void;
-  /** Which voice engine is live — a small caption by the mic ("Basic" = Apple, "Advanced" = Whisper). */
+  /** Voice engine name, announced with the mic's accessibility label. */
   tierLabel?: string;
 };
 
@@ -584,8 +587,15 @@ export const LucidComposer = React.forwardRef<
             // (ChatGPT-style), not a bottom action sheet. Each item downscales to JPEG before it
             // lands in state. Paste only appears when the clipboard holds an image.
             <Menu
-              label={<Image systemName="plus.circle.fill" size={28} color={ICON_BLUE} />}
-              modifiers={[buttonStyle('plain')]}>
+              label={
+                <Image
+                  systemName="plus.circle.fill"
+                  size={28}
+                  color={ICON_BLUE}
+                  modifiers={micHitSlop()}
+                />
+              }
+              modifiers={[buttonStyle('plain'), accessibilityLabel('Attach a photo')]}>
               <Button
                 label="Photo Library"
                 systemImage="photo.on.rectangle"
@@ -612,41 +622,48 @@ export const LucidComposer = React.forwardRef<
             onPress={() => {
               openModelSheet(role);
             }}
-            modifiers={[buttonStyle('plain'), lineLimit(1)]}>
+            modifiers={[
+              buttonStyle('plain'),
+              lineLimit(1),
+              accessibilityLabel('Model and effort'),
+              accessibilityIdentifier('composer-model'),
+            ]}>
             <HStack
               spacing={5}
               modifiers={[
                 padding({ horizontal: 12, vertical: 6 }),
                 background(scheme === 'dark' ? '#FFFFFF1A' : '#0000000D', shapes.capsule()),
+                contentShape(shapes.capsule()),
               ]}>
               <Text
                 modifiers={
                   daemonConfig
-                    ? [font({ size: 14 })]
-                    : [font({ size: 14 }), foregroundStyle(MUTED_GRAY)]
+                    ? [font({ size: 14 }), layoutPriority(-1)]
+                    : [font({ size: 14 }), layoutPriority(-1), foregroundStyle(MUTED_GRAY)]
                 }>
                 {daemonConfig ? claudeModelLabel(roleModel(daemonConfig, role)) : 'Model'}
               </Text>
               {daemonConfig ? (
-                <Text modifiers={[font({ size: 14 }), foregroundStyle(MUTED_GRAY)]}>
+                <Text modifiers={[font({ size: 14 }), foregroundStyle(MUTED_GRAY), fixedSize()]}>
                   {effortLabel(roleEffort(daemonConfig, role))}
                 </Text>
               ) : null}
             </HStack>
           </Button>
           <Spacer />
-          {/* Which voice engine is live, captioned by the mic (not while typing or streaming). */}
-          {showMic && voice?.tierLabel ? (
-            <Text modifiers={[font({ size: 12 }), foregroundStyle(MUTED_GRAY)]}>
-              {voice.tierLabel}
-            </Text>
-          ) : null}
           <HStack spacing={16}>
             {stopButton}
             {showMic && voice ? (
               // Opens the voice session and starts listening in one tap. Everything after that
               // happens on the waveform, so this button has no other states.
-              <Button onPress={voice.onOpen} modifiers={[buttonStyle('plain')]}>
+              <Button
+                onPress={voice.onOpen}
+                modifiers={[
+                  buttonStyle('plain'),
+                  accessibilityLabel(
+                    voice.tierLabel ? `Talk to Lucid · ${voice.tierLabel} voice` : 'Talk to Lucid'
+                  ),
+                ]}>
                 <Image systemName="waveform" size={28} color={ICON_BLUE} modifiers={micHitSlop()} />
               </Button>
             ) : (

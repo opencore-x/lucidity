@@ -1,3 +1,4 @@
+import { QueueStrip } from '@/components/native/queued-messages';
 import * as React from 'react';
 import {
   View,
@@ -56,7 +57,6 @@ import {
   clipShape,
   resizable,
   aspectRatio,
-  accessibilityLabel,
 } from '@/lib/ui/modifiers';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import {
@@ -67,16 +67,12 @@ import {
   FAB_SCRIM,
   diffStat,
   turnOutcome,
-  streamingTurnOf,
   useThinkingWord,
   useElapsedSeconds,
   formatElapsed,
   orbStateForTurn,
   toolLineLabel,
   turnStatusText,
-  promptFor,
-  canSteerQueued,
-  useQueuedSteering,
   useCodeColumn,
   TRANSCRIPT_INSET,
   type ToolMark,
@@ -994,128 +990,6 @@ function JumpToNewestFab({
         modifiers={fabGlass(FAB_DIAMETER, FAB_SCRIM[scheme])}
       />
     </Button>
-  );
-}
-
-/**
- * What Lucid is working through, when there's more than one thing (#317). Only appears once
- * something is actually queued — with a single turn the transcript already says everything, and a
- * permanent status bar would be noise.
- *
- * Lists the work in order, with the running turn as 1; the header collapses it to a glass capsule.
- * Queued rows can be sent into the running turn or dropped before they run.
- *
- * Rendered inside the composer's wrapper, which is load-bearing: it rides the keyboard, slides
- * away on scroll, and is picked up by the bottom-reserve measurement for free, so the newest
- * message still clears it.
- */
-function QueueStrip({
-  messages,
-  scheme,
-  onDrop,
-  onSteer,
-}: {
-  messages: AskMessage[];
-  scheme: 'dark' | 'light';
-  onDrop?: (lucidId: string) => void;
-  onSteer?: (lucidId: string) => Promise<void>;
-}) {
-  const [open, setOpen] = React.useState(true);
-  const { pendingId, send } = useQueuedSteering(onSteer);
-  const queued = messages.filter((m) => m.role === 'lucid' && m.state === 'queued');
-  const running = streamingTurnOf(messages);
-  // Show the send controls immediately when a new queue starts.
-  React.useEffect(() => {
-    if (!queued.length) setOpen(true);
-  }, [queued.length]);
-  if (!queued.length) return null;
-
-  const rows: { key: string; label: string; live: boolean }[] = [
-    ...(running ? [{ key: running.id, label: promptFor(messages, running.id), live: true }] : []),
-    ...queued.map((m) => ({ key: m.id, label: promptFor(messages, m.id), live: false })),
-  ];
-
-  return (
-    <VStack
-      spacing={0}
-      modifiers={[
-        frame({ maxWidth: Infinity }),
-        glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 18 }),
-        background(FAB_SCRIM[scheme], shapes.roundedRectangle({ cornerRadius: 18 })),
-      ]}>
-      {/* The whole capsule is the toggle — contentShape so the padding counts, not just the text. */}
-      <HStack
-        spacing={8}
-        modifiers={[
-          frame({ maxWidth: Infinity }),
-          padding({ horizontal: 14, vertical: 10 }),
-          contentShape(shapes.rectangle()),
-          onTapGesture(() => setOpen((v) => !v)),
-        ]}>
-        <Image systemName="list.bullet" size={13} color={ACCENT} />
-        <UIText modifiers={[font({ size: 13 }), foregroundStyle(ACCENT)]}>
-          {queued.length === 1 ? '1 queued' : `${queued.length} queued`}
-        </UIText>
-        <Spacer />
-        <Image systemName={open ? 'chevron.down' : 'chevron.up'} size={12} color={MUTED} />
-      </HStack>
-      {open ? (
-        <VStack
-          spacing={8}
-          modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 14, bottom: 12 })]}>
-          {rows.map((row, i) => (
-            <HStack key={row.key} spacing={8} modifiers={[frame({ maxWidth: Infinity })]}>
-              <UIText modifiers={[font({ size: 13 }), foregroundStyle(row.live ? ACCENT : MUTED)]}>
-                {`${i + 1}.`}
-              </UIText>
-              <UIText
-                modifiers={[
-                  font({ size: 13 }),
-                  foregroundStyle(row.live ? COLORS[scheme].foreground : MUTED),
-                  lineLimit(1),
-                ]}>
-                {row.label}
-              </UIText>
-              <Spacer />
-              {row.live ? (
-                <UIText modifiers={[font({ size: 12 }), foregroundStyle(ACCENT)]}>Working</UIText>
-              ) : (
-                <>
-                  {onSteer &&
-                  ((running && !running.observed && canSteerQueued(messages, row.key)) ||
-                    pendingId === row.key) ? (
-                    <Button
-                      onPress={() => void send(row.key)}
-                      modifiers={[
-                        buttonStyle('plain'),
-                        frame({ width: 32, height: 32 }),
-                        disabled(pendingId !== null),
-                        accessibilityLabel('Send to current turn'),
-                      ]}>
-                      {pendingId === row.key ? (
-                        <ProgressView modifiers={[controlSize('mini')]} />
-                      ) : (
-                        <Image systemName="arrow.up.circle.fill" size={22} color={ACCENT} />
-                      )}
-                    </Button>
-                  ) : null}
-                  <Button
-                    onPress={() => onDrop?.(row.key)}
-                    modifiers={[
-                      buttonStyle('plain'),
-                      frame({ width: 32, height: 32 }),
-                      disabled(pendingId === row.key),
-                      accessibilityLabel('Drop this turn'),
-                    ]}>
-                    <Image systemName="xmark.circle.fill" size={16} color={MUTED} />
-                  </Button>
-                </>
-              )}
-            </HStack>
-          ))}
-        </VStack>
-      ) : null}
-    </VStack>
   );
 }
 

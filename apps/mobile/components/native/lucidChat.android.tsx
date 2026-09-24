@@ -1,3 +1,4 @@
+import { QueueStrip } from '@/components/native/queued-messages';
 import * as React from 'react';
 import {
   ActivityIndicator,
@@ -45,16 +46,12 @@ import {
   FAB_DIAMETER,
   diffStat,
   turnOutcome,
-  streamingTurnOf,
   useThinkingWord,
   useElapsedSeconds,
   formatElapsed,
   orbStateForTurn,
   toolLineLabel,
   turnStatusText,
-  promptFor,
-  canSteerQueued,
-  useQueuedSteering,
   useCodeColumn,
   TRANSCRIPT_INSET,
   type ToolMark,
@@ -971,114 +968,6 @@ function JumpToNewestFab({
 }
 
 /**
- * What Lucid is working through, when there's more than one thing (#317). Only appears once
- * something is actually queued — with a single turn the transcript already says everything, and a
- * permanent status bar would be noise.
- *
- * Lists the work in order, with the running turn as 1; the header collapses it to a tonal capsule.
- * Queued rows can be sent into the running turn or dropped before they run.
- *
- * Rendered inside the floating bottom stack, which is load-bearing: it rides the keyboard, slides
- * away on scroll, and is picked up by the bottom-reserve measurement for free, so the newest
- * message still clears it.
- */
-function QueueStrip({
-  messages,
-  scheme,
-  onDrop,
-  onSteer,
-}: {
-  messages: AskMessage[];
-  scheme: 'dark' | 'light';
-  onDrop?: (lucidId: string) => void;
-  onSteer?: (lucidId: string) => Promise<void>;
-}) {
-  const [open, setOpen] = React.useState(true);
-  const { pendingId, send } = useQueuedSteering(onSteer);
-  const queued = messages.filter((m) => m.role === 'lucid' && m.state === 'queued');
-  const running = streamingTurnOf(messages);
-  const accent = ANDROID_ACCENT[scheme];
-  // Show the send controls immediately when a new queue starts.
-  React.useEffect(() => {
-    if (!queued.length) setOpen(true);
-  }, [queued.length]);
-  if (!queued.length) return null;
-
-  const rows: { key: string; label: string; live: boolean }[] = [
-    ...(running ? [{ key: running.id, label: promptFor(messages, running.id), live: true }] : []),
-    ...queued.map((m) => ({ key: m.id, label: promptFor(messages, m.id), live: false })),
-  ];
-
-  return (
-    <View style={[styles.queue, { backgroundColor: SURFACES[scheme].cardRaised }]}>
-      <Pressable
-        onPress={() => setOpen((v) => !v)}
-        accessibilityRole="button"
-        android_ripple={{ color: scheme === 'dark' ? '#FFFFFF1F' : '#0000000F' }}
-        style={styles.queueHead}>
-        <SfIcon name="list.bullet" size={13} color={accent} />
-        <Text style={[styles.queueCount, { color: accent }]}>
-          {queued.length === 1 ? '1 queued' : `${queued.length} queued`}
-        </Text>
-        <View style={styles.grow} />
-        <SfIcon name={open ? 'chevron.down' : 'chevron.up'} size={12} color={MUTED} />
-      </Pressable>
-      {open ? (
-        <View style={styles.queueRows}>
-          {rows.map((row, i) => (
-            <View key={row.key} style={styles.queueRow}>
-              <Text style={[styles.queueIndex, { color: row.live ? accent : MUTED }]}>
-                {`${i + 1}.`}
-              </Text>
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.queueLabel,
-                  { color: row.live ? COLORS[scheme].foreground : MUTED },
-                ]}>
-                {row.label}
-              </Text>
-              {row.live ? (
-                <Text style={[styles.queueWorking, { color: accent }]}>Working</Text>
-              ) : (
-                <>
-                  {onSteer &&
-                  ((running && !running.observed && canSteerQueued(messages, row.key)) ||
-                    pendingId === row.key) ? (
-                    <Pressable
-                      onPress={() => void send(row.key)}
-                      disabled={pendingId !== null}
-                      accessibilityRole="button"
-                      accessibilityLabel="Send to current turn"
-                      accessibilityState={{ disabled: pendingId !== null, busy: pendingId === row.key }}
-                      style={styles.queueAction}>
-                      {pendingId === row.key ? (
-                        <ActivityIndicator size="small" color={accent} />
-                      ) : (
-                        <SfIcon name="arrow.up.circle.fill" size={22} color={accent} />
-                      )}
-                    </Pressable>
-                  ) : null}
-                  <Pressable
-                    onPress={() => onDrop?.(row.key)}
-                    disabled={pendingId === row.key}
-                    accessibilityRole="button"
-                    accessibilityLabel="Drop this turn"
-                    accessibilityState={{ disabled: pendingId === row.key }}
-                    style={styles.queueAction}>
-                    <SfIcon name="xmark.circle.fill" size={16} color={MUTED} />
-                  </Pressable>
-                </>
-              )}
-            </View>
-          ))}
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
-/**
  * The transcript + pinned composer, shared by both Lucid surfaces. The floating bottom stack is
  * absolutely positioned over the scroll content and the transcript reserves its measured height at
  * the end, so the newest message clears it. On an empty transcript, `suggestions` (if any) render
@@ -1899,23 +1788,6 @@ const styles = StyleSheet.create({
     elevation: 6,
     overflow: 'hidden',
   },
-
-  queue: { alignSelf: 'stretch', borderRadius: 18, marginBottom: 8, overflow: 'hidden' },
-  queueHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  queueCount: { fontSize: 13 },
-  queueRows: { alignSelf: 'stretch', gap: 8, paddingHorizontal: 14, paddingBottom: 12 },
-  queueRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  queueAction: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
-  queueIndex: { fontSize: 13 },
-  queueLabel: { flex: 1, fontSize: 13 },
-  queueWorking: { fontSize: 12 },
-
   centerRoot: { flex: 1, justifyContent: 'center', padding: 22 },
   sheetRoot: { flex: 1, justifyContent: 'flex-end' },
   /** Fills the whole modal window, so a tap anywhere outside the centred dialog dismisses it. */
