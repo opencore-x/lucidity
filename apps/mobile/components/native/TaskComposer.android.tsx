@@ -6,6 +6,9 @@ import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useEnvStore } from '@/stores/envStore';
 import { COLORS } from '@/lib/theme';
 import { ANDROID_ACCENT, SURFACES } from '@/lib/androidTheme';
+import { useQuickAdd, type QuickAddConfig } from '@/hooks/useQuickAdd';
+import type { QuickAddDraft } from '@/lib/quickAdd';
+import { QuickAddBar } from './QuickAddBar';
 
 const MUTED_GRAY = '#8E8E93';
 /** Stays a literal red on a greyscale app because it is not an accent: it means "this is
@@ -66,9 +69,12 @@ export function TaskComposer({
   persistent = false,
   bottomInset = 0,
   onChangeText,
+  quickAdd,
 }: {
   placeholder: string;
-  onSubmit: (text: string) => void;
+  /** With `quickAdd`, `text` is the title with recognised words removed and `draft` carries the
+   *  due date and project they set. */
+  onSubmit: (text: string, draft?: QuickAddDraft) => void;
   /** Dismiss the bar. Never called when `persistent`, there is nothing to dismiss. */
   onClose?: () => void;
   surface?: boolean;
@@ -79,6 +85,8 @@ export function TaskComposer({
   /** Every change to the value: typed, dictated, or cleared by a send. The chat uses it to
    *  fire its typing ping (which throttles itself, so this doesn't need to). */
   onChangeText?: (text: string) => void;
+  /** Recognise dates, times and `#project` while typing (Lucidity #459). Task composers only. */
+  quickAdd?: QuickAddConfig;
 }) {
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
@@ -94,6 +102,9 @@ export function TaskComposer({
   /** Drives the trailing control: an empty composer has nothing to send, so the mic takes that
    *  slot. Tracked in React (not just `valueRef`) so the button swaps as you type. */
   const [hasText, setHasText] = React.useState(false);
+  const recognised = useQuickAdd(value, quickAdd);
+  /** A chip's menu or dialog is open. Same guard as iOS: it must not read as abandoning the bar. */
+  const pickerRef = React.useRef(false);
   // Held in a ref so `write`'s stable closure always calls the latest callback.
   const onChangeTextRef = React.useRef(onChangeText);
   onChangeTextRef.current = onChangeText;
@@ -207,7 +218,8 @@ export function TaskComposer({
     // put the words.
     if (busyRef.current) voice.cancel();
     const v = valueRef.current.trim();
-    if (v) onSubmit(v);
+    const draft = v && recognised ? recognised.draft(v) : undefined;
+    if (v) onSubmit(draft?.title ?? v, draft);
     if (!persistent) {
       onClose?.();
       return;
@@ -291,10 +303,26 @@ export function TaskComposer({
           // Android reaches this by fewer routes than iOS does: a `Pressable` is not focusable in
           // touch mode, so the ✕ and the mic do not blur the field, and the back key clearing the
           // IME does. Tapping the list behind the bar leaves it open rather than dismissing it.
-          if (!persistent && !busyRef.current) onClose?.();
+          if (!persistent && !busyRef.current && !pickerRef.current) onClose?.();
         }}
         style={[styles.field, { color: COLORS[scheme].foreground }]}
       />
+      {recognised ? (
+        <QuickAddBar
+          quickAdd={recognised}
+          scheme={scheme}
+          onComplete={(project) => {
+            const next = recognised.complete(valueRef.current, project);
+            write(next);
+            setHasText(next.trim().length > 0);
+            baseRef.current = next;
+          }}
+          onPickerChange={(open) => {
+            pickerRef.current = open;
+            if (!open) fieldRef.current?.focus();
+          }}
+        />
+      ) : null}
       <View style={styles.controls}>
         {/* Nothing to close in chat mode. The way out of a dictation there is the stop button
             the mic turns into, which lands the transcript in the field. */}
