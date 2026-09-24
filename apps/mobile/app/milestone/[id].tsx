@@ -44,6 +44,8 @@ import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { SwipeableTaskRow } from '@/components/native/SwipeableTaskRow';
 import { useSubtaskProgressMap } from '@/hooks/useSubtaskProgress';
 import { TaskComposer } from '@/components/native/TaskComposer';
+import type { QuickAddConfig } from '@/hooks/useQuickAdd';
+import type { QuickAddDraft } from '@/lib/quickAdd';
 import { EditableField } from '@/components/native/EditableField';
 import { PillButton } from '@/components/native/PillButton';
 import { SegmentTab } from '@/components/native/SegmentTab';
@@ -79,6 +81,8 @@ function descriptionOverflowsPreview(text: string, contentWidth: number): boolea
 // "Milestone" (signals the screen type), and the milestone name lives as a wrapping
 // title in the content.
 const MILESTONE_HEADER = { ...LARGE_TITLE_SCREEN_OPTIONS, headerLargeTitle: false } as const;
+
+const MILESTONE_QUICK_ADD: QuickAddConfig = { dates: true };
 
 export default function MilestoneScreen() {
   const { colorScheme } = useColorScheme();
@@ -170,9 +174,14 @@ export default function MilestoneScreen() {
 
   const handleCreateTask = React.useCallback(() => setComposing(true), []);
   const handleSubmitTask = React.useCallback(
-    (title: string) => {
+    (title: string, draft?: QuickAddDraft) => {
       if (milestone) {
-        createTask.mutate({ title, projectId: milestone.projectId, milestoneId: milestone.id });
+        createTask.mutate({
+          title,
+          projectId: milestone.projectId,
+          milestoneId: milestone.id,
+          ...(draft?.dueDate ? { dueDate: draft.dueDate } : {}),
+        });
       }
     },
     [createTask, milestone]
@@ -450,6 +459,8 @@ export default function MilestoneScreen() {
                 placeholder="Add task…"
                 onSubmit={handleSubmitTask}
                 onClose={() => setComposing(false)}
+                // A milestone belongs to one project, so only dates are recognised here.
+                quickAdd={MILESTONE_QUICK_ADD}
               />
             ) : null}
           </ZStack>

@@ -27,6 +27,8 @@ import { PillButton } from '@/components/native/PillButton';
 import { ListBottomInset } from '@/components/native/ListBottomInset';
 import { LoadFailed } from '@/components/native/LoadFailed';
 import { useTasks, useCreateTask } from '@/hooks/useTasks';
+import { useQuickAddProjects } from '@/hooks/useQuickAdd';
+import { draftFields, type QuickAddDraft } from '@/lib/quickAdd';
 import { useProjects } from '@/hooks/useProjects';
 import type { Task } from '@lucidity/shared';
 
@@ -112,11 +114,12 @@ export default function TodayScreen() {
   const selectWeek = React.useCallback(() => setHorizon('week'), []);
 
   const handleCreateTask = React.useCallback(() => setComposing(true), []);
+  const quickAddProjects = useQuickAddProjects();
   const handleSubmitTask = React.useCallback(
-    (title: string) => {
+    (title: string, draft?: QuickAddDraft) => {
       const today = new Date();
       today.setHours(0, 0, 0, 0);
-      createTask.mutate({ title, dueDate: today });
+      createTask.mutate({ title, dueDate: today, ...draftFields(draft) });
     },
     [createTask]
   );
@@ -292,6 +295,7 @@ export default function TodayScreen() {
                 placeholder="Add task…"
                 onSubmit={handleSubmitTask}
                 onClose={() => setComposing(false)}
+                quickAdd={{ projects: quickAddProjects }}
                 surface
               />
             ) : null}
