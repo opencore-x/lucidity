@@ -27,7 +27,9 @@ export const CreateTaskSchema = z.object({
   priority: z.number().min(PRIORITY_MIN).max(PRIORITY_MAX).default(500),
   position: z.number().optional(),
   completedAt: z.coerce.date().optional(),
-  dueDate: z.coerce.date().optional(),
+  // Null is an explicit "no date" (it locks the date for smart capture). Without
+  // nullable() the coercion turns it into 1 January 1970.
+  dueDate: z.coerce.date().nullable().optional(),
   reminderAt: z.coerce.date().nullable().optional(),
   recurringFrequency: z.enum(RECURRING_FREQUENCY_VALUES).nullable().optional(),
 });
