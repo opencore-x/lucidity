@@ -39,7 +39,15 @@ test('same-day date-only deadlines do not roll over after noon', () => {
     assert.equal(captureDates('due 13 Nov', capturedAt, 'Asia/Kolkata').candidates[0]?.localDate, '2026-11-13');
   for (const capturedAt of ['2026-09-27T04:30:00Z', '2026-09-27T09:30:00Z'])
     assert.equal(captureDates('Walk Sunday', capturedAt, 'Asia/Kolkata').candidates[0]?.localDate, '2026-09-27');
-  assert.equal(captureDates('due 13 Nov', '2026-11-14T09:30:00Z', 'Asia/Kolkata').candidates[0]?.localDate, '2027-11-13');
+  assert.equal(captureDates('due 13 Nov', '2026-11-14T09:30:00Z', 'Asia/Kolkata').candidates.length, 0);
+});
+
+test('recently passed month/day deadlines are declined unless the next year is explicit', () => {
+  const november = '2026-11-13T09:30:00Z';
+  assert.deepEqual(captureDates('due 12 Nov', november, 'Asia/Kolkata').notices, ['past_date']);
+  assert.equal(captureDates('due 12 Nov 2027', november, 'Asia/Kolkata').candidates[0]?.localDate, '2027-11-12');
+  assert.equal(captureDates('due 10 Jan', '2026-12-20T09:30:00Z', 'Asia/Kolkata').candidates[0]?.localDate, '2027-01-10');
+  assert.equal(captureDates('due 31 Dec', '2027-01-01T09:30:00Z', 'Asia/Kolkata').candidates.length, 0);
 });
 
 test('dotted times, quantities, relative hours and ordinary each wording are understood', () => {

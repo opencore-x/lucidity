@@ -73,9 +73,17 @@ export function captureDates(text: string, capturedAt: string, timeZone?: string
         let day = Temporal.PlainDate.from({ year: start.get('year')!, month: start.get('month')!, day: start.get('day')! }, { overflow: 'reject' });
         const today = reference.toPlainDate();
         // Roll omitted years/weekdays by calendar day, never Chrono's implied noon.
-        if (Temporal.PlainDate.compare(day, today) < 0 && !start.isCertain('year')) {
-          if (start.isCertain('month') && start.isCertain('day')) day = day.add({ years: 1 });
-          else if (start.isCertain('weekday') && !/\b(?:last|previous)\b/i.test(result.text)) day = day.add({ days: 7 });
+        if (Temporal.PlainDate.compare(day, today) < 0 && !start.isCertain('year') &&
+          !/\b(?:last|previous)\b/i.test(result.text)) {
+          if (start.isCertain('month') && start.isCertain('day')) {
+            const nextYear = day.add({ years: 1 });
+            // A recently missed deadline is ambiguous, not a nearly year-long
+            // extension. Require an explicit year for that interpretation.
+            if (today.until(nextYear).days > 300) {
+              notices.push('past_date'); continue;
+            }
+            day = nextYear;
+          } else if (start.isCertain('weekday')) day = day.add({ days: 7 });
         }
         let date = relativeTime ? Temporal.Instant.from(start.date().toISOString()).toZonedDateTimeISO(timeZone) : Temporal.ZonedDateTime.from({
           timeZone,
