@@ -37,6 +37,8 @@ for arg in "$@"; do
 done
 
 export APP_ENV=production
+export LUCIDITY_UPDATE_CHANNEL="${LUCIDITY_UPDATE_CHANNEL:-beta}"
+export LUCIDITY_ICLOUD_VAULT=0
 export CI=1
 BUILD_DIR=android/build
 LOG="$BUILD_DIR/play.log"

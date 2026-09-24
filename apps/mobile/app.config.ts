@@ -71,6 +71,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // because a dynamic config is not machine-editable.
   updates: {
     url: 'https://u.expo.dev/cd406c63-77b9-4afb-ae66-866595e8482e',
+    // EAS embeds the profile's channel. Local Xcode/Gradle builds need the same
+    // header explicitly; both release scripts set LUCIDITY_UPDATE_CHANNEL.
+    ...(process.env.LUCIDITY_UPDATE_CHANNEL
+      ? { requestHeaders: { 'expo-channel-name': process.env.LUCIDITY_UPDATE_CHANNEL } }
+      : {}),
+    // Download quietly on launch, then apply on the next cold start. Never
+    // reload an active chat or discard an unsaved draft to install an update.
+    checkAutomatically: 'ON_LOAD',
+    fallbackToCacheTimeout: 0,
   },
   // An explicit string, not either of the policies, and the reason is worth keeping.
   //

@@ -20,8 +20,10 @@
     "check-types": "tsc --noEmit",
     "lint": "expo lint",
     "check-android": "node scripts/check-android-twins.mjs",
-    "test": "tsx --test --test-force-exit --test-timeout=30000 \"lib/**/*.test.ts\" \"hooks/**/*.test.ts\" \"plugins/**/*.test.cjs\"",
-    "eas-build-post-install": "pnpm --filter @lucidity/shared --filter @lucidity/db build"
+    "test": "tsx --test --test-force-exit --test-timeout=30000 \"lib/**/*.test.ts\" \"hooks/**/*.test.ts\" \"plugins/**/*.test.cjs\" \"scripts/*.test.mjs\"",
+    "eas-build-post-install": "pnpm --filter @lucidity/shared --filter @lucidity/db build",
+    "update:beta": "node scripts/update.mjs beta",
+    "update:production": "node scripts/update.mjs production"
   },
   "dependencies": {
     "@clerk/clerk-expo": "^2.19.20",

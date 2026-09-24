@@ -36,7 +36,7 @@ jobs:
     type: build
     params:
       platform: ios
-      profile: production
+      profile: testflight
 
   build_android:
     name: Build Android for internal testing
