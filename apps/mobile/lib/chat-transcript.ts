@@ -1,5 +1,23 @@
 import type { AskMessage } from '@/hooks/useLucidAsk';
 
+/** A connection gap does not finish a turn. Keep activity and Stop available while recovering. */
+export function isActiveTurn(message: AskMessage): boolean {
+  return (
+    message.role === 'lucid' &&
+    (message.state === 'streaming' || message.state === 'interrupted')
+  );
+}
+
+/** Only locally submitted, started turns can be stopped; waiting prompts stay in the queue. */
+export function stoppableTurn(messages: AskMessage[], runningId?: string): AskMessage | undefined {
+  const localActive = (message: AskMessage) =>
+    isActiveTurn(message) && !message.observed && !!message.requestId;
+  return (
+    messages.find((message) => message.id === runningId && localActive(message)) ??
+    messages.findLast(localActive)
+  );
+}
+
 /** A pending turn belongs in the queue until the computer starts processing it. */
 export function isPendingTurn(message: AskMessage | undefined): boolean {
   return message?.role === 'lucid' && (message.state === 'sending' || message.state === 'queued');

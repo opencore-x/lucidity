@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AskMessage } from '@/hooks/useLucidAsk';
-import { interruptTurn, transcriptMessages } from './chat-transcript.js';
+import { interruptTurn, isActiveTurn, stoppableTurn, transcriptMessages } from './chat-transcript.js';
 
 const active: AskMessage[] = [
   { id: 'active-user', role: 'user', text: 'First request' },
@@ -77,6 +77,36 @@ test('reconnecting preserves pending visibility and recovery receipts', () => {
   assert.equal(interrupted[3]?.requestId, 'request-next');
   assert.equal(interrupted[3]?.lastSeq, 1);
   assert.equal(interrupted[5]?.state, 'sending');
+});
+
+test('activity and Stop survive connection gaps until the turn actually settles', () => {
+  const started = active[1]!;
+  const recovering = interruptTurn(started, 'Checking saved output');
+  for (const turn of [started, recovering, { ...recovering, state: 'streaming' as const }]) {
+    const messages = [active[0]!, turn, ...pending('next')];
+    assert.equal(isActiveTurn(turn), true);
+    assert.equal(stoppableTurn(messages)?.requestId, 'r1');
+    assert.deepEqual(ids(messages), ['active-user', 'active']);
+  }
+  for (const state of ['done', 'cancelled', 'incomplete', 'error', 'sending', 'queued'] as const) {
+    const settled = { ...started, state };
+    assert.equal(isActiveTurn(settled), false, state);
+    assert.equal(stoppableTurn([settled, ...pending('next')]), undefined, state);
+  }
+});
+
+test('Stop targets the latest local active turn after recovery, never queued or observed work', () => {
+  const recovering = interruptTurn(active[1]!);
+  const newer = { ...recovering, id: 'newer', requestId: 'newer-request' };
+  const observed = { ...newer, id: 'observed', requestId: 'remote', observed: true };
+  assert.equal(stoppableTurn([recovering, newer, observed, ...pending('next')]), newer);
+  assert.equal(stoppableTurn([recovering, newer], recovering.id), recovering);
+  assert.equal(stoppableTurn([recovering, newer, ...pending('next')], 'next'), newer);
+  assert.equal(stoppableTurn([recovering, newer, observed], observed.id), newer);
+  assert.equal(isActiveTurn(observed), true);
+  assert.equal(stoppableTurn([observed]), undefined);
+  assert.equal(stoppableTurn([{ ...newer, requestId: undefined }]), undefined);
+  assert.equal(isActiveTurn({ ...newer, role: 'user' }), false);
 });
 
 test('notices, observed responses and unpaired user input remain in the transcript', () => {

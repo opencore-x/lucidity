@@ -1,3 +1,4 @@
+import { stoppableTurn } from '@/lib/chat-transcript';
 import { useModelSheetStore } from '@/stores/modelSheetStore';
 import { sessionProvider, claudeModelLabel } from '@lucidity/shared';
 import { Text as RNText, Modal, View, Pressable, StyleSheet, Alert } from 'react-native';
@@ -161,7 +162,7 @@ export function VoiceOverlay() {
   const insets = useSafeAreaInsets();
 
   const messages = sessions[''] ?? EMPTY_MESSAGES;
-  const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
+  const sending = !!stoppableTurn(messages);
 
   const voiceMode = useEnvStore((s) => s.voiceMode);
 

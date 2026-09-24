@@ -1,3 +1,4 @@
+import { stoppableTurn } from '@/lib/chat-transcript';
 import { sessionProvider } from '@lucidity/shared';
 import * as React from 'react';
 import { Alert, Platform, View } from 'react-native';
@@ -166,7 +167,7 @@ export default function CodeScreen() {
   // spawn workers and the sheet drills into the same lanes. #121: fleet is worktree-only.
   const fleet = useFleetState();
   const messages = activeRepo != null ? (sessions[activeRepo] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
-  const sending = messages.some((m) => m.role === 'lucid' && m.state === 'streaming');
+  const sending = !!stoppableTurn(messages);
   const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode, yielded));
   const [diagOpen, setDiagOpen] = React.useState(false);
   // What the Lead did with the last board message (see `routeFromBoard`).

@@ -1,3 +1,4 @@
+import { isActiveTurn } from '@/lib/chat-transcript';
 import * as React from 'react';
 import { View } from 'react-native';
 import { Tabs } from 'expo-router/js-tabs';
@@ -104,7 +105,7 @@ function TabShell() {
   // accessory reappears over the chat it's describing.
   const working = Object.entries(sessions).some(
     ([session, msgs]) =>
-      session !== '' && msgs.some((m) => m.role === 'lucid' && m.state === 'streaming')
+      session !== '' && msgs.some(isActiveTurn)
   );
   const attention = Array.from(needsAttention).some((s) => s !== '');
   // The fleet runs in the background; when it needs you, the accessory surfaces it from any tab.

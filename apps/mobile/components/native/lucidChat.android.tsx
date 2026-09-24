@@ -1,4 +1,4 @@
-import { isPendingTurn, transcriptMessages } from '@/lib/chat-transcript';
+import { isActiveTurn, isPendingTurn, transcriptMessages } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';
 import * as React from 'react';
 import {
@@ -530,23 +530,26 @@ const UserBubble = React.memo(function UserBubble({
 
 /** The status line for a turn that was interrupted, cut off, or errored. An 'interrupted' turn
  *  is actively recovering — the client is reconnecting and/or pulling the tail from the daemon's
- *  turn log — so it shows a live spinner; once settled ('incomplete'/'error') it reads as a calm
+ *  turn log — so it keeps the thinking orb; once settled ('incomplete'/'error') it reads as a calm
  *  amber note, never the loud red failure text we used to flash. Any partial reply is rendered
  *  above it, unchanged. */
 function TurnStatus({
   state,
   note,
   hasBody,
+  elapsed,
 }: {
   state: AskMessage['state'];
   note?: string;
   hasBody: boolean;
+  elapsed: number;
 }) {
   if (state === 'interrupted') {
     return (
       <View style={styles.inlineRow}>
-        <ActivityIndicator size="small" color={MUTED} />
-        <Text style={styles.statusText}>Reconnecting to finish Lucid’s reply…</Text>
+        <WorkingGlyph />
+        <Text style={[styles.statusText, styles.grow]}>Reconnecting to finish Lucid’s reply…</Text>
+        <ElapsedLabel secs={elapsed} />
       </View>
     );
   }
@@ -772,7 +775,7 @@ const LucidBubble = React.memo(function LucidBubble({
   const copyText = msg.text.trim() ? msg.text : (msg.diff ?? '');
   const thinkingWord = useThinkingWord(working && !hasBody);
   // Seconds this turn has been processing — shown beside the thinking word and the live tool line.
-  const elapsed = useElapsedSeconds(working);
+  const elapsed = useElapsedSeconds(isActiveTurn(msg));
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(msg.text, working);
   const workingLog = workingLogText(msg.log, msg.text);
@@ -785,7 +788,7 @@ const LucidBubble = React.memo(function LucidBubble({
   if (abnormal && !hasBody) {
     return (
       <View style={styles.tightColumn}>
-        <TurnStatus state={msg.state} note={msg.note} hasBody={false} />
+        <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} />
         {resendButton}
       </View>
     );
@@ -829,14 +832,9 @@ const LucidBubble = React.memo(function LucidBubble({
           </Text>
         ) : null}
         {msg.text ? <MarkdownView content={revealed} dark={dark} /> : null}
-        {/* A plain reply (no tools) still streaming reads as `shaping` — a small orb so a talking
-            turn keeps a heartbeat while the prose fills in, gone the instant it settles. */}
-        {working && !hasTools ? (
-          <View style={styles.inlineRow}>
-            <WorkingGlyph size={20} state="shaping" />
-          </View>
+        {!isActiveTurn(msg) ? (
+          <ToolLine tools={msg.tools ?? []} working={false} elapsed={elapsed} />
         ) : null}
-        <ToolLine tools={msg.tools ?? []} working={working} elapsed={elapsed} />
         {msg.diff ? (
           <>
             <Text style={[styles.outcome, { color: ANDROID_ACCENT[scheme] }]}>
@@ -846,7 +844,16 @@ const LucidBubble = React.memo(function LucidBubble({
           </>
         ) : null}
         {workingLog ? <WorkingLog log={workingLog} dark={dark} /> : null}
-        {abnormal ? <TurnStatus state={msg.state} note={msg.note} hasBody /> : null}
+        {/* Keep live activity after all output, including expanded progress and diffs. */}
+        {/* A plain reply (no tools) still streaming reads as `shaping` — a small orb so a talking
+            turn keeps a heartbeat while the prose fills in, gone the instant it settles. */}
+        {working && !hasTools ? (
+          <View style={styles.inlineRow}>
+            <WorkingGlyph size={20} state="shaping" />
+          </View>
+        ) : null}
+        {working ? <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
+        {abnormal ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} /> : null}
         {resendButton}
         {msg.state === 'cancelled' ? <Text style={styles.footnote}>Stopped</Text> : null}
         {/* Once the turn lands, the live counter's frozen final value becomes a faint footer — the

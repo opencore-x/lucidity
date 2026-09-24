@@ -11,7 +11,7 @@ import {
   Image,
   Spacer,
   Button,
-  Picker,
+  Menu,
   TextField,
 } from '@expo/ui/swift-ui';
 import {
@@ -22,8 +22,10 @@ import {
   frame,
   font,
   foregroundStyle,
-  pickerStyle,
-  tag,
+  accessibilityLabel,
+  disabled,
+  fixedSize,
+  lineLimit,
   refreshable,
   textFieldStyle,
   textInputAutocapitalization,
@@ -83,7 +85,7 @@ export default function OrganizationScreen() {
   const updateOrg = useUpdateOrganization(id);
 
   const [identifier, setIdentifier] = React.useState('');
-  const [roleEdits, setRoleEdits] = React.useState<Record<string, OrgRole>>({});
+  const [editing, setEditing] = React.useState(false);
 
   // Every identity field goes through here so a rejected handle (taken, reserved,
   // malformed) says so rather than silently reverting the field.
@@ -99,35 +101,23 @@ export default function OrganizationScreen() {
   const isAdmin = org?.viewerRole === 'owner' || org?.viewerRole === 'admin';
   const isOwner = org?.viewerRole === 'owner';
 
-  const clearRoleEdit = (userId: string) =>
-    setRoleEdits((edits) => {
-      const next = { ...edits };
-      delete next[userId];
-      return next;
-    });
+  const changingMember = setRole.isPending || suspend.isPending;
 
-  const handleRoleChange = (userId: string, name: string, current: OrgRole, next: unknown) => {
-    if (!ORG_ROLE_VALUES.includes(next as OrgRole) || next === current) return;
-    const role = next as OrgRole;
+  const handleRoleChange = (userId: string, name: string, current: OrgRole, role: OrgRole) => {
+    if (changingMember || role === current) return;
     Alert.alert(
       `Change ${name}'s role?`,
       role === 'owner'
-        ? `Make ${name} an owner of ${org?.name}? They will be able to manage this organization's settings and members.`
+        ? `Make ${name} an owner of ${org?.name}? They will be able to manage this organization's settings and members. Your ownership will stay unchanged.`
         : `Set their role in ${org?.name} to ${ROLE_LABEL[role]}?`,
       [
-        { text: 'Cancel', style: 'cancel', onPress: () => clearRoleEdit(userId) },
+        { text: 'Cancel', style: 'cancel' },
         {
           text: `Make ${ROLE_LABEL[role]}`,
           onPress: () =>
             setRole.mutate(
               { userId, role },
-              {
-                onSuccess: () => clearRoleEdit(userId),
-                onError: (e) => {
-                  clearRoleEdit(userId);
-                  Alert.alert('Could not change role', e.message);
-                },
-              }
+              { onError: (e) => Alert.alert('Could not change role', e.message) }
             ),
         },
       ]
@@ -179,19 +169,23 @@ export default function OrganizationScreen() {
   const handleSuspend = React.useCallback(
     (userId: string, name: string) => {
       Alert.alert(
-        `Suspend ${name}?`,
-        'They lose access to this organization straight away. Their own account, inbox and journal are untouched, and this can be undone.',
+        `Remove ${name} from ${org?.name}?`,
+        'They lose access to this organization and their open tasks become unassigned. Their account and past activity stay intact.',
         [
           { text: 'Cancel', style: 'cancel' },
           {
-            text: 'Suspend and unassign',
+            text: 'Remove member',
             style: 'destructive',
-            onPress: () => suspend.mutate({ userId, reassignTo: null }),
+            onPress: () =>
+              suspend.mutate(
+                { userId, reassignTo: null },
+                { onError: (e) => Alert.alert('Could not remove member', e.message) }
+              ),
           },
         ]
       );
     },
-    [suspend]
+    [suspend, org?.name]
   );
 
   if (!org) {
@@ -200,7 +194,26 @@ export default function OrganizationScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: org.name }} />
+      <Stack.Screen
+        options={{
+          title: org.name,
+          headerRight: isAdmin
+            ? () => (
+                <Host matchContents colorScheme={scheme}>
+                  <Button
+                    label={editing ? 'Done' : 'Edit'}
+                    onPress={() => setEditing((value) => !value)}
+                    modifiers={[
+                      buttonStyle('plain'),
+                      frame({ minWidth: 44, minHeight: 44 }),
+                      accessibilityLabel(editing ? 'Done editing members' : 'Edit members'),
+                    ]}
+                  />
+                </Host>
+              )
+            : undefined,
+        }}
+      />
       <Host style={{ flex: 1 }} colorScheme={scheme}>
         <List modifiers={[listStyle('insetGrouped'), refreshable(onRefresh)]}>
           {isAdmin ? (
@@ -288,6 +301,82 @@ export default function OrganizationScreen() {
             </Section>
           ) : null}
 
+          <Section title={`People (${members.length})`}>
+            {members.map((m) => {
+              const canManage = isAdmin && m.userId !== myUserId && (isOwner || m.role !== 'owner');
+              return (
+                <HStack key={m.userId} spacing={12}>
+                  {editing && canManage && !m.suspendedAt ? (
+                    <Button
+                      onPress={() => handleSuspend(m.userId, m.name)}
+                      role="destructive"
+                      modifiers={[
+                        buttonStyle('borderless'),
+                        frame({ minWidth: 44, minHeight: 44 }),
+                        accessibilityLabel(`Remove ${m.name}`),
+                        disabled(changingMember),
+                      ]}>
+                      <Image systemName="minus.circle.fill" size={22} color="#FF3B30" />
+                    </Button>
+                  ) : null}
+                  <Monogram name={m.name} handle={m.handle} avatarUrl={m.avatarUrl} size={28} />
+                  <VStack
+                    alignment="leading"
+                    spacing={1}
+                    modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+                    <Text modifiers={[lineLimit(2)]}>{m.name}</Text>
+                    {m.handle ? (
+                      <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED), lineLimit(1)]}>
+                        {`@${m.handle}`}
+                      </Text>
+                    ) : null}
+                    {m.suspendedAt ? (
+                      <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED)]}>
+                        Access removed
+                      </Text>
+                    ) : null}
+                  </VStack>
+                  {canManage && !editing && !m.suspendedAt ? (
+                    <Menu
+                      label={
+                        <HStack spacing={5}>
+                          <Text modifiers={[foregroundStyle(accent), lineLimit(1)]}>
+                            {ROLE_LABEL[m.role]}
+                          </Text>
+                          <Image systemName="chevron.up.chevron.down" size={12} color={accent} />
+                        </HStack>
+                      }
+                      modifiers={[
+                        buttonStyle('borderless'),
+                        fixedSize({ horizontal: true, vertical: false }),
+                        accessibilityLabel(`Role for ${m.name}: ${ROLE_LABEL[m.role]}`),
+                        disabled(changingMember),
+                      ]}>
+                      {ORG_ROLE_VALUES.filter((role) => isOwner || role !== 'owner').map((role) => (
+                        <Button
+                          key={role}
+                          label={ROLE_LABEL[role]}
+                          systemImage={role === m.role ? 'checkmark' : undefined}
+                          onPress={() => handleRoleChange(m.userId, m.name, m.role, role)}
+                        />
+                      ))}
+                    </Menu>
+                  ) : (
+                    <Text
+                      modifiers={[
+                        font({ size: 15 }),
+                        foregroundStyle(MUTED),
+                        lineLimit(1),
+                        fixedSize({ horizontal: true, vertical: false }),
+                      ]}>
+                      {ROLE_LABEL[m.role]}
+                    </Text>
+                  )}
+                </HStack>
+              );
+            })}
+          </Section>
+
           {isAdmin ? (
             <Section
               title="Add someone"
@@ -312,67 +401,6 @@ export default function OrganizationScreen() {
               </HStack>
             </Section>
           ) : null}
-
-          <Section title={`People (${members.length})`}>
-            {members.map((m) => (
-              <HStack key={m.userId} spacing={12}>
-                <Monogram name={m.name} handle={m.handle} avatarUrl={m.avatarUrl} size={28} />
-                <VStack alignment="leading" spacing={1}>
-                  <Text>{m.name}</Text>
-                  {m.handle ? (
-                    <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED)]}>
-                      {m.suspendedAt ? `@${m.handle} · suspended` : `@${m.handle}`}
-                    </Text>
-                  ) : null}
-                </VStack>
-                <Spacer />
-                {isAdmin && m.userId !== myUserId && (isOwner || m.role !== 'owner') ? (
-                  <>
-                    <Picker
-                      selection={roleEdits[m.userId] ?? m.role}
-                      onSelectionChange={(v) => {
-                        // A native selection event only edits a draft. Changing
-                        // access requires the explicit Save and confirmation.
-                        if (ORG_ROLE_VALUES.includes(v as OrgRole)) {
-                          setRoleEdits((edits) => ({ ...edits, [m.userId]: v as OrgRole }));
-                        }
-                      }}
-                      modifiers={[pickerStyle('menu')]}>
-                      {ORG_ROLE_VALUES.filter((role) => isOwner || role !== 'owner').map((role) => (
-                        <Text key={role} modifiers={[tag(role)]}>
-                          {ROLE_LABEL[role]}
-                        </Text>
-                      ))}
-                    </Picker>
-                    {roleEdits[m.userId] && roleEdits[m.userId] !== m.role ? (
-                      <Button
-                        label="Save"
-                        onPress={() =>
-                          handleRoleChange(m.userId, m.name, m.role, roleEdits[m.userId])
-                        }
-                      />
-                    ) : null}
-                    {!m.suspendedAt ? (
-                      <Image
-                        systemName="person.crop.circle.badge.minus"
-                        size={20}
-                        color={MUTED}
-                        modifiers={[
-                          contentShape(shapes.rectangle()),
-                          frame({ width: 28, height: 28, alignment: 'center' }),
-                        ]}
-                        onPress={() => handleSuspend(m.userId, m.name)}
-                      />
-                    ) : null}
-                  </>
-                ) : (
-                  <Text modifiers={[font({ size: 15 }), foregroundStyle(MUTED)]}>
-                    {ROLE_LABEL[m.role]}
-                  </Text>
-                )}
-              </HStack>
-            ))}
-          </Section>
 
           {isAdmin && org.inviteToken ? (
             <Section
