@@ -21,7 +21,7 @@ import type {
 } from '@lucidity/shared/quick-add';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import type { QuickAdd } from '@/hooks/useQuickAdd';
-import { HOST_SEED } from '@/lib/androidTheme';
+import { ANDROID_ACCENT, HOST_SEED } from '@/lib/androidTheme';
 import { FONTS } from '@/lib/fonts';
 import { clockOf, dateChipLabel, localDue } from '@/lib/quickAdd';
 import { dateForPicker } from '@/lib/taskSheet';
@@ -44,7 +44,7 @@ type Dialog = { key: string; mode: 'date' | 'time'; date: CalendarDate; time: Cl
  * iOS, drawn as Material chips: a chip opens a menu, and "Change date"/"Change time" open the
  * same Compose date and time dialogs the task sheet uses.
  */
-export function QuickAddBar({ quickAdd, onComplete, onPickerChange }: Props) {
+export function QuickAddBar({ quickAdd, scheme, onComplete, onPickerChange }: Props) {
   const { colorScheme } = useColorScheme();
   const [dialog, setDialog] = React.useState<Dialog | null>(null);
   const { tokens, suggestions } = quickAdd;
@@ -61,6 +61,7 @@ export function QuickAddBar({ quickAdd, onComplete, onPickerChange }: Props) {
       style={{ alignSelf: 'stretch' }}>
       <Chips
         quickAdd={quickAdd}
+        accent={ANDROID_ACCENT[scheme]}
         onComplete={onComplete}
         onPickerChange={onPickerChange}
         onDialog={(next) => {
@@ -80,11 +81,14 @@ export function QuickAddBar({ quickAdd, onComplete, onPickerChange }: Props) {
 
 function Chips({
   quickAdd,
+  accent,
   onComplete,
   onPickerChange,
   onDialog,
 }: {
   quickAdd: QuickAdd;
+  /** The app's neutral accent, not Compose's generated primary, so chips match the composer. */
+  accent: string;
   onComplete: (project: QuickAddProject) => void;
   onPickerChange: (open: boolean) => void;
   onDialog: (dialog: Dialog) => void;
@@ -94,9 +98,22 @@ function Chips({
     <FlowRow horizontalArrangement={{ spacedBy: 8 }} verticalArrangement={{ spacedBy: 4 }}>
       {quickAdd.tokens.map((token) =>
         token.kind === 'date' ? (
-          <DateChip key={token.key} token={token} quickAdd={quickAdd} onPickerChange={onPickerChange} onDialog={onDialog} />
+          <DateChip
+            key={token.key}
+            token={token}
+            quickAdd={quickAdd}
+            accent={accent}
+            onPickerChange={onPickerChange}
+            onDialog={onDialog}
+          />
         ) : (
-          <ProjectChip key={token.key} token={token} quickAdd={quickAdd} onPickerChange={onPickerChange} />
+          <ProjectChip
+            key={token.key}
+            token={token}
+            quickAdd={quickAdd}
+            accent={accent}
+            onPickerChange={onPickerChange}
+          />
         )
       )}
       {quickAdd.suggestions?.projects.map((project) => (
@@ -143,11 +160,13 @@ function useMenu(onPickerChange: (open: boolean) => void) {
 function DateChip({
   token,
   quickAdd,
+  accent,
   onPickerChange,
   onDialog,
 }: {
   token: QuickAddDateToken;
   quickAdd: QuickAdd;
+  accent: string;
   onPickerChange: (open: boolean) => void;
   onDialog: (dialog: Dialog) => void;
 }) {
@@ -172,10 +191,10 @@ function DateChip({
       <DropdownMenu.Trigger>
         <AssistChip onClick={() => setExpanded(true)}>
           <AssistChip.LeadingIcon>
-            <Icon source={Calendar} size={18} tint={colors.primary} />
+            <Icon source={Calendar} size={18} tint={accent} />
           </AssistChip.LeadingIcon>
           <AssistChip.Label>
-            <Label color={colors.primary}>{dateChipLabel(date, time)}</Label>
+            <Label color={accent}>{dateChipLabel(date, time)}</Label>
           </AssistChip.Label>
         </AssistChip>
       </DropdownMenu.Trigger>
@@ -200,10 +219,12 @@ function DateChip({
 function ProjectChip({
   token,
   quickAdd,
+  accent,
   onPickerChange,
 }: {
   token: QuickAddProjectToken;
   quickAdd: QuickAdd;
+  accent: string;
   onPickerChange: (open: boolean) => void;
 }) {
   const colors = useMaterialColors();
@@ -213,10 +234,10 @@ function ProjectChip({
       <DropdownMenu.Trigger>
         <AssistChip onClick={() => setExpanded(true)}>
           <AssistChip.LeadingIcon>
-            <Icon source={Folder} size={18} tint={colors.primary} />
+            <Icon source={Folder} size={18} tint={accent} />
           </AssistChip.LeadingIcon>
           <AssistChip.Label>
-            <Label color={colors.primary}>{token.name}</Label>
+            <Label color={accent}>{token.name}</Label>
           </AssistChip.Label>
         </AssistChip>
       </DropdownMenu.Trigger>
@@ -231,7 +252,7 @@ function ProjectChip({
             <DropdownMenuItem.Text>
               {/* The item has no icon slot, so the current project is marked by colour instead. */}
               <MenuText
-                color={project.id === token.projectId ? colors.primary : colors.onSurface}
+                color={project.id === token.projectId ? accent : colors.onSurface}
                 bold={project.id === token.projectId}>
                 {project.name}
               </MenuText>
