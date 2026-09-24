@@ -17,7 +17,13 @@ export type QuickAddChoice =
   | { kind: 'date'; date: CalendarDate; time: ClockTime | null }
   | { kind: 'project'; projectId: string; name: string };
 
-export type QuickAddDraft = { title: string; dueDate?: Date; projectId?: string };
+export type QuickAddDraft = {
+  title: string;
+  dueDate?: Date;
+  projectId?: string;
+  /** A date was recognised and deliberately kept as text: record "no date" as a choice. */
+  noDate?: true;
+};
 
 /** Projects a new task may be filed into: not archived, not view-only, not the procurement queue. */
 export function quickAddProjects(projects: readonly Project[] | undefined): QuickAddProject[] {
@@ -77,19 +83,32 @@ export function dateChipLabel(date: CalendarDate, time: ClockTime | null, now = 
 }
 
 /** Title with the recognised words removed, plus the fields they set. */
-export function quickAddDraft(text: string, tokens: readonly QuickAddToken[]): QuickAddDraft {
+export function quickAddDraft(
+  text: string,
+  tokens: readonly QuickAddToken[],
+  keptAsText: readonly string[] = []
+): QuickAddDraft {
   const draft: QuickAddDraft = { title: stripQuickAdd(text, tokens) };
   for (const token of tokens) {
     if (token.kind === 'date') draft.dueDate = localDue(token.date, token.time);
     else draft.projectId = token.projectId;
   }
+  const lower = text.toLowerCase();
+  if (!draft.dueDate && keptAsText.some((key) => key.startsWith('date:') && lower.includes(key.slice(5))))
+    draft.noDate = true;
   return draft;
 }
 
-/** Only the fields quick add actually set, so a screen's own defaults still apply to the rest. */
-export function draftFields(draft: QuickAddDraft | undefined): { dueDate?: Date; projectId?: string } {
+/**
+ * Only the fields quick add actually set, so a screen's own defaults still apply to the rest. A
+ * declined date is sent as an explicit null, which marks it as the typist's choice and keeps
+ * smart capture from suggesting the date they just said no to.
+ */
+export function draftFields(
+  draft: QuickAddDraft | undefined
+): { dueDate?: Date | null; projectId?: string } {
   return {
-    ...(draft?.dueDate ? { dueDate: draft.dueDate } : {}),
+    ...(draft?.dueDate ? { dueDate: draft.dueDate } : draft?.noDate ? { dueDate: null } : {}),
     ...(draft?.projectId ? { projectId: draft.projectId } : {}),
   };
 }

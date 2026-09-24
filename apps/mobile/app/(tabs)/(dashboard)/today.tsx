@@ -119,7 +119,8 @@ export default function TodayScreen() {
     (title: string, draft?: QuickAddDraft) => {
       const today = new Date();
       today.setHours(0, 0, 0, 0);
-      createTask.mutate({ title, dueDate: today, ...draftFields(draft) });
+      // A kept-as-text phrase still leaves the screen's own "due today" in place.
+      createTask.mutate({ title, ...draftFields(draft), dueDate: draft?.dueDate ?? today });
     },
     [createTask]
   );
