@@ -60,6 +60,8 @@ import {
   useProjectTaskCounts,
   useTaskSearch,
 } from '@/hooks/useTasks';
+import { useQuickAddProjects } from '@/hooks/useQuickAdd';
+import { draftFields, type QuickAddDraft } from '@/lib/quickAdd';
 import { useProjects } from '@/hooks/useProjects';
 import { useAllMilestones } from '@/hooks/useMilestones';
 import { useOrganizations } from '@/hooks/useOrganizations';
@@ -358,8 +360,9 @@ export default function TasksScreen() {
     []
   );
 
+  const quickAddProjects = useQuickAddProjects();
   const handleSubmitTask = React.useCallback(
-    (title: string) => createTask.mutate({ title }),
+    (title: string, draft?: QuickAddDraft) => createTask.mutate({ title, ...draftFields(draft) }),
     [createTask]
   );
 
@@ -574,6 +577,7 @@ export default function TasksScreen() {
                 placeholder="Add task…"
                 onSubmit={handleSubmitTask}
                 onClose={() => setComposing(false)}
+                quickAdd={{ projects: quickAddProjects }}
                 surface
               />
             ) : null}

@@ -42,6 +42,8 @@ import { SegmentTab } from '@/components/native/SegmentTab';
 import { LARGE_TITLE_SCREEN_OPTIONS } from '@/lib/headerConfig';
 import { useProject, useProjects } from '@/hooks/useProjects';
 import { useTasks, useCreateTask, useReorderTasks } from '@/hooks/useTasks';
+import { useQuickAddProjects } from '@/hooks/useQuickAdd';
+import { draftFields, type QuickAddDraft } from '@/lib/quickAdd';
 import { useProjectSheetStore } from '@/stores/projectSheetStore';
 import { INBOX_PROJECT, INBOX_PROJECT_ID } from '@/utils/helpers';
 import { procurementDestination } from '@/lib/teams';
@@ -146,9 +148,12 @@ export default function ProjectScreen() {
   );
 
   const handleCreateTask = React.useCallback(() => setComposing(true), []);
+  const quickAddProjects = useQuickAddProjects();
   const handleSubmitTask = React.useCallback(
-    // Inbox is the default capture location; only an explicit placement locks it.
-    (title: string) => createTask.mutate({ title, projectId: isInbox ? undefined : id }),
+    // Inbox is the default capture location; only an explicit placement locks it. A #project
+    // typed into the composer is one, so it overrides the screen's own default.
+    (title: string, draft?: QuickAddDraft) =>
+      createTask.mutate({ title, projectId: isInbox ? undefined : id, ...draftFields(draft) }),
     [createTask, id, isInbox]
   );
 
@@ -387,6 +392,7 @@ export default function ProjectScreen() {
                 placeholder="Add task…"
                 onSubmit={handleSubmitTask}
                 onClose={() => setComposing(false)}
+                quickAdd={{ projects: quickAddProjects }}
                 surface
               />
             ) : null}
