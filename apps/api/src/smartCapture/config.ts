@@ -3,7 +3,7 @@ export function smartCaptureConfig(env: NodeJS.ProcessEnv = process.env) {
   if (env.JEV_CAPTURE_ENABLED !== 'true') return { enabled: false as const, reason: 'disabled' };
   const apiKey = env.AI_GATEWAY_API_KEY?.trim();
   const dailyLimit = Number(env.JEV_CAPTURE_DAILY_LIMIT);
-  if (!apiKey || !Number.isInteger(dailyLimit) || dailyLimit < 1 || dailyLimit > 1_000_000)
+  if (!apiKey || /[\r\n]/.test(apiKey) || !Number.isInteger(dailyLimit) || dailyLimit < 1 || dailyLimit > 1_000_000)
     return { enabled: false as const, reason: 'invalid_configuration' };
   // The developer's root .env may point at a shared Neon database. Never start a
   // second paid worker there merely because a local developer enabled the flag.
