@@ -147,7 +147,8 @@ export default function ProjectScreen() {
 
   const handleCreateTask = React.useCallback(() => setComposing(true), []);
   const handleSubmitTask = React.useCallback(
-    (title: string) => createTask.mutate({ title, projectId: isInbox ? null : id }),
+    // Inbox is the default capture location; only an explicit placement locks it.
+    (title: string) => createTask.mutate({ title, projectId: isInbox ? undefined : id }),
     [createTask, id, isInbox]
   );
 
