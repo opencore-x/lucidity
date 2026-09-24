@@ -42,7 +42,15 @@ PostgreSQL integration tests apply real migrations in an isolated database and
 verify task hierarchy/date conversion, concurrent retries, organization access,
 and rollback of the project when a task insertion fails.
 
+The user-approved live interpreter check passed on 24 September 2026 against
+commit `ec813cd5`, using the original vacation request and capture date/time zone.
+It returned `Vacation` in the supplied OpenCore organization, 9 root tasks and
+38 subtasks, and December 1, 2026 as the departure date in the description.
+The result passed the shared schema; all task deadlines were null. The check used
+the configured Claude subscription with tools disabled and made no project/task
+API calls. This verifies one real interpretation, not every possible model result.
+
 Device acceptance checks still needed before release: native composer focus and
 spinner rendering on iOS/Android, airplane-mode capture followed by reconnect,
-force-quit recovery, and a real model run with the vacation request. Interpretation
-is probabilistic; the fixtures verify the flow and validation, not model quality.
+and force-quit recovery. Interpretation is probabilistic; the automated fixtures
+verify the flow and validation, not model quality.
