@@ -27,6 +27,11 @@ import { clockOf, dateChipLabel, localDue } from '@/lib/quickAdd';
 import { dateForPicker } from '@/lib/taskSheet';
 import { Calendar, Folder } from '@/components/TaskSheet/taskSheetIcons.android';
 
+/** Suggestions are offers, not recognised values: the composer's own muted grey. */
+const MUTED_GRAY = '#8E8E93';
+/** The chip outline: the accent at low alpha. Compose's generated outline is tinted warm. */
+const hairline = (accent: string) => `${accent}40`;
+
 /** A time picked for a date that had none. Morning, the most common first guess. */
 const DEFAULT_TIME: ClockTime = { hour: 9, minute: 0 };
 
@@ -93,7 +98,6 @@ function Chips({
   onPickerChange: (open: boolean) => void;
   onDialog: (dialog: Dialog) => void;
 }) {
-  const colors = useMaterialColors();
   return (
     <FlowRow horizontalArrangement={{ spacedBy: 8 }} verticalArrangement={{ spacedBy: 4 }}>
       {/* Keyed by kind, not by the words: editing a chip rewrites them, and a remount would
@@ -119,9 +123,12 @@ function Chips({
         )
       )}
       {quickAdd.suggestions?.projects.map((project) => (
-        <SuggestionChip key={project.id} onClick={() => onComplete(project)}>
+        <SuggestionChip
+          key={project.id}
+          onClick={() => onComplete(project)}
+          border={{ width: 1, color: hairline(accent) }}>
           <SuggestionChip.Label>
-            <Label color={colors.onSurfaceVariant}>{`#${project.name}`}</Label>
+            <Label color={MUTED_GRAY}>{`#${project.name}`}</Label>
           </SuggestionChip.Label>
         </SuggestionChip>
       ))}
@@ -191,7 +198,7 @@ function DateChip({
   return (
     <DropdownMenu expanded={expanded} onDismissRequest={() => setExpanded(false)}>
       <DropdownMenu.Trigger>
-        <AssistChip onClick={() => setExpanded(true)}>
+        <AssistChip onClick={() => setExpanded(true)} border={{ width: 1, color: hairline(accent) }}>
           <AssistChip.LeadingIcon>
             <Icon source={Calendar} size={18} tint={accent} />
           </AssistChip.LeadingIcon>
@@ -234,7 +241,7 @@ function ProjectChip({
   return (
     <DropdownMenu expanded={expanded} onDismissRequest={() => setExpanded(false)}>
       <DropdownMenu.Trigger>
-        <AssistChip onClick={() => setExpanded(true)}>
+        <AssistChip onClick={() => setExpanded(true)} border={{ width: 1, color: hairline(accent) }}>
           <AssistChip.LeadingIcon>
             <Icon source={Folder} size={18} tint={accent} />
           </AssistChip.LeadingIcon>
