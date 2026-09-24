@@ -94,3 +94,22 @@ test('# suggestions follow the fragment at the end and close once it is finished
   const s = projectSuggestions('Vacuum #ho', projects)!;
   assert.equal(completeProject('Vacuum #ho', s.start, s.projects[0]!), 'Vacuum #Home chores ');
 });
+
+test('a rewritten date phrase parses back to exactly the chosen date and time', async () => {
+  const { datePhrase, replaceToken } = await import('./quickAdd.js');
+  const cases: Array<[number, number, number, { hour: number; minute: number } | null]> = [
+    [2026, 9, 23, { hour: 21, minute: 0 }], // later today
+    [2026, 9, 24, null], [2026, 9, 24, { hour: 9, minute: 30 }],
+    [2026, 9, 28, { hour: 18, minute: 0 }], [2026, 9, 29, null], [2026, 9, 29, { hour: 0, minute: 15 }],
+    [2026, 10, 4, { hour: 12, minute: 0 }], [2026, 11, 13, null], [2027, 1, 5, { hour: 7, minute: 5 }],
+  ];
+  for (const [year, month, day, time] of cases) {
+    const phrase = datePhrase({ year, month, day }, time, { now: WED_EVENING, timeZone: IST });
+    const text = replaceToken('Walk Sunday at 6 pm', parse('Walk Sunday at 6 pm')[0]!, phrase);
+    const got = dateOf(parse(text));
+    const want = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}` +
+      (time ? ` ${String(time.hour).padStart(2, '0')}:${String(time.minute).padStart(2, '0')}` : '');
+    assert.equal(got, want, `${phrase} → ${text}`);
+  }
+  assert.equal(datePhrase({ year: 2026, month: 9, day: 28 }, { hour: 18, minute: 0 }, { now: WED_EVENING, timeZone: IST }), 'Monday at 6pm');
+});
