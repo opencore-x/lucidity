@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./quick-add": {
+      "types": "./dist/quickAdd.d.ts",
+      "default": "./dist/quickAdd.js"
     }
   },
   "scripts": {
@@ -19,6 +23,7 @@
   },
   "keywords": [],
   "dependencies": {
+    "chrono-node": "^2.10.1",
     "zod": "^4.3.5"
   },
   "devDependencies": {
