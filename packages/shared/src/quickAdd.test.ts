@@ -54,6 +54,17 @@ test('ambiguous, repeating and past phrases stay plain text', () => {
   assert.equal(dateOf(parse('Buy 2.5 kg rice tomorrow')), '2026-09-24');
 });
 
+test('words that only look like dates stay in the title', () => {
+  for (const text of ['Buy sun cream', 'Sat exam prep', 'Wed invitations', 'Plan the march',
+    'Buy March of the Penguins DVD', 'Monday.com setup', 'Morning run', 'in March'])
+    assert.equal(dateOf(parse(text)), null, text);
+  // Spelled out or given a time, the same words are dates.
+  assert.equal(dateOf(parse('Call mom sun 5pm')), '2026-09-27 17:00');
+  assert.equal(dateOf(parse('Buy sun cream Sunday')), '2026-09-27');
+  assert.equal(dateOf(parse('Gym tomorrow morning')), '2026-09-24');
+  assert.equal(dateOf(parse('Taxes due march 3')), '2027-03-03');
+});
+
 test('#project matches names and keys, longest first, and #12 stays a task reference', () => {
   const byName = parse('Book dentist #health');
   assert.deepEqual(byName.map((t) => [t.kind, t.text]), [['project', '#health']]);
