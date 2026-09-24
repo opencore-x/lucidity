@@ -44,6 +44,7 @@ export function ProjectGroup({
     if (!title) return
     createTask.mutate({
       title,
+      // Capturing from Inbox still permits a project suggestion.
       projectId: inbox ? undefined : project.id,
     })
     setNewTitle('')

@@ -294,6 +294,8 @@ export function registerTaskTools(server: McpServer) {
       priority,
       recurring_frequency,
     }) => {
+      // MCP/Watch tasks have already been interpreted by the caller. Do not
+      // charge a second AI operation or invent a recording time/timezone.
       const body: Record<string, unknown> = { title };
       if (description) body['description'] = description;
       if (project_id) body['projectId'] = project_id;

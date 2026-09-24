@@ -1,3 +1,4 @@
+import { formatCapturedDueDate } from '@lucidity/shared';
 import * as React from 'react';
 import {
   Image as RNImage,
@@ -77,6 +78,7 @@ import { commentAgentAsset } from './commentAgentAssets';
 import { commentAgent, commentAuthorLabel } from '@/lib/commentAttribution';
 import type { Assignee } from '@/hooks/useAssignees';
 import { MarkdownView } from '@/components/native/MarkdownView.android';
+import { SmartCaptureSection } from './SmartCaptureSection.android';
 import {
   dateForPicker,
   localDateFromPicker,
@@ -251,6 +253,7 @@ export type TaskSheetContentProps = {
   onClose: () => void;
   onUndo: () => void;
   onEditingChange: (editing: boolean) => void;
+  onCaptureUpdated?: (task: Task) => void;
 };
 
 function Section({ title, children }: { title?: string; children: React.ReactNode }) {
@@ -1083,6 +1086,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
                 onSelect={(value) => void onUpdate({ assigneeId: value || null })}
               />
               <Divider />
+              {formatCapturedDueDate(task) ? <Text>{formatCapturedDueDate(task)!.label}</Text> : null}
               <DueDateRow
                 date={task.dueDate}
                 enabled={editable}
@@ -1225,6 +1229,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
             </Surface>
           </Section>
 
+          {canEdit && props.onCaptureUpdated ? <SmartCaptureSection task={task} onUpdated={props.onCaptureUpdated} onOpen={props.onOpenSubtask} /> : null}
           <Column verticalArrangement={{ spacedBy: 12 }} modifiers={[fillMaxWidth()]}>
             <Surface
               color="transparent"

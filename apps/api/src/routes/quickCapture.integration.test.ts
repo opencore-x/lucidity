@@ -117,6 +117,28 @@ describe(
       secret = token,
     ) => request('POST', root + '/tasks', secret, { operationId, title });
 
+    test('eligible shortcut retries preserve capture time and enqueue analysis exactly once', async () => {
+      await register();
+      await db.insert(schema.featureGrants).values({
+        id: randomUUID(), userId: ALICE.id, feature: 'smart_capture',
+        source: 'complimentary', monthlyLimit: 50, reason: 'Test access',
+      });
+      const context = { capturedAt: '2026-09-23T17:00:00Z', timeZone: 'Asia/Kolkata', source: 'shortcut' };
+      const body = { operationId: randomUUID(), title: 'Walk Sunday at 6 pm', captureContext: context };
+      const responses = await Promise.all(Array.from({ length: 5 }, () => request('POST', root + '/tasks', token, body)));
+      for (const response of responses) assert.equal(response.status, 200);
+      const rows = await db.select().from(schema.tasks);
+      assert.equal(rows.length, 1);
+      assert.deepEqual(rows[0]!.captureContext, context);
+      const jobs = await db.select().from(schema.captureJobs);
+      assert.equal(jobs.length, 1);
+      assert.equal(jobs[0]!.taskId, rows[0]!.id);
+      assert.equal(jobs[0]!.status, 'pending');
+      assert.equal((await request('POST', root + '/tasks', token, {
+        ...body, captureContext: { ...context, timeZone: 'UTC' },
+      })).status, 409);
+    });
+
     test('normal sign-in provisions a hashed, expiring capability without changing the API key', async () => {
       const start = Date.now();
       const id = randomUUID();
@@ -196,6 +218,12 @@ describe(
       assert.equal(task!.userId, ALICE.id);
       assert.equal(task!.projectId, null);
       assert.equal(task!.title, 'Personal task');
+      const stored = await db.execute(schema.sql`select capture_context is null as absent from tasks where id = ${task!.id}::uuid`);
+      assert.equal((stored as unknown as { rows: { absent: boolean }[] }).rows[0]?.absent, true);
+      assert.equal(response.headers.get('X-Lucidity-Capture-Context'), '1');
+      const invalid = await capture(randomUUID(), '');
+      assert.equal(invalid.status, 400);
+      assert.equal(invalid.headers.get('X-Lucidity-Capture-Context'), '1');
     });
 
     test('concurrent retries create one task and cannot recreate it after deletion', async () => {

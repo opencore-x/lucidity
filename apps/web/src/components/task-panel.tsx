@@ -1,3 +1,4 @@
+import { formatCapturedDueDate } from '@lucidity/shared'
 import * as React from 'react'
 import type { Task, Comment } from '@lucidity/shared'
 import {
@@ -22,6 +23,7 @@ import {
 } from '~/components/ui/sheet'
 import { Button } from '~/components/ui/button'
 import { Separator } from '~/components/ui/separator'
+import { SmartCaptureReview } from './smart-capture-review'
 import { useTask, useUpdateTask, useToggleTask, useCreateTask } from '~/hooks/useTasks'
 import { useComments, useCreateComment, useDeleteComment } from '~/hooks/useComments'
 import { useProjects } from '~/hooks/useProjects'
@@ -38,14 +40,19 @@ interface TaskPanelProps {
 }
 
 export function TaskPanel({ taskId, onClose, allTasks }: TaskPanelProps) {
+  const [relatedTaskId, setRelatedTaskId] = React.useState<string | null>(null)
+  React.useEffect(() => { setRelatedTaskId(null) }, [taskId])
   return (
     <Sheet open={!!taskId} onOpenChange={(open) => !open && onClose()}>
       <SheetContent side="right" className="w-full sm:max-w-lg overflow-y-auto">
+        {relatedTaskId && <Button variant="ghost" className="self-start" onClick={() => setRelatedTaskId(null)}>Back to captured task</Button>}
         {taskId && (
           <TaskPanelContent
-            taskId={taskId}
+            key={relatedTaskId ?? taskId}
+            taskId={relatedTaskId ?? taskId}
             allTasks={allTasks}
             onClose={onClose}
+            onOpenRelated={setRelatedTaskId}
           />
         )}
       </SheetContent>
@@ -57,10 +64,12 @@ function TaskPanelContent({
   taskId,
   allTasks,
   onClose,
+  onOpenRelated,
 }: {
   taskId: string
   allTasks: Task[]
   onClose: () => void
+  onOpenRelated: (id: string) => void
 }) {
   const taskQuery = useTask(taskId)
   const projectsQuery = useProjects()
@@ -200,6 +209,7 @@ function TaskPanelContent({
       </SheetHeader>
 
       <div className="flex flex-col gap-4 px-4 pb-4">
+        <SmartCaptureReview task={task} onOpen={onOpenRelated} />
         {/* Toggle completion */}
         <Button
           variant={isCompleted ? 'outline' : 'default'}
@@ -211,6 +221,7 @@ function TaskPanelContent({
         </Button>
 
         {/* Due date */}
+        {formatCapturedDueDate(task) && <p className="text-sm">{formatCapturedDueDate(task)!.label}</p>}
         <div className="flex items-center gap-2">
           <Calendar className="h-4 w-4 text-muted-foreground" />
           <span className="text-sm text-muted-foreground">Due date:</span>
@@ -218,7 +229,7 @@ function TaskPanelContent({
             <div className="flex items-center gap-2">
               <input
                 type="date"
-                value={new Date(task.dueDate).toISOString().split('T')[0]}
+                value={formatCapturedDueDate(task)?.dateInputValue ?? new Date(task.dueDate).toISOString().split('T')[0]}
                 onChange={(e) => {
                   const val = e.target.value
                   updateTask.mutate({

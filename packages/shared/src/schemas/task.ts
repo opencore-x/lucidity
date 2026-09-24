@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CaptureContextSchema } from '../smartCapture.js';
 import {
   TASK_STATUS_VALUES,
   PRIORITY_MIN,
@@ -12,6 +13,7 @@ export const CreateTaskSchema = z.object({
   // instead of minting its own, so an optimistic row and its saved row share one stable
   // id (no temp→real swap). Omitted by older/other clients → server generates the id.
   id: z.uuidv7().optional(),
+  captureContext: CaptureContextSchema.optional(),
   title: z.string().min(1).max(500),
   projectId: z.uuidv7().nullable().optional(),
   milestoneId: z.uuidv7().nullable().optional(),
@@ -69,6 +71,10 @@ export const TaskSchema = CreateTaskSchema.extend({
   taskNumber: z.number().nullable(),
   /** Identifiers this task used to answer to, oldest first. Appended on a move. */
   previousIdentifiers: z.array(z.string()).default([]),
+  captureContext: CaptureContextSchema.nullable().optional(),
+  captureRevision: z.number().int().optional(),
+  dueDatePrecision: z.enum(['date', 'time']).nullable().optional(),
+  dueTimeZone: z.string().nullable().optional(),
   completedAt: z.coerce.date().nullable(),
   dueDate: z.coerce.date().nullable(),
   reminderAt: z.coerce.date().nullable(),
@@ -85,7 +91,7 @@ export const TaskSchema = CreateTaskSchema.extend({
 // `.partial()` makes fields optional but does NOT strip defaults, so without
 // these overrides an update that omits status/priority would inject
 // status:'pending' and priority:500 and silently clobber the stored values.
-export const UpdateTaskSchema = CreateTaskSchema.omit({ id: true })
+export const UpdateTaskSchema = CreateTaskSchema.omit({ id: true, captureContext: true })
   .partial()
   .extend({
   projectId: z.uuidv7().nullable().optional(),

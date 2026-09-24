@@ -66,6 +66,7 @@ import { useUndoableDeleteTask } from '@/hooks/useUndoableDeleteTask';
 import { useComments, useCreateComment, useUndoableDeleteComment } from '@/hooks/useComments';
 import { useUser } from '@clerk/clerk-expo';
 import { StatusPill } from '@/components/TaskSheet/StatusPill';
+import { SmartCaptureSection } from './SmartCaptureSection';
 import { EditableField } from '@/components/native/EditableField';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import { TaskComposer } from '@/components/native/TaskComposer';
@@ -78,7 +79,7 @@ import {
   formatRelativeTime,
 } from '@/utils/helpers';
 import type { Task, UpdateTask, Comment } from '@lucidity/shared';
-import { taskIdentifier } from '@lucidity/shared';
+import { taskIdentifier, formatCapturedDueDate } from '@lucidity/shared';
 import { commentAgent, commentAuthorLabel } from '@/lib/commentAttribution';
 import { commentAgentAsset } from './commentAgentAssets';
 
@@ -1063,6 +1064,9 @@ function TaskSheetLevel({ depth }: { depth: number }) {
               </Text>
             )}
 
+            {!readOnly ? <SmartCaptureSection task={task} onUpdated={updated => {
+              if (useSheetStore.getState().taskStack[depth]?.id === updated.id) updateTaskAt(depth, updated);
+            }} onOpen={drillDown} /> : null}
             <CommentsSection taskId={task.id} onAdd={addComment} readOnly={readOnly} />
 
             <SubtaskSection
@@ -1155,6 +1159,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
 
             {/* Scheduling — when/how the task is due */}
             <Section>
+              {formatCapturedDueDate(task) ? <Text>{formatCapturedDueDate(task)!.label}</Text> : null}
               {/* Due date — single row: Add when empty, picker + clear when set */}
               {task.dueDate ? (
                 <HStack spacing={8}>

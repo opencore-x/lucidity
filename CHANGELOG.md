@@ -9,6 +9,15 @@ These changes are prepared but have not shipped in a public release.
 
 ### Added
 
+- **API / iOS / Android / web:** Optional Jev smart capture saves tasks immediately
+  and offers project, date and duplicate suggestions with Apply, Dismiss and Undo.
+  Includes operator-managed personal/company allowances and bounded provider
+  retries. Disabled by default; requires migration 0046 before deploying the API,
+  a server-held Gateway key, an eligible grant and updated clients. Shortcuts need
+  a new native build; Watch/MCP captures remain on their existing path.
+- **Daemon / CLI:** Add explicit Jev evaluation and synthetic smoke commands for
+  development. Requires an updated daemon; starting it does not call the provider
+  or change Claude/Codex credentials.
 - **iOS (validation builds):** Notes opens a personal iCloud Markdown workspace
   with folders, Read/Edit, a formatting toolbar, document import/preview/export,
   and conflict-preserving saves. A right-side file drawer supports browsing while
@@ -31,6 +40,10 @@ These changes are prepared but have not shipped in a public release.
 
 ### Fixed
 
+- **API:** Private procurement requests and their subtasks respect request
+  visibility across task lists, search, comments and public project links.
+  API shutdown closes room WebSockets so deployments cannot leave phones and
+  computers attached to the old process indefinitely.
 - **iOS / Android:** Task shortcuts keep a visible fill on grouped list backgrounds.
   On iOS, Today replaces its loading sentence cleanly and the inline clock aligns
   with the other symbols. Board-writing instructions now account for both light

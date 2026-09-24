@@ -57,6 +57,7 @@ import { watchBranches } from './coding/branchWatch.js';
 import { sweepStaleRequests } from './sweepStale.js';
 import { runSetup } from './setup/server.js';
 import { runClientSetup } from './mcp/clients.js';
+import { runDecisionsCli } from './decisions/cli.js';
 
 const KNOWN_JOBS = ['briefing', 'weekly-review', 'extraction'] as const;
 
@@ -95,6 +96,10 @@ function parseArgs(argv: string[]): CliArgs {
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  if (args.command === 'decisions') {
+    process.exitCode = await runDecisionsCli(process.argv.slice(3));
+    return;
+  }
   if (args.command === 'setup-design') {
     await setupDesign(process.argv.slice(3));
     return;
@@ -135,7 +140,7 @@ async function main(): Promise<void> {
   }
   if (args.command !== undefined) {
     console.error(
-      `Unknown command "${args.command}". Known: install, uninstall, status, chat, automations. ` +
+      `Unknown command "${args.command}". Known: install, uninstall, status, chat, automations, decisions. ` +
         `(Use --run-now <job> to run a job once.)`,
     );
     process.exit(1);

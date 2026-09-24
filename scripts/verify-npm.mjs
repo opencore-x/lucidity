@@ -98,7 +98,7 @@ try {
     }
   }
 
-  for (const name of ['shared', 'runtime', 'notes', 'mcp-server']) {
+  for (const name of ['shared', 'decisions', 'runtime', 'notes', 'mcp-server']) {
     assert.ok(require.resolve(`@lucidity/${name}`).startsWith(consumer), `${name} must resolve inside the installation`);
   }
   const runtime = await import(pathToFileURL(require.resolve('@lucidity/runtime')).href);

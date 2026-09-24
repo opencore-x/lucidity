@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { db } from '../lib/db.js';
 import { eq, and, projects, tasks, invitations, organizations, users } from '@lucidity/db';
+import { taskPrivacyCondition } from '../lib/authz.js';
 
 /**
  * Unauthenticated read-only access to PUBLIC projects (visibility = 'public').
@@ -21,7 +22,8 @@ router.get('/projects/:id', async (c) => {
 
   if (!project) return c.json({ error: 'Not found' }, 404);
 
-  const projectTasks = await db.select().from(tasks).where(eq(tasks.projectId, id));
+  const projectTasks = await db.select().from(tasks)
+    .where(and(eq(tasks.projectId, id), taskPrivacyCondition(null)));
 
   return c.json({ project, tasks: projectTasks });
 });

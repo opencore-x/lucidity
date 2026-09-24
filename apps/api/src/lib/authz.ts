@@ -391,9 +391,12 @@ export async function assertProjectMembership(
  */
 export async function assertTaskAccess(
   userId: string,
-  task: { projectId: string | null; userId: string },
+  task: { id: string; projectId: string | null; userId: string },
   mode: AccessMode,
 ): Promise<void> {
+  const [visible] = await db.select({ id: tasks.id }).from(tasks)
+    .where(and(eq(tasks.id, task.id), taskPrivacyCondition(userId)));
+  if (!visible) throw notFoundError('Task not found');
   if (task.projectId) {
     await assertProjectAccess(userId, task.projectId, mode);
     return;
@@ -401,6 +404,25 @@ export async function assertTaskAccess(
   if (task.userId !== userId) {
     throw mode === 'read' ? notFoundError('Task not found') : forbiddenError();
   }
+}
+
+/** Private requests and their descendants keep the request's audience on every
+ * task surface, including public project links. UNION also terminates bad cycles. */
+export function taskPrivacyCondition(userId: string | null): SQL {
+  return sql`NOT EXISTS (
+    WITH RECURSIVE ancestors AS (
+      SELECT t.id, t.parent_task_id, t.user_id, t.assignee_id FROM tasks t WHERE t.id = ${tasks.id}
+      UNION
+      SELECT p.id, p.parent_task_id, p.user_id, p.assignee_id FROM tasks p
+        JOIN ancestors a ON p.id = a.parent_task_id
+    )
+    SELECT 1 FROM ancestors a JOIN requests r ON r.task_id = a.id
+    WHERE r.is_private AND NOT (
+      coalesce(a.user_id = ${userId}::uuid OR a.assignee_id = ${userId}::uuid, false)
+      OR EXISTS (SELECT 1 FROM organization_members m WHERE m.organization_id = r.organization_id
+        AND m.user_id = ${userId}::uuid AND m.suspended_at IS NULL AND m.role IN ('owner', 'admin'))
+    )
+  )`;
 }
 
 /**
@@ -411,10 +433,10 @@ export async function assertTaskAccess(
 export function taskAccessCondition(userId: string, accessibleIds: string[]): SQL {
   const inAccessibleProject =
     accessibleIds.length > 0 ? inArray(tasks.projectId, accessibleIds) : sql`false`;
-  return or(
+  return and(taskPrivacyCondition(userId), or(
     and(isNull(tasks.projectId), eq(tasks.userId, userId))!,
     inAccessibleProject,
-  )!;
+  ))!;
 }
 
 /**
@@ -430,5 +452,5 @@ export function taskAccessSql(userId: string, accessibleIds: string[]): SQL {
           sql`, `,
         )})`
       : sql`false`;
-  return sql`((project_id IS NULL AND user_id = ${userId}) OR ${inAccessibleProject})`;
+  return sql`((project_id IS NULL AND user_id = ${userId}) OR ${inAccessibleProject}) AND ${taskPrivacyCondition(userId)}`;
 }

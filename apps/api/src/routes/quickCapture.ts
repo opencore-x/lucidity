@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { getAuth } from '@hono/clerk-auth';
 import { z } from 'zod';
+import { CaptureContextSchema } from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
 import {
   quickCaptureCredentials as credentials,
@@ -21,7 +22,7 @@ const CredentialSchema = z
   .object({ id: z.uuid(), token: z.string().regex(TOKEN) })
   .strict();
 const CaptureSchema = z
-  .object({ operationId: z.uuid(), title: z.string().trim().min(1).max(500) })
+  .object({ operationId: z.uuid(), title: z.string().trim().min(1).max(500), captureContext: CaptureContextSchema.optional() })
   .strict();
 const MAX_CREDENTIAL_AGE = 30 * 24 * 60 * 60 * 1000;
 
@@ -140,6 +141,7 @@ router.delete('/credential', async (c) => {
 });
 
 router.post('/tasks', async (c) => {
+  c.header('X-Lucidity-Capture-Context', '1');
   const [credential] = await db
     .select()
     .from(credentials)
@@ -151,8 +153,8 @@ router.post('/tasks', async (c) => {
   if (!parsed.success)
     return c.json({ error: 'Enter a task between 1 and 500 characters.' }, 400);
   await activeSession(c, credential.sessionId, credential.clerkUserId);
-  const { operationId, title } = parsed.data;
-  const requestHash = hashApiKey(JSON.stringify({ title }));
+  const { operationId, title, captureContext } = parsed.data;
+  const requestHash = hashApiKey(JSON.stringify({ title, ...(captureContext ? { captureContext } : {}) }));
   const taskId = uuidv7();
 
   // One SQL statement works atomically on both Neon HTTP and local PostgreSQL.
@@ -165,8 +167,8 @@ router.post('/tasks', async (c) => {
       ON CONFLICT (user_id, operation_id) DO NOTHING
       RETURNING task_id, user_id
     )
-    INSERT INTO tasks (id, user_id, title)
-    SELECT task_id, user_id, ${title} FROM claim
+    INSERT INTO tasks (id, user_id, title, capture_context)
+    SELECT task_id, user_id, ${title}, ${captureContext ? JSON.stringify(captureContext) : null}::jsonb FROM claim
   `);
   const [receipt] = await db
     .select()

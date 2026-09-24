@@ -47,6 +47,15 @@ export const captureBridge = new CaptureBridge(registry);
 // Render imposes no idle WS timeout, but app-level ping/pong is still required to
 // reap half-open sockets. We track each peer's raw `ws` socket for the sweep.
 const liveSockets = new Set<NodeWebSocket>();
+
+/** HTTP server.close() does not close upgraded WebSocket connections. */
+export function closeRoomConnections(force = false): void {
+  for (const socket of liveSockets) {
+    if (force) socket.terminate();
+    else socket.close(1012, 'Service restarting');
+  }
+}
+
 // 15s so a half-open daemon socket (network dropped without a close) is reaped and
 // removed from the registry quickly — after which a phone request fast-fails
 // instead of being delivered to a dead socket and timing out.

@@ -336,6 +336,10 @@ router.patch('/:id', async (c) => {
 
   // If clearing dueDate, also clear recurringFrequency
   const updateData: Record<string, any> = { ...parsed.data };
+  if (parsed.data.dueDate !== undefined) {
+    updateData.dueDatePrecision = null;
+    updateData.dueTimeZone = null;
+  }
   if (parsed.data.dueDate === null && existingTask.recurringFrequency) {
     updateData.recurringFrequency = null;
   }

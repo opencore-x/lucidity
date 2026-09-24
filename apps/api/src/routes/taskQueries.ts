@@ -60,7 +60,7 @@ taskQueryRouter.get('/by-identifier/:identifier', async (c) => {
     .innerJoin(projects, eq(projects.id, tasks.projectId))
     .where(
       and(
-        inArray(tasks.projectId, ids),
+        taskAccessCondition(user.id, ids),
         eq(tasks.taskNumber, taskNumber),
         sql`(upper(${projects.key}) = ${key} or ${projects.previousKeys} ? ${key})`,
       ),

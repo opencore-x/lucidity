@@ -32,6 +32,7 @@ import standupRouter from './routes/standup.js';
 import githubRouter from './routes/github.js';
 import cardStudioRouter from './routes/cardStudio.js';
 import quickCaptureRouter from './routes/quickCapture.js';
+import { captureReviewRouter, smartCaptureRouter } from './routes/smartCapture.js';
 import { createWatchCaptureRouter } from './routes/watchCapture.js';
 
 /**
@@ -93,6 +94,7 @@ export function createApp() {
   app.route('/api/tasks', commentRouter); // :taskId/comments/* must be before /:id
   app.route('/api/tasks', timeSessionRouter); // :taskId/timer/*, :taskId/time-sessions/* before /:id
   app.route('/api/tasks', taskQueryRouter); // Must be before taskRouter so /today, /week match first
+  app.route('/api/tasks', captureReviewRouter);
   app.route('/api/tasks', taskRouter);
   app.route('/api/users', userRouter);
   app.route('/api/connections', connectionRouter);
@@ -105,6 +107,7 @@ export function createApp() {
   app.route('/api/github', githubRouter);
   app.route('/api/card-studio', cardStudioRouter);
   app.route('/api/quick-capture', quickCaptureRouter);
+  app.route('/api/smart-capture', smartCaptureRouter);
   app.route('/api/watch', createWatchCaptureRouter());
   app.route('/api/organizations', organizationRouter);
   app.route('/api/projects', projectMemberRouter); // :id/members/* before /:id

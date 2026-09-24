@@ -11,7 +11,7 @@ const staging = mkdtempSync(join(tmpdir(), 'lucidity-npm-'));
 const npm = process.env.npm_execpath;
 if (!npm?.endsWith('npm-cli.js')) throw new Error('Run this script with npm run pack:npm.');
 const semver = createRequire(npm)('semver');
-const internalPaths = ['packages/shared', 'packages/runtime', 'packages/notes', 'packages/mcp-server'];
+const internalPaths = ['packages/shared', 'packages/decisions', 'packages/runtime', 'packages/notes', 'packages/mcp-server'];
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const writeJson = (path, value) => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
 const internal = internalPaths.map((path) => ({ path, ...readJson(join(root, path, 'package.json')) }));
