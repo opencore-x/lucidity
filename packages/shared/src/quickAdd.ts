@@ -55,6 +55,8 @@ const RELATIVE_TIME = /\b(?:in\s+(?:an?|\d+)\s+(?:hours?|minutes?|mins?)|(?:an?|
 const NOON_OR_MIDNIGHT = /\b(?:noon|midday|midnight)\b/i;
 const TWENTY_FOUR_HOUR = /\b[01]\d:\d\d\b/;
 const PAST_REFERENCE = /\b(?:last|previous|yesterday|ago)\b/i;
+/** Words Chrono reads as a date that are far more often just words: "sun cream", "morning run". */
+const ORDINARY_WORD = /^(?:sun|sat|wed|morning|afternoon|evening|night)$/i;
 /** Words that only existed to introduce the date, dropped with it from the title. */
 const LEADING_PREPOSITION = /(?:^|\s)(?:on|at|by|due|before|for)\s*$/i;
 
@@ -128,9 +130,13 @@ function findDate(text: string, options: QuickAddOptions, ignore: ReadonlySet<st
     const words = text.slice(start, end);
     const key = `date:${words.toLowerCase()}`;
     if (ignore.has(key) || skip(start, end)) continue;
+    // "Monday.com" is a product, not a weekday.
+    if (ORDINARY_WORD.test(result.text) || /^\.[a-z]/i.test(text.slice(end, end + 2))) continue;
     // Ranges, repeats and numeric dates like 03/04 need a decision the typist hasn't made.
     if (result.end || RECURRENCE.test(text) || NUMERIC_DATE.test(result.text)) continue;
     const s = result.start;
+    // A month with no day ("the march", "in March") is too vague to set a deadline from.
+    if (s.isCertain('month') && !s.isCertain('day') && !s.isCertain('weekday')) continue;
     const relative = RELATIVE_TIME.test(result.text);
     if (s.isCertain('timezoneOffset') && !relative) continue;
 
