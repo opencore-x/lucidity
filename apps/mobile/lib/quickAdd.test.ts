@@ -67,3 +67,25 @@ test('a date kept as text is sent as a deliberate "no date"', async () => {
   // Nothing recognised and nothing declined: the screen's defaults apply untouched.
   assert.deepEqual(draftFields(quickAddDraft('Buy milk', [])), {});
 });
+
+test('changing a chip rewrites the words in the field, not just the saved value', async () => {
+  const { rewriteForChoice } = await import('./quickAdd');
+  const all = [...projects, { id: 'p-work', name: 'Work', key: 'WORK' }];
+  const text = 'Walk Sunday at 6 pm #health';
+  const [date, project] = parseQuickAdd(text, { now, projects: all });
+  const monday = rewriteForChoice(text, date!, { kind: 'date', date: { year: 2026, month: 9, day: 28 }, time: { hour: 18, minute: 0 } }, all, now);
+  assert.equal(monday, 'Walk Monday at 6pm #health');
+  const work = rewriteForChoice(text, project!, { kind: 'project', projectId: 'p-work', name: 'Work' }, all, now);
+  assert.equal(work, 'Walk Sunday at 6 pm #Work');
+  // Removing the time keeps the day in words.
+  assert.equal(
+    rewriteForChoice(text, date!, { kind: 'date', date: date!.kind === 'date' ? date!.date : { year: 0, month: 0, day: 0 }, time: null }, all, now),
+    'Walk Sunday #health'
+  );
+  // 7am today has already passed at 17:30, so "today at 7am" would read as tomorrow. Rather than
+  // write words that mean something else, the caller keeps the choice as an override.
+  assert.equal(
+    rewriteForChoice(text, date!, { kind: 'date', date: { year: 2026, month: 9, day: 23 }, time: { hour: 7, minute: 0 } }, all, now),
+    null
+  );
+});

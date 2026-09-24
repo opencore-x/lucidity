@@ -1,4 +1,7 @@
 import {
+  datePhrase,
+  parseQuickAdd,
+  replaceToken,
   stripQuickAdd,
   type CalendarDate,
   type ClockTime,
@@ -80,6 +83,33 @@ export function dateChipLabel(date: CalendarDate, time: ClockTime | null, now = 
         : days > 1 && days < 7 ? weekday
           : `${weekday} ${date.day} ${MONTHS[date.month - 1]}${year}`;
   return time ? `${day}, ${clockLabel(time)}` : day;
+}
+
+/**
+ * The text with a chip's words rewritten to its new value ("Sunday" → "Monday", "#Health" →
+ * "#Work"), so the field never disagrees with the chip. Null when the new words would not parse
+ * back to the same value; the caller then keeps the choice as an override instead.
+ */
+export function rewriteForChoice(
+  text: string,
+  token: QuickAddToken,
+  choice: QuickAddChoice,
+  projects: readonly QuickAddProject[],
+  now = new Date()
+): string | null {
+  const next = replaceToken(
+    text,
+    token,
+    choice.kind === 'date' ? datePhrase(choice.date, choice.time, { now }) : `#${choice.name}`
+  );
+  const again = parseQuickAdd(next, { now, projects: [...projects] }).find((t) => t.kind === choice.kind);
+  if (!again) return null;
+  if (again.kind === 'project') return choice.kind === 'project' && again.projectId === choice.projectId ? next : null;
+  if (choice.kind !== 'date') return null;
+  const same =
+    again.date.year === choice.date.year && again.date.month === choice.date.month && again.date.day === choice.date.day
+    && (again.time?.hour ?? -1) === (choice.time?.hour ?? -1) && (again.time?.minute ?? -1) === (choice.time?.minute ?? -1);
+  return same ? next : null;
 }
 
 /** Title with the recognised words removed, plus the fields they set. */

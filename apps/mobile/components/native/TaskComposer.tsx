@@ -127,7 +127,6 @@ export function TaskComposer({
   const [hasText, setHasText] = React.useState(false);
   /** The value again, as React state, for quick add to parse. The field itself never needs it. */
   const [text, setText] = React.useState('');
-  const recognised = useQuickAdd(text, quickAdd);
   /** A chip's popover is open. It takes focus from the field, which must not close the bar. */
   const pickerRef = React.useRef(false);
   // Held in a ref so `write`'s stable closure always calls the latest callback.
@@ -145,6 +144,18 @@ export function TaskComposer({
     onChangeTextRef.current?.(next);
     void fieldRef.current?.setSelection(next.length, next.length);
   }, []);
+
+  /** Quick add rewriting the words (a # completion, or a chip changed to another date or
+   *  project). Same bookkeeping as a dictated result landing. */
+  const rewrite = React.useCallback(
+    (next: string) => {
+      write(next);
+      setHasText(next.trim().length > 0);
+      baseRef.current = next;
+    },
+    [write]
+  );
+  const recognised = useQuickAdd(text, quickAdd, rewrite);
 
   const voice = useVoiceInput({
     enabled: voiceMode,
@@ -265,12 +276,7 @@ export function TaskComposer({
         <QuickAddBar
           quickAdd={recognised}
           scheme={scheme}
-          onComplete={(project) => {
-            const next = recognised.complete(valueRef.current, project);
-            write(next);
-            setHasText(next.trim().length > 0);
-            baseRef.current = next;
-          }}
+          onComplete={(project) => rewrite(recognised.complete(valueRef.current, project))}
           onPickerChange={(open) => {
             pickerRef.current = open;
             // Back to typing where they left off once the popover is gone.

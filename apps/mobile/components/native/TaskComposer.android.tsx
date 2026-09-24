@@ -102,7 +102,6 @@ export function TaskComposer({
   /** Drives the trailing control: an empty composer has nothing to send, so the mic takes that
    *  slot. Tracked in React (not just `valueRef`) so the button swaps as you type. */
   const [hasText, setHasText] = React.useState(false);
-  const recognised = useQuickAdd(value, quickAdd);
   /** A chip's menu or dialog is open. Same guard as iOS: it must not read as abandoning the bar. */
   const pickerRef = React.useRef(false);
   // Held in a ref so `write`'s stable closure always calls the latest callback.
@@ -123,6 +122,18 @@ export function TaskComposer({
     setValue(next);
     onChangeTextRef.current?.(next);
   }, []);
+
+  /** Quick add rewriting the words (a # completion, or a chip changed to another date or
+   *  project). Same bookkeeping as a dictated result landing. */
+  const rewrite = React.useCallback(
+    (next: string) => {
+      write(next);
+      setHasText(next.trim().length > 0);
+      baseRef.current = next;
+    },
+    [write]
+  );
+  const recognised = useQuickAdd(value, quickAdd, rewrite);
 
   React.useEffect(() => {
     const at = caretRef.current;
@@ -311,12 +322,7 @@ export function TaskComposer({
         <QuickAddBar
           quickAdd={recognised}
           scheme={scheme}
-          onComplete={(project) => {
-            const next = recognised.complete(valueRef.current, project);
-            write(next);
-            setHasText(next.trim().length > 0);
-            baseRef.current = next;
-          }}
+          onComplete={(project) => rewrite(recognised.complete(valueRef.current, project))}
           onPickerChange={(open) => {
             pickerRef.current = open;
             if (!open) fieldRef.current?.focus();

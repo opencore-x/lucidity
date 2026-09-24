@@ -55,11 +55,13 @@ export function QuickAddBar({ quickAdd, scheme, onComplete, onPickerChange }: Pr
   return (
     <ScrollView axes="horizontal" showsIndicators={false} modifiers={[frame({ maxWidth: Infinity })]}>
       <HStack spacing={8}>
+        {/* Keyed by kind, not by the words: editing a chip rewrites them, and a remount would
+            close its popover mid-pick. There is at most one of each. */}
         {tokens.map((token) =>
           token.kind === 'date' ? (
-            <DateChip key={token.key} token={token} quickAdd={quickAdd} onPickerChange={onPickerChange} />
+            <DateChip key={token.kind} token={token} quickAdd={quickAdd} onPickerChange={onPickerChange} />
           ) : (
-            <ProjectChip key={token.key} token={token} quickAdd={quickAdd} text={text} onPickerChange={onPickerChange} />
+            <ProjectChip key={token.kind} token={token} quickAdd={quickAdd} text={text} onPickerChange={onPickerChange} />
           )
         )}
         {suggestions?.projects.map((project) => (
