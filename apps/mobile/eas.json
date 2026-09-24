@@ -5,16 +5,20 @@
   },
   "build": {
     "development": {
+      "channel": "development",
       "developmentClient": true,
       "distribution": "internal"
     },
     "preview": {
+      "channel": "preview",
       "distribution": "internal"
     },
     "production": {
+      "channel": "production",
       "environment": "production",
       "env": {
-        "APP_ENV": "production"
+        "APP_ENV": "production",
+        "LUCIDITY_UPDATE_CHANNEL": "production"
       },
       "ios": {
         "env": {
@@ -28,8 +32,20 @@
       },
       "autoIncrement": true
     },
+    "testflight": {
+      "extends": "production",
+      "distribution": "store",
+      "channel": "beta",
+      "env": {
+        "LUCIDITY_UPDATE_CHANNEL": "beta"
+      }
+    },
     "play-internal": {
       "extends": "production",
+      "channel": "beta",
+      "env": {
+        "LUCIDITY_UPDATE_CHANNEL": "beta"
+      },
       "distribution": "store",
       "android": {
         "buildType": "app-bundle"
@@ -37,6 +53,10 @@
     },
     "pilot-android": {
       "extends": "production",
+      "channel": "preview",
+      "env": {
+        "LUCIDITY_UPDATE_CHANNEL": "preview"
+      },
       "distribution": "internal",
       "android": {
         "buildType": "apk"
@@ -44,6 +64,10 @@
     },
     "simulator": {
       "extends": "production",
+      "channel": "preview",
+      "env": {
+        "LUCIDITY_UPDATE_CHANNEL": "preview"
+      },
       "distribution": "internal",
       "autoIncrement": false,
       "ios": {

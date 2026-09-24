@@ -27,6 +27,8 @@ for arg in "$@"; do
 done
 
 export APP_ENV=production
+export LUCIDITY_UPDATE_CHANNEL="${LUCIDITY_UPDATE_CHANNEL:-beta}"
+export LUCIDITY_ICLOUD_VAULT=1
 export CI=1
 TEAM_ID=H4JB3X394X
 BUILD_DIR=ios/build
