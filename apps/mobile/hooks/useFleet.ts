@@ -1,4 +1,5 @@
 import { sessionProvider } from '@lucidity/shared';
+import { interruptTurn } from '@/lib/chat-transcript';
 import { useComputerStore } from '@/stores/computerStore';
 import { useComputerDraftStore, restoreRejectedDraft } from '@/stores/computerDraftStore';
 import { Alert, AppState } from 'react-native';
@@ -473,7 +474,7 @@ export function useFleet() {
           settled();
           patch((m) => ({ ...m, state: 'cancelled', approvals: undefined }), action);
         },
-        onInterrupted: (note) => patch((m) => ({ ...m, state: 'interrupted', note })),
+        onInterrupted: (note) => patch((m) => interruptTurn(m, note)),
         onGaveUp: () => {
           settled();
           patch((m) => ({ ...m, state: 'incomplete' }));

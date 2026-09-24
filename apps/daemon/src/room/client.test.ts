@@ -1205,3 +1205,15 @@ test('the daemon refuses unready provider work even if a client bypasses its UI 
   assert.equal(runs, 0);
   assert.match(JSON.stringify(sent), /Claude needs sign-in/);
 });
+
+
+test('project planning bypasses personal chat context and marks structured output', async () => {
+  const context = { capturedAt: '2026-09-24T09:29:00.000Z', timeZone: 'Asia/Kolkata', organizationId: null, organizations: [] };
+  let received: unknown;
+  const { deps, sent } = harness({ askStream: (input) => { received = input; return streamOf([{ type: 'done', text: '{"status":"clarify","question":"Which organization?"}' }]); } });
+  deps.askContext = async () => { throw new Error('Must not read personal context'); };
+  await dispatchRequest(JSON.stringify({ kind: 'ask', id: rid(999), prompt: 'Create vacation', stream: true, projectPlan: context, resume: 'private-chat' }), deps);
+  assert.equal((received as { resume?: string }).resume, undefined);
+  assert.deepEqual((received as { projectPlan: unknown }).projectPlan, context);
+  assert.ok(sent.some((frame) => (frame as { purpose?: string }).purpose === 'project-plan'));
+});

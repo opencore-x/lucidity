@@ -72,7 +72,7 @@ export function claudeAgentOptions(
     !['low', 'medium', 'high', 'xhigh', 'max'].includes(input.effort)
   )
     throw new Error(`Unsupported Claude effort: ${input.effort}.`);
-  const mcpServers = input.mcp
+  const mcpServers = input.mcp && !input.noTools
     ? (
         JSON.parse(readFileSync(input.mcp.configPath, 'utf8')) as {
           mcpServers: Options['mcpServers'];
@@ -141,6 +141,7 @@ export function claudeAgentOptions(
         ? { behavior: 'allow', updatedInput: toolInput }
         : { behavior: 'deny', message: 'Permission was not granted.' };
     },
+    ...(input.noTools ? { tools: [], allowedTools: [], mcpServers: {}, settingSources: [] } : {}),
   };
 }
 

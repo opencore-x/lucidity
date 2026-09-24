@@ -446,15 +446,16 @@ export class ClaudeCodeExecutor implements AgentExecutor {
     }
     // Effort is a per-invocation session flag (each `claude -p` is a fresh process),
     // so it sits OUTSIDE the resume branch to reach resumed turns too.
+    if (input.noTools) args.push('--tools', '', '--strict-mcp-config', '--setting-sources', '');
     const effort = input.effort ?? this.defaultEffort;
     if (effort) args.push('--effort', effort);
     if (input.permissionMode)
       args.push('--permission-mode', input.permissionMode);
-    if (input.allowedTools?.length)
+    if (input.allowedTools?.length && !input.noTools)
       args.push('--allowedTools', input.allowedTools.join(','));
     // MCP tools are re-supplied on every invocation (each `claude -p` is a fresh
     // process), so this sits OUTSIDE the resume branch to reach resumed turns too.
-    if (input.mcp) {
+    if (input.mcp && !input.noTools) {
       args.push('--mcp-config', input.mcp.configPath, '--strict-mcp-config');
       if (input.mcp.allowedTools?.length)
         args.push('--allowedTools', input.mcp.allowedTools.join(','));
@@ -488,13 +489,14 @@ export class ClaudeCodeExecutor implements AgentExecutor {
       args.push('--append-system-prompt', input.systemPrompt);
     const model = input.model ?? this.defaultModel;
     if (model) args.push('--model', model);
+    if (input.noTools) args.push('--tools', '', '--strict-mcp-config', '--setting-sources', '');
     const effort = input.effort ?? this.defaultEffort;
     if (effort) args.push('--effort', effort);
     if (input.permissionMode)
       args.push('--permission-mode', input.permissionMode);
-    if (input.allowedTools?.length)
+    if (input.allowedTools?.length && !input.noTools)
       args.push('--allowedTools', input.allowedTools.join(','));
-    if (input.mcp) {
+    if (input.mcp && !input.noTools) {
       args.push('--mcp-config', input.mcp.configPath, '--strict-mcp-config');
       if (input.mcp.allowedTools?.length) {
         args.push('--allowedTools', input.mcp.allowedTools.join(','));

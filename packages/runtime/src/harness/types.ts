@@ -1,4 +1,4 @@
-import type { Task, User, JournalEntry } from '@lucidity/shared';
+import type { Task, User, JournalEntry, ProjectPlanningContext } from '@lucidity/shared';
 import type {
   AgentExecutor,
   ExecutorImage,
@@ -14,6 +14,7 @@ import type { AttentionBoardEntry } from '../prompts/briefing.js';
  */
 
 export interface AskInput {
+  projectPlan?: ProjectPlanningContext;
   requestId?: string;
   onApproval?: import('../executor/types.js').ExecutorRunInput['onApproval'];
   user: Pick<User, 'name'>;

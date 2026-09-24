@@ -4,6 +4,7 @@ import {
   parseBoards,
 } from '../prompts/briefing.js';
 import { buildChatSystemPrompt, buildChatToolsNote } from '../prompts/chat.js';
+import { buildProjectPlanningPrompt, parseProjectPlanningResult } from '../prompts/projectCapture.js';
 import type { AgentExecutor } from '../executor/types.js';
 import type {
   AskInput,
@@ -103,6 +104,23 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
   return {
     strictResume: chatExecutor.strictResume,
     async ask(input) {
+      if (input.projectPlan) {
+        const result = await chatExecutor.run({
+          ...buildProjectPlanningPrompt(input.prompt, input.projectPlan),
+          requestId: input.requestId,
+          model: input.model,
+          effort: input.effort,
+          timeoutMs: input.timeoutMs ?? 120_000,
+          signal: input.signal,
+          noTools: true,
+          // No MCP, workspace access, images, or conversation resume. Interpretation
+          // cannot mutate anything; the API validates and commits the finished plan.
+        });
+        return {
+          text: JSON.stringify(parseProjectPlanningResult(result.text, input.projectPlan)),
+          costUsd: result.costUsd,
+        };
+      }
       const { systemPrompt, userPrompt, images } = askPrompts(input);
       const result = await chatExecutor.run({
         systemPrompt,
@@ -127,6 +145,14 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
     },
 
     askStream(input) {
+      if (input.projectPlan) {
+        const ask = this.ask.bind(this);
+        return (async function* () {
+          const reply = await ask(input);
+          yield { type: 'delta' as const, text: reply.text };
+          yield { type: 'done' as const, text: reply.text, costUsd: reply.costUsd };
+        })();
+      }
       const run = streamFn(chatExecutor);
       const { systemPrompt, userPrompt, images } = askPrompts(input);
       return run({
