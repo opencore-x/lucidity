@@ -6,7 +6,7 @@ import { ListBottomInset } from '@/components/native/ListBottomInset';
 import { LoadFailed } from '@/components/native/LoadFailed';
 import * as React from 'react';
 import { View, ActivityIndicator, Alert, useWindowDimensions } from 'react-native';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useRouter, useLocalSearchParams } from 'expo-router';
 import {
   Host,
   ZStack,
@@ -18,6 +18,7 @@ import {
   Spacer,
   SwipeActions,
   Button,
+  RNHostView,
 } from '@expo/ui/swift-ui';
 import { useCollapsingTitle } from '@/lib/collapsingTitle';
 import {
@@ -37,7 +38,9 @@ import { layout } from '@/lib/layout';
 import { COLORS } from '@/lib/theme';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { useProjectTaskCounts } from '@/hooks/useTasks';
-import { useProjects, useCreateProject, useDeleteProject } from '@/hooks/useProjects';
+import { useProjects, useDeleteProject } from '@/hooks/useProjects';
+import { useProjectCapture } from '@/hooks/useProjectCapture';
+import { ProjectCaptureStatus } from '@/components/ProjectSheet/ProjectCaptureStatus';
 import { useOrganizations, useDiscoverableOrganizations } from '@/hooks/useOrganizations';
 import { DiscoverOrgRow, useJoinDiscoverable } from '@/components/native/DiscoverOrg';
 import { useOrgDiscoveryStore } from '@/stores/orgDiscoveryStore';
@@ -100,6 +103,7 @@ function ProjectRow({ row, onPress }: { row: ProjectRowData; onPress: () => void
 export default function ProjectsScreen() {
   const composerBottomInset = useBarReserve();
   const router = useRouter();
+  const params = useLocalSearchParams<{ compose?: string; organizationId?: string }>();
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const { scrollModifier, headerTitle } = useCollapsingTitle('Projects');
@@ -123,10 +127,10 @@ export default function ProjectsScreen() {
   const { join, pending: joinPending } = useJoinDiscoverable();
   const dismissedOrgIds = useOrgDiscoveryStore((s) => s.dismissedOrgIds);
   const dismissOrg = useOrgDiscoveryStore((s) => s.dismiss);
-  const createProject = useCreateProject();
+  const captures = useProjectCapture();
   const deleteProject = useDeleteProject();
   const openProjectSheet = useProjectSheetStore((s) => s.openSheet);
-  const [composing, setComposing] = React.useState(false);
+  const [composing, setComposing] = React.useState(params.compose === 'true');
   const { width: windowWidth } = useWindowDimensions();
   const largeScreen = useIsLargeScreen();
   // Center the list + composer into a readable column on a wide iPad; no-op on a phone (#304).
@@ -229,8 +233,11 @@ export default function ProjectsScreen() {
 
   const handleCreateProject = React.useCallback(() => setComposing(true), []);
   const handleSubmitProject = React.useCallback(
-    (name: string) => createProject.mutate({ name, isArchived: false }),
-    [createProject]
+    async (text: string) => {
+      if (!captures.queue) throw new Error('Project requests are still loading. Your text is kept here.');
+      await captures.queue.enqueue(text, params.organizationId ?? null, Intl.DateTimeFormat().resolvedOptions().timeZone);
+    },
+    [captures.queue, params.organizationId]
   );
 
   // Swipe-to-delete a project — confirm first (cascades to all its tasks). A custom
@@ -264,7 +271,7 @@ export default function ProjectsScreen() {
     [handleCreateProject]
   );
 
-  if (isLoading) {
+  if (isLoading && !captures.requests.length && !captures.error && !composing) {
     return (
       <>
         <Stack.Screen options={{ title: 'Projects', headerRight }} />
@@ -296,6 +303,11 @@ export default function ProjectsScreen() {
                 refreshable(onRefresh),
                 scrollDismissesKeyboard('interactively'),
               ]}>
+              {captures.requests.length || captures.error ? (
+                <Section title="Project requests">
+                  <RNHostView matchContents><ProjectCaptureStatus /></RNHostView>
+                </Section>
+              ) : null}
               {/* Before the sections, not after — a failed fetch would otherwise
                   render as a lone Inbox row and read as "you have no projects". */}
               {projectsFailed ? (
@@ -377,7 +389,9 @@ export default function ProjectsScreen() {
             {composing ? (
               <TaskComposer
                 bottomInset={composerBottomInset}
-                placeholder="Add project…"
+                placeholder={params.organizationId
+                  ? `New project in ${orgs.find((org) => org.id === params.organizationId)?.name ?? 'organization'}…`
+                  : 'Project name or describe what to create…'}
                 onSubmit={handleSubmitProject}
                 onClose={() => setComposing(false)}
                 surface

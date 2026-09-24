@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ProjectPlanningContextSchema } from '../projectCapture.js';
 import { AutomationCommandSchema, AutomationSnapshotSchema } from '../automations.js';
 import { validatedCardSegments } from '../cardStatement.js';
 import {
@@ -50,6 +51,8 @@ const harnessImagesField = z.array(HarnessImageSchema).max(6).optional();
 export const AskRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('ask'),
   prompt: z.string().min(1).max(8000),
+  /** Feature-gated, tool-free project interpretation; never resumes a chat session. */
+  projectPlan: ProjectPlanningContextSchema.optional(),
   /** Photos attached to the question (vision). Optional; absent on a text-only ask. */
   images: harnessImagesField,
   /** Claude Code session id to continue (conversation continuity via --resume). */

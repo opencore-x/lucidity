@@ -29,7 +29,6 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import { Monogram } from '@/components/native/Monogram';
 import { OrgRoleChip, ProjectVisibilityChip } from '@/components/native/OrgChips';
-import { useCreateProject } from '@/hooks/useProjects';
 import { useOrganizationProfile, useLeaveOrganization } from '@/hooks/useOrganizations';
 
 const MUTED = '#8E8E93';
@@ -54,7 +53,6 @@ export default function OrgProfileScreen() {
 
   const { data: org, isLoading, refetch } = useOrganizationProfile(handle);
   const accent = scheme === 'dark' ? '#0A84FF' : '#007AFF';
-  const createProject = useCreateProject();
 
   // A guest is scoped to the projects they've been added to, so they don't get
   // to start new ones. Everyone else in the org does.
@@ -63,30 +61,8 @@ export default function OrgProfileScreen() {
 
   const handleNewProject = React.useCallback(() => {
     if (!org) return;
-    Alert.prompt(
-      `New project in ${org.name}`,
-      'Everyone in the organization will be able to see it.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Create',
-          onPress: (name?: string) => {
-            const trimmed = name?.trim();
-            if (!trimmed) return;
-            createProject.mutate(
-              { name: trimmed, isArchived: false, organizationId: org.id },
-              {
-                onSuccess: () => refetch(),
-                onError: (e: unknown) =>
-                  Alert.alert('Could not create it', (e as Error)?.message ?? 'Try again'),
-              },
-            );
-          },
-        },
-      ],
-      'plain-text',
-    );
-  }, [org, createProject, refetch]);
+    router.push({ pathname: '/(tabs)/(search)/projects', params: { compose: 'true', organizationId: org.id } });
+  }, [org, router]);
   const leave = useLeaveOrganization();
 
   const onRefresh = React.useCallback(async () => {

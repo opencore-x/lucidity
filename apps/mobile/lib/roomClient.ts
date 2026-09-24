@@ -1005,6 +1005,27 @@ export class LucidRoomClient {
     return this.enqueue({ kind: 'ask', prompt, resume, images, queue: true, afterRequestId }, cb);
   }
 
+  /** The caller persists this ID and payload before sending. Replays use the same
+   * durable queue entry, and this tool-free turn cannot create partial projects. */
+  planProject(
+    id: string,
+    prompt: string,
+    projectPlan: import('@lucidity/shared').ProjectPlanningContext,
+    cb: AskCallbacks
+  ): string {
+    if (!this.availability('project-plan').canSend) {
+      queueMicrotask(() => cb.onError('Update Lucidity on your computer to process project requests.'));
+      return id;
+    }
+    if (this.pending.has(id)) {
+      this.pending.set(id, cb);
+      this.pull(id, 0, cb);
+      return id;
+    }
+    this.seenSeq.delete(id);
+    return this.enqueue({ kind: 'ask', prompt, projectPlan, queue: true }, cb, 150_000, id);
+  }
+
   /** Request today's briefing (streamed). Returns the request id. */
   briefing(cb: AskCallbacks): string {
     return this.enqueue({ kind: 'briefing' }, cb);
@@ -1238,8 +1259,7 @@ export class LucidRoomClient {
     cb.onCancelled?.(); // settle the UI via the same path a real `cancelled` would take
   }
 
-  private enqueue(body: Record<string, unknown>, cb: AskCallbacks, timeoutMs?: number): string {
-    const id = uuidv7();
+  private enqueue(body: Record<string, unknown>, cb: AskCallbacks, timeoutMs?: number, id = uuidv7()): string {
     const availability = this.availability(
       String(body.kind),
       sessionProvider(typeof body.resume === 'string' ? body.resume : undefined) ??
@@ -1443,6 +1463,9 @@ export class LucidRoomClient {
       this.opts.onReposPush?.(repos);
       return;
     }
+
+    // Structured project output belongs to its durable request, never passive chat.
+    if (msg.purpose === 'project-plan' && typeof msg.requestId === 'string' && !this.pending.has(msg.requestId)) return;
 
     // Sequence dedup (#88): the room stamps a per-turn monotonic `seq` on every
     // daemon→phone turn frame and replays buffered frames when we rejoin mid-turn.

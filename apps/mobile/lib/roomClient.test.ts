@@ -113,6 +113,7 @@ const presence = (socket: FakeSocket, daemonConnected: boolean) =>
       protocol: 1,
       features: [
         'turn-queue',
+        'project-plan',
         'queue-control',
         'ask',
         'code',
@@ -930,4 +931,31 @@ test('automation results are correlated and validated; writes return their durab
     socket().message({ kind: 'automations', requestId: JSON.parse(socket().sent.at(-1)!).id, snapshot: { runs: 'bad' } });
     await assert.rejects(malformed, /Update Lucidity/);
   } finally { client.close(); }
+});
+
+
+test('project planning retains its durable ID across reconnect and never enters passive chat', async (t) => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const id = '01900000-0000-7000-8000-000000000099';
+  const context = { capturedAt: '2026-09-24T09:29:00.000Z', timeZone: 'Asia/Kolkata', organizationId: null, organizations: [] };
+  const results: string[] = [];
+  client.planProject(id, 'Create a vacation project', context, NOOP);
+  const first = socket().sent.map((raw) => JSON.parse(raw)).find((frame) => frame.kind === 'ask');
+  assert.equal(first.id, id);
+  assert.deepEqual(first.projectPlan, context);
+  client.planProject(id, 'Create a vacation project', context, { ...NOOP, onInterrupted: () => {}, onDone: (text) => results.push(text) });
+  assert.equal(socket().sent.map((raw) => JSON.parse(raw)).filter((frame) => frame.kind === 'ask').length, 1);
+  assert.ok(socket().sent.map((raw) => JSON.parse(raw)).some((frame) => frame.kind === 'pull' && frame.targetId === id));
+  socket().message({ type: 'done', requestId: id, purpose: 'project-plan', text: '{"status":"ready"}', seq: 1 });
+  assert.deepEqual(results, ['{"status":"ready"}']);
+
+  const observed: unknown[] = [];
+  const observer = new LucidRoomClient({ url: 'ws://test', getToken: async () => 'tok', onObservedEvent: (event) => observed.push(event), socketFactory: () => socket() as unknown as WebSocket });
+  t.after(() => observer.close());
+  await observer.connect();
+  socket().open();
+  socket().message({ type: 'done', requestId: id, purpose: 'project-plan', text: '{"status":"ready"}', seq: 1 });
+  assert.deepEqual(observed, []);
 });

@@ -27,6 +27,8 @@ export interface ExecutorRunInput {
   systemPrompt?: string;
   /** Inline vision inputs, sent with the text as one user message. */
   images?: ExecutorImage[];
+  /** Structured interpretation: disable native tools as well as MCP. */
+  noTools?: boolean;
   /** Model alias or full id (`--model`). Falls back to the executor default. */
   model?: string;
   /** Reasoning-effort level (`--effort`): `low | medium | high | xhigh | max`.

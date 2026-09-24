@@ -1,4 +1,5 @@
 import { observeTurn } from '@/lib/observedTurn';
+import { ProjectCaptureProvider } from '@/hooks/useProjectCapture';
 import { workingLogText } from '@/lib/workingLog';
 import { useComputerStore, useComputerAvailability } from '@/stores/computerStore';
 import { useComputerDraftStore, restoreRejectedDraft } from '@/stores/computerDraftStore';
@@ -1347,7 +1348,7 @@ const LucidContext = React.createContext<LucidValue | null>(null);
 /** Mount above the tab navigator so the Lucid pod and Code tab share one room socket. */
 export function LucidProvider({ children }: { children: React.ReactNode }) {
   const value = useLucidAskState();
-  return <LucidContext.Provider value={value}>{children}</LucidContext.Provider>;
+  return <LucidContext.Provider value={value}><ProjectCaptureProvider>{children}</ProjectCaptureProvider></LucidContext.Provider>;
 }
 
 export function useLucid(): LucidValue {

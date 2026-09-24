@@ -10,6 +10,7 @@ import {
   Text,
   TextField,
   useNativeState,
+  ProgressView,
 } from '@expo/ui/swift-ui';
 import type { TextFieldRef } from '@expo/ui/swift-ui';
 import {
@@ -23,6 +24,7 @@ import {
   font,
   foregroundStyle,
   shapes,
+  disabled,
 } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
@@ -83,7 +85,7 @@ export function TaskComposer({
   onChangeText,
 }: {
   placeholder: string;
-  onSubmit: (text: string) => void;
+  onSubmit: (text: string) => void | Promise<void>;
   /** Dismiss the bar. Never called when `persistent` — there's nothing to dismiss. */
   onClose?: () => void;
   surface?: boolean;
@@ -117,6 +119,8 @@ export function TaskComposer({
   /** Drives the trailing control: an empty composer has nothing to send, so the mic takes that
    *  slot. Tracked in React (not just `valueRef`) so the button swaps as you type. */
   const [hasText, setHasText] = React.useState(false);
+  const [submitting, setSubmitting] = React.useState(false);
+  const submittingRef = React.useRef(false);
   // Held in a ref so `write`'s stable closure always calls the latest callback.
   const onChangeTextRef = React.useRef(onChangeText);
   onChangeTextRef.current = onChangeText;
@@ -171,13 +175,24 @@ export function TaskComposer({
     write(join(baseRef.current, partial));
   }, [partial, recording, write]);
 
-  const submit = () => {
+  const submit = async () => {
+    if (submittingRef.current) return;
     // Sending mid-dictation takes what's landed so far and drops the rest — the field is about to
     // be emptied (or unmounted), so a capture left running would keep the mic hot with nowhere to
     // put the words.
     if (busyRef.current) voice.cancel();
     const v = textState.get().trim();
-    if (v) onSubmit(v);
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      if (v) await onSubmit(v);
+    } catch (error) {
+      Alert.alert('Could not save', error instanceof Error ? error.message : 'Your text is kept here. Try again.');
+      return;
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
     if (!persistent) {
       onClose?.();
       return;
@@ -191,6 +206,7 @@ export function TaskComposer({
   };
 
   const close = () => {
+    if (submittingRef.current) return;
     if (busyRef.current) voice.cancel();
     onClose?.();
   };
@@ -241,9 +257,9 @@ export function TaskComposer({
           // losing focus is at least as likely to be the mic button or the audio session as it is
           // to be the user. Closing on it would dismiss the composer, and the transcript with it,
           // the instant you started talking. The ✕ is the deliberate way out mid-dictation.
-          if (!persistent && !focused && !busyRef.current) onClose?.();
+          if (!persistent && !focused && !busyRef.current && !submittingRef.current) onClose?.();
         }}
-        modifiers={[textFieldStyle('plain'), frame({ maxWidth: Infinity, minHeight: CONTROL_BOX })]}
+        modifiers={[textFieldStyle('plain'), disabled(submitting), frame({ maxWidth: Infinity, minHeight: CONTROL_BOX })]}
       />
       <HStack spacing={8} alignment="center" modifiers={[frame({ maxWidth: Infinity })]}>
         {/* Nothing to close in chat mode. The way out of a dictation there is the stop button
@@ -254,7 +270,7 @@ export function TaskComposer({
           </Button>
         )}
         <Spacer />
-        {voice.stopping ? (
+        {submitting ? <ProgressView /> : voice.stopping ? (
           // The capture is over and the engine is unwinding its native job. Say so, rather than
           // leaving a control that looks tappable but is inert for the ~1s it takes.
           <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED_GRAY)]}>Transcribing…</Text>
