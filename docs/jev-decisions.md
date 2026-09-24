@@ -45,15 +45,18 @@ Clients send `captureContext` with the original `capturedAt`, IANA `timeZone` an
 retain the same payload. Legacy clients can omit metadata and save normally,
 without enqueueing Jev. Context is immutable after creation. Both app/web hooks
 send `lockedFields` for supplied project/date fields, including explicit null
-(Inbox/no date); omitted fields remain eligible. Creating from the Inbox view
-preserves that placement. Subsequent manual edits invalidate saved suggestions.
+(Inbox/no date); omitted fields remain eligible. Creating from the Inbox view uses default
+placement and can receive project suggestions; actively selecting Inbox still
+locks placement. Suggestions require Apply before moving a task. Subsequent manual edits invalidate saved suggestions.
 
 English date phrases are parsed with Chrono against capture time, with forward
 interpretation for omitted dates/years. Temporal performs calendar validation and
 conversion in the **target date's** IANA timezone, including DST. Omitted years
 and weekdays roll by calendar day; an afternoon capture does not move a date-only
 deadline that is today into next year/week. Dotted AM/PM clocks and relative hours
-are supported. Past deadlines are declined at capture, processing and apply time. For a capture
+are supported. A past month/day is not rolled into an inferred deadline more
+than 300 days away: recently missed deadlines are declined unless the year is
+explicit. Past deadlines are declined at capture, processing and apply time. For a capture
 on 23 September 2026 in India:
 
 - “Walk Sunday at 6 pm” can propose 27 September at 18:00 Asia/Kolkata.
@@ -125,7 +128,12 @@ indeterminate request failed and keeps its reservation, rather than retrying a
 potentially billed call. Task deletion erases saved suggestion/undo content but
 retains the usage record. Authentication/billing failures pause all workers for
 15 minutes; rate limiting starts at 30 seconds, with exponential backoff up to an
-hour. Those jobs remain pending and do not consume user allowance. Actual failed
+hour. Those jobs remain pending and do not consume user allowance. Provider 5xx,
+network errors, timeouts and malformed responses also pause all workers starting
+at 30 seconds, doubling on further failures up to an hour. Their attempted jobs
+remain terminal because replay could pay twice; untouched captures wait for
+recovery. A later failure cannot shorten an existing longer pause, and a late
+in-flight success cannot reset a newer cooldown. Actual failed
 provider attempts still count toward the daily spending cap. Hitting that cap
 keeps jobs pending until the next UTC day. Monthly-quota skips are terminal; new
 captures can use the next period's allowance. Pending jobs can use a replacement
@@ -172,7 +180,9 @@ before merging the API change.** There is no automatic deployment migration step
 6. Release clients after the API. The Swift Shortcut change requires a native
    build; the JS review UI can use the existing runtime. Native capture can fall
    back to the old title/operation-ID payload after a definite legacy 400, but
-   never after uncertain delivery. Test Apply/Dismiss on iOS/Android devices.
+   never after uncertain delivery. Older clients still save tasks but receive no
+   analysis without metadata; the pilot needs the updated JS clients and, for
+   Shortcuts, the new native build. Test Apply/Dismiss on iOS/Android devices.
    Watch voice capture remains on its merged daemon/Lucid/MCP path and is excluded
    from Jev. Preserving Watch recording time/timezone through that strict protocol
    and implementing the direct fast path remain #457 work.
@@ -249,6 +259,12 @@ shared quota races, grant revocation, company isolation, provider failure/recove
 quick-capture idempotency, concurrent apply, undo, manual edits and task deletion.
 The API suite runs against real migrations in an isolated local PostgreSQL DB.
 Native Swift tests verify capture metadata and identical retry payloads.
+
+The API suite has two known intermittent failures inherited from main: Journal
+acceptance/freeze concurrency and procurement sweep timing. An earlier 254/254
+run was one passing run, not evidence of a consistently green suite; independent
+re-review produced 253/254 twice with different failures. Record those failures
+separately from Jev regressions instead of rerunning until a green result.
 
 The original implementation's 230 API-test report preceded the Watch/main merge.
 The review fixes add regressions for private requests, organization context,
