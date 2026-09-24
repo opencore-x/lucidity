@@ -54,10 +54,13 @@ export function useQuickAdd(
 
   // Kept-as-text phrases and picked values live as long as the composer does. The task composers
   // unmount after every send, so the next capture always starts clean.
-  const tokens = React.useMemo(() => {
-    if (!enabled || !text.trim()) return [];
-    const found = parseQuickAdd(text, { now: new Date(), projects, dates, ignore });
-    return applyChoices(found, choices);
+  // `now` is kept with the chips so sending reads the words the same way they were shown: "at 6"
+  // typed at 5:59 and sent at 6:01 would otherwise become tomorrow.
+  const { tokens, now } = React.useMemo(() => {
+    const now = new Date();
+    if (!enabled || !text.trim()) return { tokens: [], now };
+    const found = parseQuickAdd(text, { now, projects, dates, ignore });
+    return { tokens: applyChoices(found, choices), now };
   }, [enabled, text, projects, dates, ignore, choices]);
 
   const suggestions = React.useMemo(
@@ -70,11 +73,11 @@ export function useQuickAdd(
     (key: string, choice: QuickAddChoice) => {
       // The chip may have been opened before the last keystroke, so fall back to its kind.
       const token = tokens.find((t) => t.key === key) ?? tokens.find((t) => t.kind === choice.kind);
-      const next = token ? rewriteForChoice(text, token, choice, projects ?? [], new Date(), ignore) : null;
+      const next = token ? rewriteForChoice(text, token, choice, projects ?? [], now, ignore) : null;
       if (next !== null) onRewrite(next);
       else setChoices((prev) => ({ ...prev, [key]: choice }));
     },
-    [tokens, text, projects, ignore, onRewrite]
+    [tokens, text, projects, now, ignore, onRewrite]
   );
   const complete = React.useCallback(
     (current: string, project: QuickAddProject) => {
@@ -90,10 +93,10 @@ export function useQuickAdd(
     (current: string) =>
       quickAddDraft(
         current,
-        applyChoices(parseQuickAdd(current, { now: new Date(), projects, dates, ignore }), choices),
+        applyChoices(parseQuickAdd(current, { now, projects, dates, ignore }), choices),
         ignore
       ),
-    [projects, dates, ignore, choices]
+    [now, projects, dates, ignore, choices]
   );
 
   if (!enabled) return null;
