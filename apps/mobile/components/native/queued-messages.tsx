@@ -18,6 +18,7 @@ import {
   accessibilityValue,
 } from '@/lib/ui/modifiers';
 import type { AskMessage } from '@/hooks/useLucidAsk';
+import { isPendingTurn } from '@/lib/chat-transcript';
 import {
   ACCENT,
   FAB_SCRIM,
@@ -41,7 +42,8 @@ export function QueueStrip({
 }) {
   const [open, setOpen] = React.useState(true);
   const { pendingId, send } = useQueuedSteering(onSteer);
-  const queued = messages.filter((m) => m.role === 'lucid' && m.state === 'queued');
+  const queued = messages.filter(isPendingTurn);
+  const title = `${queued.length} ${queued.some((m) => m.state === 'sending') ? 'pending' : 'queued'}`;
   const running = streamingTurnOf(messages);
   const muted = scheme === 'dark' ? '#AEAEB2' : '#48484A';
   React.useEffect(() => {
@@ -63,7 +65,7 @@ export function QueueStrip({
         onPress={() => setOpen((value) => !value)}
         modifiers={[
           buttonStyle('plain'),
-          accessibilityLabel(`${queued.length} queued messages`),
+          accessibilityLabel(`${title} messages`),
           accessibilityValue(open ? 'Expanded' : 'Collapsed'),
           accessibilityIdentifier('queue-toggle'),
         ]}>
@@ -75,7 +77,7 @@ export function QueueStrip({
             contentShape(shapes.rectangle()),
           ]}>
           <Text modifiers={[font({ size: 13, weight: 'medium' }), foregroundStyle(muted)]}>
-            {queued.length === 1 ? '1 queued' : `${queued.length} queued`}
+            {title}
           </Text>
           <Spacer />
           <Image systemName={open ? 'chevron.down' : 'chevron.up'} size={12} color={muted} />
@@ -88,14 +90,17 @@ export function QueueStrip({
             const canSend = !!running && !running.observed && textOnly && pendingId === null;
             return (
               <HStack key={message.id} spacing={4} modifiers={[frame({ maxWidth: Infinity })]}>
-                <Text
-                  modifiers={[
-                    font({ size: 14 }),
-                    lineLimit(2),
-                    frame({ maxWidth: Infinity, alignment: 'leading' }),
-                  ]}>
-                  {promptFor(messages, message.id)}
-                </Text>
+                <VStack
+                  alignment="leading"
+                  spacing={3}
+                  modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+                  <Text modifiers={[font({ size: 14 }), lineLimit(2)]}>
+                    {promptFor(messages, message.id)}
+                  </Text>
+                  {message.state === 'sending' ? (
+                    <Text modifiers={[font({ size: 12 }), foregroundStyle(muted)]}>Sending…</Text>
+                  ) : null}
+                </VStack>
                 {onSteer ? (
                   <Button
                     onPress={() => void send(message.id)}
@@ -105,9 +110,11 @@ export function QueueStrip({
                       accessibilityIdentifier(`queue-send-${message.id}`),
                       accessibilityLabel('Send to current turn'),
                       accessibilityHint(
-                        textOnly
-                          ? 'Send this message into the current response now'
-                          : 'Messages with photos wait for their own turn'
+                        message.state === 'sending'
+                          ? 'Waiting for the computer to receive this message'
+                          : textOnly
+                            ? 'Send this message into the current response now'
+                            : 'Messages with photos wait for their own turn'
                       ),
                     ]}>
                     <HStack
@@ -115,7 +122,7 @@ export function QueueStrip({
                         frame({ width: 44, height: 44 }),
                         contentShape(shapes.rectangle()),
                       ]}>
-                      {pendingId === message.id ? (
+                      {pendingId === message.id || message.state === 'sending' ? (
                         <ProgressView />
                       ) : (
                         <Image systemName="arrow.up" size={20} color={canSend ? ACCENT : muted} />
@@ -128,7 +135,7 @@ export function QueueStrip({
                     onPress={() => onDrop(message.id)}
                     modifiers={[
                       buttonStyle('plain'),
-                      disabled(pendingId === message.id),
+                      disabled(pendingId === message.id || message.state !== 'queued'),
                       accessibilityIdentifier(`queue-remove-${message.id}`),
                       accessibilityLabel('Remove queued message'),
                     ]}>

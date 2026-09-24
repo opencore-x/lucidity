@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { healLanes, queuedWorkerMessages, CUT_OFF_NOTE, LOST_DETAIL } from './fleetHeal.js';
+import { transcriptMessages } from './chat-transcript.js';
 import type { WorkerLane } from '@/hooks/useFleet';
 
 // What a relaunch does to the board. The daemon outlives the app, so these lanes describe work
@@ -80,9 +81,13 @@ test('computer-owned queued and active messages retain their receipts for recove
   const recovered = healLanes({ 'w-1': lane({ messages }) })['w-1']!.messages;
   assert.equal(recovered[0]?.state, 'interrupted');
   assert.equal(recovered[0]?.lastSeq, 8);
-  assert.equal(recovered[2]?.state, 'interrupted');
+  assert.equal(recovered[2]?.state, 'queued');
   assert.equal(recovered[2]?.requestId, 'waiting');
   assert.equal(recovered[2]?.lastSeq, 1);
+  assert.deepEqual(
+    transcriptMessages(recovered).map((message) => message.id),
+    ['a']
+  );
 });
 
 test('a bubble that streamed nothing is dropped, and the prompt above it survives', () => {

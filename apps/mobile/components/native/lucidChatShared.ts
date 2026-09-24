@@ -4,6 +4,7 @@ import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
 import type { WorkspaceMode } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
+import { transcriptMessages } from '@/lib/chat-transcript';
 import { ATTENTION_YELLOW } from '@/lib/theme';
 import { useChromeInsets } from '@/components/tabbar/chrome';
 import { CODE_CONTENT_WIDTH, useIsLargeScreen } from '@/lib/responsive';
@@ -212,7 +213,7 @@ function buildSegments(text: string, tools: ToolMark[]): Segment[] {
  *  target is Claude Code, so keep it plain and complete: this is the ground-truth record. */
 export function messagesToMarkdown(messages: AskMessage[]): string {
   const blocks: string[] = [];
-  for (const msg of messages) {
+  for (const msg of transcriptMessages(messages)) {
     const hasTools = !!msg.tools && msg.tools.length > 0;
     // Skip an in-flight / cut-off placeholder with nothing to show yet.
     const inflightOrCutOff =

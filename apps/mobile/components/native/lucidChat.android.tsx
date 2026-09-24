@@ -1,3 +1,4 @@
+import { isPendingTurn, transcriptMessages } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';
 import * as React from 'react';
 import {
@@ -776,17 +777,7 @@ const LucidBubble = React.memo(function LucidBubble({
   const revealed = useRevealedText(msg.text, working);
   const workingLog = workingLogText(msg.log, msg.text);
 
-  // Only a durable daemon receipt changes Sending into Queued on computer.
-  if (msg.state === 'queued' || msg.state === 'sending') {
-    return (
-      <View style={styles.inlineRow}>
-        <SfIcon name="clock" size={14} color={MUTED} />
-        <Text style={styles.queued}>
-          {msg.state === 'queued' ? 'Queued on computer' : 'Sending…'}
-        </Text>
-      </View>
-    );
-  }
+  if (isPendingTurn(msg)) return null;
   if (msg.state === 'cancelled' && !hasBody) {
     return <Text style={styles.stopped}>Stopped.</Text>;
   }
@@ -1183,15 +1174,16 @@ export function ChatSurface({
     setEndInView(true);
   }
 
-  const shown = messages.length > limit ? messages.slice(-limit) : messages;
+  const transcript = React.useMemo(() => transcriptMessages(messages), [messages]);
+  const shown = transcript.length > limit ? transcript.slice(-limit) : transcript;
 
   const scrollRef = React.useRef<ScrollView>(null);
   // The scroll callbacks must stay identity-stable, so they read live values off refs rather than
   // closing over them.
   const limitRef = React.useRef(limit);
-  const totalRef = React.useRef(messages.length);
+  const totalRef = React.useRef(transcript.length);
   limitRef.current = limit;
-  totalRef.current = messages.length;
+  totalRef.current = transcript.length;
   const barDockedRef = React.useRef(bottomInset > 0);
   barDockedRef.current = bottomInset > 0;
   // The board reads top-down (status groups from the top), so a short board sits up top instead
@@ -1721,7 +1713,6 @@ const styles = StyleSheet.create({
 
   statusText: { flex: 1, color: MUTED, fontSize: 13 },
   warnNote: { color: WARN, fontSize: 12 },
-  queued: { color: MUTED, fontSize: 15 },
   stopped: { color: MUTED, fontSize: 15 },
   thinking: { color: MUTED, fontSize: 15 },
   footnote: { color: MUTED, fontSize: 12 },

@@ -1,3 +1,4 @@
+import { isPendingTurn, transcriptMessages } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';
 import * as React from 'react';
 import {
@@ -806,18 +807,7 @@ const LucidBubble = React.memo(function LucidBubble({
   const revealed = useRevealedText(msg.text, working);
   const workingLog = workingLogText(msg.log, msg.text);
 
-  // Only a durable daemon receipt changes Sending into Queued on computer.
-  if (msg.state === 'queued' || msg.state === 'sending') {
-    return (
-      <HStack spacing={6} modifiers={[fullWidthLeading]}>
-        <Image systemName="clock" size={13} color={MUTED} />
-        <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>
-          {msg.state === 'queued' ? 'Queued on computer' : 'Sending…'}
-        </UIText>
-        <Spacer />
-      </HStack>
-    );
-  }
+  if (isPendingTurn(msg)) return null;
   if (msg.state === 'cancelled' && !hasBody) {
     return (
       <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 }), fullWidthLeading]}>
@@ -1205,14 +1195,15 @@ export function ChatSurface({
     setEndInView(true);
   }
 
-  const shown = messages.length > limit ? messages.slice(-limit) : messages;
+  const transcript = React.useMemo(() => transcriptMessages(messages), [messages]);
+  const shown = transcript.length > limit ? transcript.slice(-limit) : transcript;
 
   // The native scroll callback must stay identity-stable, so it reads live values off refs
   // rather than closing over them.
   const limitRef = React.useRef(limit);
-  const totalRef = React.useRef(messages.length);
+  const totalRef = React.useRef(transcript.length);
   limitRef.current = limit;
-  totalRef.current = messages.length;
+  totalRef.current = transcript.length;
   // Same reason: whether this surface is one of the bar-docked ones (see `bottomInset`).
   const barDockedRef = React.useRef(bottomInset > 0);
   barDockedRef.current = bottomInset > 0;

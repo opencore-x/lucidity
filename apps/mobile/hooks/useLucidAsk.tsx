@@ -1,4 +1,5 @@
 import { observeTurn } from '@/lib/observedTurn';
+import { interruptTurn } from '@/lib/chat-transcript';
 import { ProjectCaptureProvider } from '@/hooks/useProjectCapture';
 import { workingLogText } from '@/lib/workingLog';
 import { useComputerStore, useComputerAvailability } from '@/stores/computerStore';
@@ -166,15 +167,15 @@ function healOrphanedTurns(
         return [{ ...m, state: 'incomplete' as const, note: 'Not sent — Lucidity restarted.' }];
       }
       if (['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? '')) {
-        // Recoverable → hold it as 'interrupted' (keeping requestId + lastSeq + any partial
-        // reply) so the post-hydrate effect can PULL its tail from the daemon's turn log and
-        // finish it. `l-<ts>` ids carry the turn's start time, so an orphan whose log has surely
+        // Keep waiting turns in the queue and mark started replies as interrupted, retaining
+        // requestId + lastSeq so the post-hydrate effect can PULL the daemon's turn log.
+        // `l-<ts>` ids carry the turn's start time, so an orphan whose log has surely
         // been pruned skips straight to the settled 'incomplete' (or is dropped when it never
         // streamed anything).
         const startedAt = Number(m.id.slice(2));
         const recoverable =
           !!m.requestId && Number.isFinite(startedAt) && now - startedAt < RECOVER_MAX_AGE_MS;
-        if (recoverable) return [{ ...m, state: 'interrupted' as const, note: undefined }];
+        if (recoverable) return [interruptTurn(m)];
         return hasBody ? [{ ...m, state: 'incomplete' as const, requestId: undefined }] : [];
       }
       if (m.state === 'error' && !hasBody) return [];
@@ -723,11 +724,11 @@ function useLucidAskState() {
           } else patch((m) => ({ ...prep(m), state: 'cancelled', approvals: undefined }));
           settleTurnRef.current(session, lucidId);
         },
-        // A drop/timeout mid-turn — keep the partial reply and mark it recoverable so the
-        // UI shows a reconnecting spinner (not a red error); the daemon may still replay it.
+        // A drop/timeout keeps waiting prompts in the queue and partial replies reconnecting;
+        // the daemon may still replay either turn.
         onInterrupted: (msg) => {
           flush();
-          patch((m) => ({ ...m, state: 'interrupted', note: msg || undefined }));
+          patch((m) => interruptTurn(m, msg || undefined));
         },
         // The recovery window elapsed — settle the (kept) partial reply as a cut-off answer.
         // A late replay delta can still resume it (see `prep`), so nothing is latched shut.
