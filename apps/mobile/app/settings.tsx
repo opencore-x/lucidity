@@ -249,7 +249,7 @@ export default function SettingsScreen() {
           />
         </Section>
 
-        <Section footer={<Text>{`Lucidity ${running.version}`}</Text>}>
+        <Section>
           <HStack>
             <Text modifiers={[foregroundStyle(MUTED_GRAY)]}>Version</Text>
             <Spacer />
