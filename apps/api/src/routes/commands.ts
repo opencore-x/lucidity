@@ -75,14 +75,14 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
     const input = parsed.data;
 
     const config = smartCaptureConfig();
-    if (!config.enabled && !options.client) return c.json({ error: 'Jev is switched off.' }, 503);
+    if (!config.enabled && !options.client) return c.json({ error: 'Act is switched off right now.' }, 503);
     const grant = await db.execute(sql`SELECT 1 FROM feature_grants g WHERE capture_grant_matches(g.id, ${user.id}::uuid, NULL) LIMIT 1`);
-    if (!(grant as unknown as { rows: unknown[] }).rows.length) return c.json({ error: 'Jev isn’t available on this account.' }, 403);
+    if (!(grant as unknown as { rows: unknown[] }).rows.length) return c.json({ error: 'Act isn’t available on this account.' }, 403);
     // Commands share the service-wide daily provider cap with smart capture.
     const dailyLimit = config.enabled ? config.dailyLimit : Number.POSITIVE_INFINITY;
     const [{ used } = { used: 0 }] = await db.select({ used: sql<number>`count(*)::int` }).from(captureAttempts)
       .where(gte(captureAttempts.reservedAt, sql`date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`));
-    if (used >= dailyLimit) return c.json({ error: 'Jev has reached today’s limit. It resets at midnight UTC.' }, 429);
+    if (used >= dailyLimit) return c.json({ error: 'Act has reached today’s limit. It resets at midnight UTC.' }, 429);
 
     const { timeZone, capturedAt } = input;
     const readable = await accessibleProjectIds(user.id, 'read');
@@ -154,7 +154,24 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
     }));
 
     const started = Date.now();
-    const { plan, rest, results } = await interpretCommand(clientFor(config.enabled ? config.apiKey : 'test'), {
+    // The gateway answers a quick burst of requests with 503 or 429, and a multi-step instruction
+    // is exactly that. Nothing ran and a command changes nothing on the server, so retrying twice
+    // with a short backoff is safe here, where the capture worker's retries are not.
+    const base = clientFor(config.enabled ? config.apiKey : 'test');
+    let attempts = 0;
+    const client: DecisionClient = {
+      async evaluate(request) {
+        for (const pause of [350, 900]) {
+          attempts++;
+          const result = await base.evaluate(request);
+          if (result.ok || (result.reason !== 'unavailable' && result.reason !== 'rate_limit')) return result;
+          await new Promise((r) => setTimeout(r, options.client ? 0 : pause));
+        }
+        attempts++;
+        return base.evaluate(request);
+      },
+    };
+    const { plan, rest, results } = await interpretCommand(client, {
       text: input.text,
       capturedAt,
       timeZone,
@@ -165,11 +182,15 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
       milestones: milestoneOptions.map((m) => ({ ...m, onScreen: position('milestone', m.id) })),
       allowSplit: !input.single,
     });
-    if (results.length) await db.insert(captureAttempts).values(results.map(() => ({ id: uuidv7(), startedAt: new Date(started) })));
+    if (attempts) await db.insert(captureAttempts).values(Array.from({ length: attempts }, () => ({ id: uuidv7(), startedAt: new Date(started) })));
+    if (process.env.JEV_COMMAND_DEBUG === 'true')
+      console.log('Jev command', JSON.stringify(input.text), JSON.stringify(results.map((r) => r.ok
+        ? Object.fromEntries(Object.entries(r.answers).map(([k, a]) => [k, 'choice' in a ? `${a.choice}@${a.confidence?.toFixed(2)}` : a]))
+        : r.reason)));
     const failure = results.find((r) => !r.ok);
     if (failure && !failure.ok && results.every((r) => !r.ok)) {
       console.error(`Jev command failed: ${failure.reason}${failure.status ? ` (${failure.status})` : ''}.`);
-      return c.json({ error: failure.reason === 'timeout' ? 'Jev took too long. Try again.' : 'Jev is unavailable right now.' }, 503);
+      return c.json({ error: failure.reason === 'timeout' ? 'That took too long. Try again.' : 'Act is unavailable right now. Try again in a moment.' }, 503);
     }
 
     const response = await respond(plan, rest);
