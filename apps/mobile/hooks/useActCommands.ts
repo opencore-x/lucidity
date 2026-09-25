@@ -31,7 +31,7 @@ import { useCreateProject, useDeleteProject } from '@/hooks/useProjects';
 import { useCreateTask, useDeleteTask, useToggleTask, useUpdateTask } from '@/hooks/useTasks';
 import { useUndoableDeleteTask } from '@/hooks/useUndoableDeleteTask';
 import { INBOX_PROJECT_ID } from '@/utils/helpers';
-import { quickAddProjects, readSpokenTask, type SpokenTask } from '@/lib/quickAdd';
+import { placeOnScreen, quickAddProjects, readSpokenTask, type SpokenTask } from '@/lib/quickAdd';
 
 /**
  * Group-qualified, so a destination inside a tab is reached from anywhere (including a screen
@@ -94,6 +94,7 @@ function newTaskStep(task: SpokenTask): NewTaskStep {
     dueDatePrecision: task.dueDate ? (task.hasTime ? 'time' : 'date') : null,
     dueTimeZone: task.dueDate ? timeZone() : null,
     dueLabel: task.dueLabel,
+    milestoneId: task.milestoneId ?? null,
   };
 }
 /** Worded as the API words it. */
@@ -197,6 +198,17 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
     () => quickAddProjects(queryClient.getQueryData<Project[]>(['projects'])),
     [queryClient]
   );
+  /** The project (and milestone) on screen, where a task said here goes. */
+  const screenPlace = React.useCallback(() => {
+    const screen = useCommandScreenStore.getState().screen;
+    if (!screen?.projectId) return null;
+    const project = localContext().projects.find((p) => p.id === screen.projectId);
+    return {
+      projectId: screen.projectId,
+      projectName: project?.name ?? (screen.name === 'project' ? (screen.title ?? null) : null),
+      milestoneId: screen.milestoneId ?? null,
+    };
+  }, [localContext]);
   /** Set when "add a new task" asked what the task should say; the next words are the answer. */
   const titleUntil = React.useRef(0);
   /**
@@ -216,10 +228,10 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       const words = isTitle ? normalizeInstruction(first) : addedTaskWords(first);
       if (words === null) return null;
       if (!words) return { ask: true as const, rest };
-      const step = newTaskStep(readSpokenTask(words, taskProjects()));
+      const step = newTaskStep(placeOnScreen(readSpokenTask(words, taskProjects()), first, screenPlace()));
       return { ask: false as const, step, reply: addedReply(step), rest };
     },
-    [taskProjects, localContext]
+    [taskProjects, localContext, screenPlace]
   );
   /**
    * A task Jev chose to create, read once more the way the composer would: Jev's date options
@@ -227,23 +239,24 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
    * words left in its title. Only fills what Jev left empty.
    */
   const completeNewTask = React.useCallback(
-    (step: NewTaskStep): NewTaskStep => {
+    (step: NewTaskStep, heard: string): NewTaskStep => {
       if (step.dueDate && step.projectId) return step;
       const read = readSpokenTask(step.title, taskProjects());
       const date = !step.dueDate && read.dueDate;
       const place = !step.projectId && read.projectId;
-      if (!date && !place) return step;
       const task: SpokenTask = {
-        title: read.title,
+        title: date || place ? read.title : step.title,
         dueDate: date ? read.dueDate : step.dueDate ? new Date(step.dueDate) : null,
         hasTime: date ? read.hasTime : step.dueDatePrecision === 'time',
         dueLabel: date ? read.dueLabel : step.dueLabel,
         projectId: place ? read.projectId : step.projectId,
         projectName: place ? read.projectName : step.projectName,
       };
-      return newTaskStep(task);
+      // Jev files a task with no named project in the Inbox; said on a project's page it goes there.
+      const placed = placeOnScreen(task, heard, screenPlace());
+      return date || place || placed !== task ? newTaskStep(placed) : step;
     },
-    [taskProjects]
+    [taskProjects, screenPlace]
   );
 
   /** Load that cache while someone is still speaking, so it is there when the words arrive. */
@@ -284,6 +297,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           const created = await createTask.mutateAsync({
             title: step.title,
             ...(step.projectId || !unsure ? { projectId: step.projectId } : {}),
+            ...(step.milestoneId ? { milestoneId: step.milestoneId } : {}),
             ...(step.dueDate ? { dueDate: new Date(step.dueDate) } : unsure ? {} : { dueDate: null }),
             captureContext: {
               capturedAt: new Date().toISOString(),
@@ -399,7 +413,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         queue = [...response.rest, ...queue];
         response = inOrganization(response);
         if (response.step.kind === 'create_task' && !added) {
-          const completed = completeNewTask(response.step);
+          const completed = completeNewTask(response.step, text);
           if (completed !== response.step) response = { ...response, step: completed, reply: addedReply(completed) };
         }
         const step = response.step;

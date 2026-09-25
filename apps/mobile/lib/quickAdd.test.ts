@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Project } from '@lucidity/shared';
 import { parseQuickAdd } from '@lucidity/shared/quick-add';
-import { applyChoices, dateChipLabel, quickAddDraft, quickAddProjects, readSpokenTask } from './quickAdd';
+import { applyChoices, dateChipLabel, placeOnScreen, quickAddDraft, quickAddProjects, readSpokenTask } from './quickAdd';
 
 // Wednesday 23 September 2026, 17:30 local.
 const now = new Date(2026, 8, 23, 17, 30);
@@ -121,4 +121,17 @@ test('a task said out loud reads like one typed into the composer', () => {
   assert.equal(readSpokenTask('by a new car', places, now).title, 'Buy a new car');
   const byFriday = readSpokenTask('send the report by friday', places, now);
   assert.deepEqual([byFriday.title, byFriday.dueLabel], ['Send the report', 'Fri']);
+});
+
+test('a spoken task with no project lands in the project on screen', () => {
+  const here = { projectId: 'p-goa', projectName: 'Vacation in goa', milestoneId: 'm-flights' };
+  const task = readSpokenTask('book the hotel', [], now);
+  assert.deepEqual(
+    [placeOnScreen(task, 'add book the hotel', here).projectName, placeOnScreen(task, 'add book the hotel', here).milestoneId],
+    ['Vacation in goa', 'm-flights']
+  );
+  const named = readSpokenTask('buy milk to the shopping list', [{ id: 'p-shop', name: 'Shopping List', key: null }], now);
+  assert.equal(placeOnScreen(named, 'add buy milk to the shopping list', here).projectId, 'p-shop', 'a named project wins');
+  assert.equal(placeOnScreen(task, 'add book the hotel to my inbox', here).projectId, null, 'asking for the Inbox wins');
+  assert.equal(placeOnScreen(task, 'add book the hotel', null).projectId, null, 'nowhere in particular');
 });
