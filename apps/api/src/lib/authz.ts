@@ -127,16 +127,16 @@ export async function accessibleProjectIds(
 ): Promise<string[]> {
   const ids = new Set<string>();
 
-  const owned = await db
-    .select({ id: projects.id })
-    .from(projects)
-    .where(eq(projects.userId, userId));
+  // Independent lookups, so they run together: every one is a database round trip.
+  const [owned, memberships, orgRoles] = await Promise.all([
+    db.select({ id: projects.id }).from(projects).where(eq(projects.userId, userId)),
+    db
+      .select({ projectId: projectMembers.projectId, access: projectMembers.access })
+      .from(projectMembers)
+      .where(eq(projectMembers.userId, userId)),
+    orgRolesFor(userId),
+  ]);
   for (const row of owned) ids.add(row.id);
-
-  const memberships = await db
-    .select({ projectId: projectMembers.projectId, access: projectMembers.access })
-    .from(projectMembers)
-    .where(eq(projectMembers.userId, userId));
   for (const m of memberships) {
     if (mode === 'read' || m.access === 'edit') ids.add(m.projectId);
   }
@@ -144,7 +144,6 @@ export async function accessibleProjectIds(
   // Everything owned by an org the user belongs to. Guests are excluded: they
   // reach an org project only through the explicit membership handled above,
   // which is what stops them enumerating the rest of the org's work.
-  const orgRoles = await orgRolesFor(userId);
   const grantingOrgIds = [...orgRoles.entries()]
     .filter(([, role]) => role !== 'guest')
     .map(([orgId]) => orgId);
