@@ -12,6 +12,7 @@ import { registerNoteTools } from './tools/notes.js';
 import { registerMemoryTools } from './tools/memory.js';
 import { registerJournalTools } from './tools/journal.js';
 import { registerAutomationTools } from './tools/automations.js';
+import { registerCommandEventTools } from './tools/commandEvents.js';
 
 const { version } = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
@@ -36,6 +37,7 @@ registerMilestoneTools(server);
 registerCommentTools(server);
 registerNoteTools(server);
 registerJournalTools(server);
+registerCommandEventTools(server);
 if (process.env.LUCIDITY_DAEMON_CONFIG_PATH) registerAutomationTools(server);
 // Lucid's own long-term memory — only when the daemon runs us with a vault
 // (`LUCIDITY_VAULT_PATH`). Standalone clients can opt in with the same variable.
