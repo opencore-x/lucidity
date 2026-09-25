@@ -9,7 +9,7 @@ import {
 } from '@/lib/ui/modifiers';
 import { ChatSurface } from '../lucidChat';
 import { useLucid } from '@/hooks/useLucidAsk';
-import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
+import { useTranscriptSheetStore } from '@/stores/transcriptSheetStore';
 import { useColorScheme } from '@/hooks/useColorScheme';
 
 const EMPTY_MESSAGES: never[] = [];
@@ -26,8 +26,8 @@ const EMPTY_MESSAGES: never[] = [];
  * not. `isPresented` is state-driven and never poked through a ref, per the app's sheet convention.
  */
 export function TranscriptSheet() {
-  const isPresented = useVoiceOverlayStore((s) => s.sheetOpen);
-  const closeSheet = useVoiceOverlayStore((s) => s.closeSheet);
+  const isPresented = useTranscriptSheetStore((s) => s.open);
+  const closeSheet = useTranscriptSheetStore((s) => s.close);
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
 

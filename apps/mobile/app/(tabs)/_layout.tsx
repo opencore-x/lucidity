@@ -13,7 +13,6 @@ import {
   useChromeMode,
 } from '@/components/tabbar/chrome';
 import { LucidAccessory } from '@/components/native/LucidAccessory';
-import { VoiceOverlay } from '@/components/native/voice/VoiceOverlay';
 import { TranscriptSheet } from '@/components/native/voice/TranscriptSheet';
 import { useActStore } from '@/stores/actStore';
 import { useChatStopStore } from '@/stores/chatStopStore';
@@ -207,7 +206,6 @@ function TabShell() {
           </Tabs>
         </SafeAreaInsetsContext.Provider>
       </RealBottomInsetProvider>
-      <VoiceOverlay />
       <TranscriptSheet />
     </View>
   );

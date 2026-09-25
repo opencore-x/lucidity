@@ -7,7 +7,7 @@ import { create } from 'zustand';
  *
  * A store rather than a prop because the two are siblings, not relatives: `sending` is computed
  * inside each Code screen from its own session's messages, while `LucidTabBar` is rendered by the
- * tab navigator in `app/(tabs)/_layout.tsx`. Same shape and same reasoning as `voiceOverlayStore`.
+ * tab navigator in `app/(tabs)/_layout.tsx`. Same shape and same reasoning as `transcriptSheetStore`.
  *
  * Why the tab bar owns stop at all: it used to be a red fab floating over the transcript in the
  * left thumb arc — squarely where you swipe to scroll history, which is how turns got cancelled by

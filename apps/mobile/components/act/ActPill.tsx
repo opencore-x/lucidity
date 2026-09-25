@@ -27,7 +27,7 @@ import { speakAloud, stopAloud } from '@/lib/voice/tts/speaker';
 import { useActStore } from '@/stores/actStore';
 import { useEnvStore } from '@/stores/envStore';
 import { useSheetStore } from '@/stores/sheetStore';
-import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
+import { useTranscriptSheetStore } from '@/stores/transcriptSheetStore';
 import { useChatTurn } from './useChatTurn';
 
 /**
@@ -96,7 +96,6 @@ export function ActPill() {
   const setVoiceTarget = useEnvStore((s) => s.setVoiceTarget);
   // Fast mode acts on what is said; Chat mode asks Lucid and reads the answer. Same pill.
   const chatMode = useEnvStore((s) => s.voiceTarget !== 'act');
-  const overlayOpen = useVoiceOverlayStore((s) => s.voiceOpen);
   const openTaskSheet = useSheetStore((s) => s.openSheet);
   const { colorScheme } = useColorScheme();
   const colors = COLORS[colorScheme === 'dark' ? 'dark' : 'light'];
@@ -162,10 +161,6 @@ export function ActPill() {
   React.useEffect(() => {
     if (!active) onClosed();
   }, [active]);
-  // The overlay and the pill share one microphone, so opening one closes the other.
-  React.useEffect(() => {
-    if (overlayOpen) close();
-  }, [overlayOpen, close]);
 
   const { status, step, reply, canUndo } = act.state;
   const finished = status === 'done' || status === 'error';
@@ -296,7 +291,7 @@ export function ActPill() {
     if (!voice.recording) openSession();
   };
   /** The full conversation, when the reply is longer than a glance. */
-  const openConversation = () => useVoiceOverlayStore.getState().openSheet();
+  const openConversation = () => useTranscriptSheetStore.getState().show();
   const chatNotice = !chatMode
     ? null
     : !chat.availability.canSend
