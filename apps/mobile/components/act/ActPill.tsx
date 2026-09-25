@@ -104,7 +104,7 @@ export function ActPill() {
   const openTask = React.useCallback((task: Task) => openTaskSheet(task), [openTaskSheet]);
   const act = useActCommands({ onOpenTask: openTask });
   const { run, reset, choose, undo, warm } = act;
-  const chat = useChatTurn();
+  const chat = useChatTurn({ enabled: active && chatMode });
   const { halt, forget, stopSpeaking } = chat;
   React.useEffect(() => {
     if (active) warm();
@@ -279,7 +279,13 @@ export function ActPill() {
   };
   /** The full conversation, when the reply is longer than a glance. */
   const openConversation = () => useVoiceOverlayStore.getState().openSheet();
-  const chatNotice = chatMode && !chat.availability.canSend ? `${chat.availability.title}. ${chat.availability.detail}` : null;
+  const chatNotice = !chatMode
+    ? null
+    : !chat.availability.canSend
+      ? `${chat.availability.title}. ${chat.availability.detail}`
+      : !chat.asked
+        ? chat.movedFrom
+        : null;
 
   return (
     <AboveSheets>

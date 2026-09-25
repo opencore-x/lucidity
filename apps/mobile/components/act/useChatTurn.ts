@@ -18,9 +18,19 @@ const EMPTY: never[] = [];
  * voice overlay used, and the reply streams in and is read out. Only the reply to something asked
  * from the pill is shown, never older history.
  */
-export function useChatTurn() {
+export function useChatTurn({ enabled }: { enabled: boolean }) {
   const { sessions, ask, stop, providerOf, continueWith } = useLucid();
   const availability = useComputerAvailability('ask', providerOf(''));
+  // A conversation keeps the provider it started with. The computer already reports whether the
+  // other one is healthy, so when this one has a provider problem and the other is ready, the
+  // conversation moves there by itself instead of sitting on "Codex needs a check".
+  const provider = providerOf('') ?? 'claude';
+  const other = otherProvider(provider);
+  const alternative = useComputerAvailability('ask', other);
+  const stuck = availability.state === 'provider' && alternative.canSend;
+  React.useEffect(() => {
+    if (enabled && stuck) continueWith('', other);
+  }, [enabled, stuck, other, continueWith]);
   const messages = sessions[''] ?? EMPTY;
   const speakNextRef = React.useRef(false);
   const speak = useSpeakReply({ messages, shouldSpeakRef: speakNextRef });
@@ -65,10 +75,15 @@ export function useChatTurn() {
 
   const forget = React.useCallback(() => setFrom(null), []);
 
-  // A conversation keeps the provider it started with, so after "your weekly limit is over" the
-  // way on is the other one: this ends the session, carries the conversation over, and resends.
-  const provider = providerOf('') ?? 'claude';
-  const other = otherProvider(provider);
+  // The move leaves a notice as the conversation's last message; said above the pill until the
+  // next question.
+  const last = messages.at(-1);
+  const movedFrom = last?.role === 'notice' && last.handoff
+    ? `${PROVIDER_NAMES[last.handoff.from]} wasn’t available, so this chat moved to ${PROVIDER_NAMES[last.handoff.to]}.`
+    : null;
+
+  // After a reply fails on one provider, the other: ends the session, carries the conversation
+  // over, and resends.
   const switchProvider = React.useCallback(() => continueWith('', other), [continueWith, other]);
 
   return {
@@ -88,5 +103,7 @@ export function useChatTurn() {
     speaking: speak.speaking || speak.preparing,
     stopSpeaking: speak.stop,
     availability,
+    /** Said once after the conversation moved provider by itself, until the next question. */
+    movedFrom,
   };
 }
