@@ -1,0 +1,311 @@
+import * as React from 'react';
+import { usePathname, useRouter, type Href } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
+import type {
+  CommandDestination,
+  CommandExecutableStep,
+  CommandResponse,
+  CommandStep,
+  Task,
+} from '@lucidity/shared';
+import { commandsApi } from '@/api/commands';
+import { tasksApi } from '@/api/tasks';
+import { findTask } from '@/hooks/taskCache';
+import { useCommandScreenStore } from '@/hooks/useCommandScreen';
+import { useCreateProject, useDeleteProject } from '@/hooks/useProjects';
+import { useCreateTask, useDeleteTask, useToggleTask, useUpdateTask } from '@/hooks/useTasks';
+import { INBOX_PROJECT_ID } from '@/utils/helpers';
+
+/**
+ * Group-qualified, so a destination inside a tab is reached from anywhere (including a screen
+ * pushed over the tabs) rather than resolving to whichever copy the current stack has.
+ */
+const HREFS: Record<CommandDestination, string> = {
+  dash: '/(tabs)/(dashboard)',
+  search: '/(tabs)/(search)',
+  today: '/(tabs)/(dashboard)/today',
+  inbox: `/project/${INBOX_PROJECT_ID}`,
+  projects: '/(tabs)/(projects)/projects',
+  milestones: '/(tabs)/(dashboard)/milestones',
+  notes: '/(tabs)/(dashboard)/notes',
+  journal: '/journal',
+  habits: '/habits',
+  chat: '/(tabs)/(chat)/chat',
+  code: '/(tabs)/(code)',
+  team: '/(tabs)/(team)',
+  notifications: '/notifications',
+  settings: '/settings',
+};
+/** The screen name each destination publishes (see useCommandScreen), to know when it has arrived. */
+const SCREEN_OF: Partial<Record<CommandDestination, string>> = {
+  search: 'search',
+  today: 'today',
+  inbox: 'project',
+  projects: 'projects',
+  milestones: 'milestones',
+};
+
+export type ActStatus = 'idle' | 'thinking' | 'done' | 'error';
+export type ActState = {
+  status: ActStatus;
+  /** The clause being worked on, shown while thinking. */
+  heard?: string;
+  reply?: string;
+  /** The last step, for what the overlay draws under the reply (a list, choices, Ask Lucid). */
+  step?: CommandStep;
+  canUndo: boolean;
+};
+
+type Outcome = { reply?: string; undo?: () => Promise<unknown>; touched?: string[]; arrive?: string; stop?: boolean };
+
+const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Runs Act instructions: send one instruction, carry out the step that comes back with the same
+ * mutations the app's own buttons use, and work through any remaining clauses one at a time,
+ * each against whatever the previous step left on screen.
+ *
+ * Everything done for one instruction can be undone together, newest first.
+ */
+export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => void }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const pathRef = React.useRef(pathname);
+  React.useEffect(() => {
+    pathRef.current = pathname;
+  }, [pathname]);
+  const queryClient = useQueryClient();
+  const createTask = useCreateTask();
+  const updateTask = useUpdateTask();
+  const toggleTask = useToggleTask();
+  const deleteTask = useDeleteTask();
+  const createProject = useCreateProject();
+  const deleteProject = useDeleteProject();
+
+  const [state, setState] = React.useState<ActState>({ status: 'idle', canUndo: false });
+  const runId = React.useRef(0);
+  const undos = React.useRef<(() => Promise<unknown>)[]>([]);
+  const recent = React.useRef<string[]>([]);
+  /** Clauses still to run after a choice the person has to make. */
+  const pending = React.useRef<string[]>([]);
+
+  const loadTask = React.useCallback(
+    async (id: string) => findTask(queryClient, id) ?? (await tasksApi.get(id)),
+    [queryClient]
+  );
+
+  const execute = React.useCallback(
+    async (step: CommandExecutableStep): Promise<Outcome> => {
+      switch (step.kind) {
+        case 'navigate':
+          router.navigate(HREFS[step.destination] as Href);
+          return { arrive: SCREEN_OF[step.destination] };
+        case 'open': {
+          if (step.item.kind === 'task') {
+            onOpenTask(await loadTask(step.item.id));
+            return { touched: [step.item.id], stop: true };
+          }
+          router.push((step.item.kind === 'project' ? `/project/${step.item.id}` : `/milestone/${step.item.id}`) as Href);
+          return { arrive: step.item.kind };
+        }
+        case 'create_task': {
+          const created = await createTask.mutateAsync({
+            title: step.title,
+            projectId: step.projectId,
+            dueDate: step.dueDate ? new Date(step.dueDate) : null,
+            // Already placed and dated; a second, background smart-capture pass would be redundant.
+            captureContext: { capturedAt: new Date().toISOString(), timeZone: timeZone(), source: 'app', analyze: false },
+          } as Parameters<typeof createTask.mutateAsync>[0]);
+          return { touched: [created.id], undo: () => deleteTask.mutateAsync(created.id) };
+        }
+        case 'create_project': {
+          const project = await createProject.mutateAsync({ name: step.name } as Parameters<typeof createProject.mutateAsync>[0]);
+          return { undo: () => deleteProject.mutateAsync(project.id) };
+        }
+        case 'complete':
+        case 'reopen': {
+          const task = await loadTask(step.task.id);
+          const done = task.status === 'completed';
+          if (step.kind === 'complete' && done) return { reply: `“${task.title}” is already done.`, touched: [task.id] };
+          if (step.kind === 'reopen' && !done) return { reply: `“${task.title}” isn’t done yet.`, touched: [task.id] };
+          await toggleTask.mutateAsync(task.id);
+          // Completing a repeating task moves it to its next date instead; undo puts the date back.
+          const undo = task.recurringFrequency && !done
+            ? () => updateTask.mutateAsync({ id: task.id, data: { dueDate: task.dueDate ? new Date(task.dueDate) : null } })
+            : () => toggleTask.mutateAsync(task.id);
+          return { touched: [task.id], undo };
+        }
+        case 'start': {
+          const task = await loadTask(step.task.id);
+          await updateTask.mutateAsync({ id: task.id, data: { status: 'in_progress' } });
+          return { touched: [task.id], undo: () => updateTask.mutateAsync({ id: task.id, data: { status: task.status } }) };
+        }
+        case 'reschedule': {
+          const task = await loadTask(step.task.id);
+          await updateTask.mutateAsync({ id: task.id, data: { dueDate: step.dueDate ? new Date(step.dueDate) : null } });
+          return {
+            touched: [task.id],
+            undo: () => updateTask.mutateAsync({ id: task.id, data: { dueDate: task.dueDate ? new Date(task.dueDate) : null } }),
+          };
+        }
+        case 'move': {
+          const task = await loadTask(step.task.id);
+          await updateTask.mutateAsync({ id: task.id, data: { projectId: step.projectId } });
+          return { touched: [task.id], undo: () => updateTask.mutateAsync({ id: task.id, data: { projectId: task.projectId ?? null } }) };
+        }
+        case 'list':
+          return { touched: step.tasks.slice(0, 3).map((t) => t.id) };
+      }
+    },
+    [router, onOpenTask, loadTask, createTask, deleteTask, createProject, deleteProject, toggleTask, updateTask]
+  );
+
+  /** A step that changes the screen is only done once the new screen has published its rows. */
+  const arrive = React.useCallback(async (name: string | undefined, from: string) => {
+    const deadline = Date.now() + 2500;
+    while (Date.now() < deadline) {
+      await wait(120);
+      const screen = useCommandScreenStore.getState().screen;
+      if (name ? screen?.name === name && screen.items.length > 0 : pathRef.current !== from) break;
+    }
+    if (name) await wait(150); // let a list that is still filling in settle
+  }, []);
+
+  const loop = React.useCallback(
+    async (id: number, first: string, rest: string[], single: boolean, reply?: string, last?: CommandStep) => {
+      let queue = [first, ...rest];
+      let isSingle = single;
+      let lastReply = reply;
+      let lastStep = last;
+      while (queue.length) {
+        const text = queue.shift()!;
+        setState((s) => ({ ...s, status: 'thinking', heard: text }));
+        let response: CommandResponse;
+        try {
+          response = await commandsApi.run({
+            text,
+            capturedAt: new Date().toISOString(),
+            timeZone: timeZone(),
+            screen: useCommandScreenStore.getState().screen ?? { name: pathRef.current.slice(0, 40) || 'home', items: [] },
+            recentTaskIds: recent.current,
+            single: isSingle,
+          });
+        } catch (error) {
+          if (id !== runId.current) return;
+          setState({ status: 'error', reply: error instanceof Error ? error.message : 'Couldn’t reach Lucid.', canUndo: undos.current.length > 0 });
+          return;
+        }
+        if (id !== runId.current) return;
+        isSingle = true;
+        queue = [...response.rest, ...queue];
+        const step = response.step;
+        if (step.kind === 'clarify' || step.kind === 'lucid' || step.kind === 'unclear') {
+          pending.current = queue;
+          setState({ status: 'done', reply: response.reply, step, canUndo: undos.current.length > 0 });
+          return;
+        }
+        const from = pathRef.current;
+        let outcome: Outcome;
+        try {
+          outcome = await execute(step);
+        } catch (error) {
+          if (id !== runId.current) return;
+          setState({ status: 'error', reply: error instanceof Error ? error.message : 'That didn’t work.', step, canUndo: undos.current.length > 0 });
+          return;
+        }
+        if (id !== runId.current) return;
+        if (outcome.undo) undos.current.push(outcome.undo);
+        if (outcome.touched?.length) recent.current = [...new Set([...outcome.touched, ...recent.current])].slice(0, 10);
+        lastReply = outcome.reply ?? response.reply;
+        lastStep = step;
+        if (outcome.stop) queue = [];
+        else if (queue.length && (step.kind === 'navigate' || step.kind === 'open')) await arrive(outcome.arrive, from);
+      }
+      pending.current = [];
+      setState({ status: 'done', reply: lastReply, step: lastStep, canUndo: undos.current.length > 0 });
+    },
+    [execute, arrive]
+  );
+
+  const run = React.useCallback(
+    (text: string) => {
+      const id = ++runId.current;
+      undos.current = [];
+      pending.current = [];
+      void loop(id, text, [], false);
+    },
+    [loop]
+  );
+
+  /** Carry out one of the options offered, then whatever came after it. */
+  // A glass chip can deliver one tap twice; running a toggle twice would undo it.
+  const busy = React.useRef(false);
+  const choose = React.useCallback(
+    async (step: CommandExecutableStep) => {
+      if (busy.current) return;
+      busy.current = true;
+      setTimeout(() => (busy.current = false), 400);
+      const id = ++runId.current;
+      const rest = pending.current;
+      pending.current = [];
+      setState((s) => ({ ...s, status: 'thinking', heard: undefined }));
+      try {
+        const from = pathRef.current;
+        const outcome = await execute(step);
+        if (id !== runId.current) return;
+        if (outcome.undo) undos.current.push(outcome.undo);
+        if (outcome.touched?.length) recent.current = [...new Set([...outcome.touched, ...recent.current])].slice(0, 10);
+        const reply = outcome.reply ?? describe(step);
+        if (outcome.stop || !rest.length) {
+          setState({ status: 'done', reply, step, canUndo: undos.current.length > 0 });
+          return;
+        }
+        if (step.kind === 'navigate' || step.kind === 'open') await arrive(outcome.arrive, from);
+        void loop(id, rest[0]!, rest.slice(1), true, reply, step);
+      } catch (error) {
+        setState({ status: 'error', reply: error instanceof Error ? error.message : 'That didn’t work.', canUndo: undos.current.length > 0 });
+      }
+    },
+    [execute, arrive, loop]
+  );
+
+  const undo = React.useCallback(async () => {
+    if (busy.current) return;
+    busy.current = true;
+    setTimeout(() => (busy.current = false), 400);
+    const steps = undos.current.splice(0).reverse();
+    runId.current++;
+    setState((s) => ({ ...s, status: 'thinking', heard: undefined }));
+    try {
+      for (const step of steps) await step();
+      setState({ status: 'done', reply: 'Undone.', canUndo: false });
+    } catch (error) {
+      setState({ status: 'error', reply: error instanceof Error ? error.message : 'Couldn’t undo that.', canUndo: false });
+    }
+  }, []);
+
+  const reset = React.useCallback(() => {
+    runId.current++;
+    pending.current = [];
+    setState({ status: 'idle', canUndo: undos.current.length > 0 });
+  }, []);
+
+  return { state, run, choose, undo, reset };
+}
+
+/** The reply for a step the person picked from a choice, where the API's reply was the question. */
+function describe(step: CommandExecutableStep): string {
+  switch (step.kind) {
+    case 'navigate': return 'Done.';
+    case 'open': return `Opening “${step.item.title}”.`;
+    case 'create_task': return `Added “${step.title}”.`;
+    case 'create_project': return `Created the project “${step.name}”.`;
+    case 'complete': return `Completed “${step.task.title}”.`;
+    case 'reopen': return `Reopened “${step.task.title}”.`;
+    case 'start': return `Started “${step.task.title}”.`;
+    case 'reschedule': return step.dueLabel ? `“${step.task.title}” is now due ${step.dueLabel}.` : `Cleared the due date on “${step.task.title}”.`;
+    case 'move': return `Moved “${step.task.title}” to ${step.projectName ?? 'the Inbox'}.`;
+    case 'list': return step.title;
+  }
+}
