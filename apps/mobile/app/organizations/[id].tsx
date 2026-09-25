@@ -47,6 +47,7 @@ import {
 } from '@/hooks/useOrganizations';
 import { useMyUserId } from '@/hooks/useMe';
 import { ORG_ROLE_VALUES, type OrgRole, type UpdateOrganization } from '@lucidity/shared';
+import { useCommandOrganization } from '@/hooks/useCommandScreen';
 
 const MUTED = '#8E8E93';
 
@@ -71,6 +72,7 @@ export default function OrganizationScreen() {
 
   const myUserId = useMyUserId();
   const { data: org, refetch: refetchOrg } = useOrganization(id);
+  useCommandOrganization(id);
   const { data: members = [], refetch: refetchMembers } = useOrganizationMembers(id);
   const { data: requests = [], refetch: refetchRequests } = useMembershipRequests(
     // Only admins may read the queue; asking as a member would 403 on every render.

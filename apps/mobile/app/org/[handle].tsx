@@ -30,6 +30,7 @@ import { COLORS } from '@/lib/theme';
 import { Monogram } from '@/components/native/Monogram';
 import { OrgRoleChip, ProjectVisibilityChip } from '@/components/native/OrgChips';
 import { useOrganizationProfile, useLeaveOrganization } from '@/hooks/useOrganizations';
+import { useCommandOrganization } from '@/hooks/useCommandScreen';
 
 const MUTED = '#8E8E93';
 const DESTRUCTIVE = '#FF3B30';
@@ -52,6 +53,7 @@ export default function OrgProfileScreen() {
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
 
   const { data: org, isLoading, refetch } = useOrganizationProfile(handle);
+  useCommandOrganization(org?.id);
   const accent = scheme === 'dark' ? '#0A84FF' : '#007AFF';
 
   // A guest is scoped to the projects they've been added to, so they don't get

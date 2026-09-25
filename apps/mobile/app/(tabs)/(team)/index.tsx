@@ -13,6 +13,7 @@ import { useTeamsStore } from '@/stores/teamsStore';
 import { canUseTeamTools, teamOrganization, teamProjects } from '@/lib/teams';
 import { COLORS } from '@/lib/theme';
 import { READABLE_CONTENT_WIDTH } from '@/lib/responsive';
+import { useCommandOrganization } from '@/hooks/useCommandScreen';
 
 /** A stable Teams destination; the selected organization scopes only the content below it. */
 export default function TeamsScreen() {
@@ -24,6 +25,7 @@ export default function TeamsScreen() {
   const organizations = useOrganizations();
   const projects = useProjects();
   const org = teamOrganization(organizations.data ?? [], organizationId);
+  useCommandOrganization(org?.id);
   const teamToolsId = canUseTeamTools(org?.viewerRole) ? org?.id : undefined;
   const requests = useRequests(teamToolsId);
   const standups = useStandups(teamToolsId);
