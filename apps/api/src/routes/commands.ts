@@ -73,6 +73,7 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
   };
 
   router.post('/', async (c) => {
+    const requestStart = Date.now();
     const user = await getCurrentUser(c);
     const parsed = CommandRequestSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
@@ -157,6 +158,7 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
       lastUsed: recentOrder.includes(t.id) ? recentOrder.indexOf(t.id) + 1 : null,
     }));
 
+    const gatherMs = Date.now() - requestStart;
     const started = Date.now();
     // The gateway answers a quick burst of requests with 503 or 429, and a multi-step instruction
     // is exactly that. Nothing ran and a command changes nothing on the server, so retrying twice
@@ -188,7 +190,7 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
     });
     if (attempts) await db.insert(captureAttempts).values(Array.from({ length: attempts }, () => ({ id: uuidv7(), startedAt: new Date(started) })));
     if (process.env.JEV_COMMAND_DEBUG === 'true')
-      console.log('Jev command', JSON.stringify(input.text), JSON.stringify(results.map((r) => r.ok
+      console.log('Jev command', `gather=${gatherMs}ms jev=${Date.now() - started}ms calls=${results.length} attempts=${attempts}`, JSON.stringify(input.text), JSON.stringify(results.map((r) => r.ok
         ? Object.fromEntries(Object.entries(r.answers).map(([k, a]) => [k, 'choice' in a ? `${a.choice}@${a.confidence?.toFixed(2)}` : a]))
         : r.reason)));
     const failure = results.find((r) => !r.ok);
