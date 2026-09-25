@@ -24,10 +24,14 @@ export const COMMAND_DESTINATIONS = [
   { key: 'chat', label: 'Messages', description: 'Messages: direct messages and chats with people' },
   { key: 'code', label: 'Code', description: 'The Code tab for coding with Lucid' },
   { key: 'team', label: 'Teams', description: 'Teams: organizations, standups and procurement' },
+  { key: 'standups', label: 'Standups', description: 'Standups in an organization' },
+  { key: 'procurement', label: 'Procurement', description: 'Procurement requests in an organization' },
   { key: 'notifications', label: 'Notifications', description: 'Notifications' },
   { key: 'settings', label: 'Settings', description: 'Settings' },
 ] as const;
 export type CommandDestination = (typeof COMMAND_DESTINATIONS)[number]['key'];
+/** Places every organization has its own of. Going to one needs to know which organization. */
+export const ORGANIZATION_DESTINATIONS: readonly CommandDestination[] = ['standups', 'procurement'];
 const DESTINATION_KEYS = COMMAND_DESTINATIONS.map((d) => d.key) as [CommandDestination, ...CommandDestination[]];
 
 const ItemKind = z.enum(['task', 'project', 'milestone']);
@@ -80,7 +84,7 @@ const Placement = { projectId: z.uuid().nullable(), projectName: z.string().null
 
 /** Everything a step can be. Every step except `clarify`, `lucid` and `unclear` is directly executable. */
 const ExecutableStep = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('navigate'), destination: z.enum(DESTINATION_KEYS) }),
+  z.object({ kind: z.literal('navigate'), destination: z.enum(DESTINATION_KEYS), organizationId: z.uuid().optional() }),
   z.object({ kind: z.literal('open'), item: Ref.extend({ kind: ItemKind }) }),
   z.object({ kind: z.literal('create_task'), title: z.string().min(1).max(500), ...Placement, ...Due }),
   z.object({ kind: z.literal('create_project'), name: z.string().min(1).max(255) }),
