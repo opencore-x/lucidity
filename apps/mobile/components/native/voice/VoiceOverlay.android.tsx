@@ -552,7 +552,7 @@ function ModeToggle({ onAct, scheme }: { onAct: () => void; scheme: 'light' | 'd
           <Text style={[styles.toggleLabel, { color: '#fff' }]}>Chat</Text>
         </View>
         <Pressable accessibilityRole="radio" accessibilityState={{ selected: false }} onPress={onAct} style={styles.toggleSegment}>
-          <Text style={[styles.toggleLabel, { color: surfaces.foreground }]}>Act</Text>
+          <Text style={[styles.toggleLabel, { color: surfaces.foreground }]}>Fast</Text>
         </Pressable>
       </View>
     </View>
