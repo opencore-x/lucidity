@@ -549,7 +549,7 @@ function ModeToggle({ onAct, scheme }: { onAct: () => void; scheme: 'light' | 'd
     <View style={styles.toggleRow} pointerEvents="box-none">
       <View style={[styles.toggle, { borderColor: surfaces.muted }]} accessibilityRole="radiogroup">
         <View accessibilityRole="radio" accessibilityState={{ selected: true }} style={[styles.toggleSegment, { backgroundColor: accent }]}>
-          <Text style={[styles.toggleLabel, { color: '#fff' }]}>Talk</Text>
+          <Text style={[styles.toggleLabel, { color: '#fff' }]}>Chat</Text>
         </View>
         <Pressable accessibilityRole="radio" accessibilityState={{ selected: false }} onPress={onAct} style={styles.toggleSegment}>
           <Text style={[styles.toggleLabel, { color: surfaces.foreground }]}>Act</Text>

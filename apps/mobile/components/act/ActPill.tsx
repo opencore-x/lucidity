@@ -285,7 +285,7 @@ export function ActPill() {
             <Chip key={`${i}-${c.label}`} label={c.label} color={colors.foreground} onPress={() => choose(c.step)} />
           ))}
           {offerLucid && heard ? (
-            <Chip label="Talk to Lucid instead" color={colors.foreground} onPress={askLucid} />
+            <Chip label="Chat with Lucid instead" color={colors.foreground} onPress={askLucid} />
           ) : null}
         </Animated.View>
       ) : null}
@@ -313,7 +313,7 @@ export function ActPill() {
         <Glass radius={PILL_HEIGHT / 2}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Talk to Lucid instead"
+            accessibilityLabel="Chat with Lucid instead"
             onPress={switchToTalk}
             hitSlop={6}
             style={styles.round}>
