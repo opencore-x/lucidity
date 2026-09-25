@@ -205,3 +205,13 @@ export function readSpokenTask(words: string, projects: readonly QuickAddProject
   }
   return task;
 }
+
+/** A due date said out loud, for a task that already exists: "tomorrow at 5", "next monday". */
+export function readSpokenDue(
+  words: string,
+  now = new Date()
+): { dueDate: Date; hasTime: boolean; dueLabel: string } | null {
+  const token = parseQuickAdd(spokenTimes(words), { now }).find((t) => t.kind === 'date');
+  if (!token || token.kind !== 'date') return null;
+  return { dueDate: localDue(token.date, token.time), hasTime: token.time !== null, dueLabel: dateChipLabel(token.date, token.time, now) };
+}
