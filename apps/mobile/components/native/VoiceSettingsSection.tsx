@@ -40,6 +40,7 @@ import {
   voiceModelName,
   voiceModelSize,
   KOKORO_VOICES,
+  SPOKEN_REPLIES_FOOTER,
   TALK_FOOTER,
 } from './voiceSettings';
 
@@ -254,9 +255,7 @@ export function VoiceSettingsSection({ accent }: { accent: string }) {
         ))}
       </Section>
 
-      <Section
-        title="Spoken replies"
-        footer={<Text>Used for voice conversations and Speak in a reply’s menu.</Text>}>
+      <Section title="Spoken replies" footer={<Text>{SPOKEN_REPLIES_FOOTER}</Text>}>
         {voiceBusy ? (
           <StatusRow title="Natural voice" detail="Removing…" trailing={<ProgressView />} />
         ) : kokoroEnabled ? (
