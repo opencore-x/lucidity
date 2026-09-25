@@ -73,9 +73,9 @@ type Outcome = { reply?: string; undo?: () => Promise<unknown>; touched?: string
 
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 /** After "add a new task" asks what the task should say, how long the next words count as the answer. */
-const TITLE_WINDOW_MS = 60_000;
+const TITLE_WINDOW_MS = 120_000;
 /** How long a delete is held back so Undo can bring the task back. As long as the pill stays up. */
-const DELETE_UNDO_MS = 60_000;
+const DELETE_UNDO_MS = 120_000;
 
 type NewTaskStep = Extract<CommandExecutableStep, { kind: 'create_task' }>;
 function newTaskStep(task: SpokenTask): NewTaskStep {

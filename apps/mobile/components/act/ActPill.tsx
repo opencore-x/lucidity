@@ -27,10 +27,10 @@ import { useSheetStore } from '@/stores/sheetStore';
 import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
 
 /**
- * How long a finished result stays up when there's nothing left to choose. A minute: long enough
- * to read it, reach for Undo, or say the next thing without opening Act again.
+ * How long the pill stays up after the last thing that happened. The mic stays open all that time,
+ * so the next instruction needs no tap; "done" or "that's all" closes it sooner.
  */
-const HIDE_AFTER_MS = 60_000;
+const HIDE_AFTER_MS = 120_000;
 const PILL_HEIGHT = 44;
 
 /** The end of a long line, which is the part that just changed. */
@@ -87,10 +87,9 @@ export function ActPill() {
       setHeard(text);
       run(text);
     },
-    onRecordingStart: () => {
-      void stopAloud();
-      reset();
-    },
+    // Talking over the spoken reply cuts it off. The result itself stays up (and its Undo with it)
+    // until the next instruction replaces it.
+    onRecordingStart: () => void stopAloud(),
   });
   const { open: sessionOpen, openSession, closeSession, toggle, cancel } = voice;
 
@@ -104,8 +103,11 @@ export function ActPill() {
   }, [presses, sessionOpen, toggle, openSession]);
 
   React.useEffect(() => {
-    if (!active) closeSession();
-  }, [active, closeSession]);
+    if (active) return;
+    closeSession();
+    // A result from last time must not be read out and listened after when the pill next opens.
+    reset();
+  }, [active, closeSession, reset]);
   // The overlay and the pill share one microphone, so opening one closes the other.
   React.useEffect(() => {
     if (overlayOpen) close();
@@ -113,9 +115,20 @@ export function ActPill() {
 
   const { status, step, reply, canUndo } = act.state;
   const finished = status === 'done' || status === 'error';
+  // Hands-free: say the reply, then listen for the next instruction, so "What should the task
+  // say?" can simply be answered. Listening only after the voice has finished keeps the mic from
+  // hearing the app talk.
   React.useEffect(() => {
-    if (active && finished && reply && kokoroEnabled) void speakAloud(reply);
-  }, [active, finished, reply, kokoroEnabled]);
+    if (!active || !finished || typing) return;
+    let cancelled = false;
+    void (async () => {
+      if (reply && kokoroEnabled) await speakAloud(reply);
+      if (!cancelled && useActStore.getState().active) openSession();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [active, finished, reply, kokoroEnabled, typing, openSession]);
 
   const choices: { label: string; step: CommandExecutableStep }[] =
     step?.kind === 'clarify'
@@ -129,12 +142,14 @@ export function ActPill() {
   const offerLucid = finished && (status === 'error' || step?.kind === 'lucid' || step?.kind === 'unclear');
   const busy = voice.opening || voice.recording || voice.stopping || status === 'thinking';
 
-  // A result with nothing left to decide clears itself; one with choices waits for a tap.
+  // Counted from the last thing that happened. An open mic hearing nothing isn't something
+  // happening, or with the mic always open the pill would never go.
+  const hearing = voice.stopping || status === 'thinking' || (voice.recording && !!voice.partial);
   React.useEffect(() => {
-    if (!active || busy || typing || choices.length > 0 || offerLucid) return;
+    if (!active || hearing || typing) return;
     const timer = setTimeout(close, HIDE_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [active, busy, typing, choices.length, offerLucid, status, reply, close]);
+  }, [active, hearing, typing, status, reply, close]);
 
   if (!active) return null;
 
@@ -146,7 +161,9 @@ export function ActPill() {
     : voice.recording
       ? voice.partial
         ? tail(voice.partial)
-        : 'Listening…'
+        : finished && reply
+          ? reply
+          : 'Listening…'
       : voice.stopping
         ? 'Transcribing…'
         : status === 'thinking'
