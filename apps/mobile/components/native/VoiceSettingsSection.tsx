@@ -24,6 +24,8 @@ import {
   disabled,
   padding,
   accessibilityLabel,
+  contentShape,
+  shapes,
 } from '@/lib/ui/modifiers';
 import { useEnvStore } from '@/stores/envStore';
 import { useVoiceModels } from '@/hooks/useVoiceModels';
@@ -289,14 +291,16 @@ export function VoiceSettingsSection({ accent }: { accent: string }) {
             <Button
               onPress={() => void preview.toggle()}
               modifiers={[buttonStyle('plain'), disabled(!ready)]}>
-              <HStack spacing={10} modifiers={[padding({ vertical: 4 })]}>
+              <HStack
+                spacing={10}
+                modifiers={[padding({ vertical: 4 }), contentShape(shapes.rectangle())]}>
+                <Text>{preview.playing ? 'Stop preview' : 'Preview voice'}</Text>
+                <Spacer />
                 <Image
                   systemName={preview.playing ? 'stop.circle.fill' : 'play.circle.fill'}
                   size={24}
                   color={ready ? accent : MUTED}
                 />
-                <Text>{preview.playing ? 'Stop preview' : 'Preview voice'}</Text>
-                <Spacer />
               </HStack>
             </Button>
             {/* Last in the section so it can come and go (a voice change reloads the model)
