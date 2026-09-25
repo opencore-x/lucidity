@@ -1187,6 +1187,16 @@ lost nearly every answer. The mount is the session now (an account switch remoun
 the latest getter is read through a ref. If the message comes back, check that
 `AccountSessionProvider` still registers once per mount before suspecting auth.
 
+**`pnpm install` can rewrite hundreds of lockfile lines when you only added one workspace
+dependency.** On 2026-09-25 adding `@lucidity/shared` to `packages/decisions` came back as 935
+changed lines in `pnpm-lock.yaml`, all peer-resolution hashes, with the same package versions
+on both sides, after a warning that `pnpm.overrides` and `pnpm.onlyBuiltDependencies` in
+`package.json` are no longer read. The Homebrew `pnpm` here is 11.x and hands off to the pinned
+10.28.1, and something in that handoff re-resolves without the overrides. It went into a commit
+before anyone noticed. Check `git diff --stat pnpm-lock.yaml` before committing any install;
+for a new workspace link, keep the old lockfile and add the three-line importer entry
+(`specifier: workspace:*`, `version: link:../shared`) by hand.
+
 **An EAS production build can still contain a Clerk development key.** Store distribution and
 authentication environments are independent. Both `lucidity.my/connect-computer` (served by
 the API) and the mobile bundle must select the same live Clerk instance. `app.config.ts` now
