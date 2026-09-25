@@ -1,7 +1,4 @@
 "$schema" = "https://conductor.build/schemas/settings.repo.schema.json"
 
 [scripts]
-# A fresh worktree has no node_modules and no dist/ for @lucidity/shared and @lucidity/db, so the
-# API and Metro can't resolve them. pnpm links from the shared store and turbo replays the
-# package builds from its cache, so this usually takes a few seconds.
-setup = "pnpm install --frozen-lockfile && pnpm exec turbo run build --filter=@lucidity/shared --filter=@lucidity/db"
+setup = "./scripts/conductor-setup.sh"
