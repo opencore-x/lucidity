@@ -1,8 +1,7 @@
 "$schema" = "https://conductor.build/schemas/settings.repo.schema.json"
 
 # Gitignored files copied from the main checkout into a new workspace. Replaces Conductor's default
-# `.env*` so that `.env.local` stays behind: it holds the owner's personal dev setup (live Clerk key,
-# the Mac's API), while agents' simulators sign in to the Clerk test instance from `.env`.
+# `.env*` so that `.env.local`, the owner's personal overrides, stays behind. Agents get `.env`.
 file_include_globs = """
 .env
 .env.production

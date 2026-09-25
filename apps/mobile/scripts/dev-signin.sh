@@ -17,8 +17,12 @@ TICKET=$(node -e "
 require('dotenv').config({ path: '$ROOT/.env' });
 const key = process.env.CLERK_SECRET_KEY;
 if (!key) { console.error('CLERK_SECRET_KEY missing from $ROOT/.env'); process.exit(1); }
-// A ticket skips the account's second factor, so never mint one against real accounts.
-if (!key.startsWith('sk_test_')) { console.error('Refusing: CLERK_SECRET_KEY in $ROOT/.env is not a Clerk test key.'); process.exit(1); }
+// A ticket skips the account's second factor. Until launch .env opts in to the live instance with
+// DEV_SIGNIN_ALLOW_LIVE=1 (Lucidity #461); without it, only a Clerk test key is accepted.
+if (!key.startsWith('sk_test_') && process.env.DEV_SIGNIN_ALLOW_LIVE !== '1') {
+  console.error('Refusing: CLERK_SECRET_KEY in $ROOT/.env is live and DEV_SIGNIN_ALLOW_LIVE is not set.');
+  process.exit(1);
+}
 const H = { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' };
 const who = process.argv[1];
 (async () => {
