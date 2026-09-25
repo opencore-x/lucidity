@@ -76,3 +76,35 @@ test('switching accounts remounts consumers with no previous identity, organizat
   assert.equal(bob.getQueryData(['organizations']), undefined);
   alice.clear();
 });
+
+test('a new getToken for the same account keeps requests in flight and uses the new getter', async (t) => {
+  let release!: (value: Response) => void;
+  const calls: (string | null)[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, options?: RequestInit) => {
+    calls.push(new Headers(options?.headers).get('Authorization'));
+    if (calls.length === 1) return new Promise<Response>((resolve) => (release = resolve));
+    return Response.json({ ok: true });
+  });
+  const tree = (getToken: () => Promise<string>) =>
+    React.createElement(AccountSessionProvider, {
+      sessionKey: 'alice',
+      getToken,
+      children: null,
+    });
+  let root!: ReactTestRenderer;
+  await act(async () => {
+    root = create(tree(async () => 'first-token'));
+  });
+  t.after(async () => {
+    await act(async () => root.unmount());
+  });
+  const slow = sessionFetch('https://example.test/api/commands');
+  await new Promise((r) => setTimeout(r, 0));
+  await act(async () => {
+    root.update(tree(async () => 'refreshed-token'));
+  });
+  release(Response.json({ answered: true }));
+  assert.deepEqual(await (await slow).json(), { answered: true });
+  await sessionFetch('https://example.test/api/tasks');
+  assert.deepEqual(calls, ['Bearer first-token', 'Bearer refreshed-token']);
+});
