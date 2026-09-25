@@ -1,5 +1,15 @@
 import * as React from 'react';
-import { Alert, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import {
+  Alert,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import Animated, { FadeInDown, FadeOutDown, LinearTransition } from 'react-native-reanimated';
 import { X } from 'lucide-react-native';
 import type { CommandExecutableStep, Task } from '@lucidity/shared';
@@ -175,7 +185,7 @@ export function ActPill() {
         </Animated.View>
       ) : null}
       <Animated.View layout={LinearTransition}>
-        <GlassMaterial borderRadius={PILL_HEIGHT / 2} style={{ maxWidth: width - 32 - leading }}>
+        <Glass radius={PILL_HEIGHT / 2} style={{ maxWidth: width - 32 - leading }}>
           <View style={styles.pill}>
             <Pressable
               accessibilityRole="button"
@@ -206,21 +216,37 @@ export function ActPill() {
               <X size={16} color={colors.mutedForeground} strokeWidth={2.5} />
             </Pressable>
           </View>
-        </GlassMaterial>
+        </Glass>
       </Animated.View>
     </Animated.View>
   );
 }
 
+/**
+ * The tab bar's glass behind content that sizes itself. `GlassMaterial` lays its children out
+ * absolutely and takes its size from the caller, which suits the bar's fixed geometry and
+ * collapses a content-sized pill to nothing, so here it is only the background.
+ */
+function Glass({ radius, style, children }: { radius: number; style?: StyleProp<ViewStyle>; children: React.ReactNode }) {
+  return (
+    <View style={[{ borderRadius: radius }, style]}>
+      <GlassMaterial borderRadius={radius} style={StyleSheet.absoluteFill}>
+        {null}
+      </GlassMaterial>
+      {children}
+    </View>
+  );
+}
+
 function Chip({ label, color, onPress }: { label: string; color: string; onPress: () => void }) {
   return (
-    <GlassMaterial borderRadius={18}>
+    <Glass radius={18}>
       <Pressable accessibilityRole="button" onPress={onPress} style={styles.chip}>
         <Text numberOfLines={1} style={[styles.chipLabel, { color }]}>
           {label}
         </Text>
       </Pressable>
-    </GlassMaterial>
+    </Glass>
   );
 }
 
