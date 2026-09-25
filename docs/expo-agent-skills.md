@@ -29,8 +29,11 @@ was removed along with the other retired names.
 
 `skills-lock.json` tracks each source path and complete skill-folder hash.
 The fetched `.agents/skills` files remain ignored by Git; `.claude/skills`
-links to the same copies. The existing root `postinstall` restores skills from
-the lockfile. The project-specific `lucidity-automations` skill is unchanged.
+links to the same copies. New Conductor workspaces copy both from the main
+checkout (`scripts/conductor-setup.sh`). Anywhere else, `npx skills
+experimental_install` restores them from the lockfile; it downloads every skill
+(over a minute) and fills only `.agents/skills`, so recreate the `.claude/skills`
+links afterwards. The project-specific `lucidity-automations` skill is unchanged.
 
 All 117 installed files were verified against the pinned upstream Git blob
 hashes, and all 24 Claude links resolve. The previous installation matched its
