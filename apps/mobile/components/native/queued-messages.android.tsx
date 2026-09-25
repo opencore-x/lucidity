@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { View, Text, Pressable, ActivityIndicator } from 'react-native';
 import type { AskMessage } from '@/hooks/useLucidAsk';
-import { isPendingTurn } from '@/lib/chat-transcript';
+import { useVisibleQueue } from '@/hooks/useVisibleQueue';
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { ANDROID_ACCENT, SURFACES } from '@/lib/androidTheme';
 import { COLORS } from '@/lib/theme';
@@ -23,7 +23,7 @@ export function QueueStrip({
 }) {
   const [open, setOpen] = React.useState(true);
   const { pending, run } = useQueuedActions({ edit: onEdit, remove: onDrop, send: onSteer });
-  const queued = messages.filter(isPendingTurn);
+  const queued = useVisibleQueue(messages);
   const title = `${queued.length} ${queued.some((m) => m.state === 'sending') ? 'pending' : 'queued'}`;
   const running = streamingTurnOf(messages);
   const accent = ANDROID_ACCENT[scheme];

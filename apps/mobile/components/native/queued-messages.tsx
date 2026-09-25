@@ -18,7 +18,7 @@ import {
   accessibilityValue,
 } from '@/lib/ui/modifiers';
 import type { AskMessage } from '@/hooks/useLucidAsk';
-import { isPendingTurn } from '@/lib/chat-transcript';
+import { useVisibleQueue } from '@/hooks/useVisibleQueue';
 import {
   ACCENT,
   FAB_SCRIM,
@@ -44,7 +44,7 @@ export function QueueStrip({
 }) {
   const [open, setOpen] = React.useState(true);
   const { pending, run } = useQueuedActions({ edit: onEdit, remove: onDrop, send: onSteer });
-  const queued = messages.filter(isPendingTurn);
+  const queued = useVisibleQueue(messages);
   const title = `${queued.length} ${queued.some((m) => m.state === 'sending') ? 'pending' : 'queued'}`;
   const running = streamingTurnOf(messages);
   const muted = scheme === 'dark' ? '#AEAEB2' : '#48484A';
