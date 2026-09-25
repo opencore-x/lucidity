@@ -1,4 +1,4 @@
-import { COMMAND_DESTINATIONS, ORGANIZATION_DESTINATIONS, type CommandDestination, type CommandExecutableStep } from './commands.js';
+import { COMMAND_DESTINATIONS, DESTINATION_PARENTS, ORGANIZATION_DESTINATIONS, type CommandDestination, type CommandExecutableStep } from './commands.js';
 import { normalizeInstruction, proposeClauses } from './commandText.js';
 
 /**
@@ -45,6 +45,22 @@ const ALIASES: Record<CommandDestination, readonly string[]> = {
   procurement: ['purchase requests', 'purchase orders', 'purchases', 'procurement requests'],
   notifications: ['alerts'],
   settings: ['preferences'],
+  voice: ['voice and speech', 'speech'],
+  computer: ['my computer', 'my mac'],
+  computer_settings: ['mac settings', 'lucid settings'],
+  automations: ['schedules', 'scheduled jobs'],
+  apple_watch: ['watch'],
+  tab_bar: ['tab bar settings', 'bottom bar'],
+  organizations: ['manage organizations'],
+  api_key: ['api keys'],
+  profile: ['my profile'],
+  edit_profile: ['profile settings'],
+  connections: ['people', 'contacts'],
+  review: ['review queue', 'proposals', 'suggestions'],
+  weekly_review: ['weekly review', 'week review', 'my week'],
+  focus: ['focus mode', 'focus timer'],
+  card_studio: ['cards', 'add cards', 'dashboard cards'],
+  ask_lucid: ['ask lucid', 'lucid chat'],
 };
 
 /** Lowercase, accents and emoji gone, punctuation as spaces: "Finance 💵" is "finance". */
@@ -89,9 +105,34 @@ const LEAD = new RegExp(
 const TRAILING = /(?: (?:please|now|right now|for me|thanks|thank you))+$/;
 const KIND_HINT = /^(?:(project|milestone) (.+)|(.+) (project|milestone))$/;
 
+/**
+ * Every way of naming a place. The first place to claim a phrase keeps it, most specific first: a
+ * top-level place's own words, then a nested place's own words, then the pairs a nested place makes
+ * with its parent's words ("voice settings", "settings voice"). So "organizations" stays the Teams
+ * tab while "organization settings" is the Settings screen, and a new nested place is reachable by
+ * those pairs without writing any of them.
+ */
 const DESTINATIONS = new Map<string, CommandDestination>();
-for (const d of COMMAND_DESTINATIONS) {
-  for (const phrase of [d.label, ...ALIASES[d.key]]) DESTINATIONS.set(key(fold(phrase)), d.key);
+{
+  const words = (d: (typeof COMMAND_DESTINATIONS)[number]) => [d.label, ...ALIASES[d.key]];
+  const claim = (phrase: string, place: CommandDestination) => {
+    const k = key(fold(phrase));
+    if (!DESTINATIONS.has(k)) DESTINATIONS.set(k, place);
+  };
+  const nested = COMMAND_DESTINATIONS.filter((d) => DESTINATION_PARENTS[d.key]);
+  for (const d of COMMAND_DESTINATIONS) if (!DESTINATION_PARENTS[d.key]) for (const w of words(d)) claim(w, d.key);
+  for (const d of nested) for (const w of words(d)) claim(w, d.key);
+  for (const d of nested) {
+    const parent = COMMAND_DESTINATIONS.find((p) => p.key === DESTINATION_PARENTS[d.key])!;
+    // The other number too, as the first word of a pair: "organization settings".
+    for (const w of words(d).flatMap((w) => [w, otherNumber(key(fold(w)))])) {
+      for (const under of words(parent)) {
+        claim(`${w} ${under}`, d.key);
+        claim(`${under} ${w}`, d.key);
+        claim(`${w} in ${under}`, d.key);
+      }
+    }
+  }
 }
 
 function named(context: LocalCommandContext, name: string, only?: 'project' | 'milestone'): LocalCommandStep[] {

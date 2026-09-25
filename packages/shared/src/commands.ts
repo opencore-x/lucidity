@@ -28,8 +28,39 @@ export const COMMAND_DESTINATIONS = [
   { key: 'procurement', label: 'Procurement', description: 'Procurement requests in an organization' },
   { key: 'notifications', label: 'Notifications', description: 'Notifications' },
   { key: 'settings', label: 'Settings', description: 'Settings' },
+  { key: 'voice', label: 'Voice', description: 'Settings › Voice: dictation, speech recognition and spoken replies' },
+  { key: 'computer', label: 'Computer', description: 'Settings › Computer: connecting your computer to Lucid' },
+  { key: 'computer_settings', label: 'Computer settings', description: 'Settings for Lucid on your computer' },
+  { key: 'automations', label: 'Automations', description: 'Settings › Automations: what Lucid runs on a schedule' },
+  { key: 'apple_watch', label: 'Apple Watch', description: 'Settings › Apple Watch' },
+  { key: 'tab_bar', label: 'Tab bar', description: 'Settings › Tab bar: which places sit on the bar' },
+  { key: 'organizations', label: 'Organizations', description: 'Settings › Organizations: create, join and manage them' },
+  { key: 'api_key', label: 'API key', description: 'Settings › API key' },
+  { key: 'profile', label: 'Profile', description: 'Your profile' },
+  { key: 'edit_profile', label: 'Edit profile', description: 'Editing your name, handle and bio' },
+  { key: 'connections', label: 'Connections', description: 'People you are connected with, and adding someone' },
+  { key: 'review', label: 'Review', description: 'What Lucid inferred from the journal and habits, waiting for a yes or no' },
+  { key: 'weekly_review', label: 'Week in view', description: 'A look back at the week' },
+  { key: 'focus', label: 'Focus', description: 'The focus timer' },
+  { key: 'card_studio', label: 'Card Studio', description: 'Choosing the cards on the Dashboard' },
+  { key: 'ask_lucid', label: 'Lucid', description: 'A conversation with Lucid on your computer' },
 ] as const;
 export type CommandDestination = (typeof COMMAND_DESTINATIONS)[number]['key'];
+/**
+ * The place each one sits under, so "voice settings" and "settings voice" find Voice without an
+ * alias for every pair.
+ */
+export const DESTINATION_PARENTS: Partial<Record<CommandDestination, CommandDestination>> = {
+  voice: 'settings',
+  computer: 'settings',
+  automations: 'settings',
+  apple_watch: 'settings',
+  tab_bar: 'settings',
+  organizations: 'settings',
+  api_key: 'settings',
+  edit_profile: 'profile',
+  connections: 'chat',
+};
 /** Places every organization has its own of. Going to one needs to know which organization. */
 export const ORGANIZATION_DESTINATIONS: readonly CommandDestination[] = ['standups', 'procurement'];
 const DESTINATION_KEYS = COMMAND_DESTINATIONS.map((d) => d.key) as [CommandDestination, ...CommandDestination[]];

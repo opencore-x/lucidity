@@ -1,0 +1,61 @@
+import type { CommandDestination } from '@lucidity/shared';
+import { INBOX_PROJECT_ID } from '@/utils/helpers';
+
+/**
+ * Where each place Fast mode can go to lives in the app. Typed as a full record, so a place added
+ * to `COMMAND_DESTINATIONS` doesn't compile until it has a route here. The other direction is
+ * `placeRoutes.test.ts`: a screen added under `app/` fails it until it is either a place here or
+ * listed in `NOT_PLACES` with the reason.
+ *
+ * Routes inside a tab are group-qualified, so they are reached from anywhere (including a screen
+ * pushed over the tabs) rather than resolving to whichever copy the current stack has.
+ *
+ * Standups and procurement belong to an organization and Profile to whoever is signed in, so
+ * their routes are made when they are opened (see useActCommands).
+ */
+export const PLACE_ROUTES: Record<Exclude<CommandDestination, 'standups' | 'procurement' | 'profile'>, string> = {
+  dash: '/(tabs)/(dashboard)',
+  search: '/(tabs)/(search)',
+  today: '/(tabs)/(dashboard)/today',
+  inbox: `/project/${INBOX_PROJECT_ID}`,
+  projects: '/(tabs)/(projects)/projects',
+  milestones: '/(tabs)/(dashboard)/milestones',
+  notes: '/(tabs)/(dashboard)/notes',
+  journal: '/journal',
+  habits: '/habits',
+  chat: '/(tabs)/(chat)/chat',
+  code: '/(tabs)/(code)',
+  team: '/(tabs)/(team)',
+  notifications: '/notifications',
+  settings: '/settings',
+  voice: '/voice',
+  computer: '/connect-computer',
+  computer_settings: '/lucid-daemon',
+  automations: '/automations',
+  apple_watch: '/apple-watch',
+  tab_bar: '/tab-bar',
+  organizations: '/organizations',
+  api_key: '/api-key',
+  edit_profile: '/profile/edit',
+  connections: '/(tabs)/(chat)/connections',
+  review: '/review',
+  weekly_review: '/weekly-review',
+  focus: '/focus',
+  card_studio: '/card-studio',
+  ask_lucid: '/ask-lucid',
+};
+
+/** Screens that are deliberately not places, each with why. Routes with a `[param]` never are. */
+export const NOT_PLACES: Record<string, string> = {
+  '/(auth)/sign-in': 'signed out only',
+  '/sso-callback': 'sign-in redirect',
+  '/welcome': 'first run only',
+  '/(tabs)/(search)/milestones': 'copy of Milestones for the Tasks tab',
+  '/(tabs)/(search)/projects': 'copy of Projects for the Tasks tab',
+  '/(tabs)/(search)/today': 'copy of Today for the Tasks tab',
+  '/automation-create': 'a form for a new automation, not somewhere to go',
+  '/card-info': 'about one card, opened from that card',
+  '/github-connect': 'a step of connecting GitHub',
+  '/team-organizations': 'a picker for switching organization',
+  '/profile/edit/handle': 'one field of Edit profile',
+};
