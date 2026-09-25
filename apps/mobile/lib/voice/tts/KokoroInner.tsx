@@ -4,6 +4,7 @@ import { ExpoResourceFetcher } from 'react-native-executorch-expo-resource-fetch
 import { AudioContext, type AudioBufferSourceNode } from 'react-native-audio-api';
 import { useEnvStore } from '@/stores/envStore';
 import { kokoroBridge } from './kokoroBridge';
+import { oneAtATime } from './oneAtATime';
 
 // executorch 0.9+ requires a ResourceFetcher adapter to be registered before any model can
 // download/load. Register the Expo adapter (wraps expo-file-system) once, at module load — this
@@ -58,31 +59,18 @@ export default function KokoroInner() {
     });
   }, [tts.isReady, tts.downloadProgress, tts.error]);
 
-  // Warm up the graph the moment the model is ready, so the FIRST real reply doesn't pay
-  // executorch's cold-start cost — the first `forward()` lazily allocates buffers and builds
-  // the XNNPACK graph, which lands as a multi-second delay on the very first spoken sentence.
-  // One throwaway synth (discarded, never played) absorbs that cost up front. Errors are
-  // ignored: a failed warm-up just means the first real utterance pays the cost as before.
-  // Re-arms whenever the model reloads (e.g. a voice change flips `isReady` false→true).
-  const warmedRef = React.useRef(false);
-  React.useEffect(() => {
-    if (!tts.isReady) {
-      warmedRef.current = false;
-      return;
-    }
-    if (warmedRef.current) return;
-    warmedRef.current = true;
-    void ttsRef.current.forward({ text: 'Hi', speed: 1 }).catch(() => {});
-  }, [tts.isReady]);
-
   // Publish the imperative handle for KokoroTts. Set once; its methods read live refs.
   React.useEffect(() => {
     const getCtx = () => (ctxRef.current ??= new AudioContext({ sampleRate: SAMPLE_RATE }));
+    const forward = oneAtATime(
+      (text: string, speed?: number) => ttsRef.current.forward({ text, speed }),
+      () => ttsRef.current.isGenerating
+    );
 
     kokoroBridge.setHandle({
       isReady: () => ttsRef.current.isReady,
       downloadProgress: () => ttsRef.current.downloadProgress,
-      forward: (text, speed) => ttsRef.current.forward({ text, speed }),
+      forward,
       play: (wave) =>
         new Promise<void>((resolve) => {
           try {
@@ -133,6 +121,25 @@ export default function KokoroInner() {
       kokoroBridge.setStatus({ available: false, isReady: false });
     };
   }, []);
+
+  // Warm up the graph the moment the model is ready, so the FIRST real reply doesn't pay
+  // executorch's cold-start cost — the first `forward()` lazily allocates buffers and builds
+  // the XNNPACK graph, which lands as a multi-second delay on the very first spoken sentence.
+  // One throwaway synth (discarded, never played) absorbs that cost up front. Errors are
+  // ignored: a failed warm-up just means the first real utterance pays the cost as before.
+  // Re-arms whenever the model reloads (e.g. a voice change flips `isReady` false→true). Goes
+  // through the handle so it takes its turn with real replies (see oneAtATime), which is why it
+  // sits after the effect that publishes the handle.
+  const warmedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!tts.isReady) {
+      warmedRef.current = false;
+      return;
+    }
+    if (warmedRef.current) return;
+    warmedRef.current = true;
+    void kokoroBridge.getHandle()?.forward('Hi', 1).catch(() => {});
+  }, [tts.isReady]);
 
   return null;
 }
