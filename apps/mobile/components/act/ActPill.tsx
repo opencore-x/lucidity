@@ -28,6 +28,8 @@ import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
 
 /** How long a finished result stays up when there's nothing left to choose. */
 const HIDE_AFTER_MS = 6000;
+/** Longer when it can be undone: reading the result and reaching for Undo took more than 6 s. */
+const UNDO_WINDOW_MS = 12000;
 const PILL_HEIGHT = 44;
 
 /** The end of a long line, which is the part that just changed. */
@@ -123,9 +125,9 @@ export function ActPill() {
   // A result with nothing left to decide clears itself; one with choices waits for a tap.
   React.useEffect(() => {
     if (!active || busy || typing || choices.length > 0 || offerLucid) return;
-    const timer = setTimeout(close, HIDE_AFTER_MS);
+    const timer = setTimeout(close, canUndo ? UNDO_WINDOW_MS : HIDE_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [active, busy, typing, choices.length, offerLucid, status, reply, close]);
+  }, [active, busy, typing, choices.length, offerLucid, status, reply, canUndo, close]);
 
   if (!active) return null;
 
