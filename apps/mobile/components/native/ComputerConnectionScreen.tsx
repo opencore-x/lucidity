@@ -1,578 +1,488 @@
 import * as React from 'react';
-import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native';
-import { Stack, useRouter, type Href } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useWindowDimensions } from 'react-native';
+import { Stack, type Href } from 'expo-router';
 import {
-  ArrowUpRight,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Code2,
-  History,
-  Laptop,
-  MessageCircle,
-  Plus,
-  RefreshCw,
-  Settings2,
-  Smartphone,
-  Sparkles,
-  Terminal,
-  X,
-} from 'lucide-react-native';
-import type { ComputerProvider, ProviderHealth } from '@lucidity/shared';
-import { apiFetch } from '@/api/client';
+  Host,
+  List,
+  Section,
+  Text,
+  Button,
+  Image,
+  HStack,
+  VStack,
+  Spacer,
+  Picker,
+  ProgressView,
+  DisclosureGroup,
+} from '@expo/ui/swift-ui';
+import {
+  accessibilityLabel,
+  background,
+  buttonStyle,
+  contentShape,
+  disabled,
+  font,
+  foregroundStyle,
+  frame,
+  lineLimit,
+  listSectionMargins,
+  listStyle,
+  padding,
+  pickerStyle,
+  shapes,
+  tag,
+  textSelection,
+} from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
-import { useApiNetworkStore } from '@/stores/apiNetworkStore';
-import { useNavPrefsStore } from '@/stores/navPrefsStore';
-import { useComputerStore, useComputerAvailability } from '@/stores/computerStore';
-import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
+import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
+import { LARGE_TITLE_CONTENT_GAP, LARGE_TITLE_SCREEN_OPTIONS } from '@/lib/headerConfig';
 import { useModelSheetStore } from '@/stores/modelSheetStore';
 import { getSharedRoomClient } from '@/lib/roomClient';
-import { READABLE_CONTENT_WIDTH } from '@/lib/responsive';
-import { ComputerSpeechSettings } from './ComputerSpeechSettings';
+import { HeaderGlassButton } from './HeaderGlassButton';
+import { useComputerSpeech } from './ComputerSpeechSettings';
+import {
+  MODELS_FOOTER,
+  PROVIDERS,
+  READ_ONLY_DETAIL,
+  SETUP_COMMAND,
+  SETUP_INTRO,
+  SETUP_REQUIREMENTS,
+  STALE_PROVIDERS,
+  openSetupGuide,
+  providerLabel,
+  providerSummary,
+  useComputerConnection,
+} from './computerConnection';
 
-function providerSummary(health: ProviderHealth) {
-  if (health.auth === 'login_required' || health.problem === 'login')
-    return {
-      label: 'Sign in needed',
-      attention: true,
-      detail: 'Sign in on your computer, then check again.',
-    };
-  if (health.allowance === 'exhausted' || health.problem === 'allowance')
-    return {
-      label: 'Limit reached',
-      attention: true,
-      detail: 'Check your subscription limits. Try again after they reset.',
-    };
-  if (health.problem === 'unavailable')
-    return {
-      label: 'Unavailable',
-      attention: true,
-      detail: 'Open the provider on your computer to resolve the problem, then check again.',
-    };
-  if (health.auth === 'checking') return { label: 'Checking…', attention: false, detail: null };
-  if (health.auth === 'authenticated')
-    return { label: 'Signed in', attention: false, detail: null };
-  return {
-    label: 'Not checked',
-    attention: false,
-    detail: 'Check the provider to confirm sign-in.',
-  };
+type SymbolName = React.ComponentProps<typeof Image>['systemName'];
+
+const MUTED = '#8E8E93';
+
+/**
+ * The same grouped-list row as Settings: tinted icon, primary label, chevron. `contentShape` makes
+ * the whole row tappable rather than only the parts that draw. `external` swaps the chevron for
+ * an arrow when the row leaves the app.
+ */
+function NavRow({
+  systemImage,
+  label,
+  detail,
+  accent,
+  chevron,
+  external = false,
+  onPress,
+}: {
+  systemImage: SymbolName;
+  label: string;
+  detail?: string;
+  accent: string;
+  chevron: string;
+  external?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Button onPress={onPress} modifiers={[buttonStyle('plain')]}>
+      <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
+        <Image
+          systemName={systemImage}
+          size={17}
+          color={accent}
+          modifiers={[frame({ width: 26, alignment: 'center' })]}
+        />
+        <Text>{label}</Text>
+        <Spacer />
+        {detail ? <Text modifiers={[foregroundStyle(MUTED), lineLimit(1)]}>{detail}</Text> : null}
+        <Image
+          systemName={external ? 'arrow.up.right' : 'chevron.right'}
+          size={13}
+          color={chevron}
+        />
+      </HStack>
+    </Button>
+  );
 }
 
-/** Shared RN screen: setup and health are equally reachable on iOS and Android. */
+/** An action in the accent colour, for rows that do something rather than go somewhere. */
+function ActionRow({
+  label,
+  systemImage,
+  accent,
+  onPress,
+  busy = false,
+}: {
+  label: string;
+  systemImage?: SymbolName;
+  accent: string;
+  onPress: () => void;
+  busy?: boolean;
+}) {
+  return (
+    <Button onPress={onPress} modifiers={[buttonStyle('plain'), disabled(busy)]}>
+      <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
+        {systemImage ? (
+          <Image
+            systemName={systemImage}
+            size={17}
+            color={accent}
+            modifiers={[frame({ width: 26, alignment: 'center' })]}
+          />
+        ) : null}
+        <Text modifiers={[foregroundStyle(busy ? MUTED : accent)]}>{label}</Text>
+        <Spacer />
+        {busy ? <ProgressView /> : null}
+      </HStack>
+    </Button>
+  );
+}
+
+/** Label on the left, value on the right, for facts that aren't settings. */
+function ValueRow({
+  label,
+  value,
+  color = MUTED,
+}: {
+  label: string;
+  value: string;
+  color?: string;
+}) {
+  return (
+    <HStack>
+      <Text>{label}</Text>
+      <Spacer />
+      <Text modifiers={[foregroundStyle(color), textSelection(true)]}>{value}</Text>
+    </HStack>
+  );
+}
+
 export function ComputerConnectionScreen({ settings = false }: { settings?: boolean }) {
-  const router = useRouter();
-  const insets = useSafeAreaInsets();
   const { colorScheme } = useColorScheme();
-  const dark = colorScheme === 'dark';
-  const c = {
-    bg: dark ? '#09090B' : '#F5F5F8',
-    surface: dark ? '#18181C' : '#FFFFFF',
-    border: dark ? '#29292F' : '#E5E5EC',
-    text: dark ? '#F8F6EF' : '#202124',
-    muted: dark ? '#A1A1AC' : '#626270',
-    accent: dark ? '#B6A1FF' : '#6541C1',
-    tint: dark ? '#29213F' : '#F0EAFE',
-    good: dark ? '#83D8AC' : '#24734A',
-    goodBg: dark ? '#183128' : '#E6F5ED',
-    warning: dark ? '#F0C17A' : '#946014',
-    warningBg: dark ? '#342A1D' : '#FFF3DD',
-  };
-  const presence = useComputerStore((s) => s.presence);
-  const status = useComputerStore((s) => s.status);
-  const apiStatus = useApiNetworkStore((s) => s.status);
-  const availability = useComputerAvailability();
-  const configAvailability = useComputerAvailability('getConfig');
-  const modelAvailability = useComputerAvailability('models');
-  const config = useDaemonConfigStore((s) => s.config);
-  const [checking, setChecking] = React.useState<ComputerProvider | null>(null);
+  const scheme = colorScheme === 'dark' ? 'dark' : 'light';
+  const accent = scheme === 'dark' ? '#0A84FF' : '#007AFF';
+  const chevron = scheme === 'dark' ? '#5B5B5F' : '#C7C7CC';
+  const green = scheme === 'dark' ? '#30D158' : '#34C759';
+  const orange = scheme === 'dark' ? '#FF9F0A' : '#FF9500';
+  const tile = scheme === 'dark' ? '#2C2C2E' : '#E5E5EA';
+  const { width: windowWidth } = useWindowDimensions();
+  const largeScreen = useIsLargeScreen();
+  const gutter = largeScreen ? Math.max(0, (windowWidth - READABLE_CONTENT_WIDTH) / 2) : 0;
+
+  const {
+    router,
+    presence,
+    configAvailability,
+    modelAvailability,
+    checking,
+    retrying,
+    hasComputer,
+    neverPaired,
+    connected,
+    phoneOnline,
+    phoneOffline,
+    connectionLabel,
+    connectionAttention,
+    title,
+    summary,
+    primary,
+    close,
+    refreshProvider,
+    retryConnection,
+    providerRoles,
+    providersFooter,
+    phoneStatus,
+    accountServices,
+    aiConnection,
+    lastSeen,
+  } = useComputerConnection();
+  const speech = useComputerSpeech();
   const [showSetup, setShowSetup] = React.useState(false);
   const [showDetails, setShowDetails] = React.useState(false);
-  const [retrying, setRetrying] = React.useState(false);
 
-  React.useEffect(() => {
-    if (configAvailability.canSend) useDaemonConfigStore.getState().hydrate();
-  }, [configAvailability.canSend]);
-
-  React.useEffect(() => {
-    const controller = new AbortController();
-    void apiFetch('/api/users/me', { signal: controller.signal }).catch(() => {});
-    return () => controller.abort();
-  }, []);
-
-  // Existing API-key setups also count; older relays may only send machine/presence.
-  const hasComputer = Boolean(presence?.computer || presence?.machine || presence?.daemonConnected);
-  const neverPaired = presence?.computer === null && !presence.daemonConnected;
-  const connected = status === 'open' && Boolean(presence?.daemonConnected);
-  const connectionPending = status === 'idle' || status === 'connecting';
-  const phoneOnline = apiStatus === 'online' && status === 'open';
-  const phoneOffline = apiStatus === 'offline' || (status !== 'open' && !connectionPending);
-  const machine = presence?.computer?.name ?? presence?.machine ?? 'Your computer';
-  const connectionLabel = connected
-    ? 'Connected'
-    : connectionPending
-      ? 'Checking…'
-      : status !== 'open'
-        ? 'Connection unavailable'
-        : hasComputer
-          ? 'Offline'
-          : 'Not connected';
-  const close = React.useCallback(() => {
-    if (router.canGoBack()) router.back();
-    else router.replace('/(tabs)/(dashboard)');
-  }, [router]);
-  const enterApp = () => {
-    useNavPrefsStore.getState().completeOnboarding();
-    router.replace('/(tabs)/(dashboard)');
-  };
-  const refreshProvider = async (provider: ComputerProvider) => {
-    if (checking) return;
-    if (!modelAvailability.canSend) {
-      Alert.alert(modelAvailability.title, modelAvailability.detail);
-      return;
-    }
-    setChecking(provider);
-    try {
-      const client = getSharedRoomClient();
-      if (!client) throw new Error('Connection unavailable');
-      await client.listModels(provider);
-    } catch {
-      Alert.alert('Couldn’t check sign-in', 'Check the connection to your computer and try again.');
-    } finally {
-      setChecking(null);
-    }
-  };
-  const retryConnection = async () => {
-    if (retrying) return;
-    setRetrying(true);
-    getSharedRoomClient()?.reconnect();
-    try {
-      await apiFetch('/api/users/me');
-    } catch {
-      // The API network store renders the failure without replacing saved computer status.
-    } finally {
-      setRetrying(false);
-    }
-  };
-  const card = {
-    backgroundColor: c.surface,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: c.border,
-  };
-  const mutedText = { color: c.muted, fontSize: 14, lineHeight: 20 };
-  const pill = (label: string, good = false, attention = false) => (
-    <View
-      style={{
-        alignSelf: 'flex-start',
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 5,
-        paddingHorizontal: 10,
-        paddingVertical: 5,
-        borderRadius: 20,
-        backgroundColor: good ? c.goodBg : attention ? c.warningBg : c.border,
-      }}>
-      {good ? <Check size={12} color={c.good} strokeWidth={2.5} /> : null}
-      <Text
-        style={{
-          color: good ? c.good : attention ? c.warning : c.muted,
-          fontSize: 12,
-          fontWeight: '600',
-        }}>
-        {label}
-      </Text>
-    </View>
-  );
-  const row = (label: string, icon: React.ReactNode, onPress: () => void, detail?: string) => (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      style={({ pressed }) => ({
-        minHeight: 56,
-        paddingHorizontal: 16,
-        paddingVertical: 14,
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-        opacity: pressed ? 0.6 : 1,
-      })}>
-      {icon}
-      <View style={{ flex: 1, gap: 3 }}>
-        <Text style={{ color: c.text, fontSize: 16 }}>{label}</Text>
-        {detail ? <Text style={mutedText}>{detail}</Text> : null}
-      </View>
-      <ChevronRight size={17} color={c.muted} />
-    </Pressable>
-  );
-  const separator = <View style={{ height: 1, backgroundColor: c.border, marginHorizontal: 16 }} />;
-  const defaults = presence?.runtime?.defaults;
-  const chatProvider = config?.chatProvider ?? defaults?.chat;
-  const codeProvider = config?.codeProvider ?? defaults?.code;
-  const unknownAllowance = Object.values(presence?.runtime?.providers ?? {}).some(
-    (health) => health.auth === 'authenticated' && health.allowance === 'unknown'
-  );
+  const statusColor = connected ? green : connectionAttention ? orange : MUTED;
+  const phoneColor = phoneOnline ? green : phoneOffline ? orange : MUTED;
 
   return (
-    <ScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      style={{ flex: 1, backgroundColor: c.bg }}
-      contentContainerStyle={{
-        padding: 20,
-        paddingBottom: insets.bottom + 28,
-        gap: 24,
-        maxWidth: READABLE_CONTENT_WIDTH,
-        width: '100%',
-        alignSelf: 'center',
-      }}>
+    <>
       <Stack.Screen
         options={{
+          ...LARGE_TITLE_SCREEN_OPTIONS,
           title: settings ? 'Computer settings' : 'Your computer',
-          headerLargeTitle: false,
-          headerBackButtonDisplayMode: 'minimal',
-          headerRight: () => (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close computer screen"
-              onPress={close}
-              hitSlop={4}
-              style={({ pressed }) => ({
-                width: 44,
-                height: 44,
-                alignItems: 'center',
-                justifyContent: 'center',
-                opacity: pressed ? 0.5 : 1,
-              })}>
-              <X size={21} color={c.text} />
-            </Pressable>
-          ),
+          // Only when there is no back button: onboarding can land here with nothing behind it.
+          headerRight: router.canGoBack()
+            ? undefined
+            : () => (
+                <HeaderGlassButton
+                  systemImage="xmark"
+                  onPress={close}
+                  accessibilityLabel="Close computer screen"
+                />
+              ),
         }}
       />
+      <Host style={{ flex: 1 }} colorScheme={scheme}>
+        <List modifiers={[listStyle('insetGrouped'), padding({ horizontal: gutter })]}>
+          <Section
+            footer={<Text>{summary}</Text>}
+            modifiers={[listSectionMargins({ length: LARGE_TITLE_CONTENT_GAP, edges: 'top' })]}>
+            <HStack spacing={14} modifiers={[padding({ vertical: 4 })]}>
+              <Image
+                systemName="laptopcomputer"
+                size={26}
+                color={accent}
+                modifiers={[
+                  frame({ width: 54, height: 54 }),
+                  background(tile, shapes.roundedRectangle({ cornerRadius: 14 })),
+                ]}
+              />
+              <VStack alignment="leading" spacing={3}>
+                <Text
+                  modifiers={[
+                    font({ size: 19, weight: 'semibold' }),
+                    lineLimit(1),
+                    textSelection(true),
+                  ]}>
+                  {title}
+                </Text>
+                <Text
+                  modifiers={[
+                    font({ size: 14 }),
+                    foregroundStyle(neverPaired ? MUTED : statusColor),
+                  ]}>
+                  {neverPaired ? 'A computer is optional' : connectionLabel}
+                </Text>
+              </VStack>
+              <Spacer />
+            </HStack>
+            <ActionRow
+              label={primary.label}
+              systemImage={primary.opensChat ? 'bubble.left.and.bubble.right' : undefined}
+              accent={accent}
+              onPress={primary.onPress}
+            />
+          </Section>
 
-      <View style={{ ...card, padding: 20, gap: 18 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
-          <View
-            style={{
-              width: 64,
-              height: 64,
-              borderRadius: 20,
-              backgroundColor: c.tint,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}>
-            <Laptop size={32} color={c.accent} strokeWidth={1.5} />
-          </View>
-          <View style={{ flex: 1, gap: 9 }}>
-            <Text selectable style={{ color: c.text, fontSize: 23, fontWeight: '600' }}>
-              {hasComputer ? machine : neverPaired ? 'Bring your AI along' : 'Your computer'}
-            </Text>
-            {!neverPaired ? (
-              pill(connectionLabel, connected, phoneOffline || (status === 'open' && !connected))
-            ) : (
-              <Text style={mutedText}>A computer is optional</Text>
-            )}
-          </View>
-        </View>
-        <Text selectable style={{ ...mutedText, fontSize: 15, lineHeight: 22 }}>
-          {neverPaired
-            ? 'Add AI chat, coding, and access to your local workspaces. Tasks and projects work without a computer.'
-            : connectionPending
-              ? 'Checking your computer’s connection…'
-              : availability.canSend
-                ? 'Your computer is linked. Pick up a conversation whenever you’re ready.'
-                : availability.state === 'offline'
-                  ? 'Open Lucidity on your computer to reconnect. Your conversations and drafts are saved.'
-                  : availability.detail}
-        </Text>
-        <Pressable
-          accessibilityRole="button"
-          onPress={
-            neverPaired ? enterApp : availability.canSend ? () => router.push('/ask-lucid') : close
-          }
-          style={({ pressed }) => ({
-            backgroundColor: c.accent,
-            borderRadius: 14,
-            minHeight: 48,
-            padding: 13,
-            flexDirection: 'row',
-            justifyContent: 'center',
-            alignItems: 'center',
-            gap: 8,
-            opacity: pressed ? 0.8 : 1,
-          })}>
-          <Text style={{ color: dark ? '#191127' : '#FFFFFF', fontSize: 16, fontWeight: '600' }}>
-            {neverPaired
-              ? 'Continue without a computer'
-              : availability.canSend
-                ? 'Open chat'
-                : 'Back to Lucidity'}
-          </Text>
-          {availability.canSend ? (
-            <ArrowUpRight size={18} color={dark ? '#191127' : '#FFFFFF'} />
-          ) : null}
-        </Pressable>
-      </View>
-
-      {presence?.runtime ? (
-        <View style={{ gap: 12 }}>
-          <Text style={{ color: c.text, fontSize: 18, fontWeight: '600' }}>AI providers</Text>
-          {!connected ? (
-            <Text style={mutedText}>Last reported by your computer. Reconnect to refresh.</Text>
-          ) : null}
-          <View style={card}>
-            {(['claude', 'codex'] as const).map((provider, index) => {
-              const health = presence.runtime!.providers[provider];
-              const label = provider === 'claude' ? 'Claude' : 'Codex';
-              const summary = providerSummary(health);
-              const roles = [
-                chatProvider === provider ? 'Chat' : null,
-                codeProvider === provider ? 'Coding' : null,
-              ].filter(Boolean);
-              return (
-                <React.Fragment key={provider}>
-                  {index > 0 ? separator : null}
-                  <View style={{ padding: 16, gap: 10 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                      <View
-                        style={{
-                          width: 40,
-                          height: 40,
-                          borderRadius: 13,
-                          backgroundColor: c.bg,
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}>
-                        {provider === 'claude' ? (
-                          <Sparkles size={21} color={dark ? '#E5B396' : '#9D5230'} />
-                        ) : (
-                          <Terminal size={21} color={c.text} />
-                        )}
-                      </View>
-                      <View style={{ flex: 1, gap: 3 }}>
-                        <Text style={{ color: c.text, fontSize: 17, fontWeight: '600' }}>
-                          {label}
-                        </Text>
-                        <Text style={mutedText}>
-                          {roles.length ? `${roles.join(' & ')} default` : 'Available provider'}
-                        </Text>
-                      </View>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Check ${label} sign-in`}
-                        accessibilityState={{
-                          disabled: !modelAvailability.canSend || checking !== null,
-                          busy: checking === provider,
-                        }}
-                        disabled={!modelAvailability.canSend || checking !== null}
-                        onPress={() => {
-                          void refreshProvider(provider);
-                        }}
-                        style={({ pressed }) => ({
-                          width: 44,
-                          height: 44,
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          opacity: !modelAvailability.canSend ? 0.35 : pressed ? 0.5 : 1,
-                        })}>
-                        {checking === provider ? (
-                          <ActivityIndicator color={c.accent} />
-                        ) : (
-                          <RefreshCw size={18} color={c.muted} />
-                        )}
-                      </Pressable>
-                    </View>
-                    <View style={{ marginLeft: 52, gap: 8 }}>
-                      {pill(
-                        summary.label,
-                        connected && summary.label === 'Signed in',
-                        summary.attention
-                      )}
-                      {summary.detail ? (
-                        <Text selectable style={mutedText}>
-                          {summary.detail}
+          {presence?.runtime ? (
+            <Section
+              title="AI providers"
+              footer={
+                <Text>{connected ? providersFooter : `${STALE_PROVIDERS} ${providersFooter}`}</Text>
+              }>
+              {PROVIDERS.map((provider) => {
+                const health = presence.runtime!.providers[provider];
+                const label = providerLabel(provider);
+                const status = providerSummary(health);
+                const canCheck = modelAvailability.canSend && checking === null;
+                return (
+                  <HStack key={provider} spacing={12} modifiers={[padding({ vertical: 2 })]}>
+                    <Image
+                      systemName={provider === 'claude' ? 'sparkles' : 'terminal'}
+                      size={17}
+                      color={accent}
+                      modifiers={[frame({ width: 26, alignment: 'center' })]}
+                    />
+                    <VStack alignment="leading" spacing={3}>
+                      <Text>{label}</Text>
+                      <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED)]}>
+                        {providerRoles(provider)}
+                      </Text>
+                      {status.detail ? (
+                        <Text modifiers={[font({ size: 13 }), foregroundStyle(MUTED)]}>
+                          {status.detail}
                         </Text>
                       ) : null}
-                    </View>
-                  </View>
-                </React.Fragment>
-              );
-            })}
-          </View>
-          <Text style={{ ...mutedText, paddingHorizontal: 4, fontSize: 12, lineHeight: 18 }}>
-            Uses your provider subscriptions.
-            {unknownAllowance
-              ? ' Remaining usage limits aren’t reported here.'
-              : ' Usage limits can change.'}
-          </Text>
-          <View style={card}>
-            {row('Chat model & effort', <MessageCircle size={20} color={c.accent} />, () =>
-              useModelSheetStore.getState().open('chat')
-            )}
-            {separator}
-            {row('Coding model & effort', <Code2 size={20} color={c.accent} />, () =>
-              useModelSheetStore.getState().open('code')
-            )}
-          </View>
-          <Text style={{ ...mutedText, paddingHorizontal: 4, fontSize: 12, lineHeight: 18 }}>
-            Existing conversations keep their provider. Providers and billing never switch
-            automatically.
-          </Text>
-          {settings ? <ComputerSpeechSettings /> : null}
-        </View>
-      ) : null}
+                    </VStack>
+                    <Spacer />
+                    <Text
+                      modifiers={[
+                        font({ size: 15 }),
+                        foregroundStyle(status.attention ? orange : MUTED),
+                      ]}>
+                      {status.label}
+                    </Text>
+                    {checking === provider ? (
+                      <ProgressView />
+                    ) : (
+                      <Button
+                        onPress={() => void refreshProvider(provider)}
+                        modifiers={[
+                          buttonStyle('borderless'),
+                          disabled(!canCheck),
+                          accessibilityLabel(`Check ${label} sign-in`),
+                        ]}>
+                        <Image
+                          systemName="arrow.clockwise"
+                          size={15}
+                          color={canCheck ? accent : chevron}
+                          modifiers={[
+                            frame({ width: 32, height: 44 }),
+                            contentShape(shapes.rectangle()),
+                          ]}
+                        />
+                      </Button>
+                    )}
+                  </HStack>
+                );
+              })}
+            </Section>
+          ) : null}
 
-      {presence?.readOnly ? (
-        <View style={card}>
-          {row(
-            'Use on this phone',
-            <Smartphone size={20} color={c.accent} />,
-            () => getSharedRoomClient()?.useHere(),
-            'Another device currently controls AI requests.'
-          )}
-        </View>
-      ) : null}
+          {presence?.runtime ? (
+            <Section footer={<Text>{MODELS_FOOTER}</Text>}>
+              <NavRow
+                systemImage="bubble.left"
+                label="Chat model & effort"
+                accent={accent}
+                chevron={chevron}
+                onPress={() => useModelSheetStore.getState().open('chat')}
+              />
+              <NavRow
+                systemImage="chevron.left.forwardslash.chevron.right"
+                label="Coding model & effort"
+                accent={accent}
+                chevron={chevron}
+                onPress={() => useModelSheetStore.getState().open('code')}
+              />
+            </Section>
+          ) : null}
 
-      <View style={card}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded: showDetails }}
-          onPress={() => setShowDetails(!showDetails)}
-          style={({ pressed }) => ({
-            minHeight: 64,
-            padding: 16,
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 12,
-            opacity: pressed ? 0.6 : 1,
-          })}>
-          <Smartphone size={20} color={c.muted} />
-          <View style={{ flex: 1, gap: 3 }}>
-            <Text style={{ color: c.text, fontSize: 16 }}>Connection details</Text>
-            <Text
-              style={{
-                ...mutedText,
-                color: phoneOnline ? c.good : phoneOffline ? c.warning : c.muted,
-              }}>
-              {phoneOnline
-                ? 'Phone connected'
-                : phoneOffline
-                  ? 'Check your connection'
-                  : 'Checking connection…'}
-            </Text>
-          </View>
-          {showDetails ? (
-            <ChevronDown size={18} color={c.muted} />
-          ) : (
-            <ChevronRight size={18} color={c.muted} />
-          )}
-        </Pressable>
-        {showDetails || phoneOffline ? (
-          <View style={{ paddingHorizontal: 16, paddingBottom: 16, gap: 10 }}>
-            <Text selectable style={mutedText}>
-              Account services ·{' '}
-              {apiStatus === 'online'
-                ? 'Connected'
-                : apiStatus === 'offline'
-                  ? 'Unavailable'
-                  : 'Checking…'}
-            </Text>
-            <Text selectable style={mutedText}>
-              AI connection ·{' '}
-              {status === 'open' ? 'Connected' : connectionPending ? 'Checking…' : 'Unavailable'}
-            </Text>
-            {presence?.computer ? (
-              <Text selectable style={mutedText}>
-                Computer last seen {new Date(presence.computer.lastSeenAt).toLocaleString()}
-                {!connected ? ' · saved status' : ''}
-              </Text>
+          {settings && presence?.runtime && speech.speech ? (
+            <Section
+              title="Speech recognition"
+              footer={speech.footer ? <Text>{speech.footer}</Text> : undefined}>
+              <Picker
+                label="Model"
+                selection={speech.sttModel ?? ''}
+                onSelectionChange={(id: string) => speech.choose(id)}
+                modifiers={[
+                  pickerStyle('menu'),
+                  disabled(speech.saving || !speech.availability.canSend),
+                ]}>
+                {speech.speech.models.map((model) => (
+                  <Text key={model.id} modifiers={[tag(model.id)]}>
+                    {model.label}
+                  </Text>
+                ))}
+                {!speech.selected ? (
+                  <Text modifiers={[tag(speech.sttModel ?? '')]}>Choose a model</Text>
+                ) : null}
+              </Picker>
+            </Section>
+          ) : null}
+
+          {presence?.readOnly ? (
+            <Section footer={<Text>{READ_ONLY_DETAIL}</Text>}>
+              <ActionRow
+                label="Use on this phone"
+                systemImage="iphone"
+                accent={accent}
+                onPress={() => getSharedRoomClient()?.useHere()}
+              />
+            </Section>
+          ) : null}
+
+          <Section
+            footer={
+              phoneOffline ? (
+                <Text>Check your phone’s network connection, then try again.</Text>
+              ) : undefined
+            }>
+            <DisclosureGroup
+              isExpanded={showDetails || phoneOffline}
+              onIsExpandedChange={setShowDetails}>
+              <DisclosureGroup.Label>
+                <HStack spacing={12}>
+                  <Image
+                    systemName="antenna.radiowaves.left.and.right"
+                    size={17}
+                    color={accent}
+                    modifiers={[frame({ width: 26, alignment: 'center' })]}
+                  />
+                  <Text>Connection</Text>
+                  <Spacer />
+                  <Text modifiers={[foregroundStyle(phoneColor), lineLimit(1)]}>{phoneStatus}</Text>
+                </HStack>
+              </DisclosureGroup.Label>
+              <ValueRow label="Account services" value={accountServices} />
+              <ValueRow label="AI connection" value={aiConnection} />
+              {lastSeen ? <ValueRow label="Computer last seen" value={lastSeen} /> : null}
+              <ActionRow
+                label={retrying ? 'Checking…' : 'Retry connection'}
+                accent={accent}
+                busy={retrying}
+                onPress={() => void retryConnection()}
+              />
+            </DisclosureGroup>
+          </Section>
+
+          <Section>
+            <NavRow
+              systemImage="bubble.left.and.bubble.right"
+              label="Conversations & drafts"
+              accent={accent}
+              chevron={chevron}
+              onPress={() => router.push('/ask-lucid')}
+            />
+            <NavRow
+              systemImage="clock.arrow.circlepath"
+              label="Automations"
+              accent={accent}
+              chevron={chevron}
+              onPress={() => router.push('/automations' as Href)}
+            />
+            {!settings && configAvailability.canSend ? (
+              <NavRow
+                systemImage="gearshape"
+                label="Computer settings"
+                accent={accent}
+                chevron={chevron}
+                onPress={() => router.push('/lucid-daemon')}
+              />
             ) : null}
-            {phoneOffline ? (
-              <Text style={mutedText}>Check your phone’s network connection, then try again.</Text>
+            {!neverPaired ? (
+              <ActionRow
+                label={
+                  showSetup
+                    ? 'Hide setup instructions'
+                    : hasComputer
+                      ? 'Connect another computer'
+                      : 'Connect a computer'
+                }
+                systemImage={showSetup ? 'minus' : 'plus'}
+                accent={accent}
+                onPress={() => setShowSetup(!showSetup)}
+              />
             ) : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ disabled: retrying, busy: retrying }}
-              disabled={retrying}
-              onPress={() => {
-                void retryConnection();
-              }}
-              style={{ minHeight: 44, justifyContent: 'center' }}>
-              <Text style={{ color: c.accent, fontSize: 15, fontWeight: '600' }}>
-                {retrying ? 'Checking…' : 'Retry connection'}
+          </Section>
+
+          {neverPaired || showSetup ? (
+            <Section title="Connect your computer" footer={<Text>{SETUP_REQUIREMENTS}</Text>}>
+              <Text modifiers={[padding({ vertical: 4 })]}>{SETUP_INTRO}</Text>
+              <Text
+                modifiers={[
+                  font({ design: 'monospaced', size: 13 }),
+                  textSelection(true),
+                  padding({ vertical: 4 }),
+                ]}>
+                {SETUP_COMMAND}
               </Text>
-            </Pressable>
-          </View>
-        ) : null}
-      </View>
-
-      <View style={card}>
-        {row('Conversations & drafts', <History size={20} color={c.muted} />, () =>
-          router.push('/ask-lucid')
-        )}
-        {separator}
-        {row('Automations', <History size={20} color={c.muted} />, () => router.push('/automations' as Href))}
-        {!settings && configAvailability.canSend ? (
-          <>
-            {separator}
-            {row('Computer settings', <Settings2 size={20} color={c.muted} />, () =>
-              router.push('/lucid-daemon')
-            )}
-          </>
-        ) : null}
-        {!neverPaired ? (
-          <>
-            {separator}
-            {row(
-              showSetup
-                ? 'Hide setup instructions'
-                : hasComputer
-                  ? 'Connect another computer'
-                  : 'Connect a computer',
-              <Plus size={20} color={c.muted} />,
-              () => setShowSetup(!showSetup)
-            )}
-          </>
-        ) : null}
-      </View>
-
-      {(neverPaired || showSetup) && (
-        <View style={{ ...card, padding: 20, gap: 16 }}>
-          <Text style={{ color: c.text, fontSize: 18, fontWeight: '600' }}>
-            Connect your computer
-          </Text>
-          <Text style={mutedText}>
-            Install Lucidity on your computer, connect this account, and sign in to Claude or Codex.
-            Choose which workspaces it can access.
-          </Text>
-          <Text
-            selectable
-            style={{
-              color: c.text,
-              fontFamily: 'monospace',
-              fontSize: 13,
-              lineHeight: 22,
-              padding: 14,
-              backgroundColor: c.bg,
-              borderRadius: 12,
-            }}>
-            {'npm install -g @opencorelabs/lucidity\nlucidity --help'}
-          </Text>
-          <Text style={mutedText}>
-            Requires Node.js 22 or newer. Keep Lucidity running on your computer for AI work.
-          </Text>
-          {row('Open setup guide', <ArrowUpRight size={20} color={c.accent} />, () => {
-            void Linking.openURL(
-              'https://github.com/opencore-x/lucidity/blob/main/apps/daemon/README.md'
-            ).catch(() =>
-              Alert.alert('Couldn’t open the guide', 'Try again when your phone is online.')
-            );
-          })}
-          {row('Account API key', <Settings2 size={20} color={c.accent} />, () =>
-            router.push('/api-key')
-          )}
-        </View>
-      )}
-    </ScrollView>
+              <NavRow
+                systemImage="book"
+                label="Open setup guide"
+                accent={accent}
+                chevron={chevron}
+                external
+                onPress={openSetupGuide}
+              />
+              <NavRow
+                systemImage="key.fill"
+                label="Account API key"
+                accent={accent}
+                chevron={chevron}
+                onPress={() => router.push('/api-key')}
+              />
+            </Section>
+          ) : null}
+        </List>
+      </Host>
+    </>
   );
 }
