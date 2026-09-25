@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown, LinearTransition } from 'react-native-reanimated';
 import { Check, CircleAlert, MessageCircle, Trash2, X } from 'lucide-react-native';
+import { FullWindowOverlay } from 'react-native-screens';
 import { isDismissal, type CommandExecutableStep, type CommandStep, type Task } from '@lucidity/shared';
 import GlassMaterial from '@/components/tabbar/GlassMaterial';
 import { ThinkingOrb, type OrbState } from '@/components/native/thinking-orb';
@@ -94,13 +95,8 @@ export function ActPill() {
   // The type-instead prompt is up: the pill waits for it rather than timing out underneath it.
   const [typing, setTyping] = React.useState(false);
 
-  const openTask = React.useCallback(
-    (task: Task) => {
-      close();
-      openTaskSheet(task);
-    },
-    [close, openTaskSheet]
-  );
+  // The pill stays up over the task it opened, so the next thing can be "complete it".
+  const openTask = React.useCallback((task: Task) => openTaskSheet(task), [openTaskSheet]);
   const act = useActCommands({ onOpenTask: openTask });
   const { run, reset, choose, undo, warm } = act;
   React.useEffect(() => {
@@ -251,78 +247,89 @@ export function ActPill() {
   };
 
   return (
-    <Animated.View
-      pointerEvents="box-none"
-      entering={FadeInDown.duration(220)}
-      exiting={FadeOutDown.duration(180)}
-      style={[styles.container, { bottom: bottom + 8, left: 16 + leading, right: 16 }]}>
-      {finished && reply && !quiet ? (
-        <Animated.View key={reply} entering={FadeInDown.duration(180)} layout={LinearTransition}>
-          <Glass radius={MESSAGE_RADIUS} style={{ maxWidth: width - 32 - leading }}>
-            {tone !== 'plain' ? (
-              <View
-                pointerEvents="none"
-                style={[StyleSheet.absoluteFill, { borderRadius: MESSAGE_RADIUS, backgroundColor: `${TONE_COLORS[tone]}33` }]}
-              />
-            ) : null}
-            <View style={styles.message}>
-              {ToneIcon && tone !== 'plain' ? <ToneIcon size={16} color={TONE_COLORS[tone]} strokeWidth={2.5} /> : null}
-              <Text numberOfLines={3} style={[styles.messageText, { color: colors.foreground }]}>
-                {reply}
-              </Text>
-              {canUndo ? (
-                <Pressable accessibilityRole="button" onPress={undo} hitSlop={8}>
-                  <Text style={[styles.action, { color: colors.foreground }]}>Undo</Text>
-                </Pressable>
+    <AboveSheets>
+      <Animated.View
+        pointerEvents="box-none"
+        entering={FadeInDown.duration(220)}
+        exiting={FadeOutDown.duration(180)}
+        style={[styles.container, { bottom: bottom + 8, left: 16 + leading, right: 16 }]}>
+        {finished && reply && !quiet ? (
+          <Animated.View key={reply} entering={FadeInDown.duration(180)} layout={LinearTransition}>
+            <Glass radius={MESSAGE_RADIUS} style={{ maxWidth: width - 32 - leading }}>
+              {tone !== 'plain' ? (
+                <View
+                  pointerEvents="none"
+                  style={[StyleSheet.absoluteFill, { borderRadius: MESSAGE_RADIUS, backgroundColor: `${TONE_COLORS[tone]}33` }]}
+                />
               ) : null}
+              <View style={styles.message}>
+                {ToneIcon && tone !== 'plain' ? <ToneIcon size={16} color={TONE_COLORS[tone]} strokeWidth={2.5} /> : null}
+                <Text numberOfLines={3} style={[styles.messageText, { color: colors.foreground }]}>
+                  {reply}
+                </Text>
+                {canUndo ? (
+                  <Pressable accessibilityRole="button" onPress={undo} hitSlop={8}>
+                    <Text style={[styles.action, { color: colors.foreground }]}>Undo</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </Glass>
+          </Animated.View>
+        ) : null}
+        {choices.length > 0 || offerLucid ? (
+          <Animated.View layout={LinearTransition} style={styles.choices} pointerEvents="box-none">
+            {choices.map((c, i) => (
+              <Chip key={`${i}-${c.label}`} label={c.label} color={colors.foreground} onPress={() => choose(c.step)} />
+            ))}
+            {offerLucid && heard ? (
+              <Chip label="Chat with Lucid instead" color={colors.foreground} onPress={askLucid} />
+            ) : null}
+          </Animated.View>
+        ) : null}
+        <Animated.View layout={LinearTransition} style={styles.row}>
+          <Glass radius={PILL_HEIGHT / 2} style={{ maxWidth: width - 32 - leading - PILL_HEIGHT - 8, flexShrink: 1 }}>
+            <View style={styles.pill}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={voice.recording ? 'Send' : 'Speak'}
+                accessibilityHint={Platform.OS === 'ios' ? 'Long-press to type instead' : undefined}
+                onPress={press}
+                onLongPress={Platform.OS === 'ios' ? typeInstead : undefined}
+                style={styles.body}>
+                <ThinkingOrb state={orb} size={20} paused={!busy} />
+                <Text numberOfLines={2} style={[styles.label, { color: colors.foreground }]}>
+                  {label}
+                </Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={close} hitSlop={10}>
+                <X size={16} color={colors.mutedForeground} strokeWidth={2.5} />
+              </Pressable>
             </View>
           </Glass>
-        </Animated.View>
-      ) : null}
-      {choices.length > 0 || offerLucid ? (
-        <Animated.View layout={LinearTransition} style={styles.choices} pointerEvents="box-none">
-          {choices.map((c, i) => (
-            <Chip key={`${i}-${c.label}`} label={c.label} color={colors.foreground} onPress={() => choose(c.step)} />
-          ))}
-          {offerLucid && heard ? (
-            <Chip label="Chat with Lucid instead" color={colors.foreground} onPress={askLucid} />
-          ) : null}
-        </Animated.View>
-      ) : null}
-      <Animated.View layout={LinearTransition} style={styles.row}>
-        <Glass radius={PILL_HEIGHT / 2} style={{ maxWidth: width - 32 - leading - PILL_HEIGHT - 8, flexShrink: 1 }}>
-          <View style={styles.pill}>
+          {/* Beside the pill rather than in it: switching to Talk isn't part of what Act is doing. */}
+          <Glass radius={PILL_HEIGHT / 2}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={voice.recording ? 'Send' : 'Speak'}
-              accessibilityHint={Platform.OS === 'ios' ? 'Long-press to type instead' : undefined}
-              onPress={press}
-              onLongPress={Platform.OS === 'ios' ? typeInstead : undefined}
-              style={styles.body}>
-              <ThinkingOrb state={orb} size={20} paused={!busy} />
-              <Text numberOfLines={2} style={[styles.label, { color: colors.foreground }]}>
-                {label}
-              </Text>
+              accessibilityLabel="Chat with Lucid instead"
+              onPress={switchToTalk}
+              hitSlop={6}
+              style={styles.round}>
+              <MessageCircle size={20} color={colors.foreground} strokeWidth={2} />
             </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={close} hitSlop={10}>
-              <X size={16} color={colors.mutedForeground} strokeWidth={2.5} />
-            </Pressable>
-          </View>
-        </Glass>
-        {/* Beside the pill rather than in it: switching to Talk isn't part of what Act is doing. */}
-        <Glass radius={PILL_HEIGHT / 2}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Chat with Lucid instead"
-            onPress={switchToTalk}
-            hitSlop={6}
-            style={styles.round}>
-            <MessageCircle size={20} color={colors.foreground} strokeWidth={2} />
-          </Pressable>
-        </Glass>
+          </Glass>
+        </Animated.View>
       </Animated.View>
-    </Animated.View>
+    </AboveSheets>
   );
+}
+
+/**
+ * The task sheet is a native SwiftUI sheet, which UIKit presents over everything React Native
+ * draws, pill included. On iOS the pill lives in a window of its own above sheets; touches outside
+ * its own views pass through. Android's sheets are Compose dialogs and keep the old behaviour.
+ */
+function AboveSheets({ children }: { children: React.ReactNode }) {
+  return Platform.OS === 'ios' ? <FullWindowOverlay>{children}</FullWindowOverlay> : <>{children}</>;
 }
 
 /**
