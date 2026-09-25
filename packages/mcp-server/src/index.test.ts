@@ -152,7 +152,7 @@ test(
     assert.match(instructions, /complete_task toggles/);
 
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 31);
+    assert.equal(tools.length, 32);
     assert.ok(!tools.some((tool) => tool.name === 'read_memory'));
     const reads = new Set([
       'get_task',
@@ -171,6 +171,7 @@ test(
       'search_notes',
       'search_journal',
       'read_journal_day',
+      'get_command_events',
     ]);
     for (const tool of tools) {
       assert.equal(tool.inputSchema.type, 'object', tool.name);
@@ -252,7 +253,7 @@ test(
   async (t) => {
     const { client, root } = await connect(t, { memory: true });
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 34);
+    assert.equal(tools.length, 35);
     for (const name of ['read_memory', 'remember', 'forget']) {
       const tool = tools.find((tool) => tool.name === name)!;
       assert.equal(tool.annotations?.openWorldHint, false, name);
