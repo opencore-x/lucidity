@@ -13,6 +13,7 @@ import {
   type CommandDestination,
   type CommandExecutableStep,
   type CommandResponse,
+  type CommandEvent,
   type CommandStep,
   type LocalCommandContext,
   type Milestone,
@@ -20,6 +21,8 @@ import {
   type Project,
   type Task,
 } from '@lucidity/shared';
+import { uuidv7 } from 'uuidv7';
+import { commandEventsApi } from '@/api/commandEvents';
 import { commandsApi } from '@/api/commands';
 import { milestonesApi } from '@/api/milestones';
 import { projectsApi } from '@/api/projects';
@@ -145,6 +148,26 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
   const runId = React.useRef(0);
   const undos = React.useRef<(() => Promise<unknown>)[]>([]);
   const recent = React.useRef<string[]>([]);
+  /** The screen an instruction was said on, kept before its step moves somewhere else. */
+  const saidOn = React.useRef<string | undefined>(undefined);
+  /** The recorded instructions of the latest run, so Undo, a choice or Chat can say what came next. */
+  const events = React.useRef<string[]>([]);
+  /** Records one instruction for the Fast mode review. Returns its id for what happens next. */
+  const note = React.useCallback(
+    (heard: string, handledBy: 'phone' | 'jev', outcome: CommandEvent['outcome'], extra: Partial<CommandEvent> = {}) => {
+      const id = uuidv7();
+      events.current = [...events.current, id];
+      const screen = saidOn.current;
+      commandEventsApi.record({ id, mode: 'fast', heard: heard.slice(0, 500), handledBy, outcome, ...(screen ? { screen } : {}), ...extra });
+      return id;
+    },
+    []
+  );
+  /** Marks the latest run's instructions as undone, handed to Chat, or answered by a choice. */
+  const noteNext = React.useCallback((outcome: CommandEvent['outcome'], detail?: string) => {
+    for (const id of events.current) commandEventsApi.update(id, { outcome, ...(detail ? { detail: detail.slice(0, 2000) } : {}) });
+  }, []);
+
   /** The words behind the latest step, recorded on any task it creates. */
   const lastHeard = React.useRef<Heard | undefined>(undefined);
   /** Clauses still to run after a choice the person has to make. */
@@ -421,6 +444,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         const text = queue.shift()!;
         setState((s) => ({ ...s, status: 'thinking', heard: text }));
         const started = Date.now();
+        saidOn.current = useCommandScreenStore.getState().screen?.name ?? (pathRef.current.slice(0, 40) || undefined);
         const isTitle = Date.now() < titleUntil.current;
         titleUntil.current = 0;
         // The task open in its sheet, if any: what "it" and "this" mean.
@@ -430,6 +454,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         dueFor.current = null;
         const edited = asked ? editOpenTask(text, asked, true) : !isTitle && open ? editOpenTask(text, open, false) : null;
         if (edited && 'ask' in edited) {
+          note(text, 'phone', 'asked', { did: 'reschedule', reply: edited.ask, ms: Date.now() - started });
           dueFor.current = { task: open!, until: Date.now() + TITLE_WINDOW_MS };
           pending.current = queue;
           setState({ status: 'done', reply: edited.ask, canUndo: undos.current.length > 0 });
@@ -439,6 +464,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         const added = edited || local ? null : addLocally(text, isSingle, isTitle);
         if (added?.ask) {
           if (__DEV__) console.log('[act]', JSON.stringify({ heard: text, via: 'phone', did: 'asked for a title' }));
+          note(text, 'phone', 'asked', { did: 'create_task', reply: 'What should the task say?', ms: Date.now() - started });
           titleUntil.current = Date.now() + TITLE_WINDOW_MS;
           pending.current = [...added.rest, ...queue];
           setState({ status: 'done', reply: 'What should the task say?', canUndo: undos.current.length > 0 });
@@ -460,7 +486,9 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
             });
           } catch (error) {
             if (id !== runId.current) return;
-            setState({ status: 'error', reply: error instanceof Error ? error.message : 'Couldn’t reach Lucid.', canUndo: undos.current.length > 0 });
+            const reason = error instanceof Error ? error.message : 'Couldn’t reach Lucid.';
+            note(text, 'jev', 'failed', { detail: reason, ms: Date.now() - started });
+            setState({ status: 'error', reply: reason, canUndo: undos.current.length > 0 });
             return;
           }
         }
@@ -475,7 +503,14 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         const step = response.step;
         // Which instructions the phone handled and which went to Jev, for tuning what stays local.
         if (__DEV__) console.log('[act]', JSON.stringify({ heard: text, via: edited || local || added ? 'phone' : 'jev', did: step.kind, ms: Date.now() - started }));
+        const handledBy = edited || local || added ? 'phone' : 'jev';
         if (step.kind === 'clarify' || step.kind === 'lucid' || step.kind === 'unclear') {
+          note(text, handledBy, step.kind, {
+            did: step.kind,
+            reply: response.reply.slice(0, 500),
+            ms: Date.now() - started,
+            ...(step.kind === 'clarify' ? { detail: step.options.map((o) => o.label).join(' | ').slice(0, 2000) } : {}),
+          });
           pending.current = queue;
           setState({ status: 'done', reply: response.reply, step, canUndo: undos.current.length > 0 });
           return;
@@ -487,10 +522,13 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           outcome = await execute(step, lastHeard.current);
         } catch (error) {
           if (id !== runId.current) return;
-          setState({ status: 'error', reply: error instanceof Error ? error.message : 'That didn’t work.', step, canUndo: undos.current.length > 0 });
+          const reason = error instanceof Error ? error.message : 'That didn’t work.';
+          note(text, handledBy, 'failed', { did: step.kind, detail: reason, ms: Date.now() - started });
+          setState({ status: 'error', reply: reason, step, canUndo: undos.current.length > 0 });
           return;
         }
         if (id !== runId.current) return;
+        note(text, handledBy, 'done', { did: step.kind, reply: (outcome.reply ?? response.reply).slice(0, 500), ms: Date.now() - started });
         if (outcome.undo) undos.current.push(outcome.undo);
         if (outcome.touched?.length) recent.current = [...new Set([...outcome.touched, ...recent.current])].slice(0, 10);
         lastReply = outcome.reply ?? response.reply;
@@ -506,7 +544,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       pending.current = [];
       setState({ status: 'done', reply: lastReply, step: lastStep, canUndo: undos.current.length > 0 });
     },
-    [execute, arrive, localContext, addLocally, completeNewTask, inOrganization, editOpenTask]
+    [execute, arrive, localContext, addLocally, completeNewTask, inOrganization, editOpenTask, note]
   );
 
   const run = React.useCallback(
@@ -514,6 +552,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       const id = ++runId.current;
       undos.current = [];
       pending.current = [];
+      events.current = [];
       void loop(id, text, [], false);
     },
     [loop]
@@ -533,6 +572,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       setState((s) => ({ ...s, status: 'thinking', heard: undefined }));
       try {
         const from = pathRef.current;
+        noteNext('chose', describe(step));
         // A choice Jev offered for the words heard last.
         const outcome = await execute(step, lastHeard.current && { ...lastHeard.current, readBy: 'jev' });
         if (id !== runId.current) return;
@@ -549,7 +589,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         setState({ status: 'error', reply: error instanceof Error ? error.message : 'That didn’t work.', canUndo: undos.current.length > 0 });
       }
     },
-    [execute, arrive, loop]
+    [execute, arrive, loop, noteNext]
   );
 
   const undo = React.useCallback(async () => {
@@ -557,6 +597,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
     busy.current = true;
     setTimeout(() => (busy.current = false), 400);
     const steps = undos.current.splice(0).reverse();
+    noteNext('undone');
     runId.current++;
     setState((s) => ({ ...s, status: 'thinking', heard: undefined }));
     try {
@@ -565,7 +606,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
     } catch (error) {
       setState({ status: 'error', reply: error instanceof Error ? error.message : 'Couldn’t undo that.', canUndo: false });
     }
-  }, []);
+  }, [noteNext]);
 
   const reset = React.useCallback(() => {
     runId.current++;
@@ -573,7 +614,10 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
     setState({ status: 'idle', canUndo: undos.current.length > 0 });
   }, []);
 
-  return { state, run, choose, undo, reset, warm };
+  /** Handing the latest instruction to Chat, for the review. */
+  const handedToChat = React.useCallback(() => noteNext('handed_to_chat'), [noteNext]);
+
+  return { state, run, choose, undo, reset, warm, handedToChat };
 }
 
 /** The reply for a step the person picked from a choice, where the API's reply was the question. */

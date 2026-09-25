@@ -1,4 +1,6 @@
 import * as React from 'react';
+import { uuidv7 } from 'uuidv7';
+import { commandEventsApi } from '@/api/commandEvents';
 import { useLucid } from '@/hooks/useLucidAsk';
 import { useOrganizations } from '@/hooks/useOrganizations';
 import { useProjects } from '@/hooks/useProjects';
@@ -35,6 +37,8 @@ export function useChatTurn({ enabled }: { enabled: boolean }) {
   const speakNextRef = React.useRef(false);
   const speak = useSpeakReply({ messages, shouldSpeakRef: speakNextRef });
   const sending = !!stoppableTurn(messages);
+  /** The recorded question awaiting its answer, for the Fast mode review. */
+  const eventId = React.useRef<string | null>(null);
   /** Messages before this index were there before the pill asked anything. */
   const [from, setFrom] = React.useState<number | null>(null);
 
@@ -57,6 +61,9 @@ export function useChatTurn({ enabled }: { enabled: boolean }) {
       }
       setFrom(messages.length);
       speakNextRef.current = true;
+      const id = uuidv7();
+      eventId.current = id;
+      commandEventsApi.record({ id, mode: 'chat', heard: text.slice(0, 500), handledBy: 'lucid', did: 'ask', outcome: 'sent' });
       ask(text, { spoken: true });
     },
     [orgs, projects, openRequest, messages.length, ask]
@@ -64,6 +71,15 @@ export function useChatTurn({ enabled }: { enabled: boolean }) {
 
   const reply = from === null ? undefined : messages.slice(from).findLast((m) => m.role === 'lucid');
   const finished = !!reply && !sending && reply.state !== 'streaming' && reply.state !== 'sending' && reply.state !== 'queued';
+  const failed = reply?.state === 'error' || reply?.state === 'incomplete';
+
+  // Whether the question got an answer, for the review.
+  React.useEffect(() => {
+    const id = eventId.current;
+    if (!id || !reply || (!finished && !failed)) return;
+    eventId.current = null;
+    commandEventsApi.update(id, { outcome: failed ? 'failed' : 'answered', detail: reply.text.slice(0, failed ? 2000 : 300) });
+  }, [reply, finished, failed]);
 
   /** Quiet: stop reading out, and stop a reply still being written. */
   const { stop: stopSpeech } = speak;
@@ -96,7 +112,7 @@ export function useChatTurn({ enabled }: { enabled: boolean }) {
     asked: from !== null,
     sending,
     finished,
-    failed: reply?.state === 'error' || reply?.state === 'incomplete',
+    failed,
     /** "Continue with Claude" when a reply failed on Codex, and the other way round. */
     switchLabel: `Continue with ${PROVIDER_NAMES[other]}`,
     switchProvider,
