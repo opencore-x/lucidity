@@ -139,9 +139,17 @@ test('several instructions run the first clause now and hand back the rest', asy
     action: 'navigate',
     destination: option(s.destinations, (d) => s.text.toLowerCase().includes(d.name.toLowerCase())),
   }), calls), { ...base, text: 'go to projects, go to tasks, go to milestones and show me the first task here' });
-  assert.equal(calls.length, 2, 'whole text and first clause are evaluated together');
+  assert.equal(calls.length, 1, 'a clear split costs one call');
   assert.deepEqual(result.plan, { kind: 'navigate', destination: 'projects' });
   assert.deepEqual(result.rest, ['go to tasks', 'go to milestones', 'show me the first task here']);
+  calls.length = 0;
+  const whole = await interpretCommand(jev((s) => ({
+    split: s.clauses ? 'whole' : undefined,
+    action: 'navigate',
+    destination: option(s.destinations, (d) => d.name === 'Projects'),
+  }), calls), { ...base, text: 'go to projects and then open it' });
+  assert.equal(calls.length, 2, 'read as one instruction, the whole text is evaluated next');
+  assert.deepEqual(whole.rest, []);
 
   const single = await interpretCommand(jev(() => ({ action: 'navigate', destination: 'dest_0' }), calls), {
     ...base, text: 'go to projects and tasks', allowSplit: false,
