@@ -44,6 +44,7 @@ import { useProjects } from '@/hooks/useProjects';
 import { useAllMilestones, useCreateMilestone } from '@/hooks/useMilestones';
 import { useUndoableDeleteMilestone } from '@/hooks/useUndoableDeleteMilestone';
 import { useMilestoneFilterStore } from '@/stores/milestoneFilterStore';
+import { useCommandScreen } from '@/hooks/useCommandScreen';
 
 const MUTED_GRAY = '#8E8E93';
 
@@ -100,6 +101,7 @@ export default function MilestonesScreen() {
         : milestones,
     [milestones, effectiveProjectId]
   );
+  useCommandScreen('milestones', 'Milestones', 'milestone', filteredMilestones);
 
   // Scroll the selected filter pill into view so a persisted selection isn't left clipped
   // at the right edge when the screen opens. ('all' is the leftmost pill's id.)

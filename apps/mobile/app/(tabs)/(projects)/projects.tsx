@@ -50,6 +50,7 @@ import { useOrgDiscoveryStore } from '@/stores/orgDiscoveryStore';
 import { useProjectSheetStore } from '@/stores/projectSheetStore';
 import { INBOX_PROJECT, INBOX_PROJECT_ID } from '@/utils/helpers';
 import type { Project } from '@lucidity/shared';
+import { useCommandScreen } from '@/hooks/useCommandScreen';
 
 // Secondary gray for the trailing count + the Inbox/no-color dot (systemGray).
 const MUTED_GRAY = '#8E8E93';
@@ -231,6 +232,8 @@ export default function ProjectsScreen() {
     }
     return out;
   }, [rows, orgs]);
+  const shownProjects = React.useMemo(() => sections.flatMap((s) => s.rows.map((r) => r.project)), [sections]);
+  useCommandScreen('projects', 'Projects', 'project', shownProjects);
 
   /**
    * Your company is already on Lucidity and you'd never know. Settings →

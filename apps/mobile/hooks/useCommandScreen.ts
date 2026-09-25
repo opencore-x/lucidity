@@ -1,0 +1,45 @@
+import * as React from 'react';
+import { useFocusEffect } from 'expo-router';
+import { create } from 'zustand';
+import type { CommandScreen } from '@lucidity/shared';
+
+/**
+ * What the focused screen shows, top to bottom, for Jev commands.
+ *
+ * "Show me the first task here" only means something if Jev knows what "here" is, and nothing
+ * else in the app knows the order a list screen actually drew. Each list screen publishes its
+ * rows while it is focused and withdraws them when it loses focus, so a screen that publishes
+ * nothing reads as an empty screen rather than as the last list you saw.
+ */
+export const useCommandScreenStore = create<{ screen: CommandScreen | null }>()(() => ({ screen: null }));
+
+type Row = { id: string; title?: string; name?: string };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function useCommandScreen(
+  name: string,
+  title: string | undefined,
+  kind: CommandScreen['items'][number]['kind'],
+  rows: readonly Row[]
+) {
+  const screen = React.useMemo<CommandScreen>(
+    () => ({
+      name,
+      ...(title ? { title } : {}),
+      // The virtual Inbox row has no real id, and the API only accepts real ones.
+      items: rows
+        .filter((r) => UUID.test(r.id))
+        .slice(0, 50)
+        .map((r) => ({ kind, id: r.id, title: r.title ?? r.name ?? '' })),
+    }),
+    [name, title, kind, rows]
+  );
+  useFocusEffect(
+    React.useCallback(() => {
+      useCommandScreenStore.setState({ screen });
+      return () => {
+        if (useCommandScreenStore.getState().screen === screen) useCommandScreenStore.setState({ screen: null });
+      };
+    }, [screen])
+  );
+}

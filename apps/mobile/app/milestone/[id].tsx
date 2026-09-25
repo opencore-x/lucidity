@@ -53,6 +53,7 @@ import { LARGE_TITLE_SCREEN_OPTIONS } from '@/lib/headerConfig';
 import { useProjects } from '@/hooks/useProjects';
 import { useAllMilestones, useMilestoneProgress, useUpdateMilestone } from '@/hooks/useMilestones';
 import { useTasks, useCreateTask } from '@/hooks/useTasks';
+import { useCommandScreen } from '@/hooks/useCommandScreen';
 
 const MUTED_GRAY = '#8E8E93';
 const ICON_BLUE = '#0A84FF'; // iOS system blue — matches GlobalTaskSheet's save tick
@@ -153,6 +154,7 @@ export default function MilestoneScreen() {
     () => rootTasks.filter((t) => t.status !== 'completed' && t.status !== 'deferred'),
     [rootTasks]
   );
+  useCommandScreen('milestone', milestone?.name, 'task', activeTasks);
   const deferredTasks = React.useMemo(
     () => rootTasks.filter((t) => t.status === 'deferred'),
     [rootTasks]

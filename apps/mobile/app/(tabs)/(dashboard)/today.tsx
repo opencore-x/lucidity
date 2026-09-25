@@ -31,6 +31,7 @@ import { useQuickAddProjects } from '@/hooks/useQuickAdd';
 import { draftFields, type QuickAddDraft } from '@/lib/quickAdd';
 import { useProjects } from '@/hooks/useProjects';
 import type { Task } from '@lucidity/shared';
+import { useCommandScreen } from '@/hooks/useCommandScreen';
 
 const MUTED_GRAY = '#8E8E93';
 const OVERDUE_RED = '#EF4444';
@@ -105,6 +106,7 @@ export default function TodayScreen() {
     () => [...overdueTasks, ...dueTodayTasks, ...laterTasks],
     [overdueTasks, dueTodayTasks, laterTasks],
   );
+  useCommandScreen('today', 'Today', 'task', todayTasks);
 
   const onRefresh = React.useCallback(async () => {
     await Promise.all([refetchTasks(), refetchProjects()]);
