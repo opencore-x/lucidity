@@ -13,7 +13,6 @@ import {
   ProgressView,
 } from '@expo/ui/swift-ui';
 import {
-  labelsHidden,
   pickerStyle,
   tag,
   foregroundStyle,
@@ -253,25 +252,18 @@ export function VoiceSettingsSection({ accent }: { accent: string }) {
                 ) : null}
               </HStack>
             </Button>
-            <VStack alignment="leading" spacing={10} modifiers={[padding({ vertical: 4 })]}>
-              <Text>Speaking speed</Text>
-              <Picker
-                label="Speaking speed"
-                selection={rateTag(speechRate)}
-                onSelectionChange={(value: string) => {
-                  preview.stop();
-                  setSpeechRate(rateValue(value));
-                }}
-                modifiers={[
-                  pickerStyle('segmented'),
-                  labelsHidden(),
-                  frame({ maxWidth: Infinity }),
-                ]}>
-                <Text modifiers={[tag('slow')]}>Slow</Text>
-                <Text modifiers={[tag('normal')]}>Normal</Text>
-                <Text modifiers={[tag('fast')]}>Fast</Text>
-              </Picker>
-            </VStack>
+            <Picker
+              label="Speaking speed"
+              selection={rateTag(speechRate)}
+              onSelectionChange={(value: string) => {
+                preview.stop();
+                setSpeechRate(rateValue(value));
+              }}
+              modifiers={[pickerStyle('menu')]}>
+              <Text modifiers={[tag('slow')]}>Slow</Text>
+              <Text modifiers={[tag('normal')]}>Normal</Text>
+              <Text modifiers={[tag('fast')]}>Fast</Text>
+            </Picker>
           </>
         ) : (
           <VStack alignment="leading" spacing={4} modifiers={[padding({ vertical: 4 })]}>
