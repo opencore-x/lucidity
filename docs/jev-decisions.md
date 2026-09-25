@@ -258,6 +258,47 @@ The six-case intent smoke test checks connectivity, not capture quality. A JSON
 evaluation file supplies `state` and `questions` in the Gateway evaluation format.
 Use synthetic data for development; these requests are billed to the key's team.
 
+## Act commands
+
+Added 25 September 2026. The Lucid button has two modes. Ask opens the voice
+overlay and talks to Lucid on the computer. Act opens a small glass pill above the
+tab bar and carries out one instruction in the app: go to a screen, open a task,
+project or milestone, add a task or project, complete, reopen or start a task,
+change its date, move it to a project or the Inbox, or list what is due. The word
+Jev appears nowhere in the app.
+
+`POST /api/commands` interprets; the phone executes. The API gathers what the
+instruction could be about: the rows the focused screen published in drawn order
+(`hooks/useCommandScreen.ts`), tasks the previous steps touched, tasks sharing its
+words, tasks added, completed or due on the days it names, and recent and due work,
+up to 60 readable tasks, 40 writable projects and 20 milestones. One Jev call picks
+the action, destination, item, placement, a code-computed date and a title variant.
+Titles are the person's own words with command words, the applied date and the
+placement phrase removed, so "add buy milk tomorrow to groceries" saves "Buy milk".
+Nothing is invented: a title variant that would drop the words for a field that is
+not being applied is refused.
+
+The phone runs the step through the same React Query mutations as its buttons, so
+lists update optimistically, and everything one instruction did undoes together.
+An instruction with several clauses ("go to projects, open lucidity and show me the
+first task") is split where a new command verb starts. The whole text and the first
+clause are evaluated in parallel, Jev decides whether to split, and the remaining
+clauses run one at a time after the next screen has published its rows. Anything
+Jev is unsure about becomes up to three tappable choices, never a guess, and
+questions or planning are offered to Lucid as a spoken turn.
+
+Starting thresholds sit below capture's because every step is visible and undoable:
+0.65 for the action, 0.8 for the item and destination, 0.85 for placement and date.
+An item named word for word needs 0.5. Tried against real data, Jev was usually
+right but often under the bar when a name was ambiguous ("Lucidity" is also the
+app), which is what the word-for-word rules settle.
+
+Commands need the same `smart_capture` grant and count against the same daily cap.
+A 3-step instruction makes about four calls. The gateway answered bursts of
+back-to-back calls with 503 or 429 (3 of 12 failed, spaced calls all passed), so the
+route retries twice with 350 and 900 ms of backoff and meters every attempt. Each
+call took 0.5 to 1.4 s. `JEV_COMMAND_DEBUG=true` logs every answer and confidence.
+
 ## Verification and remaining work
 
 Tests cover date arithmetic/DST, confidence/response validation, free-user gating,
@@ -291,12 +332,11 @@ validation is needed before automatic application or broad rollout.
 The second set's ten requests took 427–798 ms (median 499 ms), including network
 time; this does not measure queue delay, transcription or visible client latency.
 
-The remaining ideas stay on #457: fast task search/update/completion commands,
-calibrated automatic Inbox organization, richer recurrence/clarification, activity
-labels, and movie identification with verified poster artwork and a Deck card
-linked to the original task. “Watch Piku with Preeti” preserves that text and never
-silently assigns Preeti as a Lucidity user. Quotas for reasoning/media, payment
-integration and a grant-management UI stay on #458.
+The remaining ideas stay on #457: calibrated automatic Inbox organization, richer
+recurrence/clarification, activity labels, and movie identification with verified
+poster artwork and a Deck card linked to the original task. “Watch Piku with Preeti”
+preserves that text and never silently assigns Preeti as a Lucidity user. Quotas for
+reasoning/media, payment integration and a grant-management UI stay on #458.
 
 ## References
 
