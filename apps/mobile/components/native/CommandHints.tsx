@@ -16,16 +16,19 @@ export type CommandHintsProps = {
   onRetry?: () => void;
 };
 
-/** Lives inside the composer so its width and keyboard position always match. */
+/** Command rows and lookup status, hosted in the separate panel above the input. */
 export function CommandHints({ commands, message, onSelect, onRetry }: CommandHintsProps) {
   return (
-    <VStack spacing={4} alignment="leading" modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+    <VStack
+      spacing={4}
+      alignment="leading"
+      modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
       <Text modifiers={[font({ size: 12, weight: 'semibold' }), foregroundStyle('#8E8E93')]}>
         Commands
       </Text>
       {message ? (
         <VStack alignment="leading" spacing={4}>
-          <Text modifiers={[font({ size: 14 }), foregroundStyle('#8E8E93')]}>{message}</Text>
+          <Text modifiers={[font({ size: 14 })]}>{message}</Text>
           {onRetry ? <Button label="Retry commands" onPress={onRetry} /> : null}
         </VStack>
       ) : (
