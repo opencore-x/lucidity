@@ -294,11 +294,13 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       while (queue.length) {
         const text = queue.shift()!;
         setState((s) => ({ ...s, status: 'thinking', heard: text }));
+        const started = Date.now();
         const isTitle = Date.now() < titleUntil.current;
         titleUntil.current = 0;
         const local = isTitle ? null : planLocally(text, localContext(), isSingle);
         const added = local ? null : addLocally(text, isSingle, isTitle);
         if (added?.ask) {
+          if (__DEV__) console.log('[act]', JSON.stringify({ heard: text, via: 'phone', did: 'asked for a title' }));
           titleUntil.current = Date.now() + TITLE_WINDOW_MS;
           pending.current = [...added.rest, ...queue];
           setState({ status: 'done', reply: 'What should the task say?', canUndo: undos.current.length > 0 });
@@ -331,6 +333,8 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           if (completed !== response.step) response = { ...response, step: completed, reply: addedReply(completed) };
         }
         const step = response.step;
+        // Which instructions the phone handled and which went to Jev, for tuning what stays local.
+        if (__DEV__) console.log('[act]', JSON.stringify({ heard: text, via: local || added ? 'phone' : 'jev', did: step.kind, ms: Date.now() - started }));
         if (step.kind === 'clarify' || step.kind === 'lucid' || step.kind === 'unclear') {
           pending.current = queue;
           setState({ status: 'done', reply: response.reply, step, canUndo: undos.current.length > 0 });
