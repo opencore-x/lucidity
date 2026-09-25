@@ -125,7 +125,8 @@ export class ParakeetStt implements SttEngine {
     // we deliberately fall through to `prepare()` again so the error surfaces here, where the
     // caller has UI for it, instead of being swallowed by the background warm.
     if (!(await this.prewarm())) await native.prepare();
-    await native.start({ endpointing: ENDPOINTING, pauseMs: PAUSE_MS });
+    // A caller that wants a short turn (Act's one-line commands) sets its own pause.
+    await native.start({ endpointing: ENDPOINTING, pauseMs: opts.endAfterPauseMs ?? PAUSE_MS });
   }
 
   /** Load the model ahead of the first tap. See `SttEngine.prewarm`. */
