@@ -60,6 +60,8 @@ export function ActPill() {
   const { bottom, leading } = useToastPlacement();
   const { width } = useWindowDimensions();
   const [heard, setHeard] = React.useState('');
+  // The type-instead prompt is up: the pill waits for it rather than timing out underneath it.
+  const [typing, setTyping] = React.useState(false);
 
   const openTask = React.useCallback(
     (task: Task) => {
@@ -120,10 +122,10 @@ export function ActPill() {
 
   // A result with nothing left to decide clears itself; one with choices waits for a tap.
   React.useEffect(() => {
-    if (!active || busy || choices.length > 0 || offerLucid) return;
+    if (!active || busy || typing || choices.length > 0 || offerLucid) return;
     const timer = setTimeout(close, HIDE_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [active, busy, choices.length, offerLucid, status, reply, close]);
+  }, [active, busy, typing, choices.length, offerLucid, status, reply, close]);
 
   if (!active) return null;
 
@@ -147,11 +149,13 @@ export function ActPill() {
   /** Somewhere you can't talk out loud: long-press the pill and type the instruction instead. */
   const typeInstead = () => {
     cancel();
+    setTyping(true);
     Alert.prompt('Act', 'What should Lucid do?', [
-      { text: 'Cancel', style: 'cancel' },
+      { text: 'Cancel', style: 'cancel', onPress: () => setTyping(false) },
       {
         text: 'Go',
         onPress: (text?: string) => {
+          setTyping(false);
           const instruction = text?.trim();
           if (!instruction) return;
           setHeard(instruction);
