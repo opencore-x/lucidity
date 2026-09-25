@@ -161,7 +161,12 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
    */
   const addLocally = React.useCallback(
     (text: string, single: boolean, isTitle: boolean) => {
-      const clauses = single ? [] : proposeClauses(text);
+      const clauses = single || isTitle ? [] : proposeClauses(text);
+      // "add pick up kids and take them to school" is one task. Split only when everything after
+      // the add is also certain here ("... and add eggs", "... and go to projects"); otherwise the
+      // whole instruction goes to Jev, which decides whether it is one step or several.
+      const certain = (c: string) => addedTaskWords(c) !== null || planLocally(c, localContext(), true) !== null;
+      if (clauses.length > 1 && !clauses.slice(1).every(certain)) return null;
       const first = clauses[0] ?? text;
       const rest = clauses.slice(1);
       const words = isTitle ? normalizeInstruction(first) : addedTaskWords(first);
@@ -170,7 +175,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       const step = newTaskStep(readSpokenTask(words, taskProjects()));
       return { ask: false as const, step, reply: addedReply(step), rest };
     },
-    [taskProjects]
+    [taskProjects, localContext]
   );
   /**
    * A task Jev chose to create, read once more the way the composer would: Jev's date options
