@@ -2,8 +2,11 @@ import * as React from 'react';
 import { usePathname, useRouter, type Href } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import {
+  addedTaskWords,
   describeLocalStep,
+  normalizeInstruction,
   planLocally,
+  proposeClauses,
   type CommandDestination,
   type CommandExecutableStep,
   type CommandResponse,
@@ -23,6 +26,7 @@ import { useCommandScreenStore } from '@/hooks/useCommandScreen';
 import { useCreateProject, useDeleteProject } from '@/hooks/useProjects';
 import { useCreateTask, useDeleteTask, useToggleTask, useUpdateTask } from '@/hooks/useTasks';
 import { INBOX_PROJECT_ID } from '@/utils/helpers';
+import { quickAddProjects, readSpokenTask, type SpokenTask } from '@/lib/quickAdd';
 
 /**
  * Group-qualified, so a destination inside a tab is reached from anywhere (including a screen
@@ -67,6 +71,25 @@ export type ActState = {
 type Outcome = { reply?: string; undo?: () => Promise<unknown>; touched?: string[]; arrive?: string; stop?: boolean };
 
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+/** After "add a new task" asks what the task should say, how long the next words count as the answer. */
+const TITLE_WINDOW_MS = 60_000;
+
+type NewTaskStep = Extract<CommandExecutableStep, { kind: 'create_task' }>;
+function newTaskStep(task: SpokenTask): NewTaskStep {
+  return {
+    kind: 'create_task',
+    title: task.title,
+    projectId: task.projectId,
+    projectName: task.projectName,
+    dueDate: task.dueDate?.toISOString() ?? null,
+    dueDatePrecision: task.dueDate ? (task.hasTime ? 'time' : 'date') : null,
+    dueTimeZone: task.dueDate ? timeZone() : null,
+    dueLabel: task.dueLabel,
+  };
+}
+/** Worded as the API words it. */
+const addedReply = (step: NewTaskStep) =>
+  `Added “${step.title}”${step.projectName ? ` to ${step.projectName}` : ''}${step.dueLabel ? `, due ${step.dueLabel}` : ''}.`;
 
 /**
  * Interpreting takes a second or more, long enough to straddle a Clerk token refresh, and the
@@ -125,6 +148,55 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
     }),
     [queryClient]
   );
+  /** Where a new task may be filed, as the composer offers it. */
+  const taskProjects = React.useCallback(
+    () => quickAddProjects(queryClient.getQueryData<Project[]>(['projects'])),
+    [queryClient]
+  );
+  /** Set when "add a new task" asked what the task should say; the next words are the answer. */
+  const titleUntil = React.useRef(0);
+  /**
+   * "add ..." carried out on the phone, reading the words as the composer reads typed ones. Null
+   * when the instruction isn't certainly an add; `ask` when it names no task ("add a new task").
+   */
+  const addLocally = React.useCallback(
+    (text: string, single: boolean, isTitle: boolean) => {
+      const clauses = single ? [] : proposeClauses(text);
+      const first = clauses[0] ?? text;
+      const rest = clauses.slice(1);
+      const words = isTitle ? normalizeInstruction(first) : addedTaskWords(first);
+      if (words === null) return null;
+      if (!words) return { ask: true as const, rest };
+      const step = newTaskStep(readSpokenTask(words, taskProjects()));
+      return { ask: false as const, step, reply: addedReply(step), rest };
+    },
+    [taskProjects]
+  );
+  /**
+   * A task Jev chose to create, read once more the way the composer would: Jev's date options
+   * missed spoken times, so "go for a movie on monday six pm" was saved with no date and the
+   * words left in its title. Only fills what Jev left empty.
+   */
+  const completeNewTask = React.useCallback(
+    (step: NewTaskStep): NewTaskStep => {
+      if (step.dueDate && step.projectId) return step;
+      const read = readSpokenTask(step.title, taskProjects());
+      const date = !step.dueDate && read.dueDate;
+      const place = !step.projectId && read.projectId;
+      if (!date && !place) return step;
+      const task: SpokenTask = {
+        title: read.title,
+        dueDate: date ? read.dueDate : step.dueDate ? new Date(step.dueDate) : null,
+        hasTime: date ? read.hasTime : step.dueDatePrecision === 'time',
+        dueLabel: date ? read.dueLabel : step.dueLabel,
+        projectId: place ? read.projectId : step.projectId,
+        projectName: place ? read.projectName : step.projectName,
+      };
+      return newTaskStep(task);
+    },
+    [taskProjects]
+  );
+
   /** Load that cache while someone is still speaking, so it is there when the words arrive. */
   const warm = React.useCallback(() => {
     void queryClient.prefetchQuery({ queryKey: ['projects'], queryFn: projectsApi.list, staleTime: 60_000 });
@@ -222,9 +294,19 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       while (queue.length) {
         const text = queue.shift()!;
         setState((s) => ({ ...s, status: 'thinking', heard: text }));
-        const local = planLocally(text, localContext(), isSingle);
+        const isTitle = Date.now() < titleUntil.current;
+        titleUntil.current = 0;
+        const local = isTitle ? null : planLocally(text, localContext(), isSingle);
+        const added = local ? null : addLocally(text, isSingle, isTitle);
+        if (added?.ask) {
+          titleUntil.current = Date.now() + TITLE_WINDOW_MS;
+          pending.current = [...added.rest, ...queue];
+          setState({ status: 'done', reply: 'What should the task say?', canUndo: undos.current.length > 0 });
+          return;
+        }
         let response: Pick<CommandResponse, 'step' | 'reply' | 'rest'>;
         if (local) response = { step: local.step, reply: describeLocalStep(local.step), rest: local.rest };
+        else if (added) response = { step: added.step, reply: added.reply, rest: added.rest };
         else {
           try {
             response = await interpret({
@@ -244,6 +326,10 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         if (id !== runId.current) return;
         isSingle = true;
         queue = [...response.rest, ...queue];
+        if (response.step.kind === 'create_task' && !added) {
+          const completed = completeNewTask(response.step);
+          if (completed !== response.step) response = { ...response, step: completed, reply: addedReply(completed) };
+        }
         const step = response.step;
         if (step.kind === 'clarify' || step.kind === 'lucid' || step.kind === 'unclear') {
           pending.current = queue;
@@ -275,7 +361,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       pending.current = [];
       setState({ status: 'done', reply: lastReply, step: lastStep, canUndo: undos.current.length > 0 });
     },
-    [execute, arrive, localContext]
+    [execute, arrive, localContext, addLocally, completeNewTask]
   );
 
   const run = React.useCallback(
