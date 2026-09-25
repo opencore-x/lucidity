@@ -104,6 +104,19 @@ Single `.env` file at monorepo root. The API loads it via `tsx --env-file=../../
 
 Required variables: `DATABASE_URL`, `CLERK_SECRET_KEY`, `CLERK_PUBLISHABLE_KEY`, `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`.
 
+## Versions
+
+Every mobile build that reaches a phone outside development gets a new `version` in
+`apps/mobile/package.json`: TestFlight, store builds, and OTA publishes too. Patch for fixes
+and OTA-only releases, minor for features. Bump it in the release's own
+`chore: prepare mobile X.Y.Z` commit, never on a feature branch, because parallel worktrees
+would all bump the same number and conflict at merge. `version` is not `runtimeVersion`; that
+one moves only for native changes (see the comment in `app.config.ts`).
+
+Development builds need no bump. Settings names the Metro a dev build loaded from and the
+branch and commit that checkout is on (`lib/appVersion.ts`), so "is the phone running my
+code?" is answered there, not by the version number.
+
 ## Connection Diagnostics & Incidents
 
 Lucid's phone↔Mac connection has a flight recorder. When a chat turn fails or a socket misbehaves, an **incident bundle** is written to `~/.lucidity/incidents/<ISO-ts>.json` on the Mac (where the daemon and Claude Code both run). Each bundle is the phone's per-message ledger joined to the daemon's turn log, keyed by the prompt's uuidv7 `requestId`, plus the surrounding connection timeline.
