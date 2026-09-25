@@ -137,7 +137,7 @@ function RequestRow({
 export default function ChatScreen() {
   const { colorScheme: scheme } = useColorScheme();
   const router = useRouter();
-  const { scrollModifier, headerTitle } = useCollapsingTitle('Chat');
+  const { scrollModifier, headerTitle } = useCollapsingTitle('Messages');
 
   // null while unknown. Rendering the list during that gap would flash it before the
   // gate appeared, so this waits instead of guessing.
@@ -181,7 +181,7 @@ export default function ChatScreen() {
   if (needsHandle) {
     return (
       <>
-        <Stack.Screen options={{ title: 'Chat', headerLargeTitle: false }} />
+        <Stack.Screen options={{ title: 'Messages', headerLargeTitle: false }} />
         <HandleGate />
       </>
     );
@@ -192,7 +192,7 @@ export default function ChatScreen() {
   if (conversations.isLoading || pending.isLoading) {
     return (
       <>
-        <Stack.Screen options={{ title: 'Chat', headerRight }} />
+        <Stack.Screen options={{ title: 'Messages', headerRight }} />
         <View style={[layout.center, { backgroundColor: COLORS[scheme].background }]}>
           <ActivityIndicator size="large" />
         </View>
@@ -213,7 +213,7 @@ export default function ChatScreen() {
       <>
         {/* headerRight stays: the add-person button is the only route to the connections
             screen, and this is exactly the state where you need it. */}
-        <Stack.Screen options={{ title: 'Chat', headerRight }} />
+        <Stack.Screen options={{ title: 'Messages', headerRight }} />
         <Host style={{ flex: 1 }} colorScheme={scheme}>
           <ContentUnavailableView
             title="No conversations"
@@ -232,7 +232,7 @@ export default function ChatScreen() {
           react-native-screens. `headerTitle` only supplies the small inline title, which
           iOS doesn't draw itself in this arrangement. */}
       <Stack.Screen
-        options={{ title: 'Chat', headerRight, headerTitle }}
+        options={{ title: 'Messages', headerRight, headerTitle }}
       />
       <Host style={{ flex: 1 }} colorScheme={scheme}>
           <List

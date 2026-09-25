@@ -36,7 +36,7 @@ const ALIASES: Record<CommandDestination, readonly string[]> = {
   notes: [],
   journal: ['voice journal'],
   habits: [],
-  chat: ['messages', 'direct messages', 'dms'],
+  chat: ['chat', 'chats', 'direct messages', 'dms'],
   code: ['coding'],
   team: ['organizations', 'orgs'],
   notifications: ['alerts'],

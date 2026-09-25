@@ -21,7 +21,7 @@ export const COMMAND_DESTINATIONS = [
   { key: 'notes', label: 'Notes', description: 'Notes' },
   { key: 'journal', label: 'Journal', description: 'The voice journal' },
   { key: 'habits', label: 'Habits', description: 'Habits' },
-  { key: 'chat', label: 'Chat', description: 'Chat and direct messages with people' },
+  { key: 'chat', label: 'Messages', description: 'Messages: direct messages and chats with people' },
   { key: 'code', label: 'Code', description: 'The Code tab for coding with Lucid' },
   { key: 'team', label: 'Teams', description: 'Teams: organizations, standups and procurement' },
   { key: 'notifications', label: 'Notifications', description: 'Notifications' },
