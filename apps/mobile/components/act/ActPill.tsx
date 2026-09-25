@@ -33,6 +33,8 @@ import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
 const HIDE_AFTER_MS = 120_000;
 const PILL_HEIGHT = 44;
 const MESSAGE_RADIUS = 18;
+/** How long "Opening Team." stays in the pill before it listens again. */
+const NAVIGATION_NOTE_MS = 1000;
 
 /**
  * How Act's reply is tinted: green for something made or changed, red for a delete, orange when it
@@ -146,6 +148,10 @@ export function ActPill() {
 
   const { status, step, reply, canUndo } = act.state;
   const finished = status === 'done' || status === 'error';
+  // Going somewhere confirms itself: the screen changes, and there is nothing to undo. So no
+  // message above the pill and nothing said out loud: the pill itself reads "Opening Team." for
+  // a second, then goes back to listening.
+  const quiet = status === 'done' && (step?.kind === 'navigate' || step?.kind === 'open') && !canUndo;
   // Hands-free: say the reply, then listen for the next instruction, so "What should the task
   // say?" can simply be answered. Listening only after the voice has finished keeps the mic from
   // hearing the app talk.
@@ -153,13 +159,14 @@ export function ActPill() {
     if (!active || !finished || typing) return;
     let cancelled = false;
     void (async () => {
-      if (reply && kokoroEnabled) await speakAloud(reply);
+      if (quiet) await new Promise((r) => setTimeout(r, NAVIGATION_NOTE_MS));
+      else if (reply && kokoroEnabled) await speakAloud(reply);
       if (!cancelled && useActStore.getState().active) openSession();
     })();
     return () => {
       cancelled = true;
     };
-  }, [active, finished, reply, kokoroEnabled, typing, openSession]);
+  }, [active, finished, reply, kokoroEnabled, quiet, typing, openSession]);
 
   const choices: { label: string; step: CommandExecutableStep }[] =
     step?.kind === 'clarify'
@@ -199,9 +206,11 @@ export function ActPill() {
           ? act.state.heard
             ? tail(act.state.heard)
             : 'Working…'
-          : finished && heard
-            ? tail(heard)
-            : 'Tap to speak';
+          : finished && quiet && reply
+            ? reply
+            : finished && heard
+              ? tail(heard)
+              : 'Tap to speak';
   // The pill is yours: listening, what it heard, working. What Act says back sits above it.
   const tone = toneOf(status, step);
   const ToneIcon = tone === 'plain' ? null : TONE_ICONS[tone];
@@ -247,7 +256,7 @@ export function ActPill() {
       entering={FadeInDown.duration(220)}
       exiting={FadeOutDown.duration(180)}
       style={[styles.container, { bottom: bottom + 8, left: 16 + leading, right: 16 }]}>
-      {finished && reply ? (
+      {finished && reply && !quiet ? (
         <Animated.View key={reply} entering={FadeInDown.duration(180)} layout={LinearTransition}>
           <Glass radius={MESSAGE_RADIUS} style={{ maxWidth: width - 32 - leading }}>
             {tone !== 'plain' ? (
