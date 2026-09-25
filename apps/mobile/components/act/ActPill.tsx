@@ -11,12 +11,12 @@ import {
   type ViewStyle,
 } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown, LinearTransition } from 'react-native-reanimated';
-import { MessageCircle, X } from 'lucide-react-native';
-import { isDismissal, type CommandExecutableStep, type Task } from '@lucidity/shared';
+import { Check, CircleAlert, MessageCircle, Trash2, X } from 'lucide-react-native';
+import { isDismissal, type CommandExecutableStep, type CommandStep, type Task } from '@lucidity/shared';
 import GlassMaterial from '@/components/tabbar/GlassMaterial';
 import { ThinkingOrb, type OrbState } from '@/components/native/thinking-orb';
 import { useToastPlacement } from '@/components/toastPlacement';
-import { useActCommands } from '@/hooks/useActCommands';
+import { useActCommands, type ActStatus } from '@/hooks/useActCommands';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { COLORS } from '@/lib/theme';
@@ -32,6 +32,32 @@ import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
  */
 const HIDE_AFTER_MS = 120_000;
 const PILL_HEIGHT = 44;
+const MESSAGE_RADIUS = 18;
+
+/**
+ * How Act's reply is tinted: green for something made or changed, red for a delete, orange when it
+ * couldn't do it. The same green and red the app uses elsewhere (milestone rows, the accessory).
+ */
+type Tone = 'changed' | 'removed' | 'problem' | 'plain';
+const TONE_COLORS: Record<Exclude<Tone, 'plain'>, string> = { changed: '#22C55E', removed: '#FF3B30', problem: '#FF9500' };
+function toneOf(status: ActStatus, step: CommandStep | undefined): Tone {
+  if (status === 'error' || step?.kind === 'unclear') return 'problem';
+  switch (step?.kind) {
+    case 'delete':
+      return 'removed';
+    case 'create_task':
+    case 'create_project':
+    case 'complete':
+    case 'reopen':
+    case 'start':
+    case 'reschedule':
+    case 'move':
+      return 'changed';
+    default:
+      return 'plain';
+  }
+}
+const TONE_ICONS = { changed: Check, removed: Trash2, problem: CircleAlert } as const;
 
 /** The end of a long line, which is the part that just changed. */
 const tail = (text: string, max = 44) => (text.length > max ? `…${text.slice(-max)}` : text);
@@ -166,16 +192,19 @@ export function ActPill() {
     : voice.recording
       ? voice.partial
         ? tail(voice.partial)
-        : finished && reply
-          ? reply
-          : 'Listening…'
+        : 'Listening…'
       : voice.stopping
         ? 'Transcribing…'
         : status === 'thinking'
           ? act.state.heard
             ? tail(act.state.heard)
             : 'Working…'
-          : (reply ?? 'Tap to speak');
+          : finished && heard
+            ? tail(heard)
+            : 'Tap to speak';
+  // The pill is yours: listening, what it heard, working. What Act says back sits above it.
+  const tone = toneOf(status, step);
+  const ToneIcon = tone === 'plain' ? null : TONE_ICONS[tone];
 
   /** Somewhere you can't talk out loud: long-press the pill and type the instruction instead. */
   const typeInstead = () => {
@@ -218,6 +247,29 @@ export function ActPill() {
       entering={FadeInDown.duration(220)}
       exiting={FadeOutDown.duration(180)}
       style={[styles.container, { bottom: bottom + 8, left: 16 + leading, right: 16 }]}>
+      {finished && reply ? (
+        <Animated.View key={reply} entering={FadeInDown.duration(180)} layout={LinearTransition}>
+          <Glass radius={MESSAGE_RADIUS} style={{ maxWidth: width - 32 - leading }}>
+            {tone !== 'plain' ? (
+              <View
+                pointerEvents="none"
+                style={[StyleSheet.absoluteFill, { borderRadius: MESSAGE_RADIUS, backgroundColor: `${TONE_COLORS[tone]}33` }]}
+              />
+            ) : null}
+            <View style={styles.message}>
+              {ToneIcon && tone !== 'plain' ? <ToneIcon size={16} color={TONE_COLORS[tone]} strokeWidth={2.5} /> : null}
+              <Text numberOfLines={3} style={[styles.messageText, { color: colors.foreground }]}>
+                {reply}
+              </Text>
+              {canUndo ? (
+                <Pressable accessibilityRole="button" onPress={undo} hitSlop={8}>
+                  <Text style={[styles.action, { color: colors.foreground }]}>Undo</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </Glass>
+        </Animated.View>
+      ) : null}
       {choices.length > 0 || offerLucid ? (
         <Animated.View layout={LinearTransition} style={styles.choices} pointerEvents="box-none">
           {choices.map((c, i) => (
@@ -243,11 +295,6 @@ export function ActPill() {
                 {label}
               </Text>
             </Pressable>
-            {finished && canUndo ? (
-              <Pressable accessibilityRole="button" onPress={undo} hitSlop={8}>
-                <Text style={[styles.action, { color: colors.foreground }]}>Undo</Text>
-              </Pressable>
-            ) : null}
             <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={close} hitSlop={10}>
               <X size={16} color={colors.mutedForeground} strokeWidth={2.5} />
             </Pressable>
@@ -301,6 +348,8 @@ const styles = StyleSheet.create({
   container: { position: 'absolute', alignItems: 'center', gap: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8, maxWidth: '100%' },
   round: { width: PILL_HEIGHT, height: PILL_HEIGHT, alignItems: 'center', justifyContent: 'center' },
+  message: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10 },
+  messageText: { flexShrink: 1, fontSize: 15 },
   choices: { alignItems: 'center', gap: 6, maxWidth: '100%' },
   pill: {
     minHeight: PILL_HEIGHT,
