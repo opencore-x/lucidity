@@ -205,3 +205,21 @@ export function spokenProject(
   }
   return null;
 }
+
+/** Said on its own, these close Act. Anything longer ("stop the timer task") is an instruction. */
+const DISMISSALS = new Set([
+  'done', 'im done', 'i am done', 'all done', 'thats all', 'thats it', 'thats everything',
+  'stop', 'stop listening', 'close', 'close it', 'cancel', 'never mind', 'nevermind', 'forget it',
+  'bye', 'bye bye', 'goodbye', 'good bye', 'see you', 'thanks', 'thank you', 'no thanks',
+  'no thank you', 'nothing', 'nothing else', 'exit', 'dismiss', 'go away', 'quit',
+]);
+const DISMISSAL_OPENER = /^(?:ok|okay|alright|all right|great|cool|perfect|fine|no|nope)\s+/;
+const DISMISSAL_CLOSER = /\s+(?:thanks|thank you|bye|for now|jev|lucid)$/;
+
+/** Whether what was said means "I'm finished with Act" rather than an instruction. */
+export function isDismissal(text: string): boolean {
+  const said = fold(text);
+  if (DISMISSALS.has(said)) return true;
+  const core = said.replace(DISMISSAL_OPENER, '').replace(DISMISSAL_CLOSER, '').replace(DISMISSAL_CLOSER, '').trim();
+  return DISMISSALS.has(core);
+}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addedTaskWords, describeLocalStep, planLocally, resolveLocalCommand, spokenProject, type LocalCommandContext } from './commandLocal.js';
+import { addedTaskWords, describeLocalStep, isDismissal, planLocally, resolveLocalCommand, spokenProject, type LocalCommandContext } from './commandLocal.js';
 
 const context: LocalCommandContext = {
   projects: [
@@ -102,4 +102,11 @@ test('a project named at the end of a new task, as it is said', () => {
   assert.deepEqual(spokenProject('call the bank for the finances project', projects), { projectId: 'p-finance', projectName: 'Finance 💵', words: 'call the bank' });
   assert.equal(spokenProject('sort the laundry for chores', projects), null, 'two projects are called Chores');
   assert.equal(spokenProject('go for a movie on monday', projects), null);
+});
+
+test('a word or two that ends Act, and only on its own', () => {
+  for (const said of ['Done.', "That's all, thanks", 'Stop', 'cancel', 'never mind', 'Okay, bye.', 'No thanks', 'thank you', "I'm done", 'nothing else'])
+    assert.equal(isDismissal(said), true, said);
+  for (const said of ['stop the timer task', 'done with the report', 'cancel the dentist appointment', 'open projects', 'add thank you cards'])
+    assert.equal(isDismissal(said), false, said);
 });
