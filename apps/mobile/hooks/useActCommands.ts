@@ -11,6 +11,7 @@ import {
   organizationFor,
   pickByOrdinal,
   planLocally,
+  repairNames,
   proposeClauses,
   type CommandDestination,
   type CommandExecutableStep,
@@ -136,12 +137,18 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
   /** The recorded instructions of the latest run, so Undo, a choice or Chat can say what came next. */
   const events = React.useRef<string[]>([]);
   /** Records one instruction for the Fast mode review. Returns its id for what happens next. */
+  /** How the clause being run was read, when a name in it was misheard: for the review. */
+  const readAs = React.useRef<string | null>(null);
   const note = React.useCallback(
     (heard: string, handledBy: 'phone' | 'jev', outcome: CommandEvent['outcome'], extra: Partial<CommandEvent> = {}) => {
       const id = uuidv7();
       events.current = [...events.current, id];
       const screen = saidOn.current;
-      commandEventsApi.record({ id, mode: 'fast', heard: heard.slice(0, 500), handledBy, outcome, ...(screen ? { screen } : {}), ...extra });
+      const detail = [readAs.current, extra.detail].filter(Boolean).join(' | ');
+      commandEventsApi.record({
+        id, mode: 'fast', heard: heard.slice(0, 500), handledBy, outcome, ...(screen ? { screen } : {}), ...extra,
+        ...(detail ? { detail: detail.slice(0, 2000) } : {}),
+      });
       return id;
     },
     []
@@ -440,7 +447,15 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       let lastReply = reply;
       let lastStep = last;
       while (queue.length) {
-        const text = queue.shift()!;
+        const heard = queue.shift()!;
+        // Your own names put back where recognition misheard them ("nucleus of" is Neucleosoft).
+        // Everything reads the repaired words; the record keeps what was heard.
+        const context = localContext();
+        const { text, repaired } = repairNames(
+          heard,
+          [...context.projects, ...context.milestones, ...(context.organizations ?? [])].map((t) => t.name)
+        );
+        readAs.current = repaired.length ? `read as: ${text}` : null;
         setState((s) => ({ ...s, status: 'thinking', heard: text }));
         const started = Date.now();
         saidOn.current = useCommandScreenStore.getState().screen?.name ?? (pathRef.current.slice(0, 40) || undefined);
@@ -453,7 +468,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         dueFor.current = null;
         const edited = asked ? editOpenTask(text, asked, true) : !isTitle && open ? editOpenTask(text, open, false) : null;
         if (edited && 'ask' in edited) {
-          note(text, 'phone', 'asked', { did: 'reschedule', reply: edited.ask, ms: Date.now() - started });
+          note(heard, 'phone', 'asked', { did: 'reschedule', reply: edited.ask, ms: Date.now() - started });
           dueFor.current = { task: open!, until: Date.now() + TITLE_WINDOW_MS };
           pending.current = queue;
           setState({ status: 'done', reply: edited.ask, canUndo: undos.current.length > 0 });
@@ -463,7 +478,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         const added = edited || local ? null : addLocally(text, isSingle, isTitle);
         if (added?.ask) {
           if (__DEV__) console.log('[act]', JSON.stringify({ heard: text, via: 'phone', did: 'asked for a title' }));
-          note(text, 'phone', 'asked', { did: 'create_task', reply: 'What should the task say?', ms: Date.now() - started });
+          note(heard, 'phone', 'asked', { did: 'create_task', reply: 'What should the task say?', ms: Date.now() - started });
           titleUntil.current = Date.now() + TITLE_WINDOW_MS;
           pending.current = [...added.rest, ...queue];
           setState({ status: 'done', reply: 'What should the task say?', canUndo: undos.current.length > 0 });
@@ -486,7 +501,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           } catch (error) {
             if (id !== runId.current) return;
             const reason = error instanceof Error ? error.message : 'Couldn’t reach Lucid.';
-            note(text, 'jev', 'failed', { detail: reason, ms: Date.now() - started });
+            note(heard, 'jev', 'failed', { detail: reason, ms: Date.now() - started });
             setState({ status: 'error', reply: reason, canUndo: undos.current.length > 0 });
             return;
           }
@@ -504,7 +519,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         if (__DEV__) console.log('[act]', JSON.stringify({ heard: text, via: edited || local || added ? 'phone' : 'jev', did: step.kind, ms: Date.now() - started }));
         const handledBy = edited || local || added ? 'phone' : 'jev';
         if (step.kind === 'clarify' || step.kind === 'lucid' || step.kind === 'unclear') {
-          note(text, handledBy, step.kind, {
+          note(heard, handledBy, step.kind, {
             did: step.kind,
             reply: response.reply.slice(0, 500),
             ms: Date.now() - started,
@@ -515,19 +530,19 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           return;
         }
         const from = pathRef.current;
-        lastHeard.current = { heard: text, readBy: edited || local || added ? 'phone' : 'jev' };
+        lastHeard.current = { heard, readBy: edited || local || added ? 'phone' : 'jev' };
         let outcome: Outcome;
         try {
           outcome = await execute(step, lastHeard.current);
         } catch (error) {
           if (id !== runId.current) return;
           const reason = error instanceof Error ? error.message : 'That didn’t work.';
-          note(text, handledBy, 'failed', { did: step.kind, detail: reason, ms: Date.now() - started });
+          note(heard, handledBy, 'failed', { did: step.kind, detail: reason, ms: Date.now() - started });
           setState({ status: 'error', reply: reason, step, canUndo: undos.current.length > 0 });
           return;
         }
         if (id !== runId.current) return;
-        note(text, handledBy, 'done', { did: step.kind, reply: (outcome.reply ?? response.reply).slice(0, 500), ms: Date.now() - started });
+        note(heard, handledBy, 'done', { did: step.kind, reply: (outcome.reply ?? response.reply).slice(0, 500), ms: Date.now() - started });
         if (outcome.undo) undos.current.push(outcome.undo);
         if (outcome.touched?.length) recent.current = [...new Set([...outcome.touched, ...recent.current])].slice(0, 10);
         lastReply = outcome.reply ?? response.reply;

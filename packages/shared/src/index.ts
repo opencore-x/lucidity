@@ -434,6 +434,7 @@ export * from './smartCapture.js';
 export * from './commands.js';
 export * from './commandText.js';
 export * from './commandLocal.js';
+export * from './spokenNames.js';
 export * from './voiceCapture.js';
 export * from './automations.js';
 export * from './automationTemplates.js';
