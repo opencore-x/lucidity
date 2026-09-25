@@ -39,6 +39,12 @@ const PILL_HEIGHT = 44;
 const MESSAGE_RADIUS = 18;
 /** How long "Opening Team." stays in the pill before it listens again. */
 const NAVIGATION_NOTE_MS = 1000;
+/**
+ * "Getting ready…" only once opening the mic has taken this long. A normal open is a fraction of
+ * a second and the word was only a flicker before "Listening…"; a cold speech model takes seconds,
+ * and anything said before it is ready is lost, which is when the word is worth showing.
+ */
+const SLOW_OPEN_MS = 1000;
 
 /**
  * How Act's reply is tinted: green for something made or changed, red for a delete, orange when it
@@ -205,6 +211,16 @@ export function ActPill() {
   const offerLucid = finished && (status === 'error' || step?.kind === 'lucid' || step?.kind === 'unclear');
   const busy = voice.opening || voice.recording || voice.stopping || status === 'thinking' || (chatMode && chat.sending);
 
+  const [slowOpen, setSlowOpen] = React.useState(false);
+  React.useEffect(() => {
+    if (!voice.opening) return;
+    const timer = setTimeout(() => setSlowOpen(true), SLOW_OPEN_MS);
+    return () => {
+      clearTimeout(timer);
+      setSlowOpen(false);
+    };
+  }, [voice.opening]);
+
   // Counted from the last thing that happened. An open mic hearing nothing isn't something
   // happening, or with the mic always open the pill would never go.
   const hearing =
@@ -217,26 +233,33 @@ export function ActPill() {
 
   if (!active) return null;
 
-  const orb: OrbState = voice.recording ? 'listening' : 'working';
-  const label = voice.error && !busy && status === 'idle'
-    ? voice.error
-    : voice.opening
-    ? 'Getting ready…'
-    : voice.recording
-      ? voice.partial
-        ? tail(voice.partial)
-        : 'Listening…'
-      : voice.stopping
-        ? 'Transcribing…'
-        : status === 'thinking'
-          ? act.state.heard
-            ? tail(act.state.heard)
-            : 'Working…'
-          : finished && quiet && reply
-            ? reply
-            : (finished || chatMode) && heard
-              ? tail(heard)
-              : 'Tap to speak';
+  const orb: OrbState = voice.recording || (voice.opening && !slowOpen) ? 'listening' : 'working';
+  // What the pill shows when the mic isn't the news: what's being worked on, the navigation note,
+  // or what you last said.
+  const settled =
+    status === 'thinking'
+      ? act.state.heard
+        ? tail(act.state.heard)
+        : 'Working…'
+      : finished && quiet && reply
+        ? reply
+        : (finished || chatMode) && heard
+          ? tail(heard)
+          : null;
+  const label =
+    voice.error && !busy && status === 'idle'
+      ? voice.error
+      : voice.recording
+        ? voice.partial
+          ? tail(voice.partial)
+          : 'Listening…'
+        : voice.opening
+          ? slowOpen
+            ? 'Getting ready…'
+            : (settled ?? 'Listening…')
+          : voice.stopping
+            ? 'Transcribing…'
+            : (settled ?? 'Tap to speak');
   // The pill is yours: listening, what it heard, working. What Act says back sits above it.
   const tone = toneOf(status, step);
   const ToneIcon = tone === 'plain' ? null : TONE_ICONS[tone];
