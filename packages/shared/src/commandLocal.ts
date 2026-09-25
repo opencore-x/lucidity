@@ -106,7 +106,7 @@ function otherNumber(words: string): string {
 
 const LEAD = new RegExp(
   '^(?:(?:i (?:want|wanna|need|would like|d like) to |lets |let me )?' +
-    '(?:(?:go|take me|bring me|get me|navigate|jump|switch|head|move)(?: back)?(?: over)? (?:to|into)|' +
+    '(?:(?:go|take me|bring me|get me|navigate|jump|switch|head|move)(?: back)?(?: over)? (?:to|into)|back to|' +
     'open(?: up)?|show(?: me)?|bring up|pull up|view|display|see))(?: |$)'
 );
 const TRAILING = /(?: (?:please|now|right now|for me|thanks|thank you))+$/;

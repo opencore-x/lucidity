@@ -188,6 +188,7 @@ test('going back, and only when that is all it says', () => {
   for (const said of ['Go back', 'back', 'take me back', 'go back to the previous screen', 'previous page', 'Go back please'])
     assert.deepEqual(resolveLocalCommand(said, context), { kind: 'back' }, said);
   assert.deepEqual(resolveLocalCommand('go back to projects', context), go('projects'));
+  assert.deepEqual(resolveLocalCommand('Back to home', context), go('dash'), 'said to Fast mode on 2026-09-25');
   assert.equal(resolveLocalCommand('back up the database', context), null);
   assert.equal(describeLocalStep({ kind: 'back' }), 'Going back.');
 });
