@@ -165,7 +165,7 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
     let attempts = 0;
     const client: DecisionClient = {
       async evaluate(request) {
-        for (const pause of [350, 900]) {
+        for (const pause of [600, 1500]) {
           attempts++;
           const result = await base.evaluate(request);
           if (result.ok || (result.reason !== 'unavailable' && result.reason !== 'rate_limit')) return result;
