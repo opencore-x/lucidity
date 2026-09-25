@@ -69,6 +69,7 @@ import { Monogram } from '@/components/native/Monogram';
 import { OrgRoleChip } from '@/components/native/OrgChips';
 import { INBOX_PROJECT_ID } from '@/utils/helpers';
 import type { Task, Project } from '@lucidity/shared';
+import { useCommandScreen } from '@/hooks/useCommandScreen';
 
 const MUTED_GRAY = '#8E8E93';
 const ICON_BLUE = '#0A84FF';
@@ -207,6 +208,7 @@ export default function TasksScreen() {
     () => searchResults.filter((task) => !task.parentTaskId),
     [searchResults]
   );
+  useCommandScreen('search', 'Tasks', 'task', query ? filteredTasks : recentTasks);
 
   /**
    * Organizations you belong to, matched on name or handle.

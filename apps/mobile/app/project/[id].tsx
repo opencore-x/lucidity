@@ -48,6 +48,7 @@ import { useProjectSheetStore } from '@/stores/projectSheetStore';
 import { INBOX_PROJECT, INBOX_PROJECT_ID } from '@/utils/helpers';
 import { procurementDestination } from '@/lib/teams';
 import { PROCUREMENT_PROJECT_KEY } from '@lucidity/shared';
+import { useCommandScreen } from '@/hooks/useCommandScreen';
 
 const MUTED_GRAY = '#8E8E93';
 
@@ -106,6 +107,7 @@ export default function ProjectScreen() {
     () => rootTasks.filter((t) => t.status !== 'completed'),
     [rootTasks]
   );
+  useCommandScreen('project', project?.name, 'task', activeTasks);
 
   const completedTasks = React.useMemo(
     () =>
