@@ -183,8 +183,12 @@ export function addedTaskWords(text: string): string | null {
   const said = normalizeInstruction(text).replace(/\s+/g, ' ').replace(ADD_OPENER, '');
   if (NOT_A_TASK.test(said)) return null;
   const lead = ADD_LEAD.exec(said);
-  return lead ? said.slice(lead[0].length).trim() : null;
+  if (!lead) return null;
+  const words = said.slice(lead[0].length).trim();
+  // "add a few tasks to this project" asks for several, not one called "Few tasks to ...".
+  return SEVERAL.test(words) ? null : words;
 }
+const SEVERAL = /^(?:a\s+)?(?:few|some|several|multiple|couple(?:\s+of)?|more|other|\d+|two|three|four|five|ten)\s+(?:new\s+|more\s+)?(?:tasks|items|to-?dos|things|reminders)\b|^(?:tasks|items|to-?dos)\b/i;
 
 const PLACE_WORDS = new Set(['to', 'in', 'into', 'on', 'under', 'for']);
 
