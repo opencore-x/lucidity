@@ -18,6 +18,8 @@ interface Task {
   parentTaskId: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Set on tasks made by voice in Fast mode. */
+  captureContext?: { heard?: string; readBy?: 'phone' | 'jev' } | null;
 }
 
 interface Comment {
@@ -25,6 +27,13 @@ interface Comment {
   content: string;
   source: string | null;
   createdAt: string;
+}
+
+/** What a voice-made task was heard as, and whether the phone or Jev read it. */
+function heardNote(t: Task): string | null {
+  const heard = t.captureContext?.heard;
+  if (!heard) return null;
+  return `heard "${heard}" (read by ${t.captureContext?.readBy === 'jev' ? 'Jev' : 'the phone'})`;
 }
 
 function formatTask(t: Task): string {
@@ -52,6 +61,8 @@ function formatTaskDetail(t: Task, comments: Comment[]): string {
     `status: ${t.status ?? 'pending'}    priority: ${t.priority}`,
   ];
   if (t.projectId) lines.push(`project: ${t.projectId}`);
+  const heard = heardNote(t);
+  if (heard) lines.push(heard);
   if (t.parentTaskId) lines.push(`parent task: ${t.parentTaskId}`);
   if (t.dueDate) lines.push(`due: ${new Date(t.dueDate).toLocaleDateString()}`);
   if (t.status === 'completed' && t.completedAt)
@@ -181,6 +192,10 @@ export function registerTaskTools(server: McpServer) {
         .string()
         .optional()
         .describe('Tasks created on or before this date/time (ISO 8601)'),
+      spoken_only: z
+        .boolean()
+        .optional()
+        .describe('Only tasks made by voice in Fast mode. Each row then shows what was heard, to compare with the title.'),
       sort_by: z
         .enum(['created_desc', 'created_asc'])
         .optional()
@@ -202,7 +217,7 @@ export function registerTaskTools(server: McpServer) {
       idempotentHint: true,
       openWorldHint: false,
     },
-    async ({ status, project_id, milestone_id, project, milestone, task_number, root_only, due_before, due_after, created_after, created_before, sort_by, limit, offset }) => {
+    async ({ status, project_id, milestone_id, project, milestone, task_number, root_only, due_before, due_after, created_after, created_before, spoken_only, sort_by, limit, offset }) => {
       const projectFilter = project_id ?? project;
       const milestoneFilter = milestone_id ?? milestone;
       const params = new URLSearchParams();
@@ -215,6 +230,7 @@ export function registerTaskTools(server: McpServer) {
       if (due_after) params.set('due_after', due_after);
       if (created_after) params.set('created_after', created_after);
       if (created_before) params.set('created_before', created_before);
+      if (spoken_only) params.set('spoken', 'true');
       if (sort_by) params.set('sort_by', sort_by);
       if (limit !== undefined) params.set('limit', String(limit));
       if (offset !== undefined) params.set('offset', String(offset));
@@ -235,7 +251,8 @@ export function registerTaskTools(server: McpServer) {
                 const created = showCreated
                   ? ` · created ${new Date(t.createdAt).toLocaleDateString()}`
                   : '';
-                return `- ${formatTask(t)} [${t.id}]${created}`;
+                const heard = heardNote(t);
+                return `- ${formatTask(t)} [${t.id}]${created}${heard ? ` · ${heard}` : ''}`;
               })
               .join('\n');
 
