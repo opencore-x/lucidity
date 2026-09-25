@@ -151,3 +151,57 @@ export function describeLocalStep(step: LocalCommandStep): string {
   if (step.kind === 'open') return `Opening “${step.item.title}”.`;
   return `Opening ${COMMAND_DESTINATIONS.find((d) => d.key === step.destination)?.label ?? step.destination}.`;
 }
+
+/**
+ * Instructions that are certainly a new task: "add", "create", "capture", "remind me to", "new
+ * task". Stricter than the words Jev is offered, since here nothing checks the guess: a bare
+ * "new" would turn "new york trip" into "york trip".
+ */
+const ADD_LEAD = new RegExp(
+  '^(?:(?:add|create|capture|jot down|note down)(?: (?:a|an))?(?: new)?(?: (?:task|to-?do|item|reminder))?' +
+    '(?: (?:called|named|titled|saying|that says|to))?' +
+    '|new (?:task|to-?do|reminder)(?: (?:called|named|titled|to))?' +
+    '|(?:make|set) (?:a|an) (?:task|to-?do|reminder)(?: (?:called|named|titled|to))?' +
+    '|remind me to|remember to)(?=\\s|$)\\s*[:,\\-–]?\\s*',
+  'i',
+);
+const NOT_A_TASK = /^(?:add|create|make|new|set up)\s+(?:(?:a|an)\s+)?(?:new\s+)?(?:project|milestone|note|habit|journal)\b/i;
+
+/**
+ * The words of a new task when the instruction is certainly one ("add buy milk tomorrow" gives
+ * "buy milk tomorrow"), an empty string when it names no task at all ("add a new task"), and null
+ * when it isn't an add.
+ */
+export function addedTaskWords(text: string): string | null {
+  const said = normalizeInstruction(text).replace(/\s+/g, ' ');
+  if (NOT_A_TASK.test(said)) return null;
+  const lead = ADD_LEAD.exec(said);
+  return lead ? said.slice(lead[0].length).trim() : null;
+}
+
+const PLACE_WORDS = new Set(['to', 'in', 'into', 'on', 'under', 'for']);
+
+/**
+ * A project named at the end of a new task, the way it is said rather than typed: "buy milk to the
+ * shopping list", "fix login in Lucidity", "call the bank for the finance project". Returns the
+ * words without it. Null when no project matches, or when two do.
+ */
+export function spokenProject(
+  words: string,
+  projects: readonly LocalCommandTarget[],
+): { projectId: string; projectName: string; words: string } | null {
+  const parts = words.trim().split(/\s+/);
+  const names = projects.map((p) => ({ p, name: key(fold(p.name)) }));
+  // Longest first, so "to the shopping list" wins over "list".
+  for (let i = 1; i < parts.length - 1; i++) {
+    if (!PLACE_WORDS.has(fold(parts[i]!))) continue;
+    const said = key(fold(parts.slice(i + 1).join(' ')));
+    const forms = new Set([said, otherNumber(said)]);
+    const bare = said.replace(/ (?:project|list)$/, '');
+    if (bare !== said) [bare, otherNumber(bare)].forEach((f) => forms.add(f));
+    const found = [...new Map(names.filter((n) => forms.has(n.name)).map((n) => [n.p.id, n.p])).values()];
+    if (found.length > 1) return null;
+    if (found.length === 1) return { projectId: found[0]!.id, projectName: found[0]!.name, words: parts.slice(0, i).join(' ') };
+  }
+  return null;
+}
