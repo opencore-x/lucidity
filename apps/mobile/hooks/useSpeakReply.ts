@@ -91,9 +91,7 @@ export function useSpeakReply(opts: {
    * reasons. Kokoro runs model inference per sentence, so plain `speak()` meant the caption fired
    * seconds before any audio existed — the text ran ahead of the voice. Awaiting the clip and
    * setting `utterance` immediately before `play()` puts them together. And synthesising the NEXT
-   * sentence while the current one plays removes the multi-second gap that otherwise falls between
-   * every sentence, which is exactly what `TtsEngine.synthesize` was added for — `speaker.ts` has
-   * always used it; this path never did.
+   * sentence while the current one plays removes the gap that otherwise falls between sentences.
    */
   const pump = React.useCallback(() => {
     if (runningRef.current) return;
@@ -118,24 +116,27 @@ export function useSpeakReply(opts: {
                 }),
             });
 
+      // The sentence after the one playing, already synthesizing (see speaker.ts speakChunks for
+      // why this is safe now and wasn't thought to be before).
+      const take = () => {
+        const text = queueRef.current.shift();
+        return text == null ? null : { text, clip: synth(text) };
+      };
+      let ahead: ReturnType<typeof take> = null;
       try {
         for (;;) {
-          const text = queueRef.current.shift();
-          if (text == null) break;
+          const current = ahead ?? take();
+          ahead = null;
+          if (!current) break;
           if (!runningRef.current) break;
 
-          // Serial, NOT prefetched: on this executorch + audio-api stack, synthesizing the next
-          // sentence while the current one plays makes Kokoro's forward() fail instantly and drop
-          // that sentence (proven via the voice diagnostics — see speaker.ts speakChunks). So synth
-          // and playback must not overlap: synthesize this sentence, then play it. The cost is a
-          // synth-length gap between sentences; the `preparing` flag covers it in the overlay.
-          setPreparing(true);
-          const clip = await synth(text);
+          const clip = await current.clip;
           if (!runningRef.current) break; // stopped while we were synthesising
+          ahead = take();
 
           setSpeaking(true);
           setPreparing(false);
-          setUtterance(text);
+          setUtterance(current.text);
           setReplySpeaking(true, () => stopRef.current());
           await clip.play();
           if (!runningRef.current) break;

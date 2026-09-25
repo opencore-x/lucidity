@@ -64,16 +64,15 @@ interface CaptureSink {
 }
 
 /**
- * The one speak loop, shared by `speakAloud` and `speakAndDiagnose`. SERIAL by necessity: each
- * sentence is fully synthesized, THEN played, never overlapping the two.
+ * The one speak loop, shared by `speakAloud` and `speakAndDiagnose`. Each sentence plays while the
+ * next one is synthesized, so Kokoro's per-sentence synth time no longer lands as a pause between
+ * sentences.
  *
- * We used to pipeline — synthesize the next sentence while the current one played — to hide Kokoro's
- * multi-second per-sentence synth latency. The voice diagnostics proved that's unworkable on this
- * executorch + react-native-audio-api stack: calling `forward()` while a clip is playing makes the
- * synth fail instantly (returns in <100ms with no audio) and the sentence is silently dropped. A
- * capture showed it plainly — a sentence failed exactly when the previous one had real audio
- * playing (ok, fail, ok, fail, ok). So synth and playback must not overlap. The cost is a
- * synth-length gap between sentences; shorter chunks keep it small (see `chunk`).
+ * This loop was fully serial until 2026-09-26, on a diagnosis that turned out wrong: a voice-diag
+ * capture showed every other sentence failing (ok, fail, ok, fail) and it was blamed on
+ * synthesizing while a clip played. The failures were executorch's hook refusing a pass started
+ * before it re-rendered after the previous one. Every pass now waits its turn in `oneAtATime`, and
+ * a pass during playback measured fine (753ms during a 3.8s clip, real model, simulator).
  *
  * When `capture` is set it reports each chunk's waveform + synth time (the diagnostics path); the
  * loop is otherwise identical, so a Speak & Diagnose runs the same code a plain Speak runs.
@@ -96,12 +95,11 @@ async function speakChunks(
     return;
   }
   const synth = engine.synthesize.bind(engine);
-  for (let i = 0; i < chunks.length; i++) {
-    if (myToken !== token) return; // superseded or stopped
+  const start = (i: number) => {
     const cap = { wave: null as Float32Array | null, failed: false };
     const t0 = Date.now();
-    const clip = await synth(
-      chunks[i],
+    const clip = synth(
+      chunks[i]!,
       capture
         ? {
             ...opts,
@@ -114,9 +112,16 @@ async function speakChunks(
           }
         : opts
     );
-    const synthMs = Date.now() - t0;
+    return clip.then((c) => ({ clip: c, cap, synthMs: Date.now() - t0 }));
+  };
+  let next = start(0);
+  for (let i = 0; i < chunks.length; i++) {
+    if (myToken !== token) return; // superseded or stopped
+    const { clip, cap, synthMs } = await next;
     if (myToken !== token) return;
-    capture?.onChunk(i, chunks[i], cap.wave, !cap.failed && cap.wave != null, synthMs);
+    // The next sentence starts synthesizing now and is ready, or nearly, when this one ends.
+    if (i + 1 < chunks.length) next = start(i + 1);
+    capture?.onChunk(i, chunks[i]!, cap.wave, !cap.failed && cap.wave != null, synthMs);
     await clip.play();
   }
 }
