@@ -329,12 +329,15 @@ export function ActPill() {
             </Glass>
           </Animated.View>
         ) : null}
-        {choices.length > 0 || offerLucid ? (
+        {choices.length > 0 || offerLucid || (chatMode && chat.failed) ? (
           <Animated.View layout={LinearTransition} style={styles.choices} pointerEvents="box-none">
             {choices.map((c, i) => (
               <Chip key={`${i}-${c.label}`} label={c.label} color={colors.foreground} onPress={() => choose(c.step)} />
             ))}
-            {offerLucid && heard ? (
+            {chatMode && chat.failed ? (
+            <Chip label={chat.switchLabel} color={colors.foreground} onPress={chat.switchProvider} />
+          ) : null}
+          {offerLucid && heard ? (
               <Chip label="Chat with Lucid instead" color={colors.foreground} onPress={askLucid} />
             ) : null}
           </Animated.View>
