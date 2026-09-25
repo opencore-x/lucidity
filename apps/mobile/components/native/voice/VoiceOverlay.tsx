@@ -572,7 +572,7 @@ function ModeToggle({ onAct, scheme }: { onAct: () => void; scheme: 'light' | 'd
             if (v === 'act') onAct();
           }}
           modifiers={[pickerStyle('segmented')]}>
-          <Text modifiers={[tag('ask')]}>Talk</Text>
+          <Text modifiers={[tag('ask')]}>Chat</Text>
           <Text modifiers={[tag('act')]}>Act</Text>
         </Picker>
       </Host>
