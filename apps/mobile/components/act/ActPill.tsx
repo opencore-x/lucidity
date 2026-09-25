@@ -1,0 +1,223 @@
+import * as React from 'react';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import Animated, { FadeInDown, FadeOutDown, LinearTransition } from 'react-native-reanimated';
+import { X } from 'lucide-react-native';
+import type { CommandExecutableStep, Task } from '@lucidity/shared';
+import GlassMaterial from '@/components/tabbar/GlassMaterial';
+import { ThinkingOrb, type OrbState } from '@/components/native/thinking-orb';
+import { useToastPlacement } from '@/components/toastPlacement';
+import { useActCommands } from '@/hooks/useActCommands';
+import { useColorScheme } from '@/hooks/useColorScheme';
+import { useVoiceInput } from '@/hooks/useVoiceInput';
+import { COLORS } from '@/lib/theme';
+import { speakAloud, stopAloud } from '@/lib/voice/tts/speaker';
+import { useActStore } from '@/stores/actStore';
+import { useEnvStore } from '@/stores/envStore';
+import { useSheetStore } from '@/stores/sheetStore';
+import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
+
+/** How long a finished result stays up when there's nothing left to choose. */
+const HIDE_AFTER_MS = 6000;
+const PILL_HEIGHT = 44;
+
+/** The end of a long line, which is the part that just changed. */
+const tail = (text: string, max = 44) => (text.length > max ? `…${text.slice(-max)}` : text);
+
+/**
+ * The Act pill: what the Lucid button opens when it's set to Act.
+ *
+ * The voice overlay covers the bottom third of the screen, which is fine for a conversation and
+ * wrong for "go to projects and open the first task": the whole point is watching the app move.
+ * So Act is a capsule the size of a toast, sitting where the toast sits, with the thinking orb
+ * for its state and one line for what it heard or did. Nothing else on screen is covered or
+ * blocked; the container passes every touch through except the pill's own.
+ *
+ * Plain React Native rather than SwiftUI, like the tab bar it sits on, so one file serves both
+ * platforms and the orb (Skia) needs no bridge.
+ */
+export function ActPill() {
+  const active = useActStore((s) => s.active);
+  const presses = useActStore((s) => s.presses);
+  const press = useActStore((s) => s.press);
+  const close = useActStore((s) => s.close);
+  const voiceMode = useEnvStore((s) => s.voiceMode);
+  const kokoroEnabled = useEnvStore((s) => s.kokoroEnabled);
+  const setVoiceTarget = useEnvStore((s) => s.setVoiceTarget);
+  const overlayOpen = useVoiceOverlayStore((s) => s.voiceOpen);
+  const openTaskSheet = useSheetStore((s) => s.openSheet);
+  const { colorScheme } = useColorScheme();
+  const colors = COLORS[colorScheme === 'dark' ? 'dark' : 'light'];
+  const { bottom, leading } = useToastPlacement();
+  const { width } = useWindowDimensions();
+  const [heard, setHeard] = React.useState('');
+
+  const openTask = React.useCallback(
+    (task: Task) => {
+      close();
+      openTaskSheet(task);
+    },
+    [close, openTaskSheet]
+  );
+  const act = useActCommands({ onOpenTask: openTask });
+  const { run, reset, choose, undo } = act;
+  const voice = useVoiceInput({
+    enabled: voiceMode,
+    onFinal: (text) => {
+      setHeard(text);
+      run(text);
+    },
+    onRecordingStart: () => {
+      void stopAloud();
+      reset();
+    },
+  });
+  const { open: sessionOpen, openSession, closeSession, toggle } = voice;
+
+  // Each press of the Lucid button: open the mic the first time, then send or listen again.
+  const handled = React.useRef(presses);
+  React.useEffect(() => {
+    if (presses === handled.current) return;
+    handled.current = presses;
+    if (sessionOpen) toggle();
+    else openSession();
+  }, [presses, sessionOpen, toggle, openSession]);
+
+  React.useEffect(() => {
+    if (!active) closeSession();
+  }, [active, closeSession]);
+  // The overlay and the pill share one microphone, so opening one closes the other.
+  React.useEffect(() => {
+    if (overlayOpen) close();
+  }, [overlayOpen, close]);
+
+  const { status, step, reply, canUndo } = act.state;
+  const finished = status === 'done' || status === 'error';
+  React.useEffect(() => {
+    if (active && finished && reply && kokoroEnabled) void speakAloud(reply);
+  }, [active, finished, reply, kokoroEnabled]);
+
+  const choices: { label: string; step: CommandExecutableStep }[] =
+    step?.kind === 'clarify'
+      ? step.options
+      : step?.kind === 'list'
+        ? step.tasks.slice(0, 4).map((t) => ({
+            label: t.due ? `${t.title} · ${t.due}` : t.title,
+            step: { kind: 'open', item: { kind: 'task', id: t.id, title: t.title } },
+          }))
+        : [];
+  const offerLucid = finished && (status === 'error' || step?.kind === 'lucid' || step?.kind === 'unclear');
+  const busy = voice.opening || voice.recording || voice.stopping || status === 'thinking';
+
+  // A result with nothing left to decide clears itself; one with choices waits for a tap.
+  React.useEffect(() => {
+    if (!active || busy || choices.length > 0 || offerLucid) return;
+    const timer = setTimeout(close, HIDE_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [active, busy, choices.length, offerLucid, status, reply, close]);
+
+  if (!active) return null;
+
+  const orb: OrbState = voice.recording ? 'listening' : 'working';
+  const label = voice.opening
+    ? 'Getting ready…'
+    : voice.recording
+      ? voice.partial
+        ? tail(voice.partial)
+        : 'Listening…'
+      : voice.stopping
+        ? 'Transcribing…'
+        : status === 'thinking'
+          ? act.state.heard
+            ? tail(act.state.heard)
+            : 'Working…'
+          : (reply ?? 'Tap to speak');
+
+  const askLucid = () => useVoiceOverlayStore.getState().handOff(heard);
+  const switchToAsk = () => {
+    setVoiceTarget('ask');
+    close();
+    // The mic needs a moment to come free before the overlay opens its own capture.
+    setTimeout(() => useVoiceOverlayStore.getState().openVoice(), 300);
+  };
+
+  return (
+    <Animated.View
+      pointerEvents="box-none"
+      entering={FadeInDown.duration(220)}
+      exiting={FadeOutDown.duration(180)}
+      style={[styles.container, { bottom: bottom + 8, left: 16 + leading, right: 16 }]}>
+      {choices.length > 0 || offerLucid ? (
+        <Animated.View layout={LinearTransition} style={styles.choices} pointerEvents="box-none">
+          {choices.map((c, i) => (
+            <Chip key={`${i}-${c.label}`} label={c.label} color={colors.foreground} onPress={() => choose(c.step)} />
+          ))}
+          {offerLucid && heard ? (
+            <Chip label="Ask Lucid instead" color={colors.foreground} onPress={askLucid} />
+          ) : null}
+        </Animated.View>
+      ) : null}
+      <Animated.View layout={LinearTransition}>
+        <GlassMaterial borderRadius={PILL_HEIGHT / 2} style={{ maxWidth: width - 32 - leading }}>
+          <View style={styles.pill}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={voice.recording ? 'Send' : 'Speak'}
+              onPress={press}
+              style={styles.body}>
+              <ThinkingOrb state={orb} size={20} paused={!busy} />
+              <Text numberOfLines={2} style={[styles.label, { color: colors.foreground }]}>
+                {label}
+              </Text>
+            </Pressable>
+            {finished && canUndo ? (
+              <Pressable accessibilityRole="button" onPress={undo} hitSlop={8}>
+                <Text style={[styles.action, { color: colors.foreground }]}>Undo</Text>
+              </Pressable>
+            ) : !busy || voice.recording ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Talk with Lucid instead"
+                onPress={switchToAsk}
+                hitSlop={8}>
+                <Text style={[styles.action, { color: colors.mutedForeground }]}>Ask</Text>
+              </Pressable>
+            ) : null}
+            <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={close} hitSlop={10}>
+              <X size={16} color={colors.mutedForeground} strokeWidth={2.5} />
+            </Pressable>
+          </View>
+        </GlassMaterial>
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
+function Chip({ label, color, onPress }: { label: string; color: string; onPress: () => void }) {
+  return (
+    <GlassMaterial borderRadius={18}>
+      <Pressable accessibilityRole="button" onPress={onPress} style={styles.chip}>
+        <Text numberOfLines={1} style={[styles.chipLabel, { color }]}>
+          {label}
+        </Text>
+      </Pressable>
+    </GlassMaterial>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { position: 'absolute', alignItems: 'center', gap: 8 },
+  choices: { alignItems: 'center', gap: 6, maxWidth: '100%' },
+  pill: {
+    minHeight: PILL_HEIGHT,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 12,
+    paddingRight: 14,
+    gap: 12,
+  },
+  body: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10 },
+  label: { flexShrink: 1, fontSize: 15 },
+  action: { fontSize: 15, fontWeight: '600' },
+  chip: { paddingHorizontal: 16, paddingVertical: 9 },
+  chipLabel: { fontSize: 15, fontWeight: '500', maxWidth: 300 },
+});

@@ -7,6 +7,7 @@ import Constants from 'expo-constants';
 import { ThemeProvider } from 'expo-router/react-navigation';
 import { PortalHost } from '@rn-primitives/portal';
 import { Toast } from '@/components/Toast';
+import { ActPill } from '@/components/act/ActPill';
 import { UpdateToast } from '@/components/UpdateToast';
 import { DevBadge } from '@/components/DevBadge';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
@@ -257,6 +258,9 @@ function Routes() {
       {isSignedIn && <GlobalProjectSheet />}
       {isSignedIn && <GlobalRequestSheet />}
       {isSignedIn && <GlobalModelSheet />}
+      {/* Above every screen, pushed ones included, so it stays up while an instruction
+          navigates. It covers nothing but itself. */}
+      {isSignedIn && <ActPill />}
     </>
   );
   return isSignedIn ? (

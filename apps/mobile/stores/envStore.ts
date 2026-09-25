@@ -65,6 +65,11 @@ interface EnvState {
   kokoroVoice: string;
   /** Selected downloadable on-device STT model id (#295/#296), or null for the Apple default. */
   sttModelId: string | null;
+  /**
+   * What the Lucid button does. `ask` opens the voice overlay and talks to Lucid on your computer;
+   * `act` opens the small Act pill, which carries out quick instructions in the app itself.
+   */
+  voiceTarget: 'ask' | 'act';
   setDefaultWorkspaceMode: (defaultWorkspaceMode: WorkspaceMode) => void;
   setVoiceMode: (voiceMode: boolean) => void;
   setVoiceHintSeen: (voiceHintSeen: boolean) => void;
@@ -73,6 +78,7 @@ interface EnvState {
   setKokoroEnabled: (kokoroEnabled: boolean) => void;
   setKokoroVoice: (kokoroVoice: string) => void;
   setSttModelId: (sttModelId: string | null) => void;
+  setVoiceTarget: (voiceTarget: 'ask' | 'act') => void;
   /** The base URL for the API client. Fixed by the build; kept as a function so the
    *  many existing call sites don't have to change shape. */
   apiUrl: () => string;
@@ -103,6 +109,7 @@ export const useEnvStore = create<EnvState>()(
       kokoroEnabled: false,
       kokoroVoice: 'heart',
       sttModelId: null,
+      voiceTarget: 'ask',
       setDefaultWorkspaceMode: (defaultWorkspaceMode) => set({ defaultWorkspaceMode }),
       setVoiceMode: (voiceMode) => set({ voiceMode }),
       setVoiceHintSeen: (voiceHintSeen) => set({ voiceHintSeen }),
@@ -111,6 +118,7 @@ export const useEnvStore = create<EnvState>()(
       setKokoroEnabled: (kokoroEnabled) => set({ kokoroEnabled }),
       setKokoroVoice: (kokoroVoice) => set({ kokoroVoice }),
       setSttModelId: (sttModelId) => set({ sttModelId }),
+      setVoiceTarget: (voiceTarget) => set({ voiceTarget }),
       apiUrl: () => API_URL,
     }),
     {
@@ -155,6 +163,7 @@ export const useEnvStore = create<EnvState>()(
         kokoroEnabled: state.kokoroEnabled,
         kokoroVoice: state.kokoroVoice,
         sttModelId: state.sttModelId,
+        voiceTarget: state.voiceTarget,
       }),
     }
   )
