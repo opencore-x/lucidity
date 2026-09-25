@@ -1,5 +1,7 @@
 import * as React from 'react';
 import {
+  Alert,
+  Linking,
   Pressable,
   StyleSheet,
   Switch,
@@ -8,6 +10,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { MenuView, type MenuAction, type MenuComponentRef } from '@expo/ui/community/menu';
 
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { ANDROID_ACCENT, SURFACES } from '@/lib/androidTheme';
@@ -18,20 +21,28 @@ import { useVoicePreview } from '@/hooks/useVoicePreview';
 import {
   rateTag,
   rateValue,
-  ANDROID_ENGINE_DETAIL,
   ANDROID_ENGINE_LABEL,
-  ANDROID_LUCID_VOICE_FOOTER,
   ANDROID_RECOGNITION_FOOTER,
-  ANDROID_VOICE_ROW_DETAIL,
-  ANDROID_VOICE_ROW_LABEL,
+  ANDROID_TTS_SETTINGS_PATH,
+  ANDROID_VOICE_FOOTER,
+  ANDROID_VOICE_VALUE,
+  SPOKEN_REPLIES_FOOTER,
   TALK_FOOTER,
 } from './voiceSettings';
 
 /**
  * Android uses the phone's speech recognition and text-to-speech engines, so it needs no
- * download management. Keep the dictation, preview, and speed controls native to Android.
- * The shared accent prop is replaced by the Android palette below.
+ * download management. The rows follow the iOS screen (setting on the left, current value on
+ * the right) so the two read the same, and the voice itself is chosen in Android's own
+ * text-to-speech settings, which the Voice row opens. The shared accent prop is replaced by the
+ * Android palette below.
  */
+
+const SPEEDS = [
+  { id: 'slow', label: 'Slow' },
+  { id: 'normal', label: 'Normal' },
+  { id: 'fast', label: 'Fast' },
+];
 
 type Scheme = 'dark' | 'light';
 
@@ -87,73 +98,80 @@ function Row({
   );
 }
 
-/** A two-line row that states a fact rather than offering a choice: what the engine is, and
- *  where it runs. No radio, because one option is not a selection. */
-function InfoRow({
+/** A setting with its current value on the right. Pressable only when there is something to
+ *  open, and then the trailing icon says what kind of thing. */
+function ValueRow({
   label,
-  detail,
+  value,
+  icon,
+  onPress,
   scheme,
-  trailing,
 }: {
   label: string;
-  detail: string;
+  value: string;
+  icon?: string;
+  onPress?: () => void;
   scheme: Scheme;
-  trailing?: React.ReactNode;
 }) {
   const s = SURFACES[scheme];
   return (
-    <Row>
-      <View style={styles.rowText}>
-        <Text style={[styles.rowLabel, { color: s.foreground }]}>{label}</Text>
-        <Text style={[styles.rowDetail, { color: s.muted }]}>{detail}</Text>
-      </View>
-      {trailing}
+    <Row onPress={onPress}>
+      <Text style={[styles.rowLabel, styles.rowText, { color: s.foreground }]}>{label}</Text>
+      <Text style={[styles.rowValue, { color: s.muted }]} numberOfLines={1}>
+        {value}
+      </Text>
+      {icon ? <SfIcon name={icon} size={18} color={s.muted} /> : null}
     </Row>
   );
 }
 
-/** Material 3 segmented buttons. The live segment takes a tonal fill and a tick rather than the
- *  accent, so the label keeps the ordinary foreground colour in both schemes. An accent fill on
- *  a greyscale palette is white or black, and nothing readable sits on both. */
-function Segmented({
-  options,
+/**
+ * Speaking speed as a Material dropdown, the chosen speed ticked.
+ *
+ * The menu hangs off a 1x1 anchor rather than wrapping the row, for the reason `TaskRow.android`
+ * spells out: `MenuView` re-hosts its trigger inside Compose and sizes it from the RN content, so a
+ * full-width row inside it is measuring against itself. The anchor sits at the value's end of the
+ * row so the menu opens under the value.
+ */
+function SpeedRow({
   value,
   onChange,
   scheme,
 }: {
-  options: { id: string; label: string }[];
   value: string;
   onChange: (v: string) => void;
   scheme: Scheme;
 }) {
-  const s = SURFACES[scheme];
-  const selectedBg = scheme === 'dark' ? '#FFFFFF1F' : '#00000014';
+  const menuRef = React.useRef<MenuComponentRef>(null);
+  const actions = React.useMemo<MenuAction[]>(
+    () => SPEEDS.map((o) => ({ id: o.id, title: o.label, state: o.id === value ? 'on' : 'off' })),
+    [value]
+  );
   return (
-    <View style={[styles.segmented, { borderColor: s.outline }]}>
-      {options.map((o, i) => {
-        const active = o.id === value;
-        return (
-          <Pressable
-            key={o.id}
-            onPress={() => onChange(o.id)}
-            accessibilityRole="button"
-            accessibilityState={{ selected: active }}
-            android_ripple={{ color: '#8E8E9333' }}
-            style={[
-              styles.segment,
-              i > 0
-                ? { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: s.outline }
-                : null,
-              active ? { backgroundColor: selectedBg } : null,
-            ]}>
-            {active ? <SfIcon name="checkmark" size={13} color={s.foreground} /> : null}
-            <Text style={[styles.segmentLabel, { color: s.foreground }]} numberOfLines={1}>
-              {o.label}
-            </Text>
-          </Pressable>
-        );
-      })}
+    <View>
+      {/* Before the row, so the row paints over it and the anchor never takes a touch. */}
+      <MenuView
+        ref={menuRef}
+        actions={actions}
+        onPressAction={({ nativeEvent }) => onChange(nativeEvent.event)}
+        style={styles.menuAnchor}>
+        <View style={styles.menuAnchorDot} />
+      </MenuView>
+      <ValueRow
+        label="Speaking speed"
+        value={SPEEDS.find((o) => o.id === value)?.label ?? 'Normal'}
+        icon="chevron.down"
+        onPress={() => menuRef.current?.show()}
+        scheme={scheme}
+      />
     </View>
+  );
+}
+
+/** Not a public `Settings` constant, so a phone whose Settings app doesn't answer it gets the path. */
+function openTtsSettings() {
+  Linking.sendIntent('com.android.settings.TTS_SETTINGS').catch(() =>
+    Alert.alert('Couldn’t open voice settings', `Find it in ${ANDROID_TTS_SETTINGS_PATH}.`)
   );
 }
 
@@ -187,13 +205,26 @@ export function VoiceSettingsSection(_props: { accent: string }) {
             thumbColor={voiceMode ? s.card : s.background}
           />
         </Row>
-        <InfoRow label={ANDROID_ENGINE_LABEL} detail={ANDROID_ENGINE_DETAIL} scheme={scheme} />
+        <ValueRow label="Recognition" value={ANDROID_ENGINE_LABEL} scheme={scheme} />
       </Group>
 
-      <Group title="Spoken replies" footer={ANDROID_LUCID_VOICE_FOOTER} scheme={scheme}>
-        <InfoRow
-          label={ANDROID_VOICE_ROW_LABEL}
-          detail={ANDROID_VOICE_ROW_DETAIL}
+      <Group
+        title="Spoken replies"
+        footer={`${SPOKEN_REPLIES_FOOTER} ${ANDROID_VOICE_FOOTER}`}
+        scheme={scheme}>
+        <ValueRow
+          label="Voice"
+          value={ANDROID_VOICE_VALUE}
+          icon="arrow.up.right"
+          onPress={openTtsSettings}
+          scheme={scheme}
+        />
+        <SpeedRow
+          value={rateTag(speechRate)}
+          onChange={(v) => {
+            preview.stop();
+            setSpeechRate(rateValue(v));
+          }}
           scheme={scheme}
         />
         <Row onPress={() => void preview.toggle()}>
@@ -205,24 +236,6 @@ export function VoiceSettingsSection(_props: { accent: string }) {
           <Text style={[styles.rowLabel, { color: s.foreground }]}>
             {preview.playing ? 'Stop preview' : 'Preview voice'}
           </Text>
-        </Row>
-        {/* Wider than the row above it, so the segments get their own line rather than squeezing
-            three labels into whatever the label leaves over. */}
-        <Row style={styles.stackedRow}>
-          <Text style={[styles.rowLabel, { color: s.foreground }]}>Speaking speed</Text>
-          <Segmented
-            options={[
-              { id: 'slow', label: 'Slow' },
-              { id: 'normal', label: 'Normal' },
-              { id: 'fast', label: 'Fast' },
-            ]}
-            value={rateTag(speechRate)}
-            onChange={(v) => {
-              preview.stop();
-              setSpeechRate(rateValue(v));
-            }}
-            scheme={scheme}
-          />
         </Row>
       </Group>
     </>
@@ -249,24 +262,9 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     minHeight: 56,
   },
-  // The Speed row puts its label above the segments rather than beside them.
-  stackedRow: { flexDirection: 'column', alignItems: 'stretch', gap: 10 },
   rowText: { flex: 1, gap: 1 },
   rowLabel: { fontSize: 16 },
-  rowDetail: { fontSize: 13, marginTop: 3 },
-  segmented: {
-    flexDirection: 'row',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 100,
-    overflow: 'hidden',
-  },
-  segment: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 8,
-  },
-  segmentLabel: { fontSize: 14, fontWeight: '600' },
+  rowValue: { fontSize: 16, flexShrink: 1 },
+  menuAnchor: { position: 'absolute', right: 16, bottom: 0, width: 1, height: 1 },
+  menuAnchorDot: { width: 1, height: 1 },
 });

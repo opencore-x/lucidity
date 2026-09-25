@@ -46,6 +46,7 @@ export function useCompilePhase(progress: number | undefined): boolean {
 }
 
 export const TALK_FOOTER = 'Tap the microphone, speak, then tap again to send.';
+export const SPOKEN_REPLIES_FOOTER = 'Used for voice conversations and Speak in a reply’s menu.';
 
 /**
  * The Android half of the two sections above.
@@ -53,17 +54,15 @@ export const TALK_FOOTER = 'Tap the microphone, speak, then tap again to send.';
  * Separate constants rather than a `Platform.select`, because these are not translations of the
  * iOS copy: they describe different engines with different privacy stories, and writing them as
  * one string with two halves is how a screen ends up claiming something that is only true on the
- * platform whoever edited it was looking at. The engine names below are the ones Android
- * settings uses, so somebody can go and find them.
+ * platform whoever edited it was looking at. The settings path below is the one Android uses, so
+ * somebody can go and find it when the shortcut to it fails.
  */
-export const ANDROID_ENGINE_LABEL = 'Android (built in)';
-export const ANDROID_ENGINE_DETAIL = 'Ready to use · no download needed';
+export const ANDROID_ENGINE_LABEL = 'Android · Built-in';
 export const ANDROID_RECOGNITION_FOOTER =
   'Uses your phone’s speech recognition. An offline language pack keeps recognition on your device; otherwise it may use the internet.';
-export const ANDROID_LUCID_VOICE_FOOTER =
-  'Change the voice in Android Settings → Accessibility → Text-to-speech output.';
-export const ANDROID_VOICE_ROW_LABEL = 'Device voice';
-export const ANDROID_VOICE_ROW_DETAIL = 'Ready to use · no download needed';
+export const ANDROID_VOICE_VALUE = 'System default';
+export const ANDROID_VOICE_FOOTER = 'Tap Voice to change it in Android’s text-to-speech settings.';
+export const ANDROID_TTS_SETTINGS_PATH = 'Settings → Accessibility → Text-to-speech output';
 
 export const PREVIEW_LINE = "Hi, I'm Lucid. This is how I sound.";
 
