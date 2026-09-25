@@ -5,6 +5,9 @@ import * as path from 'path';
 import { version } from './package.json';
 import aurora from './assets/aurora.json';
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { gitSource } = require('./scripts/gitSource.cjs');
+
 const APP_ENV = process.env.APP_ENV || 'development';
 
 const envFile = APP_ENV === 'production' ? '.env.production' : '.env';
@@ -236,6 +239,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     notesStorage: iCloudVaultEnabled ? 'icloud' : 'local',
     clerkPublishableKey,
     apiUrl: process.env.EXPO_PUBLIC_API_URL,
+    // The branch and commit a release build or OTA update was made from, shown in Settings.
+    source: gitSource(__dirname),
     // Written by hand because `eas init` cannot edit a dynamic config. Every EAS command resolves
     // the project through this, so a build or an update with it missing targets nothing.
     eas: { projectId: 'cd406c63-77b9-4afb-ae66-866595e8482e' },

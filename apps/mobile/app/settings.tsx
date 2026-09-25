@@ -260,6 +260,13 @@ export default function SettingsScreen() {
             <Spacer />
             <Text modifiers={[foregroundStyle(MUTED_GRAY)]}>{running.update}</Text>
           </HStack>
+          {running.source ? (
+            <HStack>
+              <Text modifiers={[foregroundStyle(MUTED_GRAY)]}>Commit</Text>
+              <Spacer />
+              <Text modifiers={[foregroundStyle(MUTED_GRAY)]}>{running.source}</Text>
+            </HStack>
+          ) : null}
         </Section>
       </List>
     </Host>

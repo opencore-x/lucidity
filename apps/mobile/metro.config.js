@@ -1,6 +1,7 @@
 const path = require('path');
 
 const { getDefaultConfig } = require('expo/metro-config');
+const { gitSource } = require('./scripts/gitSource.cjs');
 
 const config = getDefaultConfig(__dirname);
 
@@ -30,6 +31,20 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     return { type: 'sourceFile', filePath: SWIFT_UI_SHIM };
   }
   return (upstreamResolve ?? context.resolveRequest)(context, moduleName, platform);
+};
+
+// Settings asks the Metro that served its bundle which branch and commit that checkout is on. A dev
+// build's own config is from its last native build, so without this a phone running another
+// worktree's JavaScript looks exactly like one running yours (lib/appVersion.ts).
+const upstreamMiddleware = config.server.enhanceMiddleware;
+
+config.server.enhanceMiddleware = (middleware, server) => {
+  const next = upstreamMiddleware ? upstreamMiddleware(middleware, server) : middleware;
+  return (req, res, fallthrough) => {
+    if (req.url !== '/lucidity/source') return next(req, res, fallthrough);
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(gitSource(__dirname)));
+  };
 };
 
 module.exports = config;
