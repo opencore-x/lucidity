@@ -334,6 +334,15 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           }
           router.navigate(PLACE_ROUTES[step.destination] as Href);
           return { arrive: SCREEN_OF[step.destination] };
+        case 'back': {
+          // Out of the task sheet first, a level at a time, then back a screen.
+          const sheet = useSheetStore.getState();
+          if (sheet.isPresented) {
+            if (sheet.canGoBack()) sheet.goBack();
+            else sheet.closeSheet();
+          } else if (router.canGoBack()) router.back();
+          return {};
+        }
         case 'open': {
           if (step.item.kind === 'task') {
             onOpenTask(await loadTask(step.item.id));
@@ -611,6 +620,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
 function describe(step: CommandExecutableStep): string {
   switch (step.kind) {
     case 'navigate': return 'Done.';
+    case 'back': return 'Going back.';
     case 'open': return `Opening “${step.item.title}”.`;
     case 'create_task': return `Added “${step.title}”.`;
     case 'create_project': return `Created the project “${step.name}”.`;

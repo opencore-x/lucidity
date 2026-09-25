@@ -22,7 +22,7 @@ export interface LocalCommandContext {
   /** For "Neucleosoft procurement": places each organization has its own of. */
   organizations?: readonly LocalCommandTarget[];
 }
-export type LocalCommandStep = Extract<CommandExecutableStep, { kind: 'navigate' | 'open' }>;
+export type LocalCommandStep = Extract<CommandExecutableStep, { kind: 'navigate' | 'open' | 'back' }>;
 
 /**
  * What people call each screen besides its label. Matched after `key()`, so no "my", "the" or
@@ -143,9 +143,12 @@ function named(context: LocalCommandContext, name: string, only?: 'project' | 'm
   return [...pick(context.projects, 'project'), ...pick(context.milestones, 'milestone')];
 }
 
+const BACK = /^(?:(?:please )?(?:go|take me|bring me|get me|navigate|head) )?back(?: (?:to )?(?:the )?(?:previous|last) (?:screen|page|one))?$|^(?:go |take me )?(?:to )?(?:the )?previous (?:screen|page)$/;
+
 /** One clause, carried out on the phone if it is certainly a place or a name. Null means ask Jev. */
 export function resolveLocalCommand(text: string, context: LocalCommandContext): LocalCommandStep | null {
   let said = fold(normalizeInstruction(text));
+  if (BACK.test(said.replace(TRAILING, '').trim())) return { kind: 'back' };
   const lead = LEAD.exec(said);
   if (lead) said = said.slice(lead[0].length);
   said = said.replace(TRAILING, '').trim();
@@ -234,6 +237,7 @@ export function organizationFor(
 
 /** The reply for a step done on the phone, worded as the API words it. */
 export function describeLocalStep(step: LocalCommandStep): string {
+  if (step.kind === 'back') return 'Going back.';
   if (step.kind === 'open') return `Opening “${step.item.title}”.`;
   return `Opening ${COMMAND_DESTINATIONS.find((d) => d.key === step.destination)?.label ?? step.destination}.`;
 }
