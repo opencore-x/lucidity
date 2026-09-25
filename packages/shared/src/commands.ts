@@ -132,3 +132,29 @@ export const CommandResponseSchema = z.object({
   elapsedMs: z.number(),
 });
 export type CommandResponse = z.infer<typeof CommandResponseSchema>;
+
+/**
+ * What happened to an instruction: carried out, a question back ("What should the task say?"), a
+ * choice offered, not understood, handed to Chat, failed; later undone, or a choice picked.
+ */
+export const COMMAND_EVENT_OUTCOMES = [
+  'done', 'asked', 'clarify', 'unclear', 'lucid', 'failed', 'undone', 'chose', 'handed_to_chat', 'sent', 'answered',
+] as const;
+const Outcome = z.enum(COMMAND_EVENT_OUTCOMES);
+
+/** One instruction said to Fast mode or Chat, recorded for the Fast mode review. */
+export const CommandEventSchema = z.object({
+  id: z.uuid(),
+  mode: z.enum(['fast', 'chat']),
+  heard: z.string().trim().min(1).max(500),
+  handledBy: z.enum(['phone', 'jev', 'lucid']),
+  did: z.string().max(32).optional(),
+  reply: z.string().max(500).optional(),
+  ms: z.number().int().min(0).max(600_000).optional(),
+  screen: z.string().max(40).optional(),
+  outcome: Outcome,
+  detail: z.string().max(2000).optional(),
+});
+export type CommandEvent = z.infer<typeof CommandEventSchema>;
+export const UpdateCommandEventSchema = z.object({ outcome: Outcome, detail: z.string().max(2000).optional() });
+export type UpdateCommandEvent = z.infer<typeof UpdateCommandEventSchema>;
