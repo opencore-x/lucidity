@@ -1208,15 +1208,17 @@ the latest getter is read through a ref. If the message comes back, check that
 **A Kokoro sentence that fails in under 100ms was refused by React state, not by the audio.**
 Symptom: `[kokoro] synth failed twice, skipping sentence: The model is currently generating`, or
 a voice-diag capture alternating ok, fail, ok, fail. An earlier session read that pattern as
-"executorch can't synthesize while a clip plays" and made `speaker.ts` fully serial, which is why
-replies pause between sentences. That was wrong. `useTextToSpeech` guards `forward()` with its
+"executorch can't synthesize while a clip plays" and made `speaker.ts` fully serial, so replies
+paused between sentences for months. That was wrong. `useTextToSpeech` guards `forward()` with its
 `isGenerating` React state, which clears only when the hook re-renders, so a pass started right
 after another resolves is refused no matter what is playing. Two passes started together are worse:
 the running one dies natively (`[Kokoro::Synthesizer] Failed to execute method forward`), and on the
 iPhone 14 Pro a probe of that case never settled at all. Measured on 2026-09-26 with the real model
 in the simulator: back-to-back refused, queued fine, and a pass during a 3.8s clip took 753ms and
-succeeded. Every pass now goes through `lib/voice/tts/oneAtATime.ts`, the launch warm-up included.
-Never call `ttsRef.current.forward` directly.
+succeeded. Every pass now goes through `lib/voice/tts/oneAtATime.ts`, the launch warm-up included, and both
+speaking loops synthesize the next sentence while the current one plays (the second sentence of the
+voice preview started 1ms after the first ended, against 540ms of synthesis that used to be a
+pause). Never call `ttsRef.current.forward` directly.
 
 **`pnpm install` can rewrite hundreds of lockfile lines when you only added one workspace
 dependency.** On 2026-09-25 adding `@lucidity/shared` to `packages/decisions` came back as 935
