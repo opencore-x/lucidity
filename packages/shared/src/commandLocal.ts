@@ -281,3 +281,53 @@ export function isDismissal(text: string): boolean {
   const core = said.replace(DISMISSAL_OPENER, '').replace(DISMISSAL_CLOSER, '').replace(DISMISSAL_CLOSER, '').trim();
   return DISMISSALS.has(core);
 }
+
+/** A change to the task that's open, said without naming it: "make it due Friday", "mark it done". */
+export type TaskEdit =
+  | { kind: 'due'; words: string }
+  | { kind: 'clearDue' }
+  | { kind: 'move'; projectId: string | null; projectName: string | null }
+  | { kind: 'status'; status: 'complete' | 'reopen' | 'start' }
+  | { kind: 'delete' };
+
+const THIS = '(?:it|this|this task|that|the task|this one)';
+const CLEAR_DUE = new RegExp(`^(?:remove|clear|delete|drop|take off|get rid of)(?: ${THIS}s?)? (?:the |its )?(?:due date|deadline|date)$`);
+const DELETE_THIS = new RegExp(`^(?:delete|remove|trash|bin|get rid of) ${THIS}$`);
+const COMPLETE_THIS = new RegExp(`^(?:(?:complete|finish|close|tick off) ${THIS}|tick ${THIS} off|(?:mark|set) ${THIS} (?:as )?(?:done|complete|completed|finished)|(?:its|this is|thats) done)$`);
+const REOPEN_THIS = new RegExp(`^(?:reopen(?: ${THIS})?|(?:mark|set) ${THIS} (?:as )?(?:not done|incomplete|open|undone))$`);
+const START_THIS = new RegExp(`^(?:(?:start|begin)(?: working on)? ${THIS}|(?:mark|set) ${THIS} (?:as )?(?:in progress|started))$`);
+const MOVE_THIS = new RegExp(`^(?:move|add|put|file|send|shift)(?: ${THIS})? (?:to|into|in|under) (?:the |my )?(?:projects? )?(.+)$`);
+const DUE_THIS = new RegExp(
+  `^(?:(?:add|set|put|give ${THIS}|change|update|make)(?: a| the| its)? (?:due date|deadline|due|date)|(?:make|set) ${THIS} due|(?:its|this is|make it|it is) due|due|reschedule(?: ${THIS})?|postpone(?: ${THIS})?|(?:move|push|shift) ${THIS}(?: back)?)(?: (?:to|for|as|on|by|till|until|at))?(?: (.+))?$`,
+);
+
+/**
+ * What an instruction changes about the task that's open, when it doesn't name another one. Null
+ * when it isn't one of these, or names a project that doesn't exist; that goes to Jev as before.
+ * Dates come back as words for the caller to read (`due` with empty words: "add a due date").
+ */
+export function taskEdit(text: string, projects: readonly LocalCommandTarget[]): TaskEdit | null {
+  const said = fold(normalizeInstruction(text)).replace(TRAILING, '').trim();
+  if (CLEAR_DUE.test(said)) return { kind: 'clearDue' };
+  if (DELETE_THIS.test(said)) return { kind: 'delete' };
+  if (COMPLETE_THIS.test(said)) return { kind: 'status', status: 'complete' };
+  if (REOPEN_THIS.test(said)) return { kind: 'status', status: 'reopen' };
+  if (START_THIS.test(said)) return { kind: 'status', status: 'start' };
+  // "move it to Lucidity" is a project, "move it to tomorrow" a date: a project name decides.
+  const move = MOVE_THIS.exec(said);
+  if (move) {
+    // The whole name first ("Shopping List"), then without a trailing "project" or "list".
+    const whole = key(move[1]!);
+    const bare = whole.replace(/ (?:project|list)$/, '');
+    if (bare === 'inbox') return { kind: 'move', projectId: null, projectName: null };
+    const forms = [whole, otherNumber(whole), bare, otherNumber(bare)];
+    const found = forms.flatMap((form) => projects.filter((p) => key(fold(p.name)) === form));
+    const unique = [...new Map(found.map((p) => [p.id, p])).values()];
+    if (unique.length === 1) return { kind: 'move', projectId: unique[0]!.id, projectName: unique[0]!.name };
+    // "the moon project" is a project that doesn't exist, not a date.
+    if (unique.length > 1 || bare !== whole) return null;
+  }
+  const due = DUE_THIS.exec(said);
+  if (due) return { kind: 'due', words: (due[1] ?? '').trim() };
+  return null;
+}
