@@ -318,12 +318,18 @@ itself took 0.8 to 1.2 s per call when its hosts were not busy, and 2.3 to 4.8 s
 when it was retrying after a 503. The on-device transcription time after speaking
 was not measured, because the simulator cannot run the speech model.
 
-Where the time can still come from: gathering makes its database calls in sequence
-and could run most of them together; a clause that does not depend on the screen
-before it ("open Lucidity") could be interpreted while the previous screen loads;
-and a bare destination ("projects", "today") could skip Jev entirely. Pushed screens
-such as a project page have no tab bar, so there is no Lucid button to start Act
-from there yet.
+Going to a screen or opening a project or milestone by name no longer involves the
+API. The phone matches the instruction against the screens it knows and the projects
+and milestones it has cached (`resolveLocalCommand` in
+`packages/shared/src/commandLocal.ts`) and carries it out in 1 to 3 ms. Anything
+more than a place, or a name that could mean two things, still goes to Jev. In the
+same three-step run, going to Projects and opening Lucidity each took 1 ms, and only
+"show me the first task in it" went to the API, where gathering now takes 0.8 s from
+the Mac instead of 1.6 to 2.3 s because its queries run in parallel. What is left is
+the project page loading its own 195 tasks, which took over four seconds in the
+simulator's debug build, and Jev itself at 0.8 to 1.8 s. Pushed screens such as a
+project page have no tab bar, so there is no Lucid button to start Act from there
+yet.
 
 ## Verification and remaining work
 
