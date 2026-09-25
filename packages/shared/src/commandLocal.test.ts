@@ -30,6 +30,14 @@ test('places, however they are asked for', () => {
     ['show me my tasks', 'search'],
     ['I want to go to my messages', 'chat'],
     ['switch over to teams', 'team'],
+    ['Open task', 'search'],
+    ['open project', 'projects'],
+    ['show me my milestone', 'milestones'],
+    ['open milestone', 'milestones'],
+    ['open setting', 'settings'],
+    ['open chats', 'chat'],
+    ['open message', 'chat'],
+    ['open habit', 'habits'],
   ] as const) assert.deepEqual(resolveLocalCommand(said, context), go(destination), said);
 });
 
@@ -39,11 +47,15 @@ test('projects and milestones by name, with the name as people say it', () => {
   assert.deepEqual(resolveLocalCommand('open finance', context), open('project', 'p-finance', 'Finance 💵'));
   assert.deepEqual(resolveLocalCommand('open side project', context), open('project', 'p-side', 'Side Project'));
   assert.deepEqual(resolveLocalCommand('show me the Q3 launch milestone', context), open('milestone', 'm-q3', 'Q3 launch'));
+  assert.deepEqual(resolveLocalCommand('open project Lucidity', context), open('project', 'p-lucidity', 'Lucidity'));
+  assert.deepEqual(resolveLocalCommand('open finances', context), open('project', 'p-finance', 'Finance 💵'));
+  assert.deepEqual(resolveLocalCommand('open the q3 launches milestone', context), open('milestone', 'm-q3', 'Q3 launch'));
 });
 
 test('anything that could mean two things, or more than a place, goes to Jev', () => {
   for (const said of [
     'open notes', // the Notes screen, or the project called Notes
+    'open note', // the same, said in the singular
     'open chores', // two projects
     'Lucidity', // a bare name could be a task title
     'show me the first task in it',

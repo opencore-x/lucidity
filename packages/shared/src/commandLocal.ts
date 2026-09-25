@@ -22,7 +22,10 @@ export interface LocalCommandContext {
 }
 export type LocalCommandStep = Extract<CommandExecutableStep, { kind: 'navigate' | 'open' }>;
 
-/** What people call each screen besides its label. Matched after `key()`, so no "my", "the" or "screen". */
+/**
+ * What people call each screen besides its label. Matched after `key()`, so no "my", "the" or
+ * "screen", and in either number (see `otherNumber`), so "chat" also covers "chats".
+ */
 const ALIASES: Record<CommandDestination, readonly string[]> = {
   dash: ['home', 'go home', 'main'],
   search: ['task list', 'search'],
@@ -33,9 +36,9 @@ const ALIASES: Record<CommandDestination, readonly string[]> = {
   notes: [],
   journal: ['voice journal'],
   habits: [],
-  chat: ['chats', 'messages', 'direct messages', 'dms'],
+  chat: ['messages', 'direct messages', 'dms'],
   code: ['coding'],
-  team: ['team', 'organizations', 'orgs'],
+  team: ['organizations', 'orgs'],
   notifications: ['alerts'],
   settings: ['preferences'],
 };
@@ -56,6 +59,23 @@ const DETERMINERS = /^(?:(?:all|of|my|the|our|your) )+/;
 const SCREEN_WORDS = / (?:page|screen|tab|view|section)$/;
 /** Applied to what was said and to every name alike, so "The Plan" still matches "open the plan". */
 const key = (folded: string) => folded.replace(DETERMINERS, '').replace(SCREEN_WORDS, '').trim();
+
+/**
+ * The same words with the last one in the other number: "milestone" and "milestones", "category"
+ * and "categories", "launch" and "launches". People say either, and speech recognition drops a plural "s" often enough
+ * that "open tasks" reached the phone as "open task".
+ */
+function otherNumber(words: string): string {
+  const i = words.lastIndexOf(' ') + 1;
+  const head = words.slice(0, i);
+  const last = words.slice(i);
+  if (/[^aeiou]ies$/.test(last)) return head + last.slice(0, -3) + 'y';
+  if (/(?:ch|sh|x|z|ss)es$/.test(last)) return head + last.slice(0, -2);
+  if (/[^s]s$/.test(last)) return head + last.slice(0, -1);
+  if (/[^aeiou]y$/.test(last)) return head + last.slice(0, -1) + 'ies';
+  if (/(?:ch|sh|x|z|s)$/.test(last)) return head + last + 'es';
+  return head + last + 's';
+}
 
 const LEAD = new RegExp(
   '^(?:(?:i (?:want|wanna|need|would like|d like) to |lets |let me )?' +
@@ -92,17 +112,24 @@ export function resolveLocalCommand(text: string, context: LocalCommandContext):
   const hint = KIND_HINT.exec(said);
   if (hint) {
     const kind = (hint[1] ?? hint[4]) as 'project' | 'milestone';
-    const found = named(context, key(hint[2] ?? hint[3]!), kind);
-    if (found.length === 1) return found[0]!;
-    if (found.length > 1) return null;
+    const name = key(hint[2] ?? hint[3]!);
+    for (const form of [name, otherNumber(name)]) {
+      const found = named(context, form, kind);
+      if (found.length === 1) return found[0]!;
+      if (found.length > 1) return null;
+    }
   }
 
-  const items = named(context, target);
-  const destination = DESTINATIONS.get(target);
-  if (destination) return items.length ? null : { kind: 'navigate', destination };
-  // A bare name could be the start of anything ("Lucidity" as a task title); it needs "open".
-  if (!lead && !hint) return null;
-  return items.length === 1 ? items[0]! : null;
+  // Exactly what was said first, then the other number, so a project called "Notes" is still
+  // told apart from the Notes screen before "note" is ever read as either.
+  for (const form of [target, otherNumber(target)]) {
+    const items = named(context, form);
+    const destination = DESTINATIONS.get(form);
+    if (destination) return items.length ? null : { kind: 'navigate', destination };
+    // A bare name could be the start of anything ("Lucidity" as a task title); it needs "open".
+    if (items.length) return (lead || hint) && items.length === 1 ? items[0]! : null;
+  }
+  return null;
 }
 
 /**
