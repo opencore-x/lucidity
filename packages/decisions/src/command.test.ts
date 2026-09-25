@@ -1,0 +1,165 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { friendlyDate, interpretCommand, proposeClauses, normalizeInstruction, type CommandInput } from './command.js';
+import type { AnswerFor, DecisionClient, DecisionQuestion, DecisionRequest, DecisionResult } from './types.js';
+
+type State = {
+  text: string;
+  titles: { option: string; title: string }[];
+  items: { option: string; kind: string; title?: string; name?: string; added?: string; onScreen: number | null }[];
+  projects: { option: string; name: string }[];
+  dates: { option: string; words: string }[];
+  destinations: { option: string; name: string }[];
+  clauses?: string[];
+};
+type Pick = string | { choice: string; confidence?: number; probabilities?: Record<string, number> };
+type Script = (state: State, questions: Record<string, DecisionQuestion>) => Record<string, Pick | undefined>;
+
+/** Answers by reading the options it was actually given, the way the model has to. */
+function jev(script: Script, calls: DecisionRequest<Record<string, DecisionQuestion>>[] = []): DecisionClient {
+  return {
+    async evaluate<Q extends Record<string, DecisionQuestion>>(r: DecisionRequest<Q>): Promise<DecisionResult<Q>> {
+      calls.push(r as DecisionRequest<Record<string, DecisionQuestion>>);
+      const picks = script(r.state as unknown as State, r.questions);
+      const answers = Object.fromEntries(Object.keys(r.questions).map((key) => {
+        const raw = picks[key] ?? 'none';
+        const pick = typeof raw === 'string' ? { choice: raw } : raw;
+        return [key, { type: 'choice', choice: pick.choice, confidence: pick.confidence ?? 1, probabilities: pick.probabilities ?? { [pick.choice]: 1 } }];
+      }));
+      return { ok: true, model: 'scripted', elapsedMs: 1, answers: answers as { [K in keyof Q]: AnswerFor<Q[K]> } };
+    },
+  };
+}
+const option = <T extends { option: string }>(list: T[], match: (x: T) => boolean) => list.find(match)?.option ?? 'none';
+
+const capturedAt = '2026-09-25T09:00:00Z'; // Friday 14:30 in India
+const base: CommandInput = {
+  text: '',
+  capturedAt,
+  timeZone: 'Asia/Kolkata',
+  screen: { name: 'today', title: 'Today' },
+  destinations: [
+    { key: 'projects', label: 'Projects', description: 'All projects' },
+    { key: 'search', label: 'Tasks', description: 'The Tasks tab' },
+    { key: 'milestones', label: 'Milestones', description: 'Milestones' },
+  ],
+  tasks: [
+    { id: '01a0d7cf-0000-7000-8000-000000000001', title: 'Call the dentist', project: null, done: false, due: 'today', added: 'Monday at 9 AM', completed: null, onScreen: 1, lastUsed: null },
+    { id: '01a0d7cf-0000-7000-8000-000000000002', title: 'Order printer ink', project: 'Office', done: false, due: null, added: 'yesterday at 4:10 PM', completed: null, onScreen: 2, lastUsed: null },
+  ],
+  projects: [
+    { id: '01a0d7cf-0000-7000-8000-00000000000a', name: 'Groceries', onScreen: null },
+    { id: '01a0d7cf-0000-7000-8000-00000000000b', name: 'Office', onScreen: null },
+  ],
+  milestones: [],
+  allowSplit: true,
+};
+
+test('instructions are split only where a new command verb starts', () => {
+  assert.deepEqual(
+    proposeClauses('Go to projects, go to tasks, go to milestones and show me the first task here.'),
+    ['Go to projects', 'go to tasks', 'go to milestones', 'show me the first task here'],
+  );
+  assert.deepEqual(proposeClauses('buy bread and milk'), []);
+  assert.deepEqual(proposeClauses('add milk and then add eggs'), ['add milk', 'add eggs']);
+  assert.equal(normalizeInstruction('Hey Jev, can you please open projects?'), 'open projects');
+});
+
+test('a new task loses its command words, date and placement, and keeps the rest', async () => {
+  const text = 'add buy milk tomorrow to the groceries list';
+  const plan = await interpretCommand(jev((s) => ({
+    action: 'create_task',
+    project: option(s.projects, (p) => p.name === 'Groceries'),
+    date: s.dates[0]?.option,
+    title: option(s.titles, (t) => t.title === 'Buy milk'),
+  })), { ...base, text });
+  assert.equal(plan.plan.kind, 'create_task');
+  if (plan.plan.kind !== 'create_task') return;
+  assert.equal(plan.plan.title, 'Buy milk');
+  assert.equal(plan.plan.projectName, 'Groceries');
+  assert.equal(plan.plan.dueDate, '2026-09-25T18:30:00Z');
+  assert.equal(plan.plan.dueDatePrecision, 'date');
+  assert.equal(plan.plan.dueLabel, 'tomorrow');
+});
+
+test('a title never drops the words for a date or project that is not being applied', async () => {
+  const plan = await interpretCommand(jev((s) => ({
+    action: 'create_task',
+    project: option(s.projects, (p) => p.name === 'Groceries'),
+    date: { choice: s.dates[0]!.option, confidence: 0.5 },
+    title: option(s.titles, (t) => t.title === 'Buy milk'),
+  })), { ...base, text: 'add buy milk tomorrow to groceries' });
+  assert.equal(plan.plan.kind === 'create_task' && plan.plan.dueDate, null);
+  assert.equal(plan.plan.kind === 'create_task' && plan.plan.title, 'Buy milk tomorrow');
+
+  // A project named only as the topic stays in the title.
+  const topic = await interpretCommand(jev(() => ({ action: 'create_task', title: { choice: 'title_0', confidence: 0.1 } })), {
+    ...base, text: 'add email the office about parking',
+  });
+  assert.equal(topic.plan.kind === 'create_task' && topic.plan.title, 'Email the office about parking');
+});
+
+test('the raw words stay on offer when a command word is really part of the task', async () => {
+  let offered: string[] = [];
+  const plan = await interpretCommand(jev((s) => {
+    offered = s.titles.map((t) => t.title);
+    return { action: 'create_task', title: option(s.titles, (t) => t.title === 'Add up the receipts') };
+  }), { ...base, text: 'add up the receipts' });
+  assert.ok(offered.includes('Add up the receipts'), offered.join(' | '));
+  assert.equal(plan.plan.kind === 'create_task' && plan.plan.title, 'Add up the receipts');
+});
+
+test('existing tasks are found by screen position and by when they were added', async () => {
+  const first = await interpretCommand(jev((s) => ({
+    action: 'complete', item: option(s.items, (i) => i.onScreen === 1),
+  })), { ...base, text: 'tick off the first one here' });
+  assert.deepEqual(first.plan, { kind: 'complete', task: { id: base.tasks[0]!.id, title: 'Call the dentist' } });
+
+  const yesterday = await interpretCommand(jev((s) => ({
+    action: 'open', item: option(s.items, (i) => !!i.added?.startsWith('yesterday')),
+  })), { ...base, text: 'open the thing I added yesterday' });
+  assert.equal(yesterday.plan.kind === 'open' && yesterday.plan.item.title, 'Order printer ink');
+});
+
+test('an unsure target becomes a choice between the likely ones, never a guess', async () => {
+  const plan = await interpretCommand(jev(() => ({
+    action: 'complete',
+    item: { choice: 'task_0', confidence: 0.55, probabilities: { task_0: 0.5, task_1: 0.4, none: 0.1 } },
+  })), { ...base, text: 'complete the call' });
+  assert.equal(plan.plan.kind, 'clarify');
+  if (plan.plan.kind !== 'clarify') return;
+  assert.deepEqual(plan.plan.options.map((o) => o.label), ['Call the dentist', 'Order printer ink']);
+  assert.equal(plan.plan.options[0]!.step.kind, 'complete');
+});
+
+test('several instructions run the first clause now and hand back the rest', async () => {
+  const calls: DecisionRequest<Record<string, DecisionQuestion>>[] = [];
+  const result = await interpretCommand(jev((s) => ({
+    split: s.clauses ? 'split' : undefined,
+    action: 'navigate',
+    destination: option(s.destinations, (d) => s.text.toLowerCase().includes(d.name.toLowerCase())),
+  }), calls), { ...base, text: 'go to projects, go to tasks, go to milestones and show me the first task here' });
+  assert.equal(calls.length, 2, 'whole text and first clause are evaluated together');
+  assert.deepEqual(result.plan, { kind: 'navigate', destination: 'projects' });
+  assert.deepEqual(result.rest, ['go to tasks', 'go to milestones', 'show me the first task here']);
+
+  const single = await interpretCommand(jev(() => ({ action: 'navigate', destination: 'dest_0' }), calls), {
+    ...base, text: 'go to projects and tasks', allowSplit: false,
+  });
+  assert.equal(single.rest.length, 0);
+});
+
+test('questions go to Lucid and low-confidence actions do nothing', async () => {
+  assert.equal((await interpretCommand(jev(() => ({ action: 'lucid' })), { ...base, text: 'how should I plan my week' })).plan.kind, 'lucid');
+  assert.equal((await interpretCommand(jev(() => ({ action: { choice: 'complete', confidence: 0.4 } })), { ...base, text: 'hmm' })).plan.kind, 'unclear');
+  const moved = await interpretCommand(jev(() => ({ action: 'move', item: 'task_0', project: 'inbox' })), { ...base, text: 'move it to the inbox' });
+  assert.deepEqual(moved.plan, { kind: 'move', task: { id: base.tasks[0]!.id, title: 'Call the dentist' }, projectId: null, projectName: null });
+});
+
+test('reply dates read like speech', () => {
+  const tz = 'Asia/Kolkata';
+  assert.equal(friendlyDate('2026-09-25T12:30:00Z', tz, capturedAt, true), 'today at 6 PM');
+  assert.equal(friendlyDate('2026-09-25T18:30:00Z', tz, capturedAt, false), 'tomorrow');
+  assert.equal(friendlyDate('2026-09-28T18:30:00Z', tz, capturedAt, false), 'Tuesday');
+  assert.equal(friendlyDate('2026-10-10T18:30:00Z', tz, capturedAt, false), 'Sun 11 Oct');
+});
