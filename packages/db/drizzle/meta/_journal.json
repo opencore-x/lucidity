@@ -330,6 +330,13 @@
       "when": 1790188079730,
       "tag": "0046_smart_capture",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1790358305017,
+      "tag": "0047_command_events",
+      "breakpoints": true
     }
   ]
 }
