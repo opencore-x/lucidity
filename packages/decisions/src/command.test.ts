@@ -219,3 +219,13 @@ test('words that name an item exactly settle an unsure action or target', async 
   const project = await interpretCommand(jev(() => ({ action: 'open', item: 'none', destination: 'none' })), { ...base, text: 'open groceries' });
   assert.equal(project.plan.kind === 'open' && project.plan.item.title, 'Groceries');
 });
+
+test('a slight lean towards splitting still splits, so no step is silently dropped', async () => {
+  const result = await interpretCommand(jev((s) => ({
+    split: s.clauses ? { choice: 'split', confidence: 0.54 } : undefined,
+    action: 'navigate',
+    destination: option(s.destinations, (d) => d.name === 'Projects'),
+  })), { ...base, text: 'go to projects, open groceries and show me the first task' });
+  assert.deepEqual(result.plan, { kind: 'navigate', destination: 'projects' });
+  assert.deepEqual(result.rest, ['open groceries', 'show me the first task']);
+});

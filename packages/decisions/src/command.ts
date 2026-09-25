@@ -16,7 +16,6 @@ export const COMMAND_ANALYZER_VERSION = 'jev-command-v1';
 
 /** Starting values. Every executed step is shown with Undo, so these sit below capture's. */
 export const COMMAND_THRESHOLDS = {
-  split: 0.55,
   action: 0.65,
   destination: 0.8,
   item: 0.8,
@@ -614,11 +613,13 @@ export async function interpretCommand(client: DecisionClient, input: CommandInp
 
   const wholePlan = a.result.ok ? planUnit(whole, input, a.answers) : { kind: 'unclear' as const };
   if (first && b?.result.ok) {
-    const splitAnswer = a.answers.split;
-    const accepted = choiceOf(a.answers, 'split', COMMAND_THRESHOLDS.split, ['whole']) === 'split';
-    // A lean towards splitting wins when the whole text didn't read as one clear step.
-    const leaning = splitAnswer?.choice === 'split' && ['unclear', 'lucid', 'clarify'].includes(wholePlan.kind);
-    if (accepted || leaning || !a.result.ok)
+    // The proposal only splits where a new command verb starts, so Jev's lean decides, however
+    // slight: "go to projects, open lucidity and show me the first task" leaned split at 0.54, and
+    // taken whole it was a confident "go to Projects" that silently dropped the other two steps.
+    // A whole text that didn't read as one clear step also tries its clauses.
+    const leansSplit = a.answers.split?.choice === 'split';
+    const wholeUnclear = ['unclear', 'lucid', 'clarify'].includes(wholePlan.kind);
+    if (leansSplit || wholeUnclear || !a.result.ok)
       return { plan: planUnit(first, input, b.answers), rest: clauses.slice(1), results };
   }
   return { plan: wholePlan, rest: [], results };
