@@ -172,3 +172,50 @@ test('referenced days are whole local days, including past ones', () => {
   assert.deepEqual(referencedDays('complete the dentist one', capturedAt, tz), []);
   assert.deepEqual(localDays(capturedAt, tz), { start: '2026-09-24T18:30:00Z', end: '2026-09-25T18:30:00Z' });
 });
+
+test('an item named word for word needs less confidence, and an unsure open offers a tap', async () => {
+  const named = await interpretCommand(jev((s) => ({
+    action: 'open',
+    item: { choice: option(s.items, (i) => i.name === 'Office'), confidence: 0.66 },
+  })), { ...base, text: 'open the office project' });
+  assert.equal(named.plan.kind === 'open' && named.plan.item.title, 'Office');
+
+  const paraphrased = await interpretCommand(jev((s) => ({
+    action: 'open',
+    item: { choice: option(s.items, (i) => i.title === 'Order printer ink'), confidence: 0.66 },
+  })), { ...base, text: 'open the ink one' });
+  assert.equal(paraphrased.plan.kind, 'clarify');
+  assert.equal(paraphrased.plan.kind === 'clarify' && paraphrased.plan.question, 'Did you mean “Order printer ink”?');
+
+  const unsure = await interpretCommand(jev((s) => ({
+    action: { choice: 'open', confidence: 0.39 },
+    item: { choice: 'none', confidence: 0.9, probabilities: { none: 0.6, [option(s.items, (i) => i.name === 'Groceries')]: 0.3 } },
+  })), { ...base, text: 'groceries' });
+  assert.equal(unsure.plan.kind === 'clarify' && unsure.plan.options[0]?.step.kind, 'open');
+});
+
+test('unsure between two actions, both readings are offered as ready steps', async () => {
+  let named: string[] = [];
+  const plan = await interpretCommand(jev((s) => {
+    named = (s as unknown as { named: string[] }).named;
+    return {
+      action: { choice: 'create_task', confidence: 0.45, probabilities: { create_task: 0.5, complete: 0.4, unclear: 0.1 } },
+      item: { choice: option(s.items, (i) => i.title === 'Call the dentist'), confidence: 0.68 },
+    };
+  }), { ...base, text: 'complete call the dentist' });
+  assert.deepEqual(named, ['task: Call the dentist']);
+  assert.equal(plan.plan.kind, 'clarify');
+  if (plan.plan.kind !== 'clarify') return;
+  assert.deepEqual(plan.plan.options.map((o) => o.label), ['Add “Complete call the dentist”', 'Complete “Call the dentist”']);
+});
+
+test('words that name an item exactly settle an unsure action or target', async () => {
+  const done = await interpretCommand(jev((s) => ({
+    action: { choice: 'complete', confidence: 0.62 },
+    item: { choice: option(s.items, (i) => i.title === 'Order printer ink'), confidence: 0.61 },
+  })), { ...base, text: 'complete order printer ink' });
+  assert.equal(done.plan.kind, 'complete');
+
+  const project = await interpretCommand(jev(() => ({ action: 'open', item: 'none', destination: 'none' })), { ...base, text: 'open groceries' });
+  assert.equal(project.plan.kind === 'open' && project.plan.item.title, 'Groceries');
+});

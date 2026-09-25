@@ -16,13 +16,15 @@ export const COMMAND_ANALYZER_VERSION = 'jev-command-v1';
 
 /** Starting values. Every executed step is shown with Undo, so these sit below capture's. */
 export const COMMAND_THRESHOLDS = {
-  split: 0.8,
+  split: 0.55,
   action: 0.65,
   destination: 0.8,
   item: 0.8,
   project: 0.85,
   date: 0.85,
   scope: 0.75,
+  /** An item named word for word in the instruction needs less from Jev: the words already agree. */
+  namedItem: 0.5,
 };
 
 export type CommandItemKind = 'task' | 'project' | 'milestone';
@@ -261,6 +263,8 @@ const SCOPES: Record<ListScope, string> = {
 
 interface Unit {
   text: string;
+  /** Existing items the instruction names word for word. */
+  named: string[];
   dates: CaptureDate[];
   placements: Map<string, Span>;
   titles: TitleVariant[];
@@ -275,7 +279,8 @@ function buildUnit(text: string, input: CommandInput): Unit {
     ...input.projects.map((p, i) => ({ kind: 'project' as const, id: p.id, title: p.name, option: `project_${i}` })),
     ...input.milestones.map((m, i) => ({ kind: 'milestone' as const, id: m.id, title: m.name, option: `milestone_${i}` })),
   ];
-  return { text, dates, placements, titles: titleVariants(text, dates, placements), items };
+  const named = items.filter((it) => names(text, it.title)).map((it) => `${it.kind}: ${it.title}`).slice(0, 5);
+  return { text, named, dates, placements, titles: titleVariants(text, dates, placements), items };
 }
 
 function questionsFor(unit: Unit, input: CommandInput): Record<string, DecisionQuestion> {
@@ -283,7 +288,7 @@ function questionsFor(unit: Unit, input: CommandInput): Record<string, DecisionQ
   const q: Record<string, DecisionQuestion> = {
     action: {
       type: 'choice',
-      instructions: `What does state.text ask the app to do? state.screen is the screen currently shown. ${guard}`,
+      instructions: `What does state.text ask the app to do? state.screen is the screen currently shown. state.named lists existing items that state.text names word for word: an instruction naming an existing task usually acts on that task rather than adding it again. ${guard}`,
       criteria: { ...ACTIONS },
     },
     destination: {
@@ -338,6 +343,7 @@ function stateFor(unit: Unit, input: CommandInput) {
   const now = friendlyDate(input.capturedAt, input.timeZone, input.capturedAt, true);
   return {
     text: unit.text,
+    named: unit.named,
     now,
     screen: input.screen,
     destinations: input.destinations.map((d, i) => ({ option: `dest_${i}`, name: d.label, description: d.description })),
@@ -381,102 +387,165 @@ function dueOf(d: CaptureDate | undefined, input: CommandInput): Due {
   };
 }
 
+/** Whether `name` appears in `text` as whole words. */
+function names(text: string, name: string): boolean {
+  const n = name.trim();
+  return n.length >= 3 && new RegExp(`(?<![\\p{L}\\p{N}])${escape(n)}(?![\\p{L}\\p{N}])`, 'iu').test(text);
+}
+
+function clarify(options: { label: string; step: CommandPlanStep }[], question: string): CommandPlan {
+  if (!options.length) return { kind: 'unclear' };
+  const only = options.length === 1 ? options[0]!.label : undefined;
+  const single = only && (only.includes('“') ? `${only}?` : `Did you mean ${quoted(only)}?`);
+  return { kind: 'clarify', question: single || question, options };
+}
+
 function planUnit(unit: Unit, input: CommandInput, answers: Answers): CommandPlan {
   const T = COMMAND_THRESHOLDS;
-  const action = choiceOf(answers, 'action', T.action, ['unclear']) as Action | undefined;
-  if (!action) {
-    const top = answers.action?.choice;
-    return top === 'lucid' ? { kind: 'lucid' } : { kind: 'unclear' };
-  }
-  if (action === 'lucid') return { kind: 'lucid' };
-
   const itemBy = (option: string | undefined) => unit.items.find((it) => it.option === option);
-  const item = itemBy(choiceOf(answers, 'item', T.item, ['none']));
-  const projectChoice = choiceOf(answers, 'project', T.project, ['none']);
-  const projectIndex = projectChoice?.startsWith('p_') ? Number(projectChoice.slice(2)) : -1;
-  const project = projectIndex >= 0 ? input.projects[projectIndex] : undefined;
-  const placement: Placement | undefined = project ? { projectId: project.id, projectName: project.name }
-    : projectChoice === 'inbox' ? { projectId: null, projectName: null } : undefined;
-  const dateChoice = choiceOf(answers, 'date', T.date, ['none']);
-  const date = unit.dates.find((d) => d.id === dateChoice);
-  const destinationChoice = choiceOf(answers, 'destination', T.destination, ['none']);
-  const destination = destinationChoice ? input.destinations[Number(destinationChoice.slice(5))] : undefined;
-
-  const taskOptions = (make: (task: Ref) => CommandPlanStep, question = 'Which task?'): CommandPlan => {
-    const options = likely(answers, 'item', ['none'])
+  // Whatever the instruction names word for word comes first: "open lucidity" means the project
+  // called Lucidity even when Jev reads it as the app's own name.
+  const namedItems = unit.items.filter((it) => it.kind !== 'task' && names(unit.text, it.title)).map((it) => it.option);
+  const openOptions = (): { label: string; step: CommandPlanStep }[] => {
+    const items = [...new Set([...namedItems, ...likely(answers, 'item', ['none'])])]
       .map(itemBy)
-      .filter((it): it is NonNullable<typeof it> => it?.kind === 'task')
-      .map((it) => ({ label: it.title, step: make({ id: it.id, title: it.title }) }));
-    return options.length ? { kind: 'clarify', question, options } : { kind: 'unclear' };
+      .filter((it): it is NonNullable<typeof it> => !!it)
+      .map((it) => ({ label: it.title, step: { kind: 'open' as const, item: { kind: it.kind, id: it.id, title: it.title } } }));
+    const places = likely(answers, 'destination', ['none'])
+      .map((k) => input.destinations[Number(k.slice(5))])
+      .filter((d): d is CommandDestinationOption => !!d)
+      .map((d) => ({ label: d.label, step: { kind: 'navigate' as const, destination: d.key } }));
+    return [...items, ...places].slice(0, 3);
   };
-  const withTask = (make: (task: Ref) => CommandPlanStep): CommandPlan =>
-    item?.kind === 'task' ? make({ id: item.id, title: item.title }) : taskOptions(make);
 
-  switch (action) {
-    case 'navigate':
-    case 'open': {
-      if (action === 'navigate' && destination) return { kind: 'navigate', destination: destination.key };
-      if (item) return { kind: 'open', item: { kind: item.kind, id: item.id, title: item.title } };
-      if (destination) return { kind: 'navigate', destination: destination.key };
-      const options = [
-        ...likely(answers, 'item', ['none']).map(itemBy).filter((it): it is NonNullable<typeof it> => !!it)
-          .map((it) => ({ label: it.title, step: { kind: 'open' as const, item: { kind: it.kind, id: it.id, title: it.title } } })),
-        ...likely(answers, 'destination', ['none']).map((k) => input.destinations[Number(k.slice(5))]).filter((d): d is CommandDestinationOption => !!d)
-          .map((d) => ({ label: d.label, step: { kind: 'navigate' as const, destination: d.key } })),
-      ].slice(0, 3);
-      return options.length ? { kind: 'clarify', question: 'Where to?', options } : { kind: 'unclear' };
-    }
-    case 'create_task': {
-      const applied = [...(date ? [date.id] : []), ...(placement ? [project?.id ?? 'inbox'] : [])];
-      const picked = answers.title ? unit.titles[Number(answers.title.choice.slice(6))] : undefined;
-      // Jev's pick stands even when unsure (every variant is the person's own words), unless it
-      // drops the words for a date or project that isn't being applied: that would lose them.
-      const chosen = picked && [...picked.dates, ...picked.placements].every((id) => applied.includes(id)) ? picked : undefined;
-      // Otherwise drop exactly the words that set the fields being applied.
-      const fallback = unit.titles.find((t) =>
-        t.dates.length + t.placements.length === applied.length
-        && [...t.dates, ...t.placements].every((id) => applied.includes(id))) ?? unit.titles[0];
-      const title = (chosen ?? fallback)?.text;
-      if (!title) return { kind: 'unclear' };
-      return { kind: 'create_task', title, ...(placement ?? { projectId: null, projectName: null }), ...dueOf(date, input) };
-    }
-    case 'create_project': {
-      const name = sentenceCase(unit.text.replace(PROJECT_PREFIX, ''));
-      return name && name.length <= 255 ? { kind: 'create_project', name } : { kind: 'unclear' };
-    }
-    case 'complete':
-    case 'reopen':
-    case 'start':
-      return withTask((task) => ({ kind: action, task }));
-    case 'reschedule': {
-      if (!date && dateChoice !== 'clear') return { kind: 'unclear' };
-      return withTask((task) => ({ kind: 'reschedule', task, ...dueOf(date, input) }));
-    }
-    case 'move': {
-      if (placement) return withTask((task) => ({ kind: 'move', task, ...placement }));
-      if (item?.kind !== 'task') return { kind: 'unclear' };
-      const task = { id: item.id, title: item.title };
-      const options = likely(answers, 'project', ['none']).flatMap((k) => {
-        const p = k === 'inbox' ? null : input.projects[Number(k.slice(2))];
-        if (p === undefined) return [];
-        return [{
-          label: p?.name ?? 'Inbox',
-          step: { kind: 'move' as const, task, projectId: p?.id ?? null, projectName: p?.name ?? null },
-        }];
-      });
-      return options.length ? { kind: 'clarify', question: 'Which project?', options } : { kind: 'unclear' };
-    }
-    case 'list': {
-      const scope = choiceOf(answers, 'scope', T.scope, ['none']) as ListScope | undefined;
-      if (!scope) return { kind: 'unclear' };
-      if (scope === 'project') {
-        if (!project) return { kind: 'unclear' };
-        return { kind: 'list', scope, projectId: project.id, projectName: project.name };
+  // An action on an existing item that the instruction names word for word: the words agree.
+  const top = answers.action;
+  const onNamed = top && ['open', 'complete', 'reopen', 'start', 'reschedule', 'move'].includes(top.choice)
+    && (top.confidence ?? 0) >= T.namedItem && unit.named.length > 0 ? top.choice : undefined;
+  const action = (choiceOf(answers, 'action', T.action, ['unclear']) ?? onNamed) as Action | undefined;
+  if (!action) {
+    if (answers.action?.choice === 'lucid') return { kind: 'lucid' };
+    // Unsure which action: offer the likeliest readings as ready steps, "Complete “Car wash”" next
+    // to "Add “Complete car wash”", rather than guessing between them.
+    const readings = likely(answers, 'action', ['unclear', 'lucid'], 0.15, 2).flatMap((a) => {
+      const plan = planFor(a as Action);
+      const step = plan.kind === 'clarify' ? plan.options[0]?.step : isStep(plan) ? plan : undefined;
+      return step ? [{ label: labelFor(step, input.destinations), step }] : [];
+    });
+    return clarify(readings, 'Which did you mean?');
+  }
+  return planFor(action);
+
+  function planFor(action: Action): CommandPlan {
+    if (action === 'lucid') return { kind: 'lucid' };
+
+    const itemAnswer = answers.item;
+    const named = itemAnswer && itemAnswer.choice !== 'none' && (itemAnswer.confidence ?? 0) >= T.namedItem
+      && names(unit.text, itemBy(itemAnswer.choice)?.title ?? '') ? itemAnswer.choice : undefined;
+    const item = itemBy(choiceOf(answers, 'item', T.item, ['none']) ?? named);
+    const projectChoice = choiceOf(answers, 'project', T.project, ['none']);
+    const projectIndex = projectChoice?.startsWith('p_') ? Number(projectChoice.slice(2)) : -1;
+    const project = projectIndex >= 0 ? input.projects[projectIndex] : undefined;
+    const placement: Placement | undefined = project ? { projectId: project.id, projectName: project.name }
+      : projectChoice === 'inbox' ? { projectId: null, projectName: null } : undefined;
+    const dateChoice = choiceOf(answers, 'date', T.date, ['none']);
+    const date = unit.dates.find((d) => d.id === dateChoice);
+    const destinationChoice = choiceOf(answers, 'destination', T.destination, ['none']);
+    const destination = destinationChoice ? input.destinations[Number(destinationChoice.slice(5))] : undefined;
+
+    const taskOptions = (make: (task: Ref) => CommandPlanStep, question = 'Which task?'): CommandPlan => {
+      const options = likely(answers, 'item', ['none'])
+        .map(itemBy)
+        .filter((it): it is NonNullable<typeof it> => it?.kind === 'task')
+        .map((it) => ({ label: it.title, step: make({ id: it.id, title: it.title }) }));
+      return clarify(options, question);
+    };
+    const withTask = (make: (task: Ref) => CommandPlanStep): CommandPlan =>
+      item?.kind === 'task' ? make({ id: item.id, title: item.title }) : taskOptions(make);
+
+    switch (action) {
+      case 'navigate':
+      case 'open': {
+        if (action === 'navigate' && destination) return { kind: 'navigate', destination: destination.key };
+        if (item) return { kind: 'open', item: { kind: item.kind, id: item.id, title: item.title } };
+        if (destination) return { kind: 'navigate', destination: destination.key };
+        // "Open lucidity" where Lucidity is both the app and a project: the project was named.
+        const only = namedItems.length === 1 ? itemBy(namedItems[0]) : undefined;
+        if (action === 'open' && only) return { kind: 'open', item: { kind: only.kind, id: only.id, title: only.title } };
+        return clarify(openOptions(), 'Where to?');
       }
-      return { kind: 'list', scope, projectId: null, projectName: null };
+      case 'create_task': {
+        const applied = [...(date ? [date.id] : []), ...(placement ? [project?.id ?? 'inbox'] : [])];
+        const picked = answers.title ? unit.titles[Number(answers.title.choice.slice(6))] : undefined;
+        // Jev's pick stands even when unsure (every variant is the person's own words), unless it
+        // drops the words for a date or project that isn't being applied: that would lose them.
+        const chosen = picked && [...picked.dates, ...picked.placements].every((id) => applied.includes(id)) ? picked : undefined;
+        // Otherwise drop exactly the words that set the fields being applied.
+        const fallback = unit.titles.find((t) =>
+          t.dates.length + t.placements.length === applied.length
+          && [...t.dates, ...t.placements].every((id) => applied.includes(id))) ?? unit.titles[0];
+        const title = (chosen ?? fallback)?.text;
+        if (!title) return { kind: 'unclear' };
+        return { kind: 'create_task', title, ...(placement ?? { projectId: null, projectName: null }), ...dueOf(date, input) };
+      }
+      case 'create_project': {
+        const name = sentenceCase(unit.text.replace(PROJECT_PREFIX, ''));
+        return name && name.length <= 255 ? { kind: 'create_project', name } : { kind: 'unclear' };
+      }
+      case 'complete':
+      case 'reopen':
+      case 'start':
+        return withTask((task) => ({ kind: action, task }));
+      case 'reschedule': {
+        if (!date && dateChoice !== 'clear') return { kind: 'unclear' };
+        return withTask((task) => ({ kind: 'reschedule', task, ...dueOf(date, input) }));
+      }
+      case 'move': {
+        if (placement) return withTask((task) => ({ kind: 'move', task, ...placement }));
+        if (item?.kind !== 'task') return { kind: 'unclear' };
+        const task = { id: item.id, title: item.title };
+        const options = likely(answers, 'project', ['none']).flatMap((k) => {
+          const p = k === 'inbox' ? null : input.projects[Number(k.slice(2))];
+          if (p === undefined) return [];
+          return [{
+            label: p?.name ?? 'Inbox',
+            step: { kind: 'move' as const, task, projectId: p?.id ?? null, projectName: p?.name ?? null },
+          }];
+        });
+        return clarify(options, 'Which project?');
+      }
+      case 'list': {
+        const scope = choiceOf(answers, 'scope', T.scope, ['none']) as ListScope | undefined;
+        if (!scope) return { kind: 'unclear' };
+        if (scope === 'project') {
+          if (!project) return { kind: 'unclear' };
+          return { kind: 'list', scope, projectId: project.id, projectName: project.name };
+        }
+        return { kind: 'list', scope, projectId: null, projectName: null };
+      }
+      default:
+        return { kind: 'unclear' };
     }
-    default:
-      return { kind: 'unclear' };
+  }
+}
+
+function isStep(plan: CommandPlan): plan is CommandPlanStep {
+  return plan.kind !== 'clarify' && plan.kind !== 'lucid' && plan.kind !== 'unclear';
+}
+
+/** A step as a choice to tap: what it would do, in the imperative. */
+function labelFor(step: CommandPlanStep, destinations: readonly CommandDestinationOption[]): string {
+  switch (step.kind) {
+    case 'navigate': return `Go to ${destinations.find((d) => d.key === step.destination)?.label ?? step.destination}`;
+    case 'open': return `Open ${quoted(step.item.title)}`;
+    case 'create_task': return `Add ${quoted(step.title)}`;
+    case 'create_project': return `Create the project ${quoted(step.name)}`;
+    case 'complete': return `Complete ${quoted(step.task.title)}`;
+    case 'reopen': return `Reopen ${quoted(step.task.title)}`;
+    case 'start': return `Start ${quoted(step.task.title)}`;
+    case 'reschedule': return step.dueLabel ? `Move ${quoted(step.task.title)} to ${step.dueLabel}` : `Clear the date on ${quoted(step.task.title)}`;
+    case 'move': return `Move ${quoted(step.task.title)} to ${step.projectName ?? 'the Inbox'}`;
+    case 'list': return 'Show those tasks';
   }
 }
 
@@ -547,8 +616,8 @@ export async function interpretCommand(client: DecisionClient, input: CommandInp
   if (first && b?.result.ok) {
     const splitAnswer = a.answers.split;
     const accepted = choiceOf(a.answers, 'split', COMMAND_THRESHOLDS.split, ['whole']) === 'split';
-    // A lean towards splitting wins when the whole text made no sense as one instruction.
-    const leaning = splitAnswer?.choice === 'split' && (wholePlan.kind === 'unclear' || wholePlan.kind === 'lucid');
+    // A lean towards splitting wins when the whole text didn't read as one clear step.
+    const leaning = splitAnswer?.choice === 'split' && ['unclear', 'lucid', 'clarify'].includes(wholePlan.kind);
     if (accepted || leaning || !a.result.ok)
       return { plan: planUnit(first, input, b.answers), rest: clauses.slice(1), results };
   }
