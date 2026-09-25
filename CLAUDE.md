@@ -1233,6 +1233,29 @@ speaking loops synthesize the next sentence while the current one plays (the sec
 voice preview started 1ms after the first ended, against 540ms of synthesis that used to be a
 pause). Never call `ttsRef.current.forward` directly.
 
+**`pnpm ios:testflight --upload` archives fine and then fails with `No signing certificate "iOS
+Distribution" found`.** This Mac holds only an Apple Development identity. The distribution
+certificate lives in EAS, and the App Store Connect API key cannot create one through
+`-allowProvisioningUpdates` ("Cloud signing permission error"), despite what the script's header
+says. The working path since 0.2.8: archive with the script, then export with
+`~/.lucidity/releases/0.2.8-2026-09-25/export-ios-with-existing-signing.mjs` (fetches EAS's
+existing certificate into a temporary keychain and removes it afterwards; point its `root` at your
+checkout), then upload with `xcrun altool --upload-app` and the key in
+`~/.config/expo/lucidity.env`. 0.3.0 (1196) went out this way on 2026-09-26.
+
+**A release archive dies in `[CP] Copy XCFrameworks` for RNAudioAPI with `rsync ... ffmpeg_ios/
+libavcodec.xcframework/ios-arm64/*: No such file or directory`.** react-native-audio-api downloads
+its prebuilt ffmpeg in its podspec's `prepare_command`, and CocoaPods skips that for autolinked
+`:path` pods, so any fresh `node_modules` lacks the frameworks. The same log shows clang "Failed
+frontend command" for RNGestureHandler; those are compiles cancelled by the failure, not errors.
+Fix: run `scripts/download-prebuilt-binaries.sh ios` in the package directory the app's symlink
+points to (or copy `common/cpp/audioapi/external/` from a checkout that has it), then `pod install`.
+
+**Deleting `apps/mobile/ios/build` to free space breaks the next archive with `Build input file
+cannot be found: .../ios/build/generated/ios/ReactCodegen/...`.** That directory holds React
+Native's codegen output, written by `pod install`, not only build products. Re-run `pod install`,
+or delete just `ios/build/Lucidity.xcarchive` and `ios/build/export` next time.
+
 **`pnpm install` can rewrite hundreds of lockfile lines when you only added one workspace
 dependency.** On 2026-09-25 adding `@lucidity/shared` to `packages/decisions` came back as 935
 changed lines in `pnpm-lock.yaml`, all peer-resolution hashes, with the same package versions
