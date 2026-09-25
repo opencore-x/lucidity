@@ -1,3 +1,5 @@
+import { Temporal } from '@js-temporal/polyfill';
+import { en } from 'chrono-node';
 import { captureDates, type CaptureDate } from './capture.js';
 import { gateDecision } from './gate.js';
 import type { ChoiceAnswer, DecisionClient, DecisionQuestion, DecisionResult } from './types.js';
@@ -200,6 +202,35 @@ export function friendlyDate(instant: string | Date, timeZone: string, now: stri
   if (!withTime) return label;
   const time = new Intl.DateTimeFormat('en', { timeZone, hour: 'numeric', minute: '2-digit' }).format(at).replace(':00', '');
   return `${label} at ${time}`;
+}
+
+/** One or more whole local days, as instants: `[start, end)` in `timeZone`. */
+export function localDays(capturedAt: string, timeZone: string, offsetDays = 0, spanDays = 1): { start: string; end: string } {
+  const today = Temporal.Instant.from(capturedAt).toZonedDateTimeISO(timeZone).toPlainDate().add({ days: offsetDays });
+  const at = (d: Temporal.PlainDate) => d.toZonedDateTime({ timeZone }).toInstant().toString();
+  return { start: at(today), end: at(today.add({ days: spanDays })) };
+}
+
+/**
+ * The days an instruction points at, past or future: "the one I added yesterday", "from Monday",
+ * "due tomorrow". Used to fetch the tasks it could mean; Jev then matches the wording against
+ * each task's added, completed and due labels.
+ */
+export function referencedDays(text: string, capturedAt: string, timeZone: string): { start: string; end: string }[] {
+  try {
+    const reference = Temporal.Instant.from(capturedAt).toZonedDateTimeISO(timeZone);
+    const results = en.casual.parse(text, { instant: new Date(capturedAt), timezone: reference.offsetNanoseconds / 60_000_000_000 });
+    return results.slice(0, 3).flatMap((r) => {
+      const s = r.start;
+      if (!s.isCertain('day') && !s.isCertain('weekday')) return [];
+      const day = Temporal.PlainDate.from({ year: s.get('year')!, month: s.get('month')!, day: s.get('day')! });
+      const offset = reference.toPlainDate().until(day).days;
+      // "last week" is a week, not the one day a week ago.
+      return /\bweek\b/i.test(r.text) ? [localDays(capturedAt, timeZone, offset - 3, 7)] : [localDays(capturedAt, timeZone, offset)];
+    });
+  } catch {
+    return [];
+  }
 }
 
 const ACTIONS = {
