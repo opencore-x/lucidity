@@ -71,6 +71,18 @@ describe('backend smart capture with real migrations', { skip: !hasDb && 'set TE
   const jobs = () => db.select().from(s.captureJobs).orderBy(s.asc(s.captureJobs.createdAt));
   const review = (id: string, action: string, actor = ALICE) => as(app, actor)('POST', `/api/tasks/${id}/analysis`, { action });
 
+  test('a Fast mode task keeps what was heard, is analysed when Jev read it, and lists as spoken', async () => {
+    await grant();
+    const said = { ...captureContext, analyze: true, heard: "let's create a new task call it by a new car", readBy: 'jev' };
+    const spoken = await create({ title: 'Buy a new car', captureContext: said });
+    await create({ title: 'Typed on the keyboard' });
+    assert.equal(spoken.captureContext.heard, said.heard);
+    assert.equal(spoken.captureContext.readBy, 'jev');
+    const listed = await as(app, ALICE)('GET', '/api/tasks?spoken=true');
+    assert.deepEqual(listed.body.tasks.map((t: { title: string }) => t.title), ['Buy a new car']);
+    assert.ok((await jobs()).some((j) => j.taskId === spoken.id), 'queued for smart capture');
+  });
+
   test('ordinary free users save tasks but cannot enqueue or grant themselves premium access', async () => {
     await create({ isPaid: true, monthlyLimit: 999999 });
     assert.equal((await jobs()).length, 0);
