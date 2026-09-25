@@ -41,6 +41,29 @@ test('places, however they are asked for', () => {
   ] as const) assert.deepEqual(resolveLocalCommand(said, context), go(destination), said);
 });
 
+test('places inside other places, by name or together with where they sit', () => {
+  for (const [said, destination] of [
+    ['open voice', 'voice'],
+    ['open voice settings', 'voice'],
+    ['go to the voice setting', 'voice'],
+    ['take me to settings voice', 'voice'],
+    ['open voice in settings', 'voice'],
+    ['open the tab bar settings', 'tab_bar'],
+    ['open apple watch settings', 'apple_watch'],
+    ['show me my automations', 'automations'],
+    ['open computer settings', 'computer_settings'],
+    ['open my computer', 'computer'],
+    ['open organizations', 'team'],
+    ['open organization settings', 'organizations'],
+    ['open my profile', 'profile'],
+    ['open profile settings', 'edit_profile'],
+    ['show me my connections', 'connections'],
+    ['open messages connections', 'connections'],
+    ['open the weekly review', 'weekly_review'],
+    ['open card studio', 'card_studio'],
+  ] as const) assert.deepEqual(resolveLocalCommand(said, context), go(destination), said);
+});
+
 test('projects and milestones by name, with the name as people say it', () => {
   assert.deepEqual(resolveLocalCommand('Open Lucidity', context), open('project', 'p-lucidity', 'Lucidity'));
   assert.deepEqual(resolveLocalCommand('take me to the Lucidity project', context), open('project', 'p-lucidity', 'Lucidity'));

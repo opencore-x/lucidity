@@ -34,30 +34,11 @@ import { useTeamsStore } from '@/stores/teamsStore';
 import { useCreateProject, useDeleteProject } from '@/hooks/useProjects';
 import { useCreateTask, useDeleteTask, useToggleTask, useUpdateTask } from '@/hooks/useTasks';
 import { useUndoableDeleteTask } from '@/hooks/useUndoableDeleteTask';
-import { INBOX_PROJECT_ID } from '@/utils/helpers';
+import { meApi, type Me } from '@/api/social';
+import { PLACE_ROUTES } from '@/lib/placeRoutes';
 import { placeOnScreen, quickAddProjects, readSpokenDue, readSpokenTask, type SpokenTask } from '@/lib/quickAdd';
 import { useSheetStore } from '@/stores/sheetStore';
 
-/**
- * Group-qualified, so a destination inside a tab is reached from anywhere (including a screen
- * pushed over the tabs) rather than resolving to whichever copy the current stack has.
- */
-const HREFS: Record<Exclude<CommandDestination, 'standups' | 'procurement'>, string> = {
-  dash: '/(tabs)/(dashboard)',
-  search: '/(tabs)/(search)',
-  today: '/(tabs)/(dashboard)/today',
-  inbox: `/project/${INBOX_PROJECT_ID}`,
-  projects: '/(tabs)/(projects)/projects',
-  milestones: '/(tabs)/(dashboard)/milestones',
-  notes: '/(tabs)/(dashboard)/notes',
-  journal: '/journal',
-  habits: '/habits',
-  chat: '/(tabs)/(chat)/chat',
-  code: '/(tabs)/(code)',
-  team: '/(tabs)/(team)',
-  notifications: '/notifications',
-  settings: '/settings',
-};
 /** The screen name each destination publishes (see useCommandScreen), to know when it has arrived. */
 const SCREEN_OF: Partial<Record<CommandDestination, string>> = {
   search: 'search',
@@ -345,7 +326,13 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
             if (step.organizationId) router.push(`/${step.destination}/${step.organizationId}` as Href);
             return {};
           }
-          router.navigate(HREFS[step.destination] as Href);
+          if (step.destination === 'profile') {
+            const me = queryClient.getQueryData<Me>(['me']) ?? (await meApi.get());
+            if (!me.handle) throw new Error('Pick a handle in Settings first, and your profile will be there.');
+            router.navigate(`/profile/${me.handle}` as Href);
+            return {};
+          }
+          router.navigate(PLACE_ROUTES[step.destination] as Href);
           return { arrive: SCREEN_OF[step.destination] };
         case 'open': {
           if (step.item.kind === 'task') {
@@ -420,7 +407,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           return { touched: step.tasks.slice(0, 3).map((t) => t.id) };
       }
     },
-    [router, onOpenTask, loadTask, createTask, deleteTask, deleteLater, createProject, deleteProject, toggleTask, updateTask]
+    [router, queryClient, onOpenTask, loadTask, createTask, deleteTask, deleteLater, createProject, deleteProject, toggleTask, updateTask]
   );
 
   /** A step that changes the screen is only done once the new screen has published its rows. */
