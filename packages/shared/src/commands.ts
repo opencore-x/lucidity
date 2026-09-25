@@ -42,6 +42,9 @@ export const CommandScreenSchema = z.object({
   /** A destination key, or a detail screen such as `project` or `milestone`. */
   name: z.string().trim().min(1).max(40),
   title: z.string().trim().max(200).optional(),
+  /** The project or milestone this screen is, so a new task said here lands here. */
+  projectId: z.uuid().optional(),
+  milestoneId: z.uuid().optional(),
   items: z
     .array(z.object({ kind: ItemKind, id: z.uuid(), title: z.string().max(500) }))
     .max(50),
@@ -86,7 +89,14 @@ const Placement = { projectId: z.uuid().nullable(), projectName: z.string().null
 const ExecutableStep = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('navigate'), destination: z.enum(DESTINATION_KEYS), organizationId: z.uuid().optional() }),
   z.object({ kind: z.literal('open'), item: Ref.extend({ kind: ItemKind }) }),
-  z.object({ kind: z.literal('create_task'), title: z.string().min(1).max(500), ...Placement, ...Due }),
+  z.object({
+    kind: z.literal('create_task'),
+    title: z.string().min(1).max(500),
+    ...Placement,
+    ...Due,
+    /** Set when the task was said on a milestone's screen. */
+    milestoneId: z.uuid().nullable().optional(),
+  }),
   z.object({ kind: z.literal('create_project'), name: z.string().min(1).max(255) }),
   z.object({ kind: z.literal('complete'), task: Ref }),
   z.object({ kind: z.literal('reopen'), task: Ref }),
