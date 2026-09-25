@@ -154,7 +154,7 @@ export default function MilestoneScreen() {
     () => rootTasks.filter((t) => t.status !== 'completed' && t.status !== 'deferred'),
     [rootTasks]
   );
-  useCommandScreen('milestone', milestone?.name, 'task', activeTasks);
+  useCommandScreen('milestone', milestone?.name, 'task', activeTasks, { projectId: milestone?.projectId, milestoneId: id });
   const deferredTasks = React.useMemo(
     () => rootTasks.filter((t) => t.status === 'deferred'),
     [rootTasks]

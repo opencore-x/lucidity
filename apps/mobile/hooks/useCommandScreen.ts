@@ -20,12 +20,17 @@ export function useCommandScreen(
   name: string,
   title: string | undefined,
   kind: CommandScreen['items'][number]['kind'],
-  rows: readonly Row[]
+  rows: readonly Row[],
+  /** The project or milestone this screen is: where a task said here should go. */
+  place: { projectId?: string | null; milestoneId?: string | null } = {}
 ) {
+  const { projectId, milestoneId } = place;
   const screen = React.useMemo<CommandScreen>(
     () => ({
       name,
       ...(title ? { title } : {}),
+      ...(projectId && UUID.test(projectId) ? { projectId } : {}),
+      ...(milestoneId && UUID.test(milestoneId) ? { milestoneId } : {}),
       // The virtual Inbox row has no real id, and the API only accepts real ones.
       items: rows
         .filter((r) => UUID.test(r.id))
@@ -33,7 +38,7 @@ export function useCommandScreen(
         .slice(0, 15)
         .map((r) => ({ kind, id: r.id, title: r.title ?? r.name ?? '' })),
     }),
-    [name, title, kind, rows]
+    [name, title, kind, rows, projectId, milestoneId]
   );
   useFocusEffect(
     React.useCallback(() => {
