@@ -1176,6 +1176,8 @@ function useLucidAskState() {
   const continueWith = React.useCallback(
     (key: string, to: ComputerProvider) => {
       const msgs = sessionsRef.current[key] ?? [];
+      // A second tap before the first switch has a session of its own changes nothing.
+      if (!sessionIdsRef.current[key] && pendingSwitch(msgs)?.to === to) return;
       const from = sessionProvider(sessionIdsRef.current[key]) ?? otherProvider(to);
       const last = msgs.findLast((m) => m.role === 'lucid');
       const retry =
