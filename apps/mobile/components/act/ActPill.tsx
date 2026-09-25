@@ -11,7 +11,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown, LinearTransition } from 'react-native-reanimated';
-import { X } from 'lucide-react-native';
+import { MessageCircle, X } from 'lucide-react-native';
 import { isDismissal, type CommandExecutableStep, type Task } from '@lucidity/shared';
 import GlassMaterial from '@/components/tabbar/GlassMaterial';
 import { ThinkingOrb, type OrbState } from '@/components/native/thinking-orb';
@@ -196,11 +196,20 @@ export function ActPill() {
     ]);
   };
   const askLucid = () => useVoiceOverlayStore.getState().handOff(heard);
-  const switchToAsk = () => {
+  /**
+   * Over to Talk, the conversation with Lucid, for good: the Lucid button stays on Talk. What was
+   * just said goes along only when Act couldn't do it; "open projects" already happened.
+   */
+  const switchToTalk = () => {
+    const carry = offerLucid && heard ? heard : null;
     setVoiceTarget('ask');
     close();
     // The mic needs a moment to come free before the overlay opens its own capture.
-    setTimeout(() => useVoiceOverlayStore.getState().openVoice(), 300);
+    setTimeout(() => {
+      const overlay = useVoiceOverlayStore.getState();
+      if (carry) overlay.handOff(carry);
+      else overlay.openVoice();
+    }, 300);
   };
 
   return (
@@ -219,8 +228,8 @@ export function ActPill() {
           ) : null}
         </Animated.View>
       ) : null}
-      <Animated.View layout={LinearTransition}>
-        <Glass radius={PILL_HEIGHT / 2} style={{ maxWidth: width - 32 - leading }}>
+      <Animated.View layout={LinearTransition} style={styles.row}>
+        <Glass radius={PILL_HEIGHT / 2} style={{ maxWidth: width - 32 - leading - PILL_HEIGHT - 8, flexShrink: 1 }}>
           <View style={styles.pill}>
             <Pressable
               accessibilityRole="button"
@@ -238,19 +247,22 @@ export function ActPill() {
               <Pressable accessibilityRole="button" onPress={undo} hitSlop={8}>
                 <Text style={[styles.action, { color: colors.foreground }]}>Undo</Text>
               </Pressable>
-            ) : !busy || voice.recording ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Talk to Lucid instead"
-                onPress={switchToAsk}
-                hitSlop={8}>
-                <Text style={[styles.action, { color: colors.mutedForeground }]}>Talk</Text>
-              </Pressable>
             ) : null}
             <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={close} hitSlop={10}>
               <X size={16} color={colors.mutedForeground} strokeWidth={2.5} />
             </Pressable>
           </View>
+        </Glass>
+        {/* Beside the pill rather than in it: switching to Talk isn't part of what Act is doing. */}
+        <Glass radius={PILL_HEIGHT / 2}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Talk to Lucid instead"
+            onPress={switchToTalk}
+            hitSlop={6}
+            style={styles.round}>
+            <MessageCircle size={20} color={colors.foreground} strokeWidth={2} />
+          </Pressable>
         </Glass>
       </Animated.View>
     </Animated.View>
@@ -287,6 +299,8 @@ function Chip({ label, color, onPress }: { label: string; color: string; onPress
 
 const styles = StyleSheet.create({
   container: { position: 'absolute', alignItems: 'center', gap: 8 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8, maxWidth: '100%' },
+  round: { width: PILL_HEIGHT, height: PILL_HEIGHT, alignItems: 'center', justifyContent: 'center' },
   choices: { alignItems: 'center', gap: 6, maxWidth: '100%' },
   pill: {
     minHeight: PILL_HEIGHT,
