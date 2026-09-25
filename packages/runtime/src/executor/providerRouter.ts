@@ -53,7 +53,7 @@ export class ProviderRouter implements AgentExecutor {
   private resolve(input: ExecutorRunInput) {
     const defaults = this.defaults();
     const session = input.resume ? decodeSession(input.resume) : undefined;
-    const provider = session?.provider ?? defaults.provider;
+    const provider = session?.provider ?? input.provider ?? defaults.provider;
     const switched = provider !== defaults.provider;
     // Never pass the newly selected provider's model alias into an existing other-provider thread.
     const model = switched ? session?.model : (input.model ?? defaults.model);
@@ -71,6 +71,7 @@ export class ProviderRouter implements AgentExecutor {
         model: model === 'default' ? undefined : model,
         effort: effort === 'auto' ? undefined : effort,
         resume: session?.id,
+        provider: undefined,
       },
     };
   }
