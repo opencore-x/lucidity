@@ -8,39 +8,36 @@ import {
   type TextInputProps,
   RefreshControl,
 } from 'react-native';
-import { Stack, useFocusEffect, type Href } from 'expo-router';
+import { Stack } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useAutomationStore } from '@/stores/automationStore';
-import { useComputerAvailability } from '@/stores/computerStore';
+import { SURFACES } from '@/lib/androidTheme';
 import type { AutomationSchedule } from '@lucidity/shared';
+import { days, useAutomationRefresh } from './automationShared';
 
-export const jobRoute = (id: string) => `/automation/${encodeURIComponent(id)}` as Href;
-export const editRoute = (id: string) =>
-  `/automation-create?jobId=${encodeURIComponent(id)}` as Href;
-export const runRoute = (id: string) => `/automation-run/${encodeURIComponent(id)}` as Href;
+export {
+  days,
+  editRoute,
+  jobRoute,
+  runRoute,
+  scheduleLabel,
+  useAutomationRefresh,
+} from './automationShared';
 
+/** The React Native automation screens are Android's; iOS draws its own in SwiftUI. */
 export function useAutomationColors() {
   const { colorScheme } = useColorScheme();
-  return colorScheme === 'dark'
-    ? {
-        bg: '#09090B',
-        surface: '#18181C',
-        text: '#F8F6EF',
-        muted: '#A1A1AC',
-        accent: '#B6A1FF',
-        border: '#303038',
-        error: '#FFB4A9',
-      }
-    : {
-        bg: '#F5F5F8',
-        surface: '#FFFFFF',
-        text: '#202124',
-        muted: '#626270',
-        accent: '#6541C1',
-        border: '#DADAE2',
-        error: '#B3261E',
-      };
+  const s = SURFACES[colorScheme === 'dark' ? 'dark' : 'light'];
+  return {
+    bg: s.background,
+    surface: s.card,
+    text: s.foreground,
+    muted: s.muted,
+    accent: s.accent,
+    border: s.outline,
+    error: colorScheme === 'dark' ? '#FFB4A9' : '#B3261E',
+  };
 }
 export function Copy({
   children,
@@ -142,11 +139,6 @@ export function Field({ label, ...props }: TextInputProps & { label: string }) {
   );
 }
 export const row = { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8 };
-export const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-export function scheduleLabel(schedule: AutomationSchedule) {
-  if (schedule.frequency === 'manual') return 'Run manually';
-  return `${schedule.frequency === 'weekly' ? `Every ${days[schedule.dayOfWeek]} at ${schedule.time}` : schedule.frequency === 'weekdays' ? `Weekdays at ${schedule.time}` : schedule.frequency === 'daily' ? `Daily at ${schedule.time}` : `Every ${schedule.everyHours} hours`} · ${schedule.timezone}`;
-}
 export function ScheduleFields({
   value,
   onChange,
@@ -213,20 +205,6 @@ export function ScheduleFields({
       />
     </View>
   );
-}
-export function useAutomationRefresh(runId?: string) {
-  const availability = useComputerAvailability('getAutomations');
-  const account = useAutomationStore((state) => state.account);
-  const refresh = useAutomationStore((state) => state.refresh);
-  useFocusEffect(
-    React.useCallback(() => {
-      if (!availability.canSend || !account) return;
-      void refresh(runId ? { runId } : {});
-      const timer = setInterval(() => void refresh(runId ? { runId } : {}), 10_000);
-      return () => clearInterval(timer);
-    }, [availability.canSend, account, refresh, runId])
-  );
-  return availability;
 }
 export function Page({
   title,
