@@ -290,7 +290,10 @@ export function ActPill() {
   const switchToChat = (carry: string | null = offerLucid && heard ? heard : null) => {
     setVoiceTarget('ask');
     reset();
-    if (carry) chat.send(carry);
+    if (carry) {
+      act.handedToChat();
+      chat.send(carry);
+    }
     else if (!voice.recording) openSession();
   };
   const askLucid = () => switchToChat(heard || null);
