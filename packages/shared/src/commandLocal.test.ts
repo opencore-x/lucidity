@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addedTaskWords, describeLocalStep, isDismissal, organizationFor, planLocally, resolveLocalCommand, spokenProject, type LocalCommandContext } from './commandLocal.js';
+import { addedTaskWords, describeLocalStep, isDismissal, organizationFor, planLocally, resolveLocalCommand, spokenProject, taskEdit, type LocalCommandContext } from './commandLocal.js';
 
 const context: LocalCommandContext = {
   projects: [
@@ -137,4 +137,26 @@ test("standups and procurement, in the organization you mean", () => {
   assert.deepEqual(organizationFor(procurement, where), { choose: orgs }, 'nothing to go on: ask');
   assert.deepEqual(organizationFor(procurement, { ...where, organizations: [orgs[0]!] })?.step, { kind: 'navigate', destination: 'procurement', organizationId: 'o-neu' }, 'the only one');
   assert.equal(organizationFor(go('projects') as never, where), null, 'not a place of an organization');
+});
+
+test('changes to the task that is open, said without naming it', () => {
+  const projects = [...context.projects, { id: 'p-shopping', name: 'Shopping List' }];
+  for (const [said, edit] of [
+    ['add a due date tomorrow at 5', { kind: 'due', words: 'tomorrow at 5' }],
+    ['make it due Friday', { kind: 'due', words: 'friday' }],
+    ['push it to next monday', { kind: 'due', words: 'next monday' }],
+    ['add a due date', { kind: 'due', words: '' }],
+    ['remove the due date', { kind: 'clearDue' }],
+    ['move it to Lucidity', { kind: 'move', projectId: 'p-lucidity', projectName: 'Lucidity' }],
+    ['add to project shopping list', { kind: 'move', projectId: 'p-shopping', projectName: 'Shopping List' }],
+    ['put this in the inbox', { kind: 'move', projectId: null, projectName: null }],
+    ['mark it done', { kind: 'status', status: 'complete' }],
+    ['complete this', { kind: 'status', status: 'complete' }],
+    ['reopen it', { kind: 'status', status: 'reopen' }],
+    ['start working on it', { kind: 'status', status: 'start' }],
+    ['delete this task', { kind: 'delete' }],
+  ] as const) assert.deepEqual(taskEdit(said, projects), edit, said);
+  assert.deepEqual(taskEdit('move it to tomorrow', projects), { kind: 'due', words: 'tomorrow' }, 'not a project: a date');
+  for (const said of ['add buy milk', 'open projects', 'move it to the moon project', 'what is this about'])
+    assert.equal(taskEdit(said, projects), null, said);
 });
