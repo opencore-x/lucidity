@@ -531,6 +531,43 @@ test('mode worktree: still commits the turn, since a fresh session would otherwi
   }
 });
 
+test('a handoff to the other provider keeps the worktree and carries the conversation', async () => {
+  const repo = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), 'lucid-wtbase-'));
+  try {
+    const sent: any[] = [];
+    const repos = [{ id: 'osm', path: repo } as any];
+    // Codex's turn: writes and commits in the worktree.
+    await runCodeTurn(
+      { id: UUID, repoId: 'osm', prompt: 'add a module' },
+      { repos, executor: writingExecutor('lucid.txt', 'from codex\n'), send: (o) => sent.push(o), baseDir },
+    );
+    // Codex runs out; the next turn has no session to resume and moves to Claude.
+    const claude = fakeExecutor([[{ type: 'done', text: 'picked it up', sessionId: 'claude-sid' }]]);
+    await runCodeTurn(
+      {
+        id: '00000000-0000-7000-8000-000000000001',
+        repoId: 'osm',
+        prompt: 'now add tests',
+        provider: 'claude',
+        handoff: { from: 'codex', transcript: '## You\n\nadd a module\n\n## Lucid\n\nAdded lucid.txt' },
+      },
+      { repos, executor: claude, send: (o) => sent.push(o), baseDir },
+    );
+    const wt = join(baseDir, 'osm');
+    assert.equal(readFileSync(join(wt, 'lucid.txt'), 'utf8'), 'from codex\n', 'Codex\'s work is still there');
+    const input = claude.calls[0]!;
+    assert.equal(input.provider, 'claude');
+    assert.equal(input.resume, undefined);
+    assert.match(input.userPrompt, /started with Codex and is continuing with you/);
+    assert.match(input.userPrompt, /Added lucid\.txt/);
+    assert.match(input.userPrompt, /The user's next message:\nnow add tests$/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
 test('mode in-place is refused when the daemon disallows it', async () => {
   const repo = initRepo();
   try {

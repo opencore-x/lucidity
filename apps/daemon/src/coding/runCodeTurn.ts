@@ -1,4 +1,5 @@
-import type { AgentExecutor, ExecutorStreamEvent } from '@lucidity/runtime';
+import type { AgentExecutor, AgentProvider, ExecutorStreamEvent } from '@lucidity/runtime';
+import type { ProviderHandoff } from '@lucidity/shared';
 import {
   parseAgentCommand,
   type WorkspaceMode,
@@ -22,6 +23,7 @@ import {
   STREAM_IDLE_MS,
 } from '../streamDeadline.js';
 import { claudeSessionExists } from './claudeSession.js';
+import { handoffPrompt } from '../handoff.js';
 
 /** Absolute backstop for one coding turn, handed to the executor as its hard cap so
  *  its DEFAULT 120s wall-clock timeout can't fire mid-stream and kill an actively
@@ -50,6 +52,10 @@ export interface CodeTurnRequest {
   images?: HarnessImage[];
   /** Claude Code session id to continue this repo session (conversation + files). */
   resume?: string;
+  /** New session on this provider instead of the configured one. Ignored with `resume`. */
+  provider?: AgentProvider;
+  /** The conversation moving over from the other provider. Keeps the workspace as it is. */
+  handoff?: ProviderHandoff;
   /** Conductor worker id (the fleet subtask's id). Present → this turn runs in the
    *  worker's isolated `fleet/<repo>/<workerId>` worktree instead of the bare repo
    *  session, so N workers code the same repo in parallel. Absent → the classic
@@ -213,7 +219,9 @@ export async function runCodeTurn(
   try {
     ws = await ensureWorkspace(repo.root, req.repoId, {
       mode,
-      fresh: !req.resume,
+      // A handoff continues the same conversation on another provider, so the previous one's
+      // work has to still be there.
+      fresh: !req.resume && !req.handoff,
       baseDir,
       workerId: req.workerId,
     });
@@ -326,14 +334,16 @@ export async function runCodeTurn(
       });
     }
   };
+  const prompt =
+    req.handoff && !req.resume ? handoffPrompt(req.prompt, req.handoff, { coding: true }) : req.prompt;
   const run = (resume: string | undefined, sig: AbortSignal | undefined) =>
     // `timeoutMs` overrides the executor's default 120s wall-clock cap with a wide
     // backstop; a coding turn is idle-guarded here instead (see CODE_TURN_MAX_MS).
     runStream({
       userPrompt:
         ws.mode === 'in-place' && !command
-          ? `${IN_PLACE_CODING_WORKFLOW}\n\nUser request:\n${req.prompt}`
-          : req.prompt,
+          ? `${IN_PLACE_CODING_WORKFLOW}\n\nUser request:\n${prompt}`
+          : prompt,
       ...(command && ws.mode === 'in-place' ? { systemPrompt: IN_PLACE_CODING_WORKFLOW } : {}),
       requestId: req.id,
       onApproval: deps.onApproval,
@@ -344,6 +354,7 @@ export async function runCodeTurn(
       model,
       effort,
       resume,
+      provider: resume ? undefined : req.provider,
       signal: sig,
       timeoutMs: CODE_TURN_MAX_MS,
     });

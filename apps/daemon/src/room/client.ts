@@ -50,6 +50,7 @@ import { writeVoiceDiagBundle } from './voiceDiag.js';
 import type { SpeechService } from '../speech/service.js';
 import { VoiceCaptureService } from '../speech/captures.js';
 import { CONFIG_DIR } from '../config.js';
+import { handoffPrompt } from '../handoff.js';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
@@ -351,7 +352,9 @@ export async function dispatchRequest(
       provider =
         'resume' in req && req.resume
           ? decodeSession(req.resume).provider
-          : undefined;
+          : 'provider' in req
+            ? req.provider
+            : undefined;
     } catch {
       send({
         type: 'error',
@@ -610,7 +613,11 @@ export async function dispatchRequest(
       await onLane('room:ask', async () => {
         const base = {
           ...(req.projectPlan ? { user: { name: '' } } : await askContext(req.prompt)),
-          prompt: req.prompt,
+          prompt:
+            req.handoff && !req.resume
+              ? handoffPrompt(req.prompt, req.handoff, { coding: false })
+              : req.prompt,
+          provider: req.resume ? undefined : req.provider,
           projectPlan: req.projectPlan,
           images: req.images,
           requestId: req.id,

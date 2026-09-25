@@ -48,6 +48,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       'cancel',
       'turn-queue',
       'queue-control',
+      'provider-handoff',
       'incident',
       'voice-diag',
       ...(opts.speech?.view().available ? ['transcribe'] : []),

@@ -1218,6 +1218,20 @@ test('project planning bypasses personal chat context and marks structured outpu
   assert.ok(sent.some((frame) => (frame as { purpose?: string }).purpose === 'project-plan'));
 });
 
+test('an ask handed over from the other provider starts there with the conversation', async () => {
+  let received: { prompt: string; provider?: string; resume?: string } | undefined;
+  const { deps } = harness({ askStream: (input) => { received = input as typeof received; return streamOf([{ type: 'done', text: 'ok' }]); } });
+  await dispatchRequest(JSON.stringify({
+    kind: 'ask', id: rid(998), stream: true, prompt: 'and then?', provider: 'claude',
+    handoff: { from: 'codex', transcript: '## You\n\nplan the trip' },
+  }), deps);
+  assert.equal(received?.provider, 'claude');
+  assert.equal(received?.resume, undefined);
+  assert.match(received!.prompt, /started with Codex/);
+  assert.match(received!.prompt, /plan the trip/);
+  assert.doesNotMatch(received!.prompt, /git status/, 'a chat handoff has no repository to check');
+});
+
 test('command discovery returns the selected provider catalog and surfaces failures', async () => {
   const { deps, sent } = harness();
   const commands = [
