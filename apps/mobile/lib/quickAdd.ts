@@ -2,13 +2,14 @@ import {
   datePhrase,
   parseQuickAdd,
   replaceToken,
+  spokenTimes,
   stripQuickAdd,
   type CalendarDate,
   type ClockTime,
   type QuickAddProject,
   type QuickAddToken,
 } from '@lucidity/shared/quick-add';
-import { PROCUREMENT_PROJECT_KEY, type Project } from '@lucidity/shared';
+import { PROCUREMENT_PROJECT_KEY, spokenProject, type Project } from '@lucidity/shared';
 
 /**
  * Platform-neutral half of the composer's quick add (Lucidity #459). Both TaskComposer twins
@@ -143,4 +144,46 @@ export function draftFields(
     ...(draft?.dueDate ? { dueDate: draft.dueDate } : draft?.noDate ? { dueDate: null } : {}),
     ...(draft?.projectId ? { projectId: draft.projectId } : {}),
   };
+}
+
+export type SpokenTask = {
+  title: string;
+  dueDate: Date | null;
+  /** Whether the due date carries a time ("Mon, 6:00 PM") or is just a day. */
+  hasTime: boolean;
+  dueLabel: string | null;
+  projectId: string | null;
+  projectName: string | null;
+};
+
+/**
+ * A new task from spoken words, read the way the composer reads typed ones: "go for a movie on
+ * monday six pm to the personal project" is "Go for a movie", due Monday 6:00 PM, in Personal.
+ * Speech differs from typing in two ways handled first: times come as words ("six pm"), and a
+ * project is named at the end ("to the shopping list") rather than typed as `#Shopping`.
+ */
+export function readSpokenTask(words: string, projects: readonly QuickAddProject[], now = new Date()): SpokenTask {
+  const placed = spokenProject(words, projects);
+  const text = spokenTimes(placed?.words ?? words);
+  const tokens = parseQuickAdd(text, { now, projects: [...projects] });
+  const stripped = stripQuickAdd(text, tokens);
+  const task: SpokenTask = {
+    title: stripped.charAt(0).toUpperCase() + stripped.slice(1),
+    dueDate: null,
+    hasTime: false,
+    dueLabel: null,
+    projectId: placed?.projectId ?? null,
+    projectName: placed?.projectName ?? null,
+  };
+  for (const token of tokens) {
+    if (token.kind === 'date') {
+      task.dueDate = localDue(token.date, token.time);
+      task.hasTime = token.time !== null;
+      task.dueLabel = dateChipLabel(token.date, token.time, now);
+    } else if (!task.projectId) {
+      task.projectId = token.projectId;
+      task.projectName = token.name;
+    }
+  }
+  return task;
 }

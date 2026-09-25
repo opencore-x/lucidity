@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Project } from '@lucidity/shared';
 import { parseQuickAdd } from '@lucidity/shared/quick-add';
-import { applyChoices, dateChipLabel, quickAddDraft, quickAddProjects } from './quickAdd';
+import { applyChoices, dateChipLabel, quickAddDraft, quickAddProjects, readSpokenTask } from './quickAdd';
 
 // Wednesday 23 September 2026, 17:30 local.
 const now = new Date(2026, 8, 23, 17, 30);
@@ -104,4 +104,18 @@ test('a chip change never writes words the typist already kept as text', async (
   const draft = quickAddDraft(text, applyChoices(parseQuickAdd(text, { now, ignore }), { [tomorrow!.key]: sunday }), ignore);
   assert.equal(draft.title, 'Sunday standup notes');
   assert.equal(draft.dueDate?.getTime(), new Date(2026, 8, 27).getTime());
+});
+
+test('a task said out loud reads like one typed into the composer', () => {
+  const places = [...projects, { id: 'p-shopping', name: 'Shopping List', key: null }];
+  // Wednesday 23 September 2026, 17:30: "monday" is the 28th.
+  assert.deepEqual(readSpokenTask('go for a movie on monday six pm', places, now), {
+    title: 'Go for a movie', dueDate: new Date(2026, 8, 28, 18, 0), hasTime: true, dueLabel: 'Mon, 6:00 PM',
+    projectId: null, projectName: null,
+  });
+  const milk = readSpokenTask('buy milk tomorrow to the shopping list', places, now);
+  assert.deepEqual([milk.title, milk.dueLabel, milk.projectName], ['Buy milk', 'Tomorrow', 'Shopping List']);
+  const typed = readSpokenTask('stretch at half past seven #health', places, now);
+  assert.deepEqual([typed.title, typed.dueLabel, typed.projectId], ['Stretch', 'Today, 7:30 PM', 'p-health']);
+  assert.deepEqual(readSpokenTask('buy six eggs', places, now).title, 'Buy six eggs');
 });
