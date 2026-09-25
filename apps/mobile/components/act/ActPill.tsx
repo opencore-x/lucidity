@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown, LinearTransition } from 'react-native-reanimated';
 import { X } from 'lucide-react-native';
-import type { CommandExecutableStep, Task } from '@lucidity/shared';
+import { isDismissal, type CommandExecutableStep, type Task } from '@lucidity/shared';
 import GlassMaterial from '@/components/tabbar/GlassMaterial';
 import { ThinkingOrb, type OrbState } from '@/components/native/thinking-orb';
 import { useToastPlacement } from '@/components/toastPlacement';
@@ -84,6 +84,11 @@ export function ActPill() {
     // engine. Parakeet's own four seconds made "open projects" feel slow unless you tapped.
     endAfterPauseMs: 1000,
     onFinal: (text) => {
+      if (isDismissal(text)) {
+        void stopAloud();
+        close();
+        return;
+      }
       setHeard(text);
       run(text);
     },
