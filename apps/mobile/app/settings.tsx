@@ -1,6 +1,5 @@
 import * as React from 'react';
 import { Platform, useWindowDimensions } from 'react-native';
-import Constants from 'expo-constants';
 import { version as packageVersion } from '../package.json';
 import {
   Host,
@@ -32,6 +31,7 @@ import { useTabSlots } from '@/hooks/useTabSlots';
 import { useIsLargeScreen, READABLE_CONTENT_WIDTH } from '@/lib/responsive';
 import { useRouter, type Href } from 'expo-router';
 import { useMe } from '@/hooks/useMe';
+import { useRunningApp } from '@/hooks/useAppUpdates';
 import { Monogram } from '@/components/native/Monogram';
 import { API_KEY_FOOTER } from '@/lib/apiKeyCopy';
 
@@ -147,7 +147,7 @@ export default function SettingsScreen() {
 
   const me = useMe().data;
 
-  const appVersion = Constants.expoConfig?.version ?? packageVersion;
+  const running = useRunningApp(packageVersion);
 
   return (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
@@ -249,11 +249,16 @@ export default function SettingsScreen() {
           />
         </Section>
 
-        <Section footer={<Text>{`Lucidity ${appVersion}`}</Text>}>
+        <Section footer={<Text>{`Lucidity ${running.version}`}</Text>}>
           <HStack>
             <Text modifiers={[foregroundStyle(MUTED_GRAY)]}>Version</Text>
             <Spacer />
-            <Text modifiers={[foregroundStyle(MUTED_GRAY)]}>{appVersion}</Text>
+            <Text modifiers={[foregroundStyle(MUTED_GRAY)]}>{running.version}</Text>
+          </HStack>
+          <HStack>
+            <Text modifiers={[foregroundStyle(MUTED_GRAY)]}>Update</Text>
+            <Spacer />
+            <Text modifiers={[foregroundStyle(MUTED_GRAY)]}>{running.update}</Text>
           </HStack>
         </Section>
       </List>

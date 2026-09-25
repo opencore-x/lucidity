@@ -1,17 +1,11 @@
 import * as React from 'react';
 import { useWindowDimensions } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { usePathname } from 'expo-router';
 import { Button, Host, HStack, Spacer, Text } from '@expo/ui/swift-ui';
 import { buttonStyle, frame, glassEffect, padding } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useToastStore } from '@/stores/toastStore';
-import { useChromeInsets } from '@/components/tabbar/chrome';
-
-// Routes pushed at the root stack (no native tab bar). On these the toast sits snug
-// above the home indicator; everywhere else it clears the floating glass tab bar.
-const PUSHED_ROUTE = /^\/(project|milestone|note|settings)/;
+import { useToastPlacement } from '@/components/toastPlacement';
 
 /**
  * The app-wide undo toast. Painted with native iOS 26 Liquid Glass (capsule) via
@@ -21,23 +15,11 @@ const PUSHED_ROUTE = /^\/(project|milestone|note|settings)/;
  */
 export function Toast() {
   const { visible, message, handleUndo } = useToastStore();
-  const insets = useSafeAreaInsets();
-  const chrome = useChromeInsets();
+  const { bottom: bottomOffset, leading: leadingOffset } = useToastPlacement();
   const { width } = useWindowDimensions();
   const { colorScheme } = useColorScheme();
-  const pathname = usePathname();
 
   if (!visible) return null;
-
-  // Tab screens show the floating bar, so clear it. Pushed detail screens have none, so sit just
-  // above the home indicator. The toast mounts at the root layout, *outside* the inflated
-  // safe-area provider in `(tabs)/_layout.tsx`, so it sees the real inset and has to add the
-  // bar's height itself — hence `useChromeInsets` rather than a hand-copied number.
-  // A pushed detail screen covers the tab shell entirely, rail and all, so on one of those the
-  // toast owes the chrome nothing on either axis.
-  const overChrome = !PUSHED_ROUTE.test(pathname);
-  const bottomOffset = insets.bottom + (overChrome ? chrome.bottom : 8);
-  const leadingOffset = overChrome ? chrome.left : 0;
 
   // matchContents sizes the Host to the SwiftUI content, so give the HStack an explicit
   // width for the Spacer to push Undo to the edge. The frame sizes the *content*, and

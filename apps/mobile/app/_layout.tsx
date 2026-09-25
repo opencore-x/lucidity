@@ -7,6 +7,7 @@ import Constants from 'expo-constants';
 import { ThemeProvider } from 'expo-router/react-navigation';
 import { PortalHost } from '@rn-primitives/portal';
 import { Toast } from '@/components/Toast';
+import { UpdateToast } from '@/components/UpdateToast';
 import { DevBadge } from '@/components/DevBadge';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { Stack } from 'expo-router';
@@ -89,6 +90,7 @@ export default function RootLayout() {
               <Routes />
               <PortalHost />
               <Toast />
+              <UpdateToast />
               <DevBadge />
               {/* Mounts the on-device Kokoro TTS engine only while it's the selected reply
                     voice (#293); renders null otherwise. Safe here — lazy + guarded. */}

@@ -1,12 +1,8 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { usePathname } from 'expo-router';
 import { useToastStore } from '@/stores/toastStore';
-import { useChromeInsets } from '@/components/tabbar/chrome';
+import { useToastPlacement } from '@/components/toastPlacement';
 import { ANDROID_ACCENT } from '@/lib/androidTheme';
-
-const PUSHED_ROUTE = /^\/(project|milestone|note|settings)/;
 
 /**
  * Android twin of the undo toast, and worth building properly rather than stubbing: it is the
@@ -24,18 +20,12 @@ const PUSHED_ROUTE = /^\/(project|milestone|note|settings)/;
  */
 export function Toast() {
   const { visible, message, handleUndo } = useToastStore();
-  const insets = useSafeAreaInsets();
-  const chrome = useChromeInsets();
-  const pathname = usePathname();
+  const { bottom: bottomOffset, leading: leadingOffset } = useToastPlacement();
 
   if (!visible) return null;
 
   // A pushed detail screen covers the tab shell entirely, rail and all, so on one of those the
   // toast owes the chrome nothing on either axis.
-  const overChrome = !PUSHED_ROUTE.test(pathname);
-  const bottomOffset = insets.bottom + (overChrome ? chrome.bottom : 8);
-  const leadingOffset = overChrome ? chrome.left : 0;
-
   return (
     <Animated.View
       entering={FadeInDown.duration(250)}
