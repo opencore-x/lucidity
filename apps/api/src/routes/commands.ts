@@ -27,9 +27,13 @@ import { smartCaptureConfig } from '../smartCapture/config.js';
 
 /** Several questions per call, and two calls in parallel for a split instruction. */
 const COMMAND_TIMEOUT_MS = 6_000;
-const MAX_TASKS = 60;
-const MAX_PROJECTS = 40;
-const MAX_MILESTONES = 20;
+// Each candidate is state Jev reads, about 100 input tokens apiece, and Jev's hosts turn large
+// requests away under load: 50 screen rows failed its first attempt every time, 20 never did.
+const MAX_TASKS = 25;
+const MAX_PROJECTS = 20;
+const MAX_MILESTONES = 10;
+/** A phone shows eight to ten rows; "here" and "the first one" never reach further down. */
+const MAX_SCREEN_ITEMS = 15;
 const STOPWORDS = new Set(('the and for from with this that these those one ones thing things task tasks item items ' +
   'add create make mark move open show complete done finish reopen start set due date today tomorrow yesterday ' +
   'project projects milestone milestones inbox please into onto about what which when where have has had was ' +
@@ -89,7 +93,7 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
     const writable = await accessibleProjectIds(user.id, 'write');
     const access = taskAccessCondition(user.id, readable);
     const words = keywords(input.text);
-    const screenItems = input.screen?.items ?? [];
+    const screenItems = (input.screen?.items ?? []).slice(0, MAX_SCREEN_ITEMS);
     const position = (kind: string, id: string) => {
       const i = screenItems.filter((it) => it.kind === kind).findIndex((it) => it.id === id);
       return i >= 0 ? i + 1 : null;
