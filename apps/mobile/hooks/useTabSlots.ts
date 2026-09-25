@@ -99,7 +99,7 @@ export const TAB_DESTINATIONS: readonly TabDestination[] = [
   { key: 'code', label: 'Code', icon: Terminal, sfSymbol: 'terminal.fill', route: '(code)' },
   {
     key: 'chat',
-    label: 'Chat',
+    label: 'Messages',
     icon: MessagesSquare,
     sfSymbol: 'bubble.left.and.bubble.right.fill',
     route: '(chat)',
