@@ -23,11 +23,19 @@ function AccountSession({ children, getToken, resetUi }: Omit<Props, 'sessionKey
     return () => resetUi?.();
   }, [resetUi]);
 
+  // Clerk hands out a new `getToken` function on re-renders within the same session. Registering
+  // each one as a new session made the request guard reject every request still in flight, so a
+  // request taking a few seconds rarely survived. This mount is the session (an account switch
+  // remounts it by key); the latest getter is read through a ref.
+  const latestGetToken = React.useRef(getToken);
   React.useLayoutEffect(() => {
-    const release = setTokenGetter(getToken);
+    latestGetToken.current = getToken;
+  }, [getToken]);
+  React.useLayoutEffect(() => {
+    const release = setTokenGetter(() => latestGetToken.current());
     setReady(true);
     return release;
-  }, [getToken]);
+  }, []);
 
   React.useEffect(() => () => client.clear(), [client]);
 
