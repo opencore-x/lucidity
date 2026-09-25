@@ -2,7 +2,6 @@
   "name": "lucidity",
   "private": true,
   "scripts": {
-    "postinstall": "npx -y skills install || true",
     "build": "turbo run build",
     "dev": "turbo run dev --concurrency=15",
     "dev:api": "turbo run dev --filter=@lucidity/api...",
