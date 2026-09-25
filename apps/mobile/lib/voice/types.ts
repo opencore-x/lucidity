@@ -50,6 +50,10 @@ export interface SttStartOptions {
   contextualStrings?: string[];
   /** BCP-47 tag; defaults to the device locale. */
   lang?: string;
+  /** End the turn after this long with no new words, once something has been said. For hands-free
+   *  capture of short instructions (the Act pill). Apple's recognizer otherwise keeps listening until
+   *  a tap; Parakeet otherwise waits four seconds, which suits dictation and not a command. */
+  endAfterPauseMs?: number;
 }
 
 /** A pre-synthesized utterance, ready to play. `play()` resolves when playback finishes (or is

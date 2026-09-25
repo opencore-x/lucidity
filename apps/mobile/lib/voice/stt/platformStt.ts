@@ -52,6 +52,7 @@ export class PlatformStt implements SttEngine {
   readonly supportsPartials = true;
 
   private subs: { remove: () => void }[] = [];
+  private pauseTimer: ReturnType<typeof setTimeout> | undefined;
   private finalSent = false;
   // Continuous mode finalizes a segment on each pause but keeps listening; accumulate those so the
   // whole hold reads as one turn. `interim` is the in-progress (not-yet-final) tail.
@@ -167,6 +168,13 @@ export class PlatformStt implements SttEngine {
         this.interim = transcript;
       }
       opts.onPartial?.(this.running());
+      // Hands-free: nobody releases a mic, so a pause after some words is the end of the turn.
+      if (opts.endAfterPauseMs && this.running()) {
+        clearTimeout(this.pauseTimer);
+        this.pauseTimer = setTimeout(() => {
+          if (!this.finalSent && !this.closing) void this.stop();
+        }, opts.endAfterPauseMs);
+      }
     };
     const onError = (e: ExpoSpeechRecognitionErrorEvent) => {
       // Expected during a capture — a silent stretch (no-speech) or stopped mid-recognition
@@ -209,6 +217,7 @@ export class PlatformStt implements SttEngine {
   }
 
   async stop(): Promise<void> {
+    clearTimeout(this.pauseTimer);
     this.closing = true;
     const pendingRetry = this.retryOverNetwork;
     this.retryOverNetwork = false;
@@ -242,6 +251,7 @@ export class PlatformStt implements SttEngine {
   }
 
   private cleanup(): void {
+    clearTimeout(this.pauseTimer);
     for (const s of this.subs) s.remove();
     this.subs = [];
   }

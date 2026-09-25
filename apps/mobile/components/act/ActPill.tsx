@@ -80,6 +80,9 @@ export function ActPill() {
   }, [active, warm]);
   const voice = useVoiceInput({
     enabled: voiceMode,
+    // Act is hands-free and its instructions are short: a second of quiet ends one, on every
+    // engine. Parakeet's own four seconds made "open projects" feel slow unless you tapped.
+    endAfterPauseMs: 1000,
     onFinal: (text) => {
       setHeard(text);
       run(text);

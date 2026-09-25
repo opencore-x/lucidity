@@ -82,8 +82,10 @@ export function useVoiceInput(opts: {
    * costs one segment rather than the whole drive.
    */
   rollOverAtCap?: boolean;
+  /** End the turn on a pause instead of a second tap, for hands-free capture. See `SttStartOptions`. */
+  endAfterPauseMs?: number;
 }): VoiceInput {
-  const { enabled, onFinal, onRecordingStart, rollOverAtCap = false } = opts;
+  const { enabled, onFinal, onRecordingStart, rollOverAtCap = false, endAfterPauseMs } = opts;
   const sttModelId = useEnvStore((s) => s.sttModelId);
   const resolvedEngine = React.useMemo(() => resolveSttEngine(sttModelId), [sttModelId]);
   // The engine we'll actually use. Starts as the selected one, but falls back to Apple if that
@@ -125,6 +127,8 @@ export function useVoiceInput(opts: {
   // Read by the cap timer, which outlives the render that armed it.
   const rollOverRef = React.useRef(rollOverAtCap);
   rollOverRef.current = rollOverAtCap;
+  const endAfterPauseRef = React.useRef(endAfterPauseMs);
+  endAfterPauseRef.current = endAfterPauseMs;
 
   // Load the model before the first tap rather than during it. `VoiceOverlay` mounts this hook
   // app-wide, so in practice this runs shortly after launch — which is the whole point: the cost
@@ -243,6 +247,7 @@ export function useVoiceInput(opts: {
       }
       await engine.start({
         contextualStrings: LUCID_VOCAB,
+        endAfterPauseMs: endAfterPauseRef.current,
         onPartial: (t) => {
           lastPartialRef.current = t;
           setPartial(t);
