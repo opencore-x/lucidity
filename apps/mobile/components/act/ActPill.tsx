@@ -73,7 +73,10 @@ export function ActPill() {
     [close, openTaskSheet]
   );
   const act = useActCommands({ onOpenTask: openTask });
-  const { run, reset, choose, undo } = act;
+  const { run, reset, choose, undo, warm } = act;
+  React.useEffect(() => {
+    if (active) warm();
+  }, [active, warm]);
   const voice = useVoiceInput({
     enabled: voiceMode,
     onFinal: (text) => {

@@ -1,14 +1,21 @@
 import * as React from 'react';
 import { usePathname, useRouter, type Href } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
-import type {
-  CommandDestination,
-  CommandExecutableStep,
-  CommandResponse,
-  CommandStep,
-  Task,
+import {
+  describeLocalStep,
+  planLocally,
+  type CommandDestination,
+  type CommandExecutableStep,
+  type CommandResponse,
+  type CommandStep,
+  type LocalCommandContext,
+  type Milestone,
+  type Project,
+  type Task,
 } from '@lucidity/shared';
 import { commandsApi } from '@/api/commands';
+import { milestonesApi } from '@/api/milestones';
+import { projectsApi } from '@/api/projects';
 import { AuthSessionChangedError } from '@/lib/auth/requestSession';
 import { tasksApi } from '@/api/tasks';
 import { findTask } from '@/hooks/taskCache';
@@ -105,6 +112,25 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
   /** Clauses still to run after a choice the person has to make. */
   const pending = React.useRef<string[]>([]);
 
+  /**
+   * The projects and milestones the app already has, for instructions the phone carries out itself
+   * ("open Lucidity"). Read from the cache, never fetched on the way: waiting is what this avoids.
+   */
+  const localContext = React.useCallback(
+    (): LocalCommandContext => ({
+      projects: (queryClient.getQueryData<Project[]>(['projects']) ?? [])
+        .filter((p) => !p.isArchived && p.key !== 'PROC')
+        .map((p) => ({ id: p.id, name: p.name })),
+      milestones: (queryClient.getQueryData<Milestone[]>(['milestones']) ?? []).map((m) => ({ id: m.id, name: m.name })),
+    }),
+    [queryClient]
+  );
+  /** Load that cache while someone is still speaking, so it is there when the words arrive. */
+  const warm = React.useCallback(() => {
+    void queryClient.prefetchQuery({ queryKey: ['projects'], queryFn: projectsApi.list, staleTime: 60_000 });
+    void queryClient.prefetchQuery({ queryKey: ['milestones'], queryFn: () => milestonesApi.list(), staleTime: 60_000 });
+  }, [queryClient]);
+
   const loadTask = React.useCallback(
     async (id: string) => findTask(queryClient, id) ?? (await tasksApi.get(id)),
     [queryClient]
@@ -196,20 +222,24 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       while (queue.length) {
         const text = queue.shift()!;
         setState((s) => ({ ...s, status: 'thinking', heard: text }));
-        let response: CommandResponse;
-        try {
-          response = await interpret({
-            text,
-            capturedAt: new Date().toISOString(),
-            timeZone: timeZone(),
-            screen: useCommandScreenStore.getState().screen ?? { name: pathRef.current.slice(0, 40) || 'home', items: [] },
-            recentTaskIds: recent.current,
-            single: isSingle,
-          });
-        } catch (error) {
-          if (id !== runId.current) return;
-          setState({ status: 'error', reply: error instanceof Error ? error.message : 'Couldn’t reach Lucid.', canUndo: undos.current.length > 0 });
-          return;
+        const local = planLocally(text, localContext(), isSingle);
+        let response: Pick<CommandResponse, 'step' | 'reply' | 'rest'>;
+        if (local) response = { step: local.step, reply: describeLocalStep(local.step), rest: local.rest };
+        else {
+          try {
+            response = await interpret({
+              text,
+              capturedAt: new Date().toISOString(),
+              timeZone: timeZone(),
+              screen: useCommandScreenStore.getState().screen ?? { name: pathRef.current.slice(0, 40) || 'home', items: [] },
+              recentTaskIds: recent.current,
+              single: isSingle,
+            });
+          } catch (error) {
+            if (id !== runId.current) return;
+            setState({ status: 'error', reply: error instanceof Error ? error.message : 'Couldn’t reach Lucid.', canUndo: undos.current.length > 0 });
+            return;
+          }
         }
         if (id !== runId.current) return;
         isSingle = true;
@@ -235,12 +265,17 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         lastReply = outcome.reply ?? response.reply;
         lastStep = step;
         if (outcome.stop) queue = [];
-        else if (queue.length && (step.kind === 'navigate' || step.kind === 'open')) await arrive(outcome.arrive, from);
+        else if (queue.length && (step.kind === 'navigate' || step.kind === 'open')) {
+          // A next clause the phone handles itself ("open Lucidity") doesn't read the screen, so
+          // it only waits for the route to change, not for the new screen's rows.
+          const nextIsLocal = planLocally(queue[0]!, localContext(), true) !== null;
+          await arrive(nextIsLocal ? undefined : outcome.arrive, from);
+        }
       }
       pending.current = [];
       setState({ status: 'done', reply: lastReply, step: lastStep, canUndo: undos.current.length > 0 });
     },
-    [execute, arrive]
+    [execute, arrive, localContext]
   );
 
   const run = React.useCallback(
@@ -306,7 +341,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
     setState({ status: 'idle', canUndo: undos.current.length > 0 });
   }, []);
 
-  return { state, run, choose, undo, reset };
+  return { state, run, choose, undo, reset, warm };
 }
 
 /** The reply for a step the person picked from a choice, where the API's reply was the question. */
