@@ -118,4 +118,7 @@ test('a task said out loud reads like one typed into the composer', () => {
   const typed = readSpokenTask('stretch at half past seven #health', places, now);
   assert.deepEqual([typed.title, typed.dueLabel, typed.projectId], ['Stretch', 'Today, 7:30 PM', 'p-health']);
   assert.deepEqual(readSpokenTask('buy six eggs', places, now).title, 'Buy six eggs');
+  assert.equal(readSpokenTask('by a new car', places, now).title, 'Buy a new car');
+  const byFriday = readSpokenTask('send the report by friday', places, now);
+  assert.deepEqual([byFriday.title, byFriday.dueLabel], ['Send the report', 'Fri']);
 });

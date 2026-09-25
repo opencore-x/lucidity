@@ -166,7 +166,9 @@ export function readSpokenTask(words: string, projects: readonly QuickAddProject
   const placed = spokenProject(words, projects);
   const text = spokenTimes(placed?.words ?? words);
   const tokens = parseQuickAdd(text, { now, projects: [...projects] });
-  const stripped = stripQuickAdd(text, tokens);
+  // Speech recognition hears "buy" as "by" ("by a new car", "by grocery online"). A title can't
+  // start with "by" any other way: "by Friday" was a date and has already been taken out.
+  const stripped = stripQuickAdd(text, tokens).replace(/^by\s+/i, 'buy ');
   const task: SpokenTask = {
     title: stripped.charAt(0).toUpperCase() + stripped.slice(1),
     dueDate: null,
