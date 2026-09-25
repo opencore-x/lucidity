@@ -6,7 +6,7 @@ import { useComputerAvailability } from '@/stores/computerStore';
 import { useRouter } from 'expo-router';
 import * as React from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Host, HStack, VStack, Image, Button, Spacer, Text } from '@expo/ui/swift-ui';
+import { Host, HStack, VStack, Image, Button, Picker, Spacer, Text } from '@expo/ui/swift-ui';
 import {
   frame,
   glassEffect,
@@ -22,6 +22,8 @@ import {
   opacity,
   animation,
   Animation,
+  pickerStyle,
+  tag,
 } from '@/lib/ui/modifiers';
 import { RecordingWaveform, VOICE_BOX } from '../LucidComposer';
 import { BottomGlow, type GlowState } from './BottomGlow';
@@ -40,6 +42,7 @@ import { stopAloud } from '@/lib/voice/tts/speaker';
 import { useEnvStore } from '@/stores/envStore';
 import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
 import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
+import { useActStore } from '@/stores/actStore';
 import { useColorScheme } from '@/hooks/useColorScheme';
 
 const EMPTY_MESSAGES: never[] = [];
@@ -165,6 +168,7 @@ export function VoiceOverlay() {
   const sending = !!stoppableTurn(messages);
 
   const voiceMode = useEnvStore((s) => s.voiceMode);
+  const setVoiceTarget = useEnvStore((s) => s.setVoiceTarget);
 
   // Only for someone in an organization — there is nowhere for a procurement ticket
   // to go otherwise, so the shortcut simply doesn't exist and everything stays a
@@ -233,11 +237,20 @@ export function VoiceOverlay() {
   // Opening the overlay starts listening immediately — the tap that summoned Lucid is the same
   // tap that should open the mic. Waiting for a second tap on the waveform would make the FAB a
   // door rather than a microphone.
+  //
+  // Unless the Act pill handed over words it couldn't act on: then those are the turn, sent as if
+  // spoken here, and the mic stays closed until you tap.
   const openRef = React.useRef(false);
   React.useEffect(() => {
-    if (open && !openRef.current) voice.openSession();
+    if (open && !openRef.current) {
+      const handed = useVoiceOverlayStore.getState().takePendingAsk();
+      if (handed) {
+        speakNextRef.current = true;
+        ask(handed, { spoken: true });
+      } else voice.openSession();
+    }
     openRef.current = open;
-  }, [open, voice]);
+  }, [open, voice, ask]);
 
   /**
    * Tapping outside means "I'm done" — so it stops everything rather than just hiding the UI.
@@ -270,6 +283,14 @@ export function VoiceOverlay() {
    * streaming into the transcript you're about to look at.
    */
   const pendingSheet = React.useRef(false);
+  /** Act instead: close this overlay (and its mic) completely, then open the Act pill listening. */
+  const switchToAct = React.useCallback(() => {
+    setVoiceTarget('act');
+    dismiss();
+    // The mic needs a moment to come free before the pill opens its own capture.
+    setTimeout(() => useActStore.getState().press(), 300);
+  }, [setVoiceTarget, dismiss]);
+
   const showTranscript = React.useCallback(() => {
     pendingSheet.current = true;
     closeVoice();
@@ -419,6 +440,7 @@ export function VoiceOverlay() {
         {/* Explicit width, not `matchContents`: a content-sized Host collapses the waveform's
             `frame(maxWidth: Infinity)` to its intrinsic width, which left the bars bunched
             mid-screen instead of spanning the row. */}
+        <ModeToggle onAct={switchToAct} scheme={scheme} />
         {!availability.canSend ? (
           <Pressable
             accessibilityRole="button"
@@ -536,7 +558,31 @@ function RoundButton({
   );
 }
 
+/**
+ * Ask talks with Lucid here; Act switches the Lucid button to the small Act pill, which carries
+ * out quick instructions in the app while the screen stays in view.
+ */
+function ModeToggle({ onAct, scheme }: { onAct: () => void; scheme: 'light' | 'dark' }) {
+  return (
+    <View style={styles.toggleRow} pointerEvents="box-none">
+      <Host style={styles.toggle} colorScheme={scheme}>
+        <Picker<string>
+          selection="ask"
+          onSelectionChange={(v) => {
+            if (v === 'act') onAct();
+          }}
+          modifiers={[pickerStyle('segmented')]}>
+          <Text modifiers={[tag('ask')]}>Ask</Text>
+          <Text modifiers={[tag('act')]}>Act</Text>
+        </Picker>
+      </Host>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  toggleRow: { width: '100%', alignItems: 'center' },
+  toggle: { width: 160, height: 32 },
   dock: { position: 'absolute', left: 0, right: 0, bottom: 0, gap: 16 },
   // The waveform is the one thing here you tap deliberately, so it gets the full row as a target —
   // a near-miss shouldn't cancel the session mid-thought, the way the composer's card swallows

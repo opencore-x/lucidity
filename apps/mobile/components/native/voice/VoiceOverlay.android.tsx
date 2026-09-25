@@ -26,6 +26,7 @@ import { stopAloud } from '@/lib/voice/tts/speaker';
 import { useEnvStore } from '@/stores/envStore';
 import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
 import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
+import { useActStore } from '@/stores/actStore';
 // Neutral module with no twin of its own, so importing it from a `.android.tsx` file is safe.
 // `../lucidChat` is not, and would drag the whole SwiftUI chat surface in behind it.
 import { useThinkingWord } from '../lucidChatShared';
@@ -228,6 +229,7 @@ export function VoiceOverlay() {
   const sending = !!stoppableTurn(messages);
 
   const voiceMode = useEnvStore((s) => s.voiceMode);
+  const setVoiceTarget = useEnvStore((s) => s.setVoiceTarget);
 
   // Same wiring as iOS: a spoken turn flags its reply to be spoken back, and starting to talk
   // again silences whatever Lucid is currently saying.
@@ -271,10 +273,19 @@ export function VoiceOverlay() {
       openedRef.current = false;
       return;
     }
-    if (openedRef.current || voice.supported !== true) return;
+    if (openedRef.current) return;
+    // Words the Act pill couldn't act on are this turn: send them rather than listen.
+    const handed = useVoiceOverlayStore.getState().takePendingAsk();
+    if (handed) {
+      openedRef.current = true;
+      speakNextRef.current = true;
+      ask(handed, { spoken: true });
+      return;
+    }
+    if (voice.supported !== true) return;
     openedRef.current = true;
     voice.openSession();
-  }, [open, voice]);
+  }, [open, voice, ask]);
 
   /**
    * Tapping outside means "I'm done", so it stops everything rather than just hiding the UI.
@@ -304,6 +315,13 @@ export function VoiceOverlay() {
    * Speech stops (you asked to read, not listen) but the turn is left running: it keeps streaming
    * into the transcript you're about to look at.
    */
+  /** Act instead: close this overlay (and its mic) completely, then open the Act pill listening. */
+  const switchToAct = React.useCallback(() => {
+    setVoiceTarget('act');
+    dismiss();
+    setTimeout(() => useActStore.getState().press(), 300);
+  }, [setVoiceTarget, dismiss]);
+
   const showTranscript = React.useCallback(() => {
     openSheet();
     void stopAloud();
@@ -445,6 +463,7 @@ export function VoiceOverlay() {
       <View
         pointerEvents="box-none"
         style={[styles.dock, { paddingBottom: insets.bottom + DOCK_GAP }]}>
+        <ModeToggle onAct={switchToAct} scheme={scheme} />
         {!availability.canSend ? (
           <Pressable
             accessibilityRole="button"
@@ -522,7 +541,29 @@ export function VoiceOverlay() {
   );
 }
 
+/** Ask talks with Lucid here; Act switches the Lucid button to the small Act pill. */
+function ModeToggle({ onAct, scheme }: { onAct: () => void; scheme: 'light' | 'dark' }) {
+  const surfaces = SURFACES[scheme];
+  const accent = ANDROID_ACCENT[scheme];
+  return (
+    <View style={styles.toggleRow} pointerEvents="box-none">
+      <View style={[styles.toggle, { borderColor: surfaces.muted }]} accessibilityRole="radiogroup">
+        <View accessibilityRole="radio" accessibilityState={{ selected: true }} style={[styles.toggleSegment, { backgroundColor: accent }]}>
+          <Text style={[styles.toggleLabel, { color: '#fff' }]}>Ask</Text>
+        </View>
+        <Pressable accessibilityRole="radio" accessibilityState={{ selected: false }} onPress={onAct} style={styles.toggleSegment}>
+          <Text style={[styles.toggleLabel, { color: surfaces.foreground }]}>Act</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  toggleRow: { width: '100%', alignItems: 'center' },
+  toggle: { flexDirection: 'row', borderWidth: 1, borderRadius: 18, overflow: 'hidden' },
+  toggleSegment: { paddingHorizontal: 22, paddingVertical: 7 },
+  toggleLabel: { fontSize: 14, fontWeight: '500' },
   dock: { position: 'absolute', left: 0, right: 0, bottom: 0, gap: 16 },
   // Three lines plus their spacing, with room for the newest to run to two. Fixed so the dock
   // doesn't jump as lines accumulate.

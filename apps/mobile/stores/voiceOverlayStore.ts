@@ -20,6 +20,13 @@ interface VoiceOverlayState {
   closeVoice: () => void;
   openSheet: () => void;
   closeSheet: () => void;
+  /**
+   * Words the Act pill couldn't act on, handed to Lucid. The overlay opens and sends them as a
+   * spoken turn instead of listening, then clears this.
+   */
+  pendingAsk: string | null;
+  handOff: (text: string) => void;
+  takePendingAsk: () => string | null;
 }
 
 /**
@@ -33,9 +40,16 @@ interface VoiceOverlayState {
  * Note the sheet follows the app's sheet convention: `isPresented` is state-driven and never
  * poked imperatively through a ref. See `stores/sheetStore.ts` for the reasoning.
  */
-export const useVoiceOverlayStore = create<VoiceOverlayState>()((set) => ({
+export const useVoiceOverlayStore = create<VoiceOverlayState>()((set, get) => ({
   voiceOpen: false,
   sheetOpen: false,
+  pendingAsk: null,
+  handOff: (text) => set({ pendingAsk: text, voiceOpen: true, sheetOpen: false }),
+  takePendingAsk: () => {
+    const text = get().pendingAsk;
+    if (text) set({ pendingAsk: null });
+    return text;
+  },
   openVoice: () => set({ voiceOpen: true, sheetOpen: false }),
   closeVoice: () => set({ voiceOpen: false }),
   openSheet: () => set({ sheetOpen: true, voiceOpen: false }),

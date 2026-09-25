@@ -10,11 +10,12 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { Square } from 'lucide-react-native';
+import { Square, Zap } from 'lucide-react-native';
 
 import GlassMaterial from './GlassMaterial';
 import { GlowOverlay } from './GlowOverlay';
 import { LucidMark } from './LucidMark';
+import { useEnvStore } from '@/stores/envStore';
 import { selectionTick } from './haptics';
 import {
   COLORS,
@@ -61,6 +62,8 @@ export function LucidCapsule({
   // gesture hook never changes: it memoizes on that callback, and rebuilding the gesture mid-turn
   // would drop a touch already in flight (the very touch that's trying to stop the reply).
   const stopping = stopAction != null;
+  // Set to Act, the same button opens the Act pill instead of the overlay, so it says so.
+  const act = useEnvStore((s) => s.voiceTarget === 'act');
   const stopRef = useRef(stopAction);
   useEffect(() => {
     stopRef.current = stopAction;
@@ -87,18 +90,22 @@ export function LucidCapsule({
     <GestureDetector gesture={gesture}>
       <Animated.View
         accessibilityRole="button"
-        accessibilityLabel={stopping ? 'Stop reply' : 'Ask Lucid'}
+        accessibilityLabel={stopping ? 'Stop reply' : act ? 'Act' : 'Ask Lucid'}
         style={style}>
         <GlassMaterial borderRadius={LUCID_HALF} style={styles.lucid}>
           <View style={styles.lucidInner}>
             {/* Stacked and cross-faded rather than branched, so neither glyph shifts as the
                 other arrives — both are centred in the same box. */}
             <Animated.View style={[styles.glyph, markStyle]} pointerEvents="none">
-              <LucidMark
-                size={ICON_SIZE}
-                color={COLORS.iconDefault}
-                strokeWidth={ICON_STROKE_WIDTH}
-              />
+              {act ? (
+                <Zap size={ICON_SIZE} color={COLORS.iconDefault} strokeWidth={ICON_STROKE_WIDTH} />
+              ) : (
+                <LucidMark
+                  size={ICON_SIZE}
+                  color={COLORS.iconDefault}
+                  strokeWidth={ICON_STROKE_WIDTH}
+                />
+              )}
             </Animated.View>
             {/* Both layers are inert: the capsule is a single target owned by the
                 GestureDetector above, and an opacity-0 layer still occupies its box. */}
