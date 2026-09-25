@@ -11,6 +11,7 @@ import { projectCaptureStorage } from '@/lib/project-capture-storage';
 import { useComputerStore } from '@/stores/computerStore';
 import { useApiNetworkStore } from '@/stores/apiNetworkStore';
 import { invalidateTasks } from '@/hooks/taskCache';
+import { withRequestTimeout } from '@/lib/request-timeout';
 
 const Context = React.createContext<ProjectCaptureQueue | null>(null);
 
@@ -25,35 +26,42 @@ export function ProjectCaptureProvider({ children }: { children: React.ReactNode
     const base = getApiUrl();
     const request = async (path: string, signal: AbortSignal, body?: unknown) => {
       const token = await getTokenRef.current();
-      signal.throwIfAborted();
+      if (signal.aborted) throw new RetryProjectCapture();
       if (!token) throw new Error('Sign in again to sync this request.');
-      let response: Response;
-      try {
-        response = await fetch(`${base}${path}`, {
-          method: body === undefined ? 'GET' : 'POST',
-          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-          body: body === undefined ? undefined : JSON.stringify(body),
-          signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
-        });
-      } catch {
-        if (!signal.aborted)
-          useApiNetworkStore.setState({ status: 'offline', checkedAt: Date.now() });
-        throw new RetryProjectCapture();
-      }
-      useApiNetworkStore.setState({ status: 'online', checkedAt: Date.now() });
-      if (response.status === 408 || response.status === 429 || response.status >= 500)
-        throw new RetryProjectCapture();
-      if (!response.ok) {
-        const data = await response.json().catch(() => null);
-        throw new Error(
-          typeof data?.error === 'string'
-            ? data.error
-            : response.status === 404
-              ? 'Project processing needs a server update. Your request is kept here.'
-              : 'Could not save this project. Check your access and try again.'
-        );
-      }
-      return response.json();
+      return withRequestTimeout(signal, async (requestSignal) => {
+        try {
+          let response: Response;
+          try {
+            response = await fetch(`${base}${path}`, {
+              method: body === undefined ? 'GET' : 'POST',
+              headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+              body: body === undefined ? undefined : JSON.stringify(body),
+              signal: requestSignal,
+            });
+          } catch {
+            if (!signal.aborted)
+              useApiNetworkStore.setState({ status: 'offline', checkedAt: Date.now() });
+            throw new RetryProjectCapture();
+          }
+          useApiNetworkStore.setState({ status: 'online', checkedAt: Date.now() });
+          if (response.status === 408 || response.status === 429 || response.status >= 500)
+            throw new RetryProjectCapture();
+          if (!response.ok) {
+            const data = await response.json().catch(() => null);
+            throw new Error(
+              typeof data?.error === 'string'
+                ? data.error
+                : response.status === 404
+                  ? 'Project processing needs a server update. Your request is kept here.'
+                  : 'Could not save this project. Check your access and try again.'
+            );
+          }
+          return await response.json();
+        } catch (error) {
+          if (requestSignal.aborted) throw new RetryProjectCapture();
+          throw error;
+        }
+      });
     };
     const current = new ProjectCaptureQueue({
       storage: projectCaptureStorage(JSON.stringify([userId, base])),
