@@ -29,7 +29,8 @@ export function useCommandScreen(
       // The virtual Inbox row has no real id, and the API only accepts real ones.
       items: rows
         .filter((r) => UUID.test(r.id))
-        .slice(0, 50)
+        // What's actually visible is all "here" can mean, and every row costs the interpreter.
+        .slice(0, 15)
         .map((r) => ({ kind, id: r.id, title: r.title ?? r.name ?? '' })),
     }),
     [name, title, kind, rows]
