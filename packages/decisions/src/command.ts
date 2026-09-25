@@ -1,4 +1,5 @@
 import { Temporal } from '@js-temporal/polyfill';
+import { normalizeInstruction, proposeClauses } from '@lucidity/shared';
 import { en } from 'chrono-node';
 import { captureDates, type CaptureDate } from './capture.js';
 import { gateDecision } from './gate.js';
@@ -94,7 +95,6 @@ const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const quoted = (s: string) => `“${s}”`;
 
-const COURTESY = /^(?:(?:hey|ok(?:ay)?|so|um+|uh+|jev|please)\b[\s,]*)*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?/i;
 /** Command words in front of a new task's title. Offered as a variant, never forced: "add up the receipts". */
 const TASK_PREFIX = /^(?:add|create|capture|jot\s+down|note\s+down|new|make\s+(?:a|an)\s+(?:task|to-?do|reminder)|remind\s+me\s+to|remember\s+to|i\s+(?:need|have|want)\s+to|to-?do)\b\s*(?:(?:a|an)\s+)?(?:new\s+)?(?:(?:task|to-?do|item|reminder)\b\s*)?(?:(?:to|that|called|named|saying)\b\s*)?[:,\-–]?\s*/i;
 const PROJECT_PREFIX = /^(?:create|add|make|start|set\s+up|new)\s+(?:a\s+|an\s+)?(?:new\s+)?project\b\s*(?:(?:called|named|titled|for)\b\s*)?[:,\-–]?\s*/i;
@@ -102,23 +102,6 @@ const LEADING_DATE_WORDS = /(?:^|\s)(?:(?:and\s+)?(?:the\s+)?(?:due(?:\s+date)?(
 const INBOX_SPAN = /\b(?:to|into|in)\s+(?:the\s+|my\s+)?inbox\b/i;
 const CLEAR_DATE = /\b(?:no|remove|clear|drop|without|delete)\b.*\b(?:date|deadline|due)\b/i;
 const QUESTIONISH = /\b(?:what|which|show|list|any|how\s+many|do\s+i\s+have|anything|remaining|left|due|overdue)\b/i;
-const CLAUSE_VERBS = 'go|open|show|take|navigate|add|create|make|complete|finish|mark|move|put|reschedule|push|postpone|set|start|reopen|find|list|what|which|tick|check|file';
-const CLAUSE_BREAK = new RegExp(`\\s*(?:[,;]\\s*(?:and\\s+)?(?:then\\s+)?|\\s+(?:and\\s+then|then|after\\s+that|and\\s+also|and)\\s+)(?=(?:${CLAUSE_VERBS})\\b)`, 'i');
-
-/** Courtesy words removed, trailing punctuation dropped. Speech transcripts arrive punctuated. */
-export function normalizeInstruction(text: string): string {
-  return clean(text).replace(COURTESY, '').replace(/[.!?]+$/, '').trim() || clean(text);
-}
-
-/**
- * Where an instruction could be several. Only proposes: a clause must start with a command verb,
- * so "buy bread and milk" stays whole, and Jev decides whether the proposal is right.
- */
-export function proposeClauses(text: string): string[] {
-  const sentences = text.split(/(?<=[.!?])\s+/);
-  const clauses = sentences.flatMap((s) => s.split(CLAUSE_BREAK)).map((s) => normalizeInstruction(s)).filter(Boolean);
-  return clauses.length > 1 ? clauses.slice(0, 6) : [];
-}
 
 function sentenceCase(s: string): string {
   const t = s.replace(/^[\s,;:\-–]+|[\s,;:\-–.!?]+$/g, '').trim();
