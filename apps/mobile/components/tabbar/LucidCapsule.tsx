@@ -90,7 +90,7 @@ export function LucidCapsule({
     <GestureDetector gesture={gesture}>
       <Animated.View
         accessibilityRole="button"
-        accessibilityLabel={stopping ? 'Stop reply' : act ? 'Act' : 'Chat with Lucid'}
+        accessibilityLabel={stopping ? 'Stop reply' : act ? 'Fast mode' : 'Chat with Lucid'}
         style={style}>
         <GlassMaterial borderRadius={LUCID_HALF} style={styles.lucid}>
           <View style={styles.lucidInner}>
