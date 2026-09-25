@@ -87,6 +87,8 @@ const ExecutableStep = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('complete'), task: Ref }),
   z.object({ kind: z.literal('reopen'), task: Ref }),
   z.object({ kind: z.literal('start'), task: Ref }),
+  /** Undoable: the phone holds the delete back while Undo is on screen. */
+  z.object({ kind: z.literal('delete'), task: Ref }),
   z.object({ kind: z.literal('reschedule'), task: Ref, ...Due }),
   z.object({ kind: z.literal('move'), task: Ref, ...Placement }),
   z.object({ kind: z.literal('list'), title: z.string(), tasks: z.array(Ref.extend({ due: z.string().nullable() })) }),

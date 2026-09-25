@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { friendlyDate, interpretCommand, localDays, referencedDays, type CommandInput } from './command.js';
+import { friendlyDate, interpretCommand, localDays, referencedDays, replyFor, type CommandInput } from './command.js';
 import type { AnswerFor, DecisionClient, DecisionQuestion, DecisionRequest, DecisionResult } from './types.js';
 
 type State = {
@@ -243,4 +243,12 @@ test('readings that agree are one step, and looking around needs less certainty 
 
   const edit = await interpretCommand(jev(() => ({ action: { choice: 'complete', confidence: 0.58 }, item: 'task_1' })), { ...base, text: 'wrap up printer ink' });
   assert.notEqual(edit.plan.kind, 'complete');
+});
+
+test('a task can be deleted, as a step the phone holds back for Undo', async () => {
+  const result = await interpretCommand(jev((s) => ({
+    action: 'delete', item: option(s.items, (i) => i.onScreen === 1),
+  })), { ...base, text: 'delete the first one' });
+  assert.deepEqual(result.plan, { kind: 'delete', task: { id: base.tasks[0]!.id, title: 'Call the dentist' } });
+  assert.equal(replyFor(result.plan, base.destinations), 'Deleted “Call the dentist”.');
 });
