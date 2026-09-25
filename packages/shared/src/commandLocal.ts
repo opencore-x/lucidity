@@ -157,14 +157,21 @@ export function describeLocalStep(step: LocalCommandStep): string {
  * task". Stricter than the words Jev is offered, since here nothing checks the guess: a bare
  * "new" would turn "new york trip" into "york trip".
  */
+/** How a task is named once it is announced: "called X", "and call it X", ", name it X". */
+const NAMING = "(?:,? (?:and )?(?:call it|calling it|called|name it|named|title it|titled|saying|that says|to))?";
 const ADD_LEAD = new RegExp(
-  '^(?:(?:add|create|capture|jot down|note down)(?: (?:a|an))?(?: new)?(?: (?:task|to-?do|item|reminder))?' +
-    '(?: (?:called|named|titled|saying|that says|to))?' +
-    '|new (?:task|to-?do|reminder)(?: (?:called|named|titled|to))?' +
-    '|(?:make|set) (?:a|an) (?:task|to-?do|reminder)(?: (?:called|named|titled|to))?' +
+  '^(?:(?:add|create|capture|jot down|note down)(?: (?:a|an))?(?: new)?(?: (?:task|to-?do|item|reminder))?' + NAMING +
+    '|new (?:task|to-?do|reminder)' + NAMING +
+    '|(?:make|set) (?:a|an) (?:task|to-?do|reminder)' + NAMING +
     '|remind me to|remember to)(?=\\s|$)\\s*[:,\\-–]?\\s*',
   'i',
 );
+/**
+ * What people say before "add" or "create" without changing what they ask: "let's create a new
+ * task", "I want you to add ...". Only stripped in front of an add, so "I need to call mom" is
+ * still left to Jev.
+ */
+const ADD_OPENER = /^(?:(?:so|ok|okay|alright|right)\s+)?(?:let'?s|let us|go ahead and|i(?:'d| would)? like(?: you)? to|i want(?: you)? to|i need you to|i wanna|please)\s+/i;
 const NOT_A_TASK = /^(?:add|create|make|new|set up)\s+(?:(?:a|an)\s+)?(?:new\s+)?(?:project|milestone|note|habit|journal)\b/i;
 
 /**
@@ -173,7 +180,7 @@ const NOT_A_TASK = /^(?:add|create|make|new|set up)\s+(?:(?:a|an)\s+)?(?:new\s+)
  * when it isn't an add.
  */
 export function addedTaskWords(text: string): string | null {
-  const said = normalizeInstruction(text).replace(/\s+/g, ' ');
+  const said = normalizeInstruction(text).replace(/\s+/g, ' ').replace(ADD_OPENER, '');
   if (NOT_A_TASK.test(said)) return null;
   const lead = ADD_LEAD.exec(said);
   return lead ? said.slice(lead[0].length).trim() : null;

@@ -90,8 +90,13 @@ test('a new task, only when the instruction certainly is one', () => {
     ['add apples', 'apples'],
     ['add a new task', ''],
     ['new task', ''],
+    ["let's create a new task", ''],
+    ["Let's create a new task, call it by a new car.", 'by a new car'],
+    ['I want you to add a task and call it pay rent', 'pay rent'],
+    ['create a task named renew passport', 'renew passport'],
+    ['go ahead and add milk', 'milk'],
   ] as const) assert.equal(addedTaskWords(said), words, said);
-  for (const said of ['new york trip planning', 'create a project called Garden', 'go for a movie on monday six pm', 'open projects'])
+  for (const said of ['new york trip planning', 'create a project called Garden', "let's create a new project", 'go for a movie on monday six pm', 'open projects', 'I need to call mom'])
     assert.equal(addedTaskWords(said), null, said);
 });
 
