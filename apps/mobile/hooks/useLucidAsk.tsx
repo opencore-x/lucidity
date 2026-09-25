@@ -570,6 +570,13 @@ function useLucidAskState() {
           ...prev,
           [session]: (prev[session] ?? []).map((m) => (m.id === lucidId ? fn(m) : m)),
         }));
+      // The conversation moved to another provider after this turn started. Its session belongs
+      // to the provider left behind, so recording it would quietly undo the switch.
+      const movedOn = () => {
+        const msgs = sessionsRef.current[session] ?? [];
+        const at = msgs.findIndex((m) => m.id === lucidId);
+        return at >= 0 && msgs.slice(at + 1).some((m) => m.role === 'notice' && !!m.handoff);
+      };
 
       // A turn can bounce back from a lull — 'interrupted' (a drop/timeout the client is still
       // recovering from) or a settled 'incomplete' — when a real event lands after a reconnect
@@ -667,8 +674,10 @@ function useLucidAskState() {
             );
         },
         onSession: (sessionId, seq) => {
-          sessionIdsRef.current = { ...sessionIdsRef.current, [session]: sessionId };
-          setSessionIds((prev) => ({ ...prev, [session]: sessionId }));
+          if (!movedOn()) {
+            sessionIdsRef.current = { ...sessionIdsRef.current, [session]: sessionId };
+            setSessionIds((prev) => ({ ...prev, [session]: sessionId }));
+          }
           patch((m) => ({ ...m, lastSeq: seq ?? m.lastSeq }));
         },
         onDone: (full, meta) => {
@@ -689,7 +698,7 @@ function useLucidAskState() {
               freshStart: meta.freshStart || undefined,
             };
           });
-          if (meta.sessionId) {
+          if (meta.sessionId && !movedOn()) {
             sessionIdsRef.current = { ...sessionIdsRef.current, [session]: meta.sessionId };
             setSessionIds((prev) => ({ ...prev, [session]: meta.sessionId as string }));
           }
