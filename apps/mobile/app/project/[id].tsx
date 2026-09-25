@@ -107,7 +107,7 @@ export default function ProjectScreen() {
     () => rootTasks.filter((t) => t.status !== 'completed'),
     [rootTasks]
   );
-  useCommandScreen('project', project?.name, 'task', activeTasks);
+  useCommandScreen('project', project?.name, 'task', activeTasks, { projectId: isInbox ? null : id });
 
   const completedTasks = React.useMemo(
     () =>
