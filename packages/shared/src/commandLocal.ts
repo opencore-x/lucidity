@@ -1,4 +1,4 @@
-import { COMMAND_DESTINATIONS, type CommandDestination, type CommandExecutableStep } from './commands.js';
+import { COMMAND_DESTINATIONS, ORGANIZATION_DESTINATIONS, type CommandDestination, type CommandExecutableStep } from './commands.js';
 import { normalizeInstruction, proposeClauses } from './commandText.js';
 
 /**
@@ -19,6 +19,8 @@ export interface LocalCommandTarget {
 export interface LocalCommandContext {
   projects: readonly LocalCommandTarget[];
   milestones: readonly LocalCommandTarget[];
+  /** For "Neucleosoft procurement": places each organization has its own of. */
+  organizations?: readonly LocalCommandTarget[];
 }
 export type LocalCommandStep = Extract<CommandExecutableStep, { kind: 'navigate' | 'open' }>;
 
@@ -39,6 +41,8 @@ const ALIASES: Record<CommandDestination, readonly string[]> = {
   chat: ['chat', 'chats', 'direct messages', 'dms'],
   code: ['coding'],
   team: ['organizations', 'orgs'],
+  standups: ['stand up', 'daily standup', 'daily stand up', 'scrum'],
+  procurement: ['purchase requests', 'purchase orders', 'purchases', 'procurement requests'],
   notifications: ['alerts'],
   settings: ['preferences'],
 };
@@ -120,6 +124,10 @@ export function resolveLocalCommand(text: string, context: LocalCommandContext):
     }
   }
 
+  // "Neucleosoft procurement", "standups for Neucleosoft": a place of one named organization.
+  const inOrganization = organizationPlace(target, context.organizations ?? []);
+  if (inOrganization) return inOrganization;
+
   // Exactly what was said first, then the other number, so a project called "Notes" is still
   // told apart from the Notes screen before "note" is ever read as either.
   for (const form of [target, otherNumber(target)]) {
@@ -144,6 +152,43 @@ export function planLocally(
   const clauses = single ? [] : proposeClauses(text);
   const step = resolveLocalCommand(clauses[0] ?? text, context);
   return step ? { step, rest: clauses.slice(1) } : null;
+}
+
+const placeOf = (words: string) => {
+  const place = DESTINATIONS.get(words) ?? DESTINATIONS.get(otherNumber(words));
+  return place && ORGANIZATION_DESTINATIONS.includes(place) ? place : undefined;
+};
+
+function organizationPlace(target: string, organizations: readonly LocalCommandTarget[]): LocalCommandStep | null {
+  for (const org of organizations) {
+    const name = key(fold(org.name));
+    if (!name) continue;
+    for (const prefix of [`${name} `, `${name}s `]) {
+      const place = target.startsWith(prefix) ? placeOf(target.slice(prefix.length)) : undefined;
+      if (place) return { kind: 'navigate', destination: place, organizationId: org.id };
+    }
+    const at = new RegExp(` (?:for|in|of|at|from) ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`).exec(target);
+    const place = at ? placeOf(target.slice(0, at.index)) : undefined;
+    if (place) return { kind: 'navigate', destination: place, organizationId: org.id };
+  }
+  return null;
+}
+
+/**
+ * Which organization "open procurement" means: the one named, else the one on screen (a Team page,
+ * an organization's profile), else the one selected on the Team tab, else the only one there is.
+ * With several and nothing to go on, the caller asks.
+ */
+export function organizationFor(
+  step: LocalCommandStep | CommandExecutableStep,
+  where: { onScreen: string | null; selected: string | null; organizations: readonly LocalCommandTarget[] },
+): { step: CommandExecutableStep; organization: LocalCommandTarget } | { choose: LocalCommandTarget[] } | null {
+  if (step.kind !== 'navigate' || !ORGANIZATION_DESTINATIONS.includes(step.destination)) return null;
+  const known = (id: string | null | undefined) => (id ? where.organizations.find((o) => o.id === id) : undefined);
+  const organization = known(step.organizationId) ?? known(where.onScreen) ?? known(where.selected)
+    ?? (where.organizations.length === 1 ? where.organizations[0] : undefined);
+  if (organization) return { step: { ...step, organizationId: organization.id }, organization };
+  return { choose: [...where.organizations] };
 }
 
 /** The reply for a step done on the phone, worded as the API words it. */

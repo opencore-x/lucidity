@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addedTaskWords, describeLocalStep, isDismissal, planLocally, resolveLocalCommand, spokenProject, type LocalCommandContext } from './commandLocal.js';
+import { addedTaskWords, describeLocalStep, isDismissal, organizationFor, planLocally, resolveLocalCommand, spokenProject, type LocalCommandContext } from './commandLocal.js';
 
 const context: LocalCommandContext = {
   projects: [
@@ -114,4 +114,23 @@ test('a word or two that ends Act, and only on its own', () => {
     assert.equal(isDismissal(said), true, said);
   for (const said of ['stop the timer task', 'done with the report', 'cancel the dentist appointment', 'open projects', 'add thank you cards'])
     assert.equal(isDismissal(said), false, said);
+});
+
+test("standups and procurement, in the organization you mean", () => {
+  const orgs = [{ id: 'o-neu', name: 'Neucleosoft' }, { id: 'o-open', name: 'OpenCore' }];
+  const withOrgs = { ...context, organizations: orgs };
+  for (const [said, place] of [
+    ['open procurement', 'procurement'], ['Open stand-up', 'standups'], ['open daily standup', 'standups'],
+    ['show me the purchase requests', 'procurement'],
+  ] as const) assert.deepEqual(resolveLocalCommand(said, withOrgs), go(place), said);
+  assert.deepEqual(resolveLocalCommand('open neucleosoft procurement', withOrgs), { kind: 'navigate', destination: 'procurement', organizationId: 'o-neu' });
+  assert.deepEqual(resolveLocalCommand('show the standups for OpenCore', withOrgs), { kind: 'navigate', destination: 'standups', organizationId: 'o-open' });
+
+  const where = { onScreen: null as string | null, selected: null as string | null, organizations: orgs };
+  const procurement = go('procurement') as never;
+  assert.deepEqual(organizationFor(procurement, { ...where, onScreen: 'o-neu', selected: 'o-open' }), { step: { kind: 'navigate', destination: 'procurement', organizationId: 'o-neu' }, organization: orgs[0] }, 'the one on screen');
+  assert.deepEqual(organizationFor(procurement, { ...where, selected: 'o-open' }), { step: { kind: 'navigate', destination: 'procurement', organizationId: 'o-open' }, organization: orgs[1] }, 'the Team tab selection');
+  assert.deepEqual(organizationFor(procurement, where), { choose: orgs }, 'nothing to go on: ask');
+  assert.deepEqual(organizationFor(procurement, { ...where, organizations: [orgs[0]!] })?.step, { kind: 'navigate', destination: 'procurement', organizationId: 'o-neu' }, 'the only one');
+  assert.equal(organizationFor(go('projects') as never, where), null, 'not a place of an organization');
 });
