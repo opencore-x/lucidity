@@ -392,6 +392,20 @@ exclusive, and `--no-bundler` is what you want anyway when Metro is already up. 
 needs `pnpm --filter @lucidity/shared --filter @lucidity/db build` before Metro can resolve
 `@lucidity/shared` — `pnpm install` alone leaves `dist/` missing and the bundle fails.
 
+**The owner's phone dev build loads whichever Metro holds port 8081, and agents start theirs there.**
+A Debug build with no expo-dev-launcher looks for its bundle at the Mac's IP (baked into the app as
+`ip.txt`) on the port compiled into React, `RCT_METRO_PORT` = 8081. RN 0.86 ships React precompiled,
+so `expo run:ios --port` can't move it. On 2026-09-25 the Metro serving the owner's iPhone went away
+and within seconds another workspace's agent had its own Metro on 8081, pointed at its own API on
+:3099: the next reload would have put another branch's code on the owner's phone, calling an API
+that rejects its live Clerk token. Nothing on the phone says which Metro it loaded. The owner's
+phone therefore uses **8090**: start Metro from the main checkout with
+`APP_ENV=development LUCIDITY_ICLOUD_VAULT=1 npx expo start --port 8090` and launch with
+`xcrun devicectl device process launch --device <id> --terminate-existing com.lucidity.app -- -RCT_jsLocation <mac-ip>:8090`.
+The `--` matters; without it devicectl takes the flag as its own and prints usage. A launch argument
+lasts one launch; Dev Menu → Configure Bundler stores the same host:port on the phone so home-screen
+launches keep it. Agents: leave 8090 alone, and never stop a Metro you didn't start.
+
 **Fast Refresh goes silent when the file has a syntax error, and the app keeps showing the last
 good bundle.** So a screenshot taken after a broken edit is a screenshot of the code *before* it —
 identical-looking screenshots across three different edits is the tell, not a sign the edits didn't
