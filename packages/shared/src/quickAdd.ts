@@ -277,3 +277,34 @@ export function replaceToken(text: string, token: QuickAddToken, replacement: st
 export function completeProject(text: string, start: number, project: QuickAddProject): string {
   return `${text.slice(0, start)}#${project.name} `;
 }
+
+const HOUR_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+const HOUR_WORD = `(${HOUR_WORDS.join('|')}|\\d{1,2})`;
+const MINUTE_WORDS: Record<string, number> = {
+  'oh five': 5, five: 5, ten: 10, fifteen: 15, twenty: 20, 'twenty five': 25, thirty: 30,
+  'thirty five': 35, forty: 40, 'forty five': 45, fifty: 50, 'fifty five': 55,
+};
+const MINUTE_WORD = `(${Object.keys(MINUTE_WORDS).sort((a, b) => b.length - a.length).map((w) => w.replace(' ', '[\\s-]')).join('|')})`;
+const MERIDIEM = '(\\s*(?:a\\.?m\\.?|p\\.?m\\.?)(?![a-z]))';
+const hourOf = (word: string) => (/^\d/.test(word) ? Number(word) : HOUR_WORDS.indexOf(word.toLowerCase()) + 1);
+const minuteOf = (word: string) => MINUTE_WORDS[word.toLowerCase().replace(/[\s-]+/g, ' ')] ?? 0;
+const clock = (hour: number, minute: number) => (minute ? `${hour}:${String(minute).padStart(2, '0')}` : `${hour}`);
+
+/**
+ * Spoken times in digits, so the quick-add parser reads them: speech recognition writes "monday six
+ * pm" and "half past five", and Chrono only reads "monday 6 pm" and "5:30". Only words that are
+ * certainly a time change: an hour next to am/pm, after "at", or with "o'clock" or "half past".
+ * "buy six eggs" stays as it is. Not for text being typed: the lengths change.
+ */
+export function spokenTimes(text: string): string {
+  const flags = 'gi';
+  return text
+    .replace(new RegExp(`\\bhalf\\s+past\\s+${HOUR_WORD}\\b`, flags), (_, h: string) => `${hourOf(h)}:30`)
+    .replace(new RegExp(`\\bquarter\\s+past\\s+${HOUR_WORD}\\b`, flags), (_, h: string) => `${hourOf(h)}:15`)
+    .replace(new RegExp(`\\bquarter\\s+to\\s+${HOUR_WORD}\\b`, flags), (_, h: string) => `${((hourOf(h) + 10) % 12) + 1}:45`)
+    .replace(new RegExp(`\\b${HOUR_WORD}\\s+o['’]?\\s?clock\\b`, flags), (_, h: string) => `${hourOf(h)}:00`)
+    .replace(new RegExp(`\\b${HOUR_WORD}(?:\\s+${MINUTE_WORD})?${MERIDIEM}`, flags), (_, h: string, m: string | undefined, ap: string) =>
+      `${clock(hourOf(h), m ? minuteOf(m) : 0)}${ap}`)
+    .replace(new RegExp(`\\b(at\\s+)${HOUR_WORD}(?:\\s+${MINUTE_WORD})?\\b`, flags), (_, at: string, h: string, m: string | undefined) =>
+      `${at}${clock(hourOf(h), m ? minuteOf(m) : 0)}`);
+}

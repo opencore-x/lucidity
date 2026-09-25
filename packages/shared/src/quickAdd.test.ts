@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { completeProject, parseQuickAdd, projectSuggestions, stripQuickAdd, type QuickAddToken } from './quickAdd.js';
+import { completeProject, parseQuickAdd, projectSuggestions, stripQuickAdd, type QuickAddToken, spokenTimes } from './quickAdd.js';
 
 const IST = 'Asia/Kolkata';
 // Wednesday 23 September 2026, 17:30 in India.
@@ -129,4 +129,20 @@ test('a rewritten date phrase parses back to exactly the chosen date and time', 
     assert.equal(got, want, `${phrase} → ${text}`);
   }
   assert.equal(datePhrase({ year: 2026, month: 9, day: 28 }, { hour: 18, minute: 0 }, { now: WED_EVENING, timeZone: IST }), 'Monday at 6pm');
+});
+
+test('spoken times become digits only where they are certainly times', () => {
+  for (const [said, typed] of [
+    ['go for a movie on monday six pm', 'go for a movie on monday 6 pm'],
+    ['go for a movie on monday at six', 'go for a movie on monday at 6'],
+    ['call mom tomorrow at half past five', 'call mom tomorrow at 5:30'],
+    ['dentist next friday at ten thirty', 'dentist next friday at 10:30'],
+    ['standup tomorrow at quarter to ten', 'standup tomorrow at 9:45'],
+    ['quarter to one', '12:45'],
+    ['gym at seven o clock', 'gym at 7:00'],
+    ['dinner six thirty p.m.', 'dinner 6:30 p.m.'],
+    ['buy six eggs tomorrow', 'buy six eggs tomorrow'],
+    ['table for six', 'table for six'],
+    ['at 6 tomorrow', 'at 6 tomorrow'],
+  ] as const) assert.equal(spokenTimes(said), typed, said);
 });
