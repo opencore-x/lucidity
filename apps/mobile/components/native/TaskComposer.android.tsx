@@ -63,6 +63,7 @@ const join = (base: string, add: string) => (base ? `${base.replace(/\s+$/, '')}
  */
 export function TaskComposer({
   placeholder,
+  initialText = '',
   onSubmit,
   onClose,
   surface = false,
@@ -72,6 +73,7 @@ export function TaskComposer({
   quickAdd,
 }: {
   placeholder: string;
+  initialText?: string;
   /** With `quickAdd`, `text` is the title with recognised words removed and `draft` carries the
    *  due date and project they set. */
   onSubmit: (text: string, draft?: QuickAddDraft) => void | Promise<void>;
@@ -92,16 +94,16 @@ export function TaskComposer({
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const dark = scheme === 'dark';
   const accent = ANDROID_ACCENT[scheme];
-  const [value, setValue] = React.useState('');
-  const valueRef = React.useRef('');
+  const [value, setValue] = React.useState(initialText);
+  const valueRef = React.useRef(initialText);
   const voiceMode = useEnvStore((s) => s.voiceMode);
 
   /** What the field held when the current capture opened. Dictation is appended to it. */
-  const baseRef = React.useRef('');
+  const baseRef = React.useRef(initialText);
   const fieldRef = React.useRef<TextInput>(null);
   /** Drives the trailing control: an empty composer has nothing to send, so the mic takes that
    *  slot. Tracked in React (not just `valueRef`) so the button swaps as you type. */
-  const [hasText, setHasText] = React.useState(false);
+  const [hasText, setHasText] = React.useState(!!initialText.trim());
   /** A chip's menu or dialog is open. Same guard as iOS: it must not read as abandoning the bar. */
   const pickerRef = React.useRef(false);
   const [submitting, setSubmitting] = React.useState(false);

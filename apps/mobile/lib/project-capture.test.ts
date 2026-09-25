@@ -185,3 +185,72 @@ test('an echoed instruction is retained for editing and concurrent retries only 
   await Promise.all([f.queue.retry(id, 'Goa packing'), f.queue.retry(id, 'Unwanted second edit')]);
   assert.equal(f.box.disk[0]?.text, 'Goa packing');
 });
+
+test('online submission waits for the actual project instead of closing when input is queued', async () => {
+  const f = fixture();
+  f.box.online = true;
+  let finish!: (value: ProjectPlanningResult) => void;
+  f.setPlanner(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
+  let closed = false;
+  const submitting = f.queue
+    .submit('Create a Goa vacation project', null, 'Asia/Kolkata')
+    .then((result) => {
+      closed = true;
+      return result;
+    });
+  await tick();
+  assert.equal(closed, false);
+  assert.equal(f.box.saves.length, 0);
+  finish({ status: 'ready', plan });
+  assert.equal((await submitting).state, 'done');
+  assert.equal(f.box.created, 1);
+});
+
+test('a second request submitted during planning is processed without waiting for the next timer', async () => {
+  const f = fixture();
+  f.box.online = true;
+  let finish!: (value: ProjectPlanningResult) => void;
+  f.setPlanner(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
+  const first = f.queue.submit('Create a Goa vacation project', null, 'Asia/Kolkata');
+  await tick();
+  const second = f.queue.submit('Work', null, 'Asia/Kolkata');
+  await tick();
+  finish({ status: 'ready', plan });
+  const result = await Promise.all([first, second]);
+  assert.deepEqual(
+    result.map((request) => request.state),
+    ['done', 'done']
+  );
+  assert.equal(f.box.saves.length, 2);
+});
+
+test('offline submission stays durable and a failed request can be revised in the composer', async () => {
+  const f = fixture();
+  const saved = await f.queue.submit('Create a Goa vacation project', null, 'Asia/Kolkata');
+  assert.equal(saved.state, 'queued');
+  assert.equal(f.box.saves.length, 0);
+  f.box.online = true;
+  f.setPlanner(async () => {
+    throw new Error('Try a clearer project name');
+  });
+  await assert.rejects(
+    f.queue.submit(saved.text, null, 'Asia/Kolkata', saved.id),
+    /clearer project name/
+  );
+  assert.equal(f.box.disk[0]?.state, 'failed');
+  const result = await f.queue.submit('vacation', null, 'Asia/Kolkata', saved.id);
+  assert.equal(result.id, saved.id);
+  assert.equal(result.text, 'vacation');
+  assert.equal(result.state, 'done');
+  assert.equal(f.box.disk.length, 1);
+});

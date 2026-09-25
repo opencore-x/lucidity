@@ -3,7 +3,11 @@ import { AppState } from 'react-native';
 import { useAuth } from '@clerk/clerk-expo';
 import { useQueryClient } from '@tanstack/react-query';
 import { uuidv7 } from 'uuidv7';
-import { ProjectPlanningResultSchema, type ProjectPlanningResult } from '@lucidity/shared';
+import {
+  ProjectPlanningResultSchema,
+  type Project,
+  type ProjectPlanningResult,
+} from '@lucidity/shared';
 import { getApiUrl } from '@/api/client';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import { ProjectCaptureQueue, RetryProjectCapture } from '@/lib/project-capture';
@@ -143,8 +147,19 @@ export function ProjectCaptureProvider({ children }: { children: React.ReactNode
               finish(() => reject(new Error('Processing stopped. Retry when ready.'))),
           });
         }),
-      create: (capture, signal) =>
-        request('/api/projects/capture', signal, { operationId: capture.id, plan: capture.plan }),
+      create: async (capture, signal) => {
+        const project = (await request('/api/projects/capture', signal, {
+          operationId: capture.id,
+          plan: capture.plan,
+        })) as Project;
+        // Show the confirmed project immediately; background refresh fills in task counts.
+        queryClient.setQueryData<Project[]>(['projects'], (current = []) => [
+          ...current.filter((entry) => entry.id !== project.id),
+          // The capture endpoint only returns projects owned by its caller.
+          { ...project, userAccess: 'owner' },
+        ]);
+        return project;
+      },
       onCreated: () => {
         void queryClient.invalidateQueries({ queryKey: ['projects'] });
         void queryClient.invalidateQueries({ queryKey: ['organizations'] });

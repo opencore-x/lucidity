@@ -1,6 +1,14 @@
 import type { Availability } from '@lucidity/shared';
 import type { ProjectCapture } from './project-capture';
 
+export type ProjectCaptureNoticeProps = {
+  message: string;
+  spinning: boolean;
+  onPress: () => void;
+  onRemove?: () => void;
+  bottomInset: number;
+};
+
 export function projectCaptureStatus(
   request: ProjectCapture,
   network: string,
@@ -11,10 +19,14 @@ export function projectCaptureStatus(
   if (request.state === 'needs_input')
     return { title: 'Needs your input', detail: request.note, spinning: false };
   if (request.state === 'failed')
-    return { title: 'Could not finish', detail: request.note, spinning: false };
+    return {
+      title: 'Project wasn’t created · tap to retry',
+      detail: request.note,
+      spinning: false,
+    };
   if (network === 'offline')
     return {
-      title: 'Waiting for connection',
+      title: 'Project draft saved · waiting for connection',
       spinning: false,
       detail: 'Saved on this device. It will sync when you’re connected and the app is open.',
     };

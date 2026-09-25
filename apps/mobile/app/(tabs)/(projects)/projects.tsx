@@ -18,7 +18,6 @@ import {
   Spacer,
   SwipeActions,
   Button,
-  RNHostView,
 } from '@expo/ui/swift-ui';
 import { useCollapsingTitle } from '@/lib/collapsingTitle';
 import {
@@ -41,6 +40,10 @@ import { useProjectTaskCounts } from '@/hooks/useTasks';
 import { useProjects, useDeleteProject } from '@/hooks/useProjects';
 import { useProjectCapture } from '@/hooks/useProjectCapture';
 import { ProjectCaptureStatus } from '@/components/ProjectSheet/ProjectCaptureStatus';
+import { projectCaptureStatus } from '@/lib/project-capture-status';
+import type { ProjectCapture } from '@/lib/project-capture';
+import { useApiNetworkStore } from '@/stores/apiNetworkStore';
+import { useComputerAvailability } from '@/stores/computerStore';
 import { useOrganizations, useDiscoverableOrganizations } from '@/hooks/useOrganizations';
 import { DiscoverOrgRow, useJoinDiscoverable } from '@/components/native/DiscoverOrg';
 import { useOrgDiscoveryStore } from '@/stores/orgDiscoveryStore';
@@ -128,6 +131,23 @@ export default function ProjectsScreen() {
   const dismissedOrgIds = useOrgDiscoveryStore((s) => s.dismissedOrgIds);
   const dismissOrg = useOrgDiscoveryStore((s) => s.dismiss);
   const captures = useProjectCapture();
+  const network = useApiNetworkStore((state) => state.status);
+  const askAvailability = useComputerAvailability('ask');
+  const planAvailability = useComputerAvailability('project-plan');
+  const queueAvailability = useComputerAvailability('turn-queue');
+  const availability = !askAvailability.canSend
+    ? askAvailability
+    : !planAvailability.canSend
+      ? planAvailability
+      : queueAvailability;
+  const pendingCapture =
+    captures.requests.find((request) => request.state === 'failed' || request.state === 'needs_input') ??
+    captures.requests.find((request) => request.state !== 'done');
+  const captureStatus = pendingCapture
+    ? projectCaptureStatus(pendingCapture, network, availability)
+    : undefined;
+  const captureId = React.useRef<string | undefined>(undefined);
+  const [captureDraft, setCaptureDraft] = React.useState('');
   const deleteProject = useDeleteProject();
   const openProjectSheet = useProjectSheetStore((s) => s.openSheet);
   const [composing, setComposing] = React.useState(params.compose === 'true');
@@ -231,11 +251,41 @@ export default function ProjectsScreen() {
     await Promise.all([refetchCounts(), refetchProjects()]);
   }, [refetchCounts, refetchProjects]);
 
-  const handleCreateProject = React.useCallback(() => setComposing(true), []);
+  const handleCreateProject = React.useCallback(() => {
+    if (composing) return;
+    captureId.current = undefined;
+    setCaptureDraft('');
+    setComposing(true);
+  }, [composing]);
+  const reviewCapture = (request: ProjectCapture) => {
+    if (!['failed', 'needs_input'].includes(request.state)) {
+      Alert.alert(
+        captureStatus?.title ?? 'Project draft saved',
+        captureStatus?.detail ?? 'Your project is being created.'
+      );
+      return;
+    }
+    const edit = () => {
+      captureId.current = request.id;
+      setCaptureDraft(request.text);
+      setComposing(true);
+    };
+    if (request.state === 'needs_input' && request.note) {
+      Alert.alert('More detail needed', request.note, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Edit request', onPress: edit },
+      ]);
+    } else {
+      edit();
+    }
+  };
   const handleSubmitProject = React.useCallback(
     async (text: string) => {
-      if (!captures.queue) throw new Error('Project requests are still loading. Your text is kept here.');
-      await captures.queue.enqueue(text, params.organizationId ?? null, Intl.DateTimeFormat().resolvedOptions().timeZone);
+      const queue = captures.queue;
+      if (!queue) throw new Error('Project creation is still loading. Your text is kept here.');
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      captureId.current ??= await queue.enqueue(text, params.organizationId ?? null, timeZone);
+      await queue.submit(text, params.organizationId ?? null, timeZone, captureId.current);
     },
     [captures.queue, params.organizationId]
   );
@@ -303,11 +353,6 @@ export default function ProjectsScreen() {
                 refreshable(onRefresh),
                 scrollDismissesKeyboard('interactively'),
               ]}>
-              {captures.requests.length || captures.error ? (
-                <Section title="Project requests">
-                  <RNHostView matchContents><ProjectCaptureStatus /></RNHostView>
-                </Section>
-              ) : null}
               {/* Before the sections, not after — a failed fetch would otherwise
                   render as a lone Inbox row and read as "you have no projects". */}
               {projectsFailed ? (
@@ -386,8 +431,30 @@ export default function ProjectsScreen() {
               ))}
               <ListBottomInset />
             </List>
+            {!composing && (pendingCapture || captures.error) ? (
+              <ProjectCaptureStatus
+                message={captures.error ? 'Your saved project needs attention' : captureStatus!.title}
+                spinning={!!captureStatus?.spinning}
+                bottomInset={composerBottomInset}
+                onPress={() =>
+                  captures.error
+                    ? Alert.alert('Project draft', captures.error)
+                    : reviewCapture(pendingCapture!)
+                }
+                onRemove={
+                  pendingCapture && !['planning', 'saving'].includes(pendingCapture.state)
+                    ? () => {
+                        void captures.queue
+                          ?.remove(pendingCapture.id)
+                          .catch((error) => Alert.alert('Could not discard draft', error.message));
+                      }
+                    : undefined
+                }
+              />
+            ) : null}
             {composing ? (
               <TaskComposer
+                initialText={captureDraft}
                 bottomInset={composerBottomInset}
                 placeholder={params.organizationId
                   ? `New project in ${orgs.find((org) => org.id === params.organizationId)?.name ?? 'organization'}…`

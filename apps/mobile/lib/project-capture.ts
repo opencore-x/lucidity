@@ -40,7 +40,7 @@ export class ProjectCaptureQueue {
   private listeners = new Set<() => void>();
   private writes = Promise.resolve();
   private hydration?: Promise<void>;
-  private flushing = false;
+  private flushing?: Promise<void>;
   private stopped = false;
   private controller = new AbortController();
   constructor(
@@ -197,74 +197,102 @@ export class ProjectCaptureQueue {
       requests.filter((request) => request.id !== id || request.state === 'saving')
     );
   }
-  async flush() {
+  /** Keep the creation composer open until this attempt finishes or waits for connectivity. */
+  async submit(text: string, organizationId: string | null, timeZone: string, previousId?: string) {
+    const previous = this.snapshot.requests.find((entry) => entry.id === previousId);
+    if (
+      previous &&
+      !['failed', 'needs_input'].includes(previous.state) &&
+      previous.text !== text.trim()
+    )
+      throw new Error(
+        'This project is already being created. Wait for it to finish before changing it.'
+      );
+    const id = previous?.id ?? (await this.enqueue(text, organizationId, timeZone));
+    const existing = this.snapshot.requests.find((entry) => entry.id === id);
+    if (existing && ['failed', 'needs_input'].includes(existing.state)) await this.retry(id, text);
+    await this.flush();
+    if (this.snapshot.error) throw new Error(this.snapshot.error);
+    const result = this.snapshot.requests.find((entry) => entry.id === id);
+    if (!result || this.stopped) throw new Error('Project creation was cancelled.');
+    if (result.state === 'failed' || result.state === 'needs_input')
+      throw new Error(result.note || 'Could not create this project. Your text is kept here.');
+    return result;
+  }
+  async flush(): Promise<void> {
     await this.hydrate();
-    if (this.flushing || this.stopped || !this.snapshot.hydrated || this.snapshot.error) return;
-    this.flushing = true;
-    try {
-      for (const pending of this.snapshot.requests) {
-        if (this.stopped || pending.state !== 'queued') continue;
-        if (!this.deps.canSave() || (!pending.plan && !this.deps.canPlan())) continue;
-        let request = pending;
-        try {
-          if (!request.plan) {
-            await this.patch(request.id, { state: 'planning', note: undefined });
-            if (!request.context) {
-              const context = ProjectPlanningContextSchema.parse(
-                await this.deps.context(request, this.controller.signal)
-              );
-              request = { ...request, context };
-              await this.patch(request.id, { context });
-            }
-            if (this.stopped || !this.snapshot.requests.some((entry) => entry.id === request.id))
-              continue;
-            const result = ProjectPlanningResultSchema.parse(
-              await this.deps.plan(request, this.controller.signal)
+    return (this.flushing ??= this.flushPending().finally(() => {
+      this.flushing = undefined;
+    }));
+  }
+  private async flushPending() {
+    if (this.stopped || !this.snapshot.hydrated || this.snapshot.error) return;
+    const attempted = new Set<string>();
+    for (;;) {
+      const pending = this.snapshot.requests.find(
+        (entry) => entry.state === 'queued' && !attempted.has(entry.id)
+      );
+      if (!pending) break;
+      attempted.add(pending.id);
+      if (this.stopped || pending.state !== 'queued') continue;
+      if (!this.deps.canSave() || (!pending.plan && !this.deps.canPlan())) continue;
+      let request = pending;
+      try {
+        if (!request.plan) {
+          await this.patch(request.id, { state: 'planning', note: undefined });
+          if (!request.context) {
+            const context = ProjectPlanningContextSchema.parse(
+              await this.deps.context(request, this.controller.signal)
             );
-            if (result.status === 'clarify') {
-              await this.patch(request.id, { state: 'needs_input', note: result.question });
-              continue;
-            }
-            if (result.plan.name.toLocaleLowerCase() === request.text.toLocaleLowerCase())
-              throw new Error('The request was returned unchanged. Edit it or try again.');
-            if (
-              result.plan.organizationId &&
-              !request.context?.organizations.some((org) => org.id === result.plan.organizationId)
-            )
-              throw new Error('That organization is unavailable. Edit the request and try again.');
-            request = { ...request, plan: result.plan };
-            // Persist interpretation BEFORE attempting the only mutation.
-            await this.patch(request.id, { plan: result.plan });
+            request = { ...request, context };
+            await this.patch(request.id, { context });
           }
           if (this.stopped || !this.snapshot.requests.some((entry) => entry.id === request.id))
             continue;
-          await this.patch(request.id, { state: 'saving' });
-          if (this.stopped || !this.snapshot.requests.some((entry) => entry.id === request.id))
+          const result = ProjectPlanningResultSchema.parse(
+            await this.deps.plan(request, this.controller.signal)
+          );
+          if (result.status === 'clarify') {
+            await this.patch(request.id, { state: 'needs_input', note: result.question });
             continue;
-          const project = await this.deps.create(request, this.controller.signal);
-          if (this.stopped) return;
-          await this.patch(request.id, {
-            state: 'done',
-            note: undefined,
-            projectName: project.name,
-          });
-          this.deps.onCreated();
-        } catch (error) {
-          if (this.stopped) return;
-          if (this.snapshot.error) return; // disk failed: retain the last durable state
-          await this.patch(request.id, {
-            state: error instanceof RetryProjectCapture ? 'queued' : 'failed',
-            note:
-              error instanceof RetryProjectCapture
-                ? undefined
-                : error instanceof Error
-                  ? error.message
-                  : 'Could not process this request. Try again.',
-          });
+          }
+          if (result.plan.name.toLocaleLowerCase() === request.text.toLocaleLowerCase())
+            throw new Error('The request was returned unchanged. Edit it or try again.');
+          if (
+            result.plan.organizationId &&
+            !request.context?.organizations.some((org) => org.id === result.plan.organizationId)
+          )
+            throw new Error('That organization is unavailable. Edit the request and try again.');
+          request = { ...request, plan: result.plan };
+          // Persist interpretation BEFORE attempting the only mutation.
+          await this.patch(request.id, { plan: result.plan });
         }
+        if (this.stopped || !this.snapshot.requests.some((entry) => entry.id === request.id))
+          continue;
+        await this.patch(request.id, { state: 'saving' });
+        if (this.stopped || !this.snapshot.requests.some((entry) => entry.id === request.id))
+          continue;
+        const project = await this.deps.create(request, this.controller.signal);
+        if (this.stopped) return;
+        await this.patch(request.id, {
+          state: 'done',
+          note: undefined,
+          projectName: project.name,
+        });
+        this.deps.onCreated();
+      } catch (error) {
+        if (this.stopped) return;
+        if (this.snapshot.error) return; // disk failed: retain the last durable state
+        await this.patch(request.id, {
+          state: error instanceof RetryProjectCapture ? 'queued' : 'failed',
+          note:
+            error instanceof RetryProjectCapture
+              ? undefined
+              : error instanceof Error
+                ? error.message
+                : 'Could not process this request. Try again.',
+        });
       }
-    } finally {
-      this.flushing = false;
     }
   }
   dispose() {
