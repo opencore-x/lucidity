@@ -34,6 +34,8 @@ const SOURCE_TOOLS: Partial<Record<AutomationSource, string[]>> = {
     'list_milestones',
     'get_milestone_progress',
     'get_task_stats',
+    // What was said to Fast mode and Chat, for the Fast mode review.
+    'get_command_events',
   ],
   notes: ['list_notes', 'read_note', 'search_notes'],
   journal: ['search_journal', 'read_journal_day'],
