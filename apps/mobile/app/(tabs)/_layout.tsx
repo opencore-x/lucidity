@@ -34,6 +34,15 @@ import { Redirect } from 'expo-router';
  * `Tabs` comes from `expo-router/js-tabs`; the same symbol is still re-exported from
  * `expo-router` itself but is deprecated there.
  */
+/**
+ * Launch lands on the Dashboard. The app opens at "/", which the Dashboard, Code, Tasks and Team
+ * tabs all answer (each has an `index`), and with no initial route named Expo Router broke the tie
+ * by sort order: Code, every cold start. It prefers a route marked initial, and per its own note
+ * (`getStateFromPath-forks.js`) that has to be named at each group level, hence the matching
+ * setting in `(dashboard)/_layout.tsx`.
+ */
+export const unstable_settings = { initialRouteName: '(dashboard)' };
+
 export default function TabLayout() {
   const hasOnboarded = useNavPrefsStore((s) => s.hasOnboarded);
   const hasHydrated = useNavPrefsStore((s) => s.hasHydrated);
