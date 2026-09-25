@@ -15,7 +15,6 @@ import {
 import { LucidAccessory } from '@/components/native/LucidAccessory';
 import { VoiceOverlay } from '@/components/native/voice/VoiceOverlay';
 import { TranscriptSheet } from '@/components/native/voice/TranscriptSheet';
-import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
 import { useActStore } from '@/stores/actStore';
 import { useChatStopStore } from '@/stores/chatStopStore';
 import { useEnvStore } from '@/stores/envStore';
@@ -98,9 +97,7 @@ function TabShell() {
   // Captured above the inflated provider below, so the bar positions against the *real* home
   // indicator rather than against its own reserved height.
   const realInsets = useSafeAreaInsets();
-  const openVoice = useVoiceOverlayStore((s) => s.openVoice);
   const pressAct = useActStore((s) => s.press);
-  const actMode = useEnvStore((s) => s.voiceTarget === 'act');
   const voiceMode = useEnvStore((s) => s.voiceMode);
   // Published by whichever chat screen is focused with a reply in flight; null the rest of the time.
   const stopChat = useChatStopStore((s) => s.onStop);
@@ -181,7 +178,8 @@ function TabShell() {
                 // its own composer mic) and a reachable interrupt is not, so for those seconds the
                 // slot is worth more as stop. Both chromes render the capsule for either reason.
                 showLucid: voiceMode,
-                onLucidPress: actMode ? pressAct : openVoice,
+                // Both modes open the pill: Fast acts on what you say, Chat asks Lucid.
+                onLucidPress: pressAct,
                 stopAction: stopChat,
                 accessory: showAccessory ? <LucidAccessory /> : null,
               };
