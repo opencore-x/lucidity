@@ -2,9 +2,11 @@ import * as React from 'react';
 import { usePathname, useRouter, type Href } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import {
+  COMMAND_DESTINATIONS,
   addedTaskWords,
   describeLocalStep,
   normalizeInstruction,
+  organizationFor,
   planLocally,
   proposeClauses,
   type CommandDestination,
@@ -13,6 +15,7 @@ import {
   type CommandStep,
   type LocalCommandContext,
   type Milestone,
+  type Organization,
   type Project,
   type Task,
 } from '@lucidity/shared';
@@ -22,7 +25,8 @@ import { projectsApi } from '@/api/projects';
 import { AuthSessionChangedError } from '@/lib/auth/requestSession';
 import { tasksApi } from '@/api/tasks';
 import { findTask } from '@/hooks/taskCache';
-import { useCommandScreenStore } from '@/hooks/useCommandScreen';
+import { useCommandOrganizationStore, useCommandScreenStore } from '@/hooks/useCommandScreen';
+import { useTeamsStore } from '@/stores/teamsStore';
 import { useCreateProject, useDeleteProject } from '@/hooks/useProjects';
 import { useCreateTask, useDeleteTask, useToggleTask, useUpdateTask } from '@/hooks/useTasks';
 import { useUndoableDeleteTask } from '@/hooks/useUndoableDeleteTask';
@@ -33,7 +37,7 @@ import { quickAddProjects, readSpokenTask, type SpokenTask } from '@/lib/quickAd
  * Group-qualified, so a destination inside a tab is reached from anywhere (including a screen
  * pushed over the tabs) rather than resolving to whichever copy the current stack has.
  */
-const HREFS: Record<CommandDestination, string> = {
+const HREFS: Record<Exclude<CommandDestination, 'standups' | 'procurement'>, string> = {
   dash: '/(tabs)/(dashboard)',
   search: '/(tabs)/(search)',
   today: '/(tabs)/(dashboard)/today',
@@ -149,8 +153,40 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         .filter((p) => !p.isArchived && p.key !== 'PROC')
         .map((p) => ({ id: p.id, name: p.name })),
       milestones: (queryClient.getQueryData<Milestone[]>(['milestones']) ?? []).map((m) => ({ id: m.id, name: m.name })),
+      organizations: (queryClient.getQueryData<Organization[]>(['organizations']) ?? []).map((o) => ({ id: o.id, name: o.name })),
     }),
     [queryClient]
+  );
+  /**
+   * Standups and procurement belong to an organization: the one named, else the one on screen,
+   * else the one selected on the Team tab, else the only one. With several and nothing to go on,
+   * ask which.
+   */
+  const inOrganization = React.useCallback(
+    (response: Pick<CommandResponse, 'step' | 'reply' | 'rest'>): Pick<CommandResponse, 'step' | 'reply' | 'rest'> => {
+      const step = response.step;
+      if (step.kind !== 'navigate') return response;
+      const organizations = localContext().organizations ?? [];
+      const placed = organizationFor(step, {
+        onScreen: useCommandOrganizationStore.getState().organizationId,
+        selected: useTeamsStore.getState().organizationId,
+        organizations,
+      });
+      if (!placed) return response;
+      const place = COMMAND_DESTINATIONS.find((d) => d.key === step.destination)?.label ?? step.destination;
+      if ('step' in placed) return { ...response, step: placed.step, reply: `Opening ${placed.organization.name} ${place.toLowerCase()}.` };
+      if (!placed.choose.length) return { ...response, step: { kind: 'unclear' }, reply: 'You aren’t in an organization yet.' };
+      return {
+        ...response,
+        reply: 'Which organization?',
+        step: {
+          kind: 'clarify',
+          question: 'Which organization?',
+          options: placed.choose.slice(0, 4).map((o) => ({ label: `${o.name} ${place.toLowerCase()}`, step: { ...step, organizationId: o.id } })),
+        },
+      };
+    },
+    [localContext]
   );
   /** Where a new task may be filed, as the composer offers it. */
   const taskProjects = React.useCallback(
@@ -221,6 +257,11 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
     async (step: CommandExecutableStep): Promise<Outcome> => {
       switch (step.kind) {
         case 'navigate':
+          if (step.destination === 'standups' || step.destination === 'procurement') {
+            // Always given an organization by the time it gets here; see `inOrganization`.
+            if (step.organizationId) router.push(`/${step.destination}/${step.organizationId}` as Href);
+            return {};
+          }
           router.navigate(HREFS[step.destination] as Href);
           return { arrive: SCREEN_OF[step.destination] };
         case 'open': {
@@ -343,6 +384,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         if (id !== runId.current) return;
         isSingle = true;
         queue = [...response.rest, ...queue];
+        response = inOrganization(response);
         if (response.step.kind === 'create_task' && !added) {
           const completed = completeNewTask(response.step);
           if (completed !== response.step) response = { ...response, step: completed, reply: addedReply(completed) };
@@ -380,7 +422,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       pending.current = [];
       setState({ status: 'done', reply: lastReply, step: lastStep, canUndo: undos.current.length > 0 });
     },
-    [execute, arrive, localContext, addLocally, completeNewTask]
+    [execute, arrive, localContext, addLocally, completeNewTask, inOrganization]
   );
 
   const run = React.useCallback(
