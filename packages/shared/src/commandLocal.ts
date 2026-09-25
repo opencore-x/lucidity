@@ -203,9 +203,11 @@ export function describeLocalStep(step: LocalCommandStep): string {
  * "new" would turn "new york trip" into "york trip".
  */
 /** How a task is named once it is announced: "called X", "and call it X", ", name it X". */
-const NAMING = "(?:,? (?:and )?(?:call it|calling it|called|name it|named|title it|titled|saying|that says|to))?";
+const NAMING = "(?:,? (?:and )?(?:call it|calling it|called|name it|named|title it|titled|saying|that says|say|to))?";
+/** "here", "in this project": the place on screen, which is where the task goes anyway. */
+const HERE = "(?:here|in here|over here|(?:to|in|into|on|under|for) (?:this|the current) (?:project|list|page|screen|milestone))";
 const ADD_LEAD = new RegExp(
-  '^(?:(?:add|create|capture|jot down|note down)(?: (?:a|an))?(?: new)?(?: (?:task|to-?do|item|reminder))?' + NAMING +
+  '^(?:(?:add|create|capture|jot down|note down)(?: (?:a|an))?(?: new)?(?: (?:task|to-?do|item|reminder))?' + `(?: ${HERE})?` + NAMING +
     '|new (?:task|to-?do|reminder)' + NAMING +
     '|(?:make|set) (?:a|an) (?:task|to-?do|reminder)' + NAMING +
     '|remind me to|remember to)(?=\\s|$)\\s*[:,\\-–]?\\s*',
@@ -229,7 +231,7 @@ export function addedTaskWords(text: string): string | null {
   if (NOT_A_TASK.test(said)) return null;
   const lead = ADD_LEAD.exec(said);
   if (!lead) return null;
-  const words = said.slice(lead[0].length).trim();
+  const words = said.slice(lead[0].length).replace(new RegExp(`[\\s,]*\\b${HERE}$`, 'i'), '').trim();
   // "add a few tasks to this project" asks for several, not one called "Few tasks to ...".
   return SEVERAL.test(words) ? null : words;
 }
