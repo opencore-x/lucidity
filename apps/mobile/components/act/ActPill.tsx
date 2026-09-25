@@ -219,7 +219,7 @@ export function ActPill() {
   const typeInstead = () => {
     cancel();
     setTyping(true);
-    Alert.prompt('Fast', 'What should Lucid do?', [
+    Alert.prompt('Fast mode', 'What should Lucid do?', [
       { text: 'Cancel', style: 'cancel', onPress: () => setTyping(false) },
       {
         text: 'Go',
