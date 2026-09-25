@@ -9,6 +9,7 @@ import type {
   Task,
 } from '@lucidity/shared';
 import { commandsApi } from '@/api/commands';
+import { AuthSessionChangedError } from '@/lib/auth/requestSession';
 import { tasksApi } from '@/api/tasks';
 import { findTask } from '@/hooks/taskCache';
 import { useCommandScreenStore } from '@/hooks/useCommandScreen';
@@ -59,6 +60,20 @@ export type ActState = {
 type Outcome = { reply?: string; undo?: () => Promise<unknown>; touched?: string[]; arrive?: string; stop?: boolean };
 
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/**
+ * Interpreting takes a second or more, long enough to straddle a Clerk token refresh, and the
+ * request guard then discards the answer as belonging to an old session. Interpreting changes
+ * nothing on the server, so sending it once more is safe.
+ */
+async function interpret(request: Parameters<typeof commandsApi.run>[0]): Promise<CommandResponse> {
+  try {
+    return await commandsApi.run(request);
+  } catch (error) {
+    if (error instanceof AuthSessionChangedError) return commandsApi.run(request);
+    throw error;
+  }
+}
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -183,7 +198,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         setState((s) => ({ ...s, status: 'thinking', heard: text }));
         let response: CommandResponse;
         try {
-          response = await commandsApi.run({
+          response = await interpret({
             text,
             capturedAt: new Date().toISOString(),
             timeZone: timeZone(),
