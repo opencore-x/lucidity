@@ -439,6 +439,19 @@ where the list doesn't cover the whole screen, so a long list hides it. `padding
 rather than adding space above it. To put air above a section use
 `listSectionMargins({ length: N, edges: 'top' })`.
 
+**A one-pixel black line across a grouped List is a fractional row height, not a render glitch.**
+Symptom: in a column of two-line rows (title plus a 13pt subtitle), a few dividers run the full
+width of the card instead of starting at the text, and cropping shows a single black row of pixels.
+It moves when content above it changes, and it disappears on some relaunches, which is how a
+session on 2026-09-26 wrote it off as a hot-reload artifact on the computer screen. It isn't. DM
+Sans line heights make a two-line row's natural height a fraction of a pixel, so the seam lands
+wherever the running total rounds over a pixel boundary. Changing the row spacing only moves it,
+and removing the Button wrapper changes nothing. Fix is a whole-point minimum a little above the
+natural height (`frame({ minHeight: 44 })` on the row's HStack, see
+`components/automations/nativeRows.tsx`). To check for it, scan a narrow crop of the left gutter for
+a black row between two card-grey rows rather than trusting your eye; the `ffmpeg ... rawvideo`
+recipe below works.
+
 **`headerLargeTitle: false` is required when a screen draws its own `LargeTitleRow`.** Omit
 it and the title renders twice — once natively, once in the list.
 
