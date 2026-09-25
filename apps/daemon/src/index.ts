@@ -35,6 +35,7 @@ import { runJob } from './jobs/runner.js';
 import { runBriefing } from './jobs/briefing.js';
 import { runWeeklyReview } from './jobs/weeklyReview.js';
 import { runExtraction } from './jobs/extraction.js';
+import { fileState, runVoiceReview } from './jobs/voiceReview.js';
 import { createDeliverer, isDeliveryChannel } from './delivery/index.js';
 import { createAttentionPublisher } from './attention.js';
 import { installAgent, uninstallAgent, agentStatus } from './install.js';
@@ -276,6 +277,12 @@ async function main(): Promise<void> {
           result = await runWeeklyReview(config, bounded, deliverer);
         else if (job.id === 'builtin:extraction')
           result = await runExtraction(config, bounded);
+        else if (job.id === 'builtin:voice-review')
+          result = await runVoiceReview({
+            api: createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
+            executor: bounded,
+            state: fileState(join(CONFIG_DIR, 'voice-review.json')),
+          });
         else if (job.id === 'builtin:prune') {
           turnLogs.prune();
           result = { text: 'Expired conversation recovery logs removed.' };
@@ -321,6 +328,12 @@ async function main(): Promise<void> {
     ...daily('00:00'),
     frequency: 'interval',
     everyHours: EXTRACTION_INTERVAL_HOURS,
+  });
+  // Rewords tasks made by voice in Fast mode against what was actually said.
+  automations.registerBuiltin('builtin:voice-review', 'Voice task review', {
+    ...daily('00:00'),
+    frequency: 'interval',
+    everyHours: 4,
   });
   automations.registerBuiltin(
     'builtin:prune',
