@@ -56,6 +56,13 @@ export function useNativePalette() {
 
 type Symbol = React.ComponentProps<typeof Image>['systemName'];
 
+/**
+ * A two-line row's natural height is a fraction of a pixel (DM Sans line heights), and a column of
+ * them leaves a one-pixel black seam wherever the running total rounds over a pixel. A whole-point
+ * minimum a little above the natural height keeps every row on the pixel grid.
+ */
+const ROW_HEIGHT = 44;
+
 function Glyph({ symbol, color }: { symbol: string; color: string }) {
   return (
     <Image
@@ -96,7 +103,9 @@ export function ListRow({
 }) {
   const palette = useNativePalette();
   const row = (
-    <HStack spacing={12} modifiers={[contentShape(shapes.rectangle())]}>
+    <HStack
+      spacing={12}
+      modifiers={[frame({ minHeight: ROW_HEIGHT }), contentShape(shapes.rectangle())]}>
       {busy ? (
         <ProgressView modifiers={[frame({ width: 26 })]} />
       ) : symbol ? (
