@@ -49,6 +49,15 @@ export function taskListKey(filter: TaskFilter): QueryKey {
   return [ROOT, scopeOf(filter)];
 }
 
+/**
+ * The cache key for one task fetched on its own. It sits under the same root so a write's
+ * invalidate refetches it too, and it holds a task rather than an array, so the patches and
+ * snapshots below pass it by.
+ */
+export function taskKey(id: string): QueryKey {
+  return [ROOT, 'one', id];
+}
+
 /** Every cached list that has actually loaded, with its key. */
 function loadedLists(qc: QueryClient): [QueryKey, Task[]][] {
   return qc
@@ -101,6 +110,16 @@ export function findTask(qc: QueryClient, id: string): Task | undefined {
     if (hit) return hit;
   }
   return undefined;
+}
+
+/**
+ * Has `id` been completed or deleted, as far as anything cached knows? A completed copy in any
+ * list counts, since that's where a toggle lands first. The task's own entry counts too, and it
+ * is the only record left once an open-only list refetches and the completed task drops out.
+ */
+export function isTaskFinished(qc: QueryClient, id: string): boolean {
+  const own = qc.getQueryData<Task | null>(taskKey(id));
+  return own === null || own?.status === 'completed' || findTask(qc, id)?.status === 'completed';
 }
 
 /** Every cached task matching `predicate`, deduped — a task is in the unscoped list and its
