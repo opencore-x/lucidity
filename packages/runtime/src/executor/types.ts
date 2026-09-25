@@ -54,6 +54,8 @@ export interface ExecutorRunInput {
   sessionId?: string;
   /** Resume an existing chat session by id (subsequent turns); systemPrompt/model are already bound. */
   resume?: string;
+  /** Start a new session on this provider instead of the role default. A `resume` wins. */
+  provider?: AgentProvider;
   /** Working directory for the run (the target repo for a coding turn, M7). */
   cwd?: string;
   /** Compatibility policy names; each adapter maps them to native permissions. */

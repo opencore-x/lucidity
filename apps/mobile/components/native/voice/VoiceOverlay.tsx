@@ -1,6 +1,6 @@
 import { stoppableTurn } from '@/lib/chat-transcript';
 import { useModelSheetStore } from '@/stores/modelSheetStore';
-import { sessionProvider, claudeModelLabel } from '@lucidity/shared';
+import { claudeModelLabel } from '@lucidity/shared';
 import { Text as RNText, Modal, View, Pressable, StyleSheet, Alert } from 'react-native';
 import { useComputerAvailability } from '@/stores/computerStore';
 import { useRouter } from 'expo-router';
@@ -151,8 +151,8 @@ const FAST_VOICE_MODEL = 'haiku';
  * like Lucid arrived *on* your page rather than replacing it.
  */
 export function VoiceOverlay() {
-  const { sessions, sessionIds, ask, stop } = useLucid();
-  const availability = useComputerAvailability('ask', sessionProvider(sessionIds['']));
+  const { sessions, ask, stop, providerOf } = useLucid();
+  const availability = useComputerAvailability('ask', providerOf(''));
   const router = useRouter();
   const open = useVoiceOverlayStore((s) => s.voiceOpen);
   const closeVoice = useVoiceOverlayStore((s) => s.closeVoice);

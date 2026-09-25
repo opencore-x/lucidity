@@ -60,6 +60,21 @@ export const HarnessImageSchema = z.object({
 // At most a handful per turn — keeps the worst-case replay-buffer footprint bounded.
 const harnessImagesField = z.array(HarnessImageSchema).max(6).optional();
 
+/**
+ * Carries a conversation over to the other provider, for when its own provider has run out of
+ * allowance or the user switches. The provider sessions can't share memory, so the new one gets
+ * the conversation as the phone shows it. Only read on a turn with no `resume`.
+ */
+export const ProviderHandoffSchema = z.object({
+  from: z.enum(['claude', 'codex']),
+  /** Oldest first, already trimmed by the phone to its most recent part. */
+  transcript: z.string().min(1).max(120_000),
+});
+export type ProviderHandoff = z.infer<typeof ProviderHandoffSchema>;
+
+/** Start a new session on this provider instead of the configured default. Ignored with `resume`. */
+const providerField = z.enum(['claude', 'codex']).optional();
+
 // One-shot question to Lucid ("Ask Lucid"). The only kind that carries free text.
 export const AskRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('ask'),
@@ -70,6 +85,8 @@ export const AskRequestSchema = HarnessRequestBase.extend({
   images: harnessImagesField,
   /** Claude Code session id to continue (conversation continuity via --resume). */
   resume: z.string().optional(),
+  provider: providerField,
+  handoff: ProviderHandoffSchema.optional(),
   /** Daemon-owned durable queue; feature-gated by turn-queue. */
   queue: z.boolean().optional(),
   afterRequestId: z.uuidv7().optional(),
@@ -101,6 +118,9 @@ export const CodeRequestSchema = HarnessRequestBase.extend({
   /** Claude Code session id to continue — threads both the conversation (--resume)
    *  and the files (re-attach the session's lucid/<repoId> branch) across turns. */
   resume: z.string().optional(),
+  provider: providerField,
+  /** Also keeps the workspace as it is, where a turn without `resume` would start it fresh. */
+  handoff: ProviderHandoffSchema.optional(),
   queue: z.boolean().optional(),
   afterRequestId: z.uuidv7().optional(),
   /** Conductor worker id (a fleet subtask's id). Present when the phone drills into one

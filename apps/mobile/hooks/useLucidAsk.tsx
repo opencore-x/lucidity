@@ -9,7 +9,7 @@ import { useAutomationStore } from '@/stores/automationStore';
 import { Alert, AppState } from 'react-native';
 import Constants from 'expo-constants';
 import { useAuth } from '@clerk/clerk-expo';
-import type { WorkspaceMode } from '@lucidity/shared';
+import type { ComputerProvider, WorkspaceMode } from '@lucidity/shared';
 import { sessionProvider, withSpokenReplyNudge } from '@lucidity/shared';
 import { useEnvStore, PROD_API_URL } from '@/stores/envStore';
 import {
@@ -21,6 +21,7 @@ import {
   type AskCallbacks,
   type RepoRow,
   type PrsResult,
+  type ProviderSwitchFields,
 } from '@/lib/roomClient';
 import { getDeviceId } from '@/lib/deviceId';
 import { loadSessions, saveSessions } from '@/lib/sessionStore';
@@ -29,6 +30,12 @@ import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
 import { useAttentionStore } from '@/stores/attentionStore';
 import { useChatEventSink, useTypingExpiry } from '@/hooks/useConversations';
 import type { ComposerImage } from '@/lib/imageAttachments';
+import {
+  PROVIDER_NAMES,
+  otherProvider,
+  pendingSwitch,
+  switchFields,
+} from '@/lib/providerHandoff';
 
 export interface AskMessage {
   observed?: boolean;
@@ -46,6 +53,8 @@ export interface AskMessage {
    *  export) need to know it exists. */
   role: 'user' | 'lucid' | 'notice';
   text: string;
+  /** Notices only: this conversation moves to another provider from here (see providerHandoff). */
+  handoff?: { to: 'claude' | 'codex'; from: 'claude' | 'codex' };
   /** User turns only: local file uris of the photos attached to this message, echoed as
    *  thumbnails in the sent bubble. Only the (downscaled) uri is kept — the base64 vision
    *  payload is sent once and not retained. */
@@ -131,7 +140,10 @@ function nextStamp(): number {
   return lastStamp;
 }
 
-type TurnInvoke = (cb: AskCallbacks, ctx: { resume?: string; afterRequestId?: string }) => string;
+type TurnInvoke = (
+  cb: AskCallbacks,
+  ctx: { resume?: string; afterRequestId?: string; switchTo?: ProviderSwitchFields }
+) => string;
 
 /** How long streamed tokens accumulate before one commit (~25 repaints/sec). */
 const DELTA_FLUSH_MS = 40;
@@ -558,6 +570,13 @@ function useLucidAskState() {
           ...prev,
           [session]: (prev[session] ?? []).map((m) => (m.id === lucidId ? fn(m) : m)),
         }));
+      // The conversation moved to another provider after this turn started. Its session belongs
+      // to the provider left behind, so recording it would quietly undo the switch.
+      const movedOn = () => {
+        const msgs = sessionsRef.current[session] ?? [];
+        const at = msgs.findIndex((m) => m.id === lucidId);
+        return at >= 0 && msgs.slice(at + 1).some((m) => m.role === 'notice' && !!m.handoff);
+      };
 
       // A turn can bounce back from a lull — 'interrupted' (a drop/timeout the client is still
       // recovering from) or a settled 'incomplete' — when a real event lands after a reconnect
@@ -655,8 +674,10 @@ function useLucidAskState() {
             );
         },
         onSession: (sessionId, seq) => {
-          sessionIdsRef.current = { ...sessionIdsRef.current, [session]: sessionId };
-          setSessionIds((prev) => ({ ...prev, [session]: sessionId }));
+          if (!movedOn()) {
+            sessionIdsRef.current = { ...sessionIdsRef.current, [session]: sessionId };
+            setSessionIds((prev) => ({ ...prev, [session]: sessionId }));
+          }
           patch((m) => ({ ...m, lastSeq: seq ?? m.lastSeq }));
         },
         onDone: (full, meta) => {
@@ -677,7 +698,7 @@ function useLucidAskState() {
               freshStart: meta.freshStart || undefined,
             };
           });
-          if (meta.sessionId) {
+          if (meta.sessionId && !movedOn()) {
             sessionIdsRef.current = { ...sessionIdsRef.current, [session]: meta.sessionId };
             setSessionIds((prev) => ({ ...prev, [session]: meta.sessionId as string }));
           }
@@ -772,9 +793,12 @@ function useLucidAskState() {
             ['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? '')
         );
       const afterRequestId = submittedRef.current[session]?.requestId ?? previous?.requestId;
+      const resume = sessionIdsRef.current[session];
+      const moving = resume ? undefined : pendingSwitch(history);
       const requestId = invoke(makeCallbacks(session, lucidId), {
-        resume: sessionIdsRef.current[session],
+        resume,
         afterRequestId,
+        switchTo: moving ? switchFields(history, moving, !!afterRequestId) : undefined,
       });
       submittedRef.current[session] = { requestId, lucidId };
       setSessions((prev) => ({
@@ -863,16 +887,22 @@ function useLucidAskState() {
   // the thread has memory (continuity). In voice mode (#292) the SENT message carries a
   // "reply will be read aloud, keep it short" nudge while the transcript bubble shows only
   // the user's plain words — the display label and the sent text are already separate here.
+  // The provider this conversation's next turn goes to: its session's, or the one a pending
+  // "Continue with…" switch moves it to. Read from refs so a switch made in the same tap counts.
+  const providerFor = React.useCallback(
+    (session: string) =>
+      sessionProvider(sessionIdsRef.current[session]) ??
+      pendingSwitch(sessionsRef.current[session] ?? [])?.to,
+    []
+  );
+
   const ask = React.useCallback(
     (prompt: string, options?: { spoken?: boolean; images?: ComposerImage[] }) => {
       const client = clientRef.current;
       const p = prompt.trim();
       const { wire, echo } = splitImages(options?.images);
       if (!client || (!p && !wire)) return;
-      const available = client.availability(
-        'ask',
-        sessionProvider(sessionIdsRef.current[CHAT_SESSION])
-      );
+      const available = client.availability('ask', providerFor(CHAT_SESSION));
       if (!available.canSend) {
         restoreRejectedDraft('chat', { text: p, images: options?.images }, accountId);
         Alert.alert(
@@ -890,7 +920,7 @@ function useLucidAskState() {
       runTurn(
         CHAT_SESSION,
         p,
-        (cb, { resume, afterRequestId }) =>
+        (cb, { resume, afterRequestId, switchTo }) =>
           clientRef.current!.ask(
             sent,
             {
@@ -902,12 +932,13 @@ function useLucidAskState() {
             },
             resume,
             wire,
-            afterRequestId
+            afterRequestId,
+            switchTo
           ),
         echo
       );
     },
-    [runTurn, accountId]
+    [runTurn, accountId, providerFor]
   );
 
   // Re-read the daemon's repo list (ids, live branches, in-place stance). Called on connect,
@@ -935,7 +966,7 @@ function useLucidAskState() {
       const p = prompt.trim();
       const { wire, echo } = splitImages(images);
       if (!client || (!p && !wire) || !repoId) return;
-      const available = client.availability('code', sessionProvider(sessionIdsRef.current[repoId]));
+      const available = client.availability('code', providerFor(repoId));
       if (!available.canSend) {
         restoreRejectedDraft(`code:${repoId}`, { text: p, images }, accountId);
         Alert.alert(available.title, available.detail);
@@ -945,7 +976,7 @@ function useLucidAskState() {
       runTurn(
         repoId,
         p,
-        (cb, { resume, afterRequestId }) =>
+        (cb, { resume, afterRequestId, switchTo }) =>
           clientRef.current!.code(
             repoId,
             toSend,
@@ -964,12 +995,13 @@ function useLucidAskState() {
             expectedBranch,
             wire,
             undefined,
-            afterRequestId
+            afterRequestId,
+            switchTo
           ),
         echo
       );
     },
-    [runTurn, modeFor, refreshRepos, accountId]
+    [runTurn, modeFor, refreshRepos, accountId, providerFor]
   );
 
   // Re-send the prompt behind a settled turn (the Resend affordance on a cut-off reply, shown
@@ -1136,6 +1168,41 @@ function useLucidAskState() {
   );
 
   /**
+   * Carry this conversation on with the other provider, usually because its own has run out of
+   * allowance. Sessions can't move between providers, so this ends the current one and leaves a
+   * notice; the next turn starts on `to` and carries the conversation so far (providerHandoff).
+   * A reply that just failed is sent again straight away, so one tap gets the answer.
+   */
+  const continueWith = React.useCallback(
+    (key: string, to: ComputerProvider) => {
+      const msgs = sessionsRef.current[key] ?? [];
+      // A second tap before the first switch has a session of its own changes nothing.
+      if (!sessionIdsRef.current[key] && pendingSwitch(msgs)?.to === to) return;
+      const from = sessionProvider(sessionIdsRef.current[key]) ?? otherProvider(to);
+      const last = msgs.findLast((m) => m.role === 'lucid');
+      const retry =
+        last && !last.resent && (last.state === 'error' || last.state === 'incomplete') ? last : undefined;
+      const notice: AskMessage = {
+        id: `n-${nextStamp()}`,
+        role: 'notice',
+        text: msgs.length
+          ? `Continuing with ${PROVIDER_NAMES[to]}. It gets the conversation above with the next message.`
+          : `Using ${PROVIDER_NAMES[to]} for this conversation.`,
+        handoff: { to, from },
+      };
+      forgetThread(key);
+      // The refs normally catch up on the next render. The retry below sends in this same tap, so
+      // it has to already see the notice and no old session.
+      const { [key]: _ended, ...sessionIdsLeft } = sessionIdsRef.current;
+      sessionIdsRef.current = sessionIdsLeft;
+      sessionsRef.current = { ...sessionsRef.current, [key]: [...msgs, notice] };
+      setSessions((prev) => ({ ...prev, [key]: [...(prev[key] ?? []), notice] }));
+      if (retry) resend(key, retry.id);
+    },
+    [forgetThread, resend]
+  );
+
+  /**
    * Changing the global default must not move a session that's already running somewhere —
    * that would end its conversation, and (into worktree) discard what it committed. So when
    * the user changes it, every repo still following the default that has a session gets
@@ -1251,6 +1318,12 @@ function useLucidAskState() {
     }
   }, []);
 
+  // For rendering: the provider a conversation's next turn goes to (see `providerFor`).
+  const providerOf = React.useCallback(
+    (key: string) => sessionProvider(sessionIds[key]) ?? pendingSwitch(sessions[key] ?? [])?.to,
+    [sessionIds, sessions]
+  );
+
   // A fresh object literal here would re-render every `useLucid()` consumer on every streamed
   // token — including the chat tab you aren't looking at, which stays mounted. The callbacks
   // below are already useCallback-stable, so only real state changes propagate.
@@ -1290,6 +1363,8 @@ function useLucidAskState() {
       queuedTurns,
       closeSession,
       clearSession,
+      continueWith,
+      providerOf,
       cloneRepo,
       getSnapshot,
       getDiagLog,
@@ -1330,6 +1405,8 @@ function useLucidAskState() {
       queuedTurns,
       closeSession,
       clearSession,
+      continueWith,
+      providerOf,
       cloneRepo,
       getSnapshot,
       getDiagLog,

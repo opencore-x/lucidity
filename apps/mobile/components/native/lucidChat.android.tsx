@@ -978,6 +978,7 @@ export function ChatSurface({
   commandContext,
   feature,
   provider,
+  onContinueWith,
   supportsImages,
   messages,
   emptyHint,
@@ -1005,6 +1006,8 @@ export function ChatSurface({
   supportsImages?: boolean;
   feature?: 'ask' | 'code' | 'conduct';
   provider?: 'claude' | 'codex';
+  /** Move this conversation to the other provider when its own can't take the turn. */
+  onContinueWith?: (provider: 'claude' | 'codex') => void;
   draftKey?: string;
   commandSessionId?: string;
   commandContext?: import('@lucidity/shared').AgentCommandContext;
@@ -1590,6 +1593,7 @@ export function ChatSurface({
                 commandSessionId={commandSessionId}
                 commandContext={commandContext}
                 provider={provider}
+                onContinueWith={onContinueWith}
                 supportsImages={supportsImages}
               />
             </Animated.View>

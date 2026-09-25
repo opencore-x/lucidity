@@ -42,6 +42,7 @@ import {
   roleEffort,
   type ModelRole,
 } from '@/stores/daemonConfigStore';
+import { PROVIDER_NAMES, otherProvider } from '@/lib/providerHandoff';
 import { useEnvStore } from '@/stores/envStore';
 import { useModelSheetStore } from '@/stores/modelSheetStore';
 import {
@@ -252,6 +253,9 @@ export const LucidComposer = React.forwardRef<
     /** Which model/effort pair the pill edits: `code` on the Code tab, `chat` everywhere else
      *  (Ask Lucid). Defaults to `chat`. */
     role?: ModelRole;
+    /** Offered when this conversation's provider can't take the turn (allowance, sign-in) and
+     *  the other one can: move the conversation there. */
+    onContinueWith?: (provider: 'claude' | 'codex') => void;
   }
 >(function LucidComposer(
   {
@@ -268,6 +272,7 @@ export const LucidComposer = React.forwardRef<
     commandSessionId,
     commandContext,
     draftKey = role === 'chat' ? 'chat' : 'code',
+    onContinueWith,
   },
   ref
 ) {
@@ -289,6 +294,11 @@ export const LucidComposer = React.forwardRef<
     provider ??
     (role === 'code' ? daemonConfig?.codeProvider : daemonConfig?.chatProvider) ??
     'claude';
+  const alternative = otherProvider(commandProvider);
+  const alternativeReady = useComputerAvailability(feature, alternative).canSend;
+  const canHandOff = useComputerAvailability('provider-handoff').canSend;
+  const offerSwitch =
+    !!onContinueWith && feature !== 'conduct' && availability.state === 'provider' && alternativeReady && canHandOff;
   const commandCatalog = useAgentCommands(
     commandProvider,
     feature !== 'conduct' && !!commandSessionId,
@@ -550,6 +560,16 @@ export const LucidComposer = React.forwardRef<
             onSelect={chooseCommand}
             onRetry={commandSessionId && commandCatalog.error ? commandCatalog.refresh : undefined}
           />
+        </ComposerPanel>
+      ) : null}
+      {offerSwitch ? (
+        <ComposerPanel testID="composer-provider-notice">
+          <Text selectable style={{ fontSize: 14, color: COLORS[scheme].foreground }}>
+            {`${availability.title}. ${PROVIDER_NAMES[alternative]} can carry on with this conversation; it gets the messages above.`}
+          </Text>
+          <Pressable accessibilityRole="button" onPress={() => onContinueWith(alternative)}>
+            <Text style={{ color: accent }}>{`Continue with ${PROVIDER_NAMES[alternative]}`}</Text>
+          </Pressable>
         </ComposerPanel>
       ) : null}
       {queuedFor ? (

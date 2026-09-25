@@ -37,6 +37,8 @@ export interface AskInput {
   signal?: AbortSignal;
   /** Claude Code session id to --resume, for conversation continuity across turns. */
   resume?: string;
+  /** Start a new session on this provider instead of the chat default. Ignored with `resume`. */
+  provider?: import('../executor/types.js').AgentProvider;
 }
 
 export interface BriefingInput {

@@ -42,7 +42,7 @@ import {
 } from '../streamDeadline.js';
 import { TurnLogStore } from '../turnLog.js';
 import type { AttentionPublisher } from '../attention.js';
-import type { AttentionBoardEntry } from '@lucidity/shared';
+import type { AttentionBoardEntry, ProviderHandoff } from '@lucidity/shared';
 import { LaneQueue } from '../queue.js';
 import { RoomTelemetry } from './telemetry.js';
 import { buildIncidentBundle, writeIncidentBundle } from './incidents.js';
@@ -50,6 +50,7 @@ import { writeVoiceDiagBundle } from './voiceDiag.js';
 import type { SpeechService } from '../speech/service.js';
 import { VoiceCaptureService } from '../speech/captures.js';
 import { CONFIG_DIR } from '../config.js';
+import { handoffPrompt } from '../handoff.js';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
@@ -101,6 +102,8 @@ export type CodeHandler = (
     prompt: string;
     images?: HarnessImage[];
     resume?: string;
+    provider?: AgentProvider;
+    handoff?: ProviderHandoff;
     workerId?: string;
     mode?: WorkspaceMode;
     expectedBranch?: string;
@@ -351,7 +354,9 @@ export async function dispatchRequest(
       provider =
         'resume' in req && req.resume
           ? decodeSession(req.resume).provider
-          : undefined;
+          : 'provider' in req
+            ? req.provider
+            : undefined;
     } catch {
       send({
         type: 'error',
@@ -610,7 +615,11 @@ export async function dispatchRequest(
       await onLane('room:ask', async () => {
         const base = {
           ...(req.projectPlan ? { user: { name: '' } } : await askContext(req.prompt)),
-          prompt: req.prompt,
+          prompt:
+            req.handoff && !req.resume
+              ? handoffPrompt(req.prompt, req.handoff, { coding: false })
+              : req.prompt,
+          provider: req.resume ? undefined : req.provider,
           projectPlan: req.projectPlan,
           images: req.images,
           requestId: req.id,
@@ -858,6 +867,8 @@ export async function dispatchRequest(
             prompt: req.prompt,
             images: req.images,
             resume: req.resume,
+            provider: req.provider,
+            handoff: req.handoff,
             mode: req.mode,
             expectedBranch: req.expectedBranch,
             workerId: req.workerId,

@@ -1,5 +1,4 @@
 import { stoppableTurn } from '@/lib/chat-transcript';
-import { sessionProvider } from '@lucidity/shared';
 import * as React from 'react';
 import { Stack } from 'expo-router';
 import { useLucid } from '@/hooks/useLucidAsk';
@@ -9,12 +8,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useComputerAvailability } from '@/stores/computerStore';
 
 export default function AskLucidScreen() {
-  const { sessions, sessionIds, ask, stop, resend, dropQueued, steerQueued } = useLucid();
+  const { sessions, sessionIds, ask, stop, resend, dropQueued, steerQueued, providerOf, continueWith } =
+    useLucid();
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const insets = useSafeAreaInsets();
   const messages = sessions[''] ?? [];
-  const provider = sessionProvider(sessionIds['']);
+  const provider = providerOf('');
   const availability = useComputerAvailability('ask', provider);
   return (
     <>
@@ -30,6 +30,7 @@ export default function AskLucidScreen() {
         draftKey="chat"
         commandSessionId={sessionIds['']}
         provider={provider}
+        onContinueWith={(to) => continueWith('', to)}
         onSubmit={(text, images) => ask(text, { images })}
         onStop={() => stop('')}
         onSteerQueued={(id) => steerQueued('', id)}

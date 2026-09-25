@@ -35,6 +35,32 @@ test('switching defaults never sends an old provider session or model to the new
   assert.equal(decodeSession(fresh.sessionId!).provider, 'codex');
 });
 
+test('a requested provider starts a new session there, but never overrides a resumed one', async () => {
+  const calls: Record<string, ExecutorRunInput[]> = { claude: [], codex: [] };
+  const fake = (name: string): AgentExecutor => ({
+    name,
+    async run(input) {
+      calls[name]!.push(input);
+      return { text: name, sessionId: `${name}-thread` };
+    },
+  });
+  const router = new ProviderRouter(
+    { claude: fake('claude'), codex: fake('codex') },
+    () => ({ provider: 'codex', model: 'gpt-6-astra' }),
+  );
+  // Codex is out of allowance, so the conversation continues on Claude.
+  const moved = await router.run({ userPrompt: 'carry on', provider: 'claude', model: 'gpt-6-astra' });
+  assert.equal(calls.claude!.length, 1);
+  assert.equal(calls.codex!.length, 0);
+  // Codex's model alias never reaches Claude, and the new session is recorded as Claude's.
+  assert.equal(calls.claude![0]!.model, undefined);
+  assert.equal(decodeSession(moved.sessionId!).provider, 'claude');
+  // The session decides from then on, whatever is requested alongside it.
+  await router.run({ userPrompt: 'next', resume: moved.sessionId, provider: 'codex' });
+  assert.equal(calls.claude!.length, 2);
+  assert.equal(calls.claude![1]!.resume, 'claude-thread');
+});
+
 test('legacy handles resolve to Claude, malformed envelopes fail without starting anything', () => {
   assert.deepEqual(decodeSession('legacy-uuid'), {
     provider: 'claude',

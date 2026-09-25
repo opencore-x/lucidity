@@ -657,6 +657,8 @@ test("code → the phone's workspace mode and expected branch reach the handler 
       prompt: 'p',
       images: undefined,
       resume: undefined,
+      provider: undefined,
+      handoff: undefined,
       workerId: undefined,
       mode: 'in-place',
       expectedBranch: 'feature/wip',
@@ -675,6 +677,19 @@ test("code → the phone's workspace mode and expected branch reach the handler 
     undefined,
   );
   assert.equal(sent.length, 0, 'the handler replies, not the dispatcher');
+});
+
+test('code → a handoff to the other provider reaches the handler with its conversation', async () => {
+  const { deps } = harness();
+  const seen: { provider?: string; handoff?: { from: string; transcript: string } }[] = [];
+  deps.codeHandler = async (req) => void seen.push(req);
+  const handoff = { from: 'codex', transcript: 'User:\nfix the login' };
+  await dispatchRequest(
+    JSON.stringify({ id: rid(14), kind: 'code', repoId: 'r', prompt: 'carry on', provider: 'claude', handoff }),
+    deps,
+  );
+  assert.equal(seen[0]?.provider, 'claude');
+  assert.deepEqual(seen[0]?.handoff, handoff);
 });
 
 test('code → attached photos reach the handler as vision inputs', async () => {
@@ -1216,6 +1231,20 @@ test('project planning bypasses personal chat context and marks structured outpu
   assert.equal((received as { resume?: string }).resume, undefined);
   assert.deepEqual((received as { projectPlan: unknown }).projectPlan, context);
   assert.ok(sent.some((frame) => (frame as { purpose?: string }).purpose === 'project-plan'));
+});
+
+test('an ask handed over from the other provider starts there with the conversation', async () => {
+  let received: { prompt: string; provider?: string; resume?: string } | undefined;
+  const { deps } = harness({ askStream: (input) => { received = input as typeof received; return streamOf([{ type: 'done', text: 'ok' }]); } });
+  await dispatchRequest(JSON.stringify({
+    kind: 'ask', id: rid(998), stream: true, prompt: 'and then?', provider: 'claude',
+    handoff: { from: 'codex', transcript: '## You\n\nplan the trip' },
+  }), deps);
+  assert.equal(received?.provider, 'claude');
+  assert.equal(received?.resume, undefined);
+  assert.match(received!.prompt, /started with Codex/);
+  assert.match(received!.prompt, /plan the trip/);
+  assert.doesNotMatch(received!.prompt, /git status/, 'a chat handoff has no repository to check');
 });
 
 test('command discovery returns the selected provider catalog and surfaces failures', async () => {
