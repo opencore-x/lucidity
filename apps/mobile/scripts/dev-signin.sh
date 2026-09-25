@@ -17,6 +17,8 @@ TICKET=$(node -e "
 require('dotenv').config({ path: '$ROOT/.env' });
 const key = process.env.CLERK_SECRET_KEY;
 if (!key) { console.error('CLERK_SECRET_KEY missing from $ROOT/.env'); process.exit(1); }
+// A ticket skips the account's second factor, so never mint one against real accounts.
+if (!key.startsWith('sk_test_')) { console.error('Refusing: CLERK_SECRET_KEY in $ROOT/.env is not a Clerk test key.'); process.exit(1); }
 const H = { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' };
 const who = process.argv[1];
 (async () => {
