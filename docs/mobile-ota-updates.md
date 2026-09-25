@@ -16,11 +16,16 @@ Build 0.2.7 and earlier did not embed a channel and need a new store build first
 ## Tester experience
 
 On a full launch, the installed app starts immediately and checks for updates in
-the background. A downloaded update applies on the next full launch. Returning
-from the background is not necessarily a full launch. There is no forced reload,
-restart banner, or interruption of an active chat/draft. TestFlight/Play build
-numbers do not change when an OTA is installed. Expo's embedded-update fallback
-and error recovery remain enabled.
+the background. Returning to the app also checks, at most every 15 minutes. Once
+an update has downloaded, an "Update ready" toast offers Restart or Later;
+nothing reloads on its own, so an active chat or draft is never interrupted.
+Without a restart the update applies on the next full launch. Builds before the
+toast shipped only apply it on the next full launch.
+
+TestFlight/Play build numbers do not change when an OTA is installed. Settings
+shows the store version and build next to an Update row: "Built in" or the
+running update's publish time and id. Expo's embedded-update fallback and error
+recovery remain enabled.
 
 ## Publish a compatible update
 
