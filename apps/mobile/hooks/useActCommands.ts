@@ -25,6 +25,7 @@ import { findTask } from '@/hooks/taskCache';
 import { useCommandScreenStore } from '@/hooks/useCommandScreen';
 import { useCreateProject, useDeleteProject } from '@/hooks/useProjects';
 import { useCreateTask, useDeleteTask, useToggleTask, useUpdateTask } from '@/hooks/useTasks';
+import { useUndoableDeleteTask } from '@/hooks/useUndoableDeleteTask';
 import { INBOX_PROJECT_ID } from '@/utils/helpers';
 import { quickAddProjects, readSpokenTask, type SpokenTask } from '@/lib/quickAdd';
 
@@ -73,6 +74,8 @@ type Outcome = { reply?: string; undo?: () => Promise<unknown>; touched?: string
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 /** After "add a new task" asks what the task should say, how long the next words count as the answer. */
 const TITLE_WINDOW_MS = 60_000;
+/** How long a delete is held back so Undo can bring the task back. As long as the pill stays up. */
+const DELETE_UNDO_MS = 60_000;
 
 type NewTaskStep = Extract<CommandExecutableStep, { kind: 'create_task' }>;
 function newTaskStep(task: SpokenTask): NewTaskStep {
@@ -126,6 +129,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
   const toggleTask = useToggleTask();
   const deleteTask = useDeleteTask();
   const createProject = useCreateProject();
+  const { deleteTask: deleteLater } = useUndoableDeleteTask();
   const deleteProject = useDeleteProject();
 
   const [state, setState] = React.useState<ActState>({ status: 'idle', canUndo: false });
@@ -259,6 +263,12 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           await updateTask.mutateAsync({ id: task.id, data: { status: 'in_progress' } });
           return { touched: [task.id], undo: () => updateTask.mutateAsync({ id: task.id, data: { status: task.status } }) };
         }
+        case 'delete': {
+          const task = await loadTask(step.task.id);
+          // Gone from every list now, deleted on the server once the Undo window has passed.
+          const restore = deleteLater(task.id, { delayMs: DELETE_UNDO_MS, toast: false });
+          return { undo: async () => restore() };
+        }
         case 'reschedule': {
           const task = await loadTask(step.task.id);
           await updateTask.mutateAsync({ id: task.id, data: { dueDate: step.dueDate ? new Date(step.dueDate) : null } });
@@ -276,7 +286,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           return { touched: step.tasks.slice(0, 3).map((t) => t.id) };
       }
     },
-    [router, onOpenTask, loadTask, createTask, deleteTask, createProject, deleteProject, toggleTask, updateTask]
+    [router, onOpenTask, loadTask, createTask, deleteTask, deleteLater, createProject, deleteProject, toggleTask, updateTask]
   );
 
   /** A step that changes the screen is only done once the new screen has published its rows. */
@@ -449,6 +459,7 @@ function describe(step: CommandExecutableStep): string {
     case 'complete': return `Completed “${step.task.title}”.`;
     case 'reopen': return `Reopened “${step.task.title}”.`;
     case 'start': return `Started “${step.task.title}”.`;
+    case 'delete': return `Deleted “${step.task.title}”.`;
     case 'reschedule': return step.dueLabel ? `“${step.task.title}” is now due ${step.dueLabel}.` : `Cleared the due date on “${step.task.title}”.`;
     case 'move': return `Moved “${step.task.title}” to ${step.projectName ?? 'the Inbox'}.`;
     case 'list': return step.title;

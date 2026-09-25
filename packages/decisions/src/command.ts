@@ -81,7 +81,7 @@ export type CommandPlanStep =
   | { kind: 'open'; item: Ref & { kind: CommandItemKind } }
   | ({ kind: 'create_task'; title: string } & Placement & Due)
   | { kind: 'create_project'; name: string }
-  | { kind: 'complete' | 'reopen' | 'start'; task: Ref }
+  | { kind: 'complete' | 'reopen' | 'start' | 'delete'; task: Ref }
   | ({ kind: 'reschedule'; task: Ref } & Due)
   | ({ kind: 'move'; task: Ref } & Placement)
   | ({ kind: 'list'; scope: ListScope } & Placement);
@@ -227,6 +227,7 @@ const ACTIONS = {
   complete: 'Mark an existing task as done, finished or ticked off',
   reopen: 'Mark a completed task as not done again',
   start: 'Start working on an existing task',
+  delete: 'Delete or remove an existing task',
   reschedule: 'Set, change, postpone or remove the due date of an existing task',
   move: 'Move an existing task into a project or to the Inbox',
   list: 'Ask which tasks there are, such as what is due today, what is overdue, what was added recently or what is in a project',
@@ -483,6 +484,7 @@ function planUnit(unit: Unit, input: CommandInput, answers: Answers): CommandPla
       case 'complete':
       case 'reopen':
       case 'start':
+      case 'delete':
         return withTask((task) => ({ kind: action, task }));
       case 'reschedule': {
         if (!date && dateChoice !== 'clear') return { kind: 'unclear' };
@@ -531,6 +533,7 @@ function labelFor(step: CommandPlanStep, destinations: readonly CommandDestinati
     case 'complete': return `Complete ${quoted(step.task.title)}`;
     case 'reopen': return `Reopen ${quoted(step.task.title)}`;
     case 'start': return `Start ${quoted(step.task.title)}`;
+    case 'delete': return `Delete ${quoted(step.task.title)}`;
     case 'reschedule': return step.dueLabel ? `Move ${quoted(step.task.title)} to ${step.dueLabel}` : `Clear the date on ${quoted(step.task.title)}`;
     case 'move': return `Move ${quoted(step.task.title)} to ${step.projectName ?? 'the Inbox'}`;
     case 'list': return 'Show those tasks';
@@ -547,6 +550,7 @@ export function describeStep(step: CommandPlanStep, destinations: readonly Comma
     case 'complete': return `Completed ${quoted(step.task.title)}.`;
     case 'reopen': return `Reopened ${quoted(step.task.title)}.`;
     case 'start': return `Started ${quoted(step.task.title)}.`;
+    case 'delete': return `Deleted ${quoted(step.task.title)}.`;
     case 'reschedule': return step.dueLabel ? `${quoted(step.task.title)} is now due ${step.dueLabel}.` : `Cleared the due date on ${quoted(step.task.title)}.`;
     case 'move': return `Moved ${quoted(step.task.title)} to ${step.projectName ?? 'the Inbox'}.`;
     case 'list': return 'Here you go.';
