@@ -215,7 +215,7 @@ export function ActPill() {
             <Chip key={`${i}-${c.label}`} label={c.label} color={colors.foreground} onPress={() => choose(c.step)} />
           ))}
           {offerLucid && heard ? (
-            <Chip label="Ask Lucid instead" color={colors.foreground} onPress={askLucid} />
+            <Chip label="Talk to Lucid instead" color={colors.foreground} onPress={askLucid} />
           ) : null}
         </Animated.View>
       ) : null}
@@ -241,10 +241,10 @@ export function ActPill() {
             ) : !busy || voice.recording ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Talk with Lucid instead"
+                accessibilityLabel="Talk to Lucid instead"
                 onPress={switchToAsk}
                 hitSlop={8}>
-                <Text style={[styles.action, { color: colors.mutedForeground }]}>Ask</Text>
+                <Text style={[styles.action, { color: colors.mutedForeground }]}>Talk</Text>
               </Pressable>
             ) : null}
             <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={close} hitSlop={10}>
