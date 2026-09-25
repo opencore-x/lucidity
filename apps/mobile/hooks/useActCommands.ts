@@ -5,6 +5,7 @@ import {
   COMMAND_DESTINATIONS,
   addedTaskWords,
   describeLocalStep,
+  taskEdit,
   normalizeInstruction,
   organizationFor,
   planLocally,
@@ -31,7 +32,8 @@ import { useCreateProject, useDeleteProject } from '@/hooks/useProjects';
 import { useCreateTask, useDeleteTask, useToggleTask, useUpdateTask } from '@/hooks/useTasks';
 import { useUndoableDeleteTask } from '@/hooks/useUndoableDeleteTask';
 import { INBOX_PROJECT_ID } from '@/utils/helpers';
-import { placeOnScreen, quickAddProjects, readSpokenTask, type SpokenTask } from '@/lib/quickAdd';
+import { placeOnScreen, quickAddProjects, readSpokenDue, readSpokenTask, type SpokenTask } from '@/lib/quickAdd';
+import { useSheetStore } from '@/stores/sheetStore';
 
 /**
  * Group-qualified, so a destination inside a tab is reached from anywhere (including a screen
@@ -209,6 +211,47 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       milestoneId: screen.milestoneId ?? null,
     };
   }, [localContext]);
+  /**
+   * A change to the task that's open, said without naming it ("make it due Friday", "move it to
+   * Lucidity", "mark it done"), carried out on the phone. `dueOnly` reads the words as the answer
+   * to "When is it due?". Null when it isn't one; that goes on as usual, with the open task as "it".
+   */
+  const editOpenTask = React.useCallback(
+    (text: string, task: Task, dueOnly: boolean): { step: CommandExecutableStep } | { ask: string } | null => {
+      const edit = dueOnly ? ({ kind: 'due', words: normalizeInstruction(text) } as const) : taskEdit(text, taskProjects());
+      if (!edit) return null;
+      const ref = { id: task.id, title: task.title };
+      switch (edit.kind) {
+        case 'due': {
+          if (!edit.words) return { ask: 'When is it due?' };
+          const due = readSpokenDue(edit.words);
+          if (!due) return null;
+          return {
+            step: {
+              kind: 'reschedule',
+              task: ref,
+              dueDate: due.dueDate.toISOString(),
+              dueDatePrecision: due.hasTime ? 'time' : 'date',
+              dueTimeZone: timeZone(),
+              dueLabel: due.dueLabel,
+            },
+          };
+        }
+        case 'clearDue':
+          return { step: { kind: 'reschedule', task: ref, dueDate: null, dueDatePrecision: null, dueTimeZone: null, dueLabel: null } };
+        case 'move':
+          return { step: { kind: 'move', task: ref, projectId: edit.projectId, projectName: edit.projectName } };
+        case 'status':
+          return { step: { kind: edit.status, task: ref } };
+        case 'delete':
+          return { step: { kind: 'delete', task: ref } };
+      }
+    },
+    [taskProjects]
+  );
+  /** Set when "add a due date" asked when; the next words are the answer, for that task. */
+  const dueFor = React.useRef<{ task: Task; until: number } | null>(null);
+
   /** Set when "add a new task" asked what the task should say; the next words are the answer. */
   const titleUntil = React.useRef(0);
   /**
@@ -380,8 +423,20 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         const started = Date.now();
         const isTitle = Date.now() < titleUntil.current;
         titleUntil.current = 0;
-        const local = isTitle ? null : planLocally(text, localContext(), isSingle);
-        const added = local ? null : addLocally(text, isSingle, isTitle);
+        // The task open in its sheet, if any: what "it" and "this" mean.
+        const sheet = useSheetStore.getState();
+        const open = sheet.isPresented ? sheet.currentTask() : null;
+        const asked = dueFor.current && Date.now() < dueFor.current.until ? dueFor.current.task : null;
+        dueFor.current = null;
+        const edited = asked ? editOpenTask(text, asked, true) : !isTitle && open ? editOpenTask(text, open, false) : null;
+        if (edited && 'ask' in edited) {
+          dueFor.current = { task: open!, until: Date.now() + TITLE_WINDOW_MS };
+          pending.current = queue;
+          setState({ status: 'done', reply: edited.ask, canUndo: undos.current.length > 0 });
+          return;
+        }
+        const local = edited || isTitle ? null : planLocally(text, localContext(), isSingle);
+        const added = edited || local ? null : addLocally(text, isSingle, isTitle);
         if (added?.ask) {
           if (__DEV__) console.log('[act]', JSON.stringify({ heard: text, via: 'phone', did: 'asked for a title' }));
           titleUntil.current = Date.now() + TITLE_WINDOW_MS;
@@ -390,7 +445,8 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           return;
         }
         let response: Pick<CommandResponse, 'step' | 'reply' | 'rest'>;
-        if (local) response = { step: local.step, reply: describeLocalStep(local.step), rest: local.rest };
+        if (edited) response = { step: edited.step, reply: describe(edited.step), rest: [] };
+        else if (local) response = { step: local.step, reply: describeLocalStep(local.step), rest: local.rest };
         else if (added) response = { step: added.step, reply: added.reply, rest: added.rest };
         else {
           try {
@@ -399,7 +455,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
               capturedAt: new Date().toISOString(),
               timeZone: timeZone(),
               screen: useCommandScreenStore.getState().screen ?? { name: pathRef.current.slice(0, 40) || 'home', items: [] },
-              recentTaskIds: recent.current,
+              recentTaskIds: open ? [open.id, ...recent.current.filter((id) => id !== open.id)].slice(0, 10) : recent.current,
               single: isSingle,
             });
           } catch (error) {
@@ -418,14 +474,14 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         }
         const step = response.step;
         // Which instructions the phone handled and which went to Jev, for tuning what stays local.
-        if (__DEV__) console.log('[act]', JSON.stringify({ heard: text, via: local || added ? 'phone' : 'jev', did: step.kind, ms: Date.now() - started }));
+        if (__DEV__) console.log('[act]', JSON.stringify({ heard: text, via: edited || local || added ? 'phone' : 'jev', did: step.kind, ms: Date.now() - started }));
         if (step.kind === 'clarify' || step.kind === 'lucid' || step.kind === 'unclear') {
           pending.current = queue;
           setState({ status: 'done', reply: response.reply, step, canUndo: undos.current.length > 0 });
           return;
         }
         const from = pathRef.current;
-        lastHeard.current = { heard: text, readBy: local || added ? 'phone' : 'jev' };
+        lastHeard.current = { heard: text, readBy: edited || local || added ? 'phone' : 'jev' };
         let outcome: Outcome;
         try {
           outcome = await execute(step, lastHeard.current);
@@ -450,7 +506,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       pending.current = [];
       setState({ status: 'done', reply: lastReply, step: lastStep, canUndo: undos.current.length > 0 });
     },
-    [execute, arrive, localContext, addLocally, completeNewTask, inOrganization]
+    [execute, arrive, localContext, addLocally, completeNewTask, inOrganization, editOpenTask]
   );
 
   const run = React.useCallback(
