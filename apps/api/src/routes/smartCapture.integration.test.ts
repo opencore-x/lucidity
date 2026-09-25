@@ -83,6 +83,22 @@ describe('backend smart capture with real migrations', { skip: !hasDb && 'set TE
     assert.ok((await jobs()).some((j) => j.taskId === spoken.id), 'queued for smart capture');
   });
 
+  test('Fast mode instructions are recorded for the review, per person, for two weeks', async () => {
+    const event = (id: string) => ({ id, mode: 'fast', heard: 'open projects', handledBy: 'phone', did: 'navigate', ms: 2, screen: 'dash', outcome: 'done' });
+    const first = uuidv7();
+    assert.equal((await as(app, ALICE)('POST', '/api/command-events', event(first))).status, 202, 'not recorded without the grant');
+    await grant();
+    const old = uuidv7();
+    await db.insert(s.commandEvents).values({ ...event(old), userId: ALICE.id, createdAt: new Date(Date.now() - 15 * 86_400_000) });
+    const kept = uuidv7();
+    assert.equal((await as(app, ALICE)('POST', '/api/command-events', event(kept))).status, 201);
+    assert.equal((await as(app, ALICE)('PATCH', `/api/command-events/${kept}`, { outcome: 'undone' })).status, 200);
+    assert.equal((await as(app, BOB)('PATCH', `/api/command-events/${kept}`, { outcome: 'done' })).status, 404, 'not someone else\'s');
+    const mine = await as(app, ALICE)('GET', '/api/command-events');
+    assert.deepEqual(mine.body.events.map((e: { id: string; outcome: string }) => [e.id, e.outcome]), [[kept, 'undone']], 'older than 14 days is pruned');
+    assert.deepEqual((await as(app, BOB)('GET', '/api/command-events')).body.events, []);
+  });
+
   test('ordinary free users save tasks but cannot enqueue or grant themselves premium access', async () => {
     await create({ isPaid: true, monthlyLimit: 999999 });
     assert.equal((await jobs()).length, 0);

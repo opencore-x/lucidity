@@ -35,6 +35,7 @@ import quickCaptureRouter from './routes/quickCapture.js';
 import { captureReviewRouter, smartCaptureRouter } from './routes/smartCapture.js';
 import { createWatchCaptureRouter } from './routes/watchCapture.js';
 import { createCommandRouter } from './routes/commands.js';
+import { createCommandEventRouter } from './routes/commandEvents.js';
 import type { DecisionClient } from '@lucidity/decisions';
 
 /**
@@ -111,6 +112,7 @@ export function createApp(options: { commandClient?: DecisionClient } = {}) {
   app.route('/api/quick-capture', quickCaptureRouter);
   app.route('/api/smart-capture', smartCaptureRouter);
   app.route('/api/commands', createCommandRouter({ client: options.commandClient }));
+  app.route('/api/command-events', createCommandEventRouter());
   app.route('/api/watch', createWatchCaptureRouter());
   app.route('/api/organizations', organizationRouter);
   app.route('/api/projects', projectMemberRouter); // :id/members/* before /:id
