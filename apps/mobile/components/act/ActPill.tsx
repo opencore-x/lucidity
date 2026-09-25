@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown, LinearTransition } from 'react-native-reanimated';
 import { X } from 'lucide-react-native';
 import type { CommandExecutableStep, Task } from '@lucidity/shared';
@@ -71,7 +71,7 @@ export function ActPill() {
       reset();
     },
   });
-  const { open: sessionOpen, openSession, closeSession, toggle } = voice;
+  const { open: sessionOpen, openSession, closeSession, toggle, cancel } = voice;
 
   // Each press of the Lucid button: open the mic the first time, then send or listen again.
   const handled = React.useRef(presses);
@@ -118,7 +118,9 @@ export function ActPill() {
   if (!active) return null;
 
   const orb: OrbState = voice.recording ? 'listening' : 'working';
-  const label = voice.opening
+  const label = voice.error && !busy && status === 'idle'
+    ? voice.error
+    : voice.opening
     ? 'Getting ready…'
     : voice.recording
       ? voice.partial
@@ -132,6 +134,22 @@ export function ActPill() {
             : 'Working…'
           : (reply ?? 'Tap to speak');
 
+  /** Somewhere you can't talk out loud: long-press the pill and type the instruction instead. */
+  const typeInstead = () => {
+    cancel();
+    Alert.prompt('Act', 'What should Lucid do?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Go',
+        onPress: (text?: string) => {
+          const instruction = text?.trim();
+          if (!instruction) return;
+          setHeard(instruction);
+          run(instruction);
+        },
+      },
+    ]);
+  };
   const askLucid = () => useVoiceOverlayStore.getState().handOff(heard);
   const switchToAsk = () => {
     setVoiceTarget('ask');
@@ -162,7 +180,9 @@ export function ActPill() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={voice.recording ? 'Send' : 'Speak'}
+              accessibilityHint={Platform.OS === 'ios' ? 'Long-press to type instead' : undefined}
               onPress={press}
+              onLongPress={Platform.OS === 'ios' ? typeInstead : undefined}
               style={styles.body}>
               <ThinkingOrb state={orb} size={20} paused={!busy} />
               <Text numberOfLines={2} style={[styles.label, { color: colors.foreground }]}>
