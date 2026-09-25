@@ -228,14 +228,14 @@ export function VoiceSettingsSection(_props: { accent: string }) {
           scheme={scheme}
         />
         <Row onPress={() => void preview.toggle()}>
+          <Text style={[styles.rowLabel, styles.rowText, { color: s.foreground }]}>
+            {preview.playing ? 'Stop preview' : 'Preview voice'}
+          </Text>
           <SfIcon
             name={preview.playing ? 'stop.circle.fill' : 'play.circle.fill'}
             size={24}
             color={accent}
           />
-          <Text style={[styles.rowLabel, { color: s.foreground }]}>
-            {preview.playing ? 'Stop preview' : 'Preview voice'}
-          </Text>
         </Row>
       </Group>
     </>
