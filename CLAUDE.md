@@ -388,7 +388,12 @@ re-points you at :8081 the moment it finishes — it auto-opens
 `com.lucidity.app://expo-development-client/?url=http%3A%2F%2F<lan-ip>%3A8081` regardless of what
 you're running, so after every build you have to terminate and relaunch with `-RCT_jsLocation`. And
 you can't head that off with `expo run:ios --port 8082`: `--port` and `--no-bundler` are mutually
-exclusive, and `--no-bundler` is what you want anyway when Metro is already up. Related: a fresh checkout
+exclusive, and `--no-bundler` is what you want anyway when Metro is already up. And
+`-RCT_jsLocation` lasts ONE launch, on a phone as much as a simulator
+(`xcrun devicectl device process launch … com.lucidity.app -- -RCT_jsLocation <ip>:8082`): the
+moment someone kills the app and opens it from the home screen it loads from :8081 again, which
+on 2026-09-25 was another checkout's Metro, so "your changes are gone" came back three times.
+When a phone has to stay on your branch, serve your Metro on :8081 itself. Related: a fresh checkout
 needs `pnpm --filter @lucidity/shared --filter @lucidity/db build` before Metro can resolve
 `@lucidity/shared` — `pnpm install` alone leaves `dist/` missing and the bundle fails.
 
