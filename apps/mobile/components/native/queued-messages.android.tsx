@@ -5,22 +5,24 @@ import { isPendingTurn } from '@/lib/chat-transcript';
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { ANDROID_ACCENT, SURFACES } from '@/lib/androidTheme';
 import { COLORS } from '@/lib/theme';
-import { streamingTurnOf, promptFor, canSteerQueued, useQueuedSteering } from './lucidChatShared';
+import { streamingTurnOf, promptFor, canSteerQueued, useQueuedActions } from './lucidChatShared';
 
 /** Pending messages only; the ongoing response stays in the transcript. */
 export function QueueStrip({
   messages,
   scheme,
   onDrop,
+  onEdit,
   onSteer,
 }: {
   messages: AskMessage[];
   scheme: 'dark' | 'light';
-  onDrop?: (lucidId: string) => void;
+  onDrop?: (lucidId: string) => Promise<void>;
+  onEdit?: (lucidId: string) => Promise<void>;
   onSteer?: (lucidId: string) => Promise<void>;
 }) {
   const [open, setOpen] = React.useState(true);
-  const { pendingId, send } = useQueuedSteering(onSteer);
+  const { pending, run } = useQueuedActions({ edit: onEdit, remove: onDrop, send: onSteer });
   const queued = messages.filter(isPendingTurn);
   const title = `${queued.length} ${queued.some((m) => m.state === 'sending') ? 'pending' : 'queued'}`;
   const running = streamingTurnOf(messages);
@@ -43,7 +45,7 @@ export function QueueStrip({
         alignSelf: 'stretch',
         borderRadius: 18,
         // Both surfaces stretch to the same parent width.
-        marginBottom: 12,
+        marginBottom: 6,
         overflow: 'hidden',
         backgroundColor: SURFACES[scheme].cardRaised,
       }}>
@@ -63,12 +65,12 @@ export function QueueStrip({
         <SfIcon name={open ? 'chevron.down' : 'chevron.up'} size={12} color={muted} />
       </Pressable>
       {open ? (
-        <View style={{ paddingLeft: 14, paddingRight: 6, paddingBottom: 8, gap: 4 }}>
+        <View style={{ paddingLeft: 14, paddingRight: 6, paddingBottom: 4, gap: 2 }}>
           {queued.map((message) => {
             const textOnly = canSteerQueued(messages, message.id);
-            const canSend = !!running && !running.observed && textOnly && pendingId === null;
+            const canSend = !!running && !running.observed && textOnly && pending === null;
             return (
-              <View key={message.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <View key={message.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 0 }}>
                 <View style={{ flex: 1, gap: 3 }}>
                   <Text
                     numberOfLines={2}
@@ -79,9 +81,45 @@ export function QueueStrip({
                     <Text style={{ fontSize: 12, color: muted }}>Sending…</Text>
                   ) : null}
                 </View>
+                {onEdit ? (
+                  <Pressable
+                    onPress={() => void run('edit', message.id)}
+                    disabled={pending !== null || message.state !== 'queued'}
+                    testID={`queue-edit-${message.id}`}
+                    accessibilityRole="button"
+                    accessibilityLabel="Edit queued message"
+                    accessibilityState={{
+                      disabled: pending !== null || message.state !== 'queued',
+                    }}
+                    style={actionStyle}>
+                    {pending?.id === message.id && pending.action === 'edit' ? (
+                      <ActivityIndicator size="small" color={accent} />
+                    ) : (
+                      <SfIcon name="pencil" size={18} color={muted} />
+                    )}
+                  </Pressable>
+                ) : null}
+                {onDrop ? (
+                  <Pressable
+                    onPress={() => void run('remove', message.id)}
+                    disabled={pending !== null || message.state !== 'queued'}
+                    testID={`queue-remove-${message.id}`}
+                    accessibilityRole="button"
+                    accessibilityLabel="Delete queued message"
+                    accessibilityState={{
+                      disabled: pending !== null || message.state !== 'queued',
+                    }}
+                    style={actionStyle}>
+                    {pending?.id === message.id && pending.action === 'remove' ? (
+                      <ActivityIndicator size="small" color={accent} />
+                    ) : (
+                      <SfIcon name="trash" size={18} color={muted} />
+                    )}
+                  </Pressable>
+                ) : null}
                 {onSteer ? (
                   <Pressable
-                    onPress={() => void send(message.id)}
+                    onPress={() => void run('send', message.id)}
                     disabled={!canSend}
                     testID={`queue-send-${message.id}`}
                     accessibilityRole="button"
@@ -95,28 +133,17 @@ export function QueueStrip({
                     }
                     accessibilityState={{
                       disabled: !canSend,
-                      busy: pendingId === message.id || message.state === 'sending',
+                      busy:
+                        (pending?.id === message.id && pending.action === 'send') ||
+                        message.state === 'sending',
                     }}
                     style={actionStyle}>
-                    {pendingId === message.id || message.state === 'sending' ? (
+                    {(pending?.id === message.id && pending.action === 'send') ||
+                    message.state === 'sending' ? (
                       <ActivityIndicator size="small" color={accent} />
                     ) : (
-                      <SfIcon name="arrow.up" size={20} color={canSend ? accent : muted} />
+                      <SfIcon name="arrow.up" size={18} color={canSend ? accent : muted} />
                     )}
-                  </Pressable>
-                ) : null}
-                {onDrop ? (
-                  <Pressable
-                    onPress={() => onDrop(message.id)}
-                    disabled={pendingId === message.id || message.state !== 'queued'}
-                    testID={`queue-remove-${message.id}`}
-                    accessibilityRole="button"
-                    accessibilityLabel="Remove queued message"
-                    accessibilityState={{
-                      disabled: pendingId === message.id || message.state !== 'queued',
-                    }}
-                    style={actionStyle}>
-                    <SfIcon name="xmark" size={14} color={muted} />
                   </Pressable>
                 ) : null}
               </View>

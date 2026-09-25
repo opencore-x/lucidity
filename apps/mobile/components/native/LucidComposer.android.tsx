@@ -204,7 +204,7 @@ export function RecordingWaveform({
 export type LucidComposerHandle = {
   dismissKeyboard: () => void;
   setText: (text: string, opts?: { focus?: boolean }) => void;
-  focus: () => void;
+  focus: (opts?: { atEnd?: boolean }) => void;
 };
 
 /** Voice-mode wiring for the composer (#290): a mic button + the live interim transcript.
@@ -400,7 +400,13 @@ export const LucidComposer = React.forwardRef<
     dismissKeyboard: () => fieldRef.current?.blur(),
     // Focus without touching the text — used when the collapsed composer is revealed by a tap on
     // the transcript, so the keyboard opens on an intact draft.
-    focus: () => fieldRef.current?.focus(),
+    focus: (opts?: { atEnd?: boolean }) => {
+      fieldRef.current?.focus();
+      if (opts?.atEnd)
+        fieldRef.current?.setNativeProps({
+          selection: { start: valueRef.current.length, end: valueRef.current.length },
+        });
+    },
     // Set the field's text: from a suggestion pill (`focus` defaults on, so the keyboard opens
     // ready to edit or send — we never auto-submit), or when restoring a session's saved draft
     // on switch (`focus: false`, leaving the keyboard state untouched).
@@ -730,6 +736,7 @@ export const LucidComposer = React.forwardRef<
                 // happens on the waveform, so this button has no other states.
                 <Pressable
                   onPress={voice.onOpen}
+                  disabled={disabled}
                   hitSlop={HIT_SLOP}
                   android_ripple={ripple}
                   accessibilityRole="button"

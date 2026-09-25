@@ -350,27 +350,37 @@ export function canSteerQueued(messages: AskMessage[], lucidId: string): boolean
   return user?.role === 'user' && !!user.text.trim() && !user.images?.length;
 }
 
-/** Shared pending state and duplicate-tap guard for the queue's send buttons. */
-export function useQueuedSteering(onSteer?: (lucidId: string) => Promise<void>) {
-  const [pendingId, setPendingId] = React.useState<string | null>(null);
+/** One control at a time: editing, deleting and steering must not race each other. */
+export function useQueuedActions(actions: {
+  edit?: (id: string) => Promise<void>;
+  remove?: (id: string) => Promise<void>;
+  send?: (id: string) => Promise<void>;
+}) {
+  type Action = keyof typeof actions;
+  const [pending, setPending] = React.useState<{ id: string; action: Action } | null>(null);
   const pendingRef = React.useRef(false);
-  const send = async (lucidId: string) => {
-    if (!onSteer || pendingRef.current) return;
+  const run = async (action: Action, id: string) => {
+    const perform = actions[action];
+    if (!perform || pendingRef.current) return;
     pendingRef.current = true;
-    setPendingId(lucidId);
+    setPending({ id, action });
     try {
-      await onSteer(lucidId);
+      await perform(id);
     } catch (error) {
       Alert.alert(
-        'Could not send to the current turn',
+        action === 'send'
+          ? 'Could not send to the current turn'
+          : action === 'edit'
+            ? 'Could not edit queued message'
+            : 'Could not delete queued message',
         error instanceof Error ? error.message : 'The message is still queued.'
       );
     } finally {
       pendingRef.current = false;
-      setPendingId(null);
+      setPending(null);
     }
   };
-  return { pendingId, send };
+  return { pending, run };
 }
 
 /** The status line for a turn that ended abnormally. Shared because the wording is the contract

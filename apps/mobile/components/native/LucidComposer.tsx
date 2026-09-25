@@ -50,6 +50,7 @@ import {
   accessibilityElement,
   accessibilityIdentifier,
   fixedSize,
+  disabled as disabledModifier,
   layoutPriority,
   lineLimit,
   // Aliased: this component already takes an `onSubmit` PROP, and the modifier of the same name
@@ -206,7 +207,7 @@ export function RecordingWaveform({
 export type LucidComposerHandle = {
   dismissKeyboard: () => void;
   setText: (text: string, opts?: { focus?: boolean }) => void;
-  focus: () => void;
+  focus: (opts?: { atEnd?: boolean }) => void;
 };
 
 /** Voice-mode wiring for the composer (#290): a mic button + the live interim transcript.
@@ -408,7 +409,11 @@ export const LucidComposer = React.forwardRef<
       dismissKeyboard: () => void fieldRef.current?.blur(),
       // Focus without touching the text — used when the collapsed compose button reveals
       // the composer, so the keyboard opens on an intact draft.
-      focus: () => void fieldRef.current?.focus(),
+      focus: async (opts?: { atEnd?: boolean }) => {
+        await fieldRef.current?.focus();
+        if (opts?.atEnd)
+          await fieldRef.current?.setSelection(valueRef.current.length, valueRef.current.length);
+      },
       // Set the field's text: from a suggestion pill (`focus` defaults on, so the keyboard opens
       // ready to edit or send — we never auto-submit), or when restoring a session's saved draft
       // on switch (`focus: false`, leaving the keyboard state untouched).
@@ -658,6 +663,7 @@ export const LucidComposer = React.forwardRef<
             axis="vertical"
             modifiers={[
               textFieldStyle('plain'),
+              disabledModifier(disabled),
               frame({ maxWidth: Infinity, minHeight: CONTROL_BOX }),
               // Hardware Return sends, so an iPad with a keyboard behaves like a Mac instead of
               // leaving you typing one endless line.
@@ -784,6 +790,7 @@ export const LucidComposer = React.forwardRef<
                   onPress={voice.onOpen}
                   modifiers={[
                     buttonStyle('plain'),
+                    disabledModifier(disabled),
                     accessibilityLabel(
                       voice.tierLabel ? `Talk to Lucid · ${voice.tierLabel} voice` : 'Talk to Lucid'
                     ),

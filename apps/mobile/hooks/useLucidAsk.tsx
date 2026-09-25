@@ -1043,13 +1043,12 @@ function useLucidAskState() {
     []
   );
 
-  const dropQueued = React.useCallback((session: string, lucidId: string) => {
+  const dropQueued = React.useCallback(async (session: string, lucidId: string) => {
     const message = sessionsRef.current[session]?.find((m) => m.id === lucidId);
     const client = clientRef.current;
-    if (!client || !message?.requestId || message.state !== 'queued') return;
-    void client
-      .controlQueued(message.requestId, 'cancel')
-      .catch((error) => Alert.alert('Could not remove queued message', error.message));
+    if (!client || !message?.requestId || message.state !== 'queued')
+      throw new Error('This message is no longer queued or your computer is disconnected.');
+    await client.controlQueued(message.requestId, 'cancel');
   }, []);
 
   const queuedTurns = React.useCallback(

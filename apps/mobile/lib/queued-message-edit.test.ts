@@ -1,0 +1,140 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { AskMessage } from '@/hooks/useLucidAsk';
+import { takeQueuedDraft } from './queued-message-edit';
+
+const messages: AskMessage[] = [
+  {
+    id: 'user',
+    role: 'user',
+    text: '  Pack for Goa\nBring sunscreen  ',
+    images: [{ uri: 'photo.jpg' }],
+  },
+  { id: 'queued', role: 'lucid', text: '', state: 'queued', requestId: 'request' },
+];
+
+test('editing waits for cancellation and restores the exact prompt and photo', async () => {
+  let accept!: () => void;
+  const receipt = new Promise<void>((resolve) => {
+    accept = resolve;
+  });
+  const calls: string[] = [];
+  const editing = takeQueuedDraft({
+    id: 'queued',
+    messages,
+    assertDraftAvailable: () => {
+      calls.push('draft');
+    },
+    readImage: async (uri) => {
+      calls.push(uri);
+      return 'jpeg-bytes';
+    },
+    cancel: async (id) => {
+      calls.push(id);
+      await receipt;
+    },
+  });
+  let restored = false;
+  void editing.then(() => {
+    restored = true;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, ['draft', 'photo.jpg', 'draft', 'queued']);
+  assert.equal(restored, false);
+  assert.equal(messages[1]?.state, 'queued');
+  accept();
+  assert.deepEqual(await editing, {
+    text: messages[0]?.text,
+    images: [{ uri: 'photo.jpg', mediaType: 'image/jpeg', dataBase64: 'jpeg-bytes' }],
+  });
+});
+
+test('a failed cancellation never restores a duplicate draft', async () => {
+  await assert.rejects(
+    takeQueuedDraft({
+      id: 'queued',
+      messages,
+      assertDraftAvailable: () => {},
+      readImage: async () => 'jpeg',
+      cancel: async () => {
+        throw new Error('The turn has already started');
+      },
+    }),
+    /already started/
+  );
+});
+
+test('unreadable attachments leave the message queued', async () => {
+  let cancelled = false;
+  await assert.rejects(
+    takeQueuedDraft({
+      id: 'queued',
+      messages,
+      assertDraftAvailable: () => {},
+      readImage: async () => '',
+      cancel: async () => {
+        cancelled = true;
+      },
+    }),
+    /photo is no longer available/
+  );
+  assert.equal(cancelled, false);
+});
+
+test('a draft arriving during photo recovery prevents cancellation', async () => {
+  let occupied = false;
+  let cancelled = false;
+  await assert.rejects(
+    takeQueuedDraft({
+      id: 'queued',
+      messages,
+      assertDraftAvailable: () => {
+        if (occupied) throw new Error('Keep the newer draft');
+      },
+      readImage: async () => {
+        occupied = true;
+        return 'jpeg';
+      },
+      cancel: async () => {
+        cancelled = true;
+      },
+    }),
+    /Keep the newer draft/
+  );
+  assert.equal(cancelled, false);
+});
+
+test('sending, started, observed and unpaired turns cannot be edited', async () => {
+  for (const turn of [
+    { ...messages[1]!, state: 'sending' as const },
+    { ...messages[1]!, state: 'streaming' as const },
+    { ...messages[1]!, observed: true },
+  ]) {
+    await assert.rejects(
+      takeQueuedDraft({
+        id: 'queued',
+        messages: [messages[0]!, turn],
+        assertDraftAvailable: () => {},
+        readImage: async () => {
+          assert.fail('must not read photos');
+        },
+        cancel: async () => {
+          assert.fail('must not cancel');
+        },
+      }),
+      /no longer queued/
+    );
+  }
+  await assert.rejects(
+    takeQueuedDraft({
+      id: 'queued',
+      messages: [messages[1]!],
+      assertDraftAvailable: () => {},
+      readImage: async () => '',
+      cancel: async () => {
+        assert.fail('must not cancel');
+      },
+    }),
+    /no longer queued/
+  );
+});
