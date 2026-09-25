@@ -32,7 +32,7 @@ export function AttentionCard({
  * An empty result is how the whole entry disappears — no boards means no pages, and the Deck
  * shows whatever else it has rather than a card saying "nothing here yet", which would spend a
  * swipe to tell you nothing. `useAttention` already drops boards past their expiry, so a stale
- * set vanishes the same way an absent one does.
+ * set vanishes the same way an absent one does, and it drops a board whose task is finished.
  *
  * Page ids are positional. Boards are composed and replaced as a set, so there's no per-board
  * identity to preserve across a recompose — position is the only meaning `attention-1` has.
@@ -40,8 +40,8 @@ export function AttentionCard({
 export function useAttentionPages(): DeckPage[] {
   const { boards, writtenAt } = useAttention();
 
-  return boards.map((board, i) => ({
-    id: `attention-${i}`,
+  return boards.map(({ slot, board }) => ({
+    id: `attention-${slot}`,
     title: board.label ?? 'Attention',
     render: () => <AttentionCard board={board} writtenAt={writtenAt} />,
   }));

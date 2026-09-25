@@ -28,8 +28,8 @@ export function AttentionCard({
 
 export function useAttentionPages(): DeckPage[] {
   const { boards, writtenAt } = useAttention();
-  return boards.map((board, i) => ({
-    id: `attention-${i}`,
+  return boards.map(({ slot, board }) => ({
+    id: `attention-${slot}`,
     title: board.label ?? 'Attention',
     render: () => <AttentionCard board={board} writtenAt={writtenAt} />,
   }));

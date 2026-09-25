@@ -1,4 +1,4 @@
-import { apiClient } from './client';
+import { apiClient, apiFetch } from './client';
 import type { Task, CreateTask, UpdateTask } from '@lucidity/shared';
 
 type TaskListResponse = { tasks: Task[]; total: number; hasMore: boolean };
@@ -73,6 +73,14 @@ export const tasksApi = {
     ),
 
   get: (id: string) => apiClient<Task>(`/api/tasks/${id}`),
+
+  /** Like `get`, but a task that has been deleted is `null` rather than an error. */
+  find: async (id: string): Promise<Task | null> => {
+    const response = await apiFetch(`/api/tasks/${id}`);
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(`API Error: ${response.status}`);
+    return response.json() as Promise<Task>;
+  },
 
   create: (data: CreateTask) =>
     apiClient<Task>('/api/tasks', {
