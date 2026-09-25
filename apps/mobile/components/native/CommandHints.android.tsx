@@ -13,11 +13,11 @@ export function CommandHints({ commands, message, onSelect, onRetry }: CommandHi
   const { colorScheme } = useColorScheme();
   const foreground = colorScheme === 'dark' ? '#FFFFFF' : '#000000';
   return (
-    <View style={{ gap: 4, marginBottom: 8 }}>
+    <View style={{ gap: 4 }}>
       <Text style={{ fontSize: 12, fontWeight: '600', color: '#8E8E93' }}>Commands</Text>
       {message ? (
         <View style={{ gap: 4 }}>
-          <Text style={{ fontSize: 14, color: '#8E8E93' }}>{message}</Text>
+          <Text style={{ fontSize: 14, color: foreground }}>{message}</Text>
           {onRetry ? (
             <Pressable
               onPress={onRetry}

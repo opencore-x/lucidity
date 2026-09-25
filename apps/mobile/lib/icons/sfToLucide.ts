@@ -42,6 +42,7 @@ const MAP: Record<string, LucideIcon> = {
   'chevron.down': Lucide.ChevronDown,
   'chevron.up.chevron.down': Lucide.ChevronsUpDown,
   'arrow.down': Lucide.ArrowDown,
+  'arrow.up': Lucide.ArrowUp,
   'arrow.down.circle': Lucide.ArrowDownCircle,
   'arrow.up.circle.fill': Lucide.ArrowUpCircle,
   'arrow.up.right': Lucide.ArrowUpRight,

@@ -1,3 +1,4 @@
+import { useQueuedMessageEditing } from '@/hooks/useQueuedMessageEditing';
 import { isActiveTurn, isPendingTurn, transcriptMessages } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';
 import * as React from 'react';
@@ -989,7 +990,7 @@ export function ChatSurface({
   sending,
   onDropQueued,
   onResend,
-  composerRef,
+  composerRef: externalComposerRef,
   scheme,
   dark,
   suggestions,
@@ -1029,7 +1030,7 @@ export function ChatSurface({
   onChangeText?: (text: string) => void;
   sending: boolean;
   /** Drop a turn that hasn't been sent yet, from the queue strip (#317). */
-  onDropQueued?: (lucidId: string) => void;
+  onDropQueued?: (lucidId: string) => Promise<void>;
   /** Voice-mode wiring, supplied only by the Ask Lucid pod (#290). Absent → text-only. */
   voice?: ComposerVoice;
   /** Re-send the prompt behind a settled cut-off/errored reply. Wired per-surface (the screen
@@ -1064,6 +1065,16 @@ export function ChatSurface({
    */
   bottomInset?: number;
 }) {
+  const internalComposerRef = React.useRef<LucidComposerHandle>(null);
+  const composerRef = externalComposerRef ?? internalComposerRef;
+  const { editing, edit } = useQueuedMessageEditing({
+    messages,
+    draftKey: draftKey ?? (composerRole === 'chat' ? 'chat' : 'code'),
+    cancel: onDropQueued,
+    focus: () => composerRef.current?.focus({ atEnd: true }),
+    voiceOpen: voice?.open,
+  });
+
   // While scrolling up through history the full-width composer slides away so the transcript
   // gets the full page. It can never get stuck hidden: tapping anywhere in the transcript brings
   // it straight back (and opens the keyboard), and it also auto-returns whenever a settled scroll
@@ -1562,10 +1573,12 @@ export function ChatSurface({
                 messages={messages}
                 scheme={scheme}
                 onDrop={onDropQueued}
+                onEdit={onDropQueued ? edit : undefined}
                 onSteer={onSteerQueued}
               />
               <LucidComposer
-                ref={composerRef!}
+                ref={composerRef}
+                disabled={editing}
                 placeholder={placeholder ?? ''}
                 onSubmit={onSubmit ?? (() => {})}
                 onStop={sending ? onStop : undefined}

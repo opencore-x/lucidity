@@ -1,6 +1,11 @@
 import { useAgentCommands } from '@/hooks/useAgentCommands';
 import { CommandHints } from './CommandHints';
-import { agentCommandHints, agentCommandCompletion, commandDraftProblem } from '@/lib/agentCommands';
+import { ComposerPanel } from './ComposerPanel';
+import {
+  agentCommandHints,
+  agentCommandCompletion,
+  commandDraftProblem,
+} from '@/lib/agentCommands';
 import { useNativeTextChange } from '@/hooks/useNativeTextChange';
 import { useRouter } from 'expo-router';
 import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
@@ -42,8 +47,10 @@ import {
   font,
   foregroundStyle,
   accessibilityLabel,
+  accessibilityElement,
   accessibilityIdentifier,
   fixedSize,
+  disabled as disabledModifier,
   layoutPriority,
   lineLimit,
   // Aliased: this component already takes an `onSubmit` PROP, and the modifier of the same name
@@ -200,7 +207,7 @@ export function RecordingWaveform({
 export type LucidComposerHandle = {
   dismissKeyboard: () => void;
   setText: (text: string, opts?: { focus?: boolean }) => void;
-  focus: () => void;
+  focus: (opts?: { atEnd?: boolean }) => void;
 };
 
 /** Voice-mode wiring for the composer (#290): a mic button + the live interim transcript.
@@ -402,7 +409,11 @@ export const LucidComposer = React.forwardRef<
       dismissKeyboard: () => void fieldRef.current?.blur(),
       // Focus without touching the text — used when the collapsed compose button reveals
       // the composer, so the keyboard opens on an intact draft.
-      focus: () => void fieldRef.current?.focus(),
+      focus: async (opts?: { atEnd?: boolean }) => {
+        await fieldRef.current?.focus();
+        if (opts?.atEnd)
+          await fieldRef.current?.setSelection(valueRef.current.length, valueRef.current.length);
+      },
       // Set the field's text: from a suggestion pill (`focus` defaults on, so the keyboard opens
       // ready to edit or send — we never auto-submit), or when restoring a session's saved draft
       // on switch (`focus: false`, leaving the keyboard state untouched).
@@ -428,17 +439,16 @@ export const LucidComposer = React.forwardRef<
     onChangeTextRef.current?.(next);
     void fieldRef.current?.focus();
   };
-  const commandHint = !commandSessionId
-    ? 'Start a conversation first'
-    : commandCatalog.loading
-      ? 'Loading commands…'
-      : commandCatalog.error
-        ? 'Could not load commands — retry'
-        : 'No commands available';
-
-  const hints = feature !== 'conduct' && !inVoice ? agentCommandHints(value, commandCatalog.commands) : null;
-  const hintsMessage = !commandSessionId ? 'Start a conversation to use commands.'
-    : commandCatalog.error ?? (commandCatalog.loading ? 'Loading commands…' : hints?.length ? undefined : 'No matching commands.');
+  const hints =
+    feature !== 'conduct' && !inVoice ? agentCommandHints(value, commandCatalog.commands) : null;
+  const hintsMessage = !commandSessionId
+    ? 'Start a conversation to use commands.'
+    : (commandCatalog.error ??
+      (commandCatalog.loading
+        ? 'Loading commands…'
+        : hints?.length
+          ? undefined
+          : 'No matching commands.'));
 
   const submit = (confirmedClear = false) => {
     const v = valueRef.current.trim();
@@ -532,256 +542,261 @@ export const LucidComposer = React.forwardRef<
 
   return (
     <VStack
-      spacing={10}
-      alignment="leading"
-      modifiers={[
-        frame({ maxWidth: Infinity }),
-        padding({ horizontal: 16, vertical: 12 }),
-        background(SURFACE[scheme], shapes.roundedRectangle({ cornerRadius: 22 })),
-        // interactive: the glass springs/shimmers and tracks touch (press-hold-swipe),
-        // like the Claude Code iOS input — a live material instead of a flat card.
-        glassEffect({
-          glass: { variant: 'regular', interactive: true },
-          shape: 'roundedRectangle',
-          cornerRadius: 22,
-        }),
-        padding({ leading: 8, trailing: 8, bottom: 6 }),
-        // In a session the card is a deliberate dead zone: cancelling is a tap OUTSIDE the composer,
-        // and losing a capture because you caught the padding a few points wide of the bars would be
-        // a rotten trade. Swallowing taps here gives the waveform a generous forgiving margin — the
-        // mitigation task #316 asks for against accidental cancels. Only while a session is open, so
-        // nothing changes for the text composer.
-        ...(inVoice ? [contentShape(shapes.rectangle()), onTapGesture(() => {})] : []),
-      ]}>
+      spacing={8}
+      modifiers={[frame({ maxWidth: Infinity }), padding({ leading: 8, trailing: 8, bottom: 6 })]}>
       {hints !== null ? (
-        <CommandHints commands={hints} message={hintsMessage} onSelect={chooseCommand}
-          onRetry={commandSessionId && commandCatalog.error ? commandCatalog.refresh : undefined} />
+        <ComposerPanel testID="composer-command-panel">
+          <CommandHints
+            commands={hints}
+            message={hintsMessage}
+            onSelect={chooseCommand}
+            onRetry={commandSessionId && commandCatalog.error ? commandCatalog.refresh : undefined}
+          />
+        </ComposerPanel>
       ) : null}
       {queuedFor ? (
-        <VStack spacing={4} alignment="leading">
-          <Text modifiers={[font({ size: 12 }), foregroundStyle(MUTED_GRAY)]}>
+        <ComposerPanel testID="composer-queue-notice">
+          <Text modifiers={[font({ size: 14 })]}>
             Queued draft · review and tap Send when ready. It will not send automatically.
           </Text>
           <Button label="Cancel queue · keep draft" onPress={cancelQueuedDraft} />
-        </VStack>
+        </ComposerPanel>
       ) : null}
-      {images.length > 0 ? (
-        // Attached-photo strip above the field: each thumbnail carries a corner ✕ to drop it.
-        <HStack spacing={8} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-          {images.map((img) => (
-            <ZStack key={img.uri} alignment="topTrailing">
-              <Image
-                uiImage={img.uri}
-                modifiers={[
-                  resizable(),
-                  aspectRatio({ contentMode: 'fill' }),
-                  frame({ width: thumbSize, height: thumbSize }),
-                  clipShape('roundedRectangle', 10),
-                ]}
-              />
-              <Button onPress={() => removeImage(img.uri)} modifiers={[buttonStyle('plain')]}>
-                <Image systemName="xmark.circle.fill" size={20} color="#FFFFFFEE" />
-              </Button>
-            </ZStack>
-          ))}
-        </HStack>
-      ) : null}
-      {/* ChatGPT-style stacking: the field owns the full width and grows upward with the draft, and
+      <VStack
+        spacing={10}
+        alignment="leading"
+        modifiers={[
+          frame({ maxWidth: Infinity }),
+          padding({ horizontal: 16, vertical: 12 }),
+          background(SURFACE[scheme], shapes.roundedRectangle({ cornerRadius: 22 })),
+          // interactive: the glass springs/shimmers and tracks touch (press-hold-swipe),
+          // like the Claude Code iOS input — a live material instead of a flat card.
+          glassEffect({
+            glass: { variant: 'regular', interactive: true },
+            shape: 'roundedRectangle',
+            cornerRadius: 22,
+          }),
+          accessibilityElement('contain'),
+          accessibilityIdentifier('composer-input'),
+          // Give typing and sending their full height before allocating space to hints.
+          layoutPriority(1),
+          // In a session the card is a deliberate dead zone: cancelling is a tap OUTSIDE the composer,
+          // and losing a capture because you caught the padding a few points wide of the bars would be
+          // a rotten trade. Swallowing taps here gives the waveform a generous forgiving margin — the
+          // mitigation task #316 asks for against accidental cancels. Only while a session is open, so
+          // nothing changes for the text composer.
+          ...(inVoice ? [contentShape(shapes.rectangle()), onTapGesture(() => {})] : []),
+        ]}>
+        {images.length > 0 ? (
+          // Attached-photo strip above the field: each thumbnail carries a corner ✕ to drop it.
+          <HStack spacing={8} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+            {images.map((img) => (
+              <ZStack key={img.uri} alignment="topTrailing">
+                <Image
+                  uiImage={img.uri}
+                  modifiers={[
+                    resizable(),
+                    aspectRatio({ contentMode: 'fill' }),
+                    frame({ width: thumbSize, height: thumbSize }),
+                    clipShape('roundedRectangle', 10),
+                  ]}
+                />
+                <Button onPress={() => removeImage(img.uri)} modifiers={[buttonStyle('plain')]}>
+                  <Image systemName="xmark.circle.fill" size={20} color="#FFFFFFEE" />
+                </Button>
+              </ZStack>
+            ))}
+          </HStack>
+        ) : null}
+        {/* ChatGPT-style stacking: the field owns the full width and grows upward with the draft, and
           the controls live on their own row beneath it — so a wrapped message never runs behind the
           + or send buttons the way it did in the old single-row, three-column layout. */}
-      {inVoice && stopping ? (
-        // The tap landed and the capture is over; the engine is still unwinding its native
-        // transcribe job. Standing in for the field keeps the composer from resizing twice, and
-        // says plainly that the text is coming.
-        <HStack
-          spacing={0}
-          alignment="center"
-          modifiers={[frame({ maxWidth: Infinity, minHeight: VOICE_BOX, alignment: 'leading' })]}>
-          <Text modifiers={[font({ size: 16 }), foregroundStyle(MUTED_GRAY)]}>Transcribing…</Text>
-          <Spacer />
-        </HStack>
-      ) : inVoice && voice ? (
-        // The session's standing UI, and now the ONLY control in it. Travelling bars while
-        // listening, settled and dimmed between turns — tap either way. It stays put through
-        // send/reply/speak: you talk, hear the answer, and talk again without reopening anything.
-        <VStack spacing={6} modifiers={[frame({ maxWidth: Infinity })]}>
-          <RecordingWaveform
-            color={ICON_BLUE}
-            active={recording}
-            onPress={() => {
-              setVoiceHintSeen(true); // learned by doing — the hint has done its job
-              voice.onToggle();
-            }}
-          />
-          {/* Both actions here are gestures with nothing to look at, so the first session gets one
+        {inVoice && stopping ? (
+          // The tap landed and the capture is over; the engine is still unwinding its native
+          // transcribe job. Standing in for the field keeps the composer from resizing twice, and
+          // says plainly that the text is coming.
+          <HStack
+            spacing={0}
+            alignment="center"
+            modifiers={[frame({ maxWidth: Infinity, minHeight: VOICE_BOX, alignment: 'leading' })]}>
+            <Text modifiers={[font({ size: 16 }), foregroundStyle(MUTED_GRAY)]}>Transcribing…</Text>
+            <Spacer />
+          </HStack>
+        ) : inVoice && voice ? (
+          // The session's standing UI, and now the ONLY control in it. Travelling bars while
+          // listening, settled and dimmed between turns — tap either way. It stays put through
+          // send/reply/speak: you talk, hear the answer, and talk again without reopening anything.
+          <VStack spacing={6} modifiers={[frame({ maxWidth: Infinity })]}>
+            <RecordingWaveform
+              color={ICON_BLUE}
+              active={recording}
+              onPress={() => {
+                setVoiceHintSeen(true); // learned by doing — the hint has done its job
+                voice.onToggle();
+              }}
+            />
+            {/* Both actions here are gestures with nothing to look at, so the first session gets one
               line telling you the important half. Retired permanently the first time you stop a
               capture; after that the waveform gets the space back. */}
-          {!voiceHintSeen ? (
-            <Text
-              modifiers={[
-                font({ size: 12 }),
-                foregroundStyle(MUTED_GRAY),
-                frame({ maxWidth: Infinity, alignment: 'center' }),
-              ]}>
-              Tap to stop · tap outside to cancel
-            </Text>
-          ) : null}
-        </VStack>
-      ) : (
-        <TextField
-          ref={fieldRef}
-          text={textState}
-          placeholder={placeholder}
-          axis="vertical"
-          modifiers={[
-            textFieldStyle('plain'),
-            frame({ maxWidth: Infinity, minHeight: CONTROL_BOX }),
-            // Hardware Return sends, so an iPad with a keyboard behaves like a Mac instead of
-            // leaving you typing one endless line.
-            //
-            // This leans on SwiftUI splitting the two Returns for us rather than us reading the
-            // shift key, which `onSubmit` cannot report. On a field with `axis="vertical"` the
-            // soft keyboard's Return is a newline and does not submit, while a hardware Return
-            // is a submit, and Shift+Return stays a newline because that is what the platform
-            // means by it everywhere else. If that split holds, this is the whole feature.
-            //
-            // UNVERIFIED on a device. The thing to check is the phone, not the iPad: if the soft
-            // keyboard's Return starts sending, touch users lose the ability to write a second
-            // line at all, and this comes straight back out in favour of a SwiftUI `.onKeyPress`
-            // in a view of our own, which can read modifiers directly.
-            //
-            // Length is constant, per the rule about modifier arrays and RNHostView.
-            onSubmitModifier(() => submit()),
-          ]}
-        />
-      )}
-      {/* A voice session keeps its waveform controls; an active response can still be stopped. */}
-      {inVoice ? (
-        canStop ? (
-          <HStack>
-            <Spacer />
-            {stopButton}
-          </HStack>
-        ) : null
-      ) : (
-        <HStack spacing={8} alignment="center" modifiers={[frame({ maxWidth: Infinity })]}>
-          {attachDisabled ? (
-            // Cap reached (or a reply streaming): an inert, greyed + keeps the row's shape.
-            <Image systemName="plus.circle.fill" size={28} color={MUTED_GRAY} />
-          ) : (
-            // Tap the + for a dropdown of image sources — a native menu anchored to the button
-            // (ChatGPT-style), not a bottom action sheet. Each item downscales to JPEG before it
-            // lands in state. Paste only appears when the clipboard holds an image.
-            <Menu
-              label={
-                <Image
-                  systemName="plus.circle.fill"
-                  size={28}
-                  color={ICON_BLUE}
-                  modifiers={micHitSlop()}
-                />
-              }
-              modifiers={[buttonStyle('plain'), accessibilityLabel('Attachments and commands')]}>
-              <Button
-                label="Photo Library"
-                systemImage="photo.on.rectangle"
-                onPress={() => void pickFromLibrary(remaining).then(addImages)}
-              />
-              <Button
-                label="Take Photo"
-                systemImage="camera"
-                onPress={() => void takePhoto().then(addImages)}
-              />
-              {feature !== 'conduct' ? (
-                <Menu label="Commands">
-                  {commandCatalog.commands.length ? (
-                    commandCatalog.commands.map((c) => (
-                      <Button
-                        key={c.name}
-                        label={`/${c.name}`}
-                        onPress={() => chooseCommand(c.name)}
-                      />
-                    ))
-                  ) : (
-                    <Button label={commandHint} onPress={commandCatalog.refresh} />
-                  )}
-                </Menu>
-              ) : null}
-              {canPaste ? (
+            {!voiceHintSeen ? (
+              <Text
+                modifiers={[
+                  font({ size: 12 }),
+                  foregroundStyle(MUTED_GRAY),
+                  frame({ maxWidth: Infinity, alignment: 'center' }),
+                ]}>
+                Tap to stop · tap outside to cancel
+              </Text>
+            ) : null}
+          </VStack>
+        ) : (
+          <TextField
+            ref={fieldRef}
+            text={textState}
+            placeholder={placeholder}
+            axis="vertical"
+            modifiers={[
+              textFieldStyle('plain'),
+              disabledModifier(disabled),
+              frame({ maxWidth: Infinity, minHeight: CONTROL_BOX }),
+              // Hardware Return sends, so an iPad with a keyboard behaves like a Mac instead of
+              // leaving you typing one endless line.
+              //
+              // This leans on SwiftUI splitting the two Returns for us rather than us reading the
+              // shift key, which `onSubmit` cannot report. On a field with `axis="vertical"` the
+              // soft keyboard's Return is a newline and does not submit, while a hardware Return
+              // is a submit, and Shift+Return stays a newline because that is what the platform
+              // means by it everywhere else. If that split holds, this is the whole feature.
+              //
+              // UNVERIFIED on a device. The thing to check is the phone, not the iPad: if the soft
+              // keyboard's Return starts sending, touch users lose the ability to write a second
+              // line at all, and this comes straight back out in favour of a SwiftUI `.onKeyPress`
+              // in a view of our own, which can read modifiers directly.
+              //
+              // Length is constant, per the rule about modifier arrays and RNHostView.
+              onSubmitModifier(() => submit()),
+            ]}
+          />
+        )}
+        {/* A voice session keeps its waveform controls; an active response can still be stopped. */}
+        {inVoice ? (
+          canStop ? (
+            <HStack>
+              <Spacer />
+              {stopButton}
+            </HStack>
+          ) : null
+        ) : (
+          <HStack spacing={8} alignment="center" modifiers={[frame({ maxWidth: Infinity })]}>
+            {attachDisabled ? (
+              // Cap reached (or a reply streaming): an inert, greyed + keeps the row's shape.
+              <Image systemName="plus.circle.fill" size={28} color={MUTED_GRAY} />
+            ) : (
+              // Tap the + for a dropdown of image sources — a native menu anchored to the button
+              // (ChatGPT-style), not a bottom action sheet. Each item downscales to JPEG before it
+              // lands in state. Paste only appears when the clipboard holds an image.
+              <Menu
+                label={
+                  <Image
+                    systemName="plus.circle.fill"
+                    size={28}
+                    color={ICON_BLUE}
+                    modifiers={micHitSlop()}
+                  />
+                }
+                modifiers={[buttonStyle('plain'), accessibilityLabel('Attachments')]}>
                 <Button
-                  label="Paste"
-                  systemImage="doc.on.clipboard"
-                  onPress={() => void pasteImageFromClipboard().then(addImages)}
+                  label="Photo Library"
+                  systemImage="photo.on.rectangle"
+                  onPress={() => void pickFromLibrary(remaining).then(addImages)}
                 />
-              ) : null}
-            </Menu>
-          )}
-          {/* Model/effort pill (like the Claude iOS composer). Reads the daemon's live model +
+                <Button
+                  label="Take Photo"
+                  systemImage="camera"
+                  onPress={() => void takePhoto().then(addImages)}
+                />
+                {canPaste ? (
+                  <Button
+                    label="Paste"
+                    systemImage="doc.on.clipboard"
+                    onPress={() => void pasteImageFromClipboard().then(addImages)}
+                  />
+                ) : null}
+              </Menu>
+            )}
+            {/* Model/effort pill (like the Claude iOS composer). Reads the daemon's live model +
             effort; tap to open the picker sheet. Muted, inert placeholder until config loads
             or when the daemon is offline. Absent entirely in a voice session, with the whole row. */}
-          <Button
-            onPress={() => {
-              openModelSheet(role);
-            }}
-            modifiers={[
-              buttonStyle('plain'),
-              lineLimit(1),
-              accessibilityLabel('Model and effort'),
-              accessibilityIdentifier('composer-model'),
-            ]}>
-            <HStack
-              spacing={5}
+            <Button
+              onPress={() => {
+                openModelSheet(role);
+              }}
               modifiers={[
-                padding({ horizontal: 12, vertical: 6 }),
-                background(scheme === 'dark' ? '#FFFFFF1A' : '#0000000D', shapes.capsule()),
-                contentShape(shapes.capsule()),
+                buttonStyle('plain'),
+                lineLimit(1),
+                accessibilityLabel('Model and effort'),
+                accessibilityIdentifier('composer-model'),
               ]}>
-              <Text
-                modifiers={
-                  daemonConfig
-                    ? [font({ size: 14 }), layoutPriority(-1)]
-                    : [font({ size: 14 }), layoutPriority(-1), foregroundStyle(MUTED_GRAY)]
-                }>
-                {daemonConfig ? claudeModelLabel(roleModel(daemonConfig, role)) : 'Model'}
-              </Text>
-              {daemonConfig ? (
-                <Text modifiers={[font({ size: 14 }), foregroundStyle(MUTED_GRAY), fixedSize()]}>
-                  {effortLabel(roleEffort(daemonConfig, role))}
-                </Text>
-              ) : null}
-            </HStack>
-          </Button>
-          <Spacer />
-          <HStack spacing={16}>
-            {stopButton}
-            {showMic && voice ? (
-              // Opens the voice session and starts listening in one tap. Everything after that
-              // happens on the waveform, so this button has no other states.
-              <Button
-                onPress={voice.onOpen}
+              <HStack
+                spacing={5}
                 modifiers={[
-                  buttonStyle('plain'),
-                  accessibilityLabel(
-                    voice.tierLabel ? `Talk to Lucid · ${voice.tierLabel} voice` : 'Talk to Lucid'
-                  ),
+                  padding({ horizontal: 12, vertical: 6 }),
+                  background(scheme === 'dark' ? '#FFFFFF1A' : '#0000000D', shapes.capsule()),
+                  contentShape(shapes.capsule()),
                 ]}>
-                <Image systemName="waveform" size={28} color={ICON_BLUE} modifiers={micHitSlop()} />
-              </Button>
-            ) : (
-              <Button
-                onPress={() => submit()}
-                modifiers={[buttonStyle('plain'), accessibilityLabel('Send message')]}>
-                <Image
-                  systemName="arrow.up.circle.fill"
-                  size={28}
-                  color={hasContent && !disabled ? ICON_BLUE : MUTED_GRAY}
-                  modifiers={micHitSlop()}
-                />
-              </Button>
-            )}
+                <Text
+                  modifiers={
+                    daemonConfig
+                      ? [font({ size: 14 }), layoutPriority(-1)]
+                      : [font({ size: 14 }), layoutPriority(-1), foregroundStyle(MUTED_GRAY)]
+                  }>
+                  {daemonConfig ? claudeModelLabel(roleModel(daemonConfig, role)) : 'Model'}
+                </Text>
+                {daemonConfig ? (
+                  <Text modifiers={[font({ size: 14 }), foregroundStyle(MUTED_GRAY), fixedSize()]}>
+                    {effortLabel(roleEffort(daemonConfig, role))}
+                  </Text>
+                ) : null}
+              </HStack>
+            </Button>
+            <Spacer />
+            <HStack spacing={16}>
+              {stopButton}
+              {showMic && voice ? (
+                // Opens the voice session and starts listening in one tap. Everything after that
+                // happens on the waveform, so this button has no other states.
+                <Button
+                  onPress={voice.onOpen}
+                  modifiers={[
+                    buttonStyle('plain'),
+                    disabledModifier(disabled),
+                    accessibilityLabel(
+                      voice.tierLabel ? `Talk to Lucid · ${voice.tierLabel} voice` : 'Talk to Lucid'
+                    ),
+                  ]}>
+                  <Image
+                    systemName="waveform"
+                    size={28}
+                    color={ICON_BLUE}
+                    modifiers={micHitSlop()}
+                  />
+                </Button>
+              ) : (
+                <Button
+                  onPress={() => submit()}
+                  modifiers={[buttonStyle('plain'), accessibilityLabel('Send message')]}>
+                  <Image
+                    systemName="arrow.up.circle.fill"
+                    size={28}
+                    color={hasContent && !disabled ? ICON_BLUE : MUTED_GRAY}
+                    modifiers={micHitSlop()}
+                  />
+                </Button>
+              )}
+            </HStack>
           </HStack>
-        </HStack>
-      )}
+        )}
+      </VStack>
     </VStack>
   );
 });

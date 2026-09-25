@@ -1,5 +1,7 @@
 # Mobile OTA releases
 
+Latest verified beta publication: [25 September 2026 release receipt](mobile-ota-release-2026-09-25.md).
+
 TestFlight (`testflight`) and Play internal testing (`play-internal`) use the
 `beta` EAS Update channel. Public store builds use the separate `production`
 profile/channel. A channel belongs to the binary, not to a TestFlight group:

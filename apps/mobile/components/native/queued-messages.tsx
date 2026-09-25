@@ -18,14 +18,14 @@ import {
   accessibilityValue,
 } from '@/lib/ui/modifiers';
 import type { AskMessage } from '@/hooks/useLucidAsk';
-import { isPendingTurn } from '@/lib/chat-transcript';
+import { useVisibleQueue } from '@/hooks/useVisibleQueue';
 import {
   ACCENT,
   FAB_SCRIM,
   streamingTurnOf,
   promptFor,
   canSteerQueued,
-  useQueuedSteering,
+  useQueuedActions,
 } from './lucidChatShared';
 
 /** Pending messages only. The current run already has its place in the transcript. */
@@ -33,16 +33,18 @@ export function QueueStrip({
   messages,
   scheme,
   onDrop,
+  onEdit,
   onSteer,
 }: {
   messages: AskMessage[];
   scheme: 'dark' | 'light';
-  onDrop?: (lucidId: string) => void;
+  onDrop?: (lucidId: string) => Promise<void>;
+  onEdit?: (lucidId: string) => Promise<void>;
   onSteer?: (lucidId: string) => Promise<void>;
 }) {
   const [open, setOpen] = React.useState(true);
-  const { pendingId, send } = useQueuedSteering(onSteer);
-  const queued = messages.filter(isPendingTurn);
+  const { pending, run } = useQueuedActions({ edit: onEdit, remove: onDrop, send: onSteer });
+  const queued = useVisibleQueue(messages);
   const title = `${queued.length} ${queued.some((m) => m.state === 'sending') ? 'pending' : 'queued'}`;
   const running = streamingTurnOf(messages);
   const muted = scheme === 'dark' ? '#AEAEB2' : '#48484A';
@@ -59,7 +61,7 @@ export function QueueStrip({
         glassEffect({ glass: { variant: 'regular' }, shape: 'roundedRectangle', cornerRadius: 18 }),
         background(FAB_SCRIM[scheme], shapes.roundedRectangle({ cornerRadius: 18 })),
         // Match the composer's outer inset and leave a clear gap between the two surfaces.
-        padding({ horizontal: 8, bottom: 12 }),
+        padding({ horizontal: 8, bottom: 6 }),
       ]}>
       <Button
         onPress={() => setOpen((value) => !value)}
@@ -84,12 +86,12 @@ export function QueueStrip({
         </HStack>
       </Button>
       {open ? (
-        <VStack spacing={4} modifiers={[padding({ leading: 14, trailing: 6, bottom: 8 })]}>
+        <VStack spacing={2} modifiers={[padding({ leading: 14, trailing: 6, bottom: 4 })]}>
           {queued.map((message) => {
             const textOnly = canSteerQueued(messages, message.id);
-            const canSend = !!running && !running.observed && textOnly && pendingId === null;
+            const canSend = !!running && !running.observed && textOnly && pending === null;
             return (
-              <HStack key={message.id} spacing={4} modifiers={[frame({ maxWidth: Infinity })]}>
+              <HStack key={message.id} spacing={0} modifiers={[frame({ maxWidth: Infinity })]}>
                 <VStack
                   alignment="leading"
                   spacing={3}
@@ -101,9 +103,53 @@ export function QueueStrip({
                     <Text modifiers={[font({ size: 12 }), foregroundStyle(muted)]}>Sending…</Text>
                   ) : null}
                 </VStack>
+                {onEdit ? (
+                  <Button
+                    onPress={() => void run('edit', message.id)}
+                    modifiers={[
+                      buttonStyle('plain'),
+                      disabled(pending !== null || message.state !== 'queued'),
+                      accessibilityIdentifier(`queue-edit-${message.id}`),
+                      accessibilityLabel('Edit queued message'),
+                    ]}>
+                    <HStack
+                      modifiers={[
+                        frame({ width: 44, height: 44 }),
+                        contentShape(shapes.rectangle()),
+                      ]}>
+                      {pending?.id === message.id && pending.action === 'edit' ? (
+                        <ProgressView />
+                      ) : (
+                        <Image systemName="pencil" size={18} color={muted} />
+                      )}
+                    </HStack>
+                  </Button>
+                ) : null}
+                {onDrop ? (
+                  <Button
+                    onPress={() => void run('remove', message.id)}
+                    modifiers={[
+                      buttonStyle('plain'),
+                      disabled(pending !== null || message.state !== 'queued'),
+                      accessibilityIdentifier(`queue-remove-${message.id}`),
+                      accessibilityLabel('Delete queued message'),
+                    ]}>
+                    <HStack
+                      modifiers={[
+                        frame({ width: 44, height: 44 }),
+                        contentShape(shapes.rectangle()),
+                      ]}>
+                      {pending?.id === message.id && pending.action === 'remove' ? (
+                        <ProgressView />
+                      ) : (
+                        <Image systemName="trash" size={18} color={muted} />
+                      )}
+                    </HStack>
+                  </Button>
+                ) : null}
                 {onSteer ? (
                   <Button
-                    onPress={() => void send(message.id)}
+                    onPress={() => void run('send', message.id)}
                     modifiers={[
                       buttonStyle('plain'),
                       disabled(!canSend),
@@ -122,32 +168,13 @@ export function QueueStrip({
                         frame({ width: 44, height: 44 }),
                         contentShape(shapes.rectangle()),
                       ]}>
-                      {pendingId === message.id || message.state === 'sending' ? (
+                      {(pending?.id === message.id && pending.action === 'send') ||
+                      message.state === 'sending' ? (
                         <ProgressView />
                       ) : (
-                        <Image systemName="arrow.up" size={20} color={canSend ? ACCENT : muted} />
+                        <Image systemName="arrow.up" size={18} color={canSend ? ACCENT : muted} />
                       )}
                     </HStack>
-                  </Button>
-                ) : null}
-                {onDrop ? (
-                  <Button
-                    onPress={() => onDrop(message.id)}
-                    modifiers={[
-                      buttonStyle('plain'),
-                      disabled(pendingId === message.id || message.state !== 'queued'),
-                      accessibilityIdentifier(`queue-remove-${message.id}`),
-                      accessibilityLabel('Remove queued message'),
-                    ]}>
-                    <Image
-                      systemName="xmark"
-                      size={14}
-                      color={muted}
-                      modifiers={[
-                        frame({ width: 44, height: 44 }),
-                        contentShape(shapes.rectangle()),
-                      ]}
-                    />
                   </Button>
                 ) : null}
               </HStack>

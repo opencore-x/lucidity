@@ -591,14 +591,14 @@ export function useFleet() {
     [workerTurnCallbacks]
   );
 
-  const dropQueued = React.useCallback((workerId: string, id: string) => {
+  const dropQueued = React.useCallback(async (workerId: string, id: string) => {
     const message = stateRef.current.workers[workerId]?.messages.find(
       (m) => m.id === id && m.state === 'queued'
     );
-    if (message?.requestId)
-      void getSharedRoomClient()
-        ?.controlQueued(message.requestId, 'cancel')
-        .catch((error) => Alert.alert('Could not remove queued message', error.message));
+    const client = getSharedRoomClient();
+    if (!client || !message?.requestId)
+      throw new Error('This message is no longer queued or your computer is disconnected.');
+    await client.controlQueued(message.requestId, 'cancel');
   }, []);
 
   /**

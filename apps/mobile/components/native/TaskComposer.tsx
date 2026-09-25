@@ -80,6 +80,7 @@ const join = (base: string, add: string) => (base ? `${base.replace(/\s+$/, '')}
  */
 export function TaskComposer({
   placeholder,
+  initialText = '',
   onSubmit,
   onClose,
   surface = false,
@@ -89,6 +90,7 @@ export function TaskComposer({
   quickAdd,
 }: {
   placeholder: string;
+  initialText?: string;
   /** With `quickAdd`, `text` is the title with recognised words removed and `draft` carries the
    *  due date and project they set. */
   onSubmit: (text: string, draft?: QuickAddDraft) => void | Promise<void>;
@@ -116,19 +118,19 @@ export function TaskComposer({
       hide.remove();
     };
   }, []);
-  const textState = useNativeState('');
-  const valueRef = React.useRef('');
+  const textState = useNativeState(initialText);
+  const valueRef = React.useRef(initialText);
   const voiceMode = useEnvStore((s) => s.voiceMode);
 
   /** What the field held when the current capture opened — dictation is appended to it. */
-  const baseRef = React.useRef('');
+  const baseRef = React.useRef(initialText);
   const stateRef = React.useRef(textState);
   const fieldRef = React.useRef<TextFieldRef>(null);
   /** Drives the trailing control: an empty composer has nothing to send, so the mic takes that
    *  slot. Tracked in React (not just `valueRef`) so the button swaps as you type. */
-  const [hasText, setHasText] = React.useState(false);
+  const [hasText, setHasText] = React.useState(!!initialText.trim());
   /** The value again, as React state, for quick add to parse. The field itself never needs it. */
-  const [text, setText] = React.useState('');
+  const [text, setText] = React.useState(initialText);
   /** A chip's popover is open. It takes focus from the field, which must not close the bar. */
   const pickerRef = React.useRef(false);
   const [submitting, setSubmitting] = React.useState(false);

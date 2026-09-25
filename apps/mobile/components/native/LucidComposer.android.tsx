@@ -1,6 +1,11 @@
 import { useAgentCommands } from '@/hooks/useAgentCommands';
 import { CommandHints } from './CommandHints';
-import { agentCommandHints, agentCommandCompletion, commandDraftProblem } from '@/lib/agentCommands';
+import { ComposerPanel } from './ComposerPanel';
+import {
+  agentCommandHints,
+  agentCommandCompletion,
+  commandDraftProblem,
+} from '@/lib/agentCommands';
 import { useRouter } from 'expo-router';
 import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
 import { useComputerDraftStore } from '@/stores/computerDraftStore';
@@ -199,7 +204,7 @@ export function RecordingWaveform({
 export type LucidComposerHandle = {
   dismissKeyboard: () => void;
   setText: (text: string, opts?: { focus?: boolean }) => void;
-  focus: () => void;
+  focus: (opts?: { atEnd?: boolean }) => void;
 };
 
 /** Voice-mode wiring for the composer (#290): a mic button + the live interim transcript.
@@ -395,7 +400,13 @@ export const LucidComposer = React.forwardRef<
     dismissKeyboard: () => fieldRef.current?.blur(),
     // Focus without touching the text — used when the collapsed composer is revealed by a tap on
     // the transcript, so the keyboard opens on an intact draft.
-    focus: () => fieldRef.current?.focus(),
+    focus: (opts?: { atEnd?: boolean }) => {
+      fieldRef.current?.focus();
+      if (opts?.atEnd)
+        fieldRef.current?.setNativeProps({
+          selection: { start: valueRef.current.length, end: valueRef.current.length },
+        });
+    },
     // Set the field's text: from a suggestion pill (`focus` defaults on, so the keyboard opens
     // ready to edit or send — we never auto-submit), or when restoring a session's saved draft
     // on switch (`focus: false`, leaving the keyboard state untouched).
@@ -418,17 +429,16 @@ export const LucidComposer = React.forwardRef<
     onChangeTextRef.current?.(next);
     void fieldRef.current?.focus();
   };
-  const commandHint = !commandSessionId
-    ? 'Start a conversation first'
-    : commandCatalog.loading
-      ? 'Loading commands…'
-      : commandCatalog.error
-        ? 'Could not load commands — retry'
-        : 'No commands available';
-
-  const hints = feature !== 'conduct' && !inVoice ? agentCommandHints(value, commandCatalog.commands) : null;
-  const hintsMessage = !commandSessionId ? 'Start a conversation to use commands.'
-    : commandCatalog.error ?? (commandCatalog.loading ? 'Loading commands…' : hints?.length ? undefined : 'No matching commands.');
+  const hints =
+    feature !== 'conduct' && !inVoice ? agentCommandHints(value, commandCatalog.commands) : null;
+  const hintsMessage = !commandSessionId
+    ? 'Start a conversation to use commands.'
+    : (commandCatalog.error ??
+      (commandCatalog.loading
+        ? 'Loading commands…'
+        : hints?.length
+          ? undefined
+          : 'No matching commands.'));
 
   const submit = (confirmedClear = false) => {
     const v = valueRef.current.trim();
@@ -528,218 +538,211 @@ export const LucidComposer = React.forwardRef<
     { id: 'library', title: 'Photo Library' },
     { id: 'camera', title: 'Take Photo' },
     ...(canPaste ? [{ id: 'paste', title: 'Paste' }] : []),
-    ...(feature !== 'conduct'
-      ? [
-          {
-            id: 'commands',
-            title: 'Commands',
-            subactions: commandCatalog.commands.length
-              ? commandCatalog.commands.map((c) => ({
-                  id: `command:${c.name}`,
-                  title: `/${c.name}`,
-                  subtitle: c.description,
-                }))
-              : [{ id: 'commands-retry', title: commandHint }],
-          },
-        ]
-      : []),
   ];
 
   return (
-    <View
-      style={[
-        styles.card,
-        {
-          // `cardRaised` is Material's `surfaceContainerHigh`. It is painted unconditionally: the
-          // iOS card is opaque behind its glass for the same reason, and with no glass here an
-          // unpainted composer floating over a transcript is simply an unreadable one.
-          backgroundColor: SURFACES[scheme].cardRaised,
-        },
-      ]}>
+    <View style={styles.stack}>
       {hints !== null ? (
-        <CommandHints commands={hints} message={hintsMessage} onSelect={chooseCommand}
-          onRetry={commandSessionId && commandCatalog.error ? commandCatalog.refresh : undefined} />
+        <ComposerPanel testID="composer-command-panel">
+          <CommandHints
+            commands={hints}
+            message={hintsMessage}
+            onSelect={chooseCommand}
+            onRetry={commandSessionId && commandCatalog.error ? commandCatalog.refresh : undefined}
+          />
+        </ComposerPanel>
       ) : null}
       {queuedFor ? (
-        <View style={{ gap: 6 }}>
-          <Text selectable style={{ color: MUTED_GRAY }}>
+        <ComposerPanel testID="composer-queue-notice">
+          <Text selectable style={{ fontSize: 14, color: COLORS[scheme].foreground }}>
             Queued draft · review and tap Send when ready. It will not send automatically.
           </Text>
           <Pressable accessibilityRole="button" onPress={cancelQueuedDraft}>
             <Text style={{ color: accent }}>Cancel queue · keep draft</Text>
           </Pressable>
-        </View>
+        </ComposerPanel>
       ) : null}
-      {images.length > 0 ? (
-        // Attached-photo strip above the field: each thumbnail carries a corner ✕ to drop it.
-        <View style={styles.thumbRow}>
-          {images.map((img) => (
-            <View key={img.uri}>
-              <RNImage
-                source={{ uri: img.uri }}
-                style={{ width: thumbSize, height: thumbSize, borderRadius: 10 }}
-                resizeMode="cover"
-              />
-              <Pressable
-                onPress={() => removeImage(img.uri)}
-                hitSlop={HIT_SLOP}
-                accessibilityRole="button"
-                accessibilityLabel="Remove photo"
-                style={styles.thumbClose}>
-                <SfIcon name="xmark.circle.fill" size={20} color="#FFFFFFEE" />
-              </Pressable>
-            </View>
-          ))}
-        </View>
-      ) : null}
+      <View
+        testID="composer-input"
+        style={[
+          styles.card,
+          {
+            // `cardRaised` is Material's `surfaceContainerHigh`. It is painted unconditionally: the
+            // iOS card is opaque behind its glass for the same reason, and with no glass here an
+            // unpainted composer floating over a transcript is simply an unreadable one.
+            backgroundColor: SURFACES[scheme].cardRaised,
+          },
+        ]}>
+        {images.length > 0 ? (
+          // Attached-photo strip above the field: each thumbnail carries a corner ✕ to drop it.
+          <View style={styles.thumbRow}>
+            {images.map((img) => (
+              <View key={img.uri}>
+                <RNImage
+                  source={{ uri: img.uri }}
+                  style={{ width: thumbSize, height: thumbSize, borderRadius: 10 }}
+                  resizeMode="cover"
+                />
+                <Pressable
+                  onPress={() => removeImage(img.uri)}
+                  hitSlop={HIT_SLOP}
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove photo"
+                  style={styles.thumbClose}>
+                  <SfIcon name="xmark.circle.fill" size={20} color="#FFFFFFEE" />
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        ) : null}
 
-      {inVoice && stopping ? (
-        // The tap landed and the capture is over; the engine is still unwinding its native
-        // transcribe job. Standing in for the field keeps the composer from resizing twice, and
-        // says plainly that the text is coming.
-        <View style={styles.voiceBox}>
-          <Text style={styles.transcribing}>Transcribing…</Text>
-        </View>
-      ) : inVoice && voice ? (
-        // The session's standing UI, and the ONLY control in it. Travelling bars while listening,
-        // settled and dimmed between turns — tap either way. It stays put through send/reply/speak:
-        // you talk, hear the answer, and talk again without reopening anything.
-        <View style={styles.voiceStack}>
-          <RecordingWaveform
-            color={accent}
-            active={recording}
-            onPress={() => {
-              setVoiceHintSeen(true); // learned by doing — the hint has done its job
-              voice.onToggle();
-            }}
-          />
-          {/* Both actions here are gestures with nothing to look at, so the first session gets one
+        {inVoice && stopping ? (
+          // The tap landed and the capture is over; the engine is still unwinding its native
+          // transcribe job. Standing in for the field keeps the composer from resizing twice, and
+          // says plainly that the text is coming.
+          <View style={styles.voiceBox}>
+            <Text style={styles.transcribing}>Transcribing…</Text>
+          </View>
+        ) : inVoice && voice ? (
+          // The session's standing UI, and the ONLY control in it. Travelling bars while listening,
+          // settled and dimmed between turns — tap either way. It stays put through send/reply/speak:
+          // you talk, hear the answer, and talk again without reopening anything.
+          <View style={styles.voiceStack}>
+            <RecordingWaveform
+              color={accent}
+              active={recording}
+              onPress={() => {
+                setVoiceHintSeen(true); // learned by doing — the hint has done its job
+                voice.onToggle();
+              }}
+            />
+            {/* Both actions here are gestures with nothing to look at, so the first session gets one
               line telling you the important half. Retired permanently the first time you stop a
               capture; after that the waveform gets the space back. */}
-          {!voiceHintSeen ? (
-            <Text style={styles.voiceHint}>Tap to stop · tap outside to cancel</Text>
-          ) : null}
-        </View>
-      ) : (
-        <TextInput
-          ref={fieldRef}
-          value={value}
-          placeholder={placeholder}
-          placeholderTextColor={MUTED_GRAY}
-          multiline
-          // Enter inserts a newline; submit is ONLY the ▲ button.
-          submitBehavior="newline"
-          cursorColor={accent}
-          selectionColor={accent}
-          underlineColorAndroid="transparent"
-          editable={!disabled}
-          onChangeText={(t) => {
-            valueRef.current = t;
-            setValue(t);
-            setHasText(t.trim().length > 0);
-            onChangeTextRef.current?.(t);
-          }}
-          style={[styles.field, { color: COLORS[scheme].foreground }]}
-        />
-      )}
-
-      {/* A voice session keeps its waveform controls; an active response can still be stopped. */}
-      {inVoice ? (
-        canStop ? (
-          <View style={styles.controls}>
-            <View style={styles.spacer} />
-            {stopButton}
-          </View>
-        ) : null
-      ) : (
-        <View style={styles.controls}>
-          {attachDisabled ? (
-            // Cap reached (or a reply streaming): an inert, greyed + keeps the row's shape.
-            <SfIcon name="plus.circle.fill" size={28} color={MUTED_GRAY} />
-          ) : (
-            <MenuView
-              actions={attachActions}
-              onPressAction={({ nativeEvent }) => {
-                if (nativeEvent.event.startsWith('command:'))
-                  chooseCommand(nativeEvent.event.slice(8));
-                else if (nativeEvent.event === 'commands-retry') commandCatalog.refresh();
-                else if (nativeEvent.event === 'library')
-                  void pickFromLibrary(remaining).then(addImages);
-                else if (nativeEvent.event === 'camera') void takePhoto().then(addImages);
-                else if (nativeEvent.event === 'paste')
-                  void pasteImageFromClipboard().then(addImages);
-              }}>
-              <View
-                accessibilityRole="button"
-                accessibilityLabel="Attachments and commands"
-                style={styles.attach}>
-                <SfIcon name="plus.circle.fill" size={28} color={accent} />
-              </View>
-            </MenuView>
-          )}
-          {/* Model/effort pill. Reads the daemon's live model + effort; tap to open the picker
-              sheet. Muted, inert placeholder until config loads or when the daemon is offline. */}
-          <Pressable
-            onPress={() => {
-              openModelSheet(role);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Model and effort"
-            testID="composer-model"
-            android_ripple={{ color: dark ? '#FFFFFF1F' : '#0000000F' }}
-            style={[styles.pill, { backgroundColor: dark ? '#FFFFFF1A' : '#0000000D' }]}>
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.pillLabel,
-                { color: daemonConfig ? COLORS[scheme].foreground : MUTED_GRAY },
-              ]}>
-              {daemonConfig ? claudeModelLabel(roleModel(daemonConfig, role)) : 'Model'}
-            </Text>
-            {daemonConfig ? (
-              <Text numberOfLines={1} style={{ fontSize: 14, color: MUTED_GRAY }}>
-                {effortLabel(roleEffort(daemonConfig, role))}
-              </Text>
+            {!voiceHintSeen ? (
+              <Text style={styles.voiceHint}>Tap to stop · tap outside to cancel</Text>
             ) : null}
-          </Pressable>
-          <View style={styles.spacer} />
-          <View style={styles.sendControls}>
-            {stopButton}
-            {showMic && voice ? (
-              // Opens the voice session and starts listening in one tap. Everything after that
-              // happens on the waveform, so this button has no other states.
-              <Pressable
-                onPress={voice.onOpen}
-                hitSlop={HIT_SLOP}
-                android_ripple={ripple}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  voice.tierLabel ? `Talk to Lucid · ${voice.tierLabel} voice` : 'Talk to Lucid'
-                }>
-                <SfIcon name="waveform" size={28} color={accent} />
-              </Pressable>
-            ) : (
-              <Pressable
-                onPress={() => submit()}
-                hitSlop={HIT_SLOP}
-                android_ripple={ripple}
-                accessibilityRole="button"
-                accessibilityLabel="Send message">
-                <SfIcon
-                  name="arrow.up.circle.fill"
-                  size={28}
-                  color={hasContent && !disabled ? accent : MUTED_GRAY}
-                />
-              </Pressable>
-            )}
           </View>
-        </View>
-      )}
+        ) : (
+          <TextInput
+            ref={fieldRef}
+            value={value}
+            placeholder={placeholder}
+            placeholderTextColor={MUTED_GRAY}
+            multiline
+            // Enter inserts a newline; submit is ONLY the ▲ button.
+            submitBehavior="newline"
+            cursorColor={accent}
+            selectionColor={accent}
+            underlineColorAndroid="transparent"
+            editable={!disabled}
+            onChangeText={(t) => {
+              valueRef.current = t;
+              setValue(t);
+              setHasText(t.trim().length > 0);
+              onChangeTextRef.current?.(t);
+            }}
+            style={[styles.field, { color: COLORS[scheme].foreground }]}
+          />
+        )}
+
+        {/* A voice session keeps its waveform controls; an active response can still be stopped. */}
+        {inVoice ? (
+          canStop ? (
+            <View style={styles.controls}>
+              <View style={styles.spacer} />
+              {stopButton}
+            </View>
+          ) : null
+        ) : (
+          <View style={styles.controls}>
+            {attachDisabled ? (
+              // Cap reached (or a reply streaming): an inert, greyed + keeps the row's shape.
+              <SfIcon name="plus.circle.fill" size={28} color={MUTED_GRAY} />
+            ) : (
+              <MenuView
+                actions={attachActions}
+                onPressAction={({ nativeEvent }) => {
+                  if (nativeEvent.event === 'library')
+                    void pickFromLibrary(remaining).then(addImages);
+                  else if (nativeEvent.event === 'camera') void takePhoto().then(addImages);
+                  else if (nativeEvent.event === 'paste')
+                    void pasteImageFromClipboard().then(addImages);
+                }}>
+                <View
+                  accessibilityRole="button"
+                  accessibilityLabel="Attachments"
+                  style={styles.attach}>
+                  <SfIcon name="plus.circle.fill" size={28} color={accent} />
+                </View>
+              </MenuView>
+            )}
+            {/* Model/effort pill. Reads the daemon's live model + effort; tap to open the picker
+              sheet. Muted, inert placeholder until config loads or when the daemon is offline. */}
+            <Pressable
+              onPress={() => {
+                openModelSheet(role);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Model and effort"
+              testID="composer-model"
+              android_ripple={{ color: dark ? '#FFFFFF1F' : '#0000000F' }}
+              style={[styles.pill, { backgroundColor: dark ? '#FFFFFF1A' : '#0000000D' }]}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.pillLabel,
+                  { color: daemonConfig ? COLORS[scheme].foreground : MUTED_GRAY },
+                ]}>
+                {daemonConfig ? claudeModelLabel(roleModel(daemonConfig, role)) : 'Model'}
+              </Text>
+              {daemonConfig ? (
+                <Text numberOfLines={1} style={{ fontSize: 14, color: MUTED_GRAY }}>
+                  {effortLabel(roleEffort(daemonConfig, role))}
+                </Text>
+              ) : null}
+            </Pressable>
+            <View style={styles.spacer} />
+            <View style={styles.sendControls}>
+              {stopButton}
+              {showMic && voice ? (
+                // Opens the voice session and starts listening in one tap. Everything after that
+                // happens on the waveform, so this button has no other states.
+                <Pressable
+                  onPress={voice.onOpen}
+                  disabled={disabled}
+                  hitSlop={HIT_SLOP}
+                  android_ripple={ripple}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    voice.tierLabel ? `Talk to Lucid · ${voice.tierLabel} voice` : 'Talk to Lucid'
+                  }>
+                  <SfIcon name="waveform" size={28} color={accent} />
+                </Pressable>
+              ) : (
+                <Pressable
+                  onPress={() => submit()}
+                  hitSlop={HIT_SLOP}
+                  android_ripple={ripple}
+                  accessibilityRole="button"
+                  accessibilityLabel="Send message">
+                  <SfIcon
+                    name="arrow.up.circle.fill"
+                    size={28}
+                    color={hasContent && !disabled ? accent : MUTED_GRAY}
+                  />
+                </Pressable>
+              )}
+            </View>
+          </View>
+        )}
+      </View>
     </View>
   );
 });
 
 const styles = StyleSheet.create({
+  stack: { alignSelf: 'stretch', gap: 8 },
   /** The iOS geometry, read outside-in off its modifier chain: the card is inset 8 from each side
    *  and 6 from the bottom, and the content is inset 16 / 12 inside it. The outer inset is applied
    *  by the bottom stack in `lucidChat.android.tsx`, which also owns the keyboard lift. */
