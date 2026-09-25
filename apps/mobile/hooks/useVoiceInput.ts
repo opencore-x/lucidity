@@ -1,7 +1,8 @@
 import * as React from 'react';
 import { InteractionManager } from 'react-native';
+import { useQueryClient } from '@tanstack/react-query';
 import { resolveSttEngine } from '@/lib/voice/stt';
-import { LUCID_VOCAB } from '@/lib/voice/vocab';
+import { spokenVocabulary } from '@/lib/voice/vocab';
 import { useEnvStore } from '@/stores/envStore';
 import type { SttEngine } from '@/lib/voice/types';
 
@@ -128,6 +129,7 @@ export function useVoiceInput(opts: {
   const rollOverRef = React.useRef(rollOverAtCap);
   rollOverRef.current = rollOverAtCap;
   const endAfterPauseRef = React.useRef(endAfterPauseMs);
+  const queryClient = useQueryClient();
   endAfterPauseRef.current = endAfterPauseMs;
 
   // Load the model before the first tap rather than during it. `VoiceOverlay` mounts this hook
@@ -246,7 +248,12 @@ export function useVoiceInput(opts: {
         return;
       }
       await engine.start({
-        contextualStrings: LUCID_VOCAB,
+        // Your project, milestone and organization names too, read from the cache as the mic opens.
+        contextualStrings: spokenVocabulary(
+          (['projects', 'milestones', 'organizations'] as const).flatMap((key) =>
+            (queryClient.getQueryData<{ name: string }[]>([key]) ?? []).map((t) => t.name)
+          )
+        ),
         endAfterPauseMs: endAfterPauseRef.current,
         onPartial: (t) => {
           lastPartialRef.current = t;
@@ -297,7 +304,7 @@ export function useVoiceInput(opts: {
       finish();
       setError(e instanceof Error ? e.message : 'Could not start recording');
     }
-  }, [engine, finish, commit]);
+  }, [engine, finish, commit, queryClient]);
 
   // startCapture's cap timer re-enters startCapture; the ref breaks the closure cycle, the
   // same way endCaptureRef does below.
