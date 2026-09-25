@@ -120,6 +120,8 @@ const Placement = { projectId: z.uuid().nullable(), projectName: z.string().null
 const ExecutableStep = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('navigate'), destination: z.enum(DESTINATION_KEYS), organizationId: z.uuid().optional() }),
   z.object({ kind: z.literal('open'), item: Ref.extend({ kind: ItemKind }) }),
+  /** The previous screen, or out of the task sheet. Only the phone reads this one. */
+  z.object({ kind: z.literal('back') }),
   z.object({
     kind: z.literal('create_task'),
     title: z.string().min(1).max(500),

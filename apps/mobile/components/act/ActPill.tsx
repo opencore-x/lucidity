@@ -172,7 +172,7 @@ export function ActPill() {
   // Going somewhere confirms itself: the screen changes, and there is nothing to undo. So no
   // message above the pill and nothing said out loud: the pill itself reads "Opening Team." for
   // a second, then goes back to listening.
-  const quiet = status === 'done' && (step?.kind === 'navigate' || step?.kind === 'open') && !canUndo;
+  const quiet = status === 'done' && (step?.kind === 'navigate' || step?.kind === 'open' || step?.kind === 'back') && !canUndo;
   // Hands-free: say the reply, then listen for the next instruction, so "What should the task
   // say?" can simply be answered. Listening only after the voice has finished keeps the mic from
   // hearing the app talk.
