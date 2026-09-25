@@ -74,6 +74,8 @@ export type ActState = {
 };
 
 type Outcome = { reply?: string; undo?: () => Promise<unknown>; touched?: string[]; arrive?: string; stop?: boolean };
+/** Where a step came from: the words it was read from, and who read them. */
+type Heard = { heard: string; readBy: 'phone' | 'jev' };
 
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 /** After "add a new task" asks what the task should say, how long the next words count as the answer. */
@@ -140,6 +142,8 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
   const runId = React.useRef(0);
   const undos = React.useRef<(() => Promise<unknown>)[]>([]);
   const recent = React.useRef<string[]>([]);
+  /** The words behind the latest step, recorded on any task it creates. */
+  const lastHeard = React.useRef<Heard | undefined>(undefined);
   /** Clauses still to run after a choice the person has to make. */
   const pending = React.useRef<string[]>([]);
 
@@ -254,7 +258,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
   );
 
   const execute = React.useCallback(
-    async (step: CommandExecutableStep): Promise<Outcome> => {
+    async (step: CommandExecutableStep, heard?: Heard): Promise<Outcome> => {
       switch (step.kind) {
         case 'navigate':
           if (step.destination === 'standups' || step.destination === 'procurement') {
@@ -273,12 +277,21 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           return { arrive: step.item.kind };
         }
         case 'create_task': {
+          // Jev read it, or the phone found neither a date nor a project: let smart capture look
+          // again in the background. A field left out rather than sent as null stays open for it
+          // to suggest; a null would lock it as a deliberate "Inbox" or "no date".
+          const unsure = heard?.readBy === 'jev' || (!step.dueDate && !step.projectId);
           const created = await createTask.mutateAsync({
             title: step.title,
-            projectId: step.projectId,
-            dueDate: step.dueDate ? new Date(step.dueDate) : null,
-            // Already placed and dated; a second, background smart-capture pass would be redundant.
-            captureContext: { capturedAt: new Date().toISOString(), timeZone: timeZone(), source: 'app', analyze: false },
+            ...(step.projectId || !unsure ? { projectId: step.projectId } : {}),
+            ...(step.dueDate ? { dueDate: new Date(step.dueDate) } : unsure ? {} : { dueDate: null }),
+            captureContext: {
+              capturedAt: new Date().toISOString(),
+              timeZone: timeZone(),
+              source: 'app',
+              analyze: unsure,
+              ...(heard ? { heard: heard.heard.slice(0, 500), readBy: heard.readBy } : {}),
+            },
           } as Parameters<typeof createTask.mutateAsync>[0]);
           return { touched: [created.id], undo: () => deleteTask.mutateAsync(created.id) };
         }
@@ -398,9 +411,10 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           return;
         }
         const from = pathRef.current;
+        lastHeard.current = { heard: text, readBy: local || added ? 'phone' : 'jev' };
         let outcome: Outcome;
         try {
-          outcome = await execute(step);
+          outcome = await execute(step, lastHeard.current);
         } catch (error) {
           if (id !== runId.current) return;
           setState({ status: 'error', reply: error instanceof Error ? error.message : 'That didn’t work.', step, canUndo: undos.current.length > 0 });
@@ -449,7 +463,8 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       setState((s) => ({ ...s, status: 'thinking', heard: undefined }));
       try {
         const from = pathRef.current;
-        const outcome = await execute(step);
+        // A choice Jev offered for the words heard last.
+        const outcome = await execute(step, lastHeard.current && { ...lastHeard.current, readBy: 'jev' });
         if (id !== runId.current) return;
         if (outcome.undo) undos.current.push(outcome.undo);
         if (outcome.touched?.length) recent.current = [...new Set([...outcome.touched, ...recent.current])].slice(0, 10);
