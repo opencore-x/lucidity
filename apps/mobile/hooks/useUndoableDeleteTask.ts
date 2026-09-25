@@ -18,8 +18,14 @@ export function useUndoableDeleteTask() {
   const queryClient = useQueryClient();
   const showToast = useToastStore((s) => s.showToast);
 
+  /**
+   * Hide the task now and delete it once the undo window has passed. Returns the undo. `delayMs`
+   * and `toast` exist for Act, whose own Undo stays on screen for a minute where the toast's lasts
+   * four seconds.
+   */
   const deleteTask = useCallback(
-    (taskId: string) => {
+    (taskId: string, options: { delayMs?: number; toast?: boolean } = {}): (() => void) => {
+      const { delayMs = UNDO_DELAY, toast = true } = options;
       // Re-deleting the same task: drop its stale timer, keep everyone else's.
       const existing = deleteTimers.get(taskId);
       if (existing) {
@@ -73,12 +79,12 @@ export function useUndoableDeleteTask() {
               console.warn('Failed to delete task', taskId, err);
             }
           );
-      }, UNDO_DELAY);
+      }, delayMs);
       deleteTimers.set(taskId, timer);
 
       // Toast (latest delete owns the visible undo). Undo restores only this task's rows,
       // at their original positions.
-      showToast('Task deleted', () => {
+      const undo = () => {
         const t = deleteTimers.get(taskId);
         if (t) {
           clearTimeout(t);
@@ -102,7 +108,9 @@ export function useUndoableDeleteTask() {
         if (deletedTask?.reminderAt && new Date(deletedTask.reminderAt).getTime() > Date.now()) {
           scheduleTaskReminder(taskId, deletedTask.title, new Date(deletedTask.reminderAt));
         }
-      });
+      };
+      if (toast) showToast('Task deleted', undo);
+      return undo;
     },
     [queryClient, showToast]
   );
