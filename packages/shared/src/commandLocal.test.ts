@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { describeLocalStep, planLocally, resolveLocalCommand, type LocalCommandContext } from './commandLocal.js';
+import { addedTaskWords, describeLocalStep, planLocally, resolveLocalCommand, spokenProject, type LocalCommandContext } from './commandLocal.js';
 
 const context: LocalCommandContext = {
   projects: [
@@ -78,4 +78,28 @@ test('the first clause runs on the phone and the rest wait their turn', () => {
 test('replies match the API wording', () => {
   assert.equal(describeLocalStep(go('projects') as never), 'Opening Projects.');
   assert.equal(describeLocalStep(open('project', 'p-lucidity', 'Lucidity') as never), 'Opening “Lucidity”.');
+});
+
+test('a new task, only when the instruction certainly is one', () => {
+  for (const [said, words] of [
+    ['Add buy milk tomorrow to the shopping list.', 'buy milk tomorrow to the shopping list'],
+    ['add a new task by grocery online', 'by grocery online'],
+    ['Can you add a task to call mom', 'call mom'],
+    ['create a new task called review the PR', 'review the PR'],
+    ['remind me to water the plants at six', 'water the plants at six'],
+    ['add apples', 'apples'],
+    ['add a new task', ''],
+    ['new task', ''],
+  ] as const) assert.equal(addedTaskWords(said), words, said);
+  for (const said of ['new york trip planning', 'create a project called Garden', 'go for a movie on monday six pm', 'open projects'])
+    assert.equal(addedTaskWords(said), null, said);
+});
+
+test('a project named at the end of a new task, as it is said', () => {
+  const projects = [...context.projects, { id: 'p-shopping', name: 'Shopping List' }];
+  assert.deepEqual(spokenProject('buy milk tomorrow to the shopping list', projects), { projectId: 'p-shopping', projectName: 'Shopping List', words: 'buy milk tomorrow' });
+  assert.deepEqual(spokenProject('fix the login in Lucidity', projects), { projectId: 'p-lucidity', projectName: 'Lucidity', words: 'fix the login' });
+  assert.deepEqual(spokenProject('call the bank for the finances project', projects), { projectId: 'p-finance', projectName: 'Finance 💵', words: 'call the bank' });
+  assert.equal(spokenProject('sort the laundry for chores', projects), null, 'two projects are called Chores');
+  assert.equal(spokenProject('go for a movie on monday', projects), null);
 });
