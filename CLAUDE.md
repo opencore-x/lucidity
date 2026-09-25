@@ -1160,6 +1160,33 @@ its room socket — the restart is clean but takes ~60s to dial, and the last li
 as a daemon that died. Generalise: before concluding a daemon-side bug survived its fix, check
 what is in `dist`, not what is in `git log`.
 
+**A view wrapped in the tab bar's `GlassMaterial` can render, log and still be invisible.** The
+Act pill's component ran, its state said active, and nothing appeared, not even in
+`idb ui describe-all`. `GlassMaterial` lays its children out absolutely and takes its size from
+the caller's `style`, which suits the bar's fixed geometry. Around content that sizes itself it
+collapses to 0x0 and takes its children with it. Put the glass behind the content instead
+(`style={StyleSheet.absoluteFill}` on the glass inside a normally laid out `View`); `ActPill`'s
+`Glass` helper is the worked example. The fastest way to split "not mounted" from "mounted and
+collapsed" was a plain red `View` next to it: it showed up exactly where the pill should be.
+
+**`idb ui text` into an iOS dev build with nothing focused reloads the app, and the reload can
+crash it.** Same trap as the adb one below: two "r"s reach React Native's reload shortcut when no
+field has focus. On 2026-09-25 a typed instruction missed its prompt, the app reloaded, and the
+reload raced a SwiftUI view mount and died in `ExpoFabricView.injectInitializer`
+(`EXC_BREAKPOINT`, `_assertionFailure`), which reads as a crash in whatever you were testing. A
+JS edit that forces a full reload (a hook, not a component) crashes it the same way. Confirm the
+field exists (for an alert, find its `Go` button in `describe-all`) before typing, and relaunch
+rather than hot-reload after editing hooks mid-test.
+
+**"Your sign-in changed. Please try again." on a slow request meant a Clerk token refresh, not a
+sign-out.** `AccountSession` registered a new token getter every time Clerk handed out a new
+`getToken` function, which it does on re-renders within the same session, and the request guard
+in `lib/auth/requestSession.ts` treats a new getter as a new session and throws away every
+response in flight. Quick requests rarely straddled one; Act instructions, which take seconds,
+lost nearly every answer. The mount is the session now (an account switch remounts it by key) and
+the latest getter is read through a ref. If the message comes back, check that
+`AccountSessionProvider` still registers once per mount before suspecting auth.
+
 **An EAS production build can still contain a Clerk development key.** Store distribution and
 authentication environments are independent. Both `lucidity.my/connect-computer` (served by
 the API) and the mobile bundle must select the same live Clerk instance. `app.config.ts` now
