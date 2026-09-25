@@ -154,7 +154,23 @@ export type SpokenTask = {
   dueLabel: string | null;
   projectId: string | null;
   projectName: string | null;
+  /** Set when it was said on a milestone's screen. */
+  milestoneId?: string | null;
 };
+
+/**
+ * A spoken task with no project goes where you are: the project on screen, and its milestone on a
+ * milestone's page. A project named in the words ("to the shopping list") still wins, and so does
+ * the Inbox when you ask for it.
+ */
+export function placeOnScreen(
+  task: SpokenTask,
+  heard: string,
+  here: { projectId: string; projectName: string | null; milestoneId?: string | null } | null
+): SpokenTask {
+  if (task.projectId || !here || /\binbox\b/i.test(heard)) return task;
+  return { ...task, projectId: here.projectId, projectName: here.projectName, milestoneId: here.milestoneId ?? null };
+}
 
 /**
  * A new task from spoken words, read the way the composer reads typed ones: "go for a movie on
