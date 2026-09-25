@@ -299,6 +299,32 @@ back-to-back calls with 503 or 429 (3 of 12 failed, spaced calls all passed), so
 route retries twice with 350 and 900 ms of backoff and meters every attempt. Each
 call took 0.5 to 1.4 s. `JEV_COMMAND_DEBUG=true` logs every answer and confidence.
 
+Timed on 25 September 2026 in the simulator, typing what a transcript of natural
+speech would say, against a local API on the Mac using the production Neon database
+in Singapore. "Take me to my projects, open Lucidity and show me the first task in
+it" ran as three steps. Taking me to Projects took 3.5 s from sending to the step
+coming back, of which 2.3 s was gathering candidates and 1.2 s Jev. Opening Lucidity
+took 2.4 s (1.6 s and 0.8 s), then 2.7 s waiting for the project screen to load its
+195 tasks. Showing the first task took 2.5 s (1.6 s and 0.9 s). Carrying each step
+out took 0.05 to 0.13 s. End to end that is about 12 s, and most of it is this
+setup: a database round trip from the Mac to Singapore is about 87 ms and gathering
+makes about a dozen of them.
+
+On production the API runs in Singapore next to the database, so gathering should
+drop to a tenth of a second or two. That puts a step at roughly 1.2 to 1.8 s and the
+three-step instruction at about 4 to 6 s including screen loads. This is an
+estimate, not a measurement; the first real numbers will come from the phone. Jev
+itself took 0.8 to 1.2 s per call when its hosts were not busy, and 2.3 to 4.8 s
+when it was retrying after a 503. The on-device transcription time after speaking
+was not measured, because the simulator cannot run the speech model.
+
+Where the time can still come from: gathering makes its database calls in sequence
+and could run most of them together; a clause that does not depend on the screen
+before it ("open Lucidity") could be interpreted while the previous screen loads;
+and a bare destination ("projects", "today") could skip Jev entirely. Pushed screens
+such as a project page have no tab bar, so there is no Lucid button to start Act
+from there yet.
+
 ## Verification and remaining work
 
 Tests cover date arithmetic/DST, confidence/response validation, free-user gating,
