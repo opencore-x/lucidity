@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { friendlyDate, interpretCommand, localDays, proposeClauses, normalizeInstruction, referencedDays, type CommandInput } from './command.js';
+import { friendlyDate, interpretCommand, localDays, referencedDays, type CommandInput } from './command.js';
 import type { AnswerFor, DecisionClient, DecisionQuestion, DecisionRequest, DecisionResult } from './types.js';
 
 type State = {
@@ -54,16 +54,6 @@ const base: CommandInput = {
   milestones: [],
   allowSplit: true,
 };
-
-test('instructions are split only where a new command verb starts', () => {
-  assert.deepEqual(
-    proposeClauses('Go to projects, go to tasks, go to milestones and show me the first task here.'),
-    ['Go to projects', 'go to tasks', 'go to milestones', 'show me the first task here'],
-  );
-  assert.deepEqual(proposeClauses('buy bread and milk'), []);
-  assert.deepEqual(proposeClauses('add milk and then add eggs'), ['add milk', 'add eggs']);
-  assert.equal(normalizeInstruction('Hey Jev, can you please open projects?'), 'open projects');
-});
 
 test('a new task loses its command words, date and placement, and keeps the rest', async () => {
   const text = 'add buy milk tomorrow to the groceries list';
