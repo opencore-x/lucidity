@@ -494,6 +494,11 @@ const MAX_RECONNECT_ATTEMPTS = 6;
 // stays replayable exactly as long as we keep waiting for it.
 const LOST_GRACE_MS = 30 * 60 * 1000;
 
+export type ProviderSwitchFields = {
+  provider: ComputerProvider;
+  handoff?: import('@lucidity/shared').ProviderHandoff;
+};
+
 export class LucidRoomClient {
   private computerPresence: ComputerPresence | null = null;
   availability(feature = 'ask', provider?: ComputerProvider) {
@@ -1013,9 +1018,14 @@ export class LucidRoomClient {
     cb: AskCallbacks,
     resume?: string,
     images?: HarnessImage[],
-    afterRequestId?: string
+    afterRequestId?: string,
+    /** A conversation moving to the other provider: which one, and what it carries over. */
+    switchTo?: ProviderSwitchFields
   ): string {
-    return this.enqueue({ kind: 'ask', prompt, resume, images, queue: true, afterRequestId }, cb);
+    return this.enqueue(
+      { kind: 'ask', prompt, resume, images, queue: true, afterRequestId, ...switchTo },
+      cb
+    );
   }
 
   /** The caller persists this ID and payload before sending. Replays use the same
@@ -1059,7 +1069,8 @@ export class LucidRoomClient {
     /** Conductor worker id — routes this turn into that worker's isolated fleet worktree, so the
      *  phone can chat with one fleet worker (design-first flow). Absent → the bare repo session. */
     workerId?: string,
-    afterRequestId?: string
+    afterRequestId?: string,
+    switchTo?: ProviderSwitchFields
   ): string {
     return this.enqueue(
       {
@@ -1073,6 +1084,7 @@ export class LucidRoomClient {
         workerId,
         queue: true,
         afterRequestId,
+        ...switchTo,
       },
       cb,
       CODE_FIRST_TOKEN_TIMEOUT

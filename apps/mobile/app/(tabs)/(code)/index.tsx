@@ -1,5 +1,4 @@
 import { stoppableTurn } from '@/lib/chat-transcript';
-import { sessionProvider } from '@lucidity/shared';
 import * as React from 'react';
 import { Alert, Platform, View } from 'react-native';
 import type { WorkspaceMode } from '@lucidity/shared';
@@ -135,6 +134,8 @@ export default function CodeScreen() {
     yielded,
     daemonConnected,
     sessionIds,
+    providerOf,
+    continueWith,
     machine,
     repos,
     prs,
@@ -600,8 +601,9 @@ export default function CodeScreen() {
             draftKey={`code:${activeRepo ?? 'none'}`}
             supportsImages={!showBoard}
             feature={showBoard ? 'conduct' : 'code'}
-            provider={
-              activeRepo && !showBoard ? sessionProvider(sessionIds[activeRepo]) : undefined
+            provider={activeRepo && !showBoard ? providerOf(activeRepo) : undefined}
+            onContinueWith={
+              activeRepo && !showBoard ? (to) => continueWith(activeRepo, to) : undefined
             }
             composerRole="code"
             messages={showBoard ? EMPTY_MESSAGES : messages}

@@ -1,6 +1,6 @@
 import { stoppableTurn } from '@/lib/chat-transcript';
 import { useModelSheetStore } from '@/stores/modelSheetStore';
-import { sessionProvider, claudeModelLabel } from '@lucidity/shared';
+import { claudeModelLabel } from '@lucidity/shared';
 import { useComputerAvailability } from '@/stores/computerStore';
 import { useRouter } from 'expo-router';
 import * as React from 'react';
@@ -212,8 +212,8 @@ const FAST_VOICE_MODEL = 'haiku';
  * until that sheet is real; the shortcut belongs back here on the day it is.
  */
 export function VoiceOverlay() {
-  const { sessions, sessionIds, ask, stop } = useLucid();
-  const availability = useComputerAvailability('ask', sessionProvider(sessionIds['']));
+  const { sessions, ask, stop, providerOf } = useLucid();
+  const availability = useComputerAvailability('ask', providerOf(''));
   const router = useRouter();
   const open = useVoiceOverlayStore((s) => s.voiceOpen);
   const closeVoice = useVoiceOverlayStore((s) => s.closeVoice);
