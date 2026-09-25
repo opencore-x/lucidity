@@ -17,6 +17,8 @@ export const COMMAND_ANALYZER_VERSION = 'jev-command-v1';
 /** Starting values. Every executed step is shown with Undo, so these sit below capture's. */
 export const COMMAND_THRESHOLDS = {
   action: 0.65,
+  /** Going somewhere, opening or listing changes nothing, and you see the result at once. */
+  lookAction: 0.5,
   destination: 0.8,
   item: 0.8,
   project: 0.85,
@@ -421,16 +423,20 @@ function planUnit(unit: Unit, input: CommandInput, answers: Answers): CommandPla
   const top = answers.action;
   const onNamed = top && ['open', 'complete', 'reopen', 'start', 'reschedule', 'move'].includes(top.choice)
     && (top.confidence ?? 0) >= T.namedItem && unit.named.length > 0 ? top.choice : undefined;
-  const action = (choiceOf(answers, 'action', T.action, ['unclear']) ?? onNamed) as Action | undefined;
+  const look = top && ['navigate', 'open', 'list'].includes(top.choice)
+    && (top.confidence ?? 0) >= T.lookAction ? top.choice : undefined;
+  const action = (choiceOf(answers, 'action', T.action, ['unclear']) ?? onNamed ?? look) as Action | undefined;
   if (!action) {
     if (answers.action?.choice === 'lucid') return { kind: 'lucid' };
     // Unsure which action: offer the likeliest readings as ready steps, "Complete “Car wash”" next
-    // to "Add “Complete car wash”", rather than guessing between them.
+    // to "Add “Complete car wash”", rather than guessing between them. When they come to the same
+    // step ("open" and "go to" both meaning Projects) the readings agree, and that step is it.
     const readings = likely(answers, 'action', ['unclear', 'lucid'], 0.15, 2).flatMap((a) => {
       const plan = planFor(a as Action);
       const step = plan.kind === 'clarify' ? plan.options[0]?.step : isStep(plan) ? plan : undefined;
       return step ? [{ label: labelFor(step, input.destinations), step }] : [];
-    });
+    }).filter((r, i, all) => all.findIndex((o) => JSON.stringify(o.step) === JSON.stringify(r.step)) === i);
+    if (readings.length === 1 && likely(answers, 'action', ['unclear', 'lucid'], 0.15, 2).length > 1) return readings[0]!.step;
     return clarify(readings, 'Which did you mean?');
   }
   return planFor(action);

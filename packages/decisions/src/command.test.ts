@@ -237,3 +237,20 @@ test('a slight lean towards splitting still splits, so no step is silently dropp
   assert.deepEqual(result.plan, { kind: 'navigate', destination: 'projects' });
   assert.deepEqual(result.rest, ['open groceries', 'show me the first task']);
 });
+
+test('readings that agree are one step, and looking around needs less certainty than editing', async () => {
+  const agree = await interpretCommand(jev((s) => ({
+    action: { choice: 'open', confidence: 0.4, probabilities: { open: 0.5, navigate: 0.45, unclear: 0.05 } },
+    destination: option(s.destinations, (d) => d.name === 'Projects'),
+  })), { ...base, text: 'take me to my projects' });
+  assert.deepEqual(agree.plan, { kind: 'navigate', destination: 'projects' });
+
+  const look = await interpretCommand(jev((s) => ({
+    action: { choice: 'navigate', confidence: 0.58 },
+    destination: option(s.destinations, (d) => d.name === 'Projects'),
+  })), { ...base, text: 'take me to my projects' });
+  assert.deepEqual(look.plan, { kind: 'navigate', destination: 'projects' });
+
+  const edit = await interpretCommand(jev(() => ({ action: { choice: 'complete', confidence: 0.58 }, item: 'task_1' })), { ...base, text: 'wrap up printer ink' });
+  assert.notEqual(edit.plan.kind, 'complete');
+});
