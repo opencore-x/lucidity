@@ -42,7 +42,7 @@ import {
 } from '../streamDeadline.js';
 import { TurnLogStore } from '../turnLog.js';
 import type { AttentionPublisher } from '../attention.js';
-import type { AttentionBoardEntry } from '@lucidity/shared';
+import type { AttentionBoardEntry, ProviderHandoff } from '@lucidity/shared';
 import { LaneQueue } from '../queue.js';
 import { RoomTelemetry } from './telemetry.js';
 import { buildIncidentBundle, writeIncidentBundle } from './incidents.js';
@@ -102,6 +102,8 @@ export type CodeHandler = (
     prompt: string;
     images?: HarnessImage[];
     resume?: string;
+    provider?: AgentProvider;
+    handoff?: ProviderHandoff;
     workerId?: string;
     mode?: WorkspaceMode;
     expectedBranch?: string;
@@ -865,6 +867,8 @@ export async function dispatchRequest(
             prompt: req.prompt,
             images: req.images,
             resume: req.resume,
+            provider: req.provider,
+            handoff: req.handoff,
             mode: req.mode,
             expectedBranch: req.expectedBranch,
             workerId: req.workerId,

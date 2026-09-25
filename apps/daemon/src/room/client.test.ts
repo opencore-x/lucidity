@@ -657,6 +657,8 @@ test("code → the phone's workspace mode and expected branch reach the handler 
       prompt: 'p',
       images: undefined,
       resume: undefined,
+      provider: undefined,
+      handoff: undefined,
       workerId: undefined,
       mode: 'in-place',
       expectedBranch: 'feature/wip',
@@ -675,6 +677,19 @@ test("code → the phone's workspace mode and expected branch reach the handler 
     undefined,
   );
   assert.equal(sent.length, 0, 'the handler replies, not the dispatcher');
+});
+
+test('code → a handoff to the other provider reaches the handler with its conversation', async () => {
+  const { deps } = harness();
+  const seen: { provider?: string; handoff?: { from: string; transcript: string } }[] = [];
+  deps.codeHandler = async (req) => void seen.push(req);
+  const handoff = { from: 'codex', transcript: 'User:\nfix the login' };
+  await dispatchRequest(
+    JSON.stringify({ id: rid(14), kind: 'code', repoId: 'r', prompt: 'carry on', provider: 'claude', handoff }),
+    deps,
+  );
+  assert.equal(seen[0]?.provider, 'claude');
+  assert.deepEqual(seen[0]?.handoff, handoff);
 });
 
 test('code → attached photos reach the handler as vision inputs', async () => {
