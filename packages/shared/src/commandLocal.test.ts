@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addedTaskWords, describeLocalStep, isDismissal, organizationFor, planLocally, resolveLocalCommand, spokenProject, taskEdit, type LocalCommandContext } from './commandLocal.js';
+import { addedTaskWords, describeLocalStep, isDismissal, ordinalReference, organizationFor, pickByOrdinal, planLocally, resolveLocalCommand, spokenProject, taskEdit, type LocalCommandContext } from './commandLocal.js';
 
 const context: LocalCommandContext = {
   projects: [
@@ -190,4 +190,35 @@ test('going back, and only when that is all it says', () => {
   assert.deepEqual(resolveLocalCommand('go back to projects', context), go('projects'));
   assert.equal(resolveLocalCommand('back up the database', context), null);
   assert.equal(describeLocalStep({ kind: 'back' }), 'Going back.');
+});
+
+test('the first task, the second one, the last project: counted on the screen', () => {
+  const onScreen = [
+    { kind: 'project', id: 'p1', title: 'Goa trip' },
+    { kind: 'task', id: 't1', title: 'Book flights' },
+    { kind: 'task', id: 't2', title: 'Pack' },
+    { kind: 'task', id: 't3', title: 'Water the plants' },
+  ] as const;
+  const here = { ...context, onScreen };
+  const task = (id: string, title: string) => open('task', id, title);
+  assert.deepEqual(resolveLocalCommand('open the first task', here), task('t1', 'Book flights'));
+  assert.deepEqual(resolveLocalCommand('show me the first task in it', here), task('t1', 'Book flights'));
+  assert.deepEqual(resolveLocalCommand('open the second one', here), task('t1', 'Book flights'), 'counts every row');
+  assert.deepEqual(resolveLocalCommand('open task number 3', here), task('t3', 'Water the plants'));
+  assert.deepEqual(resolveLocalCommand('open the 2nd task on the screen', here), task('t2', 'Pack'));
+  assert.deepEqual(resolveLocalCommand('open the last task', here), task('t3', 'Water the plants'));
+  assert.deepEqual(resolveLocalCommand('open the first project', here), open('project', 'p1', 'Goa trip'));
+  assert.equal(resolveLocalCommand('open the fifth task', here), null, 'not that many');
+  assert.equal(resolveLocalCommand('the first task', here), null, 'needs a verb');
+  assert.equal(resolveLocalCommand('open the first task', context), null, 'nothing on screen');
+});
+
+test('a position said on its own, for picking among choices', () => {
+  assert.deepEqual(ordinalReference('the second one'), { position: 2 });
+  assert.deepEqual(ordinalReference('First.'), { position: 1 });
+  assert.deepEqual(ordinalReference('the last one please'), { position: 'last' });
+  assert.deepEqual(ordinalReference('number two'), { position: 2 });
+  assert.equal(ordinalReference('the second task is done'), null);
+  assert.equal(ordinalReference('first thing tomorrow call mom'), null);
+  assert.deepEqual(pickByOrdinal(['a', 'b', 'c'].map((id) => ({ id })), { position: 'last' }), { id: 'c' });
 });

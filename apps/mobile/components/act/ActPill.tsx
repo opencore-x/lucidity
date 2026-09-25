@@ -14,11 +14,11 @@ import {
 import Animated, { FadeInDown, FadeOutDown, LinearTransition } from 'react-native-reanimated';
 import { Check, CircleAlert, MessageCircle, Trash2, X, Zap } from 'lucide-react-native';
 import { FullWindowOverlay } from 'react-native-screens';
-import { isDismissal, type CommandExecutableStep, type CommandStep, type Task } from '@lucidity/shared';
+import { isDismissal, type CommandStep, type Task } from '@lucidity/shared';
 import GlassMaterial from '@/components/tabbar/GlassMaterial';
 import { ThinkingOrb, type OrbState } from '@/components/native/thinking-orb';
 import { useToastPlacement } from '@/components/toastPlacement';
-import { useActCommands, type ActStatus } from '@/hooks/useActCommands';
+import { choicesOf, useActCommands, type ActStatus } from '@/hooks/useActCommands';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { COLORS } from '@/lib/theme';
@@ -199,15 +199,7 @@ export function ActPill() {
     return () => clearTimeout(timer);
   }, [active, chatMode, typing, chat.asked, chat.finished, chat.speaking, chat.replyId, openSession]);
 
-  const choices: { label: string; step: CommandExecutableStep }[] =
-    step?.kind === 'clarify'
-      ? step.options
-      : step?.kind === 'list'
-        ? step.tasks.slice(0, 4).map((t) => ({
-            label: t.due ? `${t.title} · ${t.due}` : t.title,
-            step: { kind: 'open', item: { kind: 'task', id: t.id, title: t.title } },
-          }))
-        : [];
+  const choices = choicesOf(step);
   const offerLucid = finished && (status === 'error' || step?.kind === 'lucid' || step?.kind === 'unclear');
   const busy = voice.opening || voice.recording || voice.stopping || status === 'thinking' || (chatMode && chat.sending);
 
