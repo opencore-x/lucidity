@@ -34,6 +34,8 @@ import cardStudioRouter from './routes/cardStudio.js';
 import quickCaptureRouter from './routes/quickCapture.js';
 import { captureReviewRouter, smartCaptureRouter } from './routes/smartCapture.js';
 import { createWatchCaptureRouter } from './routes/watchCapture.js';
+import { createCommandRouter } from './routes/commands.js';
+import type { DecisionClient } from '@lucidity/decisions';
 
 /**
  * Build the app without starting a server.
@@ -44,7 +46,7 @@ import { createWatchCaptureRouter } from './routes/watchCapture.js';
  * the seam, and a unit test of the policy function can't tell you whether they
  * do. All three leaks fixed in #264 were in exactly that gap.
  */
-export function createApp() {
+export function createApp(options: { commandClient?: DecisionClient } = {}) {
   const app = new Hono();
   const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
 
@@ -108,6 +110,7 @@ export function createApp() {
   app.route('/api/card-studio', cardStudioRouter);
   app.route('/api/quick-capture', quickCaptureRouter);
   app.route('/api/smart-capture', smartCaptureRouter);
+  app.route('/api/commands', createCommandRouter({ client: options.commandClient }));
   app.route('/api/watch', createWatchCaptureRouter());
   app.route('/api/organizations', organizationRouter);
   app.route('/api/projects', projectMemberRouter); // :id/members/* before /:id

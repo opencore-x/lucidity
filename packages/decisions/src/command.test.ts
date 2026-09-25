@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { friendlyDate, interpretCommand, proposeClauses, normalizeInstruction, type CommandInput } from './command.js';
+import { friendlyDate, interpretCommand, localDays, proposeClauses, normalizeInstruction, referencedDays, type CommandInput } from './command.js';
 import type { AnswerFor, DecisionClient, DecisionQuestion, DecisionRequest, DecisionResult } from './types.js';
 
 type State = {
@@ -162,4 +162,13 @@ test('reply dates read like speech', () => {
   assert.equal(friendlyDate('2026-09-25T18:30:00Z', tz, capturedAt, false), 'tomorrow');
   assert.equal(friendlyDate('2026-09-28T18:30:00Z', tz, capturedAt, false), 'Tuesday');
   assert.equal(friendlyDate('2026-10-10T18:30:00Z', tz, capturedAt, false), 'Sun 11 Oct');
+});
+
+test('referenced days are whole local days, including past ones', () => {
+  const tz = 'Asia/Kolkata';
+  assert.deepEqual(referencedDays('the thing I added yesterday', capturedAt, tz), [{ start: '2026-09-23T18:30:00Z', end: '2026-09-24T18:30:00Z' }]);
+  assert.deepEqual(referencedDays('the one due tomorrow', capturedAt, tz), [{ start: '2026-09-25T18:30:00Z', end: '2026-09-26T18:30:00Z' }]);
+  assert.equal(referencedDays('what I added last week', capturedAt, tz)[0]?.start, '2026-09-14T18:30:00Z');
+  assert.deepEqual(referencedDays('complete the dentist one', capturedAt, tz), []);
+  assert.deepEqual(localDays(capturedAt, tz), { start: '2026-09-24T18:30:00Z', end: '2026-09-25T18:30:00Z' });
 });

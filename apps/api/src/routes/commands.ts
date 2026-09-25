@@ -1,0 +1,213 @@
+import { Hono } from 'hono';
+import { uuidv7 } from 'uuidv7';
+import {
+  JevDecisionClient,
+  friendlyDate,
+  interpretCommand,
+  localDays,
+  referencedDays,
+  replyFor,
+  type CommandCandidateTask,
+  type CommandPlan,
+  type DecisionClient,
+  type ListScope,
+} from '@lucidity/decisions';
+import {
+  COMMAND_DESTINATIONS,
+  CommandRequestSchema,
+  CommandStepSchema,
+  type CommandResponse,
+  type CommandStep,
+} from '@lucidity/shared';
+import { captureAttempts, milestones, projects, tasks, and, asc, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from '@lucidity/db';
+import { db } from '../lib/db.js';
+import { getCurrentUser } from '../lib/auth.js';
+import { accessibleProjectIds, taskAccessCondition } from '../lib/authz.js';
+import { smartCaptureConfig } from '../smartCapture/config.js';
+
+/** Several questions per call, and two calls in parallel for a split instruction. */
+const COMMAND_TIMEOUT_MS = 6_000;
+const MAX_TASKS = 60;
+const MAX_PROJECTS = 40;
+const MAX_MILESTONES = 20;
+const STOPWORDS = new Set(('the and for from with this that these those one ones thing things task tasks item items ' +
+  'add create make mark move open show complete done finish reopen start set due date today tomorrow yesterday ' +
+  'project projects milestone milestones inbox please into onto about what which when where have has had was ' +
+  'were are all any its it’s there here first second third last next just added').split(' '));
+
+type TaskRow = typeof tasks.$inferSelect;
+
+function keywords(text: string): string[] {
+  const words = text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+  return [...new Set(words.filter((w) => !STOPWORDS.has(w)))].slice(0, 8);
+}
+function overlap(words: string[], title: string): number {
+  const lower = title.toLowerCase();
+  return words.filter((w) => lower.includes(w)).length;
+}
+/** A due date with a time reads with its time; midnight in the person's zone is a date-only deadline. */
+function hasTime(task: Pick<TaskRow, 'dueDate' | 'dueDatePrecision'>, timeZone: string): boolean {
+  if (task.dueDatePrecision) return task.dueDatePrecision === 'time';
+  if (!task.dueDate) return false;
+  const clock = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(task.dueDate);
+  return clock !== '00:00';
+}
+function spokenList(titles: string[]): string {
+  const shown = titles.slice(0, 5).map((t) => `“${t}”`);
+  const more = titles.length - shown.length;
+  if (more > 0) return `${shown.join(', ')} and ${more} more`;
+  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0] ?? '';
+}
+
+export function createCommandRouter(options: { client?: DecisionClient } = {}) {
+  const router = new Hono();
+  let shared: { key: string; client: JevDecisionClient } | undefined;
+  const clientFor = (apiKey: string): DecisionClient => {
+    if (options.client) return options.client;
+    if (shared?.key !== apiKey) shared = { key: apiKey, client: new JevDecisionClient({ apiKey, timeoutMs: COMMAND_TIMEOUT_MS }) };
+    return shared.client;
+  };
+
+  router.post('/', async (c) => {
+    const user = await getCurrentUser(c);
+    const parsed = CommandRequestSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+    const input = parsed.data;
+
+    const config = smartCaptureConfig();
+    if (!config.enabled && !options.client) return c.json({ error: 'Jev is switched off.' }, 503);
+    const grant = await db.execute(sql`SELECT 1 FROM feature_grants g WHERE capture_grant_matches(g.id, ${user.id}::uuid, NULL) LIMIT 1`);
+    if (!(grant as unknown as { rows: unknown[] }).rows.length) return c.json({ error: 'Jev isn’t available on this account.' }, 403);
+    // Commands share the service-wide daily provider cap with smart capture.
+    const dailyLimit = config.enabled ? config.dailyLimit : Number.POSITIVE_INFINITY;
+    const [{ used } = { used: 0 }] = await db.select({ used: sql<number>`count(*)::int` }).from(captureAttempts)
+      .where(gte(captureAttempts.reservedAt, sql`date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`));
+    if (used >= dailyLimit) return c.json({ error: 'Jev has reached today’s limit. It resets at midnight UTC.' }, 429);
+
+    const { timeZone, capturedAt } = input;
+    const readable = await accessibleProjectIds(user.id, 'read');
+    const writable = await accessibleProjectIds(user.id, 'write');
+    const access = taskAccessCondition(user.id, readable);
+    const words = keywords(input.text);
+    const screenItems = input.screen?.items ?? [];
+    const position = (kind: string, id: string) => {
+      const i = screenItems.filter((it) => it.kind === kind).findIndex((it) => it.id === id);
+      return i >= 0 ? i + 1 : null;
+    };
+
+    // Everything the instruction could be about, most specific first: what's on screen, what the
+    // last steps touched, what shares its words, the days it names, then recent and due work.
+    const byIds = (ids: string[]) => ids.length
+      ? db.select().from(tasks).where(and(access, inArray(tasks.id, ids))) : Promise.resolve([] as TaskRow[]);
+    const days = referencedDays(input.text, capturedAt, timeZone);
+    const inDays = (column: typeof tasks.createdAt | typeof tasks.completedAt | typeof tasks.dueDate) =>
+      or(...days.map((d) => and(gte(column, new Date(d.start)), lt(column, new Date(d.end)))));
+    const today = localDays(capturedAt, timeZone);
+    const [onScreen, recent, matched, dated, added, finished, due] = await Promise.all([
+      byIds(screenItems.filter((it) => it.kind === 'task').map((it) => it.id)),
+      byIds(input.recentTaskIds ?? []),
+      words.length
+        ? db.select().from(tasks).where(and(access, or(...words.map((w) => sql`${tasks.title} ILIKE ${`%${w}%`}`))))
+          .orderBy(desc(tasks.createdAt)).limit(200)
+        : Promise.resolve([] as TaskRow[]),
+      days.length
+        ? db.select().from(tasks).where(and(access, or(inDays(tasks.createdAt), inDays(tasks.completedAt), inDays(tasks.dueDate))))
+          .orderBy(desc(tasks.createdAt)).limit(15)
+        : Promise.resolve([] as TaskRow[]),
+      db.select().from(tasks).where(and(access, isNull(tasks.parentTaskId))).orderBy(desc(tasks.createdAt)).limit(8),
+      db.select().from(tasks).where(and(access, eq(tasks.status, 'completed'))).orderBy(sql`${tasks.completedAt} DESC NULLS LAST`).limit(5),
+      db.select().from(tasks).where(and(access, isNull(tasks.parentTaskId), sql`${tasks.status} <> 'completed'`,
+        lt(tasks.dueDate, new Date(today.end)))).orderBy(asc(tasks.dueDate)).limit(10),
+    ]);
+    const bestMatches = matched
+      .map((t) => ({ t, score: overlap(words, t.title) * 2 + (t.status === 'completed' ? 0 : 1) }))
+      .sort((a, b) => b.score - a.score).slice(0, 20).map((x) => x.t);
+    const recentOrder = input.recentTaskIds ?? [];
+    const candidates = new Map<string, TaskRow>();
+    for (const t of [
+      ...onScreen.sort((a, b) => (position('task', a.id) ?? 0) - (position('task', b.id) ?? 0)),
+      ...recent, ...bestMatches, ...dated, ...added, ...finished, ...due,
+    ]) if (candidates.size < MAX_TASKS && !candidates.has(t.id)) candidates.set(t.id, t);
+
+    const projectRows = writable.length ? await db.select({ id: projects.id, name: projects.name }).from(projects)
+      .where(and(inArray(projects.id, writable), eq(projects.isArchived, false), sql`${projects.key} IS DISTINCT FROM 'PROC'`)) : [];
+    const projectRank = (p: { id: string; name: string }) => (position('project', p.id) ? 100 - position('project', p.id)! : 0) + overlap(words, p.name) * 10;
+    const projectOptions = projectRows.sort((a, b) => projectRank(b) - projectRank(a) || a.name.localeCompare(b.name)).slice(0, MAX_PROJECTS);
+    const names = new Map((readable.length ? await db.select({ id: projects.id, name: projects.name }).from(projects)
+      .where(inArray(projects.id, readable)) : []).map((p) => [p.id, p.name]));
+    const milestoneRows = readable.length ? await db.select({ id: milestones.id, name: milestones.name }).from(milestones)
+      .where(inArray(milestones.projectId, readable)) : [];
+    const milestoneRank = (m: { id: string; name: string }) => (position('milestone', m.id) ? 100 - position('milestone', m.id)! : 0) + overlap(words, m.name) * 10;
+    const milestoneOptions = milestoneRows.sort((a, b) => milestoneRank(b) - milestoneRank(a)).slice(0, MAX_MILESTONES);
+
+    const label = (at: Date | null, withTime: boolean) => (at ? friendlyDate(at, timeZone, capturedAt, withTime) : null);
+    const taskOptions: CommandCandidateTask[] = [...candidates.values()].map((t) => ({
+      id: t.id,
+      title: t.title,
+      project: t.projectId ? names.get(t.projectId) ?? null : null,
+      done: t.status === 'completed',
+      due: label(t.dueDate, hasTime(t, timeZone)),
+      added: label(t.createdAt, true) ?? 'unknown',
+      completed: label(t.completedAt, true),
+      onScreen: position('task', t.id),
+      lastUsed: recentOrder.includes(t.id) ? recentOrder.indexOf(t.id) + 1 : null,
+    }));
+
+    const started = Date.now();
+    const { plan, rest, results } = await interpretCommand(clientFor(config.enabled ? config.apiKey : 'test'), {
+      text: input.text,
+      capturedAt,
+      timeZone,
+      screen: input.screen ? { name: input.screen.name, ...(input.screen.title ? { title: input.screen.title } : {}) } : null,
+      destinations: COMMAND_DESTINATIONS,
+      tasks: taskOptions,
+      projects: projectOptions.map((p) => ({ ...p, onScreen: position('project', p.id) })),
+      milestones: milestoneOptions.map((m) => ({ ...m, onScreen: position('milestone', m.id) })),
+      allowSplit: !input.single,
+    });
+    if (results.length) await db.insert(captureAttempts).values(results.map(() => ({ id: uuidv7(), startedAt: new Date(started) })));
+    const failure = results.find((r) => !r.ok);
+    if (failure && !failure.ok && results.every((r) => !r.ok)) {
+      console.error(`Jev command failed: ${failure.reason}${failure.status ? ` (${failure.status})` : ''}.`);
+      return c.json({ error: failure.reason === 'timeout' ? 'Jev took too long. Try again.' : 'Jev is unavailable right now.' }, 503);
+    }
+
+    const response = await respond(plan, rest);
+    const checked = CommandStepSchema.safeParse(response.step);
+    if (!checked.success) {
+      console.error('Jev command produced an invalid step.', checked.error.issues[0]?.message);
+      return c.json({ step: { kind: 'unclear' }, reply: replyFor({ kind: 'unclear' }, COMMAND_DESTINATIONS), rest: [], elapsedMs: Date.now() - started } satisfies CommandResponse);
+    }
+    return c.json({ ...response, step: checked.data, elapsedMs: Date.now() - started } satisfies CommandResponse);
+
+    async function respond(plan: CommandPlan, rest: string[]): Promise<Omit<CommandResponse, 'elapsedMs'>> {
+      if (plan.kind !== 'list') return { step: plan as CommandStep, reply: replyFor(plan, COMMAND_DESTINATIONS), rest };
+      const open = sql`${tasks.status} <> 'completed'`;
+      const root = isNull(tasks.parentTaskId);
+      const dueIn = (offset: number, span: number) => {
+        const d = localDays(capturedAt, timeZone, offset, span);
+        return and(gte(tasks.dueDate, new Date(d.start)), lt(tasks.dueDate, new Date(d.end)));
+      };
+      const scopes: Record<ListScope, { title: string; empty: string; where: SQL | undefined; order?: SQL }> = {
+        today: { title: 'Due today', empty: 'Nothing is due today.', where: and(open, lt(tasks.dueDate, new Date(today.end))) },
+        tomorrow: { title: 'Due tomorrow', empty: 'Nothing is due tomorrow.', where: and(open, dueIn(1, 1)) },
+        week: { title: 'Due this week', empty: 'Nothing is due in the next seven days.', where: and(open, dueIn(0, 7)) },
+        overdue: { title: 'Overdue', empty: 'Nothing is overdue.', where: and(open, lt(tasks.dueDate, new Date(today.start))) },
+        inbox: { title: 'Inbox', empty: 'Your Inbox is empty.', where: and(open, isNull(tasks.projectId), eq(tasks.userId, user.id)) },
+        project: { title: plan.projectName ?? 'Project', empty: `Nothing is open in ${plan.projectName}.`, where: and(open, plan.projectId ? eq(tasks.projectId, plan.projectId) : sql`false`) },
+        recent: { title: 'Added recently', empty: 'You haven’t added anything yet.', where: undefined, order: desc(tasks.createdAt) },
+        done_today: { title: 'Done today', empty: 'Nothing is done yet today.', where: and(gte(tasks.completedAt, new Date(today.start)), lt(tasks.completedAt, new Date(today.end))), order: desc(tasks.completedAt) },
+      };
+      const scope = scopes[plan.scope];
+      const rows = await db.select().from(tasks).where(and(access, root, scope.where))
+        .orderBy(scope.order ?? sql`${tasks.dueDate} ASC NULLS LAST`).limit(plan.scope === 'recent' ? 5 : 20);
+      const list = rows.map((t) => ({ id: t.id, title: t.title, due: label(t.dueDate, hasTime(t, timeZone)) }));
+      const reply = list.length
+        ? `${scope.title}: ${spokenList(list.map((t) => t.title))}.`
+        : scope.empty;
+      return { step: { kind: 'list', title: scope.title, tasks: list }, reply, rest };
+    }
+  });
+
+  return router;
+}
