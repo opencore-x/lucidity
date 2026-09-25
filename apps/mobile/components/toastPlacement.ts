@@ -3,8 +3,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useChromeInsets } from '@/components/tabbar/chrome';
 
 // Routes pushed at the root stack (no native tab bar). On these a toast sits snug above the home
-// indicator; everywhere else it clears the floating glass tab bar.
-const PUSHED_ROUTE = /^\/(project|milestone|note|settings)/;
+// indicator; everywhere else it clears the floating glass tab bar. Anchored on the slash, or
+// the Projects TAB (`/projects`) reads as a pushed project and the toast lands on the bar.
+const PUSHED_ROUTE = /^\/(?:(?:project|milestone|note)\/|settings(?:\/|$))/;
 
 /**
  * Where a root-level toast sits. Toasts mount at the root layout, *outside* the inflated
