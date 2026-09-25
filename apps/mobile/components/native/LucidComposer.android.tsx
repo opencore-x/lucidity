@@ -429,14 +429,6 @@ export const LucidComposer = React.forwardRef<
     onChangeTextRef.current?.(next);
     void fieldRef.current?.focus();
   };
-  const commandHint = !commandSessionId
-    ? 'Start a conversation first'
-    : commandCatalog.loading
-      ? 'Loading commands…'
-      : commandCatalog.error
-        ? 'Could not load commands — retry'
-        : 'No commands available';
-
   const hints =
     feature !== 'conduct' && !inVoice ? agentCommandHints(value, commandCatalog.commands) : null;
   const hintsMessage = !commandSessionId
@@ -546,21 +538,6 @@ export const LucidComposer = React.forwardRef<
     { id: 'library', title: 'Photo Library' },
     { id: 'camera', title: 'Take Photo' },
     ...(canPaste ? [{ id: 'paste', title: 'Paste' }] : []),
-    ...(feature !== 'conduct'
-      ? [
-          {
-            id: 'commands',
-            title: 'Commands',
-            subactions: commandCatalog.commands.length
-              ? commandCatalog.commands.map((c) => ({
-                  id: `command:${c.name}`,
-                  title: `/${c.name}`,
-                  subtitle: c.description,
-                }))
-              : [{ id: 'commands-retry', title: commandHint }],
-          },
-        ]
-      : []),
   ];
 
   return (
@@ -686,10 +663,7 @@ export const LucidComposer = React.forwardRef<
               <MenuView
                 actions={attachActions}
                 onPressAction={({ nativeEvent }) => {
-                  if (nativeEvent.event.startsWith('command:'))
-                    chooseCommand(nativeEvent.event.slice(8));
-                  else if (nativeEvent.event === 'commands-retry') commandCatalog.refresh();
-                  else if (nativeEvent.event === 'library')
+                  if (nativeEvent.event === 'library')
                     void pickFromLibrary(remaining).then(addImages);
                   else if (nativeEvent.event === 'camera') void takePhoto().then(addImages);
                   else if (nativeEvent.event === 'paste')
@@ -697,7 +671,7 @@ export const LucidComposer = React.forwardRef<
                 }}>
                 <View
                   accessibilityRole="button"
-                  accessibilityLabel="Attachments and commands"
+                  accessibilityLabel="Attachments"
                   style={styles.attach}>
                   <SfIcon name="plus.circle.fill" size={28} color={accent} />
                 </View>

@@ -439,14 +439,6 @@ export const LucidComposer = React.forwardRef<
     onChangeTextRef.current?.(next);
     void fieldRef.current?.focus();
   };
-  const commandHint = !commandSessionId
-    ? 'Start a conversation first'
-    : commandCatalog.loading
-      ? 'Loading commands…'
-      : commandCatalog.error
-        ? 'Could not load commands — retry'
-        : 'No commands available';
-
   const hints =
     feature !== 'conduct' && !inVoice ? agentCommandHints(value, commandCatalog.commands) : null;
   const hintsMessage = !commandSessionId
@@ -710,7 +702,7 @@ export const LucidComposer = React.forwardRef<
                     modifiers={micHitSlop()}
                   />
                 }
-                modifiers={[buttonStyle('plain'), accessibilityLabel('Attachments and commands')]}>
+                modifiers={[buttonStyle('plain'), accessibilityLabel('Attachments')]}>
                 <Button
                   label="Photo Library"
                   systemImage="photo.on.rectangle"
@@ -721,21 +713,6 @@ export const LucidComposer = React.forwardRef<
                   systemImage="camera"
                   onPress={() => void takePhoto().then(addImages)}
                 />
-                {feature !== 'conduct' ? (
-                  <Menu label="Commands">
-                    {commandCatalog.commands.length ? (
-                      commandCatalog.commands.map((c) => (
-                        <Button
-                          key={c.name}
-                          label={`/${c.name}`}
-                          onPress={() => chooseCommand(c.name)}
-                        />
-                      ))
-                    ) : (
-                      <Button label={commandHint} onPress={commandCatalog.refresh} />
-                    )}
-                  </Menu>
-                ) : null}
                 {canPaste ? (
                   <Button
                     label="Paste"
