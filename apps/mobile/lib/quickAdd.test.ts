@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Project } from '@lucidity/shared';
 import { parseQuickAdd } from '@lucidity/shared/quick-add';
-import { applyChoices, dateChipLabel, placeOnScreen, quickAddDraft, quickAddProjects, readSpokenTask } from './quickAdd';
+import { applyChoices, dateChipLabel, placeOnScreen, quickAddDraft, quickAddProjects, readSpokenDue, readSpokenTask } from './quickAdd';
 
 // Wednesday 23 September 2026, 17:30 local.
 const now = new Date(2026, 8, 23, 17, 30);
@@ -134,4 +134,10 @@ test('a spoken task with no project lands in the project on screen', () => {
   assert.equal(placeOnScreen(named, 'add buy milk to the shopping list', here).projectId, 'p-shop', 'a named project wins');
   assert.equal(placeOnScreen(task, 'add book the hotel to my inbox', here).projectId, null, 'asking for the Inbox wins');
   assert.equal(placeOnScreen(task, 'add book the hotel', null).projectId, null, 'nowhere in particular');
+});
+
+test('a due date said out loud for a task that exists', () => {
+  assert.deepEqual(readSpokenDue('tomorrow at five pm', now), { dueDate: new Date(2026, 8, 24, 17, 0), hasTime: true, dueLabel: 'Tomorrow, 5:00 PM' });
+  assert.equal(readSpokenDue('friday', now)?.dueLabel, 'Fri');
+  assert.equal(readSpokenDue('the moon', now), null);
 });
