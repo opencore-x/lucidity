@@ -7,7 +7,9 @@ import {
   describeLocalStep,
   taskEdit,
   normalizeInstruction,
+  ordinalReference,
   organizationFor,
+  pickByOrdinal,
   planLocally,
   proposeClauses,
   type CommandDestination,
@@ -165,6 +167,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         .map((p) => ({ id: p.id, name: p.name })),
       milestones: (queryClient.getQueryData<Milestone[]>(['milestones']) ?? []).map((m) => ({ id: m.id, name: m.name })),
       organizations: (queryClient.getQueryData<Organization[]>(['organizations']) ?? []).map((o) => ({ id: o.id, name: o.name })),
+      onScreen: useCommandScreenStore.getState().shown,
     }),
     [queryClient]
   );
@@ -533,7 +536,8 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         else if (queue.length && (step.kind === 'navigate' || step.kind === 'open')) {
           // A next clause the phone handles itself ("open Lucidity") doesn't read the screen, so
           // it only waits for the route to change, not for the new screen's rows.
-          const nextIsLocal = planLocally(queue[0]!, localContext(), true) !== null;
+          // Not counting "the first task": that one needs the new screen's rows, so it waits.
+          const nextIsLocal = planLocally(queue[0]!, { ...localContext(), onScreen: undefined }, true) !== null;
           await arrive(nextIsLocal ? undefined : outcome.arrive, from);
         }
       }
@@ -541,17 +545,6 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       setState({ status: 'done', reply: lastReply, step: lastStep, canUndo: undos.current.length > 0 });
     },
     [execute, arrive, localContext, addLocally, completeNewTask, inOrganization, editOpenTask, note]
-  );
-
-  const run = React.useCallback(
-    (text: string) => {
-      const id = ++runId.current;
-      undos.current = [];
-      pending.current = [];
-      events.current = [];
-      void loop(id, text, [], false);
-    },
-    [loop]
   );
 
   /** Carry out one of the options offered, then whatever came after it. */
@@ -588,6 +581,29 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
     [execute, arrive, loop, noteNext]
   );
 
+  // "The second one" picks from what was just offered, the way tapping it would.
+  const offered = React.useRef<Choice[]>([]);
+  React.useEffect(() => {
+    offered.current = state.status === 'done' ? choicesOf(state.step) : [];
+  }, [state]);
+
+  const run = React.useCallback(
+    (text: string) => {
+      const ref = offered.current.length ? ordinalReference(text) : null;
+      const picked = ref ? pickByOrdinal(offered.current, { position: ref.position }) : null;
+      if (picked) {
+        void choose(picked.step);
+        return;
+      }
+      const id = ++runId.current;
+      undos.current = [];
+      pending.current = [];
+      events.current = [];
+      void loop(id, text, [], false);
+    },
+    [loop, choose]
+  );
+
   const undo = React.useCallback(async () => {
     if (busy.current) return;
     busy.current = true;
@@ -617,6 +633,18 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
 }
 
 /** The reply for a step the person picked from a choice, where the API's reply was the question. */
+export type Choice = { label: string; step: CommandExecutableStep };
+
+/** What the pill offers after a reply: the options asked about, or the first tasks of a list. */
+export function choicesOf(step: CommandStep | undefined): Choice[] {
+  if (step?.kind === 'clarify') return step.options;
+  if (step?.kind !== 'list') return [];
+  return step.tasks.slice(0, 4).map((t) => ({
+    label: t.due ? `${t.title} · ${t.due}` : t.title,
+    step: { kind: 'open', item: { kind: 'task', id: t.id, title: t.title } },
+  }));
+}
+
 function describe(step: CommandExecutableStep): string {
   switch (step.kind) {
     case 'navigate': return 'Done.';

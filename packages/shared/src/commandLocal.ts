@@ -21,6 +21,13 @@ export interface LocalCommandContext {
   milestones: readonly LocalCommandTarget[];
   /** For "Neucleosoft procurement": places each organization has its own of. */
   organizations?: readonly LocalCommandTarget[];
+  /** What the screen shows, top to bottom: what "the first task" means. */
+  onScreen?: readonly OnScreenItem[];
+}
+export interface OnScreenItem {
+  kind: 'task' | 'project' | 'milestone';
+  id: string;
+  title: string;
 }
 export type LocalCommandStep = Extract<CommandExecutableStep, { kind: 'navigate' | 'open' | 'back' }>;
 
@@ -145,6 +152,53 @@ function named(context: LocalCommandContext, name: string, only?: 'project' | 'm
 
 const BACK = /^(?:(?:please )?(?:go|take me|bring me|get me|navigate|head) )?back(?: (?:to )?(?:the )?(?:previous|last) (?:screen|page|one))?$|^(?:go |take me )?(?:to )?(?:the )?previous (?:screen|page)$/;
 
+const ORDINAL_WORDS: Record<string, number> = {
+  first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10,
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+};
+const ORDINAL = /^(?:the )?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d{1,2}(?:st|nd|rd|th))(?: (task|project|milestone|one|item|result)s?)?$/;
+const NUMBERED = /^(task|project|milestone|item|result|number)(?: number)? (\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)$/;
+/** "in it", "here", "on the screen": where the list is, which is the screen either way. */
+const ON_SCREEN = / (?:in it|on it|here|in here|on (?:the|this|my) (?:screen|page|list)|in (?:the|this) (?:list|project|milestone))$/;
+
+export interface OrdinalReference {
+  /** 1-based, or the last one. */
+  position: number | 'last';
+  kind?: OnScreenItem['kind'];
+}
+
+/**
+ * "the first task", "the second one", "task number 3", "the last project": a position in a list,
+ * with or without a verb in front. Null when the words are anything more than that.
+ */
+export function ordinalReference(text: string): OrdinalReference | null {
+  let said = fold(normalizeInstruction(text));
+  const lead = LEAD.exec(said);
+  if (lead) said = said.slice(lead[0].length);
+  said = said.replace(TRAILING, '').replace(ON_SCREEN, '').trim();
+  const kindOf = (word?: string) =>
+    word === 'task' || word === 'project' || word === 'milestone' ? word : undefined;
+  const ordinal = ORDINAL.exec(said);
+  if (ordinal) {
+    const [, which, kind] = ordinal;
+    const position = which === 'last' ? 'last' : (ORDINAL_WORDS[which!] ?? parseInt(which!, 10));
+    return { position, ...(kindOf(kind) ? { kind: kindOf(kind) } : {}) };
+  }
+  const numbered = NUMBERED.exec(said);
+  if (numbered) {
+    const [, kind, n] = numbered;
+    return { position: ORDINAL_WORDS[n!] ?? parseInt(n!, 10), ...(kindOf(kind) ? { kind: kindOf(kind) } : {}) };
+  }
+  return null;
+}
+
+/** The item a reference points at among `items`, counting only the kind it names. */
+export function pickByOrdinal<T>(items: readonly T[], ref: OrdinalReference): T | null {
+  const pool = ref.kind ? items.filter((item) => (item as { kind?: unknown }).kind === ref.kind) : items;
+  const index = ref.position === 'last' ? pool.length - 1 : ref.position - 1;
+  return index >= 0 && index < pool.length ? pool[index]! : null;
+}
+
 /** One clause, carried out on the phone if it is certainly a place or a name. Null means ask Jev. */
 export function resolveLocalCommand(text: string, context: LocalCommandContext): LocalCommandStep | null {
   let said = fold(normalizeInstruction(text));
@@ -181,6 +235,11 @@ export function resolveLocalCommand(text: string, context: LocalCommandContext):
     // A bare name could be the start of anything ("Lucidity" as a task title); it needs "open".
     if (items.length) return (lead || hint) && items.length === 1 ? items[0]! : null;
   }
+
+  // "open the first task in it": the screen's own list. Needs the verb, like a bare name does.
+  const ref = lead ? ordinalReference(text) : null;
+  const item = ref && context.onScreen ? pickByOrdinal(context.onScreen, ref) : null;
+  if (item) return { kind: 'open', item: { kind: item.kind, id: item.id, title: item.title } };
   return null;
 }
 
