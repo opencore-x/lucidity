@@ -132,7 +132,7 @@ export function useVoiceInput(opts: {
   const queryClient = useQueryClient();
   endAfterPauseRef.current = endAfterPauseMs;
 
-  // Load the model before the first tap rather than during it. `VoiceOverlay` mounts this hook
+  // Load the model before the first tap rather than during it. `ActPill` mounts this hook
   // app-wide, so in practice this runs shortly after launch — which is the whole point: the cost
   // is real either way, and the only question is whether it lands on idle time or on the front of
   // your first sentence. Deferred behind `runAfterInteractions` so it can't stretch launch, and

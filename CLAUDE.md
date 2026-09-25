@@ -663,8 +663,8 @@ reads as a dead button. `router.navigate` pops to an existing entry instead.
 **A full-screen dismiss backdrop is invisible until it eats a touch.** `LucidTabBar` grows to
 `BACKDROP_HEIGHT` (the whole screen) and mounts a `Pressable` over everything whenever
 `isMenuOpen`. Any path that navigates without also clearing that state leaves the app rendering
-perfectly and responding to nothing — the same failure `stores/voiceOverlayStore.ts` was written
-to document for the voice Modal. Two ways in here: the pill's pan committed a tab without
+perfectly and responding to nothing. The old voice overlay's `Modal` failed the same way (removed
+on 2026-09-26, when the Lucid pill replaced it). Two ways in here: the pill's pan committed a tab without
 calling `closeMenu`, and `toggleMenu` decided open-vs-closed by reading `menuProgress.get()`, a
 **spring in flight** — two toggles landing inside one animation both saw the stale value and
 both re-opened. Keep a separate shared value for where the animation is *heading* and never

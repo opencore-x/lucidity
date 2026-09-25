@@ -4,7 +4,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { SURFACES } from '@/lib/androidTheme';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useLucid, type AskMessage } from '@/hooks/useLucidAsk';
-import { useVoiceOverlayStore } from '@/stores/voiceOverlayStore';
+import { useTranscriptSheetStore } from '@/stores/transcriptSheetStore';
 import { MarkdownView } from '../MarkdownView';
 
 const EMPTY_MESSAGES: never[] = [];
@@ -57,8 +57,8 @@ function Bubble({ message, scheme }: { message: AskMessage; scheme: 'dark' | 'li
 }
 
 export function TranscriptSheet() {
-  const isPresented = useVoiceOverlayStore((s) => s.sheetOpen);
-  const closeSheet = useVoiceOverlayStore((s) => s.closeSheet);
+  const isPresented = useTranscriptSheetStore((s) => s.open);
+  const closeSheet = useTranscriptSheetStore((s) => s.close);
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const s = SURFACES[scheme];
