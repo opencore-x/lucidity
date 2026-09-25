@@ -578,6 +578,8 @@ export const LucidComposer = React.forwardRef<
           }),
           accessibilityElement('contain'),
           accessibilityIdentifier('composer-input'),
+          // Give typing and sending their full height before allocating space to hints.
+          layoutPriority(1),
           // In a session the card is a deliberate dead zone: cancelling is a tap OUTSIDE the composer,
           // and losing a capture because you caught the padding a few points wide of the bars would be
           // a rotten trade. Swallowing taps here gives the waveform a generous forgiving margin — the

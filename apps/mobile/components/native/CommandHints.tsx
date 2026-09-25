@@ -33,7 +33,11 @@ export function CommandHints({ commands, message, onSelect, onRetry }: CommandHi
         </VStack>
       ) : (
         <ScrollView
-          modifiers={[frame({ height: Math.min(commands.length * 82, 210), maxWidth: Infinity })]}>
+          // A fixed height makes the bottom stack overflow SwiftUI's keyboard safe area.
+          // Keep the usual cap, but let the list yield space to the input and controls.
+          modifiers={[
+            frame({ minHeight: 0, maxHeight: Math.min(commands.length * 82, 210), maxWidth: Infinity }),
+          ]}>
           <VStack spacing={0} alignment="leading">
             {commands.map((command) => (
               <Button
