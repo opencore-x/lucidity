@@ -31,6 +31,7 @@ import { LoadFailed } from '@/components/native/LoadFailed';
 import { useStandups, useCreateStandup } from '@/hooks/useStandup';
 import { useProjects } from '@/hooks/useProjects';
 import { useOrganization } from '@/hooks/useOrganizations';
+import { useCommandOrganization } from '@/hooks/useCommandScreen';
 
 const MUTED = '#8E8E93';
 
@@ -52,6 +53,7 @@ export default function StandupsScreen() {
 
   const { data: standups = [], isLoading, isError, error, refetch } = useStandups(orgId);
   const { data: org } = useOrganization(orgId);
+  useCommandOrganization(orgId);
   const { data: allProjects = [] } = useProjects();
   const createStandup = useCreateStandup(orgId);
 

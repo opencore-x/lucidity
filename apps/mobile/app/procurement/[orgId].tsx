@@ -39,6 +39,7 @@ import { useRequests } from '@/hooks/useRequests';
 import { useRequestSheetStore } from '@/stores/requestSheetStore';
 import { REQUEST_STATUS_LABELS } from '@lucidity/shared';
 import type { RequestWithTask } from '@lucidity/shared';
+import { useCommandOrganization } from '@/hooks/useCommandScreen';
 
 const MUTED = '#8E8E93';
 const OVERDUE_RED = '#EF4444';
@@ -133,6 +134,7 @@ function RequestRow({ request, onPress }: { request: RequestWithTask; onPress: (
  */
 export default function ProcurementScreen() {
   const { orgId } = useLocalSearchParams<{ orgId: string }>();
+  useCommandOrganization(orgId);
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const { scrollModifier, headerTitle } = useCollapsingTitle('Procurement');

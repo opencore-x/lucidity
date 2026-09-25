@@ -44,3 +44,22 @@ export function useCommandScreen(
     }, [screen])
   );
 }
+
+/**
+ * The organization the focused screen is about (a Team page, an organization's profile, its
+ * standups or procurement), so "open procurement" opens that one's.
+ */
+export const useCommandOrganizationStore = create<{ organizationId: string | null }>()(() => ({ organizationId: null }));
+
+export function useCommandOrganization(organizationId: string | null | undefined) {
+  useFocusEffect(
+    React.useCallback(() => {
+      if (!organizationId) return;
+      useCommandOrganizationStore.setState({ organizationId });
+      return () => {
+        if (useCommandOrganizationStore.getState().organizationId === organizationId)
+          useCommandOrganizationStore.setState({ organizationId: null });
+      };
+    }, [organizationId])
+  );
+}
