@@ -4,6 +4,7 @@ import { useOrganizations } from '@/hooks/useOrganizations';
 import { useProjects } from '@/hooks/useProjects';
 import { useSpeakReply } from '@/hooks/useSpeakReply';
 import { stoppableTurn } from '@/lib/chat-transcript';
+import { PROVIDER_NAMES, otherProvider } from '@/lib/providerHandoff';
 import { detectRequestIntent } from '@/lib/procurement/detectRequestIntent';
 import { parseRequest } from '@/lib/procurement/parseRequest';
 import { stopAloud } from '@/lib/voice/tts/speaker';
@@ -18,7 +19,7 @@ const EMPTY: never[] = [];
  * from the pill is shown, never older history.
  */
 export function useChatTurn() {
-  const { sessions, ask, stop, providerOf } = useLucid();
+  const { sessions, ask, stop, providerOf, continueWith } = useLucid();
   const availability = useComputerAvailability('ask', providerOf(''));
   const messages = sessions[''] ?? EMPTY;
   const speakNextRef = React.useRef(false);
@@ -64,6 +65,12 @@ export function useChatTurn() {
 
   const forget = React.useCallback(() => setFrom(null), []);
 
+  // A conversation keeps the provider it started with, so after "your weekly limit is over" the
+  // way on is the other one: this ends the session, carries the conversation over, and resends.
+  const provider = providerOf('') ?? 'claude';
+  const other = otherProvider(provider);
+  const switchProvider = React.useCallback(() => continueWith('', other), [continueWith, other]);
+
   return {
     send,
     halt,
@@ -75,6 +82,9 @@ export function useChatTurn() {
     sending,
     finished,
     failed: reply?.state === 'error' || reply?.state === 'incomplete',
+    /** "Continue with Claude" when a reply failed on Codex, and the other way round. */
+    switchLabel: `Continue with ${PROVIDER_NAMES[other]}`,
+    switchProvider,
     speaking: speak.speaking || speak.preparing,
     stopSpeaking: speak.stop,
     availability,
