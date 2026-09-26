@@ -1,6 +1,6 @@
 # Recurring tasks and reminders
 
-Status: implemented locally, 27 September 2026; native acceptance and physical reminder delivery checks are in progress. I have not deployed these migrations or released a mobile build. This follows #23 and #460. Reusable subtask checklists (#24), completion-relative recurrence, and calendar work (#32) remain deferred.
+Status: implemented locally, 27 September 2026; iOS and Android recurrence controls passed synthetic checks. Physical delivery is blocked: Expo rejected the iPhone test with `InvalidCredentials`, and EAS has no credentials configured for `com.lucidity.app.dev`. I have not deployed these migrations or released a mobile build. This follows #23 and #460. Reusable subtask checklists (#24), completion-relative recurrence, and calendar work (#32) remain deferred.
 
 ## Problem and current behavior
 
