@@ -355,6 +355,29 @@ describe(
         await client.end();
       }
     });
+    test('hosted Journal acceptance records the created task as its result', async () => {
+      const [segment] = await seed();
+      const observationId = uuidv7();
+      await db.insert(schema.journalObservations).values({
+        id: observationId, segmentId: segment!.id, userId: ALICE.id,
+        kind: 'commitment', label: 'Synthetic commitment', confidence: 0.9,
+        startOffset: 0, endOffset: 9,
+      });
+      const request = as(app, ALICE);
+      const proposal = await request('POST', '/api/proposals', {
+        kind: 'task', summary: 'Synthetic commitment', confidence: 0.9,
+        payload: { title: 'Synthetic approved action' }, observationId, source: 'extractor-test',
+      });
+      assert.equal(proposal.status, 201);
+      const accepted = await request('POST', `/api/proposals/${proposal.body.id}/accept`, {});
+      assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+      const [saved] = await db.select().from(schema.proposals);
+      const [task] = await db.select().from(schema.tasks);
+      assert.equal(saved!.status, 'accepted');
+      assert.equal(saved!.resultId, task!.id);
+      assert.equal(task!.title, 'Synthetic approved action');
+      assert.equal((await request('POST', `/api/proposals/${proposal.body.id}/accept`, {})).status, 409);
+    });
     test('hosted Journal acceptance is atomic and cannot race a freeze into an unrecorded task', async () => {
       const [segment] = await seed();
       const observationId = uuidv7();
