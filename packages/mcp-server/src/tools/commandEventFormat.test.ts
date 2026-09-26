@@ -40,3 +40,16 @@ test('the numbers a review starts from', () => {
     '3 rows from 3 sentences; phone read 2 of 3 Fast mode rows (67%); Jev median 1200ms, slowest 1200ms; not done: asked 1.');
   assert.equal(summarizeCommandEvents([]), 'No instructions recorded in that period.');
 });
+
+test('handoffs share a sentence and distinguish replies from verified completion', () => {
+  const source: CommandEvent = { ...jev, did: 'lucid', outcome: 'handed_to_chat' };
+  const chat: CommandEvent = {
+    ...source, id: '01a0dd90-0000-7000-8000-000000000002', mode: 'chat', handledBy: 'lucid',
+    rule: 'handoff:auto:v1', replyTo: source.id, outcome: 'answered', ms: 24000,
+    target: { kind: 'agent', id: 'codex' },
+  };
+  assert.equal(formatCommandEvents([source, chat]).split('\n').filter((line) => !line.startsWith('  ')).length, 1);
+  assert.match(formatCommandEvents([source, chat]), /answers #000001.*agent codex/);
+  assert.match(summarizeCommandEvents([source, chat]), /handoffs 1 \(1 automatic\), 1 agent replies received \(completion not verified\), median 24000ms from original request/);
+  assert.doesNotMatch(summarizeCommandEvents([source, chat]), /not done:.*handed_to_chat/);
+});

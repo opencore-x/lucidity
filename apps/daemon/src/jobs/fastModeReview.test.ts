@@ -89,3 +89,22 @@ test('the reply is read defensively', () => {
   assert.equal(parseReview('no json here'), null);
   assert.deepEqual(parseReview('{"summary":"ok","proposals":[{"title":"no key"},{"key":"a","title":"A"}]}')?.proposals.map((p) => p.key), ['a']);
 });
+
+test('a small sample is reviewed the next day without treating a transfer as a failure', async () => {
+  const f = fakes([event(1, 'handed_to_chat')], '{"summary":"No change needed.","proposals":[]}');
+  const early = await runFastModeReview({ ...f, repoRoot: null, now: () => new Date(at(30)) });
+  assert.match(early.text, /1 sentence\(s\) and 0 problem\(s\)/);
+  await runFastModeReview({ ...f, repoRoot: null, now: () => new Date('2026-09-27T10:02:00Z') });
+  assert.equal(f.inputs.length, 1);
+});
+
+test('late agent results are read by update time and can trigger a review without new Fast sentences', async () => {
+  const rows = [1, 2, 3].map((n) => event(n, 'failed', {
+    mode: 'chat', rule: 'handoff:auto:v1', handledBy: 'lucid', updatedAt: at(20 + n),
+  }));
+  const f = fakes(rows, '{"summary":"Computer unavailable.","proposals":[]}');
+  await runFastModeReview({ ...f, repoRoot: null, now: () => new Date(at(30)) });
+  assert.match(f.requests[0]!.endpoint, /updated_since=/);
+  assert.equal(f.inputs.length, 1);
+  assert.equal(f.saved().since, '2026-09-26T10:23:00.001Z');
+});

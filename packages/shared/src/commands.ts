@@ -209,6 +209,7 @@ export type CommandResponse = z.infer<typeof CommandResponseSchema>;
  */
 export const COMMAND_EVENT_OUTCOMES = [
   'done', 'asked', 'clarify', 'unclear', 'lucid', 'failed', 'undone', 'chose', 'handed_to_chat', 'sent', 'answered',
+  'cancelled', 'blocked', 'incomplete',
 ] as const;
 const Outcome = z.enum(COMMAND_EVENT_OUTCOMES);
 
@@ -220,7 +221,7 @@ export const CommandEventSchema = z.object({
   handledBy: z.enum(['phone', 'jev', 'lucid']),
   did: z.string().max(32).optional(),
   reply: z.string().max(500).optional(),
-  ms: z.number().int().min(0).max(600_000).optional(),
+  ms: z.number().int().min(0).max(86_400_000).optional(),
   screen: z.string().max(40).optional(),
   outcome: Outcome,
   detail: z.string().max(2000).optional(),
@@ -240,5 +241,9 @@ export const CommandEventSchema = z.object({
   jev: CommandTraceSchema.optional(),
 });
 export type CommandEvent = z.infer<typeof CommandEventSchema>;
-export const UpdateCommandEventSchema = z.object({ outcome: Outcome, detail: z.string().max(2000).optional() });
+export const UpdateCommandEventSchema = z.object({
+  outcome: Outcome,
+  detail: z.string().max(2000).optional(),
+  ms: z.number().int().min(0).max(86_400_000).optional(),
+});
 export type UpdateCommandEvent = z.infer<typeof UpdateCommandEventSchema>;
