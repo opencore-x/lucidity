@@ -205,19 +205,31 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
   const saidOn = React.useRef<string | undefined>(undefined);
   /** The recorded instructions of the latest run, so Undo, a choice or Chat can say what came next. */
   const events = React.useRef<string[]>([]);
-  /** Records one instruction for the Fast mode review. Returns its id for what happens next. */
   /** How the clause being run was read, when a name in it was misheard: for the review. */
   const readAs = React.useRef<string | null>(null);
+  /**
+   * How the clause being run is being read, stamped on every row it records: the sentence it came
+   * from, its place in it, the question it answers, the rule that read it, what was open, and what
+   * Jev said. The review reads these instead of piecing them together from rows in time order.
+   */
+  const clause = React.useRef<Pick<CommandEvent, 'turnId' | 'step' | 'replyTo' | 'rule' | 'context' | 'jev'>>({});
+  /** The last row that asked something ("Which task?", "What should the comment say?"). */
+  const lastQuestion = React.useRef<string | null>(null);
+  /** Records one instruction for the Fast mode review. Returns its id for what happens next. */
   const note = React.useCallback(
     (heard: string, handledBy: 'phone' | 'jev', outcome: CommandEvent['outcome'], extra: Partial<CommandEvent> = {}) => {
       const id = uuidv7();
       events.current = [...events.current, id];
       const screen = saidOn.current;
       const detail = [readAs.current, extra.detail].filter(Boolean).join(' | ');
-      commandEventsApi.record({
-        id, mode: 'fast', heard: heard.slice(0, 500), handledBy, outcome, ...(screen ? { screen } : {}), ...extra,
+      const event: CommandEvent = {
+        id, mode: 'fast', heard: heard.slice(0, 500), handledBy, outcome, ...(screen ? { screen } : {}),
+        ...clause.current, ...extra,
         ...(detail ? { detail: detail.slice(0, 2000) } : {}),
-      });
+      };
+      if (outcome === 'asked' || outcome === 'clarify') lastQuestion.current = id;
+      if (__DEV__) console.log('[act:event]', JSON.stringify(event));
+      commandEventsApi.record(event);
       return id;
     },
     []
@@ -761,12 +773,20 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         // A whole project first: "rename this project to ..." would otherwise rename the open task.
         const namingProject = projectAsked.current && Date.now() < projectAsked.current.until ? projectAsked.current.verb : null;
         projectAsked.current = null;
-        const onScreenProject = useCommandScreenStore.getState().screen?.projectId;
+        const screen = useCommandScreenStore.getState().screen;
+        const onScreenProject = screen?.projectId;
+        clause.current = {
+          turnId: clause.current.turnId ?? uuidv7(),
+          step: (clause.current.step ?? -1) + 1,
+          ...(answering || isTitle || namingProject ? { replyTo: lastQuestion.current ?? undefined } : {}),
+          context: contextOf(open, screen),
+        };
         const projectChange = answering || isTitle ? null : projectEdit(
           namingProject ? `${namingProject} the project ${text}` : text,
           context.projects,
           context.projects.find((p) => p.id === onScreenProject) ?? null
         );
+        if (projectChange) clause.current.rule = `projectEdit:${projectChange.kind}`;
         const planned = projectChange ? await planProjectChange(projectChange) : null;
         if (id !== runId.current) return;
         if (planned && ('ask' in planned || 'problem' in planned)) {
@@ -788,6 +808,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         }
         const projectStep = planned;
         const edit = answering ? answerTo(answering.question, text) : isTitle || projectChange ? null : taskEdit(text, taskProjects(), context.milestones);
+        if (edit) clause.current.rule = answering ? `answer:${answering.question}` : `taskEdit:${edit.kind}`;
         // "Read the description of the first task" with no task open: the first task on screen.
         const counted = !open && edit?.kind === 'read' && edit.position
           ? pickByOrdinal(context.onScreen ?? [], { position: edit.position, kind: 'task' })
@@ -821,7 +842,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         }
         if (edited && 'ask' in edited) {
           const { ask, did } = QUESTIONS[edited.ask];
-          note(heard, 'phone', 'asked', { did, reply: ask, ms: Date.now() - started });
+          note(heard, 'phone', 'asked', { did, reply: ask, ms: Date.now() - started, target: { kind: 'task', id: target!.id, title: clip200(target!.title) } });
           awaiting.current = { task: target!, question: edited.ask, until: Date.now() + TITLE_WINDOW_MS };
           pending.current = queue;
           setState({ status: 'done', reply: ask, canUndo: undos.current.length > 0 });
@@ -829,6 +850,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         }
         const local = edited || projectStep || isTitle ? null : planLocally(text, localContext(), isSingle);
         const added = edited || projectStep || local ? null : addLocally(text, isSingle, isTitle);
+        if (!edited && !projectStep) clause.current.rule = local ? `resolveLocalCommand:${local.step.kind}` : added ? (isTitle ? 'answer:title' : 'addedTaskWords') : 'jev';
         if (added?.ask) {
           if (__DEV__) console.log('[act]', JSON.stringify({ heard: text, via: 'phone', did: 'asked for a title' }));
           note(heard, 'phone', 'asked', { did: 'create_task', reply: 'What should the task say?', ms: Date.now() - started });
@@ -844,7 +866,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         else if (added) response = { step: added.step, reply: added.reply, rest: added.rest };
         else {
           try {
-            response = await interpret({
+            const answered = await interpret({
               text,
               capturedAt: new Date().toISOString(),
               timeZone: timeZone(),
@@ -852,6 +874,8 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
               recentTaskIds: open ? [open.id, ...recentIds().filter((id) => id !== open.id)].slice(0, 10) : recentIds(),
               single: isSingle,
             });
+            if (answered.trace) clause.current.jev = answered.trace;
+            response = answered;
           } catch (error) {
             if (id !== runId.current) return;
             const reason = error instanceof Error ? error.message : 'Couldn’t reach Lucid.';
@@ -894,12 +918,14 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         } catch (error) {
           if (id !== runId.current) return;
           const reason = error instanceof Error ? error.message : 'That didn’t work.';
-          note(heard, handledBy, 'failed', { did: step.kind, detail: reason, ms: Date.now() - started });
+          note(heard, handledBy, 'failed', { did: step.kind, detail: reason, ms: Date.now() - started, target: targetOf(step) });
           setState({ status: 'error', reply: reason, step, canUndo: undos.current.length > 0 });
           return;
         }
         if (id !== runId.current) return;
-        note(heard, handledBy, 'done', { did: step.kind, reply: (outcome.reply ?? response.reply).slice(0, 500), ms: Date.now() - started });
+        note(heard, handledBy, 'done', {
+          did: step.kind, reply: (outcome.reply ?? response.reply).slice(0, 500), ms: Date.now() - started, target: targetOf(step, outcome.touched),
+        });
         if (outcome.undo) undos.current.push(outcome.undo);
         if (outcome.touched?.length) touch(outcome.touched);
         lastReply = outcome.reply ?? response.reply;
@@ -975,6 +1001,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       undos.current = [];
       pending.current = [];
       events.current = [];
+      clause.current = { turnId: uuidv7(), step: -1 };
       void loop(id, text, [], false);
     },
     [loop, choose]
@@ -1006,6 +1033,33 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
   const handedToChat = React.useCallback(() => noteNext('handed_to_chat'), [noteNext]);
 
   return { state, run, choose, undo, reset, warm, handedToChat };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const clip200 = (s: string) => s.slice(0, 200);
+
+/** What was open when an instruction was said: the task in its sheet, and what the screen shows. */
+function contextOf(open: Task | null, screen: { projectId?: string; milestoneId?: string; title?: string } | null | undefined): CommandEvent['context'] {
+  return {
+    ...(open && UUID.test(open.id) ? { sheetTaskId: open.id, sheetTaskTitle: clip200(open.title) } : {}),
+    ...(screen?.projectId && UUID.test(screen.projectId) ? { projectId: screen.projectId } : {}),
+    ...(screen?.milestoneId && UUID.test(screen.milestoneId) ? { milestoneId: screen.milestoneId } : {}),
+    ...(screen?.title ? { screenTitle: clip200(screen.title) } : {}),
+  };
+}
+
+/** What a step acted on, for the record; a new task gets the id it was saved with. */
+function targetOf(step: CommandExecutableStep, touched?: string[]): CommandEvent['target'] {
+  if ('task' in step) return { kind: 'task', id: step.task.id, title: clip200(step.task.title) };
+  if ('project' in step) return { kind: 'project', id: step.project.id, title: clip200(step.project.title) };
+  switch (step.kind) {
+    case 'open': return { kind: step.item.kind, id: step.item.id, title: clip200(step.item.title) };
+    case 'navigate': return { kind: 'screen', id: step.destination };
+    case 'create_task': return { kind: 'task', ...(touched?.[0] ? { id: touched[0] } : {}), title: clip200(step.title) };
+    case 'create_project': return { kind: 'project', title: clip200(step.name) };
+    case 'list': return { kind: 'list', title: clip200(step.title) };
+    default: return undefined;
+  }
 }
 
 /** The reply for a step the person picked from a choice, where the API's reply was the question. */
