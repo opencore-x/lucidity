@@ -52,4 +52,5 @@ test('handoffs share a sentence and distinguish replies from verified completion
   assert.match(formatCommandEvents([source, chat]), /answers #000001.*agent codex/);
   assert.match(summarizeCommandEvents([source, chat]), /handoffs 1 \(1 automatic\), 1 agent replies received \(completion not verified\), median 24000ms from original request/);
   assert.doesNotMatch(summarizeCommandEvents([source, chat]), /not done:.*handed_to_chat/);
+  assert.doesNotMatch(summarizeCommandEvents([source, chat]), /every row done/);
 });

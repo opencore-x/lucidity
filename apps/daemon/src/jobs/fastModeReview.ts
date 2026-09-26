@@ -78,10 +78,14 @@ export async function runFastModeReview(deps: {
   // Even a small trial gets a next-day review; a quiet day still costs nothing.
   const dailyReview = events.length > 0 && now.getTime() - Date.parse(events[0]!.updatedAt ?? events[0]!.createdAt) >= DAY_MS;
   // Not enough yet: the cursor stays put, so these sentences count toward the next check.
-  if (sentences < MIN_SENTENCES && problems < MIN_PROBLEMS && !dailyReview)
+  if (sentences < MIN_SENTENCES && problems < MIN_PROBLEMS && !dailyReview) {
+    // Freeze the first window too. Recomputing now-minus-one-day on every check would let
+    // a small first sample fall out of the query just before it becomes old enough to review.
+    if (!saved.since) deps.state.save({ since, keys: saved.keys });
     return {
-      text: `Waiting for more: ${sentences} sentence(s) and ${problems} problem(s) since ${since}. A review runs at ${MIN_SENTENCES} sentences or ${MIN_PROBLEMS} problems.`,
+      text: `Waiting for more: ${sentences} sentence(s) and ${problems} problem(s) since ${since}. A review runs at ${MIN_SENTENCES} sentences, ${MIN_PROBLEMS} problems, or after a nonempty sample waits 24 hours.`,
     };
+  }
 
   const projects = await deps.api.request<Project[]>('/api/projects');
   const home = projects.find((p) => p.name.trim().toLowerCase() === 'lucidity') ?? null;
