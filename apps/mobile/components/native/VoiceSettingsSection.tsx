@@ -232,7 +232,7 @@ export function VoiceSettingsSection({ accent }: { accent: string }) {
 
   return (
     <>
-      <Section title="Lucid button" footer={<Text>Start with Fast mode, then continue on your computer when more thinking is needed. Long-press for Chat. Turn this off to return to manual mode selection.</Text>}>
+      <Section title="Lucid button" footer={<Text>Start with Quick actions, then continue on your computer when more thinking is needed. Long-press for Chat. Turn this off to return to manual mode selection.</Text>}>
         <Toggle label="Automatic handoff trial" isOn={trial} onIsOnChange={setTrial} />
       </Section>
       <Section

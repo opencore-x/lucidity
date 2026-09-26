@@ -1,6 +1,6 @@
-# Fast mode: what you can say
+# Quick actions: what you can say
 
-Fast mode is the quick-action side of the Lucid button: say one instruction and the app carries it out, with Undo. This page lists what it understands today, where each kind of instruction is read, and the traps that cost time while building it. Read it before adding a phrase, so nothing here gets rediscovered.
+Quick actions (previously Fast mode) is the command side of the Lucid button: say one instruction and the app carries it out, with Undo. This page lists what it understands today, where each kind of instruction is read, and the traps that cost time while building it. Read it before adding a phrase, so nothing here gets rediscovered.
 
 Tapping the lightning button opens the pill and starts the microphone automatically, including
 when reopening it. No second tap is needed. The pill shows “Getting ready…” during microphone
@@ -11,7 +11,7 @@ Most instructions never leave the phone. `packages/shared/src/commandLocal.ts` r
 
 Every instruction is recorded in `command_events` for accounts with a `smart_capture` grant, and read back with the MCP tool `get_command_events` or `pnpm fastmode:log --since 6h`. The daemon's Fast mode review reads the same rows. The examples below that carry a date came from that log; see "Reading the log" at the end.
 
-The [automatic handoff trial](fast-agent-trial.md) starts each new button interaction in Fast mode. When Jev returns `lucid`, the request continues with the computer's Chat agent and the pill names that agent. Follow-ups stay in Chat until the pill closes. Long-press the navigation button to enter Chat directly. Enable or disable **Automatic handoff trial** in Voice settings; development builds start with it enabled, release builds require opting in.
+The [automatic handoff trial](fast-agent-trial.md) starts each new button interaction in Quick actions. When Jev returns `lucid`, the request continues with the computer's Chat agent and the pill names that agent. Follow-ups stay in Chat until the pill closes. Long-press the navigation button to enter Chat directly. Enable or disable **Automatic handoff trial** in Voice settings; development builds start with it enabled, release builds require opting in.
 
 ## Going places
 
@@ -118,7 +118,7 @@ A new edit touches, in order: the pattern and its test in `commandLocal.ts` and 
 
 ## Trying it in the simulator
 
-The simulator can't run speech recognition, so type: long-press the Speak button on the pill, type into the "Fast mode" prompt and tap Go. Use your own Metro on a spare port with `-RCT_jsLocation` (see CLAUDE.md), never 8090. Sign in with `apps/mobile/scripts/dev-signin.sh`; in a Conductor worktree run it with `NODE_PATH` pointing at `node_modules/.pnpm/dotenv@*/node_modules`, or it fails without printing anything. An account with no paired computer and no grant is enough for everything the phone does, and records nothing in `command_events`.
+The simulator can't run speech recognition, so type: long-press the Speak button on the pill, type into the "Quick actions" prompt and tap Go. Use your own Metro on a spare port with `-RCT_jsLocation` (see CLAUDE.md), never 8090. Sign in with `apps/mobile/scripts/dev-signin.sh`; in a Conductor worktree run it with `NODE_PATH` pointing at `node_modules/.pnpm/dotenv@*/node_modules`, or it fails without printing anything. An account with no paired computer and no grant is enough for everything the phone does, and records nothing in `command_events`.
 
 ## Reading the log
 

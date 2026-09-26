@@ -246,3 +246,9 @@ I merged [#392](https://github.com/opencore-x/lucidity/pull/392) into main with 
 I retargeted [#394](https://github.com/opencore-x/lucidity/pull/394) to main before merging its base, then brought the merged foundations into the recurrence branch without conflicts. Before the recurrence merge, the combined tree passed 359 mobile tests, API/web/mobile typechecks, shared/database/MCP builds and mobile lint with 0 errors/105 warnings. The database migrations are unchanged from the 314-test API validation above. GitHub reports no PR checks, so these are local validation results. The merge keeps the original commits; no squash.
 
 APNs credentials and successful physical reminder delivery/tap verification remain pending after the code merge. Server sending stays disabled by default. I have not run a production migration or published a mobile build as part of this merge.
+
+## Remaining work after merge (27 September)
+
+PRs #392 and #394 are merged with their individual commits preserved. The other workspace merged #395; I brought main at `9fb4c02e` into this workspace before continuing. I will keep the remaining changes in focused commits: the chosen Quick actions label, deterministic recurring-reminder parsing, command execution and Undo, then rollout receipts. Calendar and the missing voice-task investigation remain deferred.
+
+The selected public name is Quick actions. The first change updates the prompt, accessibility labels and both Voice settings footers while retaining existing stored mode values and review-job identifiers. Next I will make “remind me the day before at 10pm” save a calendar-day rule on a repeating task, verify deployed migrations/API and refresh the installed MCP integration. APNs credentials, a new closed-app delivery/tap check, a compatible beta update and applying the birthday rule remain rollout work.
