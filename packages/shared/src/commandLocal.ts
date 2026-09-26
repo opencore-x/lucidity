@@ -323,7 +323,7 @@ const ADD_LEAD = new RegExp(
  * still left to Jev.
  */
 const ADD_OPENER = /^(?:(?:so|ok|okay|alright|right)\s+)?(?:let'?s|let us|go ahead and|i(?:'d| would)? like(?: you)? to|i want(?: you)? to|i need you to|i wanna|please)\s+/i;
-const NOT_A_TASK = /^(?:add|create|make|new|set up)\s+(?:(?:a|an)\s+)?(?:new\s+)?(?:project|milestone|note|habit|journal)\b/i;
+const NOT_A_TASK = /^(?:add|create|make|new|set up)\s+(?:(?:a|an)\s+)?(?:new\s+)?(?:project|milestone|note|habit|journal|comment|sub[\s-]?tasks?)\b/i;
 
 /**
  * The words of a new task when the instruction is certainly one ("add buy milk tomorrow" gives
@@ -394,9 +394,13 @@ export type TaskEdit =
   | { kind: 'status'; status: 'complete' | 'reopen' | 'start' }
   | { kind: 'delete' }
   /** Out of the task sheet. */
-  | { kind: 'close' };
+  | { kind: 'close' }
+  /** Empty text: nothing was said after "add a comment", so ask what it should say. */
+  | { kind: 'comment'; text: string }
+  /** No titles: ask for one. */
+  | { kind: 'subtasks'; titles: string[] };
 
-const THIS = '(?:it|this|this task|that|the task|this one)';
+const THIS = '(?:this task|this one|the task|it|this|that)';
 const CLEAR_DUE = new RegExp(`^(?:remove|clear|delete|drop|take off|get rid of)(?: ${THIS}s?)? (?:the |its )?(?:due date|deadline|date)$`);
 const DELETE_THIS = new RegExp(`^(?:delete|remove|trash|bin|get rid of) ${THIS}$`);
 // "Close the task" said over an open sheet means the sheet: it completed a task on 2026-09-26.
@@ -410,12 +414,37 @@ const DUE_THIS = new RegExp(
 );
 
 /**
+ * Where the words of a comment or subtask begin, read from what was said rather than folded, so
+ * they keep their capitals and punctuation: "saying", "that", a colon, or nothing at all.
+ */
+const ON_THIS = String.raw`(?:\s+(?:on|to|for|under|in)\s+${THIS})?`;
+const SAYING = String.raw`(?:\s*[:,\-–]\s*|\s+(?:saying|that says|which says|says|reading|that reads|that)\b[\s:,]*|\s+|$)`;
+const COMMENT = new RegExp(String.raw`^(?:(?:add|leave|post|write|put|make|drop)\s+(?:a\s+|an\s+)?(?:new\s+|quick\s+)?comment|comment)${ON_THIS}${SAYING}(.*)$`, 'i');
+const SUBTASK = new RegExp(String.raw`^(?:(?:add|create|make|new|put)\s+)?(?:a\s+|an\s+|some\s+)?(?:new\s+)?sub[\s-]?task(s)?${ON_THIS}(?:\s*[:,\-–]\s*|\s+(?:called|named|saying|titled|to)\b[\s:,]*|\s+|$)(.*)$`, 'i');
+
+/** Said words as a title or a comment: trimmed, with a capital first letter. */
+function spoken(words: string): string {
+  const t = words.replace(/^[\s,;:\-–]+|[\s,;:\-–]+$/g, '');
+  return t ? t[0]!.toUpperCase() + t.slice(1) : '';
+}
+
+/**
  * What an instruction changes about the task that's open, when it doesn't name another one. Null
  * when it isn't one of these, or names a project that doesn't exist; that goes to Jev as before.
  * Dates come back as words for the caller to read (`due` with empty words: "add a due date").
  */
 export function taskEdit(text: string, projects: readonly LocalCommandTarget[]): TaskEdit | null {
-  const said = fold(normalizeInstruction(text)).replace(TRAILING, '').trim();
+  const raw = normalizeInstruction(text);
+  const comment = COMMENT.exec(raw);
+  if (comment) return { kind: 'comment', text: spoken(comment[1] ?? '') };
+  const subtask = SUBTASK.exec(raw);
+  if (subtask) {
+    // "add subtasks pack, book flights and call the hotel" is three; a single subtask keeps its "and".
+    const words = subtask[2] ?? '';
+    const titles = (subtask[1] ? words.split(/\s*,\s*(?:and\s+)?|\s+and\s+/i) : [words]).map(spoken).filter(Boolean);
+    return { kind: 'subtasks', titles: titles.slice(0, 10) };
+  }
+  const said = fold(raw).replace(TRAILING, '').trim();
   if (CLEAR_DUE.test(said)) return { kind: 'clearDue' };
   if (DELETE_THIS.test(said)) return { kind: 'delete' };
   if (CLOSE_THIS.test(said)) return { kind: 'close' };
@@ -440,3 +469,22 @@ export function taskEdit(text: string, projects: readonly LocalCommandTarget[]):
   if (due) return { kind: 'due', words: (due[1] ?? '').trim() };
   return null;
 }
+
+/** A question Fast mode asked about a task ("What should the comment say?"), answered next. */
+export type TaskEditQuestion = 'due' | 'comment' | 'subtask';
+
+/** The next words, read as the answer to `question` rather than as an instruction. */
+export function answerTo(question: TaskEditQuestion, text: string): TaskEdit {
+  const words = normalizeInstruction(text);
+  switch (question) {
+    case 'due': return { kind: 'due', words };
+    case 'comment': return { kind: 'comment', text: spoken(words) };
+    case 'subtask': return { kind: 'subtasks', titles: [spoken(words)] };
+  }
+}
+
+/**
+ * Edits that only mean something for one task and that Jev can't carry out. With no task open
+ * they must not go to Jev, which reads "add a comment ..." as a new task called "Comment ...".
+ */
+export const OPEN_TASK_ONLY: readonly TaskEdit['kind'][] = ['close', 'comment', 'subtasks'];

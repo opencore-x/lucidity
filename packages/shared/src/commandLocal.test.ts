@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addedTaskWords, describeLocalStep, isDismissal, ordinalReference, organizationFor, pickByOrdinal, planLocally, resolveLocalCommand, spokenProject, taskEdit, type LocalCommandContext } from './commandLocal.js';
+import { addedTaskWords, answerTo, describeLocalStep, isDismissal, ordinalReference, organizationFor, pickByOrdinal, planLocally, resolveLocalCommand, spokenProject, taskEdit, type LocalCommandContext } from './commandLocal.js';
 
 const context: LocalCommandContext = {
   projects: [
@@ -224,4 +224,26 @@ test('a position said on its own, for picking among choices', () => {
   assert.equal(ordinalReference('the second task is done'), null);
   assert.equal(ordinalReference('first thing tomorrow call mom'), null);
   assert.deepEqual(pickByOrdinal(['a', 'b', 'c'].map((id) => ({ id })), { position: 'last' }), { id: 'c' });
+});
+
+test('comments and subtasks on the open task, in the words they were said', () => {
+  for (const [said, edit] of [
+    ['Add a comment that', { kind: 'comment', text: '' }],
+    ['add a comment saying the plumber comes at 5', { kind: 'comment', text: 'The plumber comes at 5' }],
+    ['Comment: looks good to me.', { kind: 'comment', text: 'Looks good to me' }],
+    ['leave a comment on this task, ask Ravi about the invoice', { kind: 'comment', text: 'Ask Ravi about the invoice' }],
+    ['add a subtask call the hotel', { kind: 'subtasks', titles: ['Call the hotel'] }],
+    ['add a subtask to call the bank', { kind: 'subtasks', titles: ['Call the bank'] }],
+    ['add a sub task to this: buy socks and a belt', { kind: 'subtasks', titles: ['Buy socks and a belt'] }],
+    ['add subtasks pack, book flights and call the hotel', { kind: 'subtasks', titles: ['Pack', 'Book flights', 'Call the hotel'] }],
+    ['add a subtask', { kind: 'subtasks', titles: [] }],
+  ] as const) assert.deepEqual(taskEdit(said, []), edit, said);
+  assert.deepEqual(answerTo('comment', 'the plumber is coming.'), { kind: 'comment', text: 'The plumber is coming' });
+  assert.deepEqual(answerTo('subtask', 'pack the charger'), { kind: 'subtasks', titles: ['Pack the charger'] });
+  assert.equal(taskEdit('add buy milk', []), null);
+});
+
+test('a comment or subtask is never read as a new task', () => {
+  for (const said of ['Add a comment that', 'add a comment saying hello', 'add a subtask call the hotel', 'add subtasks pack and go'])
+    assert.equal(addedTaskWords(said), null, said);
 });

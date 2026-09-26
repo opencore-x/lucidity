@@ -3,7 +3,9 @@ import { usePathname, useRouter, type Href } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   COMMAND_DESTINATIONS,
+  OPEN_TASK_ONLY,
   addedTaskWords,
+  answerTo,
   describeLocalStep,
   taskEdit,
   normalizeInstruction,
@@ -23,6 +25,8 @@ import {
   type Organization,
   type Project,
   type Task,
+  type TaskEdit,
+  type TaskEditQuestion,
 } from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
 import { commandEventsApi } from '@/api/commandEvents';
@@ -34,6 +38,7 @@ import { tasksApi } from '@/api/tasks';
 import { findTask } from '@/hooks/taskCache';
 import { useCommandOrganizationStore, useCommandScreenStore } from '@/hooks/useCommandScreen';
 import { useTeamsStore } from '@/stores/teamsStore';
+import { useCreateComment, useDeleteComment } from '@/hooks/useComments';
 import { useCreateProject, useDeleteProject } from '@/hooks/useProjects';
 import { useCreateTask, useDeleteTask, useToggleTask, useUpdateTask } from '@/hooks/useTasks';
 import { useUndoableDeleteTask } from '@/hooks/useUndoableDeleteTask';
@@ -69,6 +74,12 @@ type Heard = { heard: string; readBy: 'phone' | 'jev' };
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 /** After "add a new task" asks what the task should say, how long the next words count as the answer. */
 const TITLE_WINDOW_MS = 120_000;
+/** What Fast mode asks when an edit leaves out its detail, and the step recorded for the review. */
+const QUESTIONS: Record<TaskEditQuestion, { ask: string; did: CommandExecutableStep['kind'] }> = {
+  due: { ask: 'When is it due?', did: 'reschedule' },
+  comment: { ask: 'What should the comment say?', did: 'comment' },
+  subtask: { ask: 'What should the subtask say?', did: 'add_subtasks' },
+};
 /** How long a delete is held back so Undo can bring the task back. As long as the pill stays up. */
 const DELETE_UNDO_MS = 120_000;
 
@@ -127,6 +138,8 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
   const createProject = useCreateProject();
   const { deleteTask: deleteLater } = useUndoableDeleteTask();
   const deleteProject = useDeleteProject();
+  const createComment = useCreateComment();
+  const deleteComment = useDeleteComment();
 
   const [state, setState] = React.useState<ActState>({ status: 'idle', canUndo: false });
   const runId = React.useRef(0);
@@ -226,18 +239,16 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
     };
   }, [localContext]);
   /**
-   * A change to the task that's open, said without naming it ("make it due Friday", "move it to
-   * Lucidity", "mark it done"), carried out on the phone. `dueOnly` reads the words as the answer
-   * to "When is it due?". Null when it isn't one; that goes on as usual, with the open task as "it".
+   * A change to one task, said without naming it ("make it due Friday", "move it to Lucidity",
+   * "add a comment saying ..."), as the step that carries it out on the phone. `ask` when a detail
+   * is missing ("add a comment"): the next words are the answer. Null when it can't be done here.
    */
-  const editOpenTask = React.useCallback(
-    (text: string, task: Task, dueOnly: boolean): { step: CommandExecutableStep; reply?: string } | { ask: string } | null => {
-      const edit = dueOnly ? ({ kind: 'due', words: normalizeInstruction(text) } as const) : taskEdit(text, taskProjects());
-      if (!edit) return null;
+  const stepForEdit = React.useCallback(
+    (edit: TaskEdit, task: Task): { step: CommandExecutableStep; reply?: string } | { ask: TaskEditQuestion } | null => {
       const ref = { id: task.id, title: task.title };
       switch (edit.kind) {
         case 'due': {
-          if (!edit.words) return { ask: 'When is it due?' };
+          if (!edit.words) return { ask: 'due' };
           const due = readSpokenDue(edit.words);
           if (!due) return null;
           return {
@@ -261,12 +272,24 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           return { step: { kind: 'delete', task: ref } };
         case 'close':
           return { step: { kind: 'back' }, reply: `Closed “${task.title}”.` };
+        case 'comment':
+          return edit.text ? { step: { kind: 'comment', task: ref, text: edit.text } } : { ask: 'comment' };
+        case 'subtasks':
+          return edit.titles.length ? { step: { kind: 'add_subtasks', task: ref, titles: edit.titles } } : { ask: 'subtask' };
       }
     },
-    [taskProjects]
+    []
   );
-  /** Set when "add a due date" asked when; the next words are the answer, for that task. */
-  const dueFor = React.useRef<{ task: Task; until: number } | null>(null);
+  /** Set when a question was asked about a task ("When is it due?"); the next words answer it. */
+  const awaiting = React.useRef<{ task: Task; question: TaskEditQuestion; until: number } | null>(null);
+  /**
+   * Tasks Fast mode acted on lately, newest first, for "Which task?" when an edit that needs one
+   * is said with no task open.
+   */
+  const recentTasks = React.useCallback(
+    () => recent.current.map((id) => findTask(queryClient, id)).filter((t): t is Task => !!t).slice(0, 3),
+    [queryClient]
+  );
 
   /** Set when "add a new task" asked what the task should say; the next words are the answer. */
   const titleUntil = React.useRef(0);
@@ -430,11 +453,40 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           await updateTask.mutateAsync({ id: task.id, data: { projectId: step.projectId } });
           return { touched: [task.id], undo: () => updateTask.mutateAsync({ id: task.id, data: { projectId: task.projectId ?? null } }) };
         }
+        case 'comment': {
+          const comment = await createComment.mutateAsync({ taskId: step.task.id, content: step.text });
+          return {
+            touched: [step.task.id],
+            undo: () => deleteComment.mutateAsync({ taskId: step.task.id, commentId: comment.id }),
+          };
+        }
+        case 'add_subtasks': {
+          // Filed as the sheet's Add Subtask files one, with the words heard kept for the review.
+          const parent = await loadTask(step.task.id);
+          const made: Task[] = [];
+          for (const title of step.titles) {
+            made.push(await createTask.mutateAsync({
+              title,
+              projectId: parent.projectId,
+              parentTaskId: parent.id,
+              status: 'pending',
+              priority: 500,
+              captureContext: {
+                capturedAt: new Date().toISOString(),
+                timeZone: timeZone(),
+                source: 'app',
+                analyze: false,
+                ...(heard ? { heard: heard.heard.slice(0, 500), readBy: heard.readBy } : {}),
+              },
+            } as Parameters<typeof createTask.mutateAsync>[0]));
+          }
+          return { touched: [parent.id], undo: () => Promise.all(made.map((t) => deleteTask.mutateAsync(t.id))) };
+        }
         case 'list':
           return { touched: step.tasks.slice(0, 3).map((t) => t.id) };
       }
     },
-    [router, queryClient, onOpenTask, loadTask, createTask, deleteTask, deleteLater, createProject, deleteProject, toggleTask, updateTask]
+    [router, queryClient, onOpenTask, loadTask, createTask, deleteTask, deleteLater, createProject, deleteProject, toggleTask, updateTask, createComment, deleteComment]
   );
 
   /** A step that changes the screen is only done once the new screen has published its rows. */
@@ -472,20 +524,35 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         // The task open in its sheet, if any: what "it" and "this" mean.
         const sheet = useSheetStore.getState();
         const open = sheet.isPresented ? sheet.currentTask() : null;
-        const asked = dueFor.current && Date.now() < dueFor.current.until ? dueFor.current.task : null;
-        dueFor.current = null;
-        const edited = asked ? editOpenTask(text, asked, true) : !isTitle && open ? editOpenTask(text, open, false) : null;
-        // With no sheet up, Jev would read "close the task" as completing whichever one it can find.
-        if (!open && !asked && !isTitle && taskEdit(text, [])?.kind === 'close') {
-          note(heard, 'phone', 'unclear', { did: 'back', reply: 'No task is open.', ms: Date.now() - started });
-          setState({ status: 'done', reply: 'No task is open.', canUndo: undos.current.length > 0 });
+        const answering = awaiting.current && Date.now() < awaiting.current.until ? awaiting.current : null;
+        awaiting.current = null;
+        const edit = answering ? answerTo(answering.question, text) : isTitle ? null : taskEdit(text, taskProjects());
+        const target = answering?.task ?? open;
+        const edited = edit && target ? stepForEdit(edit, target) : null;
+        // An edit only the phone can make, with no task open to make it to. Jev would read "close the
+        // task" as completing one, and "add a comment ..." as a new task, so offer the tasks just
+        // acted on instead.
+        if (edit && !target && OPEN_TASK_ONLY.includes(edit.kind)) {
+          const options = edit.kind === 'close' ? [] : recentTasks().flatMap((t) => {
+            const made = stepForEdit(edit, t);
+            return made && 'step' in made ? [{ label: t.title, step: made.step }] : [];
+          });
+          const reply = edit.kind === 'close' ? 'No task is open.' : options.length ? 'Which task?' : 'Open the task first, then say that again.';
+          const step: CommandStep | undefined = options.length ? { kind: 'clarify', question: reply, options } : undefined;
+          note(heard, 'phone', options.length ? 'clarify' : 'unclear', {
+            did: edit.kind, reply, ms: Date.now() - started,
+            ...(options.length ? { detail: options.map((o) => o.label).join(' | ').slice(0, 2000) } : {}),
+          });
+          pending.current = queue;
+          setState({ status: 'done', reply, step, canUndo: undos.current.length > 0 });
           return;
         }
         if (edited && 'ask' in edited) {
-          note(heard, 'phone', 'asked', { did: 'reschedule', reply: edited.ask, ms: Date.now() - started });
-          dueFor.current = { task: open!, until: Date.now() + TITLE_WINDOW_MS };
+          const { ask, did } = QUESTIONS[edited.ask];
+          note(heard, 'phone', 'asked', { did, reply: ask, ms: Date.now() - started });
+          awaiting.current = { task: target!, question: edited.ask, until: Date.now() + TITLE_WINDOW_MS };
           pending.current = queue;
-          setState({ status: 'done', reply: edited.ask, canUndo: undos.current.length > 0 });
+          setState({ status: 'done', reply: ask, canUndo: undos.current.length > 0 });
           return;
         }
         const local = edited || isTitle ? null : planLocally(text, localContext(), isSingle);
@@ -573,7 +640,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       pending.current = [];
       setState({ status: 'done', reply: lastReply, step: lastStep, canUndo: undos.current.length > 0 });
     },
-    [execute, arrive, localContext, addLocally, completeNewTask, inOrganization, editOpenTask, note]
+    [execute, arrive, localContext, addLocally, completeNewTask, inOrganization, stepForEdit, recentTasks, taskProjects, note]
   );
 
   /** Carry out one of the options offered, then whatever came after it. */
@@ -687,6 +754,11 @@ function describe(step: CommandExecutableStep): string {
     case 'delete': return `Deleted “${step.task.title}”.`;
     case 'reschedule': return step.dueLabel ? `“${step.task.title}” is now due ${step.dueLabel}.` : `Cleared the due date on “${step.task.title}”.`;
     case 'move': return `Moved “${step.task.title}” to ${step.projectName ?? 'the Inbox'}.`;
+    case 'comment': return `Commented on “${step.task.title}”.`;
+    case 'add_subtasks':
+      return step.titles.length === 1
+        ? `Added the subtask “${step.titles[0]}” to “${step.task.title}”.`
+        : `Added ${step.titles.length} subtasks to “${step.task.title}”.`;
     case 'list': return step.title;
   }
 }
