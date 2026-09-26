@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addedTaskWords, answerTo, describeLocalStep, isDismissal, ordinalReference, organizationFor, pickByOrdinal, planLocally, resolveLocalCommand, spokenProject, taskEdit, type LocalCommandContext } from './commandLocal.js';
+import { addedTaskWords, answerTo, describeLocalStep, isDismissal, ordinalReference, organizationFor, phoneOnlyEdit, pickByOrdinal, planLocally, priorityLabel, resolveLocalCommand, spokenProject, taskEdit, type LocalCommandContext } from './commandLocal.js';
 
 const context: LocalCommandContext = {
   projects: [
@@ -268,4 +268,30 @@ test('the title and description of the open task', () => {
   assert.deepEqual(answerTo('newDescription', 'meet at gate 2'), { kind: 'describe', text: 'Meet at gate 2', mode: 'set' });
   assert.equal(taskEdit('call mom', []), null, 'a call, not a rename');
   assert.equal(addedTaskWords('Add a description Segovia one day Bharat train'), null, 'said to Fast mode on 2026-09-25');
+});
+
+test('status and priority of the open task', () => {
+  for (const [said, edit] of [
+    ['mark it blocked', { kind: 'status', status: 'blocked' }],
+    ["it's blocked", { kind: 'status', status: 'blocked' }],
+    ['put it on hold', { kind: 'status', status: 'deferred' }],
+    ['defer this task', { kind: 'status', status: 'deferred' }],
+    ['unblock it', { kind: 'status', status: 'pending' }],
+    ['mark it as not started', { kind: 'status', status: 'pending' }],
+    ['make it high priority', { kind: 'priority', priority: 200 }],
+    ['mark it urgent', { kind: 'priority', priority: 100 }],
+    ['give it top priority', { kind: 'priority', priority: 100 }],
+    ['set the priority to 300', { kind: 'priority', priority: 300 }],
+    ['set priority to low', { kind: 'priority', priority: 800 }],
+    ['priority 3', { kind: 'priority', priority: 300 }],
+    ['high priority', { kind: 'priority', priority: 200 }],
+    ["It's low priority.", { kind: 'priority', priority: 800 }],
+    ['set it to priority seven', { kind: 'priority', priority: 700 }],
+  ] as const) assert.deepEqual(taskEdit(said, []), edit, said);
+  for (const said of ['make it 5', 'priority 5000', 'mark it done'])
+    assert.notEqual(taskEdit(said, [])?.kind, 'priority', said);
+  assert.equal(phoneOnlyEdit({ kind: 'status', status: 'blocked' }), true);
+  assert.equal(phoneOnlyEdit({ kind: 'status', status: 'complete' }), false, 'Jev completes a named task');
+  assert.equal(priorityLabel(200), 'high priority');
+  assert.equal(priorityLabel(300), 'priority 300');
 });

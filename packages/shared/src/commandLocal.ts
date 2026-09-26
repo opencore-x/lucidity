@@ -391,7 +391,8 @@ export type TaskEdit =
   | { kind: 'due'; words: string }
   | { kind: 'clearDue' }
   | { kind: 'move'; projectId: string | null; projectName: string | null }
-  | { kind: 'status'; status: 'complete' | 'reopen' | 'start' }
+  | { kind: 'status'; status: 'complete' | 'reopen' | 'start' | 'blocked' | 'deferred' | 'pending' }
+  | { kind: 'priority'; priority: number }
   | { kind: 'delete' }
   /** Out of the task sheet. */
   | { kind: 'close' }
@@ -416,6 +417,39 @@ const CLOSE_THIS = new RegExp(`^(?:close|dismiss|hide|shut) (?:${THIS}|the sheet
 const COMPLETE_THIS = new RegExp(`^(?:(?:complete|finish|tick off) ${THIS}|tick ${THIS} off|(?:mark|set) ${THIS} (?:as )?(?:done|complete|completed|finished)|(?:its|this is|thats) done)$`);
 const REOPEN_THIS = new RegExp(`^(?:reopen(?: ${THIS})?|(?:mark|set) ${THIS} (?:as )?(?:not done|incomplete|open|undone))$`);
 const START_THIS = new RegExp(`^(?:(?:start|begin)(?: working on)? ${THIS}|(?:mark|set) ${THIS} (?:as )?(?:in progress|started))$`);
+const BLOCKED_THIS = new RegExp(`^(?:(?:mark|set|flag) ${THIS} (?:as )?blocked|block ${THIS}|(?:${THIS} is|its) blocked)$`);
+const DEFERRED_THIS = new RegExp(`^(?:defer ${THIS}|(?:mark|set) ${THIS} (?:as )?deferred|put ${THIS} on hold|(?:${THIS} is|its) (?:deferred|on hold))$`);
+const PENDING_THIS = new RegExp(`^(?:unblock ${THIS}|(?:mark|set) ${THIS} (?:as )?(?:pending|not started|to do|todo)|(?:stop working on|pause) ${THIS}|take ${THIS} off hold)$`);
+
+/**
+ * Priority by name, on the task sheet's slider: 100 to 1000 in steps of 100, lower first. Nothing
+ * else in the app names these levels; the numbers are where each word lands on that slider.
+ */
+const PRIORITY_LEVELS: Record<string, number> = {
+  urgent: 100, critical: 100, highest: 100, top: 100, 'very high': 100,
+  high: 200, important: 200,
+  medium: 500, normal: 500, default: 500, average: 500,
+  low: 800,
+  lowest: 1000, 'very low': 1000,
+};
+const LEVEL_WORDS = Object.keys(PRIORITY_LEVELS).sort((a, b) => b.length - a.length).join('|');
+const LEVEL_NUMBER = '\\d{1,4}|one|two|three|four|five|six|seven|eight|nine|ten';
+const PRIORITY_THIS = [
+  // A number needs the word "priority" next to it: "make it 5" could be a time.
+  new RegExp(`^(?:set|change|make|update|put|give ${THIS})(?: the| its| a)? priority(?: of ${THIS})?(?: to| at| as| of)? (${LEVEL_WORDS}|${LEVEL_NUMBER})$`),
+  new RegExp(`^(?:make|mark|set|flag|put|give) ${THIS} (?:to |as |at )?(?:a |an )?(?:(${LEVEL_WORDS})(?: priority)?|(${LEVEL_NUMBER}) priority|priority (${LEVEL_WORDS}|${LEVEL_NUMBER}))$`),
+  new RegExp(`^(?:${THIS} is|its) (?:a |an )?(?:(${LEVEL_WORDS})(?: priority)?|(${LEVEL_NUMBER}) priority)$`),
+  new RegExp(`^(?:a |an )?(?:(${LEVEL_WORDS}|${LEVEL_NUMBER}) priority|priority (${LEVEL_WORDS}|${LEVEL_NUMBER}))$`),
+];
+/** 1 to 10 are steps of the slider ("priority 3" is 300); larger numbers are the value itself. */
+function priorityOf(said: string): number | null {
+  const level = PRIORITY_LEVELS[said];
+  if (level) return level;
+  const n = ORDINAL_WORDS[said] ?? parseInt(said, 10);
+  if (!Number.isFinite(n) || n < 1) return null;
+  const value = n <= 10 ? n * 100 : n;
+  return value <= 1000 ? value : null;
+}
 const MOVE_THIS = new RegExp(`^(?:move|add|put|file|send|shift)(?: ${THIS})? (?:to|into|in|under) (?:the |my )?(?:projects? )?(.+)$`);
 const DUE_THIS = new RegExp(
   `^(?:(?:add|set|put|give ${THIS}|change|update|make)(?: a| the| its)? (?:due date|deadline|due|date)|(?:make|set) ${THIS} due|(?:its|this is|make it|it is) due|due|reschedule(?: ${THIS})?|postpone(?: ${THIS})?|(?:move|push|shift) ${THIS}(?: back)?)(?: (?:to|for|as|on|by|till|until|at))?(?: (.+))?$`,
@@ -475,6 +509,15 @@ export function taskEdit(text: string, projects: readonly LocalCommandTarget[]):
   if (COMPLETE_THIS.test(said)) return { kind: 'status', status: 'complete' };
   if (REOPEN_THIS.test(said)) return { kind: 'status', status: 'reopen' };
   if (START_THIS.test(said)) return { kind: 'status', status: 'start' };
+  if (BLOCKED_THIS.test(said)) return { kind: 'status', status: 'blocked' };
+  if (DEFERRED_THIS.test(said)) return { kind: 'status', status: 'deferred' };
+  if (PENDING_THIS.test(said)) return { kind: 'status', status: 'pending' };
+  for (const form of PRIORITY_THIS) {
+    const m = form.exec(said);
+    const words = m?.slice(1).find(Boolean);
+    const priority = words ? priorityOf(words) : null;
+    if (priority) return { kind: 'priority', priority };
+  }
   // "move it to Lucidity" is a project, "move it to tomorrow" a date: a project name decides.
   const move = MOVE_THIS.exec(said);
   if (move) {
@@ -511,7 +554,16 @@ export function answerTo(question: TaskEditQuestion, text: string): TaskEdit {
 }
 
 /**
- * Edits that only mean something for one task and that Jev can't carry out. With no task open
- * they must not go to Jev, which reads "add a comment ..." as a new task called "Comment ...".
+ * Edits Jev can't carry out, so only the phone can, and only to a task it knows. With no task
+ * open they must not go to Jev, which reads "add a comment ..." as a new task called "Comment ...".
  */
-export const OPEN_TASK_ONLY: readonly TaskEdit['kind'][] = ['close', 'comment', 'subtasks', 'rename', 'describe', 'clearDescription'];
+export function phoneOnlyEdit(edit: TaskEdit): boolean {
+  if (edit.kind === 'status') return ['blocked', 'deferred', 'pending'].includes(edit.status);
+  return !['due', 'clearDue', 'move', 'delete'].includes(edit.kind);
+}
+
+/** How a priority reads in a reply: "high priority", or "priority 300" between the named levels. */
+export function priorityLabel(priority: number): string {
+  const names: Record<number, string> = { 100: 'top priority', 200: 'high priority', 500: 'normal priority', 800: 'low priority', 1000: 'lowest priority' };
+  return names[priority] ?? `priority ${priority}`;
+}

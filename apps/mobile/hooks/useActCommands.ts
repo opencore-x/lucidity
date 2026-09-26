@@ -3,7 +3,6 @@ import { usePathname, useRouter, type Href } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   COMMAND_DESTINATIONS,
-  OPEN_TASK_ONLY,
   addedTaskWords,
   answerTo,
   describeLocalStep,
@@ -11,8 +10,10 @@ import {
   normalizeInstruction,
   ordinalReference,
   organizationFor,
+  phoneOnlyEdit,
   pickByOrdinal,
   planLocally,
+  priorityLabel,
   repairNames,
   proposeClauses,
   type CommandDestination,
@@ -270,7 +271,11 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         case 'move':
           return { step: { kind: 'move', task: ref, projectId: edit.projectId, projectName: edit.projectName } };
         case 'status':
+          if (edit.status === 'blocked' || edit.status === 'deferred' || edit.status === 'pending')
+            return { step: { kind: 'set_status', task: ref, status: edit.status } };
           return { step: { kind: edit.status, task: ref } };
+        case 'priority':
+          return { step: { kind: 'priority', task: ref, priority: edit.priority } };
         case 'delete':
           return { step: { kind: 'delete', task: ref } };
         case 'close':
@@ -499,6 +504,16 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           await updateTask.mutateAsync({ id: task.id, data: { title: step.title } });
           return { touched: [task.id], undo: () => updateTask.mutateAsync({ id: task.id, data: { title: task.title } }) };
         }
+        case 'set_status': {
+          const task = await loadTask(step.task.id);
+          await updateTask.mutateAsync({ id: task.id, data: { status: step.status } });
+          return { touched: [task.id], undo: () => updateTask.mutateAsync({ id: task.id, data: { status: task.status } }) };
+        }
+        case 'priority': {
+          const task = await loadTask(step.task.id);
+          await updateTask.mutateAsync({ id: task.id, data: { priority: step.priority } });
+          return { touched: [task.id], undo: () => updateTask.mutateAsync({ id: task.id, data: { priority: task.priority } }) };
+        }
         case 'describe': {
           const task = await loadTask(step.task.id);
           const before = task.description?.trim() ? task.description : null;
@@ -556,7 +571,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         // An edit only the phone can make, with no task open to make it to. Jev would read "close the
         // task" as completing one, and "add a comment ..." as a new task, so offer the tasks just
         // acted on instead.
-        if (edit && !target && OPEN_TASK_ONLY.includes(edit.kind)) {
+        if (edit && !target && phoneOnlyEdit(edit)) {
           const options = edit.kind === 'close' ? [] : recentTasks().flatMap((t) => {
             const made = stepForEdit(edit, t);
             return made && 'step' in made ? [{ label: t.title, step: made.step }] : [];
@@ -784,6 +799,10 @@ function describe(step: CommandExecutableStep): string {
         ? `Added the subtask “${step.titles[0]}” to “${step.task.title}”.`
         : `Added ${step.titles.length} subtasks to “${step.task.title}”.`;
     case 'rename': return `Renamed “${step.task.title}” to “${step.title}”.`;
+    case 'set_status':
+      if (step.status === 'deferred') return `Deferred “${step.task.title}”.`;
+      return step.status === 'blocked' ? `Marked “${step.task.title}” blocked.` : `Marked “${step.task.title}” pending.`;
+    case 'priority': return `“${step.task.title}” is now ${priorityLabel(step.priority)}.`;
     case 'describe':
       if (!step.description) return `Cleared the description of “${step.task.title}”.`;
       return step.append ? `Added to the description of “${step.task.title}”.` : `Wrote the description of “${step.task.title}”.`;
