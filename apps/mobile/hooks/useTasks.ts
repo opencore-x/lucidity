@@ -267,13 +267,11 @@ export function useReorderTasks() {
  * each want a couple of numbers per project, and both used to load every task to count them.
  */
 export function useProjectTaskCounts() {
-  return useQuery({
-    queryKey: ['taskCounts', 'byProject'],
-    queryFn: async () => {
-      const rows = await tasksApi.countsByProject();
-      return new Map(rows.map((r) => [r.projectId, { total: r.total, completed: r.completed }]));
-    },
-  });
+  return useQuery({ queryKey: ['taskCounts', 'byProject'], queryFn: projectTaskCounts });
+}
+export async function projectTaskCounts() {
+  const rows = await tasksApi.countsByProject();
+  return new Map(rows.map((r) => [r.projectId, { total: r.total, completed: r.completed }]));
 }
 
 /** Server-side task search. Empty query returns nothing without asking. */

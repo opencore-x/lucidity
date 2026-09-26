@@ -5,6 +5,7 @@ import {
   COMMAND_DESTINATIONS,
   addedTaskWords,
   answerTo,
+  choiceBySaying,
   describeLocalStep,
   isTaskEditPhrase,
   namedTarget,
@@ -16,6 +17,7 @@ import {
   pickByOrdinal,
   planLocally,
   priorityLabel,
+  projectEdit,
   repairNames,
   proposeClauses,
   type CommandDestination,
@@ -29,6 +31,7 @@ import {
   type Organization,
   type Project,
   type Task,
+  type ProjectEdit,
   type TaskEdit,
   type TaskEditQuestion,
 } from '@lucidity/shared';
@@ -44,8 +47,8 @@ import { findTask } from '@/hooks/taskCache';
 import { useCommandOrganizationStore, useCommandScreenStore } from '@/hooks/useCommandScreen';
 import { useTeamsStore } from '@/stores/teamsStore';
 import { useCreateComment, useDeleteComment } from '@/hooks/useComments';
-import { useCreateProject, useDeleteProject } from '@/hooks/useProjects';
-import { useCreateTask, useDeleteTask, useToggleTask, useUpdateTask } from '@/hooks/useTasks';
+import { useCreateProject, useDeleteProject, useUpdateProject } from '@/hooks/useProjects';
+import { projectTaskCounts, useCreateTask, useDeleteTask, useToggleTask, useUpdateTask } from '@/hooks/useTasks';
 import { useUndoableDeleteTask } from '@/hooks/useUndoableDeleteTask';
 import { meApi, type Me } from '@/api/social';
 import { PLACE_ROUTES } from '@/lib/placeRoutes';
@@ -177,6 +180,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
   const createProject = useCreateProject();
   const { deleteTask: deleteLater } = useUndoableDeleteTask();
   const deleteProject = useDeleteProject();
+  const updateProject = useUpdateProject();
   const createComment = useCreateComment();
   const deleteComment = useDeleteComment();
 
@@ -365,6 +369,52 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
   );
   /** Set when a question was asked about a task ("When is it due?"); the next words answer it. */
   const awaiting = React.useRef<{ task: Task; question: TaskEditQuestion; until: number } | null>(null);
+  /** Set when "delete a project" asked which; the next words are its name. */
+  const projectAsked = React.useRef<{ verb: 'delete' | 'archive'; until: number } | null>(null);
+  /**
+   * What a change to a whole project becomes. Deleting one deletes all its tasks with no undo, so
+   * it is offered as a choice, with archiving (which can be undone) beside it, as the project
+   * sheet asks before its own delete.
+   */
+  const planProjectChange = React.useCallback(
+    async (change: ProjectEdit): Promise<
+      | { ask: 'delete' | 'archive' }
+      | { problem: string }
+      | { confirm: Extract<CommandStep, { kind: 'clarify' }>; reply: string }
+      | { step: CommandExecutableStep; reply: string }
+    > => {
+      if (!change.project) {
+        if (change.name) return { problem: `There’s no project called “${change.name}”.` };
+        if (change.kind === 'renameProject') return { problem: 'Say which project to rename, or open it first.' };
+        return { ask: change.kind === 'deleteProject' ? 'delete' : 'archive' };
+      }
+      const project = { id: change.project.id, title: change.project.name };
+      if (change.kind === 'renameProject') {
+        const step: CommandExecutableStep = { kind: 'rename_project', project, name: change.to };
+        return { step, reply: describe(step) };
+      }
+      const archive: CommandExecutableStep = { kind: 'archive_project', project };
+      if (change.kind === 'archiveProject') return { step: archive, reply: describe(archive) };
+      const counts = await queryClient
+        .fetchQuery({ queryKey: ['taskCounts', 'byProject'], queryFn: projectTaskCounts, staleTime: 30_000 })
+        .catch(() => null);
+      const total = counts?.get(project.id)?.total;
+      const tasks = total === undefined ? 'all of its tasks' : total === 1 ? 'its one task' : `all ${total} of its tasks`;
+      const question = total === 0 ? `Delete “${project.title}”? It has no tasks.` : `Delete “${project.title}” and ${tasks}? That can’t be undone.`;
+      return {
+        reply: question,
+        confirm: {
+          kind: 'clarify',
+          question,
+          options: [
+            { label: `Delete “${project.title}”`, step: { kind: 'delete_project', project } },
+            { label: 'Archive it instead', step: archive },
+          ],
+        },
+      };
+    },
+    [queryClient]
+  );
 
 
   /** Set when "add a new task" asked what the task should say; the next words are the answer. */
@@ -601,6 +651,20 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           await updateTask.mutateAsync({ id: task.id, data: { priority: step.priority } });
           return { touched: [task.id], undo: () => updateTask.mutateAsync({ id: task.id, data: { priority: task.priority } }) };
         }
+        case 'delete_project': {
+          await deleteProject.mutateAsync(step.project.id);
+          if (pathRef.current.includes(step.project.id) && router.canGoBack()) router.back();
+          return {};
+        }
+        case 'archive_project': {
+          await updateProject.mutateAsync({ id: step.project.id, data: { isArchived: true } });
+          return { undo: () => updateProject.mutateAsync({ id: step.project.id, data: { isArchived: false } }) };
+        }
+        case 'rename_project': {
+          const before = queryClient.getQueryData<Project[]>(['projects'])?.find((p) => p.id === step.project.id)?.name ?? step.project.title;
+          await updateProject.mutateAsync({ id: step.project.id, data: { name: step.name } });
+          return { undo: () => updateProject.mutateAsync({ id: step.project.id, data: { name: before } }) };
+        }
         case 'read': {
           const task = await loadTask(step.task.id);
           return { touched: [task.id], reply: await readOut(task, step.what) };
@@ -641,7 +705,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           return { touched: step.tasks.slice(0, 3).map((t) => t.id) };
       }
     },
-    [router, queryClient, onOpenTask, loadTask, readOut, createTask, deleteTask, deleteLater, createProject, deleteProject, toggleTask, updateTask, createComment, deleteComment]
+    [router, queryClient, onOpenTask, loadTask, readOut, updateProject, createTask, deleteTask, deleteLater, createProject, deleteProject, toggleTask, updateTask, createComment, deleteComment]
   );
 
   /** A step that changes the screen is only done once the new screen has published its rows. */
@@ -681,7 +745,36 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         const open = sheet.isPresented ? sheet.currentTask() : null;
         const answering = awaiting.current && Date.now() < awaiting.current.until ? awaiting.current : null;
         awaiting.current = null;
-        const edit = answering ? answerTo(answering.question, text) : isTitle ? null : taskEdit(text, taskProjects(), context.milestones);
+        // A whole project first: "rename this project to ..." would otherwise rename the open task.
+        const namingProject = projectAsked.current && Date.now() < projectAsked.current.until ? projectAsked.current.verb : null;
+        projectAsked.current = null;
+        const onScreenProject = useCommandScreenStore.getState().screen?.projectId;
+        const projectChange = answering || isTitle ? null : projectEdit(
+          namingProject ? `${namingProject} the project ${text}` : text,
+          context.projects,
+          context.projects.find((p) => p.id === onScreenProject) ?? null
+        );
+        const planned = projectChange ? await planProjectChange(projectChange) : null;
+        if (id !== runId.current) return;
+        if (planned && ('ask' in planned || 'problem' in planned)) {
+          const reply = 'ask' in planned ? 'Which project?' : planned.problem;
+          note(heard, 'phone', 'ask' in planned ? 'asked' : 'unclear', { did: projectChange!.kind, reply, ms: Date.now() - started });
+          if ('ask' in planned) projectAsked.current = { verb: planned.ask, until: Date.now() + TITLE_WINDOW_MS };
+          pending.current = queue;
+          setState({ status: 'done', reply, step: 'problem' in planned ? { kind: 'unclear' } : undefined, canUndo: undos.current.length > 0 });
+          return;
+        }
+        if (planned && 'confirm' in planned) {
+          note(heard, 'phone', 'clarify', {
+            did: projectChange!.kind, reply: planned.reply, ms: Date.now() - started,
+            detail: planned.confirm.options.map((o) => o.label).join(' | '),
+          });
+          pending.current = queue;
+          setState({ status: 'done', reply: planned.reply, step: planned.confirm, canUndo: undos.current.length > 0 });
+          return;
+        }
+        const projectStep = planned;
+        const edit = answering ? answerTo(answering.question, text) : isTitle || projectChange ? null : taskEdit(text, taskProjects(), context.milestones);
         // "Read the description of the first task" with no task open: the first task on screen.
         const counted = !open && edit?.kind === 'read' && edit.position
           ? pickByOrdinal(context.onScreen ?? [], { position: edit.position, kind: 'task' })
@@ -721,8 +814,8 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           setState({ status: 'done', reply: ask, canUndo: undos.current.length > 0 });
           return;
         }
-        const local = edited || isTitle ? null : planLocally(text, localContext(), isSingle);
-        const added = edited || local ? null : addLocally(text, isSingle, isTitle);
+        const local = edited || projectStep || isTitle ? null : planLocally(text, localContext(), isSingle);
+        const added = edited || projectStep || local ? null : addLocally(text, isSingle, isTitle);
         if (added?.ask) {
           if (__DEV__) console.log('[act]', JSON.stringify({ heard: text, via: 'phone', did: 'asked for a title' }));
           note(heard, 'phone', 'asked', { did: 'create_task', reply: 'What should the task say?', ms: Date.now() - started });
@@ -733,6 +826,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         }
         let response: Pick<CommandResponse, 'step' | 'reply' | 'rest'>;
         if (edited) response = { step: edited.step, reply: edited.reply ?? describe(edited.step), rest: [] };
+        else if (projectStep) response = { step: projectStep.step, reply: projectStep.reply, rest: [] };
         else if (local) response = { step: local.step, reply: describeLocalStep(local.step), rest: local.rest };
         else if (added) response = { step: added.step, reply: added.reply, rest: added.rest };
         else {
@@ -766,8 +860,8 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         }
         const step = response.step;
         // Which instructions the phone handled and which went to Jev, for tuning what stays local.
-        if (__DEV__) console.log('[act]', JSON.stringify({ heard: text, via: edited || local || added ? 'phone' : 'jev', did: step.kind, ms: Date.now() - started }));
-        const handledBy = edited || local || added ? 'phone' : 'jev';
+        if (__DEV__) console.log('[act]', JSON.stringify({ heard: text, via: edited || projectStep || local || added ? 'phone' : 'jev', did: step.kind, ms: Date.now() - started }));
+        const handledBy = edited || projectStep || local || added ? 'phone' : 'jev';
         if (step.kind === 'clarify' || step.kind === 'lucid' || step.kind === 'unclear') {
           note(heard, handledBy, step.kind, {
             did: step.kind,
@@ -780,7 +874,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           return;
         }
         const from = pathRef.current;
-        lastHeard.current = { heard, readBy: edited || local || added ? 'phone' : 'jev' };
+        lastHeard.current = { heard, readBy: edited || projectStep || local || added ? 'phone' : 'jev' };
         let outcome: Outcome;
         try {
           outcome = await execute(step, lastHeard.current);
@@ -809,7 +903,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       pending.current = [];
       setState({ status: 'done', reply: lastReply, step: lastStep, canUndo: undos.current.length > 0 });
     },
-    [execute, arrive, localContext, addLocally, completeNewTask, inOrganization, stepForEdit, recentTasks, taskProjects, queryClient, note]
+    [execute, arrive, localContext, addLocally, completeNewTask, inOrganization, stepForEdit, recentTasks, taskProjects, queryClient, planProjectChange, note]
   );
 
   /** Carry out one of the options offered, then whatever came after it. */
@@ -848,14 +942,18 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
 
   // "The second one" picks from what was just offered, the way tapping it would.
   const offered = React.useRef<Choice[]>([]);
+  const offeredQuestion = React.useRef(false);
   React.useEffect(() => {
     offered.current = state.status === 'done' ? choicesOf(state.step) : [];
+    offeredQuestion.current = state.status === 'done' && state.step?.kind === 'clarify';
   }, [state]);
 
   const run = React.useCallback(
     (text: string) => {
       const ref = offered.current.length ? ordinalReference(text) : null;
-      const picked = ref ? pickByOrdinal(offered.current, { position: ref.position }) : null;
+      // "yes", "archive it": an answer to a question just asked, not to a list just shown.
+      const said = !ref && offeredQuestion.current ? choiceBySaying(offered.current.map((o) => o.label), text) : null;
+      const picked = ref ? pickByOrdinal(offered.current, { position: ref.position }) : said !== null ? offered.current[said]! : null;
       if (picked) {
         void choose(picked.step);
         return;
@@ -936,6 +1034,9 @@ function describe(step: CommandExecutableStep): string {
     case 'repeat': return step.frequency ? `“${step.task.title}” repeats ${step.frequency}.` : `“${step.task.title}” no longer repeats.`;
     case 'remind': return step.reminderLabel ? `Reminder for “${step.task.title}”: ${step.reminderLabel}.` : `Removed the reminder on “${step.task.title}”.`;
     case 'read': return `Reading “${step.task.title}”.`;
+    case 'delete_project': return `Deleted the project “${step.project.title}”.`;
+    case 'archive_project': return `Archived “${step.project.title}”.`;
+    case 'rename_project': return `Renamed the project “${step.project.title}” to “${step.name}”.`;
     case 'set_milestone':
       return step.milestoneName ? `Added “${step.task.title}” to ${step.milestoneName}.` : `Took “${step.task.title}” out of its milestone.`;
     case 'describe':
