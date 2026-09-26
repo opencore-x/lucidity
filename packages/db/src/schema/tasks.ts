@@ -52,6 +52,7 @@ export const tasks = pgTable('tasks', {
   captureContext: jsonb('capture_context'),
   captureRevision: integer('capture_revision').notNull().default(0),
   reminderAt: timestamp('reminder_at'),
+  reminderUpdatedAt: timestamp('reminder_updated_at', { withTimezone: true }).notNull().defaultNow(),
   completedAt: timestamp('completed_at'),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
   deletedBy: uuid('deleted_by').references(() => users.id, { onDelete: 'set null' }),

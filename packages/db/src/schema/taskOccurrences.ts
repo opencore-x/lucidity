@@ -12,6 +12,7 @@ export const taskOccurrences = pgTable('task_occurrences', {
   state: varchar('state', { length: 16 }).notNull().default('pending'),
   reminderAt: timestamp('reminder_at', { withTimezone: true }),
   oneTimeReminderAt: timestamp('one_time_reminder_at', { withTimezone: true }),
+  reminderUpdatedAt: timestamp('reminder_updated_at', { withTimezone: true }).notNull().defaultNow(),
   completedAt: timestamp('completed_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
