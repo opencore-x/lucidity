@@ -6,6 +6,7 @@ import {
   addedTaskWords,
   answerTo,
   describeLocalStep,
+  namedTarget,
   taskEdit,
   normalizeInstruction,
   ordinalReference,
@@ -45,7 +46,16 @@ import { useCreateTask, useDeleteTask, useToggleTask, useUpdateTask } from '@/ho
 import { useUndoableDeleteTask } from '@/hooks/useUndoableDeleteTask';
 import { meApi, type Me } from '@/api/social';
 import { PLACE_ROUTES } from '@/lib/placeRoutes';
-import { placeOnScreen, quickAddProjects, readSpokenDue, readSpokenTask, type SpokenTask } from '@/lib/quickAdd';
+import {
+  calendarOf,
+  clockOf,
+  dateChipLabel,
+  placeOnScreen,
+  quickAddProjects,
+  readSpokenDue,
+  readSpokenTask,
+  type SpokenTask,
+} from '@/lib/quickAdd';
 import { useSheetStore } from '@/stores/sheetStore';
 
 /** The screen name each destination publishes (see useCommandScreen), to know when it has arrived. */
@@ -83,7 +93,22 @@ const QUESTIONS: Record<TaskEditQuestion, { ask: string; did: CommandExecutableS
   title: { ask: 'What should it be called?', did: 'rename' },
   description: { ask: 'What should the description say?', did: 'describe' },
   newDescription: { ask: 'What should the description say?', did: 'describe' },
+  reminder: { ask: 'When should I remind you?', did: 'remind' },
 };
+/**
+ * When a spoken reminder is for. A day with no time ("tomorrow", "tonight") gets the hour its
+ * words suggest, 9 AM otherwise.
+ */
+function reminderTime(words: string): Date | null {
+  const due = readSpokenDue(words);
+  if (!due) return null;
+  const at = new Date(due.dueDate);
+  if (!due.hasTime) {
+    const hour = /\b(?:to)?night\b/i.test(words) ? 20 : /\bevening\b/i.test(words) ? 18 : /\bafternoon\b/i.test(words) ? 14 : 9;
+    at.setHours(hour, 0, 0, 0);
+  }
+  return at;
+}
 /** How long a delete is held back so Undo can bring the task back. As long as the pill stays up. */
 const DELETE_UNDO_MS = 120_000;
 
@@ -248,7 +273,12 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
    * is missing ("add a comment"): the next words are the answer. Null when it can't be done here.
    */
   const stepForEdit = React.useCallback(
-    (edit: TaskEdit, task: Task): { step: CommandExecutableStep; reply?: string } | { ask: TaskEditQuestion } | null => {
+    (
+      edit: TaskEdit,
+      given: Task
+    ): { step: CommandExecutableStep; reply?: string } | { ask: TaskEditQuestion } | { fail: string } | null => {
+      // The sheet keeps the task as it was opened; Fast mode's own changes land in the cache.
+      const task = findTask(queryClient, given.id) ?? given;
       const ref = { id: task.id, title: task.title };
       switch (edit.kind) {
         case 'due': {
@@ -293,9 +323,33 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         }
         case 'clearDescription':
           return { step: { kind: 'describe', task: ref, description: null, append: false } };
+        case 'repeat':
+          if (edit.frequency && !task.dueDate) return { fail: `Give “${task.title}” a due date first, then it can repeat.` };
+          return { step: { kind: 'repeat', task: ref, frequency: edit.frequency } };
+        case 'remind': {
+          if (!edit.words) return { ask: 'reminder' };
+          const at = reminderTime(edit.words);
+          if (!at) return { fail: 'I couldn’t tell when to remind you.' };
+          if (at.getTime() <= Date.now()) return { fail: 'That time has already passed.' };
+          const label = dateChipLabel(calendarOf(at), clockOf(at)).replace(/^(Today|Tomorrow)/, (w) => w.toLowerCase());
+          return { step: { kind: 'remind', task: ref, reminderAt: at.toISOString(), reminderLabel: label } };
+        }
+        case 'clearReminder':
+          return { step: { kind: 'remind', task: ref, reminderAt: null, reminderLabel: null } };
+        case 'milestone': {
+          if (edit.name === null) return { step: { kind: 'set_milestone', task: ref, milestoneId: null, milestoneName: null } };
+          if (!task.projectId) return { fail: `“${task.title}” is in the Inbox; move it to a project before giving it a milestone.` };
+          const inProject = [
+            ...(queryClient.getQueryData<Milestone[]>(['milestones', task.projectId]) ?? []),
+            ...(queryClient.getQueryData<Milestone[]>(['milestones']) ?? []),
+          ].filter((m, i, all) => m.projectId === task.projectId && all.findIndex((o) => o.id === m.id) === i);
+          const milestone = namedTarget(inProject, edit.name);
+          if (!milestone) return { fail: `Its project has no milestone called “${edit.name}”.` };
+          return { step: { kind: 'set_milestone', task: ref, milestoneId: milestone.id, milestoneName: milestone.name } };
+        }
       }
     },
-    []
+    [queryClient]
   );
   /** Set when a question was asked about a task ("When is it due?"); the next words answer it. */
   const awaiting = React.useRef<{ task: Task; question: TaskEditQuestion; until: number } | null>(null);
@@ -514,6 +568,28 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           await updateTask.mutateAsync({ id: task.id, data: { priority: step.priority } });
           return { touched: [task.id], undo: () => updateTask.mutateAsync({ id: task.id, data: { priority: task.priority } }) };
         }
+        case 'repeat': {
+          const task = await loadTask(step.task.id);
+          await updateTask.mutateAsync({ id: task.id, data: { recurringFrequency: step.frequency } });
+          return {
+            touched: [task.id],
+            undo: () => updateTask.mutateAsync({ id: task.id, data: { recurringFrequency: task.recurringFrequency ?? null } }),
+          };
+        }
+        case 'remind': {
+          // The update schedules (or cancels) the notification, as the sheet's toggle does.
+          const task = await loadTask(step.task.id);
+          await updateTask.mutateAsync({ id: task.id, data: { reminderAt: step.reminderAt ? new Date(step.reminderAt) : null } });
+          return {
+            touched: [task.id],
+            undo: () => updateTask.mutateAsync({ id: task.id, data: { reminderAt: task.reminderAt ? new Date(task.reminderAt) : null } }),
+          };
+        }
+        case 'set_milestone': {
+          const task = await loadTask(step.task.id);
+          await updateTask.mutateAsync({ id: task.id, data: { milestoneId: step.milestoneId } });
+          return { touched: [task.id], undo: () => updateTask.mutateAsync({ id: task.id, data: { milestoneId: task.milestoneId ?? null } }) };
+        }
         case 'describe': {
           const task = await loadTask(step.task.id);
           const before = task.description?.trim() ? task.description : null;
@@ -565,7 +641,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         const open = sheet.isPresented ? sheet.currentTask() : null;
         const answering = awaiting.current && Date.now() < awaiting.current.until ? awaiting.current : null;
         awaiting.current = null;
-        const edit = answering ? answerTo(answering.question, text) : isTitle ? null : taskEdit(text, taskProjects());
+        const edit = answering ? answerTo(answering.question, text) : isTitle ? null : taskEdit(text, taskProjects(), context.milestones);
         const target = answering?.task ?? open;
         const edited = edit && target ? stepForEdit(edit, target) : null;
         // An edit only the phone can make, with no task open to make it to. Jev would read "close the
@@ -584,6 +660,12 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           });
           pending.current = queue;
           setState({ status: 'done', reply, step, canUndo: undos.current.length > 0 });
+          return;
+        }
+        if (edited && 'fail' in edited) {
+          note(heard, 'phone', 'unclear', { did: edit!.kind, reply: edited.fail, ms: Date.now() - started });
+          pending.current = queue;
+          setState({ status: 'done', reply: edited.fail, step: { kind: 'unclear' }, canUndo: undos.current.length > 0 });
           return;
         }
         if (edited && 'ask' in edited) {
@@ -803,6 +885,10 @@ function describe(step: CommandExecutableStep): string {
       if (step.status === 'deferred') return `Deferred “${step.task.title}”.`;
       return step.status === 'blocked' ? `Marked “${step.task.title}” blocked.` : `Marked “${step.task.title}” pending.`;
     case 'priority': return `“${step.task.title}” is now ${priorityLabel(step.priority)}.`;
+    case 'repeat': return step.frequency ? `“${step.task.title}” repeats ${step.frequency}.` : `“${step.task.title}” no longer repeats.`;
+    case 'remind': return step.reminderLabel ? `Reminder for “${step.task.title}”: ${step.reminderLabel}.` : `Removed the reminder on “${step.task.title}”.`;
+    case 'set_milestone':
+      return step.milestoneName ? `Added “${step.task.title}” to ${step.milestoneName}.` : `Took “${step.task.title}” out of its milestone.`;
     case 'describe':
       if (!step.description) return `Cleared the description of “${step.task.title}”.`;
       return step.append ? `Added to the description of “${step.task.title}”.` : `Wrote the description of “${step.task.title}”.`;

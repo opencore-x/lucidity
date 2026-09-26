@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PRIORITY_MAX, PRIORITY_MIN } from './constants.js';
+import { PRIORITY_MAX, PRIORITY_MIN, RECURRING_FREQUENCY_VALUES } from './constants.js';
 
 /**
  * Jev commands: one spoken or typed instruction, interpreted by the API and carried out by the
@@ -147,6 +147,11 @@ const ExecutableStep = z.discriminatedUnion('kind', [
   /** The statuses besides done and in progress, which have steps of their own. */
   z.object({ kind: z.literal('set_status'), task: Ref, status: z.enum(['pending', 'blocked', 'deferred']) }),
   z.object({ kind: z.literal('priority'), task: Ref, priority: z.number().int().min(PRIORITY_MIN).max(PRIORITY_MAX) }),
+  /** Null stops it repeating. Repeating needs a due date, as in the task sheet. */
+  z.object({ kind: z.literal('repeat'), task: Ref, frequency: z.enum(RECURRING_FREQUENCY_VALUES).nullable() }),
+  /** Null removes the reminder. `reminderLabel` is how the time reads in a reply. */
+  z.object({ kind: z.literal('remind'), task: Ref, reminderAt: z.string().nullable(), reminderLabel: z.string().nullable() }),
+  z.object({ kind: z.literal('set_milestone'), task: Ref, milestoneId: z.uuid().nullable(), milestoneName: z.string().nullable() }),
   /** A new description, added to the end of the one there when `append`; null clears it. */
   z.object({ kind: z.literal('describe'), task: Ref, description: z.string().min(1).max(10_000).nullable(), append: z.boolean() }),
   z.object({ kind: z.literal('list'), title: z.string(), tasks: z.array(Ref.extend({ due: z.string().nullable() })) }),
