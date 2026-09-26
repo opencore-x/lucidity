@@ -54,8 +54,8 @@ from the Git branch. Verify published platform/runtime pairs with `eas update:vi
 
 ## Native compatibility and rollback
 
-The current runtimes are Android `3` and production iOS
-`7-icloud-journal-watch-capture`. JavaScript-only fixes retain these values.
+The current runtimes are Android `4-android-device-speech` and production iOS
+`7-icloud-journal-watch-capture`. Android builds on runtime `3` need a new native build for on-device speech before taking current main. JavaScript-only fixes retain these values.
 Native dependency/module, SDK, permission, entitlement or other native changes
 need a new runtime and store build before publishing dependent JavaScript.
 

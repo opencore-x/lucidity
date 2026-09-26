@@ -118,8 +118,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // not bump it for JS, which is the whole point of shipping over the air. Marketing `version`
   // above is deliberately separate, since a release with no native change should not strand
   // updates for builds that could have taken them.
-  // Android retains its existing runtime; iOS selects its native boundary below.
-  runtimeVersion: '3',
+  // Android speech adds Parakeet and Kokoro native modules; iOS keeps its own boundary below.
+  runtimeVersion: '4-android-device-speech',
   ios: {
     // Watch pairing requires the native WatchCapture module. Keep OTA bundles
     // separate from older App Intent and iCloud/Journal binaries.
