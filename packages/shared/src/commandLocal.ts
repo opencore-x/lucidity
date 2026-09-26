@@ -392,12 +392,16 @@ export type TaskEdit =
   | { kind: 'clearDue' }
   | { kind: 'move'; projectId: string | null; projectName: string | null }
   | { kind: 'status'; status: 'complete' | 'reopen' | 'start' }
-  | { kind: 'delete' };
+  | { kind: 'delete' }
+  /** Out of the task sheet. */
+  | { kind: 'close' };
 
 const THIS = '(?:it|this|this task|that|the task|this one)';
 const CLEAR_DUE = new RegExp(`^(?:remove|clear|delete|drop|take off|get rid of)(?: ${THIS}s?)? (?:the |its )?(?:due date|deadline|date)$`);
 const DELETE_THIS = new RegExp(`^(?:delete|remove|trash|bin|get rid of) ${THIS}$`);
-const COMPLETE_THIS = new RegExp(`^(?:(?:complete|finish|close|tick off) ${THIS}|tick ${THIS} off|(?:mark|set) ${THIS} (?:as )?(?:done|complete|completed|finished)|(?:its|this is|thats) done)$`);
+// "Close the task" said over an open sheet means the sheet: it completed a task on 2026-09-26.
+const CLOSE_THIS = new RegExp(`^(?:close|dismiss|hide|shut) (?:${THIS}|the sheet|this sheet|the details)$`);
+const COMPLETE_THIS = new RegExp(`^(?:(?:complete|finish|tick off) ${THIS}|tick ${THIS} off|(?:mark|set) ${THIS} (?:as )?(?:done|complete|completed|finished)|(?:its|this is|thats) done)$`);
 const REOPEN_THIS = new RegExp(`^(?:reopen(?: ${THIS})?|(?:mark|set) ${THIS} (?:as )?(?:not done|incomplete|open|undone))$`);
 const START_THIS = new RegExp(`^(?:(?:start|begin)(?: working on)? ${THIS}|(?:mark|set) ${THIS} (?:as )?(?:in progress|started))$`);
 const MOVE_THIS = new RegExp(`^(?:move|add|put|file|send|shift)(?: ${THIS})? (?:to|into|in|under) (?:the |my )?(?:projects? )?(.+)$`);
@@ -414,6 +418,7 @@ export function taskEdit(text: string, projects: readonly LocalCommandTarget[]):
   const said = fold(normalizeInstruction(text)).replace(TRAILING, '').trim();
   if (CLEAR_DUE.test(said)) return { kind: 'clearDue' };
   if (DELETE_THIS.test(said)) return { kind: 'delete' };
+  if (CLOSE_THIS.test(said)) return { kind: 'close' };
   if (COMPLETE_THIS.test(said)) return { kind: 'status', status: 'complete' };
   if (REOPEN_THIS.test(said)) return { kind: 'status', status: 'reopen' };
   if (START_THIS.test(said)) return { kind: 'status', status: 'start' };

@@ -178,6 +178,8 @@ test('changes to the task that is open, said without naming it', () => {
     ['reopen it', { kind: 'status', status: 'reopen' }],
     ['start working on it', { kind: 'status', status: 'start' }],
     ['delete this task', { kind: 'delete' }],
+    ['Close the task', { kind: 'close' }],
+    ['close this task', { kind: 'close' }],
   ] as const) assert.deepEqual(taskEdit(said, projects), edit, said);
   assert.deepEqual(taskEdit('move it to tomorrow', projects), { kind: 'due', words: 'tomorrow' }, 'not a project: a date');
   for (const said of ['add buy milk', 'open projects', 'move it to the moon project', 'what is this about'])
