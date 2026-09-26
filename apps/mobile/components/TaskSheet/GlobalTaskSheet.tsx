@@ -970,8 +970,11 @@ function TaskSheetLevel({ depth }: { depth: number }) {
           />
         ) : (
           // Read-only display: the title with the task number concatenated inline
-          // after the text (muted, smaller). Tap anywhere to edit.
+          // after the text (muted, smaller). Tap anywhere to edit. Keyed on what it shows:
+          // a concatenated Text keeps its first string when only a child's text changes, so
+          // a rename from Fast mode or another device left the old title here.
           <Text
+            key={`${task.title}|${task.taskNumber ?? ''}`}
             modifiers={[
               font({ size: 22, weight: 'semibold' }),
               multilineTextAlignment('leading'),
