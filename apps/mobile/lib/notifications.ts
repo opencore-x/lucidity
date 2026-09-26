@@ -174,11 +174,17 @@ async function scheduleLocal(taskId: string, title: string, reminderAt: Date, sc
 export async function scheduleTaskReminder(taskId: string, title: string, reminderAt: Date): Promise<void> {
   const scope = generation;
   const mode = await ensureReminderDelivery(true);
+  const eligible = mode === 'local' ? await localReminderEligible(taskId, reminderAt) : false;
   await serialize(async () => {
     if (scope !== generation) return;
     await Notifications.cancelScheduledNotificationAsync(taskId);
-    if (mode === 'local') await scheduleLocal(taskId, title, new Date(reminderAt), scope);
+    if (eligible) await scheduleLocal(taskId, title, new Date(reminderAt), scope);
   });
+}
+async function localReminderEligible(taskId: string, reminderAt: Date): Promise<boolean> {
+  const result = await apiClient<{ tasks: Task[] }>('/api/tasks/reminders');
+  return result.tasks.some((task) => task.id === taskId && task.reminderAt
+    && new Date(task.reminderAt).getTime() === new Date(reminderAt).getTime());
 }
 export async function cancelTaskReminder(taskId: string): Promise<void> {
   await serialize(() => Notifications.cancelScheduledNotificationAsync(taskId));
@@ -197,7 +203,9 @@ export async function reconcileSavedTaskReminder(task: Task, prompt = true): Pro
         : 'This device could not connect to server reminders. Future alerts are not active here yet. Open the app to retry.');
     }
     if (mode === 'local' && task.status !== 'completed' && task.reminderAt) {
-      await serialize(() => scheduleLocal(task.id, task.title, new Date(task.reminderAt!), scope));
+      if (await localReminderEligible(task.id, task.reminderAt)) {
+        await serialize(() => scheduleLocal(task.id, task.title, new Date(task.reminderAt!), scope));
+      }
     }
   } catch { Alert.alert('Task saved', 'The reminder could not be scheduled on this device.'); }
 }

@@ -14,6 +14,8 @@ function setup(saved?: { storage: Map<string, string>; scheduled: Map<string, an
   let token: () => Promise<{ data: string }> = async () => ({ data: 'ExpoPushToken[synthetic]' });
   let request: () => Promise<Response> = async () => Response.json({ id: 'device-id', delivery: 'server' });
   let prompts = 0;
+  let eligible = true;
+  const reminderAt = new Date(Date.now() + 60000);
   const mocks: Record<string, unknown> = {
     'expo-notifications': { setNotificationHandler() {}, AndroidImportance: { HIGH: 4 }, SchedulableTriggerInputTypes: { DATE: 'date' },
       getPermissionsAsync: () => permissions(), requestPermissionsAsync: () => { prompts++; return permissions(); },
@@ -27,7 +29,7 @@ function setup(saved?: { storage: Map<string, string>; scheduled: Map<string, an
     'expo-constants': { default: { easConfig: { projectId: 'test-project' }, expoConfig: { ios: { bundleIdentifier: 'com.lucidity.app.dev' } } } },
     'react-native': { Platform: { OS: 'ios' }, Alert: { alert: (...args: unknown[]) => alerts.push(args) } },
     uuidv7: { uuidv7: () => 'device-id' },
-    '@/api/client': { getApiUrl: () => 'https://example.test', apiClient: async () => ({ tasks: [] }),
+    '@/api/client': { getApiUrl: () => 'https://example.test', apiClient: async () => ({ tasks: eligible ? [{ id: 'task', reminderAt }] : [] }),
       apiFetch: async (url: string, options: RequestInit) => { requests.push({ url, ...options }); return request(); } },
   };
   const output = ts.transpileModule(readFileSync(new URL('./notifications.ts', import.meta.url), 'utf8'), {
@@ -37,7 +39,8 @@ function setup(saved?: { storage: Map<string, string>; scheduled: Map<string, an
   runInNewContext(output, { exports, require: (name: string) => {
     if (!(name in mocks)) throw new Error(`Unmocked dependency: ${name}`); return mocks[name];
   }, AbortController, setTimeout, clearTimeout, console });
-  return { api: exports as typeof import('./notifications'), scheduled, requests, storage, alerts,
+  return { api: exports as typeof import('./notifications'), scheduled, requests, storage, alerts, reminderAt,
+    setEligible: (value: boolean) => { eligible = value; },
     setPermissions: (fn: typeof permissions) => { permissions = fn; }, setToken: (fn: typeof token) => { token = fn; },
     setRequest: (fn: typeof request) => { request = fn; }, prompts: () => prompts };
 }
@@ -70,7 +73,7 @@ test('permission checks on launch never prompt, and denied reminders create no a
 test('local fallback reminders are cleared before sign-out and revocation uses a later revision', async () => {
   const f = setup(); f.api.setReminderAccount('alice');
   f.setRequest(async () => Response.json({ code: 'REMINDERS_NOT_ENABLED' }, { status: 503 }));
-  await f.api.scheduleTaskReminder('task', 'Title', new Date(Date.now() + 60000));
+  await f.api.scheduleTaskReminder('task', 'Title', f.reminderAt);
   assert.equal(f.scheduled.size, 1);
   f.storage.set('lucidity-reminder-device', 'device-id');
   await f.api.disableReminderDelivery(); assert.equal(f.scheduled.size, 0);
@@ -92,7 +95,7 @@ test('an uncertain registration never schedules a duplicate, including after an 
 test('an offline cold start retains local reminders for the same account', async () => {
   const f = setup(); f.api.setReminderAccount('alice');
   f.setRequest(async () => Response.json({ code: 'REMINDERS_NOT_ENABLED' }, { status: 503 }));
-  await f.api.scheduleTaskReminder('task', 'Title', new Date(Date.now() + 60000));
+  await f.api.scheduleTaskReminder('task', 'Title', f.reminderAt);
   assert.equal(f.scheduled.size, 1);
   const restarted = setup(f); restarted.api.setReminderAccount('alice');
   restarted.setToken(async () => { throw new Error('offline'); });
@@ -101,6 +104,12 @@ test('an offline cold start retains local reminders for the same account', async
   restarted.api.setReminderAccount('bob');
   await restarted.api.ensureReminderDelivery(false);
   assert.equal(restarted.scheduled.size, 0);
+});
+test('local fallback does not notify an editor who is not the task reminder recipient', async () => {
+  const f = setup(); f.api.setReminderAccount('alice'); f.setEligible(false);
+  f.setRequest(async () => Response.json({ code: 'REMINDERS_NOT_ENABLED' }, { status: 503 }));
+  await f.api.scheduleTaskReminder('task', 'Assigned to someone else', f.reminderAt);
+  assert.equal(f.scheduled.size, 0);
 });
 test('a late registration response cannot restore signed-out notification state', async () => {
   const f = setup(); const gate = deferred<Response>(); f.api.setReminderAccount('alice');
