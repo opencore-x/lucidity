@@ -70,6 +70,9 @@ function toneOf(status: ActStatus, step: CommandStep | undefined): Tone {
     case 'describe':
     case 'set_status':
     case 'priority':
+    case 'repeat':
+    case 'remind':
+    case 'set_milestone':
       return 'changed';
     default:
       return 'plain';

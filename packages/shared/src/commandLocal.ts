@@ -407,7 +407,14 @@ export type TaskEdit =
    * `append` always adds to the end. Empty text: ask for it.
    */
   | { kind: 'describe'; text: string; mode: 'add' | 'set' | 'append' }
-  | { kind: 'clearDescription' };
+  | { kind: 'clearDescription' }
+  /** Null stops it repeating. */
+  | { kind: 'repeat'; frequency: 'daily' | 'weekly' | 'monthly' | 'yearly' | null }
+  /** When, as words for the caller to read; empty asks. */
+  | { kind: 'remind'; words: string }
+  | { kind: 'clearReminder' }
+  /** A milestone by the words it was called, looked up in the task's own project. Null takes it out of one. */
+  | { kind: 'milestone'; name: string | null };
 
 const THIS = '(?:this task|this one|the task|it|this|that)';
 const CLEAR_DUE = new RegExp(`^(?:remove|clear|delete|drop|take off|get rid of)(?: ${THIS}s?)? (?:the |its )?(?:due date|deadline|date)$`);
@@ -420,6 +427,39 @@ const START_THIS = new RegExp(`^(?:(?:start|begin)(?: working on)? ${THIS}|(?:ma
 const BLOCKED_THIS = new RegExp(`^(?:(?:mark|set|flag) ${THIS} (?:as )?blocked|block ${THIS}|(?:${THIS} is|its) blocked)$`);
 const DEFERRED_THIS = new RegExp(`^(?:defer ${THIS}|(?:mark|set) ${THIS} (?:as )?deferred|put ${THIS} on hold|(?:${THIS} is|its) (?:deferred|on hold))$`);
 const PENDING_THIS = new RegExp(`^(?:unblock ${THIS}|(?:mark|set) ${THIS} (?:as )?(?:pending|not started|to do|todo)|(?:stop working on|pause) ${THIS}|take ${THIS} off hold)$`);
+
+const FREQUENCY = '(daily|weekly|monthly|yearly|annually|(?:every|each) (?:day|week|month|year))';
+const REPEAT_THIS = [
+  new RegExp(`^(?:(?:make|set|have) ${THIS} (?:to )?|${THIS} )?(?:repeat|recur|repeats|recurs|repeating|recurring)(?: ${THIS})? ${FREQUENCY}$`),
+  new RegExp(`^(?:make|set) ${THIS} (?:to )?(?:a )?(?:recurring |repeating )?${FREQUENCY}(?: task| thing)?$`),
+  new RegExp(`^set (?:the )?(?:repeat|recurrence) to ${FREQUENCY}$`),
+];
+const STOP_REPEAT = new RegExp(`^(?:(?:stop|dont|do not) (?:make ${THIS} )?(?:repeat|recur)(?:ing)?(?: ${THIS})?|(?:remove|clear|turn off|cancel) (?:the )?(?:repeat|recurrence|recurring)|(?:make|set) ${THIS} (?:not repeat|non recurring|a one off(?: task)?|one off)|no repeat|set (?:the )?repeat to never)$`);
+function frequencyOf(words: string): 'daily' | 'weekly' | 'monthly' | 'yearly' {
+  if (/day|daily/.test(words)) return 'daily';
+  if (/week/.test(words)) return 'weekly';
+  if (/month/.test(words)) return 'monthly';
+  return 'yearly';
+}
+/** "remind me to ..." is a new task, so a reminder needs anything but "to" after it. */
+const REMIND_THIS = new RegExp(`^(?:remind me(?: about ${THIS})?|(?:set|add|put|create)(?: a| an)? reminder(?: (?:on|for) ${THIS})?|(?:change|move|update|set) (?:the |my )?reminder(?: (?:on|for) ${THIS})?(?: to)?)(?: (?!to )(.+))?$`);
+const CLEAR_REMINDER = new RegExp(`^(?:(?:remove|clear|delete|cancel|turn off) (?:the |my |its )?reminder(?: (?:on|for|from) ${THIS})?|(?:dont|do not) remind me(?: about ${THIS})?|no reminder)$`);
+const MILESTONE_THIS = [
+  new RegExp(`^(?:move|add|put|file|assign|attach)(?: ${THIS})? (?:to|into|in|under|on) (?:the |my )?(?:milestone (.+)|(.+) milestone)$`),
+  new RegExp(`^(?:set|change) (?:the |its )?milestone(?: of ${THIS})? to (?:the )?(.+?)(?: milestone)?$`),
+];
+const CLEAR_MILESTONE = new RegExp(`^(?:(?:remove|take) ${THIS} (?:out of|from|off) (?:the |its )?milestone|(?:remove|clear) (?:the |its )?milestone|no milestone)$`);
+
+/**
+ * The one item in `list` called `words` as people say names: without "the" or emoji, in either
+ * number. Null when none is, or when two are.
+ */
+export function namedTarget<T extends LocalCommandTarget>(list: readonly T[], words: string): T | null {
+  const said = key(fold(words));
+  const forms = new Set([said, otherNumber(said)]);
+  const found = list.filter((t) => forms.has(key(fold(t.name))));
+  return found.length === 1 ? found[0]! : null;
+}
 
 /**
  * Priority by name, on the task sheet's slider: 100 to 1000 in steps of 100, lower first. Nothing
@@ -482,7 +522,11 @@ function spoken(words: string): string {
  * when it isn't one of these, or names a project that doesn't exist; that goes to Jev as before.
  * Dates come back as words for the caller to read (`due` with empty words: "add a due date").
  */
-export function taskEdit(text: string, projects: readonly LocalCommandTarget[]): TaskEdit | null {
+export function taskEdit(
+  text: string,
+  projects: readonly LocalCommandTarget[],
+  milestones: readonly LocalCommandTarget[] = [],
+): TaskEdit | null {
   const raw = normalizeInstruction(text);
   const comment = COMMENT.exec(raw);
   if (comment) return { kind: 'comment', text: spoken(comment[1] ?? '') };
@@ -518,6 +562,20 @@ export function taskEdit(text: string, projects: readonly LocalCommandTarget[]):
     const priority = words ? priorityOf(words) : null;
     if (priority) return { kind: 'priority', priority };
   }
+  if (STOP_REPEAT.test(said)) return { kind: 'repeat', frequency: null };
+  for (const form of REPEAT_THIS) {
+    const m = form.exec(said);
+    if (m) return { kind: 'repeat', frequency: frequencyOf(m[1]!) };
+  }
+  if (CLEAR_REMINDER.test(said)) return { kind: 'clearReminder' };
+  const remind = REMIND_THIS.exec(said);
+  if (remind) return { kind: 'remind', words: (remind[1] ?? '').trim() };
+  if (CLEAR_MILESTONE.test(said)) return { kind: 'milestone', name: null };
+  for (const form of MILESTONE_THIS) {
+    const m = form.exec(said);
+    const name = m?.slice(1).find(Boolean);
+    if (name) return { kind: 'milestone', name };
+  }
   // "move it to Lucidity" is a project, "move it to tomorrow" a date: a project name decides.
   const move = MOVE_THIS.exec(said);
   if (move) {
@@ -529,6 +587,8 @@ export function taskEdit(text: string, projects: readonly LocalCommandTarget[]):
     const found = forms.flatMap((form) => projects.filter((p) => key(fold(p.name)) === form));
     const unique = [...new Map(found.map((p) => [p.id, p])).values()];
     if (unique.length === 1) return { kind: 'move', projectId: unique[0]!.id, projectName: unique[0]!.name };
+    // Not a project, but a milestone: "move it to Q3 launch".
+    if (!unique.length && namedTarget(milestones, move[1]!)) return { kind: 'milestone', name: move[1]! };
     // "the moon project" is a project that doesn't exist, not a date.
     if (unique.length > 1 || bare !== whole) return null;
   }
@@ -538,7 +598,7 @@ export function taskEdit(text: string, projects: readonly LocalCommandTarget[]):
 }
 
 /** A question Fast mode asked about a task ("What should the comment say?"), answered next. */
-export type TaskEditQuestion = 'due' | 'comment' | 'subtask' | 'title' | 'description' | 'newDescription';
+export type TaskEditQuestion = 'due' | 'comment' | 'subtask' | 'title' | 'description' | 'newDescription' | 'reminder';
 
 /** The next words, read as the answer to `question` rather than as an instruction. */
 export function answerTo(question: TaskEditQuestion, text: string): TaskEdit {
@@ -550,6 +610,7 @@ export function answerTo(question: TaskEditQuestion, text: string): TaskEdit {
     case 'title': return { kind: 'rename', title: spoken(words) };
     case 'description': return { kind: 'describe', text: spoken(words), mode: 'add' };
     case 'newDescription': return { kind: 'describe', text: spoken(words), mode: 'set' };
+    case 'reminder': return { kind: 'remind', words };
   }
 }
 

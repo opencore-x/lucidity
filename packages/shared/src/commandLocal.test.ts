@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addedTaskWords, answerTo, describeLocalStep, isDismissal, ordinalReference, organizationFor, phoneOnlyEdit, pickByOrdinal, planLocally, priorityLabel, resolveLocalCommand, spokenProject, taskEdit, type LocalCommandContext } from './commandLocal.js';
+import { addedTaskWords, answerTo, describeLocalStep, isDismissal, ordinalReference, namedTarget, organizationFor, phoneOnlyEdit, pickByOrdinal, planLocally, priorityLabel, resolveLocalCommand, spokenProject, taskEdit, type LocalCommandContext } from './commandLocal.js';
 
 const context: LocalCommandContext = {
   projects: [
@@ -294,4 +294,32 @@ test('status and priority of the open task', () => {
   assert.equal(phoneOnlyEdit({ kind: 'status', status: 'complete' }), false, 'Jev completes a named task');
   assert.equal(priorityLabel(200), 'high priority');
   assert.equal(priorityLabel(300), 'priority 300');
+});
+
+test('repeat, reminder and milestone of the open task', () => {
+  const milestones = [{ id: 'm-q3', name: 'Q3 launch' }];
+  for (const [said, edit] of [
+    ['make it repeat weekly', { kind: 'repeat', frequency: 'weekly' }],
+    ['repeat it every day', { kind: 'repeat', frequency: 'daily' }],
+    ['make it a monthly task', { kind: 'repeat', frequency: 'monthly' }],
+    ['set it to recur annually', { kind: 'repeat', frequency: 'yearly' }],
+    ['stop repeating it', { kind: 'repeat', frequency: null }],
+    ["don't repeat it", { kind: 'repeat', frequency: null }],
+    ['remind me tomorrow at 9', { kind: 'remind', words: 'tomorrow at 9' }],
+    ['remind me at 5 pm', { kind: 'remind', words: 'at 5 pm' }],
+    ['set a reminder for friday 6pm', { kind: 'remind', words: 'for friday 6pm' }],
+    ['remind me in 30 minutes', { kind: 'remind', words: 'in 30 minutes' }],
+    ['add a reminder', { kind: 'remind', words: '' }],
+    ['change the reminder to 7 pm', { kind: 'remind', words: '7 pm' }],
+    ['remove the reminder', { kind: 'clearReminder' }],
+    ['add it to the Q3 launch milestone', { kind: 'milestone', name: 'q3 launch' }],
+    ['move it to milestone q3 launch', { kind: 'milestone', name: 'q3 launch' }],
+    ['move it to Q3 launch', { kind: 'milestone', name: 'q3 launch' }],
+    ['take it out of the milestone', { kind: 'milestone', name: null }],
+  ] as const) assert.deepEqual(taskEdit(said, context.projects, milestones), edit, said);
+  assert.equal(taskEdit('remind me to call mom', []), null, 'a new task');
+  assert.deepEqual(taskEdit('move it to Lucidity', context.projects, milestones), { kind: 'move', projectId: 'p-lucidity', projectName: 'Lucidity' });
+  assert.deepEqual(taskEdit('move it to tomorrow', context.projects, milestones), { kind: 'due', words: 'tomorrow' });
+  assert.deepEqual(answerTo('reminder', 'Tomorrow at 9.'), { kind: 'remind', words: 'Tomorrow at 9' });
+  assert.deepEqual(namedTarget(milestones, 'the Q3 launches'), milestones[0]);
 });
