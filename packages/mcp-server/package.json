@@ -12,6 +12,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./format": {
+      "types": "./dist/tools/commandEventFormat.d.ts",
+      "default": "./dist/tools/commandEventFormat.js"
     }
   },
   "scripts": {
