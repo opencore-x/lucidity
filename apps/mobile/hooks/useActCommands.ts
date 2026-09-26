@@ -122,6 +122,8 @@ function reminderTime(words: string): Date | null {
   }
   return at;
 }
+/** How long a task Fast mode acted on still counts as "it" when nothing is open. */
+const RECENT_MS = 10 * 60_000;
 /** How long a delete is held back so Undo can bring the task back. As long as the pill stays up. */
 const DELETE_UNDO_MS = 120_000;
 
@@ -187,7 +189,18 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
   const [state, setState] = React.useState<ActState>({ status: 'idle', canUndo: false });
   const runId = React.useRef(0);
   const undos = React.useRef<(() => Promise<unknown>)[]>([]);
-  const recent = React.useRef<string[]>([]);
+  /** Tasks the latest steps acted on, newest first: what "it" and "that" mean, for a while. */
+  const recent = React.useRef<{ id: string; at: number }[]>([]);
+  const touch = React.useCallback((ids: string[]) => {
+    const at = Date.now();
+    recent.current = [...ids.map((id) => ({ id, at })), ...recent.current.filter((r) => !ids.includes(r.id))].slice(0, 10);
+  }, []);
+  // A task from hours ago is not what "the first one" means now: on 2026-09-26 one opened at 03:15
+  // was offered for "Open the first one" said on the Journal screen at 06:07.
+  const recentIds = React.useCallback(
+    () => recent.current.filter((r) => Date.now() - r.at < RECENT_MS).map((r) => r.id),
+    []
+  );
   /** The screen an instruction was said on, kept before its step moves somewhere else. */
   const saidOn = React.useRef<string | undefined>(undefined);
   /** The recorded instructions of the latest run, so Undo, a choice or Chat can say what came next. */
@@ -482,9 +495,9 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
    * is said with no task open. Fetched when no list holds them: the Dashboard loads none.
    */
   const recentTasks = React.useCallback(
-    async () => (await Promise.all(recent.current.slice(0, 3).map((id) => loadTask(id).catch(() => null))))
+    async () => (await Promise.all(recentIds().slice(0, 3).map((id) => loadTask(id).catch(() => null))))
       .filter((t): t is Task => !!t),
-    [loadTask]
+    [loadTask, recentIds]
   );
   /** A task's description, its latest comments, or both with its title, as a reply to be spoken. */
   const readOut = React.useCallback(
@@ -836,7 +849,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
               capturedAt: new Date().toISOString(),
               timeZone: timeZone(),
               screen: useCommandScreenStore.getState().screen ?? { name: pathRef.current.slice(0, 40) || 'home', items: [] },
-              recentTaskIds: open ? [open.id, ...recent.current.filter((id) => id !== open.id)].slice(0, 10) : recent.current,
+              recentTaskIds: open ? [open.id, ...recentIds().filter((id) => id !== open.id)].slice(0, 10) : recentIds(),
               single: isSingle,
             });
           } catch (error) {
@@ -888,7 +901,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         if (id !== runId.current) return;
         note(heard, handledBy, 'done', { did: step.kind, reply: (outcome.reply ?? response.reply).slice(0, 500), ms: Date.now() - started });
         if (outcome.undo) undos.current.push(outcome.undo);
-        if (outcome.touched?.length) recent.current = [...new Set([...outcome.touched, ...recent.current])].slice(0, 10);
+        if (outcome.touched?.length) touch(outcome.touched);
         lastReply = outcome.reply ?? response.reply;
         lastStep = step;
         if (outcome.stop) queue = [];
@@ -903,7 +916,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       pending.current = [];
       setState({ status: 'done', reply: lastReply, step: lastStep, canUndo: undos.current.length > 0 });
     },
-    [execute, arrive, localContext, addLocally, completeNewTask, inOrganization, stepForEdit, recentTasks, taskProjects, queryClient, planProjectChange, note]
+    [execute, arrive, localContext, addLocally, completeNewTask, inOrganization, stepForEdit, recentTasks, taskProjects, queryClient, planProjectChange, recentIds, touch, note]
   );
 
   /** Carry out one of the options offered, then whatever came after it. */
@@ -925,7 +938,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         const outcome = await execute(step, lastHeard.current && { ...lastHeard.current, readBy: 'jev' });
         if (id !== runId.current) return;
         if (outcome.undo) undos.current.push(outcome.undo);
-        if (outcome.touched?.length) recent.current = [...new Set([...outcome.touched, ...recent.current])].slice(0, 10);
+        if (outcome.touched?.length) touch(outcome.touched);
         const reply = outcome.reply ?? describe(step);
         if (outcome.stop || !rest.length) {
           setState({ status: 'done', reply, step, canUndo: undos.current.length > 0 });
@@ -937,7 +950,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         setState({ status: 'error', reply: error instanceof Error ? error.message : 'That didn’t work.', canUndo: undos.current.length > 0 });
       }
     },
-    [execute, arrive, loop, noteNext]
+    [execute, arrive, loop, noteNext, touch]
   );
 
   // "The second one" picks from what was just offered, the way tapping it would.
