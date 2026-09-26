@@ -18,6 +18,7 @@ import {
   CommandStepSchema,
   type CommandResponse,
   type CommandStep,
+  type CommandTrace,
 } from '@lucidity/shared';
 import { captureAttempts, milestones, projects, tasks, and, asc, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from '@lucidity/db';
 import { db } from '../lib/db.js';
@@ -203,6 +204,16 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
       console.log('Jev command', `gather=${gatherMs}ms jev=${Date.now() - started}ms calls=${results.length} attempts=${attempts}`, JSON.stringify(input.text), JSON.stringify(results.map((r) => r.ok
         ? Object.fromEntries(Object.entries(r.answers).map(([k, a]) => [k, 'choice' in a ? `${a.choice}@${a.confidence?.toFixed(2)}` : a]))
         : r.reason)));
+    // What Jev made of it, for the phone to record with the instruction: the same answers
+    // JEV_COMMAND_DEBUG prints, so a review never has to reproduce a turn to see them.
+    const trace: CommandTrace = {
+      calls: results.map((r) => r.ok
+        ? Object.fromEntries(Object.entries(r.answers).map(([k, a]) => [k, 'choice' in a ? `${a.choice}@${(a.confidence ?? 0).toFixed(2)}` : String(a)]))
+        : r.reason),
+      attempts,
+      gatherMs,
+      jevMs: Date.now() - started,
+    };
     const failure = results.find((r) => !r.ok);
     if (failure && !failure.ok && results.every((r) => !r.ok)) {
       console.error(`Jev command failed: ${failure.reason}${failure.status ? ` (${failure.status})` : ''}.`);
@@ -213,9 +224,9 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
     const checked = CommandStepSchema.safeParse(response.step);
     if (!checked.success) {
       console.error('Jev command produced an invalid step.', checked.error.issues[0]?.message);
-      return c.json({ step: { kind: 'unclear' }, reply: replyFor({ kind: 'unclear' }, COMMAND_DESTINATIONS), rest: [], elapsedMs: Date.now() - started } satisfies CommandResponse);
+      return c.json({ step: { kind: 'unclear' }, reply: replyFor({ kind: 'unclear' }, COMMAND_DESTINATIONS), rest: [], elapsedMs: Date.now() - started, trace } satisfies CommandResponse);
     }
-    return c.json({ ...response, step: checked.data, elapsedMs: Date.now() - started } satisfies CommandResponse);
+    return c.json({ ...response, step: checked.data, elapsedMs: Date.now() - started, trace } satisfies CommandResponse);
 
     async function respond(plan: CommandPlan, rest: string[]): Promise<Omit<CommandResponse, 'elapsedMs'>> {
       // Jev sees milestones by name only; a task can only join one in its own project, as in the sheet.

@@ -99,6 +99,26 @@ describe('backend smart capture with real migrations', { skip: !hasDb && 'set TE
     assert.deepEqual((await as(app, BOB)('GET', '/api/command-events')).body.events, []);
   });
 
+  test('an instruction keeps how it was read: its turn, rule, target, what was open and what Jev said', async () => {
+    await grant();
+    const id = uuidv7();
+    const turnId = uuidv7();
+    const task = uuidv7();
+    const traced = {
+      id, mode: 'fast', heard: 'close the task', handledBy: 'phone', did: 'back', outcome: 'done',
+      turnId, step: 0, rule: 'taskEdit:close',
+      target: { kind: 'task', id: task, title: 'Run test on every K-series model' },
+      context: { sheetTaskId: task, sheetTaskTitle: 'Run test on every K-series model', screenTitle: 'Dashboard' },
+      jev: { calls: [{ action: 'edit@0.80' }], attempts: 1, gatherMs: 500, jevMs: 800 },
+    };
+    assert.equal((await as(app, ALICE)('POST', '/api/command-events', traced)).status, 201);
+    const [row] = (await as(app, ALICE)('GET', '/api/command-events')).body.events;
+    assert.equal(row.turnId, turnId);
+    assert.equal(row.rule, 'taskEdit:close');
+    assert.deepEqual(row.context.sheetTaskId, task);
+    assert.deepEqual(row.jev.calls, [{ action: 'edit@0.80' }]);
+  });
+
   test('ordinary free users save tasks but cannot enqueue or grant themselves premium access', async () => {
     await create({ isPaid: true, monthlyLimit: 999999 });
     assert.equal((await jobs()).length, 0);
