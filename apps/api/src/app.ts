@@ -10,6 +10,7 @@ import { createRoomHandler } from './room/index.js';
 import taskRouter from './routes/tasks.js';
 import taskActivityRouter from './routes/taskActivity.js';
 import taskTrashRouter from './routes/taskTrash.js';
+import taskOccurrenceRouter from './routes/taskOccurrences.js';
 import userRouter from './routes/users.js';
 import projectRouter from './routes/projects.js';
 import projectMemberRouter from './routes/projectMembers.js';
@@ -102,6 +103,7 @@ export function createApp(options: { commandClient?: DecisionClient } = {}) {
   app.route('/api/tasks', taskQueryRouter); // Must be before taskRouter so /today, /week match first
   app.route('/api/tasks', captureReviewRouter);
   app.route('/api/tasks', taskTrashRouter);
+  app.route('/api/tasks', taskOccurrenceRouter);
   app.route('/api/tasks', taskRouter);
   app.route('/api/users', userRouter);
   app.route('/api/connections', connectionRouter);

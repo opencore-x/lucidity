@@ -18,6 +18,7 @@ export * from './schema/comments.js';
 export * from './schema/taskEvents.js';
 export * from './schema/taskTombstones.js';
 export * from './schema/taskIdentifiers.js';
+export * from './schema/taskOccurrences.js';
 export * from './schema/apiKeys.js';
 export * from './schema/timeSessions.js';
 export * from './schema/projectMembers.js';

@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, jsonb, timestamp, index } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, jsonb, timestamp, date, index } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { tasks } from './tasks.js';
 import { users } from './users.js';
@@ -7,6 +7,8 @@ import { users } from './users.js';
 export const taskEvents = pgTable('task_events', {
   id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
   taskId: uuid('task_id').notNull().references(() => tasks.id, { onDelete: 'cascade' }),
+  occurrenceId: uuid('occurrence_id'),
+  occurrenceDate: date('occurrence_date'),
   actorId: uuid('actor_id').references(() => users.id, { onDelete: 'set null' }),
   actorKind: varchar('actor_kind', { length: 20 }).notNull(),
   agentProvider: varchar('agent_provider', { length: 30 }),
