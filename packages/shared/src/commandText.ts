@@ -6,7 +6,7 @@
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 const COURTESY = /^(?:(?:hey|ok(?:ay)?|so|um+|uh+|jev|please)\b[\s,]*)*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?/i;
-const CLAUSE_VERBS = 'go|open|show|take|navigate|add|create|make|complete|finish|mark|move|put|reschedule|push|postpone|set|start|reopen|find|list|what|which|tick|check|file|delete';
+const CLAUSE_VERBS = 'go|open|show|take|navigate|add|create|make|complete|finish|mark|move|put|reschedule|push|postpone|set|start|reopen|find|list|what|which|tick|check|file|delete|repeat|recur|remind';
 const CLAUSE_BREAK = new RegExp(`\\s*(?:[,;]\\s*(?:and\\s+)?(?:then\\s+)?|\\s+(?:and\\s+then|then|after\\s+that|and\\s+also|and)\\s+)(?=(?:${CLAUSE_VERBS})\\b)`, 'i');
 
 /** Courtesy words removed, trailing punctuation dropped. Speech transcripts arrive punctuated. */
