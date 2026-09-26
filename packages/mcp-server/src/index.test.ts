@@ -477,3 +477,23 @@ test('task activity exposes pagination and sends agent attribution to the API', 
   assert.equal(requests[0]!.actor, 'agent');
   assert.equal(requests[0]!.provider, 'codex');
 });
+
+test('task detail distinguishes a repeating reminder from a one-time override', { timeout: 15000 }, async (t) => {
+  const server = createServer((req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(req.url?.endsWith('/comments') ? [] : {
+      id: 'birthday', title: 'Birthday', priority: 500, status: 'pending',
+      dueDate: '2027-09-25T00:00:00Z', recurringFrequency: 'yearly', currentOccurrenceId: 'year-2027',
+      recurrenceTimeZone: 'Asia/Kolkata', recurringReminder: { daysBefore: 1, time: '22:00' },
+      reminderAt: '2027-09-24T16:30:00Z',
+    }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { client } = await connect(t, { apiUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}` });
+  const result = await client.callTool({ name: 'get_task', arguments: { id: 'birthday' } });
+  assert.ok(!result.isError);
+  assert.match(JSON.stringify(result.content), /repeating reminder: 1 calendar day\(s\) before, 22:00 \(Asia\/Kolkata\)/);
+  assert.match(JSON.stringify(result.content), /one-time reminder: 2027-09-24T16:30:00Z/);
+  assert.match(JSON.stringify(result.content), /occurrence_id: year-2027/);
+});

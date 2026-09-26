@@ -16,6 +16,9 @@ interface Task {
   completedAt: string | null;
   recurringFrequency: string | null;
   currentOccurrenceId?: string | null;
+  reminderAt?: string | null;
+  recurrenceTimeZone?: string | null;
+  recurringReminder?: { daysBefore: number; time: string } | null;
   reviewedAt: string | null;
   projectId: string | null;
   parentTaskId: string | null;
@@ -69,6 +72,11 @@ function formatTaskDetail(t: Task, comments: Comment[]): string {
   if (heard) lines.push(heard);
   if (t.parentTaskId) lines.push(`parent task: ${t.parentTaskId}`);
   if (t.dueDate) lines.push(`due: ${new Date(t.dueDate).toLocaleDateString()}`);
+  if (t.reminderAt) lines.push(`one-time reminder: ${t.reminderAt}`);
+  if (t.recurringReminder) {
+    const { daysBefore, time } = t.recurringReminder;
+    lines.push(`repeating reminder: ${daysBefore} calendar day(s) before, ${time} (${t.recurrenceTimeZone ?? 'UTC'})${t.recurringFrequency ? '' : ' [inactive: task does not repeat]'}`);
+  }
   if (t.status === 'completed' && t.completedAt)
     lines.push(`completed: ${new Date(t.completedAt).toLocaleString()}`);
   lines.push(`reviewed: ${t.reviewedAt ? 'yes' : 'no'}`);
