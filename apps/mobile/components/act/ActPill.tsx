@@ -56,6 +56,7 @@ function toneOf(status: ActStatus, step: CommandStep | undefined): Tone {
   if (status === 'error' || step?.kind === 'unclear') return 'problem';
   switch (step?.kind) {
     case 'delete':
+    case 'delete_project':
       return 'removed';
     case 'create_task':
     case 'create_project':
@@ -73,6 +74,8 @@ function toneOf(status: ActStatus, step: CommandStep | undefined): Tone {
     case 'repeat':
     case 'remind':
     case 'set_milestone':
+    case 'archive_project':
+    case 'rename_project':
       return 'changed';
     default:
       return 'plain';

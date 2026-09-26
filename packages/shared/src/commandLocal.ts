@@ -623,6 +623,57 @@ export function taskEdit(
   return null;
 }
 
+/**
+ * A change to a whole project: by name, or "this project" on the project's own screen. `project`
+ * is null when none is called that (with `name` as said), or when no name was given (empty `name`).
+ */
+export type ProjectEdit =
+  | { kind: 'deleteProject' | 'archiveProject'; project: LocalCommandTarget | null; name: string }
+  | { kind: 'renameProject'; project: LocalCommandTarget | null; name: string; to: string };
+
+// Groups: 1 "this"/"a" before "project", 2 a name after it, 3 a name before it.
+const PROJECT_REF = String.raw`(?:(?:the|my)\s+)?(?:(this|that|a|the|my)\s+project|project\s+(.+?)|(.+?)\s+project)`;
+const DELETE_PROJECT = new RegExp(String.raw`^(?:delete|remove|trash|get rid of)\s+${PROJECT_REF}$`, 'i');
+const ARCHIVE_PROJECT = new RegExp(String.raw`^archive\s+(?:${PROJECT_REF}|(?:(?:the|my)\s+)?(.+))$`, 'i');
+const RENAME_PROJECT = new RegExp(String.raw`^rename\s+${PROJECT_REF}\s+(?:to|as)\s+(.+)$`, 'i');
+
+export function projectEdit(
+  text: string,
+  projects: readonly LocalCommandTarget[],
+  here: LocalCommandTarget | null = null,
+): ProjectEdit | null {
+  const raw = normalizeInstruction(text);
+  const which = (named: string | undefined, pronoun: string | undefined): { project: LocalCommandTarget | null; name: string } => {
+    // "archive it" on a project's screen: the same as "this project".
+    if (named && /^(?:it|this|that)$/i.test(named.trim())) return which(undefined, 'this');
+    if (named) return { project: namedTarget(projects, named), name: named.trim() };
+    // "this project" is the one on screen; "a project" names none.
+    if (pronoun && /^(?:this|that)$/i.test(pronoun) && here) return { project: here, name: here.name };
+    return { project: null, name: '' };
+  };
+  const rename = RENAME_PROJECT.exec(raw);
+  if (rename) return { kind: 'renameProject', ...which(rename[2] ?? rename[3], rename[1]), to: spoken(rename[4]!) };
+  const del = DELETE_PROJECT.exec(raw);
+  if (del) return { kind: 'deleteProject', ...which(del[2] ?? del[3], del[1]) };
+  const archive = ARCHIVE_PROJECT.exec(raw);
+  if (archive) return { kind: 'archiveProject', ...which(archive[2] ?? archive[3] ?? archive[4], archive[1]) };
+  return null;
+}
+
+const YES = new Set(['yes', 'yeah', 'yep', 'yup', 'sure', 'ok', 'okay', 'confirm', 'do it', 'go ahead', 'yes please', 'please do']);
+/**
+ * Which offered choice a spoken answer picks, besides by position: "yes" takes the first, and a
+ * word that starts exactly one choice's label ("archive", "delete it") takes that one.
+ */
+export function choiceBySaying(labels: readonly string[], text: string): number | null {
+  const said = fold(normalizeInstruction(text)).replace(TRAILING, '').trim();
+  if (YES.has(said)) return labels.length ? 0 : null;
+  const verb = said.split(' ')[0];
+  if (!verb || said.split(' ').length > 3) return null;
+  const hits = labels.map((l, i) => (fold(l).split(' ')[0] === verb ? i : -1)).filter((i) => i >= 0);
+  return hits.length === 1 ? hits[0]! : null;
+}
+
 /** A question Fast mode asked about a task ("What should the comment say?"), answered next. */
 export type TaskEditQuestion = 'due' | 'comment' | 'subtask' | 'title' | 'description' | 'newDescription' | 'reminder';
 

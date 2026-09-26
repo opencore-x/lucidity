@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addedTaskWords, answerTo, describeLocalStep, frequencyIn, isDismissal, isTaskEditPhrase, priorityIn, ordinalReference, namedTarget, organizationFor, phoneOnlyEdit, pickByOrdinal, planLocally, priorityLabel, resolveLocalCommand, spokenProject, taskEdit, type LocalCommandContext } from './commandLocal.js';
+import { addedTaskWords, answerTo, choiceBySaying, describeLocalStep, frequencyIn, isDismissal, isTaskEditPhrase, priorityIn, ordinalReference, namedTarget, organizationFor, phoneOnlyEdit, pickByOrdinal, planLocally, priorityLabel, projectEdit, resolveLocalCommand, spokenProject, taskEdit, type LocalCommandContext } from './commandLocal.js';
 
 const context: LocalCommandContext = {
   projects: [
@@ -361,4 +361,35 @@ test('priority and repeat said anywhere in an instruction', () => {
   assert.equal(frequencyIn('make car wash repeat every week'), 'weekly');
   assert.equal(frequencyIn('stop car wash from repeating'), null);
   assert.equal(frequencyIn('open car wash'), undefined);
+});
+
+test('a whole project, by name or as the one on screen', () => {
+  const projects = [...context.projects, { id: 'p-goa', name: 'Vacation in goa' }];
+  const goa = { id: 'p-goa', name: 'Vacation in goa' };
+  assert.deepEqual(projectEdit('Delete the project vacation in Goa', projects), { kind: 'deleteProject', project: goa, name: 'vacation in Goa' });
+  assert.deepEqual(projectEdit('delete the vacation in goa project', projects)?.project, goa);
+  assert.deepEqual(projectEdit('delete this project', projects, goa), { kind: 'deleteProject', project: goa, name: 'Vacation in goa' });
+  assert.deepEqual(projectEdit('Delete a project', projects), { kind: 'deleteProject', project: null, name: '' });
+  assert.deepEqual(projectEdit('delete the project moon base', projects), { kind: 'deleteProject', project: null, name: 'moon base' });
+  assert.deepEqual(projectEdit('archive vacation in goa', projects)?.kind, 'archiveProject');
+  assert.deepEqual(projectEdit('archive vacation in goa', projects)?.project, goa);
+  assert.deepEqual(projectEdit('rename the project vacation in goa to Goa trip', projects), { kind: 'renameProject', project: goa, name: 'vacation in goa', to: 'Goa trip' });
+  assert.deepEqual(projectEdit('rename this project to Goa 2026', projects, goa), { kind: 'renameProject', project: goa, name: 'Vacation in goa', to: 'Goa 2026' });
+  for (const said of ['delete this task', 'open projects', 'rename it to Goa', 'delete buy milk'])
+    assert.equal(projectEdit(said, projects, goa), null, said);
+});
+
+test('a spoken answer to a choice', () => {
+  const labels = ['Delete “Vacation in goa”', 'Archive it instead'];
+  assert.equal(choiceBySaying(labels, 'Yes.'), 0);
+  assert.equal(choiceBySaying(labels, 'archive it'), 1);
+  assert.equal(choiceBySaying(labels, 'delete'), 0);
+  assert.equal(choiceBySaying(labels, 'open projects'), null);
+  assert.equal(choiceBySaying(labels, 'delete the whole thing right now'), null);
+});
+
+test('"archive it" on a project screen is that project', () => {
+  const goa = { id: 'p-goa', name: 'Vacation in goa' };
+  assert.deepEqual(projectEdit('archive it', [goa], goa), { kind: 'archiveProject', project: goa, name: 'Vacation in goa' });
+  assert.deepEqual(projectEdit('archive it', [goa]), { kind: 'archiveProject', project: null, name: '' });
 });

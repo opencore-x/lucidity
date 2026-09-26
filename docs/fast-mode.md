@@ -58,6 +58,18 @@ Leaving the words out asks for them, and the next words answer: "add a comment" 
 
 The edits above said without naming a task ("add a comment saying ...", "mark it blocked") need a task to land on, and with none open they don't go to Jev. Due date, project, done, reopen, start and delete are the exception: those still go to Jev, which reads "it" as the task the last instruction touched. Before this rule, "Add a comment that" and "Add a description Segovia one day Bharat train" each made a junk task on 2026-09-25. Fast mode instead offers the tasks it just acted on as a "Which task?" choice; tap one or say "the first one". With none, it asks for the task to be opened first. "Read the description of the first task" counts the task on screen, and "close the task" answers "No task is open."
 
+## Projects
+
+Read on the phone, by name or as "this project" on a project's own screen ("archive it" there too).
+
+| Said | Does |
+| --- | --- |
+| "rename the project vacation in goa to Goa trip", "rename this project to Goa 2026" | Renames it, with Undo |
+| "archive vacation in goa", "archive this project" | Archives it, with Undo |
+| "delete the project vacation in goa", "delete this project" | Asks first |
+
+Deleting a project deletes every task in it on the server, with no undo, so Fast mode asks the same question the project sheet does ("Delete "Vacation in goa" and all 2 of its tasks? That can't be undone.") and offers archiving beside it. "yes" or "delete" picks the delete, "archive it" the archive, and a position works as for any choice. "delete a project" asks which one; a name that matches none says so. An archived project is hidden from the phone's list, so it can't be named until it is unarchived. "Delete the project vacation in Goa" came back unclear from Jev on 2026-09-25, before any of this existed.
+
 ## Asking Jev
 
 Anything naming a task by its words rather than "it" goes to Jev, which picks from candidates the API gathers (on screen, recently touched, sharing its words, on the days it names): "complete car wash", "delete the task book flight tickets", "open socks", "move the railway task to Friday". Lists too: "what's due this week", "which tasks are overdue", "what's in my inbox".

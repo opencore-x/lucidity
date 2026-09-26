@@ -151,6 +151,10 @@ const ExecutableStep = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('repeat'), task: Ref, frequency: z.enum(RECURRING_FREQUENCY_VALUES).nullable() }),
   /** Null removes the reminder. `reminderLabel` is how the time reads in a reply. */
   z.object({ kind: z.literal('remind'), task: Ref, reminderAt: z.string().nullable(), reminderLabel: z.string().nullable() }),
+  /** Deletes every task in it too, so the phone asks first and offers archiving instead. */
+  z.object({ kind: z.literal('delete_project'), project: Ref }),
+  z.object({ kind: z.literal('archive_project'), project: Ref }),
+  z.object({ kind: z.literal('rename_project'), project: Ref, name: z.string().min(1).max(255) }),
   /** Read out, with nothing changed: the reply is the words. */
   z.object({ kind: z.literal('read'), task: Ref, what: z.enum(['description', 'comments', 'all']) }),
   z.object({ kind: z.literal('set_milestone'), task: Ref, milestoneId: z.uuid().nullable(), milestoneName: z.string().nullable() }),
