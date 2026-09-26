@@ -1,17 +1,14 @@
 # Recurring tasks and reminders
 
-Status: proposal, 26 September 2026. This records the recommended direction for
-Lucidity #23, not an implemented or approved database migration. Notification
-delivery is tracked under #460; subtask recurrence under #24. Calendar work (#32)
-is deferred by the owner.
+Status: implemented locally, 27 September 2026; native acceptance and physical reminder delivery checks are in progress. I have not deployed these migrations or released a mobile build. This follows #23 and #460. Reusable subtask checklists (#24), completion-relative recurrence, and calendar work (#32) remain deferred.
 
 ## Problem and current behavior
 
-The owner's example is a birthday every 25 September, with a reminder at 22:00
+My example is a birthday every 25 September, with a reminder at 22:00
 on the previous calendar day in Asia/Kolkata. Completing one year's task should
 have a visible result and should not stop reminders for future years.
 
-The current implementation at `0a1f9885` does the following:
+Before this change, the implementation at `0a1f9885` did the following:
 
 - `apps/api/src/routes/tasks.ts`, `PATCH /:id/complete`: updates the same recurring
   task row to `pending`, replaces its due date, and clears `completedAt`. The task
@@ -28,7 +25,7 @@ The current implementation at `0a1f9885` does the following:
 - `apps/mobile/lib/notifications.ts` schedules one local notification at an
   absolute timestamp. It does not schedule an annual notification series.
 
-Consequently, yearly repeat currently advances task dates on completion, but
+Consequently, the earlier yearly repeat advanced task dates on completion, but
 does not provide dependable yearly reminders. A saved reminder timestamp is not
 proof of a notification being scheduled on a particular phone. Completion in
 another client also needs notification reconciliation (#460).
@@ -56,8 +53,7 @@ rather than copying all of Todoist's date-parsing exceptions.
 
 ## Recommended model
 
-Keep the existing task as the stable identity and store occurrences beneath it.
-The following is a conceptual model, not a final schema:
+I keep the existing task as the stable identity and store occurrences beneath it. Migration 0053 implements this model:
 
 | Record | Responsibility |
 | --- | --- |
@@ -71,7 +67,7 @@ specific year. Series comments remain attached to the task; occurrence-specific
 activity is attached to the occurrence. Repeating does not duplicate the entire
 task or allocate a new project number each year.
 
-There are two recurrence modes:
+The first implementation covers fixed schedules. Completion-relative recurrence remains a separate follow-up:
 
 - **On a schedule:** every 25 September, or every Monday. Occurrences and reminders
   continue independently of completing earlier ones. Unfinished occurrences stay
@@ -121,15 +117,10 @@ the existing blanket reset is replaced.
 | Stop repeating | Future occurrences and alerts stop; history remains. |
 | Undo completion | Restore only that occurrence and reconcile its future alert; do not replay past alerts or remove subsequent completed history. |
 
-Before implementation, specify leap-day and month-end policies and how travel,
-timezone changes, and daylight-saving gaps/overlaps affect local reminder times.
-Keep the original recurrence anchor so February clamping does not permanently
-turn a 31st-of-the-month task into a 28th-of-the-month task.
+I calculate every date from the original anchor. A 31st-of-the-month schedule clamps in shorter months without drifting permanently; 29 February uses 28 February in non-leap years. Reminder times use a fixed IANA timezone, so travel does not silently move them. Changing the timezone explicitly recalculates pending alerts. PostgreSQL shifts nonexistent DST times forward and uses the post-transition offset for an ambiguous time.
 
-Implement #23 with schema/API and completion UI together, then coordinate delivery
-and device verification with #460. Cover the examples above with recurrence and
-concurrency tests, plus actual notification delivery with the app closed. Migrate
-existing tasks without inventing past completion records. Preserve existing
-absolute reminders as one-time reminders unless the user explicitly chooses a
-repeating rule; review compatibility with old mobile, web, and MCP clients before
-changing completion semantics.
+Migration 0055 adds device registration and a delivery outbox. The current assignee receives reminders, or the creator when no assignee is set. The worker maintains future occurrences and sends due alerts independently of opening the app or checking off the previous year. It rechecks access, deletion, completion, schedule and recipient before sending. Queued push content is generic; tapping loads the authorized task and the exact occurrence. The local one-time fallback checks the same recipient through the API.
+
+Application jobs are deduplicated per device, occurrence and scheduled time. Provider transport retries are at least once: if Expo accepts a push but its response is lost, a retry can duplicate the alert. Receipts establish provider acceptance, not that a person saw the notification. Alerts more than an hour late are dropped; past edits, Undo and restoration do not replay old alerts. An uncertain device registration suppresses local duplicates until it can be reconciled.
+
+I preserve existing absolute reminders as one-time reminders and do not invent past completion records or repeating reminder rules. Old clients receive `OCCURRENCE_REQUIRED` when attempting blind recurring completion. API/schema, MCP, web and mobile releases therefore need coordination; the installed MCP integration also needs updating and reconnecting. Server sending stays off unless `REMINDER_PUSH_ENABLED=true`, after credentials and the physical-device check pass. No production migration or release is part of the local test.
