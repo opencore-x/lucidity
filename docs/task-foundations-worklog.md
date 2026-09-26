@@ -8,6 +8,8 @@ Latest rollout: the foundations, recurrence, Quick actions and Firebase PRs are 
 
 The follow-up #395 activation is tracked in [the handoff trial checkpoint](fast-agent-trial.md#paired-device-rollout-checkpoint-27-september-0339-ist): latest-main phone JavaScript is loaded, the daemon is rebuilt and restarted, and the API diagnostics are live. The phone locked before the trial toggle and physical handoff/follow-up/Stop checks; an unlock request is pending. Release defaults remain off.
 
+The complete daemon 0.6.0 public archive now includes the rebuilt speech helper and passes clean global/local installation checks. It is preserved with the [release receipt](mobile-release-2026-09-27.md). npm publication awaits renewed login after a 401; the rebuilt local daemon is already running. The mobile beta releases already include #395 and need no duplicate upload.
+
 ## Owner's order and scope
 
 1. Move iOS task comments below task settings, following the recently redesigned
