@@ -182,3 +182,9 @@ claimed fixed or attributed to task activity. Both temporary simulators, their
 companions, preview Metro, and the copied Expo APK were removed/stopped after
 verification to return disk space. Other workspaces' devices and builds were
 left alone. Recurrence implementation remains the next phase.
+
+Draft review checkpoint: [PR #392](https://github.com/opencore-x/lucidity/pull/392),
+head `task-foundations-review` at `f2b3055a`. The workspace branch was not renamed.
+Read current task status and posted implementation/validation comments to #217,
+#148 and #402; task statuses remain unchanged. Temporary-device cleanup returned
+about 2 GiB; 6.9 GiB was free after cleanup.
