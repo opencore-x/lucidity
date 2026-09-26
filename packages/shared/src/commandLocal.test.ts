@@ -323,3 +323,16 @@ test('repeat, reminder and milestone of the open task', () => {
   assert.deepEqual(answerTo('reminder', 'Tomorrow at 9.'), { kind: 'remind', words: 'Tomorrow at 9' });
   assert.deepEqual(namedTarget(milestones, 'the Q3 launches'), milestones[0]);
 });
+
+test('reading the open task out', () => {
+  for (const [said, edit] of [
+    ['Read the description', { kind: 'read', what: 'description' }],
+    ["what's the description of this task", { kind: 'read', what: 'description' }],
+    ['Read the description of this first task', { kind: 'read', what: 'description', position: 1 }],
+    ['read the comments', { kind: 'read', what: 'comments' }],
+    ['read it to me', { kind: 'read', what: 'all' }],
+    ['read the second task', { kind: 'read', what: 'all', position: 2 }],
+    ['what does it say', { kind: 'read', what: 'all' }],
+  ] as const) assert.deepEqual(taskEdit(said, []), edit, said);
+  assert.equal(taskEdit('read the task pajama', []), null, 'a task by name is for Jev');
+});

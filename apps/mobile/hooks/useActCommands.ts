@@ -22,6 +22,7 @@ import {
   type CommandResponse,
   type CommandEvent,
   type CommandStep,
+  type Comment,
   type LocalCommandContext,
   type Milestone,
   type Organization,
@@ -32,6 +33,7 @@ import {
 } from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
 import { commandEventsApi } from '@/api/commandEvents';
+import { commentsApi } from '@/api/comments';
 import { commandsApi } from '@/api/commands';
 import { milestonesApi } from '@/api/milestones';
 import { projectsApi } from '@/api/projects';
@@ -56,6 +58,7 @@ import {
   readSpokenTask,
   type SpokenTask,
 } from '@/lib/quickAdd';
+import { toSpeakable } from '@/lib/voice/speakable';
 import { useSheetStore } from '@/stores/sheetStore';
 
 /** The screen name each destination publishes (see useCommandScreen), to know when it has arrived. */
@@ -95,6 +98,12 @@ const QUESTIONS: Record<TaskEditQuestion, { ask: string; did: CommandExecutableS
   newDescription: { ask: 'What should the description say?', did: 'describe' },
   reminder: { ask: 'When should I remind you?', did: 'remind' },
 };
+/** A reply short enough to hear out: cut at a word near 600 characters. */
+function clip(text: string, max = 600): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), max - 40))}…`;
+}
 /**
  * When a spoken reminder is for. A day with no time ("tomorrow", "tonight") gets the hour its
  * words suggest, 9 AM otherwise.
@@ -336,6 +345,8 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         }
         case 'clearReminder':
           return { step: { kind: 'remind', task: ref, reminderAt: null, reminderLabel: null } };
+        case 'read':
+          return { step: { kind: 'read', task: ref, what: edit.what } };
         case 'milestone': {
           if (edit.name === null) return { step: { kind: 'set_milestone', task: ref, milestoneId: null, milestoneName: null } };
           if (!task.projectId) return { fail: `“${task.title}” is in the Inbox; move it to a project before giving it a milestone.` };
@@ -420,6 +431,25 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
 
   const loadTask = React.useCallback(
     async (id: string) => findTask(queryClient, id) ?? (await tasksApi.get(id)),
+    [queryClient]
+  );
+  /** A task's description, its latest comments, or both with its title, as a reply to be spoken. */
+  const readOut = React.useCallback(
+    async (task: Task, what: 'description' | 'comments' | 'all'): Promise<string> => {
+      if (what === 'comments') {
+        const comments = queryClient.getQueryData<Comment[]>(['comments', task.id]) ?? (await commentsApi.list(task.id));
+        if (!comments.length) return `No comments on “${task.title}”.`;
+        const latest = comments.slice(-3).map((c) => `${c.authorName ? `${c.authorName}: ` : ''}${toSpeakable(c.content)}`);
+        const count = comments.length === 1 ? 'One comment' : `${comments.length} comments`;
+        return clip(`${count}${comments.length > 3 ? ', the latest three' : ''}. ${latest.join(' ')}`);
+      }
+      const description = task.description?.trim() ? toSpeakable(task.description) : null;
+      if (what === 'description') return description ? clip(description) : `“${task.title}” has no description.`;
+      const due = task.dueDate
+        ? `, due ${dateChipLabel(calendarOf(new Date(task.dueDate)), task.dueDatePrecision === 'time' ? clockOf(new Date(task.dueDate)) : null)}`
+        : '';
+      return clip(`“${task.title}”${due}. ${description ?? 'No description.'}`);
+    },
     [queryClient]
   );
 
@@ -568,6 +598,10 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           await updateTask.mutateAsync({ id: task.id, data: { priority: step.priority } });
           return { touched: [task.id], undo: () => updateTask.mutateAsync({ id: task.id, data: { priority: task.priority } }) };
         }
+        case 'read': {
+          const task = await loadTask(step.task.id);
+          return { touched: [task.id], reply: await readOut(task, step.what) };
+        }
         case 'repeat': {
           const task = await loadTask(step.task.id);
           await updateTask.mutateAsync({ id: task.id, data: { recurringFrequency: step.frequency } });
@@ -601,7 +635,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           return { touched: step.tasks.slice(0, 3).map((t) => t.id) };
       }
     },
-    [router, queryClient, onOpenTask, loadTask, createTask, deleteTask, deleteLater, createProject, deleteProject, toggleTask, updateTask, createComment, deleteComment]
+    [router, queryClient, onOpenTask, loadTask, readOut, createTask, deleteTask, deleteLater, createProject, deleteProject, toggleTask, updateTask, createComment, deleteComment]
   );
 
   /** A step that changes the screen is only done once the new screen has published its rows. */
@@ -642,7 +676,11 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         const answering = awaiting.current && Date.now() < awaiting.current.until ? awaiting.current : null;
         awaiting.current = null;
         const edit = answering ? answerTo(answering.question, text) : isTitle ? null : taskEdit(text, taskProjects(), context.milestones);
-        const target = answering?.task ?? open;
+        // "Read the description of the first task" with no task open: the first task on screen.
+        const counted = !open && edit?.kind === 'read' && edit.position
+          ? pickByOrdinal(context.onScreen ?? [], { position: edit.position, kind: 'task' })
+          : null;
+        const target = answering?.task ?? open ?? (counted ? (findTask(queryClient, counted.id) ?? null) : null);
         const edited = edit && target ? stepForEdit(edit, target) : null;
         // An edit only the phone can make, with no task open to make it to. Jev would read "close the
         // task" as completing one, and "add a comment ..." as a new task, so offer the tasks just
@@ -761,7 +799,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       pending.current = [];
       setState({ status: 'done', reply: lastReply, step: lastStep, canUndo: undos.current.length > 0 });
     },
-    [execute, arrive, localContext, addLocally, completeNewTask, inOrganization, stepForEdit, recentTasks, taskProjects, note]
+    [execute, arrive, localContext, addLocally, completeNewTask, inOrganization, stepForEdit, recentTasks, taskProjects, queryClient, note]
   );
 
   /** Carry out one of the options offered, then whatever came after it. */
@@ -887,6 +925,7 @@ function describe(step: CommandExecutableStep): string {
     case 'priority': return `“${step.task.title}” is now ${priorityLabel(step.priority)}.`;
     case 'repeat': return step.frequency ? `“${step.task.title}” repeats ${step.frequency}.` : `“${step.task.title}” no longer repeats.`;
     case 'remind': return step.reminderLabel ? `Reminder for “${step.task.title}”: ${step.reminderLabel}.` : `Removed the reminder on “${step.task.title}”.`;
+    case 'read': return `Reading “${step.task.title}”.`;
     case 'set_milestone':
       return step.milestoneName ? `Added “${step.task.title}” to ${step.milestoneName}.` : `Took “${step.task.title}” out of its milestone.`;
     case 'describe':
