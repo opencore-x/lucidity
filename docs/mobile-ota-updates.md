@@ -54,10 +54,15 @@ from the Git branch. Verify published platform/runtime pairs with `eas update:vi
 
 ## Native compatibility and rollback
 
-The current runtimes are Android `4-android-device-speech` and production iOS
-`7-icloud-journal-watch-capture`. Android builds on runtime `3` need a new native build for on-device speech before taking current main. JavaScript-only fixes retain these values.
+The current runtimes are Android `5-android-push-speech` and production iOS
+`7-icloud-journal-watch-capture`. Android builds on runtime `3` need a new native build for device speech and Firebase push registration before taking current main. The intermediate speech-only runtime `4-android-device-speech` was not released. JavaScript-only fixes retain these values.
 Native dependency/module, SDK, permission, entitlement or other native changes
 need a new runtime and store build before publishing dependent JavaScript.
+
+Android push uses the public `apps/mobile/google-services.json` configuration for
+both `com.lucidity.app` and `com.lucidity.app.dev` in Firebase project
+`opencore-lucidity`. The private FCM service-account key belongs in EAS Credentials,
+never this file or the repository. Both identifiers need an FCM V1 assignment.
 
 Inspect the actual signed artifact before upload: iOS `Expo.plist` must contain
 `EXUpdatesRequestHeaders` with `expo-channel-name: beta`; Android's manifest must

@@ -1,0 +1,68 @@
+{
+  "project_info": {
+    "project_number": "839783680623",
+    "project_id": "opencore-lucidity",
+    "storage_bucket": "opencore-lucidity.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:839783680623:android:2c1ae3821284a9778cdb9a",
+        "android_client_info": {
+          "package_name": "com.lucidity.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "839783680623-kmqmn1478u0mi2p1bluc627pi0knj9me.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDAY6dXLH5Ljlc25CMr1MiWcYWcF0M62TY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "839783680623-kmqmn1478u0mi2p1bluc627pi0knj9me.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:839783680623:android:590a9ecabd7283cc8cdb9a",
+        "android_client_info": {
+          "package_name": "com.lucidity.app.dev"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "839783680623-kmqmn1478u0mi2p1bluc627pi0knj9me.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDAY6dXLH5Ljlc25CMr1MiWcYWcF0M62TY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "839783680623-kmqmn1478u0mi2p1bluc627pi0knj9me.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
