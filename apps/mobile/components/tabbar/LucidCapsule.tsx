@@ -100,7 +100,7 @@ export function LucidCapsule({
       <Animated.View
         accessible
         accessibilityRole="button"
-        accessibilityLabel={stopping ? 'Stop reply' : act ? 'Fast mode' : 'Chat with Lucid'}
+        accessibilityLabel={stopping ? 'Stop reply' : act ? 'Quick actions' : 'Chat with Lucid'}
         accessibilityHint={stopping ? undefined : 'Long-press to chat directly with Lucid'}
         accessibilityActions={[{ name: 'activate' }, { name: 'longpress', label: 'Chat with Lucid' }]}
         onAccessibilityAction={(event) => event.nativeEvent.actionName === 'longpress' ? onLongPress() : onPress()}

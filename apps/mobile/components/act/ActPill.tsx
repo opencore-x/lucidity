@@ -264,7 +264,7 @@ export function ActPill() {
   const typeInstead = () => {
     cancel();
     setTyping(true);
-    Alert.prompt(chatMode ? 'Chat' : 'Fast mode', chatMode ? 'What do you want to ask Lucid?' : 'What should Lucid do?', [
+    Alert.prompt(chatMode ? 'Chat' : 'Quick actions', chatMode ? 'What do you want to ask Lucid?' : 'What should Lucid do?', [
       { text: 'Cancel', style: 'cancel', onPress: () => setTyping(false) },
       {
         text: 'Go',
@@ -407,7 +407,7 @@ export function ActPill() {
           {(!trial || chatMode) ? <Glass radius={PILL_HEIGHT / 2}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={chatMode && chat.sending ? 'Stop reply' : chatMode ? 'Switch to Fast mode' : 'Chat with Lucid instead'}
+              accessibilityLabel={chatMode && chat.sending ? 'Stop reply' : chatMode ? 'Switch to Quick actions' : 'Chat with Lucid instead'}
               onPress={chatMode && chat.sending ? halt : chatMode ? switchToFast : () => switchToChat()}
               hitSlop={6}
               style={styles.round}>

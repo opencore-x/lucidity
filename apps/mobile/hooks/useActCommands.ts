@@ -17,6 +17,8 @@ import {
   pickByOrdinal,
   planLocally,
   priorityLabel,
+  readRelativeReminder,
+  relativeReminderLabel,
   projectEdit,
   repairNames,
   proposeClauses,
@@ -65,6 +67,7 @@ import {
 import { toSpeakable } from '@/lib/voice/speakable';
 import { useSheetStore } from '@/stores/sheetStore';
 import type { FastHandoff } from '@/lib/fastHandoff';
+import { commandReminderChange } from '@/lib/commandReminder';
 
 /** The screen name each destination publishes (see useCommandScreen), to know when it has arrived. */
 const SCREEN_OF: Partial<Record<CommandDestination, string>> = {
@@ -370,6 +373,12 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           return { step: { kind: 'repeat', task: ref, frequency: edit.frequency } };
         case 'remind': {
           if (!edit.words) return { ask: 'reminder' };
+          const relative = readRelativeReminder(edit.words);
+          if (relative) {
+            if ('error' in relative) return { fail: relative.error };
+            if (!task.recurringFrequency || !task.dueDate) return { fail: `Give “${task.title}” a due date and make it repeat first.` };
+            return { step: { kind: 'remind_recurring', task: ref, rule: relative.rule } };
+          }
           const at = reminderTime(edit.words);
           if (!at) return { fail: 'I couldn’t tell when to remind you.' };
           if (at.getTime() <= Date.now()) return { fail: 'That time has already passed.' };
@@ -705,20 +714,24 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           const task = await loadTask(step.task.id);
           // Checked again here for a step Jev read, which never passed through stepForEdit.
           if (step.frequency && !task.dueDate) throw new Error(`Give “${task.title}” a due date first, then it can repeat.`);
-          await updateTask.mutateAsync({ id: task.id, data: { recurringFrequency: step.frequency } });
+          await updateTask.mutateAsync({ id: task.id, data: {
+            recurringFrequency: step.frequency,
+            ...(step.frequency && !task.recurringFrequency ? { recurrenceTimeZone: timeZone() } : {}),
+          } });
           return {
             touched: [task.id],
-            undo: () => updateTask.mutateAsync({ id: task.id, data: { recurringFrequency: task.recurringFrequency ?? null } }),
+            undo: () => updateTask.mutateAsync({ id: task.id, data: { recurringFrequency: task.recurringFrequency ?? null, recurrenceTimeZone: task.recurrenceTimeZone } }),
           };
         }
-        case 'remind': {
-          // The update schedules (or cancels) the notification, as the sheet's toggle does.
+        case 'remind':
+        case 'remind_recurring': {
           const task = await loadTask(step.task.id);
-          if (step.reminderAt && Date.parse(step.reminderAt) <= Date.now()) throw new Error('That time has already passed.');
-          await updateTask.mutateAsync({ id: task.id, data: { reminderAt: step.reminderAt ? new Date(step.reminderAt) : null } });
+          const change = commandReminderChange(task, step, timeZone());
+          await updateTask.mutateAsync({ id: task.id, data: change.data });
           return {
             touched: [task.id],
-            undo: () => updateTask.mutateAsync({ id: task.id, data: { reminderAt: task.reminderAt ? new Date(task.reminderAt) : null } }),
+            reply: change.reply,
+            undo: () => updateTask.mutateAsync({ id: task.id, data: change.undo }),
           };
         }
         case 'set_milestone': {
@@ -1120,6 +1133,7 @@ function describe(step: CommandExecutableStep): string {
     case 'priority': return `“${step.task.title}” is now ${priorityLabel(step.priority)}.`;
     case 'repeat': return step.frequency ? `“${step.task.title}” repeats ${step.frequency}.` : `“${step.task.title}” no longer repeats.`;
     case 'remind': return step.reminderLabel ? `Reminder for “${step.task.title}”: ${step.reminderLabel}.` : `Removed the reminder on “${step.task.title}”.`;
+    case 'remind_recurring': return `Reminder for “${step.task.title}”: ${relativeReminderLabel(step.rule)}.`;
     case 'read': return `Reading “${step.task.title}”.`;
     case 'delete_project': return `Deleted the project “${step.project.title}”.`;
     case 'archive_project': return `Archived “${step.project.title}”.`;

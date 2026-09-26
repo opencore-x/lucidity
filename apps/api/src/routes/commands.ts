@@ -81,7 +81,7 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
     const input = parsed.data;
 
     const config = smartCaptureConfig();
-    if (!config.enabled && !options.client) return c.json({ error: 'Fast mode is switched off right now.' }, 503);
+    if (!config.enabled && !options.client) return c.json({ error: 'Quick actions is switched off right now.' }, 503);
     // Every query here is a round trip to the database, so none waits on another it doesn't need:
     // one after another, gathering took 2.3 of the 3.5 seconds "open projects" took from a laptop.
     const [grant, [{ used } = { used: 0 }], readable, writable] = await Promise.all([
@@ -91,10 +91,10 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
       accessibleProjectIds(user.id, 'read'),
       accessibleProjectIds(user.id, 'write'),
     ]);
-    if (!(grant as unknown as { rows: unknown[] }).rows.length) return c.json({ error: 'Fast mode isn’t available on this account.' }, 403);
+    if (!(grant as unknown as { rows: unknown[] }).rows.length) return c.json({ error: 'Quick actions isn’t available on this account.' }, 403);
     // Commands share the service-wide daily provider cap with smart capture.
     const dailyLimit = config.enabled ? config.dailyLimit : Number.POSITIVE_INFINITY;
-    if (used >= dailyLimit) return c.json({ error: 'Fast mode has reached today’s limit. It resets at midnight UTC.' }, 429);
+    if (used >= dailyLimit) return c.json({ error: 'Quick actions has reached today’s limit. It resets at midnight UTC.' }, 429);
 
     const { timeZone, capturedAt } = input;
     const access = taskAccessCondition(user.id, readable);
@@ -217,7 +217,7 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
     const failure = results.find((r) => !r.ok);
     if (failure && !failure.ok && results.every((r) => !r.ok)) {
       console.error(`Jev command failed: ${failure.reason}${failure.status ? ` (${failure.status})` : ''}.`);
-      return c.json({ error: failure.reason === 'timeout' ? 'That took too long. Try again.' : 'Fast mode is unavailable right now. Try again in a moment.' }, 503);
+      return c.json({ error: failure.reason === 'timeout' ? 'That took too long. Try again.' : 'Quick actions is unavailable right now. Try again in a moment.' }, 503);
     }
 
     const response = await respond(plan, rest);
@@ -229,6 +229,11 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
     return c.json({ ...response, step: checked.data, elapsedMs: Date.now() - started, trace } satisfies CommandResponse);
 
     async function respond(plan: CommandPlan, rest: string[]): Promise<Omit<CommandResponse, 'elapsedMs'>> {
+      const recurringReminder = plan.kind === 'remind_recurring'
+        || plan.kind === 'clarify' && plan.options.some((option) => option.step.kind === 'remind_recurring');
+      if (recurringReminder && !input.supportsRecurringReminders) {
+        return { step: { kind: 'unclear' }, reply: 'Update Lucidity to set repeating reminders with Quick actions.', rest: [] };
+      }
       // Jev sees milestones by name only; a task can only join one in its own project, as in the sheet.
       if (plan.kind === 'set_milestone' && plan.milestoneId) {
         const [[milestone], [task]] = await Promise.all([

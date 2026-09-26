@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PRIORITY_MAX, PRIORITY_MIN, RECURRING_FREQUENCY_VALUES } from './constants.js';
+import { RecurringReminderSchema } from './recurrence.js';
 
 /**
  * Jev commands: one spoken or typed instruction, interpreted by the API and carried out by the
@@ -105,6 +106,8 @@ export const CommandRequestSchema = z.object({
   recentTaskIds: z.array(z.uuid()).max(10).optional(),
   /** Already one clause of a split instruction, so the API must not split it again. */
   single: z.boolean().optional(),
+  /** Older phones cannot execute a recurring-reminder step. */
+  supportsRecurringReminders: z.boolean().optional(),
 });
 export type CommandRequest = z.infer<typeof CommandRequestSchema>;
 
@@ -153,6 +156,7 @@ const ExecutableStep = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('repeat'), task: Ref, frequency: z.enum(RECURRING_FREQUENCY_VALUES).nullable() }),
   /** Null removes the reminder. `reminderLabel` is how the time reads in a reply. */
   z.object({ kind: z.literal('remind'), task: Ref, reminderAt: z.string().nullable(), reminderLabel: z.string().nullable() }),
+  z.object({ kind: z.literal('remind_recurring'), task: Ref, rule: RecurringReminderSchema }),
   /** Deletes every task in it too, so the phone asks first and offers archiving instead. */
   z.object({ kind: z.literal('delete_project'), project: Ref }),
   z.object({ kind: z.literal('archive_project'), project: Ref }),

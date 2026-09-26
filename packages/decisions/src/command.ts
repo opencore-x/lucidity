@@ -1,5 +1,5 @@
 import { Temporal } from '@js-temporal/polyfill';
-import { frequencyIn, normalizeInstruction, priorityIn, priorityLabel, proposeClauses } from '@lucidity/shared';
+import { frequencyIn, normalizeInstruction, priorityIn, priorityLabel, proposeClauses, readRelativeReminder, relativeReminderLabel, type RecurringReminder } from '@lucidity/shared';
 import { en } from 'chrono-node';
 import { captureDates, type CaptureDate } from './capture.js';
 import { gateDecision } from './gate.js';
@@ -93,6 +93,7 @@ export type CommandPlanStep =
   | { kind: 'priority'; task: Ref; priority: number }
   | { kind: 'repeat'; task: Ref; frequency: 'daily' | 'weekly' | 'monthly' | 'yearly' | null }
   | { kind: 'remind'; task: Ref; reminderAt: string | null; reminderLabel: string | null }
+  | { kind: 'remind_recurring'; task: Ref; rule: RecurringReminder }
   | { kind: 'set_milestone'; task: Ref; milestoneId: string | null; milestoneName: string | null }
   | { kind: 'read'; task: Ref; what: 'description' | 'comments' | 'all' };
 export type CommandPlan =
@@ -673,6 +674,9 @@ function planUnit(unit: Unit, input: CommandInput, answers: Answers): CommandPla
         }
         case 'remind': {
           if (CLEAR_REMINDER.test(unit.text)) return withTask((task) => ({ kind: 'remind', task, reminderAt: null, reminderLabel: null }));
+          const relative = readRelativeReminder(unit.text);
+          if (relative) return 'error' in relative ? { kind: 'unclear' }
+            : withTask((task) => ({ kind: 'remind_recurring', task, rule: relative.rule }));
           const when = unit.dates.find((d) => d.id === choiceOf(answers, 'when', T.date, ['none']));
           if (!when) return { kind: 'unclear' };
           // A day with no time is a reminder at 9 in the morning, as the phone sets one.
@@ -722,6 +726,7 @@ function labelFor(step: CommandPlanStep, destinations: readonly CommandDestinati
     case 'priority': return `Change the priority of ${quoted(step.task.title)}`;
     case 'repeat': return step.frequency ? `Repeat ${quoted(step.task.title)} ${step.frequency}` : `Stop repeating ${quoted(step.task.title)}`;
     case 'remind': return `Remind me about ${quoted(step.task.title)}`;
+    case 'remind_recurring': return `Remind me ${relativeReminderLabel(step.rule)} about ${quoted(step.task.title)}`;
     case 'set_milestone': return step.milestoneName ? `Add ${quoted(step.task.title)} to ${step.milestoneName}` : `Take ${quoted(step.task.title)} out of its milestone`;
     case 'read': return `Read ${quoted(step.task.title)}`;
   }
@@ -756,6 +761,7 @@ export function describeStep(step: CommandPlanStep, destinations: readonly Comma
     case 'priority': return `${quoted(step.task.title)} is now ${priorityLabel(step.priority)}.`;
     case 'repeat': return step.frequency ? `${quoted(step.task.title)} repeats ${step.frequency}.` : `${quoted(step.task.title)} no longer repeats.`;
     case 'remind': return step.reminderLabel ? `Reminder for ${quoted(step.task.title)}: ${step.reminderLabel}.` : `Removed the reminder on ${quoted(step.task.title)}.`;
+    case 'remind_recurring': return `Reminder for ${quoted(step.task.title)}: ${relativeReminderLabel(step.rule)}.`;
     case 'set_milestone':
       return step.milestoneName ? `Added ${quoted(step.task.title)} to ${step.milestoneName}.` : `Took ${quoted(step.task.title)} out of its milestone.`;
     case 'read': return `Reading ${quoted(step.task.title)}.`;
