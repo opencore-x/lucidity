@@ -21,6 +21,9 @@ import { allocateTaskNumber } from '../lib/taskNumbers.js';
 import { notify } from '../lib/notify.js';
 import { withAssignees } from '../lib/assignees.js';
 import { withSubtaskCounts } from '../lib/subtaskCounts.js';
+import { taskActor, withTaskActor } from '../lib/taskActivity.js';
+import { trashTask } from '../lib/taskTrash.js';
+import { assertTaskTreeWrite, assertValidParent } from '../lib/taskTree.js';
 import {
   accessibleProjectIds,
   assertAssignable,
@@ -256,15 +259,19 @@ router.post('/', async (c) => {
     await assertAssignable(parsed.data.assigneeId, parsed.data.projectId ?? null, user.id);
   }
 
+  if (parsed.data.parentTaskId) {
+    await assertValidParent(id, parsed.data.parentTaskId, parsed.data.projectId ?? null, user.id);
+  }
+
   let taskNumber: number | null = null;
   if (parsed.data.projectId) {
     taskNumber = await allocateTaskNumber(parsed.data.projectId);
   }
 
-  const [newTask] = await db
+  const [newTask] = await withTaskActor(taskActor(c, user.id), (database) => database
     .insert(tasks)
     .values({ ...parsed.data, id, userId: user.id, taskNumber })
-    .returning();
+    .returning());
   return c.json(newTask, 201);
 });
 
@@ -324,6 +331,10 @@ router.patch('/:id', async (c) => {
 
   if (!existingTask) return c.json({ error: 'Task not found' }, 404);
   await assertTaskAccess(user.id, existingTask, 'write');
+  if (parsed.data.parentTaskId) {
+    await assertValidParent(id, parsed.data.parentTaskId,
+      parsed.data.projectId !== undefined ? parsed.data.projectId : existingTask.projectId, user.id);
+  }
 
   // Determine the effective dueDate after this update
   const effectiveDueDate =
@@ -354,10 +365,12 @@ router.patch('/:id', async (c) => {
     parsed.data.projectId !== undefined &&
     parsed.data.projectId !== existingTask.projectId
   ) {
+    await assertTaskTreeWrite(id, user.id);
     if (parsed.data.projectId) {
       // Moving a task into a project requires write access to the destination.
       await assertProjectAccess(user.id, parsed.data.projectId, 'write');
-      updateData.taskNumber = await allocateTaskNumber(parsed.data.projectId);
+      // The database allocates all subtree numbers in the mutation transaction.
+      updateData.taskNumber = null;
     } else {
       updateData.taskNumber = null;
     }
@@ -393,11 +406,11 @@ router.patch('/:id', async (c) => {
     await assertAssignable(parsed.data.assigneeId, effectiveProjectId, existingTask.userId);
   }
 
-  const [updated] = await db
+  const [updated] = await withTaskActor(taskActor(c, user.id), (database) => database
     .update(tasks)
     .set(updateData)
     .where(eq(tasks.id, id))
-    .returning();
+    .returning());
 
   // Being put on something is the one change you can't find out about by looking
   // at your own screens. Only on an actual change of hands — re-saving a task
@@ -426,50 +439,32 @@ router.patch('/:id', async (c) => {
 
   // Propagate dueDate to all descendants if it changed
   if (parsed.data.dueDate !== undefined) {
-    await db.execute(sql`
+    await withTaskActor(taskActor(c, user.id), (database) => database.execute(sql`
       WITH RECURSIVE descendants AS (
-        SELECT id FROM tasks WHERE parent_task_id = ${id}
+        SELECT id FROM tasks WHERE parent_task_id = ${id} AND deleted_at IS NULL
         UNION ALL
         SELECT t.id FROM tasks t
-        JOIN descendants d ON t.parent_task_id = d.id
+        JOIN descendants d ON t.parent_task_id = d.id WHERE t.deleted_at IS NULL
       )
       UPDATE tasks
       SET due_date = ${updated.dueDate}
       WHERE id IN (SELECT id FROM descendants)
-    `);
-  }
-
-  // Propagate projectId to all descendants if it changed, and clear their milestones
-  if (
-    parsed.data.projectId !== undefined &&
-    parsed.data.projectId !== existingTask.projectId
-  ) {
-    await db.execute(sql`
-      WITH RECURSIVE descendants AS (
-        SELECT id FROM tasks WHERE parent_task_id = ${id}
-        UNION ALL
-        SELECT t.id FROM tasks t
-        JOIN descendants d ON t.parent_task_id = d.id
-      )
-      UPDATE tasks
-      SET project_id = ${updated.projectId}, milestone_id = NULL
-      WHERE id IN (SELECT id FROM descendants)
-    `);
+    `));
   }
 
   // Propagate recurringFrequency to all descendants if it changed
   if (updateData.recurringFrequency !== undefined) {
-    await db.execute(sql`
+    await withTaskActor(taskActor(c, user.id), (database) => database.execute(sql`
       WITH RECURSIVE descendants AS (
-        SELECT id FROM tasks WHERE parent_task_id = ${id}
+        SELECT id FROM tasks WHERE parent_task_id = ${id} AND deleted_at IS NULL
         UNION ALL
         SELECT t.id FROM tasks t
-        JOIN descendants d ON t.parent_task_id = d.id
+        JOIN descendants d ON t.parent_task_id = d.id WHERE t.deleted_at IS NULL
       )
       UPDATE tasks
       SET recurring_frequency = ${updateData.recurringFrequency}
       WHERE id IN (SELECT id FROM descendants)
-    `);
+    `));
   }
 
   return c.json(updated);
@@ -485,20 +480,7 @@ router.delete('/:id', async (c) => {
   if (!task) return c.json({ error: 'Task not found' }, 404);
   await assertTaskAccess(user.id, task, 'write');
 
-  // Recursively delete all descendants using a CTE. The root is already
-  // authorized; the subtree belongs to the same project, so no user filter.
-  await db.execute(sql`
-    WITH RECURSIVE descendants AS (
-      SELECT id FROM tasks WHERE parent_task_id = ${id}
-      UNION ALL
-      SELECT t.id FROM tasks t
-      JOIN descendants d ON t.parent_task_id = d.id
-    )
-    DELETE FROM tasks WHERE id IN (SELECT id FROM descendants)
-  `);
-
-  // Delete the parent task
-  await db.delete(tasks).where(eq(tasks.id, id));
+  await trashTask(id, taskActor(c, user.id));
 
   return c.body(null, 204);
 });
@@ -514,14 +496,14 @@ router.patch('/:id/complete', async (c) => {
   // Non-recurring: simple toggle
   if (!task.recurringFrequency) {
     const isCompleting = task.status !== 'completed';
-    const [updated] = await db
+    const [updated] = await withTaskActor(taskActor(c, user.id), (database) => database
       .update(tasks)
       .set({
         status: isCompleting ? 'completed' : 'pending',
         completedAt: isCompleting ? new Date() : null,
       })
       .where(eq(tasks.id, id))
-      .returning();
+      .returning());
     return c.json(updated);
   }
 
@@ -532,23 +514,23 @@ router.patch('/:id/complete', async (c) => {
   );
 
   // Reset parent task with new due date
-  const [updated] = await db
+  const [updated] = await withTaskActor(taskActor(c, user.id), (database) => database
     .update(tasks)
     .set({ status: 'pending', dueDate: nextDueDate, completedAt: null })
     .where(eq(tasks.id, id))
-    .returning();
+    .returning());
 
   // Reset all descendants too
-  await db.execute(sql`
+  await withTaskActor(taskActor(c, user.id), (database) => database.execute(sql`
     WITH RECURSIVE descendants AS (
-      SELECT id FROM tasks WHERE parent_task_id = ${id}
+      SELECT id FROM tasks WHERE parent_task_id = ${id} AND deleted_at IS NULL
       UNION ALL
       SELECT t.id FROM tasks t
-      JOIN descendants d ON t.parent_task_id = d.id
+      JOIN descendants d ON t.parent_task_id = d.id WHERE t.deleted_at IS NULL
     )
     UPDATE tasks SET status = 'pending', due_date = ${nextDueDate}, completed_at = NULL
     WHERE id IN (SELECT id FROM descendants)
-  `);
+  `));
 
   return c.json(updated);
 });

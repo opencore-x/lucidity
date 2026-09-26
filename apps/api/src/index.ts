@@ -2,6 +2,7 @@ import { serve } from '@hono/node-server';
 import { createApp } from './app.js';
 import { startRoomHeartbeat, closeRoomConnections } from './room/index.js';
 import { startSmartCaptureWorker } from './smartCapture/worker.js';
+import { startTaskRetentionWorker } from './lib/taskTrash.js';
 
 import { shutdownServer } from './shutdown.js';
 
@@ -24,8 +25,10 @@ const server = serve(
 injectWebSocket(server);
 const stopHeartbeat = startRoomHeartbeat();
 const stopSmartCapture = startSmartCaptureWorker();
+const stopTaskRetention = startTaskRetentionWorker();
 process.once('SIGTERM', () => {
   stopHeartbeat();
+  stopTaskRetention();
   void shutdownServer({ server, stopWorker: stopSmartCapture, closeSockets: closeRoomConnections })
     .finally(() => process.exit(0));
 });

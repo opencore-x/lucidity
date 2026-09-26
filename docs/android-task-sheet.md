@@ -42,7 +42,10 @@ hooks. The implementation is in the shared draft PR; it has not been released.
 The study includes a populated dark view, a light empty view, and an expanded
 details scroll state. The expanded state isolates that part of the scrollable
 content; description and subtasks remain above it. Content is illustrative.
-Earlier Figma work remains available for comparison. The iOS sheet's layout is unchanged.
+Earlier Figma work remains available for comparison. On 26 September the owner
+requested the same discussion order on iOS: description, subtasks, placement and
+scheduling settings, then comments. iOS keeps its native grouped sections and
+separate Delete Task footer; Android already follows this order.
 
 Priority keeps its exact numeric value and expands the existing native slider.
 A selected due date opens Change date / Clear due date; clearing it also clears
@@ -61,7 +64,7 @@ approved Lucide artwork through native `Icon` controls; see
 Both platforms now show the Claude mark or LobeHub Codex logo beside the person
 the agent acted for, with “via Claude” / “via Codex” labels and accessible icon
 descriptions. Historical comments without a recorded provider show neutral
-sparkles and “via Lucid”; legacy `source: 'claude'` also meant Codex and cannot
+sparkles and “via AI”; legacy `source: 'claude'` also meant Codex and cannot
 identify the provider. Human comments retain their existing avatar/profile links.
 Artwork is bundled locally and supports both themes.
 
@@ -69,6 +72,19 @@ The API persists optional `agentProvider` only for comments already attributed
 to an agent. The MCP tool accepts `agent_provider`, or resolves known provider
 client names for an AI comment. Unknown/multi-provider hosts need the explicit
 field. This is caller-reported display metadata, not a verified identity.
+
+The 26 September extension records optional `agentModel` and `agentClient`, supplied
+through MCP as `agent_model` and `agent_client`. Both platforms show the model name
+when supplied and the host app in parentheses. The logo still comes from the
+explicit provider; a model or host name does not guess a logo. Apply migration
+`0049_comment_agent_context.sql` before releasing this API extension. Human
+comments ignore agent metadata, and content edits cannot rewrite attribution.
+
+The observed Conductor star was traced to an older MCP executable configured in
+Codex, from the `automations-5ff504a` preview. That tool schema lacked
+`agent_provider`; recent production comments consequently had a null provider.
+This is an outdated integration path, not evidence that Conductor needs a logo.
+Updating the mobile artwork alone cannot recover missing historical metadata.
 
 Apply migration `0044_comment_agent_provider.sql` **before deploying the API**.
 Then release the MCP server and mobile app. Older APIs/mobile clients remain

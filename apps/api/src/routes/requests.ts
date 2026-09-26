@@ -1,6 +1,8 @@
 import { Hono } from 'hono';
+import { trashTask } from '../lib/taskTrash.js';
 import { uuidv7 } from 'uuidv7';
 import { db } from '../lib/db.js';
+import { taskActor, withTaskActor } from '../lib/taskActivity.js';
 import {
   requests,
   tasks,
@@ -12,6 +14,7 @@ import {
   inArray,
   isNull,
   lt,
+  sql,
 } from '@lucidity/db';
 import {
   CreateRequestSchema,
@@ -107,7 +110,7 @@ router.get('/', async (c) => {
   const rows = await db
     .select({ request: requests, task: tasks, forProjectName: projects.name })
     .from(requests)
-    .innerJoin(tasks, eq(tasks.id, requests.taskId))
+    .innerJoin(tasks, and(eq(tasks.id, requests.taskId), sql`${tasks.deletedAt} IS NULL`))
     .leftJoin(projects, eq(projects.id, requests.forProjectId))
     .where(eq(requests.organizationId, organizationId))
     .orderBy(desc(requests.id));
@@ -161,7 +164,7 @@ router.post('/sweep-stale', async (c) => {
   const stalled = await db
     .select({ request: requests, task: tasks })
     .from(requests)
-    .innerJoin(tasks, eq(tasks.id, requests.taskId))
+    .innerJoin(tasks, and(eq(tasks.id, requests.taskId), sql`${tasks.deletedAt} IS NULL`))
     .where(
       and(
         inArray(requests.organizationId, orgIds),
@@ -249,7 +252,7 @@ router.post('/', async (c) => {
   const taskId = input.id ?? uuidv7();
   const taskNumber = await allocateTaskNumber(project.id);
 
-  const [task] = await db
+  const [task] = await withTaskActor(taskActor(c, user.id), (database) => database
     .insert(tasks)
     .values({
       id: taskId,
@@ -261,7 +264,7 @@ router.post('/', async (c) => {
       dueDate: input.dueDate ?? null,
       status: 'pending',
     })
-    .returning();
+    .returning());
 
   const [request] = await db
     .insert(requests)
@@ -304,7 +307,7 @@ router.get('/:id', async (c) => {
   const [row] = await db
     .select({ request: requests, task: tasks, forProjectName: projects.name })
     .from(requests)
-    .innerJoin(tasks, eq(tasks.id, requests.taskId))
+    .innerJoin(tasks, and(eq(tasks.id, requests.taskId), sql`${tasks.deletedAt} IS NULL`))
     .leftJoin(projects, eq(projects.id, requests.forProjectId))
     .where(eq(requests.id, c.req.param('id')));
   if (!row) throw notFoundError('Request not found');
@@ -342,7 +345,7 @@ router.patch('/:id', async (c) => {
   const [row] = await db
     .select({ request: requests, task: tasks })
     .from(requests)
-    .innerJoin(tasks, eq(tasks.id, requests.taskId))
+    .innerJoin(tasks, and(eq(tasks.id, requests.taskId), sql`${tasks.deletedAt} IS NULL`))
     .where(eq(requests.id, c.req.param('id')));
   if (!row) throw notFoundError('Request not found');
 
@@ -377,7 +380,8 @@ router.patch('/:id', async (c) => {
     taskUpdate['completedAt'] = input.status === 'completed' ? new Date() : null;
   }
   if (Object.keys(taskUpdate).length > 0) {
-    await db.update(tasks).set(taskUpdate).where(eq(tasks.id, row.task.id));
+    await withTaskActor(taskActor(c, user.id), (database) =>
+      database.update(tasks).set(taskUpdate).where(eq(tasks.id, row.task.id)));
   }
 
   const requestUpdate: Record<string, unknown> = {};
@@ -397,7 +401,7 @@ router.patch('/:id', async (c) => {
   const [updated] = await db
     .select({ request: requests, task: tasks, forProjectName: projects.name })
     .from(requests)
-    .innerJoin(tasks, eq(tasks.id, requests.taskId))
+    .innerJoin(tasks, and(eq(tasks.id, requests.taskId), sql`${tasks.deletedAt} IS NULL`))
     .leftJoin(projects, eq(projects.id, requests.forProjectId))
     .where(eq(requests.id, row.request.id));
 
@@ -432,7 +436,7 @@ router.delete('/:id', async (c) => {
   const [row] = await db
     .select({ request: requests, task: tasks })
     .from(requests)
-    .innerJoin(tasks, eq(tasks.id, requests.taskId))
+    .innerJoin(tasks, and(eq(tasks.id, requests.taskId), sql`${tasks.deletedAt} IS NULL`))
     .where(eq(requests.id, c.req.param('id')));
   if (!row) throw notFoundError('Request not found');
 
@@ -442,7 +446,7 @@ router.delete('/:id', async (c) => {
     throw forbiddenError('Only the person who raised this can delete it');
   }
 
-  await db.delete(tasks).where(eq(tasks.id, row.task.id));
+  await trashTask(row.task.id, taskActor(c, user.id));
   return c.body(null, 204);
 });
 

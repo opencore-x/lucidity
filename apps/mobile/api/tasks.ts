@@ -74,6 +74,11 @@ export const tasksApi = {
 
   get: (id: string) => apiClient<Task>(`/api/tasks/${id}`),
 
+  trash: (offset = 0) => apiClient<{ tasks: Task[]; hasMore: boolean }>(`/api/tasks/trash?offset=${offset}`),
+
+  restore: (id: string) => apiClient<{ task: Task; restoredIds: string[]; tasks: Task[] }>(
+    `/api/tasks/${id}/restore`, { method: 'POST' }),
+
   /** Like `get`, but a task that has been deleted is `null` rather than an error. */
   find: async (id: string): Promise<Task | null> => {
     const response = await apiFetch(`/api/tasks/${id}`);

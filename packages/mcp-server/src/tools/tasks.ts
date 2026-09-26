@@ -442,7 +442,7 @@ export function registerTaskTools(server: McpServer) {
 
   server.tool(
     'delete_task',
-    'Delete a task and all its subtasks.',
+    'Move a task and its subtasks to Trash. Restore is available for 30 days; task numbers are never reused.',
     {
       id: z.string().describe('Task ID to delete'),
     },
@@ -459,7 +459,7 @@ export function registerTaskTools(server: McpServer) {
         content: [
           {
             type: 'text' as const,
-            text: `Deleted task ${id} and all subtasks.`,
+            text: `Moved task ${id} and its subtasks to Trash. Restore is available for 30 days.`,
           },
         ],
       };

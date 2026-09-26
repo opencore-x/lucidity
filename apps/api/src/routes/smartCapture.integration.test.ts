@@ -226,7 +226,8 @@ describe('backend smart capture with real migrations', { skip: !hasDb && 'set TE
     await grant({ monthlyLimit: 1 }); const task = await create(); await work();
     await as(app, ALICE)('DELETE', `/api/tasks/${task.id}`);
     const [deleted] = await jobs();
-    assert.equal(deleted.taskId, null); assert.equal(deleted.charged, true);
+    assert.equal(deleted.taskId, task.id); // retained until Trash expires
+    assert.equal(deleted.status, 'deleted'); assert.equal(deleted.charged, true);
     assert.equal(deleted.suggestions, null);
     await create(); await work(); assert.equal(calls, 1);
   });

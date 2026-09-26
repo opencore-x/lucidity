@@ -13,6 +13,7 @@ import {
   sql,
 } from '@lucidity/db';
 import { db } from '../lib/db.js';
+import { withTaskActor } from '../lib/taskActivity.js';
 import { getCurrentUser, callerUsedApiKey } from '../lib/auth.js';
 import { hashApiKey } from '../lib/apiKeyAuth.js';
 import { createError, unauthorizedError } from '../lib/errors.js';
@@ -160,7 +161,7 @@ router.post('/tasks', async (c) => {
   // One SQL statement works atomically on both Neon HTTP and local PostgreSQL.
   // Only the winner of the receipt insert creates a task. The receipt survives
   // task deletion and returns the original ID on retries, including races.
-  await db.execute(sql`
+  await withTaskActor({ userId: credential.userId, kind: 'human' }, (database) => database.execute(sql`
     WITH claim AS (
       INSERT INTO quick_capture_receipts (user_id, operation_id, request_hash, task_id)
       VALUES (${credential.userId}::uuid, ${operationId}::uuid, ${requestHash}, ${taskId}::uuid)
@@ -169,7 +170,7 @@ router.post('/tasks', async (c) => {
     )
     INSERT INTO tasks (id, user_id, title, capture_context)
     SELECT task_id, user_id, ${title}, ${captureContext ? JSON.stringify(captureContext) : null}::jsonb FROM claim
-  `);
+  `));
   const [receipt] = await db
     .select()
     .from(receipts)

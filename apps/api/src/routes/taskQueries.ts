@@ -1,7 +1,9 @@
 import { Hono } from 'hono';
+import { z } from 'zod';
 import { db } from '../lib/db.js';
 import {
   tasks,
+  taskIdentifiers,
   projects,
   comments,
   organizations,
@@ -47,58 +49,44 @@ taskQueryRouter.get('/by-identifier/:identifier', async (c) => {
   if (!match) return c.json({ error: 'Not a task identifier', code: 'BAD_IDENTIFIER' }, 400);
   const [, key, numberText] = match;
   const taskNumber = Number(numberText);
+  if (!Number.isSafeInteger(taskNumber) || taskNumber < 1) return c.json({ error: 'Invalid task number' }, 400);
 
   const ids = await accessibleProjectIds(user.id, 'read');
   if (ids.length === 0) return c.json({ error: 'Task not found' }, 404);
 
-  // The live identifier: a project answering to this key now, holding that number.
-  // `previousKeys` is checked too, so POLA-12 still resolves after POLA became REWI
-  // — that rename keeps the numbers, so only the key moved.
-  const [live] = await db
-    .select({ task: tasks, key: projects.key })
-    .from(tasks)
-    .innerJoin(projects, eq(projects.id, tasks.projectId))
-    .where(
-      and(
-        taskAccessCondition(user.id, ids),
-        eq(tasks.taskNumber, taskNumber),
-        sql`(upper(${projects.key}) = ${key} or ${projects.previousKeys} ? ${key})`,
-      ),
-    );
-
-  if (live) {
-    const [withPerson] = await withAssignees([live.task]);
-    return c.json({
-      task: withPerson ?? live.task,
-      identifier: taskIdentifier(live.key, live.task.taskNumber),
-      matchedOn: raw,
-      /** True when they used a name this task has since stopped answering to. */
-      redirected: taskIdentifier(live.key, live.task.taskNumber) !== raw,
-    });
+  const sourceProject = c.req.query('project_id');
+  if (sourceProject && !z.uuid().safeParse(sourceProject).success) {
+    return c.json({ error: 'Invalid source project' }, 400);
   }
-
-  // Nothing live, so look for a task that used to be called this. Containment on
-  // the jsonb array rather than a scan: `previous_identifiers` holds whole strings.
-  const [moved] = await db
-    .select({ task: tasks, key: projects.key })
-    .from(tasks)
-    .leftJoin(projects, eq(projects.id, tasks.projectId))
-    .where(
-      and(
-        taskAccessCondition(user.id, ids),
-        sql`${tasks.previousIdentifiers} @> ${JSON.stringify([raw])}::jsonb`,
-      ),
-    );
-
-  if (!moved) return c.json({ error: 'Task not found' }, 404);
-
-  const [withPerson] = await withAssignees([moved.task]);
-  return c.json({
-    task: withPerson ?? moved.task,
-    identifier: taskIdentifier(moved.key, moved.task.taskNumber),
-    matchedOn: raw,
-    redirected: true,
-  });
+  // Resolve the source namespace separately from the task's current project.
+  const sourceProjects = await db.select({ id: projects.id }).from(projects).where(and(
+    inArray(projects.id, ids), sourceProject ? eq(projects.id, sourceProject) : undefined,
+    sql`(upper(${projects.key}) = ${key} or ${projects.previousKeys} ? ${key})`,
+  ));
+  const sourceIds = sourceProjects.map((project) => project.id);
+  const candidates = sourceIds.length ? await db.select({ task: tasks }).from(taskIdentifiers)
+    .innerJoin(tasks, eq(tasks.id, taskIdentifiers.taskId)).where(and(
+      inArray(taskIdentifiers.projectId, sourceIds), eq(taskIdentifiers.taskNumber, taskNumber),
+      taskAccessCondition(user.id, ids),
+    )) : [];
+  // Pre-migration moves recorded only a string, without its source project. Keep
+  // unscoped legacy links usable, but never guess the namespace for a scoped link.
+  const legacy = !sourceProject ? await db.select({ task: tasks }).from(tasks).where(and(
+    taskAccessCondition(user.id, ids),
+    sql`${tasks.previousIdentifiers} @> ${JSON.stringify([raw])}::jsonb`,
+  )) : [];
+  const matches = [...new Map([...candidates, ...legacy].map(({ task }) => [task.id, task])).values()];
+  if (matches.length > 1) return c.json({
+    error: 'This identifier exists in more than one project. Include project_id to select its source project.',
+    code: 'AMBIGUOUS_IDENTIFIER',
+  }, 409);
+  const task = matches[0];
+  if (!task) return c.json({ error: 'Task not found' }, 404);
+  const [currentProject] = task.projectId
+    ? await db.select({ key: projects.key }).from(projects).where(eq(projects.id, task.projectId)) : [];
+  const identifier = taskIdentifier(currentProject?.key, task.taskNumber);
+  const [withPerson] = await withAssignees([task]);
+  return c.json({ task: withPerson ?? task, identifier, matchedOn: raw, redirected: identifier !== raw });
 });
 
 // GET /api/tasks/today — Non-completed root tasks due today or overdue

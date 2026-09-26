@@ -1,8 +1,8 @@
-import type { Task, Project, Comment } from '@lucidity/shared';
+import type { Task, Project, Comment, TaskEvent } from '@lucidity/shared';
 
 // Synthetic, isolated data. The preview never connects to Lucidity or Clerk.
 export const me = {
-  id: 'preview-user',
+  id: '01a00000-0000-7000-8000-000000000001',
   name: 'Alex Morgan',
   handle: 'alex',
   avatarUrl: null,
@@ -43,11 +43,11 @@ export const projects: Project[] = [
   },
 ];
 const base: Task = {
-  id: 'preview-task',
+  id: '01a00000-0000-7000-8000-000000000002',
   userId: me.id,
   projectId: projects[0].id,
   parentTaskId: null,
-  title: 'Polish the Android task sheet',
+  title: 'Polish the task sheet',
   description:
     'Bring the everyday details closer. Keep **every task option** familiar, quick, and easy to reach.',
   status: 'in_progress',
@@ -142,6 +142,8 @@ export let comments: Comment[] = [
   {
     id: 'comment-two',
     agentProvider: 'claude',
+    agentModel: 'Claude Opus 5.5',
+    agentClient: 'Conductor',
     taskId: base.id,
     userId: 'collaborator',
     content: 'Reviewed the subtasks and linked the milestone.',
@@ -161,6 +163,8 @@ export let comments: Comment[] = [
     source: 'claude',
     authorKind: 'agent',
     agentProvider: 'codex',
+    agentModel: 'GPT-6 Astra',
+    agentClient: 'Conductor',
     authorName: me.name,
     authorHandle: me.handle,
     authorAvatarUrl: null,
@@ -179,6 +183,23 @@ export let comments: Comment[] = [
     authorAvatarUrl: null,
     createdAt: now,
     updatedAt: now,
+  },
+];
+const activity: TaskEvent[] = [
+  {
+    id: '01a00000-0000-7000-8000-000000000003', taskId: base.id,
+    actorId: me.id, actorKind: 'human', actorName: me.name, actorHandle: me.handle,
+    agentProvider: null, agentModel: null, agentClient: null,
+    type: 'created', changes: [], createdAt: new Date(now.getTime() - 3600000),
+  },
+  {
+    id: '01a00000-0000-7000-8000-000000000004', taskId: base.id,
+    actorId: me.id, actorKind: 'human', actorName: me.name, actorHandle: me.handle,
+    agentProvider: null, agentModel: null, agentClient: null,
+    type: 'updated', changes: [
+      { field: 'dueDate', from: '2026-09-27T00:00:00Z', to: '2026-09-28T00:00:00Z' },
+      { field: 'reminderAt', from: null, to: '2026-09-27T10:00:00Z' },
+    ], createdAt: new Date(now.getTime() - 1800000),
   },
 ];
 export let failNextSave = false;
@@ -247,10 +268,21 @@ export async function apiClient<T>(path: string, options?: RequestInit): Promise
     } else {
       const scope = url.searchParams.get('project_id');
       const rows = tasks.filter(
-        (task) => !scope || task.projectId === (scope === 'none' ? null : scope),
+        (task) => !task.deletedAt && (!scope || task.projectId === (scope === 'none' ? null : scope)),
       );
       result = { tasks: rows, total: rows.length, hasMore: false };
     }
+  } else if (url.pathname === '/api/tasks/trash') {
+    result = { tasks: tasks.filter((task) => task.deletedAt), hasMore: false };
+  } else if (url.pathname.endsWith('/restore')) {
+    const id = url.pathname.split('/')[3];
+    const current = tasks.find((task) => task.id === id);
+    if (!current) throw new Error('404: Task not found');
+    const restored = tasks.filter((task) => task.deletionBatchId === current.deletionBatchId && task.deletedAt);
+    restored.forEach((task) => { task.deletedAt = null; task.deletionBatchId = null; });
+    result = { task: current, tasks: restored.length ? restored : [current], restoredIds: restored.map((task) => task.id) };
+  } else if (url.pathname.endsWith('/activity')) {
+    result = { events: activity.filter((row) => row.taskId === url.pathname.split('/')[3]), nextCursor: null };
   } else if (url.pathname.includes('/comments')) {
     const [, , , taskId, , commentId] = url.pathname.split('/');
     if (method === 'POST') {
@@ -275,9 +307,21 @@ export async function apiClient<T>(path: string, options?: RequestInit): Promise
     const id = url.pathname.split('/')[3];
     const current = tasks.find((row) => row.id === id);
     if (!current) throw new Error('404: Task not found');
-    if (method === 'DELETE')
-      tasks = tasks.filter((row) => row.id !== id && row.parentTaskId !== id);
+    if (method === 'DELETE') {
+      const ids = new Set([id]);
+      let found = true;
+      while (found) {
+        found = false;
+        for (const task of tasks) if (task.parentTaskId && ids.has(task.parentTaskId) && !ids.has(task.id)) {
+          ids.add(task.id); found = true;
+        }
+      }
+      tasks.filter((task) => ids.has(task.id) && !task.deletedAt).forEach((task) => {
+        task.deletedAt = new Date(); task.deletionBatchId = id;
+      });
+    }
     else {
+      if (current.deletedAt) throw new Error('404: Task not found');
       const patch = url.pathname.endsWith('/complete')
         ? { status: current.status === 'completed' ? 'pending' : 'completed' }
         : body;

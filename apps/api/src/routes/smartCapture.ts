@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { assertTaskTreeWrite } from '../lib/taskTree.js';
 import { getAuth } from '@hono/clerk-auth';
 import { z } from 'zod';
 import { uuidv7 } from 'uuidv7';
@@ -6,6 +7,7 @@ import { captureJobs, captureServiceState, featureGrants, tasks, projects, users
 import type { CaptureSuggestions } from '@lucidity/decisions';
 import type { SmartCaptureReview } from '@lucidity/shared';
 import { db } from '../lib/db.js';
+import { taskActor, withTaskActor } from '../lib/taskActivity.js';
 import { getCurrentUser, callerUsedApiKey } from '../lib/auth.js';
 import { smartCaptureConfig } from '../smartCapture/config.js';
 import { accessibleProjectIds, assertAssignable, assertProjectAccess, assertTaskAccess } from '../lib/authz.js';
@@ -72,10 +74,12 @@ captureReviewRouter.post('/:id/analysis', async c => {
     await assertProjectAccess(user.id, destination, 'write');
     if (task.assigneeId) await assertAssignable(task.assigneeId, destination, task.userId);
   }
+  await assertTaskTreeWrite(task.id, user.id);
   const writable = await accessibleProjectIds(user.id, 'write');
   try {
-    await db.execute(sql`select review_task_capture(${user.id}::uuid, ${task.id}::uuid,
-      ${input.data.action}, ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(writable)}::jsonb)::uuid))`);
+    await withTaskActor(taskActor(c, user.id), (database) => database.execute(
+      sql`select review_task_capture(${user.id}::uuid, ${task.id}::uuid,
+      ${input.data.action}, ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(writable)}::jsonb)::uuid))`));
   } catch (error) {
     const code = (error as { cause?: { code?: string }; code?: string }).cause?.code ?? (error as { code?: string }).code;
     if (code === 'P0457') return c.json({ error: 'The task or suggestion changed. Refresh it before trying again.' }, 409);

@@ -28,6 +28,7 @@ import {
   glassEffect,
   hidden,
   disabled,
+  deleteDisabled,
   datePickerStyle,
   labelsHidden,
   lineLimit,
@@ -64,6 +65,10 @@ import { useAssignees } from '@/hooks/useAssignees';
 import { useMilestones } from '@/hooks/useMilestones';
 import { useUndoableDeleteTask } from '@/hooks/useUndoableDeleteTask';
 import { useComments, useCreateComment, useUndoableDeleteComment } from '@/hooks/useComments';
+import { useTaskActivity } from '@/hooks/useTaskActivity';
+import { useMe } from '@/hooks/useMe';
+import { taskTimeline } from '@/lib/taskActivity';
+import { TaskActivityRow } from './TaskActivityRow';
 import { useUser } from '@clerk/clerk-expo';
 import { StatusPill } from '@/components/TaskSheet/StatusPill';
 import { SmartCaptureSection } from './SmartCaptureSection';
@@ -432,11 +437,13 @@ function CommentRow({
   displayName,
   avatarUrl,
   onPressAuthor,
+  deletable = false,
 }: {
   comment: Comment;
   displayName: string;
   avatarUrl: string | null;
   onPressAuthor?: () => void;
+  deletable?: boolean;
 }) {
   // Branch on authorKind, not `source`. `source` is the legacy field and the server now
   // keeps the two in lockstep, but authorKind is the one that means what it says.
@@ -450,10 +457,8 @@ function CommentRow({
     <VStack
       spacing={4}
       alignment="leading"
-      modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-      {/* Top padding gives each comment's header row (avatar · @user · time) breathing
-          room above it, separating one comment from the previous row. */}
-      <HStack spacing={6} modifiers={[padding({ bottom: 8 })]}>
+      modifiers={[deleteDisabled(!deletable), frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+      <HStack spacing={6} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
         {agent && agentLogoUri ? (
           <Image
             uiImage={agentLogoUri}
@@ -480,16 +485,18 @@ function CommentRow({
         <Text
           modifiers={[
             font({ size: 16, weight: 'medium' }),
+            lineLimit(3),
+            frame({ maxWidth: Infinity, alignment: 'leading' }),
             ...(onPressAuthor
               ? [contentShape(shapes.rectangle()), onTapGesture(onPressAuthor)]
               : []),
           ]}>
           {displayName}
         </Text>
-        <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY), font({ size: 14 })]}>
-          {formatRelativeTime(comment.createdAt)}
-        </Text>
       </HStack>
+      <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY), font({ size: 12 }), padding({ bottom: 8 })]}>
+        {formatRelativeTime(comment.createdAt)}
+      </Text>
       {/* Full markdown — headings/lists/code-blocks/inline — via the native renderer. */}
       <MarkdownView content={comment.content} dark={colorScheme === 'dark'} />
     </VStack>
@@ -497,12 +504,12 @@ function CommentRow({
 }
 
 /**
- * The task's comments as their OWN inset-grouped `Section` (a separate card from the
- * subtasks/options below it): a count header row, a `List.ForEach` of comment rows
+ * The task's comments as their OWN inset-grouped `Section` after task details:
+ * a count header row, a `List.ForEach` of comment rows
  * (swipe-to-delete via `useDeleteComment`'s optimistic removal), and an "Add Comment"
  * row that opens the shared floating composer.
  */
-function CommentsSection({
+function ActivitySection({
   taskId,
   onAdd,
   readOnly = false,
@@ -512,7 +519,9 @@ function CommentsSection({
   readOnly?: boolean;
 }) {
   const { user } = useUser();
-  const { data: comments } = useComments(taskId);
+  const comments = useComments(taskId);
+  const activity = useTaskActivity(taskId);
+  const me = useMe();
   const { deleteComment } = useUndoableDeleteComment();
   const router = useRouter();
 
@@ -524,8 +533,20 @@ function CommentsSection({
     [router],
   );
 
-  const list = comments ?? [];
+  const list = taskTimeline(comments.data ?? [], activity.data?.pages.flatMap((page) => page.events) ?? []);
   const [expanded, setExpanded] = React.useState(true);
+  const renderEntry = (entry: (typeof list)[number]) => entry.kind === 'event' ? (
+    <TaskActivityRow key={entry.id} event={entry.event} />
+  ) : (
+    <CommentRow
+      key={entry.id}
+      comment={entry.comment}
+      displayName={commentAuthorLabel(entry.comment, userName)}
+      avatarUrl={entry.comment.authorAvatarUrl ?? null}
+      deletable={!readOnly && entry.comment.userId === me.data?.id}
+      onPressAuthor={entry.comment.authorHandle ? () => openProfile(entry.comment.authorHandle!) : undefined}
+    />
+  );
 
   return (
     <Section>
@@ -540,7 +561,7 @@ function CommentsSection({
         ]}>
         <Image systemName="bubble.left" size={ICON_SIZE - 4} color={MENU_VALUE_GRAY} />
         <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY)]}>
-          {list.length > 0 ? `Comments (${list.length})` : 'Comments'}
+          Activity
         </Text>
         <Spacer />
         <Image
@@ -552,39 +573,31 @@ function CommentsSection({
 
       {expanded ? (
         <>
+          {comments.isPending ? <Text>{comments.fetchStatus === 'paused' ? 'Connect to load comments.' : 'Loading comments…'}</Text> : null}
+          {activity.isPending ? <Text>{activity.fetchStatus === 'paused' ? 'Connect to load changes.' : 'Loading changes…'}</Text> : null}
+          {comments.isError ? <Button label="Couldn’t load comments. Retry" onPress={() => void comments.refetch()} /> : null}
+          {activity.isError ? <Button label="Couldn’t load changes. Retry" onPress={() => void activity.refetch()} /> : null}
+          {activity.hasNextPage ? (
+            <Button label={activity.isFetchingNextPage ? 'Loading earlier changes…' : 'Load earlier changes'}
+              onPress={() => void activity.fetchNextPage()}
+              modifiers={[disabled(activity.isFetching)]} />
+          ) : null}
+          {comments.data && activity.data && !list.length ? <Text>No activity yet.</Text> : null}
           {list.length > 0 ? (
             readOnly ? (
               // Plain rows (no ForEach) so swipe-to-delete is gone, not just inert.
-              list.map((c) => (
-                <CommentRow
-                  key={c.id}
-                  comment={c}
-                  displayName={commentAuthorLabel(c, userName)}
-                  avatarUrl={c.authorAvatarUrl ?? null}
-                  onPressAuthor={
-                    c.authorHandle ? () => openProfile(c.authorHandle!) : undefined
-                  }
-                />
-              ))
+              list.map(renderEntry)
             ) : (
               <List.ForEach
                 onDelete={(indices) => {
                   indices.forEach((i) => {
-                    const c = list[i];
-                    if (c) deleteComment(taskId, c.id);
+                    const entry = list[i];
+                    if (entry?.kind === 'comment' && entry.comment.userId === me.data?.id) {
+                      deleteComment(taskId, entry.comment.id);
+                    }
                   });
                 }}>
-                {list.map((c) => (
-                  <CommentRow
-                    key={c.id}
-                    comment={c}
-                    displayName={commentAuthorLabel(c, userName)}
-                    avatarUrl={c.authorAvatarUrl ?? null}
-                    onPressAuthor={
-                      c.authorHandle ? () => openProfile(c.authorHandle!) : undefined
-                    }
-                  />
-                ))}
+                {list.map(renderEntry)}
               </List.ForEach>
             )
           ) : null}
@@ -1070,8 +1083,6 @@ function TaskSheetLevel({ depth }: { depth: number }) {
             {!readOnly ? <SmartCaptureSection task={task} onUpdated={updated => {
               if (useSheetStore.getState().taskStack[depth]?.id === updated.id) updateTaskAt(depth, updated);
             }} onOpen={drillDown} /> : null}
-            <CommentsSection taskId={task.id} onAdd={addComment} readOnly={readOnly} />
-
             <SubtaskSection
               subtasks={subtasks}
               allTasks={allTasks}
@@ -1235,8 +1246,8 @@ function TaskSheetLevel({ depth }: { depth: number }) {
                 onCommit={(priority) => handleUpdateField({ priority })}
               />
 
-              {/* Reminder — kept LAST because the revealed graphical calendar
-                    is tall; placing it at the end keeps the other rows compact. */}
+              {/* Reminder stays last within scheduling because its revealed
+                    graphical calendar is tall. Discussion follows all settings. */}
               <HStack spacing={8}>
                 <Image
                   systemName="bell"
@@ -1265,6 +1276,8 @@ function TaskSheetLevel({ depth }: { depth: number }) {
                 />
               ) : null}
             </Section>
+
+            <ActivitySection taskId={task.id} onAdd={addComment} readOnly={readOnly} />
 
             {/* Destructive delete — its own card at the end, centered red text */}
             <Section>

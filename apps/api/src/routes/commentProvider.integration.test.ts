@@ -29,21 +29,31 @@ describe(
           content: 'Reviewed',
           source: 'claude',
           agentProvider,
+          agentModel: 'Example model',
+          agentClient: 'Conductor',
         });
         assert.equal(created.status, 201);
         assert.equal(created.body.agentProvider, agentProvider);
+        assert.equal(created.body.agentModel, 'Example model');
+        assert.equal(created.body.agentClient, 'Conductor');
         assert.equal(created.body.authorKind, 'agent');
         assert.equal(created.body.userId, ALICE.id);
         assert.equal(created.body.authorHandle, 'alice');
         const edited = await alice('PATCH', `${path}/${created.body.id}`, {
           content: 'Updated',
           agentProvider: 'other',
+          agentModel: 'Forged edit',
+          agentClient: 'Forged edit',
         });
         assert.equal(edited.status, 200);
         assert.equal(edited.body.agentProvider, agentProvider);
+        assert.equal(edited.body.agentModel, 'Example model');
+        assert.equal(edited.body.agentClient, 'Conductor');
       }
       const listed = await alice('GET', path);
       assert.equal(listed.status, 200);
+      assert.ok(listed.body.every((c: { agentModel: string; agentClient: string }) =>
+        c.agentModel === 'Example model' && c.agentClient === 'Conductor'));
       assert.deepEqual(
         listed.body.map((c: { agentProvider: string }) => c.agentProvider),
         ['claude', 'codex'],
@@ -69,14 +79,20 @@ describe(
       assert.equal(legacy.status, 201);
       assert.equal(legacy.body.authorKind, 'agent');
       assert.equal(legacy.body.agentProvider, null);
+      assert.equal(legacy.body.agentModel, null);
+      assert.equal(legacy.body.agentClient, null);
       const human = await alice('POST', path, {
         content: 'Human',
         agentProvider: 'codex',
+        agentModel: 'Ignored model',
+        agentClient: 'Ignored host',
       });
       assert.equal(human.status, 201);
       assert.equal(human.body.authorKind, 'human');
       assert.equal(human.body.source, 'user');
       assert.equal(human.body.agentProvider, null);
+      assert.equal(human.body.agentModel, null);
+      assert.equal(human.body.agentClient, null);
     });
 
     test('invalid provider claims are rejected without writing a comment', async () => {
@@ -90,6 +106,16 @@ describe(
         ).status,
         400,
       );
+      assert.deepEqual((await alice('GET', path)).body, []);
+    });
+
+    test('oversized model and client claims are rejected', async () => {
+      for (const field of ['agentModel', 'agentClient']) {
+        const result = await alice('POST', path, {
+          content: 'Invalid', source: 'claude', [field]: 'x'.repeat(101),
+        });
+        assert.equal(result.status, 400);
+      }
       assert.deepEqual((await alice('GET', path)).body, []);
     });
   },

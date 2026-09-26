@@ -229,6 +229,11 @@ export default function SettingsScreen() {
           />
         </Section>
 
+        <Section title="Tasks">
+          <NavRow systemImage="trash" label="Trash" accent={accent} chevron={chevron}
+            onPress={() => router.push('/trash' as Href)} />
+        </Section>
+
         <Section title="Collaboration">
           <NavRow
             systemImage="building.2.fill"

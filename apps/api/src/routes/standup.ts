@@ -53,7 +53,7 @@ async function seedMembers(projectIds: string[]): Promise<string[]> {
   const assignees = await db
     .select({ userId: tasks.assigneeId })
     .from(tasks)
-    .where(and(inArray(tasks.projectId, projectIds), sql`${tasks.assigneeId} is not null`)!);
+    .where(and(sql`${tasks.deletedAt} IS NULL`, inArray(tasks.projectId, projectIds), sql`${tasks.assigneeId} is not null`)!);
 
   return [
     ...new Set([
@@ -312,7 +312,7 @@ router.get('/:id/draft', async (c) => {
   if (projectIds.length === 0) return c.json({ finished: [], inProgress: [], overdue: [] });
 
   const since = new Date(Date.now() - 24 * 3600_000);
-  const mine = and(inArray(tasks.projectId, projectIds), eq(tasks.assigneeId, user.id))!;
+  const mine = and(sql`${tasks.deletedAt} IS NULL`, inArray(tasks.projectId, projectIds), eq(tasks.assigneeId, user.id))!;
 
   const pick = { id: tasks.id, title: tasks.title, taskNumber: tasks.taskNumber };
 

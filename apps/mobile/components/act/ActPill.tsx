@@ -19,6 +19,7 @@ import GlassMaterial from '@/components/tabbar/GlassMaterial';
 import { ThinkingOrb, type OrbState } from '@/components/native/thinking-orb';
 import { useToastPlacement } from '@/components/toastPlacement';
 import { choicesOf, useActCommands, type ActStatus } from '@/hooks/useActCommands';
+import { useActVoiceTrigger } from '@/hooks/useActVoiceTrigger';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { COLORS } from '@/lib/theme';
@@ -39,12 +40,6 @@ const PILL_HEIGHT = 44;
 const MESSAGE_RADIUS = 18;
 /** How long "Opening Team." stays in the pill before it listens again. */
 const NAVIGATION_NOTE_MS = 1000;
-/**
- * "Getting ready…" only once opening the mic has taken this long. A normal open is a fraction of
- * a second and the word was only a flicker before "Listening…"; a cold speech model takes seconds,
- * and anything said before it is ready is lost, which is when the word is worth showing.
- */
-const SLOW_OPEN_MS = 1000;
 
 /**
  * How Act's reply is tinted: green for something made or changed, red for a delete, orange when it
@@ -152,14 +147,7 @@ export function ActPill() {
   });
   const { open: sessionOpen, openSession, closeSession, toggle, cancel } = voice;
 
-  // Each press of the Lucid button: open the mic the first time, then send or listen again.
-  const handled = React.useRef(presses);
-  React.useEffect(() => {
-    if (presses === handled.current) return;
-    handled.current = presses;
-    if (sessionOpen) toggle();
-    else openSession();
-  }, [presses, sessionOpen, toggle, openSession]);
+  useActVoiceTrigger({ active, presses, sessionOpen, openSession, toggle });
 
   // Runs when the pill closes, not whenever these functions change: halt() is new on every render,
   // and as a dependency it re-ran this while closed, whose reset() re-rendered, in a loop.
@@ -211,16 +199,6 @@ export function ActPill() {
   const offerLucid = finished && (status === 'error' || step?.kind === 'lucid' || step?.kind === 'unclear');
   const busy = voice.opening || voice.recording || voice.stopping || status === 'thinking' || (chatMode && chat.sending);
 
-  const [slowOpen, setSlowOpen] = React.useState(false);
-  React.useEffect(() => {
-    if (!voice.opening) return;
-    const timer = setTimeout(() => setSlowOpen(true), SLOW_OPEN_MS);
-    return () => {
-      clearTimeout(timer);
-      setSlowOpen(false);
-    };
-  }, [voice.opening]);
-
   // Counted from the last thing that happened. An open mic hearing nothing isn't something
   // happening, or with the mic always open the pill would never go.
   const hearing =
@@ -233,7 +211,7 @@ export function ActPill() {
 
   if (!active) return null;
 
-  const orb: OrbState = voice.recording || (voice.opening && !slowOpen) ? 'listening' : 'working';
+  const orb: OrbState = voice.recording ? 'listening' : 'working';
   // What the pill shows when the mic isn't the news: what's being worked on, the navigation note,
   // or what you last said.
   const settled =
@@ -254,12 +232,10 @@ export function ActPill() {
           ? tail(voice.partial)
           : 'Listening…'
         : voice.opening
-          ? slowOpen
-            ? 'Getting ready…'
-            : (settled ?? 'Listening…')
+          ? 'Getting ready…'
           : voice.stopping
             ? 'Transcribing…'
-            : (settled ?? 'Tap to speak');
+            : (settled ?? (sessionOpen ? 'Tap to speak' : 'Getting ready…'));
   // The pill is yours: listening, what it heard, working. What Act says back sits above it.
   const tone = toneOf(status, step);
   const ToneIcon = tone === 'plain' ? null : TONE_ICONS[tone];

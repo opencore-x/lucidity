@@ -4,11 +4,13 @@ import { Button, Text, View } from 'react-native';
 import { useFonts } from 'expo-font';
 import { FONT_ASSETS } from '../../lib/fonts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { GlobalTaskSheet } from '../../components/TaskSheet/GlobalTaskSheet.android';
+import { GlobalTaskSheet } from '../../components/TaskSheet/GlobalTaskSheet';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useSheetStore } from '../../stores/sheetStore';
 import { useToastStore } from '../../stores/toastStore';
 import { useColorScheme } from '../../hooks/useColorScheme';
 import { projects, tasks, rejectNextSave } from './api';
+import TaskTrashScreen from '../../components/TaskTrashScreen';
 
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -17,10 +19,17 @@ function Fixture() {
   const [fontsLoaded] = useFonts(FONT_ASSETS);
   const { colorScheme, setColorScheme } = useColorScheme();
   const toast = useToastStore();
+  const [showTrash, setShowTrash] = React.useState(false);
   const open = () => useSheetStore.getState().openSheet(tasks[0]);
   React.useEffect(() => {
     if (fontsLoaded) open();
   }, [fontsLoaded]);
+  if (showTrash) return (
+    <View style={{ flex: 1, paddingTop: 70 }}>
+      <Button title="Back to preview" onPress={() => setShowTrash(false)} />
+      <TaskTrashScreen />
+    </View>
+  );
   return (
     <View
       style={{
@@ -35,10 +44,11 @@ function Fixture() {
           color: colorScheme === 'dark' ? 'white' : 'black',
           fontSize: 24,
         }}>
-        Android task preview
+        Task sheet preview
       </Text>
       <Text style={{ color: '#888' }}>Synthetic data · no account or network access</Text>
       <Button title="Open task" onPress={open} />
+      <Button title="Open Trash" onPress={() => setShowTrash(true)} />
       <Button
         title="Empty task"
         onPress={() =>
@@ -81,6 +91,6 @@ function Fixture() {
 }
 registerRootComponent(() => (
   <QueryClientProvider client={client}>
-    <Fixture />
+    <SafeAreaProvider><Fixture /></SafeAreaProvider>
   </QueryClientProvider>
 ));

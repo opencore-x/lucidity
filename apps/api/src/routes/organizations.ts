@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { uuidv7 } from 'uuidv7';
 import { randomBytes } from 'node:crypto';
 import { db } from '../lib/db.js';
+import { taskActor, withTaskActor } from '../lib/taskActivity.js';
 import {
   organizations,
   organizationMembers,
@@ -348,6 +349,7 @@ router.get('/by-handle/:handle', async (c) => {
             visibleProjects.map((p) => p.id),
           ),
           ne(tasks.status, 'completed'),
+        isNull(tasks.deletedAt),
           isNull(tasks.parentTaskId),
         ),
       )
@@ -1096,6 +1098,7 @@ async function openWorkloadIn(organizationId: string, userId: string) {
         eq(projects.organizationId, organizationId),
         eq(tasks.assigneeId, userId),
         ne(tasks.status, 'completed'),
+        isNull(tasks.deletedAt),
       ),
     );
 }
@@ -1156,7 +1159,7 @@ router.post('/:id/members/:userId/suspend', async (c) => {
 
   const open = await openWorkloadIn(id, targetId);
   if (open.length > 0) {
-    await db
+    await withTaskActor(taskActor(c, user.id), (database) => database
       .update(tasks)
       .set({ assigneeId: reassignTo })
       .where(
@@ -1164,7 +1167,7 @@ router.post('/:id/members/:userId/suspend', async (c) => {
           tasks.id,
           open.map((t) => t.id),
         ),
-      );
+      ));
   }
 
   const [member] = await db

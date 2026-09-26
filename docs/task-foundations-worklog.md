@@ -1,0 +1,184 @@
+# Task foundations work log
+
+Started 26 September 2026. This is the durable handoff for the long-running
+`lucidity-reminders-calendar` workspace. Keep it current at implementation
+checkpoints; verify live Lucidity tasks before changing their status.
+
+## Owner's order and scope
+
+1. Move iOS task comments below task settings, following the recently redesigned
+   Android sheet. Preserve native controls and existing editing behavior.
+2. Diagnose AI comment icons end to end. Distinguish person, provider/model, and
+   hosting application. Only add a Conductor mark if recorded attribution justifies
+   it; do not infer the model from the host or relabel historical unknown comments.
+3. Add concise task activity, especially for shared projects: who changed title,
+   description, due date, reminder, and other meaningful task properties. Use
+   GitHub/Linear as references; keep the first UI simple.
+4. Resolve deletion, restoration, and old identifier behavior using the existing
+   architecture discussions. Never reuse project task numbers.
+5. Return to the accepted recurring-task architecture in
+   [recurring-tasks.md](recurring-tasks.md): stable task identity, individual dated
+   occurrences and history, reminder rules, and fixed-date birthdays that continue
+   even when the prior occurrence was not completed.
+
+Calendar UI and integrations remain deferred. The earlier missing birthday task
+investigation remains deferred. Do not complete or delete the owner's birthday
+task to test recurrence.
+
+The owner requested frequent commits and permits multiple PRs to organize the
+work. Do not rename this workspace's branch. Use isolated test data; deployment,
+production migrations, and TestFlight publication are separate from local work.
+
+## Existing work
+
+- `0a1f9885`: opening the lightning bubble starts voice capture automatically.
+  Focused voice tests and mobile typechecking passed; no TestFlight publication.
+- `fcd55121`: recurring-task architecture proposal, accepted by the owner as the
+  direction. Planning comments are on #23 and #460; implementation is next after
+  the task foundations above.
+
+## Current findings
+
+- iOS `GlobalTaskSheet.tsx` renders comments before subtasks and settings. Android
+  already places comments below its property group.
+- Provider logos already exist on both platforms. `agentProvider` is optional;
+  unknown historical agents deliberately receive neutral sparkles. Legacy
+  `source: claude` was used by every AI client, including Codex.
+- Repository MCP code accepts `agent_provider` and recognizes some provider-specific
+  client names. This session's exposed tool schema does not include that field.
+  Check the installed MCP/API path before blaming Conductor or adding a host logo.
+- #217 is the existing activity-history/typed-links discussion. Its solo-app
+  assumptions are superseded by today's explicit shared-project requirements.
+  Typed links are separate from the requested activity implementation.
+- #148 is the deletion discussion; #402 covers old identifiers after transfers.
+  Current code uses an atomic per-project counter and records previous identifiers.
+  The June MAX+1/concurrency diagnosis is historical, not current behavior.
+
+## Checkpoints
+
+| Work | Status | Evidence / next step |
+| --- | --- | --- |
+| iOS comments placement | Implemented locally | Comments follow scheduling, before the Delete footer. Mobile typecheck passes; full lint has 0 errors (99 existing warnings). Native iOS visual check passed; comments and activity follow settings. |
+| AI attribution | Implemented locally | Optional provider/model/host metadata survives MCP → API → mobile. Historical unknowns say AI. 17 MCP tests, 10 API attribution tests (4 real-DB), and 4 mobile attribution tests pass; API/mobile typechecks pass. Migration 0049 and coordinated API/MCP/mobile release remain necessary. |
+| Task activity | Backend and mobile implemented | Migration 0050 records actual row transitions transactionally. Authenticated actor context covers task CRUD, inherited field changes, capture, accepted proposals, procurement, milestone changes and member reassignment. Paginated read API and MCP history tool added. All 288 API tests pass against isolated PostgreSQL, including concurrency, rollback, access control and pagination. Both native sheets now merge comments and paginated changes below task properties. Read-only history and owner-only comment deletion are enforced in the UI. Mobile suite passes (337 tests before 4 new activity tests); timeline/cache tests and typecheck pass. Native iOS and Android visual checks passed with synthetic fixtures; see the checkpoint below. |
+| Deletion and identifiers | Implemented locally | 30-day Trash, restore, retention worker, native recovery screens and MCP tools implemented. All 293 API, 343 mobile, 18 MCP and 27 command tests pass; API/mobile types and full mobile lint pass (99 existing warnings). Namespace-aware identifier reservations and atomic subtree transfers implemented in migration 0052; API suite now passes 297 tests. Native Trash delete/restore checks passed on both platforms. |
+| Recurring occurrences/reminders | Queued | Implement after the preceding foundations. |
+
+## Live task references
+
+Lucidity project: `019c3705-bee7-7d39-aed8-18bfd0344ae1`.
+
+- #23 recurring completion: `019c3dee-cc28-79f9-99ec-897f0f28abc2`
+- #24 recurring subtask dates: `019c3dee-e0aa-777b-a7b0-01ad70acd408`
+- #148 deletion architecture: `019c7625-2f51-7f46-be4a-bc9b9f62eec4`
+- #217 task links/activity: `019e9eb4-d254-7d66-bb70-294cc6455d28`
+- #402 old identifier lookup: `019fdbef-c54c-7366-8512-8935948e08a4`
+- #460 notification gaps: `01a0d7c2-eee0-7de6-acd9-26308daa83ef`
+
+Activity implementation notes: events are separate from editable comments. One
+save produces one event with its meaningful changed fields; no-op saves, ordering,
+timer ticks and review stamps are omitted. A PostgreSQL trigger guarantees the
+event and mutation commit together. `withTaskActor` uses a transactional Neon HTTP
+batch in production and a PostgreSQL transaction locally, with transaction-local
+actor metadata. Unknown direct database writers are labelled unknown, not guessed
+to be the task creator. No historical changes are fabricated. Hard deletion still
+cascades history until the following deletion phase replaces it with Trash.
+
+## Research references
+
+- [GitHub deletion](https://docs.github.com/en/issues/tracking-your-work-with-issues/administering-issues/deleting-an-issue):
+  administrators can permanently delete issues; this is not indefinite content
+  preservation. Admins can see who deleted an issue and when.
+- [Linear deletion](https://linear.app/docs/delete-archive-issues): deleted issues
+  are recoverable for 30 days, then permanently removed.
+- [Linear activity](https://linear.app/docs/assigning-issues): assignment and
+  delegation history records changes and their actors.
+
+Do not treat proposed behavior or passing local tests as shipped functionality.
+
+## Local validation environment
+
+An isolated PostgreSQL 16 instance is running from `.context/task-foundations-pg`
+on `127.0.0.1:55349`, database `lucidity_task_foundations`. It contains only test
+fixtures. API test command prefix:
+
+```sh
+TEST_DATABASE_URL=postgresql://localhost:55349/lucidity_task_foundations pnpm --filter @lucidity/api exec tsx --test --test-concurrency=1 --test-force-exit
+```
+
+Do not run these reset-based tests against the development or production database.
+Stop the isolated instance at the end with:
+
+```sh
+/opt/homebrew/opt/postgresql@16/bin/pg_ctl -D .context/task-foundations-pg stop
+```
+
+The current Conductor session still exposes the old MCP tool schema. Its configured
+executable in `~/.codex/config.toml` points into
+`~/.lucidity/previews/automations-5ff504a/`. Update the installed integration as part
+of rollout, then reconnect the client. New local source cannot change an already
+connected tool schema. No Conductor artwork was added: this was missing provider
+metadata from the old integration, not a missing host-logo lookup.
+
+Mobile preview now resolves the actual platform sheet and includes synthetic model/host attribution and grouped activity. The newly created iOS simulator was removed after the shared machine ran out of disk space; no other workspace files or simulators were removed. Android device is also in use by another workspace. Finish native visual checks when resources are available.
+
+Deletion implementation assumption: 30-day Trash, then content removal with a minimal deletion record and permanently reserved numbers. The owner was offered a retention choice asynchronously; no answer yet. This assumption applies to local implementation, not authorization to purge production content.
+
+## Trash implementation checkpoint
+
+Migration 0051 adds 30-day Trash, batched subtree deletion/restoration, lifecycle
+activity, and content retention cleanup. Numbers remain monotonic. Restoring a
+parent restores only the same deletion batch, preserving earlier independent
+subtask deletions. Normal task APIs/search/public surfaces exclude Trash; restore
+and Trash listing require write access and retain private-request boundaries.
+A bounded hourly worker removes expired task content and leaves only a minimal
+identity/deletion record. Entire-project deletion remains its existing explicit
+owner-only permanent operation; project Trash is outside this change.
+
+The mobile Settings → Trash screen has native iOS and Android implementations.
+Undo now persists deletion immediately and waits for that write before restoring
+through the server, instead of relying on a local four-second delete timer. MCP
+adds list_task_trash and restore_task. API suite passed all 292 tests; an additional
+milestone/trashed-parent regression test also passes. Final mobile checks and the
+new lifecycle UI visual verification remain in progress.
+
+Disk space was exhausted twice during other workspace builds. The owner replied
+“I’ll free disk space.” Continue small code/tests; do not clear other workspaces'
+files or build caches. No production migrations or retention sweeps have run.
+
+Trash final checks: 293 API tests (all real-DB suites enabled), 343 mobile tests, 18 MCP tests and 27 focused command tests pass. Mobile and API typechecks pass; full mobile lint has zero errors and the same 99 baseline warnings. Native screenshots remain pending.
+
+## Transfer and identifier checkpoint
+
+Migration 0052 records project UUID + task number → stable task UUID, retaining reservations after purging. Project moves allocate numbers for every active descendant and preserve aliases and activity in the same transaction. A separately trashed child stays in the original project and detaches from a moved parent on restore. Existing old-ID redirects were already present; this change fixes namespace ambiguity and subtree numbering rather than adding that endpoint from scratch. Unscoped ambiguous identifiers now return 409; project_id selects the source project. Historical string-only aliases remain available unscoped but cannot be assigned a guessed source namespace.
+
+297 API tests pass, including concurrent moves, nested descendants, old-key renames, shared duplicate keys and restoration after the parent moves. API typecheck passes. No deployed schema or client has changed.
+
+## Native verification checkpoint
+
+Both real platform task sheets were exercised with isolated synthetic API fixtures.
+On iOS, comments/activity follow scheduling; Claude and Codex marks display;
+long model/host labels now wrap above their timestamp instead of truncating.
+Android retains its collapsed Activity section; grouped changes expand into
+individual before/after values. Read-only Android history has no comment composer
+or delete controls. Unknown provider metadata remains neutral AI.
+
+Delete → Trash → Restore passed on both platforms, recovering the parent and
+its same-batch subtasks with their existing identity and comments. Preview logs
+confirm cancellation for the whole deleted subtree and rearming only future
+reminders on unfinished restored tasks. Notifications were stubbed: this checks
+reconciliation calls, not operating-system delivery. The real birthday was untouched.
+
+Screenshots retained under `.context/`: `task-activity-ios-wrapped.png`,
+`task-activity-ios-expanded.png`, `task-activity-android.png`,
+`task-activity-android-expanded.png`, `task-activity-android-readonly.png`,
+`task-trash-ios.png`, and `task-trash-android.png`. Mobile typecheck passed; full
+lint still reports 0 errors and 99 baseline warnings. The reusable preview now
+includes the real platform Trash screen and synthetic deletion/restoration.
+
+One debug iOS Fast Refresh crashed inside Expo notification module registration
+(`NotificationCenterManager.addDelegate`); a cold launch worked. This is not
+claimed fixed or attributed to task activity. Both temporary simulators, their
+companions, preview Metro, and the copied Expo APK were removed/stopped after
+verification to return disk space. Other workspaces' devices and builds were
+left alone. Recurrence implementation remains the next phase.

@@ -213,35 +213,35 @@ export function useVoiceInput(opts: {
   const startCapture = React.useCallback(async () => {
     if (recordingRef.current) return;
     setError(null);
-    // Belt-and-suspenders: never try to start an engine whose model isn't there (avoids the raw
-    // native "model not found" error if the mic is tapped before the Apple fallback resolves).
-    // Both pre-flight bailouts finish() so the toggle falls back to idle — otherwise the tap that
-    // raised the alert would leave it "listening" and the next tap would cancel instead of retry.
-    if (!(await engine.isAvailable())) {
-      finish();
-      setError(
-        'Voice recognition is not ready — download a model in Settings, or select system recognition.'
-      );
-      return;
-    }
-    const granted = await engine.requestPermissions();
-    if (!granted) {
-      finish();
-      setError('Microphone / speech permission is off — enable it in Settings.');
-      return;
-    }
-    if (!activeRef.current) return; // stopped before the mic could open (a fast double tap)
-
-    committedRef.current = false;
-    lastPartialRef.current = '';
-    // `recordingRef` claims the capture immediately (toggle() and the re-checks after each await
-    // below read it, and a second tap must not open a second mic). The *visible* `recording` flag
-    // deliberately does NOT flip here — see below.
-    recordingRef.current = true;
+    // Availability and permission checks can take time too. Show startup from the opening tap,
+    // rather than leaving the newly opened pill saying "Tap to speak" until they finish.
     setOpening(true);
-    setPartial('');
-    onStartRef.current?.(); // barge-in: silence Lucid before we listen
     try {
+      // Never start an engine whose model isn't ready. Every pre-flight failure finishes the
+      // capture so a permission/model error leaves the next tap free to retry.
+      const available = await engine.isAvailable();
+      if (!activeRef.current) return;
+      if (!available) {
+        finish();
+        setError(
+          'Voice recognition is not ready. Download a model in Settings, or select system recognition.'
+        );
+        return;
+      }
+      const granted = await engine.requestPermissions();
+      if (!activeRef.current) return;
+      if (!granted) {
+        finish();
+        setError('Microphone / speech permission is off — enable it in Settings.');
+        return;
+      }
+
+      committedRef.current = false;
+      lastPartialRef.current = '';
+      // Claim the capture before opening the engine, but show "listening" only after start().
+      recordingRef.current = true;
+      setPartial('');
+      onStartRef.current?.(); // barge-in: silence Lucid before we listen
       // Tear down any lingering session first — a prior capture (or one left running before a JS
       // reload) keeps the native recognizer/context alive, and starting again throws
       // "already capturing". A short settle lets the native teardown finish before we re-open.
