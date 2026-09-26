@@ -458,9 +458,7 @@ function CommentRow({
       spacing={4}
       alignment="leading"
       modifiers={[deleteDisabled(!deletable), frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-      {/* Top padding gives each comment's header row (avatar · @user · time) breathing
-          room above it, separating one comment from the previous row. */}
-      <HStack spacing={6} modifiers={[padding({ bottom: 8 })]}>
+      <HStack spacing={6} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
         {agent && agentLogoUri ? (
           <Image
             uiImage={agentLogoUri}
@@ -487,16 +485,18 @@ function CommentRow({
         <Text
           modifiers={[
             font({ size: 16, weight: 'medium' }),
+            lineLimit(3),
+            frame({ maxWidth: Infinity, alignment: 'leading' }),
             ...(onPressAuthor
               ? [contentShape(shapes.rectangle()), onTapGesture(onPressAuthor)]
               : []),
           ]}>
           {displayName}
         </Text>
-        <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY), font({ size: 14 })]}>
-          {formatRelativeTime(comment.createdAt)}
-        </Text>
       </HStack>
+      <Text modifiers={[foregroundStyle(MENU_VALUE_GRAY), font({ size: 12 }), padding({ bottom: 8 })]}>
+        {formatRelativeTime(comment.createdAt)}
+      </Text>
       {/* Full markdown — headings/lists/code-blocks/inline — via the native renderer. */}
       <MarkdownView content={comment.content} dark={colorScheme === 'dark'} />
     </VStack>

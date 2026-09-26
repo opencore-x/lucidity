@@ -268,10 +268,19 @@ export async function apiClient<T>(path: string, options?: RequestInit): Promise
     } else {
       const scope = url.searchParams.get('project_id');
       const rows = tasks.filter(
-        (task) => !scope || task.projectId === (scope === 'none' ? null : scope),
+        (task) => !task.deletedAt && (!scope || task.projectId === (scope === 'none' ? null : scope)),
       );
       result = { tasks: rows, total: rows.length, hasMore: false };
     }
+  } else if (url.pathname === '/api/tasks/trash') {
+    result = { tasks: tasks.filter((task) => task.deletedAt), hasMore: false };
+  } else if (url.pathname.endsWith('/restore')) {
+    const id = url.pathname.split('/')[3];
+    const current = tasks.find((task) => task.id === id);
+    if (!current) throw new Error('404: Task not found');
+    const restored = tasks.filter((task) => task.deletionBatchId === current.deletionBatchId && task.deletedAt);
+    restored.forEach((task) => { task.deletedAt = null; task.deletionBatchId = null; });
+    result = { task: current, tasks: restored.length ? restored : [current], restoredIds: restored.map((task) => task.id) };
   } else if (url.pathname.endsWith('/activity')) {
     result = { events: activity.filter((row) => row.taskId === url.pathname.split('/')[3]), nextCursor: null };
   } else if (url.pathname.includes('/comments')) {
@@ -298,9 +307,21 @@ export async function apiClient<T>(path: string, options?: RequestInit): Promise
     const id = url.pathname.split('/')[3];
     const current = tasks.find((row) => row.id === id);
     if (!current) throw new Error('404: Task not found');
-    if (method === 'DELETE')
-      tasks = tasks.filter((row) => row.id !== id && row.parentTaskId !== id);
+    if (method === 'DELETE') {
+      const ids = new Set([id]);
+      let found = true;
+      while (found) {
+        found = false;
+        for (const task of tasks) if (task.parentTaskId && ids.has(task.parentTaskId) && !ids.has(task.id)) {
+          ids.add(task.id); found = true;
+        }
+      }
+      tasks.filter((task) => ids.has(task.id) && !task.deletedAt).forEach((task) => {
+        task.deletedAt = new Date(); task.deletionBatchId = id;
+      });
+    }
     else {
+      if (current.deletedAt) throw new Error('404: Task not found');
       const patch = url.pathname.endsWith('/complete')
         ? { status: current.status === 'completed' ? 'pending' : 'completed' }
         : body;

@@ -10,6 +10,7 @@ import { useSheetStore } from '../../stores/sheetStore';
 import { useToastStore } from '../../stores/toastStore';
 import { useColorScheme } from '../../hooks/useColorScheme';
 import { projects, tasks, rejectNextSave } from './api';
+import TaskTrashScreen from '../../components/TaskTrashScreen';
 
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -18,10 +19,17 @@ function Fixture() {
   const [fontsLoaded] = useFonts(FONT_ASSETS);
   const { colorScheme, setColorScheme } = useColorScheme();
   const toast = useToastStore();
+  const [showTrash, setShowTrash] = React.useState(false);
   const open = () => useSheetStore.getState().openSheet(tasks[0]);
   React.useEffect(() => {
     if (fontsLoaded) open();
   }, [fontsLoaded]);
+  if (showTrash) return (
+    <View style={{ flex: 1, paddingTop: 70 }}>
+      <Button title="Back to preview" onPress={() => setShowTrash(false)} />
+      <TaskTrashScreen />
+    </View>
+  );
   return (
     <View
       style={{
@@ -40,6 +48,7 @@ function Fixture() {
       </Text>
       <Text style={{ color: '#888' }}>Synthetic data · no account or network access</Text>
       <Button title="Open task" onPress={open} />
+      <Button title="Open Trash" onPress={() => setShowTrash(true)} />
       <Button
         title="Empty task"
         onPress={() =>
