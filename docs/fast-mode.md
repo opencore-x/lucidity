@@ -2,6 +2,11 @@
 
 Fast mode is the quick-action side of the Lucid button: say one instruction and the app carries it out, with Undo. This page lists what it understands today, where each kind of instruction is read, and the traps that cost time while building it. Read it before adding a phrase, so nothing here gets rediscovered.
 
+Tapping the lightning button opens the pill and starts the microphone automatically, including
+when reopening it. No second tap is needed. The pill shows “Getting ready…” during microphone
+setup, then “Listening…” when speech is actually being captured. A permission or model error is
+shown in the pill so it can be corrected and retried.
+
 Most instructions never leave the phone. `packages/shared/src/commandLocal.ts` reads them (`resolveLocalCommand`, `addedTaskWords`, `taskEdit`) and `apps/mobile/hooks/useActCommands.ts` carries them out with the same React Query mutations the app's buttons use. Only what the phone can't read with certainty goes to Jev through `POST /api/commands` (`packages/decisions/src/command.ts`), which costs a call and one to two seconds. Design notes and timings for the Jev side are in `docs/jev-decisions.md`.
 
 Every instruction is recorded in `command_events` for accounts with a `smart_capture` grant, and read back with the MCP tool `get_command_events` or `pnpm fastmode:log --since 6h`. The daemon's Fast mode review reads the same rows. The examples below that carry a date came from that log; see "Reading the log" at the end.
@@ -128,4 +133,3 @@ The daemon's builtin "Fast mode review" (`apps/daemon/src/jobs/fastModeReview.ts
 It replaced an agent automation that reported every six hours whatever had happened, and whose reports waited to be read: on 2026-09-26 two sat unreviewed while one had found the stale "it" and "second mile" bugs.
 
 The next step, not built yet: the review opens a draft PR that adds each failing sentence as a test in `commandLocal.test.ts` (written the way the existing ones are, "said to Fast mode on 2026-09-25") together with the fix, so a misread sentence becomes a permanent regression test and the owner only approves or rejects.
-
