@@ -231,7 +231,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
    * to "When is it due?". Null when it isn't one; that goes on as usual, with the open task as "it".
    */
   const editOpenTask = React.useCallback(
-    (text: string, task: Task, dueOnly: boolean): { step: CommandExecutableStep } | { ask: string } | null => {
+    (text: string, task: Task, dueOnly: boolean): { step: CommandExecutableStep; reply?: string } | { ask: string } | null => {
       const edit = dueOnly ? ({ kind: 'due', words: normalizeInstruction(text) } as const) : taskEdit(text, taskProjects());
       if (!edit) return null;
       const ref = { id: task.id, title: task.title };
@@ -259,6 +259,8 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           return { step: { kind: edit.status, task: ref } };
         case 'delete':
           return { step: { kind: 'delete', task: ref } };
+        case 'close':
+          return { step: { kind: 'back' }, reply: `Closed “${task.title}”.` };
       }
     },
     [taskProjects]
@@ -467,6 +469,12 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         const asked = dueFor.current && Date.now() < dueFor.current.until ? dueFor.current.task : null;
         dueFor.current = null;
         const edited = asked ? editOpenTask(text, asked, true) : !isTitle && open ? editOpenTask(text, open, false) : null;
+        // With no sheet up, Jev would read "close the task" as completing whichever one it can find.
+        if (!open && !asked && !isTitle && taskEdit(text, [])?.kind === 'close') {
+          note(heard, 'phone', 'unclear', { did: 'back', reply: 'No task is open.', ms: Date.now() - started });
+          setState({ status: 'done', reply: 'No task is open.', canUndo: undos.current.length > 0 });
+          return;
+        }
         if (edited && 'ask' in edited) {
           note(heard, 'phone', 'asked', { did: 'reschedule', reply: edited.ask, ms: Date.now() - started });
           dueFor.current = { task: open!, until: Date.now() + TITLE_WINDOW_MS };
@@ -485,7 +493,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           return;
         }
         let response: Pick<CommandResponse, 'step' | 'reply' | 'rest'>;
-        if (edited) response = { step: edited.step, reply: describe(edited.step), rest: [] };
+        if (edited) response = { step: edited.step, reply: edited.reply ?? describe(edited.step), rest: [] };
         else if (local) response = { step: local.step, reply: describeLocalStep(local.step), rest: local.rest };
         else if (added) response = { step: added.step, reply: added.reply, rest: added.rest };
         else {
