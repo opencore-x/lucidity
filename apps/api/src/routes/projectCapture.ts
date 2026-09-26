@@ -3,6 +3,7 @@ import { uuidv7 } from 'uuidv7';
 import { eq, projects, sql } from '@lucidity/db';
 import { CreateProjectBundleSchema, deriveProjectKey } from '@lucidity/shared';
 import { db } from '../lib/db.js';
+import { taskActor, withTaskActor } from '../lib/taskActivity.js';
 import { getCurrentUser } from '../lib/auth.js';
 import { assertOrgRole, assertProjectAccess } from '../lib/authz.js';
 
@@ -49,7 +50,7 @@ router.post('/', async (c) => {
   // One SQL statement works on both Neon HTTP and local PostgreSQL. Project and
   // descendants either all commit or none do. The operation ID is the project ID;
   // a lost response can never duplicate the project or append the tasks again.
-  await db.execute(sql`
+  await withTaskActor(taskActor(c, user.id), (database) => database.execute(sql`
     WITH candidates AS (
       SELECT n, CASE WHEN n = 1 THEN ${base}::text
         ELSE left(${base}::text, 6 - length(n::text)) || n::text END AS key
@@ -71,7 +72,7 @@ router.post('/', async (c) => {
       t.description, t."dueDate"::timestamptz AT TIME ZONE 'UTC', t.number
     FROM created CROSS JOIN jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
       AS t(id text, "parentId" text, title text, description text, "dueDate" text, number integer)
-  `);
+  `));
   const saved = await existing();
   if (!saved)
     return c.json(

@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { uuidv7 } from 'uuidv7';
 import { db } from '../lib/db.js';
+import { taskActor, withTaskActor, withTaskActorBatch } from '../lib/taskActivity.js';
 import { milestones, tasks, eq, and, inArray, sql } from '@lucidity/db';
 import {
   CreateMilestoneSchema,
@@ -180,13 +181,13 @@ router.post('/merge', async (c) => {
   // Reassign tasks, then delete the sources — atomically. The neon-http
   // driver has no interactive transactions, so use db.batch(), which runs
   // both statements in a single atomic HTTP transaction.
-  const [movedTaskIds] = await db.batch([
-    db
+  const [movedTaskIds] = await withTaskActorBatch(taskActor(c, user.id), (database) => [
+    database
       .update(tasks)
       .set({ milestoneId: targetMilestoneId })
       .where(inArray(tasks.milestoneId, ownedSourceIds))
       .returning({ id: tasks.id }),
-    db
+    database
       .delete(milestones)
       .where(inArray(milestones.id, ownedSourceIds)),
   ]);
@@ -238,10 +239,10 @@ router.delete('/:id', async (c) => {
 
   // Unlink every task from this milestone before deleting (tasks may belong to
   // members in a shared project).
-  await db
+  await withTaskActor(taskActor(c, user.id), (database) => database
     .update(tasks)
     .set({ milestoneId: null })
-    .where(eq(tasks.milestoneId, id));
+    .where(eq(tasks.milestoneId, id)));
 
   await db.delete(milestones).where(eq(milestones.id, id));
 

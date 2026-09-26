@@ -8,6 +8,7 @@ import { createRoomHandler } from './room/index.js';
 
 // Router
 import taskRouter from './routes/tasks.js';
+import taskActivityRouter from './routes/taskActivity.js';
 import userRouter from './routes/users.js';
 import projectRouter from './routes/projects.js';
 import projectMemberRouter from './routes/projectMembers.js';
@@ -95,6 +96,7 @@ export function createApp(options: { commandClient?: DecisionClient } = {}) {
   app.route('/api/auth/computers', createComputerPairingRouter());
   app.route('/connect-computer', computerApprovalRouter);
   app.route('/api/tasks', commentRouter); // :taskId/comments/* must be before /:id
+  app.route('/api/tasks', taskActivityRouter);
   app.route('/api/tasks', timeSessionRouter); // :taskId/timer/*, :taskId/time-sessions/* before /:id
   app.route('/api/tasks', taskQueryRouter); // Must be before taskRouter so /today, /week match first
   app.route('/api/tasks', captureReviewRouter);

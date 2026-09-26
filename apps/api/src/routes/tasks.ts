@@ -21,6 +21,7 @@ import { allocateTaskNumber } from '../lib/taskNumbers.js';
 import { notify } from '../lib/notify.js';
 import { withAssignees } from '../lib/assignees.js';
 import { withSubtaskCounts } from '../lib/subtaskCounts.js';
+import { taskActor, withTaskActor } from '../lib/taskActivity.js';
 import {
   accessibleProjectIds,
   assertAssignable,
@@ -261,10 +262,10 @@ router.post('/', async (c) => {
     taskNumber = await allocateTaskNumber(parsed.data.projectId);
   }
 
-  const [newTask] = await db
+  const [newTask] = await withTaskActor(taskActor(c, user.id), (database) => database
     .insert(tasks)
     .values({ ...parsed.data, id, userId: user.id, taskNumber })
-    .returning();
+    .returning());
   return c.json(newTask, 201);
 });
 
@@ -393,11 +394,11 @@ router.patch('/:id', async (c) => {
     await assertAssignable(parsed.data.assigneeId, effectiveProjectId, existingTask.userId);
   }
 
-  const [updated] = await db
+  const [updated] = await withTaskActor(taskActor(c, user.id), (database) => database
     .update(tasks)
     .set(updateData)
     .where(eq(tasks.id, id))
-    .returning();
+    .returning());
 
   // Being put on something is the one change you can't find out about by looking
   // at your own screens. Only on an actual change of hands — re-saving a task
@@ -426,7 +427,7 @@ router.patch('/:id', async (c) => {
 
   // Propagate dueDate to all descendants if it changed
   if (parsed.data.dueDate !== undefined) {
-    await db.execute(sql`
+    await withTaskActor(taskActor(c, user.id), (database) => database.execute(sql`
       WITH RECURSIVE descendants AS (
         SELECT id FROM tasks WHERE parent_task_id = ${id}
         UNION ALL
@@ -436,7 +437,7 @@ router.patch('/:id', async (c) => {
       UPDATE tasks
       SET due_date = ${updated.dueDate}
       WHERE id IN (SELECT id FROM descendants)
-    `);
+    `));
   }
 
   // Propagate projectId to all descendants if it changed, and clear their milestones
@@ -444,7 +445,7 @@ router.patch('/:id', async (c) => {
     parsed.data.projectId !== undefined &&
     parsed.data.projectId !== existingTask.projectId
   ) {
-    await db.execute(sql`
+    await withTaskActor(taskActor(c, user.id), (database) => database.execute(sql`
       WITH RECURSIVE descendants AS (
         SELECT id FROM tasks WHERE parent_task_id = ${id}
         UNION ALL
@@ -454,12 +455,12 @@ router.patch('/:id', async (c) => {
       UPDATE tasks
       SET project_id = ${updated.projectId}, milestone_id = NULL
       WHERE id IN (SELECT id FROM descendants)
-    `);
+    `));
   }
 
   // Propagate recurringFrequency to all descendants if it changed
   if (updateData.recurringFrequency !== undefined) {
-    await db.execute(sql`
+    await withTaskActor(taskActor(c, user.id), (database) => database.execute(sql`
       WITH RECURSIVE descendants AS (
         SELECT id FROM tasks WHERE parent_task_id = ${id}
         UNION ALL
@@ -469,7 +470,7 @@ router.patch('/:id', async (c) => {
       UPDATE tasks
       SET recurring_frequency = ${updateData.recurringFrequency}
       WHERE id IN (SELECT id FROM descendants)
-    `);
+    `));
   }
 
   return c.json(updated);
@@ -514,14 +515,14 @@ router.patch('/:id/complete', async (c) => {
   // Non-recurring: simple toggle
   if (!task.recurringFrequency) {
     const isCompleting = task.status !== 'completed';
-    const [updated] = await db
+    const [updated] = await withTaskActor(taskActor(c, user.id), (database) => database
       .update(tasks)
       .set({
         status: isCompleting ? 'completed' : 'pending',
         completedAt: isCompleting ? new Date() : null,
       })
       .where(eq(tasks.id, id))
-      .returning();
+      .returning());
     return c.json(updated);
   }
 
@@ -532,14 +533,14 @@ router.patch('/:id/complete', async (c) => {
   );
 
   // Reset parent task with new due date
-  const [updated] = await db
+  const [updated] = await withTaskActor(taskActor(c, user.id), (database) => database
     .update(tasks)
     .set({ status: 'pending', dueDate: nextDueDate, completedAt: null })
     .where(eq(tasks.id, id))
-    .returning();
+    .returning());
 
   // Reset all descendants too
-  await db.execute(sql`
+  await withTaskActor(taskActor(c, user.id), (database) => database.execute(sql`
     WITH RECURSIVE descendants AS (
       SELECT id FROM tasks WHERE parent_task_id = ${id}
       UNION ALL
@@ -548,7 +549,7 @@ router.patch('/:id/complete', async (c) => {
     )
     UPDATE tasks SET status = 'pending', due_date = ${nextDueDate}, completed_at = NULL
     WHERE id IN (SELECT id FROM descendants)
-  `);
+  `));
 
   return c.json(updated);
 });

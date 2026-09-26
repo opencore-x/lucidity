@@ -24,6 +24,7 @@ import {
   taskIdentifier,
 } from '@lucidity/shared';
 import { db } from '../lib/db.js';
+import { taskActor, withTaskActor } from '../lib/taskActivity.js';
 import {
   journalStorage,
   journalStorageInstalled,
@@ -304,7 +305,7 @@ router.post('/:id/accept', async (c) => {
         return c.json({ error: 'That project is not yours to add to' }, 400);
       }
     }
-    const [created] = await db
+    const [created] = await withTaskActor(taskActor(c, user.id), (database) => database
       .insert(tasks)
       .values({
         id: uuidv7(),
@@ -313,7 +314,7 @@ router.post('/:id/accept', async (c) => {
         projectId: task.projectId ?? null,
         dueDate: task.dueDate ?? null,
       })
-      .returning({ id: tasks.id });
+      .returning({ id: tasks.id }));
     resultId = created?.id ?? null;
   } else if (proposal.kind === 'move') {
     const move = MoveProposalPayloadSchema.parse(payload);
@@ -349,16 +350,17 @@ router.post('/:id/accept', async (c) => {
       oldIdentifier = taskIdentifier(fromProject?.key, task.taskNumber);
     }
 
-    await db
+    const taskNumber = await allocateTaskNumber(move.projectId);
+    await withTaskActor(taskActor(c, user.id), (database) => database
       .update(tasks)
       .set({
         projectId: move.projectId,
-        taskNumber: await allocateTaskNumber(move.projectId),
+        taskNumber,
         previousIdentifiers: oldIdentifier
           ? [...previous, oldIdentifier]
           : previous,
       })
-      .where(eq(tasks.id, move.taskId));
+      .where(eq(tasks.id, move.taskId)));
     resultId = move.taskId;
   } else {
     const link = LinkProposalPayloadSchema.parse(payload);

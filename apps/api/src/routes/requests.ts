@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { uuidv7 } from 'uuidv7';
 import { db } from '../lib/db.js';
+import { taskActor, withTaskActor } from '../lib/taskActivity.js';
 import {
   requests,
   tasks,
@@ -249,7 +250,7 @@ router.post('/', async (c) => {
   const taskId = input.id ?? uuidv7();
   const taskNumber = await allocateTaskNumber(project.id);
 
-  const [task] = await db
+  const [task] = await withTaskActor(taskActor(c, user.id), (database) => database
     .insert(tasks)
     .values({
       id: taskId,
@@ -261,7 +262,7 @@ router.post('/', async (c) => {
       dueDate: input.dueDate ?? null,
       status: 'pending',
     })
-    .returning();
+    .returning());
 
   const [request] = await db
     .insert(requests)
@@ -377,7 +378,8 @@ router.patch('/:id', async (c) => {
     taskUpdate['completedAt'] = input.status === 'completed' ? new Date() : null;
   }
   if (Object.keys(taskUpdate).length > 0) {
-    await db.update(tasks).set(taskUpdate).where(eq(tasks.id, row.task.id));
+    await withTaskActor(taskActor(c, user.id), (database) =>
+      database.update(tasks).set(taskUpdate).where(eq(tasks.id, row.task.id)));
   }
 
   const requestUpdate: Record<string, unknown> = {};

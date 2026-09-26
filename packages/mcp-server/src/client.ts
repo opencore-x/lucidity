@@ -1,5 +1,12 @@
+import { commentProvider } from './commentProvider.js';
+
 const API_KEY = process.env['LUCIDITY_API_KEY'];
 const API_URL = process.env['LUCIDITY_API_URL'] || 'https://api.lucidity.my';
+
+let getClientName: () => string | undefined = () => undefined;
+export function setClientNameReader(reader: () => string | undefined) {
+  getClientName = reader;
+}
 
 if (!API_KEY) {
   console.error(
@@ -31,6 +38,7 @@ export async function apiRequest<T>(
   options: RequestInit = {},
 ): Promise<T> {
   const url = `${API_URL}${endpoint}`;
+  const provider = commentProvider(getClientName());
 
   let lastStatus = 0;
   let lastMessage = '';
@@ -43,6 +51,8 @@ export async function apiRequest<T>(
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${API_KEY}`,
+          'X-Lucidity-Actor': 'agent',
+          ...(provider ? { 'X-Lucidity-Agent-Provider': provider } : {}),
           ...options.headers,
         },
       });

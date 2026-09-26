@@ -60,7 +60,7 @@ production migrations, and TestFlight publication are separate from local work.
 | --- | --- | --- |
 | iOS comments placement | Implemented locally | Comments follow scheduling, before the Delete footer. Mobile typecheck passes; full lint has 0 errors (99 existing warnings). Device visual check to accompany the later timeline work. |
 | AI attribution | Implemented locally | Optional provider/model/host metadata survives MCP → API → mobile. Historical unknowns say AI. 17 MCP tests, 10 API attribution tests (4 real-DB), and 4 mobile attribution tests pass; API/mobile typechecks pass. Migration 0049 and coordinated API/MCP/mobile release remain necessary. |
-| Task activity | Research | Read #217; inspect all task mutation paths and authorization. |
+| Task activity | Backend implemented | Migration 0050 records actual row transitions transactionally. Authenticated actor context covers task CRUD, inherited field changes, capture, accepted proposals, procurement, milestone changes and member reassignment. Paginated read API and MCP history tool added. All 288 API tests pass against isolated PostgreSQL, including concurrency, rollback, access control and pagination. Mobile timeline is next. |
 | Deletion and identifiers | Research | Read #148 and #402; compare current implementation with their dated notes. |
 | Recurring occurrences/reminders | Queued | Implement after the preceding foundations. |
 
@@ -74,6 +74,15 @@ Lucidity project: `019c3705-bee7-7d39-aed8-18bfd0344ae1`.
 - #217 task links/activity: `019e9eb4-d254-7d66-bb70-294cc6455d28`
 - #402 old identifier lookup: `019fdbef-c54c-7366-8512-8935948e08a4`
 - #460 notification gaps: `01a0d7c2-eee0-7de6-acd9-26308daa83ef`
+
+Activity implementation notes: events are separate from editable comments. One
+save produces one event with its meaningful changed fields; no-op saves, ordering,
+timer ticks and review stamps are omitted. A PostgreSQL trigger guarantees the
+event and mutation commit together. `withTaskActor` uses a transactional Neon HTTP
+batch in production and a PostgreSQL transaction locally, with transaction-local
+actor metadata. Unknown direct database writers are labelled unknown, not guessed
+to be the task creator. No historical changes are fabricated. Hard deletion still
+cascades history until the following deletion phase replaces it with Trash.
 
 ## Research references
 

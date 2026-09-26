@@ -152,7 +152,7 @@ test(
     assert.match(instructions, /complete_task toggles/);
 
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 32);
+    assert.equal(tools.length, 33);
     assert.ok(!tools.some((tool) => tool.name === 'read_memory'));
     const reads = new Set([
       'get_task',
@@ -161,6 +161,7 @@ test(
       'list_milestones',
       'get_milestone_progress',
       'list_comments',
+      'list_task_activity',
       'get_today',
       'get_week',
       'search',
@@ -253,7 +254,7 @@ test(
   async (t) => {
     const { client, root } = await connect(t, { memory: true });
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 35);
+    assert.equal(tools.length, 36);
     for (const name of ['read_memory', 'remember', 'forget']) {
       const tool = tools.find((tool) => tool.name === name)!;
       assert.equal(tool.annotations?.openWorldHint, false, name);
@@ -440,3 +441,35 @@ test(
     }
   },
 );
+
+test('task activity exposes pagination and sends agent attribution to the API', { timeout: 15000 }, async (t) => {
+  const requests: { url: URL; actor: unknown; provider: unknown }[] = [];
+  const server = createServer((req, res) => {
+    requests.push({ url: new URL(req.url!, 'http://test'),
+      actor: req.headers['x-lucidity-actor'], provider: req.headers['x-lucidity-agent-provider'] });
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ events: [{
+      id: 'event', actorName: 'Alex', actorHandle: 'alex', actorKind: 'agent',
+      agentProvider: 'codex', agentModel: null, agentClient: null, type: 'updated',
+      changes: [{ field: 'description', from: 'Private old body', to: 'Private new body' }],
+      createdAt: '2026-09-26T10:00:00Z',
+    }], nextCursor: 'older+cursor=' }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { client } = await connect(t, {
+    apiUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+    clientName: 'codex_mcp_client',
+  });
+  const result = await client.callTool({ name: 'list_task_activity', arguments: {
+    task_id: '01900000-0000-7000-8000-000000000001', cursor: 'older+cursor=', limit: 1,
+  } });
+  assert.ok(!result.isError);
+  assert.match(JSON.stringify(result.content), /@alex via codex.*edited description/);
+  assert.doesNotMatch(JSON.stringify(result.content), /Private old body/);
+  assert.match(JSON.stringify(result.content), /next_cursor: older\+cursor=/);
+  assert.equal(requests[0]!.url.searchParams.get('cursor'), 'older+cursor=');
+  assert.equal(requests[0]!.url.searchParams.get('limit'), '1');
+  assert.equal(requests[0]!.actor, 'agent');
+  assert.equal(requests[0]!.provider, 'codex');
+});

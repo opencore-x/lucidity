@@ -6,6 +6,7 @@ import { captureJobs, captureServiceState, featureGrants, tasks, projects, users
 import type { CaptureSuggestions } from '@lucidity/decisions';
 import type { SmartCaptureReview } from '@lucidity/shared';
 import { db } from '../lib/db.js';
+import { taskActor, withTaskActor } from '../lib/taskActivity.js';
 import { getCurrentUser, callerUsedApiKey } from '../lib/auth.js';
 import { smartCaptureConfig } from '../smartCapture/config.js';
 import { accessibleProjectIds, assertAssignable, assertProjectAccess, assertTaskAccess } from '../lib/authz.js';
@@ -74,8 +75,9 @@ captureReviewRouter.post('/:id/analysis', async c => {
   }
   const writable = await accessibleProjectIds(user.id, 'write');
   try {
-    await db.execute(sql`select review_task_capture(${user.id}::uuid, ${task.id}::uuid,
-      ${input.data.action}, ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(writable)}::jsonb)::uuid))`);
+    await withTaskActor(taskActor(c, user.id), (database) => database.execute(
+      sql`select review_task_capture(${user.id}::uuid, ${task.id}::uuid,
+      ${input.data.action}, ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(writable)}::jsonb)::uuid))`));
   } catch (error) {
     const code = (error as { cause?: { code?: string }; code?: string }).cause?.code ?? (error as { code?: string }).code;
     if (code === 'P0457') return c.json({ error: 'The task or suggestion changed. Refresh it before trying again.' }, 409);

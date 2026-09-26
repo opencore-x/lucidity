@@ -15,6 +15,7 @@ export * from './schema/githubConnections.js';
 export * from './schema/projects.js';
 export * from './schema/milestones.js';
 export * from './schema/comments.js';
+export * from './schema/taskEvents.js';
 export * from './schema/apiKeys.js';
 export * from './schema/timeSessions.js';
 export * from './schema/projectMembers.js';
