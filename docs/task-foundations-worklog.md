@@ -61,7 +61,7 @@ production migrations, and TestFlight publication are separate from local work.
 | iOS comments placement | Implemented locally | Comments follow scheduling, before the Delete footer. Mobile typecheck passes; full lint has 0 errors (99 existing warnings). Device visual check to accompany the later timeline work. |
 | AI attribution | Implemented locally | Optional provider/model/host metadata survives MCP → API → mobile. Historical unknowns say AI. 17 MCP tests, 10 API attribution tests (4 real-DB), and 4 mobile attribution tests pass; API/mobile typechecks pass. Migration 0049 and coordinated API/MCP/mobile release remain necessary. |
 | Task activity | Backend and mobile implemented | Migration 0050 records actual row transitions transactionally. Authenticated actor context covers task CRUD, inherited field changes, capture, accepted proposals, procurement, milestone changes and member reassignment. Paginated read API and MCP history tool added. All 288 API tests pass against isolated PostgreSQL, including concurrency, rollback, access control and pagination. Both native sheets now merge comments and paginated changes below task properties. Read-only history and owner-only comment deletion are enforced in the UI. Mobile suite passes (337 tests before 4 new activity tests); timeline/cache tests and typecheck pass. Simulator visual verification is pending after disk exhaustion interrupted the isolated iOS device startup. |
-| Deletion and identifiers | Trash implemented; transfers next | 30-day Trash, restore, retention worker, native recovery screens and MCP tools implemented. All 293 API, 343 mobile, 18 MCP and 27 command tests pass; API/mobile types and full mobile lint pass (99 existing warnings). Identifier namespace and subtree transfer fixes are next. |
+| Deletion and identifiers | Trash implemented; transfers next | 30-day Trash, restore, retention worker, native recovery screens and MCP tools implemented. All 293 API, 343 mobile, 18 MCP and 27 command tests pass; API/mobile types and full mobile lint pass (99 existing warnings). Namespace-aware identifier reservations and atomic subtree transfers implemented in migration 0052; API suite now passes 297 tests. Native visual checks remain pending. |
 | Recurring occurrences/reminders | Queued | Implement after the preceding foundations. |
 
 ## Live task references
@@ -147,3 +147,9 @@ Disk space was exhausted twice during other workspace builds. The owner replied
 files or build caches. No production migrations or retention sweeps have run.
 
 Trash final checks: 293 API tests (all real-DB suites enabled), 343 mobile tests, 18 MCP tests and 27 focused command tests pass. Mobile and API typechecks pass; full mobile lint has zero errors and the same 99 baseline warnings. Native screenshots remain pending.
+
+## Transfer and identifier checkpoint
+
+Migration 0052 records project UUID + task number → stable task UUID, retaining reservations after purging. Project moves allocate numbers for every active descendant and preserve aliases and activity in the same transaction. A separately trashed child stays in the original project and detaches from a moved parent on restore. Existing old-ID redirects were already present; this change fixes namespace ambiguity and subtree numbering rather than adding that endpoint from scratch. Unscoped ambiguous identifiers now return 409; project_id selects the source project. Historical string-only aliases remain available unscoped but cannot be assigned a guessed source namespace.
+
+297 API tests pass, including concurrent moves, nested descendants, old-key renames, shared duplicate keys and restoration after the parent moves. API typecheck passes. No deployed schema or client has changed.

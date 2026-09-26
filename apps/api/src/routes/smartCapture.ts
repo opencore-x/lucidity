@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { assertTaskTreeWrite } from '../lib/taskTree.js';
 import { getAuth } from '@hono/clerk-auth';
 import { z } from 'zod';
 import { uuidv7 } from 'uuidv7';
@@ -73,6 +74,7 @@ captureReviewRouter.post('/:id/analysis', async c => {
     await assertProjectAccess(user.id, destination, 'write');
     if (task.assigneeId) await assertAssignable(task.assigneeId, destination, task.userId);
   }
+  await assertTaskTreeWrite(task.id, user.id);
   const writable = await accessibleProjectIds(user.id, 'write');
   try {
     await withTaskActor(taskActor(c, user.id), (database) => database.execute(

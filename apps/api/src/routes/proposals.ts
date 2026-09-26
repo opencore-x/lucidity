@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { assertTaskTreeWrite } from '../lib/taskTree.js';
 import { uuidv7 } from 'uuidv7';
 import {
   proposals,
@@ -350,7 +351,8 @@ router.post('/:id/accept', async (c) => {
       oldIdentifier = taskIdentifier(fromProject?.key, task.taskNumber);
     }
 
-    const taskNumber = await allocateTaskNumber(move.projectId);
+    await assertTaskTreeWrite(task.id, user.id);
+    const taskNumber = null; // allocated atomically by the transfer trigger
     await withTaskActor(taskActor(c, user.id), (database) => database
       .update(tasks)
       .set({

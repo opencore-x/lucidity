@@ -1,22 +1,13 @@
-import { sql, tasks, and, inArray } from '@lucidity/db';
+import { sql } from '@lucidity/db';
 import { uuidv7 } from 'uuidv7';
 import { db } from './db.js';
 import { withTaskActor, type TaskActor } from './taskActivity.js';
-import { accessibleProjectIds, taskAccessCondition } from './authz.js';
+import { assertTaskTreeWrite } from './taskTree.js';
 import { forbiddenError } from './errors.js';
 
 export async function trashTask(id: string, actor: TaskActor): Promise<string[]> {
   if (!actor.userId) throw forbiddenError();
-  const subtree = await db.execute(sql`WITH RECURSIVE subtree AS (
-    SELECT id FROM tasks WHERE id = ${id}::uuid AND deleted_at IS NULL
-    UNION SELECT t.id FROM tasks t JOIN subtree s ON t.parent_task_id = s.id WHERE t.deleted_at IS NULL
-  ) SELECT id FROM subtree`);
-  const ids = subtree.rows.map((row) => String(row.id));
-  const writable = await accessibleProjectIds(actor.userId, 'write');
-  const authorized = ids.length ? await db.select({ id: tasks.id }).from(tasks).where(and(
-    inArray(tasks.id, ids), taskAccessCondition(actor.userId, writable),
-  )) : [];
-  if (authorized.length !== ids.length) throw forbiddenError('You cannot delete every subtask in this task.');
+  await assertTaskTreeWrite(id, actor.userId);
   const result = await withTaskActor(actor, (database) => database.execute(sql`
     SELECT trash_task(${id}::uuid, ${actor.userId}::uuid, ${uuidv7()}::uuid) AS ids
   `));

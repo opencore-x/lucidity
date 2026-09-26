@@ -23,6 +23,7 @@ import { withAssignees } from '../lib/assignees.js';
 import { withSubtaskCounts } from '../lib/subtaskCounts.js';
 import { taskActor, withTaskActor } from '../lib/taskActivity.js';
 import { trashTask } from '../lib/taskTrash.js';
+import { assertTaskTreeWrite, assertValidParent } from '../lib/taskTree.js';
 import {
   accessibleProjectIds,
   assertAssignable,
@@ -259,12 +260,7 @@ router.post('/', async (c) => {
   }
 
   if (parsed.data.parentTaskId) {
-    const [parent] = await db.select().from(tasks).where(eq(tasks.id, parsed.data.parentTaskId));
-    if (!parent) return c.json({ error: 'Parent task not found' }, 404);
-    await assertTaskAccess(user.id, parent, 'write');
-    if (parent.projectId !== (parsed.data.projectId ?? null)) {
-      return c.json({ error: 'A subtask must belong to its parent’s project' }, 400);
-    }
+    await assertValidParent(id, parsed.data.parentTaskId, parsed.data.projectId ?? null, user.id);
   }
 
   let taskNumber: number | null = null;
@@ -335,6 +331,10 @@ router.patch('/:id', async (c) => {
 
   if (!existingTask) return c.json({ error: 'Task not found' }, 404);
   await assertTaskAccess(user.id, existingTask, 'write');
+  if (parsed.data.parentTaskId) {
+    await assertValidParent(id, parsed.data.parentTaskId,
+      parsed.data.projectId !== undefined ? parsed.data.projectId : existingTask.projectId, user.id);
+  }
 
   // Determine the effective dueDate after this update
   const effectiveDueDate =
@@ -365,10 +365,12 @@ router.patch('/:id', async (c) => {
     parsed.data.projectId !== undefined &&
     parsed.data.projectId !== existingTask.projectId
   ) {
+    await assertTaskTreeWrite(id, user.id);
     if (parsed.data.projectId) {
       // Moving a task into a project requires write access to the destination.
       await assertProjectAccess(user.id, parsed.data.projectId, 'write');
-      updateData.taskNumber = await allocateTaskNumber(parsed.data.projectId);
+      // The database allocates all subtree numbers in the mutation transaction.
+      updateData.taskNumber = null;
     } else {
       updateData.taskNumber = null;
     }
@@ -446,24 +448,6 @@ router.patch('/:id', async (c) => {
       )
       UPDATE tasks
       SET due_date = ${updated.dueDate}
-      WHERE id IN (SELECT id FROM descendants)
-    `));
-  }
-
-  // Propagate projectId to all descendants if it changed, and clear their milestones
-  if (
-    parsed.data.projectId !== undefined &&
-    parsed.data.projectId !== existingTask.projectId
-  ) {
-    await withTaskActor(taskActor(c, user.id), (database) => database.execute(sql`
-      WITH RECURSIVE descendants AS (
-        SELECT id FROM tasks WHERE parent_task_id = ${id} AND deleted_at IS NULL
-        UNION ALL
-        SELECT t.id FROM tasks t
-        JOIN descendants d ON t.parent_task_id = d.id WHERE t.deleted_at IS NULL
-      )
-      UPDATE tasks
-      SET project_id = ${updated.projectId}, milestone_id = NULL
       WHERE id IN (SELECT id FROM descendants)
     `));
   }
