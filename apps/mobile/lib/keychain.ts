@@ -1,7 +1,9 @@
 import * as Keychain from 'react-native-keychain';
 import { Platform } from 'react-native';
+import Constants from 'expo-constants';
 
-const APP_GROUP = 'group.com.lucidity.app';
+// The dev app has its own group (see app.config.ts); the embedded config is the binary's own.
+const APP_GROUP = (Constants.expoConfig?.extra?.appGroup as string | undefined) ?? 'group.com.lucidity.app';
 const API_KEY_SERVICE = 'com.lucidity.api-key';
 
 /**

@@ -17,7 +17,9 @@ public class ICloudVaultModule: Module {
   // Accessed exclusively on filesQueue. Never persist or expose the Apple token.
   private var identity: (any NSCoding & NSCopying & NSObjectProtocol)?
   private var session = UUID().uuidString
-  private static let container = "iCloud.my.lucidity"
+  // Written by plugins/withICloudVault.js: the dev app has its own container.
+  private static let container =
+    Bundle.main.object(forInfoDictionaryKey: "LucidityICloudContainer") as? String ?? "iCloud.my.lucidity"
 
   public func definition() -> ModuleDefinition {
     Name("ICloudVault")
