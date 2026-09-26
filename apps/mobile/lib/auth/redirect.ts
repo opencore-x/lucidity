@@ -1,25 +1,25 @@
-import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import * as AuthSession from 'expo-auth-session';
 
 /**
- * Where Clerk's OAuth browser hands control back to the app.
+ * Where Clerk's OAuth browser hands control back to the app: `lucidity://sso-callback`, which is
+ * also Clerk's own default. It needs the path on both platforms.
  *
- * The two platforms need different answers and that is not cosmetic. On iOS
- * `makeRedirectUri()` yields the bare `lucidity://`, which works and has been
- * signing people in for months, so it is left exactly as it is. On Android a
- * bare scheme with no path is frequently refused as an intent URI: the Custom
- * Tab closes with `type: 'dismiss'`, Clerk never sees a callback, and the app
- * reports "no session" as though the provider rejected you. Giving it a real
- * path is the fix, and `app/sso-callback.tsx` is the route that receives it.
+ * On iOS the bare `lucidity://` comes back from Clerk as `lucidity:?created_session_id=...`, with
+ * no `//`. The browser adds an empty `#` to the end of that redirect (first seen on 2026-09-26),
+ * and a URL of that shape has nowhere to keep it, so it arrives as `%23` on the end of
+ * `rotating_token_nonce`. Clerk then rejects the nonce with "You are signed out" after it has
+ * already created the session. With the path the `#` stays a fragment and the nonce reads clean.
  *
- * Keep both forms registered in the Clerk dashboard's allowed redirect list, for both apps:
- * `lucidity://` and `lucidity-dev://` (development builds are a separate app, see app.config.ts).
+ * On Android a bare scheme is also refused as an intent URI often enough that the Custom Tab
+ * closes with `type: 'dismiss'` and Clerk never sees a callback. `app/sso-callback.tsx` is the
+ * route that receives the redirect when the system hands it to the app instead.
+ *
+ * Keep `lucidity://sso-callback` and `lucidity-dev://sso-callback` in the Clerk dashboard's allowed
+ * redirect list (development builds are a separate app, see app.config.ts).
  */
 export function ssoRedirectUrl(): string {
-  return Platform.OS === 'android'
-    ? AuthSession.makeRedirectUri({ scheme: appScheme(), path: 'sso-callback' })
-    : AuthSession.makeRedirectUri();
+  return AuthSession.makeRedirectUri({ scheme: appScheme(), path: 'sso-callback' });
 }
 
 /** `lucidity`, or `lucidity-dev` in a development build. */
