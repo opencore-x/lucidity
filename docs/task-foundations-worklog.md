@@ -238,3 +238,11 @@ The final full mobile run passes 354 tests with no skips. The last API run passe
 Cleanup removed this session’s iOS simulator and its companion, Android AVD (2.5 GiB) and downloaded Expo APK (199 MiB). The preview Metro and isolated PostgreSQL are stopped. Other workspaces and the phone’s usual Metro were left alone.
 
 Draft [PR #394](https://github.com/opencore-x/lucidity/pull/394) now contains recurrence and reminder delivery, stacked on `task-foundations-review` / [#392](https://github.com/opencore-x/lucidity/pull/392). I read current #23, #460 and #405 and posted the implementation, test evidence and credential blocker; their statuses remain pending. Disk space is 8.7 GiB after cleanup. The working branch stays `lucidity-reminders-calendar`. No squash, merge, deployment or release has run. Before merging the base, I will retarget the child to main and preserve both commit histories.
+
+## Merge checkpoint (27 September)
+
+I merged [#392](https://github.com/opencore-x/lucidity/pull/392) into main with merge commit `e39a0ed0`, preserving its individual commits. Its overlap with the newly merged Android speech work was confined to `useVoiceInput`: automatic startup keeps the opening state and cancellation checks, while Android model readiness, error handling and background cancellation remain intact. The combined foundation branch passed 348 mobile tests, mobile typechecking and lint with 0 errors/99 warnings.
+
+I retargeted [#394](https://github.com/opencore-x/lucidity/pull/394) to main before merging its base, then brought the merged foundations into the recurrence branch without conflicts. Before the recurrence merge, the combined tree passed 359 mobile tests, API/web/mobile typechecks, shared/database/MCP builds and mobile lint with 0 errors/105 warnings. The database migrations are unchanged from the 314-test API validation above. GitHub reports no PR checks, so these are local validation results. The merge keeps the original commits; no squash.
+
+APNs credentials and successful physical reminder delivery/tap verification remain pending after the code merge. Server sending stays disabled by default. I have not run a production migration or published a mobile build as part of this merge.
