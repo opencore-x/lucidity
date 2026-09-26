@@ -1,5 +1,5 @@
 import { apiClient, apiFetch } from './client';
-import type { Task, CreateTask, UpdateTask } from '@lucidity/shared';
+import type { Task, CreateTask, UpdateTask, TaskOccurrence, UpdateOccurrence } from '@lucidity/shared';
 
 type TaskListResponse = { tasks: Task[]; total: number; hasMore: boolean };
 
@@ -104,8 +104,17 @@ export const tasksApi = {
   delete: (id: string) =>
     apiClient<void>(`/api/tasks/${id}`, { method: 'DELETE' }),
 
-  toggleComplete: (id: string) =>
-    apiClient<Task>(`/api/tasks/${id}/complete`, { method: 'PATCH' }),
+  complete: (id: string, state: 'pending' | 'completed', occurrenceId?: string) =>
+    apiClient<Task>(`/api/tasks/${id}/complete`, { method: 'PATCH', body: JSON.stringify({ state, occurrenceId }) }),
+
+  occurrences: (id: string, offset = 0) => apiClient<{ occurrences: TaskOccurrence[]; hasMore: boolean }>(
+    `/api/tasks/${id}/occurrences?offset=${offset}`),
+  occurrence: (id: string, occurrenceId: string) => apiClient<TaskOccurrence>(`/api/tasks/${id}/occurrences/${occurrenceId}`),
+
+  updateOccurrence: (id: string, occurrenceId: string, data: UpdateOccurrence) =>
+    apiClient<{ task: Task; occurrence: TaskOccurrence }>(`/api/tasks/${id}/occurrences/${occurrenceId}`, {
+      method: 'PATCH', body: JSON.stringify(data),
+    }),
 
   reorder: (taskIds: string[]) =>
     apiClient<{ updated: number }>('/api/tasks/reorder', {

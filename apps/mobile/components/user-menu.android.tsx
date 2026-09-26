@@ -1,3 +1,4 @@
+import { disableReminderDelivery } from '@/lib/notifications';
 import * as React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -68,7 +69,7 @@ export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
           router.push('/settings');
           return;
         case 'signout':
-          void signOut();
+          void disableReminderDelivery().finally(() => signOut());
           return;
       }
     },

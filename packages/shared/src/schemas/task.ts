@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CaptureContextSchema } from '../smartCapture.js';
+import { RecurrenceTimeZoneSchema, RecurringReminderSchema } from '../recurrence.js';
 import {
   TASK_STATUS_VALUES,
   PRIORITY_MIN,
@@ -32,6 +33,9 @@ export const CreateTaskSchema = z.object({
   dueDate: z.coerce.date().nullable().optional(),
   reminderAt: z.coerce.date().nullable().optional(),
   recurringFrequency: z.enum(RECURRING_FREQUENCY_VALUES).nullable().optional(),
+  recurrenceTimeZone: RecurrenceTimeZoneSchema.optional(),
+  recurrenceAnchor: z.iso.date().nullable().optional(),
+  recurringReminder: RecurringReminderSchema.nullable().optional(),
 });
 
 /**
@@ -84,6 +88,9 @@ export const TaskSchema = CreateTaskSchema.extend({
   dueDate: z.coerce.date().nullable(),
   reminderAt: z.coerce.date().nullable(),
   recurringFrequency: z.enum(RECURRING_FREQUENCY_VALUES).nullable(),
+  recurrenceAnchor: z.iso.date().nullable().optional(),
+  recurrenceVersion: z.number().int().optional(),
+  currentOccurrenceId: z.uuid().nullable().optional(),
   reviewedAt: z.coerce.date().nullable(),
   activeTimerStartedAt: z.coerce.date().nullable(),
   totalElapsedSeconds: z.number(),

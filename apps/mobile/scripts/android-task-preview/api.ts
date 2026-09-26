@@ -1,4 +1,4 @@
-import type { Task, Project, Comment, TaskEvent } from '@lucidity/shared';
+import type { Task, Project, Comment, TaskEvent, TaskOccurrence } from '@lucidity/shared';
 
 // Synthetic, isolated data. The preview never connects to Lucidity or Clerk.
 export const me = {
@@ -124,6 +124,30 @@ export let tasks: Task[] = [
     previousIdentifiers: [],
   },
 ];
+export const birthday: Task = {
+  ...base, id: '01a00000-0000-7000-8000-000000000020', title: 'Annual birthday preview',
+  description: 'Synthetic reminder fixture. No real birthday task is changed.',
+  taskNumber: 48, parentTaskId: null, status: 'pending', previousIdentifiers: [],
+  dueDate: new Date('2027-09-25T00:00:00Z'), reminderAt: null,
+  recurringFrequency: 'yearly', recurrenceTimeZone: 'Asia/Kolkata', recurrenceAnchor: '2027-09-25',
+  recurrenceVersion: 1, currentOccurrenceId: '01a00000-0000-7000-8000-000000000021',
+  recurringReminder: { daysBefore: 1, time: '22:00' },
+};
+tasks.push(birthday);
+const occurrences: TaskOccurrence[] = [2027, 2028, 2029].map((year, index) => ({
+  id: `01a00000-0000-7000-8000-00000000002${index + 1}`, taskId: birthday.id,
+  version: 1, ordinal: index, scheduledDate: `${year}-09-25`, dueDate: `${year}-09-25`,
+  state: 'pending', reminderAt: new Date(`${year}-09-24T16:30:00Z`),
+  oneTimeReminderAt: null, completedAt: null, createdAt: now,
+}));
+function changeOccurrence(task: Task, id: string, patch: Partial<TaskOccurrence>) {
+  const row = occurrences.find((occurrence) => occurrence.taskId === task.id && occurrence.id === id);
+  if (!row) throw new Error('Occurrence not found');
+  Object.assign(row, patch, { completedAt: patch.state === 'completed' ? new Date() : null });
+  const next = occurrences.find((occurrence) => occurrence.taskId === task.id && occurrence.state === 'pending');
+  Object.assign(task, { currentOccurrenceId: next?.id ?? null, dueDate: next ? new Date(`${next.dueDate}T00:00:00Z`) : task.dueDate, status: 'pending' });
+  return { task, occurrence: row };
+}
 export let comments: Comment[] = [
   {
     id: 'comment-one',
@@ -281,6 +305,13 @@ export async function apiClient<T>(path: string, options?: RequestInit): Promise
     const restored = tasks.filter((task) => task.deletionBatchId === current.deletionBatchId && task.deletedAt);
     restored.forEach((task) => { task.deletedAt = null; task.deletionBatchId = null; });
     result = { task: current, tasks: restored.length ? restored : [current], restoredIds: restored.map((task) => task.id) };
+  } else if (url.pathname.includes('/occurrences')) {
+    const [, , , taskId, , occurrenceId] = url.pathname.split('/');
+    const task = tasks.find((row) => row.id === taskId && !row.deletedAt);
+    if (!task) throw new Error('Task not found');
+    result = method === 'PATCH' ? changeOccurrence(task, occurrenceId, body)
+      : occurrenceId ? occurrences.find((row) => row.id === occurrenceId && row.taskId === taskId)
+      : { occurrences: occurrences.filter((row) => row.taskId === taskId), hasMore: false };
   } else if (url.pathname.endsWith('/activity')) {
     result = { events: activity.filter((row) => row.taskId === url.pathname.split('/')[3]), nextCursor: null };
   } else if (url.pathname.includes('/comments')) {
@@ -322,9 +353,16 @@ export async function apiClient<T>(path: string, options?: RequestInit): Promise
     }
     else {
       if (current.deletedAt) throw new Error('404: Task not found');
+      if (url.pathname.endsWith('/complete') && body.occurrenceId) {
+        return JSON.parse(JSON.stringify(changeOccurrence(current, body.occurrenceId, { state: body.state }).task));
+      }
       const patch = url.pathname.endsWith('/complete')
-        ? { status: current.status === 'completed' ? 'pending' : 'completed' }
+        ? { status: body.state ?? (current.status === 'completed' ? 'pending' : 'completed') }
         : body;
+      if (patch.recurringFrequency === null) {
+        patch.currentOccurrenceId = null; patch.recurringReminder = null; patch.reminderAt = null;
+        occurrences.filter((row) => row.taskId === current.id && row.state === 'pending').forEach((row) => { row.state = 'cancelled'; });
+      }
       if (patch.projectId !== undefined && patch.projectId !== current.projectId)
         patch.taskNumber = patch.projectId ? 60 : null;
       Object.assign(current, patch);

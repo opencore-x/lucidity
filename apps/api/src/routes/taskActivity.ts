@@ -33,6 +33,7 @@ router.get('/:taskId/activity', async (c) => {
   }
   const rows = await db.select({
     id: taskEvents.id, taskId: taskEvents.taskId,
+    occurrenceId: taskEvents.occurrenceId, occurrenceDate: taskEvents.occurrenceDate,
     actorId: taskEvents.actorId, actorKind: taskEvents.actorKind,
     actorName: users.name, actorHandle: users.handle,
     agentProvider: taskEvents.agentProvider, agentModel: taskEvents.agentModel,

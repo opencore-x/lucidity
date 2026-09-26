@@ -9,7 +9,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useSheetStore } from '../../stores/sheetStore';
 import { useToastStore } from '../../stores/toastStore';
 import { useColorScheme } from '../../hooks/useColorScheme';
-import { projects, tasks, rejectNextSave } from './api';
+import { projects, tasks, birthday, rejectNextSave } from './api';
 import TaskTrashScreen from '../../components/TaskTrashScreen';
 
 const client = new QueryClient({
@@ -48,6 +48,7 @@ function Fixture() {
       </Text>
       <Text style={{ color: '#888' }}>Synthetic data · no account or network access</Text>
       <Button title="Open task" onPress={open} />
+      <Button title="Annual birthday" onPress={() => useSheetStore.getState().openSheet(birthday)} />
       <Button title="Open Trash" onPress={() => setShowTrash(true)} />
       <Button
         title="Empty task"

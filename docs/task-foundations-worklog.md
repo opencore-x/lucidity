@@ -62,7 +62,7 @@ production migrations, and TestFlight publication are separate from local work.
 | AI attribution | Implemented locally | Optional provider/model/host metadata survives MCP → API → mobile. Historical unknowns say AI. 17 MCP tests, 10 API attribution tests (4 real-DB), and 4 mobile attribution tests pass; API/mobile typechecks pass. Migration 0049 and coordinated API/MCP/mobile release remain necessary. |
 | Task activity | Backend and mobile implemented | Migration 0050 records actual row transitions transactionally. Authenticated actor context covers task CRUD, inherited field changes, capture, accepted proposals, procurement, milestone changes and member reassignment. Paginated read API and MCP history tool added. All 288 API tests pass against isolated PostgreSQL, including concurrency, rollback, access control and pagination. Both native sheets now merge comments and paginated changes below task properties. Read-only history and owner-only comment deletion are enforced in the UI. Mobile suite passes (337 tests before 4 new activity tests); timeline/cache tests and typecheck pass. Native iOS and Android visual checks passed with synthetic fixtures; see the checkpoint below. |
 | Deletion and identifiers | Implemented locally | 30-day Trash, restore, retention worker, native recovery screens and MCP tools implemented. All 293 API, 343 mobile, 18 MCP and 27 command tests pass; API/mobile types and full mobile lint pass (99 existing warnings). Namespace-aware identifier reservations and atomic subtree transfers implemented in migration 0052; API suite now passes 297 tests. Native Trash delete/restore checks passed on both platforms. |
-| Recurring occurrences/reminders | Queued | Implement after the preceding foundations. |
+| Recurring occurrences/reminders | Implemented locally; physical delivery blocked | Stable dated occurrences, explicit completion/Undo, MCP/web compatibility, native history and reminder rules, device registration and server outbox are committed. iOS and Android recurrence controls passed synthetic checks. The real iPhone send failed with `InvalidCredentials`; EAS has no credentials for `com.lucidity.app.dev`. Sending is disabled by default. |
 
 ## Live task references
 
@@ -182,3 +182,67 @@ claimed fixed or attributed to task activity. Both temporary simulators, their
 companions, preview Metro, and the copied Expo APK were removed/stopped after
 verification to return disk space. Other workspaces' devices and builds were
 left alone. Recurrence implementation remains the next phase.
+
+Draft review checkpoint: [PR #392](https://github.com/opencore-x/lucidity/pull/392),
+head `task-foundations-review` at `f2b3055a`. The workspace branch was not renamed.
+Read current task status and posted implementation/validation comments to #217,
+#148 and #402; task statuses remain unchanged. Temporary-device cleanup returned
+about 2 GiB; 6.9 GiB was free after cleanup.
+
+## Recurrence backend checkpoint (27 September)
+
+Migration 0053 introduces dated occurrences beneath stable task identities. Explicit
+occurrence IDs and desired states make completion/skip/undo safe to retry; early
+completion advances beyond the selected year and leaves independent subtasks alone.
+A server worker maintains future fixed-date occurrences even if previous ones
+remain unfinished. Month-end clamping uses the original anchor; leap-day birthdays
+use 28 February in non-leap years. Rules use a fixed IANA timezone; DST gaps shift
+forward and overlaps use the offset after the transition (PostgreSQL's policy).
+Existing absolute reminders stay one-time, attached to the initial occurrence;
+completion/Undo clears/restores the current projection without inventing a repeating
+rule. Series edits cancel future pending occurrences, preserving history.
+
+Seven focused integration tests pass; full API suite passes all 304 tests with no
+skipped suites. A clean-schema rerun exposed two older issues: the command test
+fixture used UTC noon instead of noon in its declared Asia/Kolkata timezone, and
+the Journal acceptance function incorrectly qualified a local result variable.
+The fixture and corrective migration 0054 fix those failures.
+
+This phase is NOT ready for rollout: client completion/history/reminder-rule UI,
+MCP/web compatibility and actual reminder delivery still need integration. Old
+clients now receive OCCURRENCE_REQUIRED for blind recurring completion instead
+of silently completing a different year. No production database was touched.
+
+## Client and delivery checkpoint (27 September)
+
+I read the full global and repository CLAUDE instructions and split the unpublished recurrence commit before publishing. The timezone fixture, shared contracts, occurrence lifecycle, Journal SQL correction, MCP compatibility, web compatibility, device registration, server outbox, date-only labels, mobile device lifecycle, mobile completion and native controls now have separate commits. A focused follow-up fixes local fallback recipient checks. I will preserve these commits when merging; no squash merge.
+
+The last full API run passed 314 tests with no skipped suites. The last full mobile run passed 353 tests; the additional local-recipient regression also passes. MCP passes 18 tests. Shared date display is checked in Los Angeles, Kolkata and Auckland. API, web and mobile typechecks pass; mobile lint has 0 errors and 105 warnings. The timezone and Trash-restore recurrence regressions run against a freshly recreated isolated PostgreSQL schema. No test has changed the real birthday task.
+
+I confirmed Lucidity Dev 0.3.0 (1580) is installed on the paired iPhone. It was locked when checked; an unlock request is pending. The physical test uses a synthetic account and this workspace's isolated database, with a temporary Metro on 8098 and API on 3109. The usual phone Metro on 8090 is untouched. The test harness lives in `.context/reminder-phone-*`; it does not connect to live task data. Simulator fixtures use 8099. Stop these temporary servers and remove only this session's simulator when finished, then restore the phone's usual 8090 launch connection.
+
+The worktree has approximately 8.7 GiB free before recurrence simulator setup. I did not clear other workspaces' running builds or devices. The original unpublished commit and pending-work stash remain recoverable as `backup/recurrence-before-commit-split` and stash object `1786dddd9c59d28f791658a0a6b32a4024ee778d`; the pending changes were restored before continuing. Only the foundation snapshot is published in draft PR #392 so far.
+
+Remaining acceptance: inspect recurrence controls on both native platforms, deliver a synthetic reminder with the iPhone app closed, verify its notification tap targets the dated occurrence, review each commit before opening a stacked recurrence draft PR, and post the test/review checkpoint to #23 and #460 after reading their current status. Production migrations, push enablement, installed MCP replacement and mobile release are still separate rollout work.
+
+## Native recurrence and push checkpoint (27 September, 01:30 IST)
+
+I exercised the annual birthday fixture on iOS and Android. Completing the 2027 occurrence advances the same APP-48 task to 2028, keeps 2027 completed in history, and Undo sends the original occurrence ID. Both sheets show the previous-day 22:00 reminder in Asia/Kolkata. Android's native time picker opens at 22:00; read-only reminder controls are disabled and occurrence mutation actions are absent. I fixed iOS action spacing in its own commit after the first visual check. Screenshots are in `.context/recurrence-ios-actions.png`, `.context/recurrence-ios-history.png`, `.context/recurrence-android-controls.png`, `.context/recurrence-android-history.png` and `.context/recurrence-android-readonly.png`.
+
+The physical iPhone test registered successfully and scheduled a synthetic reminder for 27 September at 01:18 IST, then Lucidity Dev was swiped closed. The worker attempted delivery once at the expected time, but Expo returned `InvalidCredentials` without a ticket. No reminder was visible in Notification Centre. `eas credentials -p ios` with the development profile shows no credentials configured for `com.lucidity.app.dev`. This is a failed delivery check, not a pass obscured by Sleep Focus. I inspected the setup without changing or revoking any Apple keys. APNs configuration and a new closed-app delivery plus tap test remain required; #405 tracks the shared push setup.
+
+I disabled and removed the synthetic device registration, including its real push token, stopped the isolated phone API and Metro, and removed the temporary mobile entry. The temporary launch used `-RCT_jsLocation 192.168.1.11:8098` for that process only; the usual Metro on 8090 and persisted connection were not modified. I did not reopen the phone after bedtime. The test result is retained without tokens in `.context/reminder-phone-result.json`. The real birthday task is unchanged.
+
+The final full mobile run passes 354 tests with no skips. The last API run passed 314 with no skipped database suites; MCP passed 18. I inspected the new commit list and each implementation diff, and compared generated migration snapshots structurally: 0053 adds only occurrence/task/activity fields, 0054 has no schema delta, and 0055 adds reminder delivery/device fields. The migration ancestry is intact. These are local checks, not evidence of deployed push delivery.
+
+Cleanup removed this session’s iOS simulator and its companion, Android AVD (2.5 GiB) and downloaded Expo APK (199 MiB). The preview Metro and isolated PostgreSQL are stopped. Other workspaces and the phone’s usual Metro were left alone.
+
+Draft [PR #394](https://github.com/opencore-x/lucidity/pull/394) now contains recurrence and reminder delivery, stacked on `task-foundations-review` / [#392](https://github.com/opencore-x/lucidity/pull/392). I read current #23, #460 and #405 and posted the implementation, test evidence and credential blocker; their statuses remain pending. Disk space is 8.7 GiB after cleanup. The working branch stays `lucidity-reminders-calendar`. No squash, merge, deployment or release has run. Before merging the base, I will retarget the child to main and preserve both commit histories.
+
+## Merge checkpoint (27 September)
+
+I merged [#392](https://github.com/opencore-x/lucidity/pull/392) into main with merge commit `e39a0ed0`, preserving its individual commits. Its overlap with the newly merged Android speech work was confined to `useVoiceInput`: automatic startup keeps the opening state and cancellation checks, while Android model readiness, error handling and background cancellation remain intact. The combined foundation branch passed 348 mobile tests, mobile typechecking and lint with 0 errors/99 warnings.
+
+I retargeted [#394](https://github.com/opencore-x/lucidity/pull/394) to main before merging its base, then brought the merged foundations into the recurrence branch without conflicts. Before the recurrence merge, the combined tree passed 359 mobile tests, API/web/mobile typechecks, shared/database/MCP builds and mobile lint with 0 errors/105 warnings. The database migrations are unchanged from the 314-test API validation above. GitHub reports no PR checks, so these are local validation results. The merge keeps the original commits; no squash.
+
+APNs credentials and successful physical reminder delivery/tap verification remain pending after the code merge. Server sending stays disabled by default. I have not run a production migration or published a mobile build as part of this merge.

@@ -6,6 +6,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { registerTaskTools } from './tools/tasks.js';
 import { registerTaskActivityTools } from './tools/taskActivity.js';
 import { registerTaskTrashTools } from './tools/taskTrash.js';
+import { registerTaskOccurrenceTools } from './tools/taskOccurrences.js';
 import { setClientNameReader } from './client.js';
 import { registerProjectTools } from './tools/projects.js';
 import { registerQueryTools } from './tools/queries.js';
@@ -28,7 +29,7 @@ const server = new McpServer(
       'Lucidity tasks, projects, milestones, comments, notes and journal. ' +
       'Use search_journal for past events/visits; read_journal_day for context. ' +
       'Resolve IDs with list/search then get_task; paginate list_tasks. ' +
-      'complete_task toggles completion and advances recurrence: check before retrying. ' +
+      'complete_task sets a desired state; repeats require occurrence_id from get_task. ' +
       'Note paths are vault-relative; memory shares MEMORY.md. ' +
       'AI comments use source="claude" plus agent_provider; set agent_model and agent_client only when known. Never infer a model from its host.',
   },
@@ -38,6 +39,7 @@ setClientNameReader(() => server.server.getClientVersion()?.name);
 registerTaskTools(server);
 registerTaskActivityTools(server);
 registerTaskTrashTools(server);
+registerTaskOccurrenceTools(server);
 registerProjectTools(server);
 registerQueryTools(server);
 registerMilestoneTools(server);

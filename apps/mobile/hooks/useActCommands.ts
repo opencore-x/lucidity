@@ -43,7 +43,7 @@ import { milestonesApi } from '@/api/milestones';
 import { projectsApi } from '@/api/projects';
 import { AuthSessionChangedError } from '@/lib/auth/requestSession';
 import { tasksApi } from '@/api/tasks';
-import { findTask } from '@/hooks/taskCache';
+import { findTask, invalidateTasks } from '@/hooks/taskCache';
 import { useCommandOrganizationStore, useCommandScreenStore } from '@/hooks/useCommandScreen';
 import { useTeamsStore } from '@/stores/teamsStore';
 import { useCreateComment, useDeleteComment } from '@/hooks/useComments';
@@ -602,9 +602,13 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           if (step.kind === 'complete' && done) return { reply: `“${task.title}” is already done.`, touched: [task.id] };
           if (step.kind === 'reopen' && !done) return { reply: `“${task.title}” isn’t done yet.`, touched: [task.id] };
           await toggleTask.mutateAsync(task.id);
-          // Completing a repeating task moves it to its next date instead; undo puts the date back.
+          // Undo targets the occurrence captured before completion, never the new current year.
           const undo = task.recurringFrequency && !done
-            ? () => updateTask.mutateAsync({ id: task.id, data: { dueDate: task.dueDate ? new Date(task.dueDate) : null } })
+            ? async () => {
+                if (!task.currentOccurrenceId) throw new Error('The completed occurrence is unavailable.');
+                await tasksApi.updateOccurrence(task.id, task.currentOccurrenceId, { state: 'pending' });
+                await invalidateTasks(queryClient);
+              }
             : () => toggleTask.mutateAsync(task.id);
           return { touched: [task.id], undo };
         }

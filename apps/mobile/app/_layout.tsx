@@ -20,7 +20,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import * as React from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { requestNotificationPermissions } from '@/lib/notifications';
+import { useReminderLifecycle } from '@/hooks/useReminderLifecycle';
 import { useQuickActions } from '@/hooks/useQuickActions';
 import { useNativeQuickCapture } from '@/hooks/useNativeQuickCapture';
 import { GlobalTaskSheet } from '@/components/TaskSheet/GlobalTaskSheet';
@@ -73,10 +73,6 @@ export default function RootLayout() {
     return () => clearTimeout(timer);
   }, []);
 
-  React.useEffect(() => {
-    requestNotificationPermissions();
-  }, []);
-
   if (!fontsLoaded) {
     return null;
   }
@@ -108,6 +104,7 @@ SplashScreen.preventAutoHideAsync();
 
 function Routes() {
   const { isSignedIn, isLoaded, userId } = useAuth();
+  useReminderLifecycle();
   // Set up quick actions for signed-in users
   useQuickActions();
   useNativeQuickCapture();

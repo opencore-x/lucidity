@@ -3,6 +3,8 @@ import { createApp } from './app.js';
 import { startRoomHeartbeat, closeRoomConnections } from './room/index.js';
 import { startSmartCaptureWorker } from './smartCapture/worker.js';
 import { startTaskRetentionWorker } from './lib/taskTrash.js';
+import { startOccurrenceWorker } from './lib/taskOccurrences.js';
+import { startReminderWorker } from './lib/reminderDelivery.js';
 
 import { shutdownServer } from './shutdown.js';
 
@@ -26,9 +28,13 @@ injectWebSocket(server);
 const stopHeartbeat = startRoomHeartbeat();
 const stopSmartCapture = startSmartCaptureWorker();
 const stopTaskRetention = startTaskRetentionWorker();
+const stopOccurrences = startOccurrenceWorker();
+const stopReminders = startReminderWorker();
 process.once('SIGTERM', () => {
   stopHeartbeat();
   stopTaskRetention();
+  stopOccurrences();
+  stopReminders();
   void shutdownServer({ server, stopWorker: stopSmartCapture, closeSockets: closeRoomConnections })
     .finally(() => process.exit(0));
 });

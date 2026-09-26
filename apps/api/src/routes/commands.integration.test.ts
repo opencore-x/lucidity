@@ -51,7 +51,7 @@ describe('Jev commands against real migrations', { skip: !hasDb && 'set TEST_DAT
     dentist = uuidv7();
     ink = uuidv7();
     secret = uuidv7();
-    const endOfToday = new Date(); endOfToday.setUTCHours(12, 0, 0, 0);
+    const endOfToday = new Date(Date.parse(localDays(new Date().toISOString(), 'Asia/Kolkata').start) + 12 * 3600_000);
     await db.insert(s.tasks).values([
       { id: dentist, userId: ALICE.id, title: 'Call the dentist', dueDate: endOfToday },
       { id: ink, userId: ALICE.id, title: 'Order printer ink', projectId: office, createdAt: new Date(Date.parse(localDays(new Date().toISOString(), 'Asia/Kolkata', -1).start) + 6 * 3600_000) },

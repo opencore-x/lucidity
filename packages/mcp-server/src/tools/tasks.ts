@@ -11,8 +11,11 @@ interface Task {
   position: number | null;
   taskNumber: number | null;
   dueDate: string | null;
+  dueDatePrecision?: string | null;
+  dueTimeZone?: string | null;
   completedAt: string | null;
   recurringFrequency: string | null;
+  currentOccurrenceId?: string | null;
   reviewedAt: string | null;
   projectId: string | null;
   parentTaskId: string | null;
@@ -46,9 +49,10 @@ function formatTask(t: Task): string {
   const status = statusMap[t.status ?? ''] ?? '[ ]';
   const num = t.taskNumber != null ? ` #${t.taskNumber}` : '';
   const due = t.dueDate
-    ? ` (due: ${new Date(t.dueDate).toLocaleDateString()})`
+    ? ` (due: ${new Date(t.recurringFrequency || t.dueDatePrecision === 'date' && t.dueTimeZone === 'UTC'
+      ? `${t.dueDate.slice(0, 10)}T12:00:00` : t.dueDate).toLocaleDateString()})`
     : '';
-  const recurring = t.recurringFrequency ? ` 🔁${t.recurringFrequency}` : '';
+  const recurring = t.recurringFrequency ? ` 🔁${t.recurringFrequency}${t.currentOccurrenceId ? ` · occurrence_id: ${t.currentOccurrenceId}` : ''}` : '';
   return `${status} ${t.title}${num}${due}${recurring}`;
 }
 
@@ -290,6 +294,10 @@ export function registerTaskTools(server: McpServer) {
         .number()
         .optional()
         .describe('Priority (1-1000, default 500)'),
+      recurrence_time_zone: z.string().optional().describe('Fixed IANA timezone for repetition, e.g. Asia/Kolkata'),
+      recurrence_anchor: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Date-only schedule anchor; original day is preserved across month-end clamping'),
+      reminder_at: z.string().nullable().optional().describe('One-time reminder instant in ISO 8601; null clears it'),
+      recurring_reminder: z.object({ daysBefore: z.number().int().min(0).max(31), time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/) }).nullable().optional().describe('Explicit repeating reminder, e.g. daysBefore=1 and time=22:00. Uses recurrence_time_zone. Null turns it off.'),
       recurring_frequency: z
         .enum(['daily', 'weekly', 'monthly', 'yearly'])
         .optional()
@@ -309,7 +317,7 @@ export function registerTaskTools(server: McpServer) {
       parent_task_id,
       due_date,
       priority,
-      recurring_frequency,
+      recurring_frequency, recurrence_time_zone, recurrence_anchor, reminder_at, recurring_reminder,
     }) => {
       // MCP/Watch tasks have already been interpreted by the caller. Do not
       // charge a second AI operation or invent a recording time/timezone.
@@ -323,6 +331,10 @@ export function registerTaskTools(server: McpServer) {
       if (recurring_frequency)
         body['recurringFrequency'] = recurring_frequency;
 
+      if (recurrence_time_zone !== undefined) body['recurrenceTimeZone'] = recurrence_time_zone;
+      if (recurrence_anchor !== undefined) body['recurrenceAnchor'] = recurrence_anchor;
+      if (reminder_at !== undefined) body['reminderAt'] = reminder_at;
+      if (recurring_reminder !== undefined) body['recurringReminder'] = recurring_reminder;
       const task = await apiRequest<Task>('/api/tasks', {
         method: 'POST',
         body: JSON.stringify(body),
@@ -360,10 +372,14 @@ export function registerTaskTools(server: McpServer) {
         .optional()
         .describe('New due date in ISO 8601 format'),
       priority: z.number().optional().describe('New priority (1-1000)'),
+      recurrence_time_zone: z.string().optional().describe('Fixed IANA timezone for repetition, e.g. Asia/Kolkata'),
+      recurrence_anchor: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Date-only schedule anchor; original day is preserved across month-end clamping'),
+      reminder_at: z.string().nullable().optional().describe('One-time reminder instant in ISO 8601; null clears it'),
+      recurring_reminder: z.object({ daysBefore: z.number().int().min(0).max(31), time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/) }).nullable().optional().describe('Explicit repeating reminder, e.g. daysBefore=1 and time=22:00. Uses recurrence_time_zone. Null turns it off.'),
       recurring_frequency: z
         .enum(['daily', 'weekly', 'monthly', 'yearly'])
         .optional()
-        .describe('New recurring frequency'),
+        .nullable().describe('New recurring frequency; null stops future occurrences'),
     },
     {
       readOnlyHint: false,
@@ -380,7 +396,7 @@ export function registerTaskTools(server: McpServer) {
       milestone_id,
       due_date,
       priority,
-      recurring_frequency,
+      recurring_frequency, recurrence_time_zone, recurrence_anchor, reminder_at, recurring_reminder,
     }) => {
       const body: Record<string, unknown> = {};
       if (title) body['title'] = title;
@@ -394,6 +410,10 @@ export function registerTaskTools(server: McpServer) {
       if (recurring_frequency !== undefined)
         body['recurringFrequency'] = recurring_frequency;
 
+      if (recurrence_time_zone !== undefined) body['recurrenceTimeZone'] = recurrence_time_zone;
+      if (recurrence_anchor !== undefined) body['recurrenceAnchor'] = recurrence_anchor;
+      if (reminder_at !== undefined) body['reminderAt'] = reminder_at;
+      if (recurring_reminder !== undefined) body['recurringReminder'] = recurring_reminder;
       const task = await apiRequest<Task>(`/api/tasks/${id}`, {
         method: 'PATCH',
         body: JSON.stringify(body),
@@ -412,31 +432,20 @@ export function registerTaskTools(server: McpServer) {
 
   server.tool(
     'complete_task',
-    'Toggle task completion. For recurring tasks, this advances to the next occurrence.',
+    'Set task completion to a desired state (default completed). For repeating tasks, provide the selected occurrence_id from get_task. Completion retains history and advances the same task; retry with the SAME occurrence_id, never fetch the next one for a retry.',
     {
-      id: z.string().describe('Task ID to complete/uncomplete'),
+      id: z.string().describe('Task ID'),
+      state: z.enum(['pending', 'completed']).default('completed').describe('pending undoes the selected completion'),
+      occurrence_id: z.string().uuid().optional().describe('Required for a repeating task'),
     },
-    {
-      readOnlyHint: false,
-      destructiveHint: true,
-      idempotentHint: false,
-      openWorldHint: false,
-    },
-    async ({ id }) => {
+    { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    async ({ id, state, occurrence_id }) => {
       const task = await apiRequest<Task>(`/api/tasks/${id}/complete`, {
-        method: 'PATCH',
+        method: 'PATCH', body: JSON.stringify({ state, occurrenceId: occurrence_id }),
       });
-
-      const action =
-        task.status === 'completed' ? 'Completed' : 'Reopened';
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text: `${action} task: ${formatTask(task)} [${task.id}]`,
-          },
-        ],
-      };
+      return { content: [{ type: 'text' as const,
+        text: `${state === 'completed' ? 'Completed' : 'Reopened'}${occurrence_id ? ` occurrence ${occurrence_id}` : ' task'}: ${formatTask(task)} [${task.id}]`,
+      }] };
     },
   );
 

@@ -30,6 +30,7 @@ const fieldNames: Record<TaskActivityChange['field'], string> = {
   title: 'title', description: 'description', status: 'status', dueDate: 'due date',
   reminderAt: 'reminder', recurringFrequency: 'repeat', projectId: 'project',
   milestoneId: 'milestone', parentTaskId: 'parent task', assigneeId: 'assignee', priority: 'priority',
+  recurringReminder: 'repeating reminder', recurrenceTimeZone: 'repeat timezone',
 };
 const readable = (value: unknown) => String(value ?? 'none').replaceAll('_', ' ');
 const shortTitle = (value: unknown) => {
@@ -40,6 +41,7 @@ const shortTitle = (value: unknown) => {
 export function activityChangeLabel(change: TaskActivityChange, locale?: string): string {
   const field = fieldNames[change.field];
   if (change.field === 'description') return 'edited the description';
+  if (change.field === 'recurringReminder') return change.to === null ? 'removed the repeating reminder' : 'changed the repeating reminder';
   if (change.field === 'title') return `changed the title to “${shortTitle(change.to)}”`;
   if (change.field === 'status') {
     if (change.to === 'completed') return 'completed this task';
@@ -67,6 +69,11 @@ export function activitySummary(event: TaskEvent, locale?: string): string {
   if (event.type === 'created') return 'created this task';
   if (event.type === 'deleted') return 'moved this task to Trash';
   if (event.type === 'restored') return 'restored this task';
+  if (event.type === 'occurrence') {
+    const state = event.changes.find((change) => change.field === 'status')?.to;
+    const date = event.occurrenceDate ? new Date(`${event.occurrenceDate}T12:00:00`).toLocaleDateString(locale, { dateStyle: 'medium' }) : '';
+    return `${state === 'completed' ? 'completed' : state === 'skipped' ? 'skipped' : state === 'pending' ? 'reopened' : 'rescheduled'} the ${date} occurrence`;
+  }
   if (event.changes.length === 1) return activityChangeLabel(event.changes[0]!, locale);
   return `updated ${event.changes.map((change) => fieldNames[change.field]).join(', ')}`;
 }
