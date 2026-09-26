@@ -229,6 +229,11 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
     return c.json({ ...response, step: checked.data, elapsedMs: Date.now() - started, trace } satisfies CommandResponse);
 
     async function respond(plan: CommandPlan, rest: string[]): Promise<Omit<CommandResponse, 'elapsedMs'>> {
+      const recurringReminder = plan.kind === 'remind_recurring'
+        || plan.kind === 'clarify' && plan.options.some((option) => option.step.kind === 'remind_recurring');
+      if (recurringReminder && !input.supportsRecurringReminders) {
+        return { step: { kind: 'unclear' }, reply: 'Update Lucidity to set repeating reminders with Quick actions.', rest: [] };
+      }
       // Jev sees milestones by name only; a task can only join one in its own project, as in the sheet.
       if (plan.kind === 'set_milestone' && plan.milestoneId) {
         const [[milestone], [task]] = await Promise.all([

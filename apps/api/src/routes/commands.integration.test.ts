@@ -99,6 +99,19 @@ describe('Jev commands against real migrations', { skip: !hasDb && 'set TEST_DAT
     assert.equal(yesterday.body.step.item?.id, ink);
   });
 
+  test('relative reminders require a capable phone and leave task writes to that phone', async () => {
+    script = (st) => ({ action: 'edit', edit: 'remind', item: item(st, (i) => i.title === 'Call the dentist') });
+    const request = { text: 'remind me about call the dentist the day before at 10pm', ...now(), single: true };
+    const legacy = await as(app, ALICE)('POST', '/api/commands', request);
+    assert.equal(legacy.body.step.kind, 'unclear');
+    assert.match(legacy.body.reply, /Update Lucidity/);
+    const capable = await as(app, ALICE)('POST', '/api/commands', { ...request, supportsRecurringReminders: true });
+    assert.deepEqual(capable.body.step, { kind: 'remind_recurring', task: { id: dentist, title: 'Call the dentist' }, rule: { daysBefore: 1, time: '22:00' } });
+    const [unchanged] = await db.select().from(s.tasks).where(s.eq(s.tasks.id, dentist));
+    assert.equal(unchanged!.recurringReminder, null);
+    assert.equal(unchanged!.reminderAt, null);
+  });
+
   test('a question about tasks is answered from the database in the person’s zone', async () => {
     script = () => ({ action: 'list', scope: 'today' });
     const res = await as(app, ALICE)('POST', '/api/commands', { text: 'what is due today', ...now() });

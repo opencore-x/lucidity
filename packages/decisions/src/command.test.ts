@@ -295,6 +295,18 @@ test('a reminder for a day with no time is at 9 in the morning, there', async ()
   assert.equal(plan.reminderLabel, 'tomorrow at 9 AM');
 });
 
+test('named relative reminders keep calendar rules rather than a date guessed from the clock', async () => {
+  const run = (words: string) => interpretCommand(jev((s) => ({
+    action: 'edit', edit: 'remind', item: dentist(s), when: s.dates[0]?.option,
+  })), { ...base, text: `remind me about call the dentist ${words}`, allowSplit: false });
+  const { plan } = await run('the day before at 10pm');
+  assert.deepEqual(plan, { kind: 'remind_recurring', task: { id: base.tasks[0]!.id, title: 'Call the dentist' }, rule: { daysBefore: 1, time: '22:00' } });
+  assert.match(replyFor(plan, base.destinations), /every occurrence/);
+  for (const words of ['the day before at 10', '40 days before at 10pm', 'the day before']) {
+    assert.equal((await run(words)).plan.kind, 'unclear', words);
+  }
+});
+
 test('an edit with no words to use, or no task, is never guessed', async () => {
   const none = await interpretCommand(jev((s) => ({ action: 'edit', edit: 'priority', item: dentist(s) })),
     { ...base, text: 'change the priority of call the dentist', allowSplit: false });
