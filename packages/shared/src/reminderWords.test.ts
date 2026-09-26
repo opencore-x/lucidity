@@ -34,3 +34,10 @@ test('task edits, answers and compound birthday instructions preserve the relati
   assert.deepEqual(answerTo('reminder', 'the day before at 10pm'), { kind: 'remind', words: 'the day before at 10pm' });
   assert.deepEqual(proposeClauses('make it repeat yearly and remind me the day before at 10pm'), ['make it repeat yearly', 'remind me the day before at 10pm']);
 });
+
+test('compound counts never silently use only the final number word', () => {
+  for (const words of ['twenty one days before at 10pm', 'twenty-one days before at 10pm', 'one hundred and one days before at 10pm', 'one and a half days before at 10pm', 'one point five days before at 10pm']) {
+    assert.ok(readRelativeReminder(words) && 'error' in readRelativeReminder(words)!, words);
+  }
+  assert.deepEqual(readRelativeReminder('21 days before at 10pm'), { rule: { daysBefore: 21, time: '22:00' } });
+});

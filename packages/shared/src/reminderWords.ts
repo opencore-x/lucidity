@@ -7,11 +7,15 @@ const NUMBERS: Record<string, number> = {
 };
 const number = (word: string) => NUMBERS[word] ?? Number(word);
 const NEED_TIME = 'Include a clock time, for example “the day before at 10pm”.';
+const COUNT_WORD = '(?:\\d+|a|an|and|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|point|half|quarter)';
+const COMPOUND_COUNT = new RegExp(`\\b${COUNT_WORD}(?:[ -]+${COUNT_WORD})+ (?:days?|weeks?) before\\b`);
 
 /** Null is an absolute reminder. An incomplete relative phrase must never fall back to today. */
 export function readRelativeReminder(text: string): RelativeReminder | null {
   const words = text.toLowerCase().replace(/\b([ap])\.?\s*m\.?/g, '$1m')
     .replace(/[.!?]+$/, '').replace(/\s+/g, ' ').trim();
+  // Do not read just the final word of “twenty one days” as a one-day offset.
+  if (COMPOUND_COUNT.test(words)) return { error: 'Use digits for the number of whole days, for example “21 days before at 10pm”.' };
   if (/\b(?:minutes?|hours?|months?|years?) before\b|\b(?:days?|weeks?) (?:after|earlier|prior)\b|(?:-\d+|\d+\.\d+) (?:days?|weeks?) before\b/.test(words)) {
     return { error: 'Use whole calendar days before the due date, for example “the day before at 10pm”.' };
   }
