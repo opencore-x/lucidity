@@ -79,6 +79,9 @@ const QUESTIONS: Record<TaskEditQuestion, { ask: string; did: CommandExecutableS
   due: { ask: 'When is it due?', did: 'reschedule' },
   comment: { ask: 'What should the comment say?', did: 'comment' },
   subtask: { ask: 'What should the subtask say?', did: 'add_subtasks' },
+  title: { ask: 'What should it be called?', did: 'rename' },
+  description: { ask: 'What should the description say?', did: 'describe' },
+  newDescription: { ask: 'What should the description say?', did: 'describe' },
 };
 /** How long a delete is held back so Undo can bring the task back. As long as the pill stays up. */
 const DELETE_UNDO_MS = 120_000;
@@ -276,6 +279,15 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
           return edit.text ? { step: { kind: 'comment', task: ref, text: edit.text } } : { ask: 'comment' };
         case 'subtasks':
           return edit.titles.length ? { step: { kind: 'add_subtasks', task: ref, titles: edit.titles } } : { ask: 'subtask' };
+        case 'rename':
+          return edit.title ? { step: { kind: 'rename', task: ref, title: edit.title } } : { ask: 'title' };
+        case 'describe': {
+          if (!edit.text) return { ask: edit.mode === 'set' ? 'newDescription' : 'description' };
+          const append = edit.mode === 'append' || (edit.mode === 'add' && !!task.description?.trim());
+          return { step: { kind: 'describe', task: ref, description: edit.text, append } };
+        }
+        case 'clearDescription':
+          return { step: { kind: 'describe', task: ref, description: null, append: false } };
       }
     },
     []
@@ -481,6 +493,18 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
             } as Parameters<typeof createTask.mutateAsync>[0]));
           }
           return { touched: [parent.id], undo: () => Promise.all(made.map((t) => deleteTask.mutateAsync(t.id))) };
+        }
+        case 'rename': {
+          const task = await loadTask(step.task.id);
+          await updateTask.mutateAsync({ id: task.id, data: { title: step.title } });
+          return { touched: [task.id], undo: () => updateTask.mutateAsync({ id: task.id, data: { title: task.title } }) };
+        }
+        case 'describe': {
+          const task = await loadTask(step.task.id);
+          const before = task.description?.trim() ? task.description : null;
+          const description = step.description && step.append && before ? `${before.trimEnd()}\n\n${step.description}` : step.description;
+          await updateTask.mutateAsync({ id: task.id, data: { description } });
+          return { touched: [task.id], undo: () => updateTask.mutateAsync({ id: task.id, data: { description: before } }) };
         }
         case 'list':
           return { touched: step.tasks.slice(0, 3).map((t) => t.id) };
@@ -759,6 +783,10 @@ function describe(step: CommandExecutableStep): string {
       return step.titles.length === 1
         ? `Added the subtask “${step.titles[0]}” to “${step.task.title}”.`
         : `Added ${step.titles.length} subtasks to “${step.task.title}”.`;
+    case 'rename': return `Renamed “${step.task.title}” to “${step.title}”.`;
+    case 'describe':
+      if (!step.description) return `Cleared the description of “${step.task.title}”.`;
+      return step.append ? `Added to the description of “${step.task.title}”.` : `Wrote the description of “${step.task.title}”.`;
     case 'list': return step.title;
   }
 }

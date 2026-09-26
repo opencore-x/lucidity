@@ -323,7 +323,7 @@ const ADD_LEAD = new RegExp(
  * still left to Jev.
  */
 const ADD_OPENER = /^(?:(?:so|ok|okay|alright|right)\s+)?(?:let'?s|let us|go ahead and|i(?:'d| would)? like(?: you)? to|i want(?: you)? to|i need you to|i wanna|please)\s+/i;
-const NOT_A_TASK = /^(?:add|create|make|new|set up)\s+(?:(?:a|an)\s+)?(?:new\s+)?(?:project|milestone|note|habit|journal|comment|sub[\s-]?tasks?)\b/i;
+const NOT_A_TASK = /^(?:add|create|make|new|set up)\s+(?:(?:a|an)\s+)?(?:new\s+)?(?:project|milestone|note|habit|journal|comment|sub[\s-]?tasks?|description|details)\b/i;
 
 /**
  * The words of a new task when the instruction is certainly one ("add buy milk tomorrow" gives
@@ -398,7 +398,15 @@ export type TaskEdit =
   /** Empty text: nothing was said after "add a comment", so ask what it should say. */
   | { kind: 'comment'; text: string }
   /** No titles: ask for one. */
-  | { kind: 'subtasks'; titles: string[] };
+  | { kind: 'subtasks'; titles: string[] }
+  /** Empty title: ask for one. */
+  | { kind: 'rename'; title: string }
+  /**
+   * `add` appends to a description that exists and writes one that doesn't; `set` replaces it;
+   * `append` always adds to the end. Empty text: ask for it.
+   */
+  | { kind: 'describe'; text: string; mode: 'add' | 'set' | 'append' }
+  | { kind: 'clearDescription' };
 
 const THIS = '(?:this task|this one|the task|it|this|that)';
 const CLEAR_DUE = new RegExp(`^(?:remove|clear|delete|drop|take off|get rid of)(?: ${THIS}s?)? (?:the |its )?(?:due date|deadline|date)$`);
@@ -420,6 +428,13 @@ const DUE_THIS = new RegExp(
 const ON_THIS = String.raw`(?:\s+(?:on|to|for|under|in)\s+${THIS})?`;
 const SAYING = String.raw`(?:\s*[:,\-–]\s*|\s+(?:saying|that says|which says|says|reading|that reads|that)\b[\s:,]*|\s+|$)`;
 const COMMENT = new RegExp(String.raw`^(?:(?:add|leave|post|write|put|make|drop)\s+(?:a\s+|an\s+)?(?:new\s+|quick\s+)?comment|comment)${ON_THIS}${SAYING}(.*)$`, 'i');
+const DESCRIPTION = String.raw`(?:the\s+|its\s+)?(?:description|details)`;
+const DESCRIBE_APPEND = new RegExp(String.raw`^(?:add|append|put|write)\s+(?:this\s+)?(?:to|onto|in|into)\s+${DESCRIPTION}${ON_THIS}${SAYING}(.*)$`, 'i');
+const DESCRIBE_APPEND_AFTER = new RegExp(String.raw`^(?:add|append)\s+(.+?)\s+to\s+${DESCRIPTION}$`, 'i');
+const DESCRIBE_ADD = new RegExp(String.raw`^(?:(?:add|write|put|give\s+it)\s+(?:a\s+|an\s+|the\s+|some\s+)?(?:new\s+)?(?:description|details)|description)${ON_THIS}${SAYING}(.*)$`, 'i');
+const DESCRIBE_SET = new RegExp(String.raw`^(?:set|change|update|replace|edit|rewrite)\s+${DESCRIPTION}(?:\s+(?:of|on|for)\s+${THIS})?(?:\s+(?:to|as|with))?${SAYING}(.*)$`, 'i');
+const CLEAR_DESCRIPTION = new RegExp(String.raw`^(?:remove|clear|delete|erase|wipe)\s+${DESCRIPTION}(?:\s+(?:of|on|from)\s+${THIS})?$`, 'i');
+const RENAME = new RegExp(String.raw`^(?:rename(?:\s+${THIS})?(?:\s+(?:to|as))?|(?:change|update|set|edit|fix)\s+(?:the\s+|its\s+)?(?:title|name)(?:\s+(?:of\s+)?${THIS})?(?:\s+(?:to|as))?|(?:call|retitle|title)\s+(?:this\s+task|this|it)(?:\s+(?:to|as))?)${SAYING}(.*)$`, 'i');
 const SUBTASK = new RegExp(String.raw`^(?:(?:add|create|make|new|put)\s+)?(?:a\s+|an\s+|some\s+)?(?:new\s+)?sub[\s-]?task(s)?${ON_THIS}(?:\s*[:,\-–]\s*|\s+(?:called|named|saying|titled|to)\b[\s:,]*|\s+|$)(.*)$`, 'i');
 
 /** Said words as a title or a comment: trimmed, with a capital first letter. */
@@ -444,6 +459,15 @@ export function taskEdit(text: string, projects: readonly LocalCommandTarget[]):
     const titles = (subtask[1] ? words.split(/\s*,\s*(?:and\s+)?|\s+and\s+/i) : [words]).map(spoken).filter(Boolean);
     return { kind: 'subtasks', titles: titles.slice(0, 10) };
   }
+  if (CLEAR_DESCRIPTION.test(raw)) return { kind: 'clearDescription' };
+  const append = DESCRIBE_APPEND.exec(raw) ?? DESCRIBE_APPEND_AFTER.exec(raw);
+  if (append) return { kind: 'describe', text: spoken(append[1] ?? ''), mode: 'append' };
+  const set = DESCRIBE_SET.exec(raw);
+  if (set) return { kind: 'describe', text: spoken(set[1] ?? ''), mode: 'set' };
+  const add = DESCRIBE_ADD.exec(raw);
+  if (add) return { kind: 'describe', text: spoken(add[1] ?? ''), mode: 'add' };
+  const rename = RENAME.exec(raw);
+  if (rename) return { kind: 'rename', title: spoken(rename[1] ?? '') };
   const said = fold(raw).replace(TRAILING, '').trim();
   if (CLEAR_DUE.test(said)) return { kind: 'clearDue' };
   if (DELETE_THIS.test(said)) return { kind: 'delete' };
@@ -471,7 +495,7 @@ export function taskEdit(text: string, projects: readonly LocalCommandTarget[]):
 }
 
 /** A question Fast mode asked about a task ("What should the comment say?"), answered next. */
-export type TaskEditQuestion = 'due' | 'comment' | 'subtask';
+export type TaskEditQuestion = 'due' | 'comment' | 'subtask' | 'title' | 'description' | 'newDescription';
 
 /** The next words, read as the answer to `question` rather than as an instruction. */
 export function answerTo(question: TaskEditQuestion, text: string): TaskEdit {
@@ -480,6 +504,9 @@ export function answerTo(question: TaskEditQuestion, text: string): TaskEdit {
     case 'due': return { kind: 'due', words };
     case 'comment': return { kind: 'comment', text: spoken(words) };
     case 'subtask': return { kind: 'subtasks', titles: [spoken(words)] };
+    case 'title': return { kind: 'rename', title: spoken(words) };
+    case 'description': return { kind: 'describe', text: spoken(words), mode: 'add' };
+    case 'newDescription': return { kind: 'describe', text: spoken(words), mode: 'set' };
   }
 }
 
@@ -487,4 +514,4 @@ export function answerTo(question: TaskEditQuestion, text: string): TaskEdit {
  * Edits that only mean something for one task and that Jev can't carry out. With no task open
  * they must not go to Jev, which reads "add a comment ..." as a new task called "Comment ...".
  */
-export const OPEN_TASK_ONLY: readonly TaskEdit['kind'][] = ['close', 'comment', 'subtasks'];
+export const OPEN_TASK_ONLY: readonly TaskEdit['kind'][] = ['close', 'comment', 'subtasks', 'rename', 'describe', 'clearDescription'];

@@ -247,3 +247,25 @@ test('a comment or subtask is never read as a new task', () => {
   for (const said of ['Add a comment that', 'add a comment saying hello', 'add a subtask call the hotel', 'add subtasks pack and go'])
     assert.equal(addedTaskWords(said), null, said);
 });
+
+test('the title and description of the open task', () => {
+  for (const [said, edit] of [
+    ['Add a description Segovia one day Bharat train', { kind: 'describe', text: 'Segovia one day Bharat train', mode: 'add' }],
+    ['add a description', { kind: 'describe', text: '', mode: 'add' }],
+    ['description: take the 6 AM Vande Bharat', { kind: 'describe', text: 'Take the 6 AM Vande Bharat', mode: 'add' }],
+    ['change the description to meet at platform 4', { kind: 'describe', text: 'Meet at platform 4', mode: 'set' }],
+    ['set the description of this task to carry ID proof', { kind: 'describe', text: 'Carry ID proof', mode: 'set' }],
+    ['add to the description: bring snacks', { kind: 'describe', text: 'Bring snacks', mode: 'append' }],
+    ['add bring snacks to the description', { kind: 'describe', text: 'Bring snacks', mode: 'append' }],
+    ['clear the description', { kind: 'clearDescription' }],
+    ['rename it to Book the Vande Bharat', { kind: 'rename', title: 'Book the Vande Bharat' }],
+    ['rename this task to pack for Goa', { kind: 'rename', title: 'Pack for Goa' }],
+    ['change the title to call the travel agent', { kind: 'rename', title: 'Call the travel agent' }],
+    ['call it Goa packing list', { kind: 'rename', title: 'Goa packing list' }],
+    ['rename it', { kind: 'rename', title: '' }],
+  ] as const) assert.deepEqual(taskEdit(said, []), edit, said);
+  assert.deepEqual(answerTo('title', 'pack for goa'), { kind: 'rename', title: 'Pack for goa' });
+  assert.deepEqual(answerTo('newDescription', 'meet at gate 2'), { kind: 'describe', text: 'Meet at gate 2', mode: 'set' });
+  assert.equal(taskEdit('call mom', []), null, 'a call, not a rename');
+  assert.equal(addedTaskWords('Add a description Segovia one day Bharat train'), null, 'said to Fast mode on 2026-09-25');
+});
