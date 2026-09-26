@@ -42,7 +42,7 @@ With a task open in its sheet, "it", "this" and "the task" mean that task. All o
 | "move it to Lucidity", "put this in the inbox" | Project |
 | "mark it done", "reopen it", "start working on it" | Done, reopened, in progress |
 | "mark it blocked", "put it on hold", "unblock it" | Blocked, deferred, pending |
-| "delete this task" | Deleted, held back for two minutes so Undo works |
+| "delete this task" | Moves to Trash; Undo restores it |
 | "close the task" | Closes the sheet |
 | "add a comment saying the plumber comes at 5", "comment: looks good" | Comment, in the words said |
 | "add a subtask call the hotel", "add subtasks pack, book flights and call the hotel" | One subtask, or one per item when "subtasks" is plural |
@@ -51,13 +51,17 @@ With a task open in its sheet, "it", "this" and "the task" mean that task. All o
 | "change the description to ...", "add ... to the description", "clear the description" | Replaces, appends, clears |
 | "make it high priority", "mark it urgent", "priority 3", "it's low priority" | Priority |
 | "make it repeat weekly", "make it a monthly task", "stop repeating it" | Repeat |
-| "remind me tomorrow at 9", "remind me in 30 minutes", "remove the reminder" | Reminder, scheduled like the sheet's toggle |
+| "remind me tomorrow at 9", "remind me in 30 minutes" | One-time reminder |
+| "remind me the day before at 10pm", "remind me two days before at 22:00" | Reminder rule for every occurrence of a repeating task |
+| "remove the reminder" | Clears both one-time and repeating reminders; Undo restores both |
 | "add it to the Q3 launch milestone", "move it to Q3 launch", "take it out of the milestone" | Milestone |
 | "read the description", "read the comments", "read it to me", "what does it say" | Reads it out, cut near 600 characters |
 
 Priority has no named levels anywhere else in the app, so the words land on the task sheet's 100 to 1000 slider, where lower comes first: urgent, top or critical is 100, high or important 200, normal 500, low 800, lowest 1000. "priority 3" is 300, since 1 to 10 are the slider's steps. A bare number needs the word "priority", because "make it 5" could be a time.
 
 The same rules as the sheet apply and are said out loud rather than passed to Jev: repeating needs a due date, a milestone must be in the task's own project, and a reminder can't be in the past. A reminder given a day but no time is set for 9 AM, 2 PM for "afternoon", 6 PM for "evening" and 8 PM for "tonight".
+
+With a dated birthday task open, say “Make it repeat yearly, then remind me the day before at 10pm.” The steps execute in order against the open task. With no task open, Quick actions asks which recent task to use. Relative reminders need an explicit clock time, use the repeating task’s fixed timezone, and replace a one-time override. The confirmation names the timezone. “The day before at 10” asks for AM/PM rather than guessing. An older phone is told to update before receiving a recurring-reminder command.
 
 Leaving the words out asks for them, and the next words answer: "add a comment" asks "What should the comment say?", "rename it" asks "What should it be called?", "add a reminder" asks "When should I remind you?", "add a due date" asks "When is it due?".
 
