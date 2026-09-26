@@ -58,8 +58,8 @@ production migrations, and TestFlight publication are separate from local work.
 
 | Work | Status | Evidence / next step |
 | --- | --- | --- |
-| iOS comments placement | In progress | Move below settings; verify and commit. |
-| AI attribution | Investigating | Trace API fields, deployed MCP schema and logo fallback. |
+| iOS comments placement | Implemented locally | Comments follow scheduling, before the Delete footer. Mobile typecheck passes; full lint has 0 errors (99 existing warnings). Device visual check to accompany the later timeline work. |
+| AI attribution | Cause found | Configured MCP is the old `automations-5ff504a` preview. Recent production comments have `agentProvider: null`; model/client fields do not exist. Extend metadata and verify the updated transport. |
 | Task activity | Research | Read #217; inspect all task mutation paths and authorization. |
 | Deletion and identifiers | Research | Read #148 and #402; compare current implementation with their dated notes. |
 | Recurring occurrences/reminders | Queued | Implement after the preceding foundations. |

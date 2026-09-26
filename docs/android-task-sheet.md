@@ -42,7 +42,10 @@ hooks. The implementation is in the shared draft PR; it has not been released.
 The study includes a populated dark view, a light empty view, and an expanded
 details scroll state. The expanded state isolates that part of the scrollable
 content; description and subtasks remain above it. Content is illustrative.
-Earlier Figma work remains available for comparison. The iOS sheet's layout is unchanged.
+Earlier Figma work remains available for comparison. On 26 September the owner
+requested the same discussion order on iOS: description, subtasks, placement and
+scheduling settings, then comments. iOS keeps its native grouped sections and
+separate Delete Task footer; Android already follows this order.
 
 Priority keeps its exact numeric value and expands the existing native slider.
 A selected due date opens Change date / Clear due date; clearing it also clears

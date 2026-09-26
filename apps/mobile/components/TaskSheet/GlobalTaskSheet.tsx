@@ -497,8 +497,8 @@ function CommentRow({
 }
 
 /**
- * The task's comments as their OWN inset-grouped `Section` (a separate card from the
- * subtasks/options below it): a count header row, a `List.ForEach` of comment rows
+ * The task's comments as their OWN inset-grouped `Section` after task details:
+ * a count header row, a `List.ForEach` of comment rows
  * (swipe-to-delete via `useDeleteComment`'s optimistic removal), and an "Add Comment"
  * row that opens the shared floating composer.
  */
@@ -1070,8 +1070,6 @@ function TaskSheetLevel({ depth }: { depth: number }) {
             {!readOnly ? <SmartCaptureSection task={task} onUpdated={updated => {
               if (useSheetStore.getState().taskStack[depth]?.id === updated.id) updateTaskAt(depth, updated);
             }} onOpen={drillDown} /> : null}
-            <CommentsSection taskId={task.id} onAdd={addComment} readOnly={readOnly} />
-
             <SubtaskSection
               subtasks={subtasks}
               allTasks={allTasks}
@@ -1235,8 +1233,8 @@ function TaskSheetLevel({ depth }: { depth: number }) {
                 onCommit={(priority) => handleUpdateField({ priority })}
               />
 
-              {/* Reminder — kept LAST because the revealed graphical calendar
-                    is tall; placing it at the end keeps the other rows compact. */}
+              {/* Reminder stays last within scheduling because its revealed
+                    graphical calendar is tall. Discussion follows all settings. */}
               <HStack spacing={8}>
                 <Image
                   systemName="bell"
@@ -1265,6 +1263,8 @@ function TaskSheetLevel({ depth }: { depth: number }) {
                 />
               ) : null}
             </Section>
+
+            <CommentsSection taskId={task.id} onAdd={addComment} readOnly={readOnly} />
 
             {/* Destructive delete — its own card at the end, centered red text */}
             <Section>
