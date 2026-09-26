@@ -44,3 +44,15 @@ export function providerForAuthorKind(
 ): Comment['agentProvider'] {
   return kind === 'agent' ? provider ?? null : null;
 }
+
+/** A model/client claim describes an agent; it never changes the authenticated actor. */
+export function agentDetailsForAuthorKind(
+  kind: SenderKind,
+  details: Pick<Comment, 'agentProvider' | 'agentModel' | 'agentClient'>,
+) {
+  return {
+    agentProvider: providerForAuthorKind(kind, details.agentProvider),
+    agentModel: kind === 'agent' ? details.agentModel ?? null : null,
+    agentClient: kind === 'agent' ? details.agentClient ?? null : null,
+  };
+}

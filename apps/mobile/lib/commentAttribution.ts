@@ -9,7 +9,7 @@ export function commentAgent(comment: Pick<Comment, 'authorKind' | 'agentProvide
     case 'codex':
       return { provider: 'codex', name: 'Codex' } as const;
     default:
-      return { provider: null, name: 'Lucid' } as const;
+      return { provider: null, name: 'AI' } as const;
   }
 }
 
@@ -18,5 +18,7 @@ export function commentAuthorLabel(comment: Comment, fallbackName: string): stri
     ? `@${comment.authorHandle}`
     : comment.authorName || fallbackName;
   const agent = commentAgent(comment);
-  return agent ? `${who} · via ${agent.name}` : who;
+  if (!agent) return who;
+  const name = comment.agentModel || agent.name;
+  return `${who} · via ${name}${comment.agentClient ? ` (${comment.agentClient})` : ''}`;
 }

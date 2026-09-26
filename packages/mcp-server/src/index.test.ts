@@ -398,6 +398,7 @@ test(
       ['codex_mcp_client', 'codex'],
       ['claude-code', 'claude'],
       ['multi-provider-host', undefined],
+      ['Conductor', undefined],
     ] as const) {
       const { client } = await connect(t, { apiUrl, clientName });
       const post = async (args: Record<string, unknown>) => {
@@ -421,6 +422,21 @@ test(
         undefined,
       );
       assert.equal((await post({})).agentProvider, undefined);
+      const context = await post({
+        agent_provider: 'codex', agent_model: 'GPT-6 Astra', agent_client: 'Conductor',
+      });
+      assert.equal(context.agentModel, 'GPT-6 Astra');
+      assert.equal(context.agentClient, 'Conductor');
+      assert.equal(context.agentProvider, 'codex');
+      const human = await post({
+        source: 'user', agent_provider: 'claude', agent_model: 'Example model', agent_client: 'Conductor',
+      });
+      assert.equal(human.agentModel, undefined);
+      assert.equal(human.agentClient, undefined);
+      const unknown = await post({ agent_client: 'Conductor' });
+      assert.equal(unknown.agentModel, undefined);
+      assert.equal(unknown.agentProvider, expected);
+      assert.equal(unknown.agentClient, 'Conductor');
     }
   },
 );

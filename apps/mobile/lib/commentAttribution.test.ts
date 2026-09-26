@@ -23,8 +23,8 @@ test('known agents have distinct marks and keep the person in the attribution', 
 test('legacy and unknown providers use neutral AI attribution, never a guessed Claude logo', () => {
   for (const provider of [undefined, null, 'future-provider']) {
     const row = { ...comment, agentProvider: provider } as Comment;
-    assert.deepEqual(commentAgent(row), { provider: null, name: 'Lucid' });
-    assert.equal(commentAuthorLabel(row, 'Unknown author'), '@alex · via Lucid');
+    assert.deepEqual(commentAgent(row), { provider: null, name: 'AI' });
+    assert.equal(commentAuthorLabel(row, 'Unknown author'), '@alex · via AI');
   }
 });
 
@@ -42,6 +42,14 @@ test('human authors never display an AI mark and missing handles fall back to na
       { ...comment, authorHandle: null, authorName: 'Alex' },
       'Unknown author',
     ),
-    'Alex · via Lucid',
+    'Alex · via AI',
   );
+});
+
+test('model and host are displayed independently without guessing a logo', () => {
+  const row = { ...comment, agentModel: 'GPT-6 Astra', agentClient: 'Conductor' };
+  assert.equal(commentAuthorLabel(row, 'Unknown'), '@alex · via GPT-6 Astra (Conductor)');
+  assert.equal(commentAgent(row)?.provider, null);
+  assert.equal(commentAgent({ ...row, agentProvider: 'codex' })?.provider, 'codex');
+  assert.equal(commentAuthorLabel({ ...row, authorKind: 'human' }, 'Unknown'), '@alex');
 });

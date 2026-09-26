@@ -10,13 +10,15 @@ interface Comment {
   content: string;
   source: string;
   agentProvider?: 'claude' | 'codex' | null;
+  agentModel?: string | null;
+  agentClient?: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
 function formatComment(c: Comment): string {
   const sourceLabel = c.source === 'claude'
-    ? ` (${c.agentProvider === 'codex' ? 'Codex' : c.agentProvider === 'claude' ? 'Claude' : 'AI'})`
+    ? ` (${c.agentModel || (c.agentProvider === 'codex' ? 'Codex' : c.agentProvider === 'claude' ? 'Claude' : 'AI')}${c.agentClient ? ` via ${c.agentClient}` : ''})`
     : '';
   const date = new Date(c.createdAt).toLocaleDateString();
   return `[${date}${sourceLabel}] ${c.content}`;
@@ -70,6 +72,10 @@ export function registerCommentTools(server: McpServer) {
         .enum(['claude', 'codex'])
         .optional()
         .describe('Provider that wrote the AI comment. Set this when known; otherwise a recognized MCP client name is used. Omit for human comments.'),
+      agent_model: z.string().trim().min(1).max(100).optional()
+        .describe('Model that wrote this comment, only when known from the active session. Never infer it from the host app or provider.'),
+      agent_client: z.string().trim().min(1).max(100).optional()
+        .describe('Application hosting the agent, for example Conductor. Omit when unknown; it is separate from the provider and model.'),
     },
     {
       readOnlyHint: false,
@@ -77,13 +83,15 @@ export function registerCommentTools(server: McpServer) {
       idempotentHint: false,
       openWorldHint: false,
     },
-    async ({ task_id, content, source, agent_provider }) => {
+    async ({ task_id, content, source, agent_provider, agent_model, agent_client }) => {
       const body: Record<string, unknown> = { content };
-      const resolvedSource = source ?? (agent_provider ? 'claude' : undefined);
+      const resolvedSource = source ?? (agent_provider || agent_model || agent_client ? 'claude' : undefined);
       if (resolvedSource) body['source'] = resolvedSource;
       if (resolvedSource === 'claude') {
         const provider = agent_provider ?? commentProvider(server.server.getClientVersion()?.name);
         if (provider) body['agentProvider'] = provider;
+        if (agent_model) body['agentModel'] = agent_model;
+        if (agent_client) body['agentClient'] = agent_client;
       }
 
       const comment = await apiRequest<Comment>(

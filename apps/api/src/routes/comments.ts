@@ -7,7 +7,7 @@ import { getCurrentUser, callerUsedApiKey } from '../lib/auth.js';
 import {
   deriveAuthorKind,
   sourceForAuthorKind,
-  providerForAuthorKind,
+  agentDetailsForAuthorKind,
 } from '../lib/attribution.js';
 import { assertTaskAccess } from '../lib/authz.js';
 import { notifyAll } from '../lib/notify.js';
@@ -47,6 +47,8 @@ router.get('/:taskId/comments', async (c) => {
       updatedAt: comments.updatedAt,
       authorKind: comments.authorKind,
       agentProvider: comments.agentProvider,
+      agentModel: comments.agentModel,
+      agentClient: comments.agentClient,
       authorName: users.name,
       authorAvatarUrl: users.avatarUrl,
       authorHandle: users.handle,
@@ -92,13 +94,13 @@ router.post('/:taskId/comments', async (c) => {
     claimsAgent: parsed.data.source === 'claude',
   });
   const source = sourceForAuthorKind(authorKind);
-  const agentProvider = providerForAuthorKind(authorKind, parsed.data.agentProvider);
+  const agentDetails = agentDetailsForAuthorKind(authorKind, parsed.data);
 
   const [newComment] = await db
     .insert(comments)
     .values({
       id, taskId, userId: user.id, content: parsed.data.content,
-      source, authorKind, agentProvider,
+      source, authorKind, ...agentDetails,
     })
     .returning();
 

@@ -22,11 +22,12 @@ const server = new McpServer(
   { name: 'lucidity', version },
   {
     instructions:
-      'Manage Lucidity tasks, projects, milestones, comments, notes, and journal reads. ' +
-      'Use search_journal for past events and visits; read_journal_day for dated context. ' +
-      'Resolve IDs with list/search, then get_task. Paginate list_tasks; get_task_stats counts. ' +
-      'complete_task toggles completion and advances recurrence; check before repeating. ' +
-      'Note paths are vault-relative; memory shares MEMORY.md. AI comments: source="claude", agent_provider="claude" or "codex" when known.',
+      'Lucidity tasks, projects, milestones, comments, notes and journal. ' +
+      'Use search_journal for past events/visits; read_journal_day for context. ' +
+      'Resolve IDs with list/search then get_task; paginate list_tasks. ' +
+      'complete_task toggles completion and advances recurrence: check before retrying. ' +
+      'Note paths are vault-relative; memory shares MEMORY.md. ' +
+      'AI comments use source="claude" plus agent_provider; set agent_model and agent_client only when known. Never infer a model from its host.',
   },
 );
 

@@ -3,6 +3,7 @@ import {
   pgEnum,
   uuid,
   text,
+  varchar,
   timestamp,
 } from 'drizzle-orm/pg-core';
 import { users } from './users.js';
@@ -34,6 +35,8 @@ export const comments = pgTable('comments', {
   authorKind: authorKindEnum('author_kind').default('human').notNull(),
   // Unknown for historical AI comments: source='claude' was also used by Codex.
   agentProvider: commentAgentProviderEnum('agent_provider'),
+  agentModel: varchar('agent_model', { length: 100 }),
+  agentClient: varchar('agent_client', { length: 100 }),
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),
 });

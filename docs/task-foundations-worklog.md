@@ -59,7 +59,7 @@ production migrations, and TestFlight publication are separate from local work.
 | Work | Status | Evidence / next step |
 | --- | --- | --- |
 | iOS comments placement | Implemented locally | Comments follow scheduling, before the Delete footer. Mobile typecheck passes; full lint has 0 errors (99 existing warnings). Device visual check to accompany the later timeline work. |
-| AI attribution | Cause found | Configured MCP is the old `automations-5ff504a` preview. Recent production comments have `agentProvider: null`; model/client fields do not exist. Extend metadata and verify the updated transport. |
+| AI attribution | Implemented locally | Optional provider/model/host metadata survives MCP → API → mobile. Historical unknowns say AI. 17 MCP tests, 10 API attribution tests (4 real-DB), and 4 mobile attribution tests pass; API/mobile typechecks pass. Migration 0049 and coordinated API/MCP/mobile release remain necessary. |
 | Task activity | Research | Read #217; inspect all task mutation paths and authorization. |
 | Deletion and identifiers | Research | Read #148 and #402; compare current implementation with their dated notes. |
 | Recurring occurrences/reminders | Queued | Implement after the preceding foundations. |
@@ -86,3 +86,27 @@ Lucidity project: `019c3705-bee7-7d39-aed8-18bfd0344ae1`.
   delegation history records changes and their actors.
 
 Do not treat proposed behavior or passing local tests as shipped functionality.
+
+## Local validation environment
+
+An isolated PostgreSQL 16 instance is running from `.context/task-foundations-pg`
+on `127.0.0.1:55349`, database `lucidity_task_foundations`. It contains only test
+fixtures. API test command prefix:
+
+```sh
+TEST_DATABASE_URL=postgresql://localhost:55349/lucidity_task_foundations pnpm --filter @lucidity/api exec tsx --test --test-concurrency=1 --test-force-exit
+```
+
+Do not run these reset-based tests against the development or production database.
+Stop the isolated instance at the end with:
+
+```sh
+/opt/homebrew/opt/postgresql@16/bin/pg_ctl -D .context/task-foundations-pg stop
+```
+
+The current Conductor session still exposes the old MCP tool schema. Its configured
+executable in `~/.codex/config.toml` points into
+`~/.lucidity/previews/automations-5ff504a/`. Update the installed integration as part
+of rollout, then reconnect the client. New local source cannot change an already
+connected tool schema. No Conductor artwork was added: this was missing provider
+metadata from the old integration, not a missing host-logo lookup.
