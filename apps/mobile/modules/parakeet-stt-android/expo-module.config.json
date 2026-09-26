@@ -1,0 +1,6 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["my.lucidity.parakeet.ParakeetSttAndroidModule"]
+  }
+}

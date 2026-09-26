@@ -9,6 +9,11 @@ These changes are prepared but have not shipped in a public release.
 
 ### Added
 
+- **Android:** Voice settings offer optional offline Kokoro replies with six
+  English voices and experimental Parakeet dictation, with explicit model
+  downloads, progress, cancellation, verification and removal. System speech
+  remains the default. Parakeet can miss words after pauses; physical-phone
+  acceptance is pending. Requires a new native Android build, not an OTA update.
 - **iOS / Android / web:** Optional Jev smart capture offers project, date and
   duplicate suggestions with Apply, Dismiss and Undo after saving a task. Inbox
   captures can receive project suggestions; explicitly choosing Inbox preserves

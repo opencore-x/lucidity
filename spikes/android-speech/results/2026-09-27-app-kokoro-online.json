@@ -1,0 +1,25 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "kokoro-loaded",
+      "ms": 0
+    },
+    {
+      "name": "kokoro-1",
+      "elapsedMs": 1073,
+      "samples": 51484,
+      "sampleRate": 24000,
+      "rms": 0.054201690162313576,
+      "peak": 0.3097451329231262
+    },
+    {
+      "name": "kokoro-2",
+      "elapsedMs": 976,
+      "samples": 51484,
+      "sampleRate": 24000,
+      "rms": 0.05419582553045693,
+      "peak": 0.31012392044067383
+    }
+  ]
+}
