@@ -5,121 +5,177 @@ import { useLucid } from '@/hooks/useLucidAsk';
 import { useOrganizations } from '@/hooks/useOrganizations';
 import { useProjects } from '@/hooks/useProjects';
 import { useSpeakReply } from '@/hooks/useSpeakReply';
-import { stoppableTurn } from '@/lib/chat-transcript';
+import { agentOutcome, handoffContext, type FastHandoff } from '@/lib/fastHandoff';
 import { PROVIDER_NAMES, otherProvider } from '@/lib/providerHandoff';
 import { detectRequestIntent } from '@/lib/procurement/detectRequestIntent';
 import { parseRequest } from '@/lib/procurement/parseRequest';
 import { stopAloud } from '@/lib/voice/tts/speaker';
-import { useComputerAvailability } from '@/stores/computerStore';
+import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
 import { useRequestSheetStore } from '@/stores/requestSheetStore';
 
 const EMPTY: never[] = [];
+type SendOptions = { handoff?: FastHandoff; automatic?: boolean };
+type Receipt = { eventId: string; startedAt: number; outcome?: string };
 
-/**
- * Chat mode in the pill: what is said goes to Lucid on your computer, the same conversation the
- * voice overlay used, and the reply streams in and is read out. Only the reply to something asked
- * from the pill is shown, never older history.
- */
-export function useChatTurn({ enabled }: { enabled: boolean }) {
-  const { sessions, ask, stop, providerOf, continueWith } = useLucid();
-  const availability = useComputerAvailability('ask', providerOf(''));
-  // A conversation keeps the provider it started with. The computer already reports whether the
-  // other one is healthy, so when this one has a provider problem and the other is ready, the
-  // conversation moves there by itself instead of sitting on "Codex needs a check".
-  const provider = providerOf('') ?? 'claude';
+/** The pill uses the same durable computer conversation as the full transcript. */
+export function useChatTurn() {
+  const { sessions, ask, stop, dropQueued, providerOf, continueWith } = useLucid();
+  const defaultProvider = useComputerStore((s) => s.presence?.runtime?.defaults.chat ?? 'claude');
+  const provider = providerOf('') ?? defaultProvider;
+  const primary = useComputerAvailability('ask', provider);
   const other = otherProvider(provider);
   const alternative = useComputerAvailability('ask', other);
-  const stuck = availability.state === 'provider' && alternative.canSend;
-  React.useEffect(() => {
-    if (enabled && stuck) continueWith('', other);
-  }, [enabled, stuck, other, continueWith]);
+  const stuck = primary.state === 'provider' && alternative.canSend;
+  const availability = stuck ? alternative : primary;
   const messages = sessions[''] ?? EMPTY;
   const speakNextRef = React.useRef(false);
   const speak = useSpeakReply({ messages, shouldSpeakRef: speakNextRef });
-  const sending = !!stoppableTurn(messages);
-  /** The recorded question awaiting its answer, for the Fast mode review. */
-  const eventId = React.useRef<string | null>(null);
-  /** Messages before this index were there before the pill asked anything. */
-  const [from, setFrom] = React.useState<number | null>(null);
-
+  const receipts = React.useRef(new Map<string, Receipt>());
+  const previousEvent = React.useRef<string | undefined>(undefined);
+  const [requestId, setRequestId] = React.useState<string | null>(null);
+  const [blocked, setBlocked] = React.useState(false);
+  const [notice, setNotice] = React.useState<string | null>(null);
+  const [cancelRequest, setCancelRequest] = React.useState<string | null>(null);
+  const handledCancellation = React.useRef<string | null>(null);
+  const retryRef = React.useRef<{ text: string; options?: SendOptions } | null>(null);
   const { data: orgs = [] } = useOrganizations();
   const { data: projects = [] } = useProjects();
   const openRequest = useRequestSheetStore((s) => s.openNew);
 
-  const send = React.useCallback(
-    (text: string) => {
-      // "Raise a ticket for 4 LED bulbs" opens the procurement card, as the overlay did.
-      const org = orgs[0];
-      const intent = org ? detectRequestIntent(text) : null;
-      if (org && intent) {
-        const parsed = parseRequest(
-          intent.remainder,
-          projects.filter((p) => p.organizationId === org.id && !p.isArchived).map((p) => ({ id: p.id, name: p.name, key: p.key }))
-        );
-        openRequest(org.id, { title: parsed.title, quantity: parsed.quantity, forProjectId: parsed.forProjectId, neededBy: parsed.neededBy });
-        return;
-      }
-      setFrom(messages.length);
-      speakNextRef.current = true;
-      const id = uuidv7();
-      eventId.current = id;
-      commandEventsApi.record({ id, mode: 'chat', heard: text.slice(0, 500), handledBy: 'lucid', did: 'ask', outcome: 'sent' });
-      ask(text, { spoken: true });
-    },
-    [orgs, projects, openRequest, messages.length, ask]
-  );
+  const send = React.useCallback((text: string, options?: SendOptions) => {
+    const handoff = options?.handoff;
+    const org = orgs[0];
+    const intent = !handoff && org ? detectRequestIntent(text) : null;
+    if (org && intent) {
+      const parsed = parseRequest(intent.remainder, projects.filter((p) => p.organizationId === org.id && !p.isArchived).map((p) => ({ id: p.id, name: p.name, key: p.key })));
+      openRequest(org.id, { title: parsed.title, quantity: parsed.quantity, forProjectId: parsed.forProjectId, neededBy: parsed.neededBy });
+      return false;
+    }
+    // A new request must not also replay a failed request from an earlier interaction.
+    if (stuck && providerOf('') !== other) continueWith('', other, { retry: false });
+    const selected = stuck ? other : provider;
+    const eventId = uuidv7();
+    const startedAt = handoff?.startedAt ?? Date.now();
+    const accepted = ask(text, { spoken: true, ...(handoff ? { context: handoffContext(handoff) } : {}) });
+    setBlocked(!accepted);
+    retryRef.current = accepted ? null : { text, options };
+    setNotice(handoff && accepted ? `Continuing with ${PROVIDER_NAMES[selected]}…` : null);
+    void commandEventsApi.record({
+      id: eventId, mode: 'chat', heard: text.slice(0, 500), handledBy: 'lucid', did: 'ask',
+      outcome: accepted ? 'sent' : 'blocked',
+      rule: handoff ? `handoff:${options?.automatic ? 'auto' : 'manual'}:v1` : previousEvent.current ? 'chat:followup:v1' : 'chat:direct:v1',
+      turnId: handoff?.turnId ?? uuidv7(), replyTo: handoff?.eventId ?? previousEvent.current,
+      context: handoff?.context, screen: handoff?.screen, target: { kind: 'agent', id: selected },
+      ...(!accepted ? { detail: `${availability.title}. ${availability.detail}`, ms: Math.min(86_400_000, Date.now() - startedAt) } : {}),
+    });
+    if (!accepted) return false;
+    if (handoff) void commandEventsApi.update(handoff.eventId, { outcome: 'handed_to_chat' });
+    receipts.current.set(accepted, { eventId, startedAt });
+    previousEvent.current = eventId;
+    setRequestId(accepted);
+    speakNextRef.current = true;
+    return true;
+  }, [orgs, projects, openRequest, ask, stuck, providerOf, other, continueWith, provider, availability]);
 
-  const reply = from === null ? undefined : messages.slice(from).findLast((m) => m.role === 'lucid');
-  const finished = !!reply && !sending && reply.state !== 'streaming' && reply.state !== 'sending' && reply.state !== 'queued';
-  const failed = reply?.state === 'error' || reply?.state === 'incomplete';
+  const reply = requestId ? messages.find((m) => m.role === 'lucid' && m.requestId === requestId) : undefined;
+  const outcome = agentOutcome(reply?.state);
+  const sending = requestId !== null && !blocked && !outcome;
+  const finished = outcome !== undefined;
+  const failed = outcome === 'failed' || outcome === 'incomplete';
+  const replyText = reply?.text || reply?.note || (outcome === 'cancelled'
+    ? 'Stopped.'
+    : failed ? 'The reply could not be completed.'
+      : outcome === 'answered' ? 'No text reply was returned.' : '');
 
-  // Whether the question got an answer, for the review.
+  // Keep watching settled receipts: recovery can replace an incomplete reply with a complete one.
   React.useEffect(() => {
-    const id = eventId.current;
-    if (!id || !reply || (!finished && !failed)) return;
-    eventId.current = null;
-    commandEventsApi.update(id, { outcome: failed ? 'failed' : 'answered', detail: reply.text.slice(0, failed ? 2000 : 300) });
-  }, [reply, finished, failed]);
+    for (const message of messages) {
+      const receipt = message.requestId ? receipts.current.get(message.requestId) : undefined;
+      const next = agentOutcome(message.state);
+      if (!receipt || !next || receipt.outcome === next) continue;
+      receipt.outcome = next;
+      void commandEventsApi.update(receipt.eventId, {
+        outcome: next, detail: (message.note || message.text).slice(0, next === 'answered' ? 300 : 2000),
+        ms: Math.min(86_400_000, Math.max(0, Date.now() - receipt.startedAt)),
+      });
+    }
+    if (receipts.current.size > 100) {
+      for (const [id, receipt] of receipts.current) {
+        if (receipt.outcome && id !== requestId) receipts.current.delete(id);
+        if (receipts.current.size <= 100) break;
+      }
+    }
+  }, [messages, requestId]);
 
-  /** Quiet: stop reading out, and stop a reply still being written. */
   const { stop: stopSpeech } = speak;
+  const cancelReceived = React.useEffectEvent(() => {
+    if (!cancelRequest || handledCancellation.current === cancelRequest) return;
+    const message = messages.find((m) => m.requestId === cancelRequest && m.role === 'lucid');
+    // Wait for the dispatch receipt before deciding whether to remove queued work or stop a run.
+    if (!message || message.state === 'sending') return;
+    handledCancellation.current = cancelRequest;
+    if (agentOutcome(message.state)) return;
+    if (message.state === 'queued') {
+      void dropQueued('', message.id).then(() => {
+        const receipt = receipts.current.get(cancelRequest);
+        if (!receipt) return;
+        receipt.outcome = 'cancelled';
+        void commandEventsApi.update(receipt.eventId, { outcome: 'cancelled', ms: Math.min(86_400_000, Date.now() - receipt.startedAt) });
+        setRequestId((current) => current === cancelRequest ? null : current);
+        setNotice('Stopped.');
+      }).catch(() => {
+        // It may have started while the cancellation was in flight.
+        stop('', cancelRequest);
+      });
+    } else stop('', cancelRequest);
+  });
+  React.useEffect(() => {
+    cancelReceived();
+  }, [cancelRequest, messages]);
   const halt = React.useCallback(() => {
     stopSpeech();
     void stopAloud();
-    if (sending) stop('');
-  }, [stopSpeech, sending, stop]);
+    if (sending && requestId) setCancelRequest(requestId);
+  }, [stopSpeech, sending, requestId]);
 
-  const forget = React.useCallback(() => setFrom(null), []);
-
-  // The move leaves a notice as the conversation's last message; said above the pill until the
-  // next question.
+  const forget = React.useCallback(() => {
+    setRequestId(null);
+    setBlocked(false);
+    setNotice(null);
+    previousEvent.current = undefined;
+    retryRef.current = null;
+  }, []);
+  const retry = () => {
+    const pending = retryRef.current;
+    if (pending) send(pending.text, pending.options);
+  };
   const last = messages.at(-1);
   const movedFrom = last?.role === 'notice' && last.handoff
     ? `${PROVIDER_NAMES[last.handoff.from]} wasn’t available, so this chat moved to ${PROVIDER_NAMES[last.handoff.to]}.`
     : null;
-
-  // After a reply fails on one provider, the other: ends the session, carries the conversation
-  // over, and resends.
-  const switchProvider = React.useCallback(() => continueWith('', other), [continueWith, other]);
+  const switchProvider = React.useCallback(() => {
+    const next = continueWith('', other);
+    if (!next) return;
+    const eventId = uuidv7();
+    const prompt = messages.findLast((m) => m.role === 'user')?.text ?? 'Continue the request';
+    void commandEventsApi.record({
+      id: eventId, mode: 'chat', heard: prompt.slice(0, 500), handledBy: 'lucid', did: 'ask',
+      outcome: 'sent', rule: 'chat:retry:v1', replyTo: previousEvent.current,
+      target: { kind: 'agent', id: other },
+    });
+    receipts.current.set(next, { eventId, startedAt: Date.now() });
+    previousEvent.current = eventId;
+    setRequestId(next);
+    speakNextRef.current = true;
+    setNotice(`Continuing with ${PROVIDER_NAMES[other]}…`);
+  }, [continueWith, other, messages]);
 
   return {
-    send,
-    halt,
-    forget,
-    /** The reply so far, while it streams and after. */
-    reply: reply?.text ?? '',
-    replyId: reply?.id,
-    asked: from !== null,
-    sending,
-    finished,
-    failed,
-    /** "Continue with Claude" when a reply failed on Codex, and the other way round. */
-    switchLabel: `Continue with ${PROVIDER_NAMES[other]}`,
-    switchProvider,
-    speaking: speak.speaking || speak.preparing,
-    stopSpeaking: speak.stop,
-    availability,
-    /** Said once after the conversation moved provider by itself, until the next question. */
-    movedFrom,
+    send, halt, forget, retry, blocked, notice,
+    reply: replyText, replyId: reply?.id, asked: requestId !== null,
+    sending, finished, failed,
+    switchLabel: `Continue with ${PROVIDER_NAMES[other]}`, switchProvider,
+    speaking: speak.speaking || speak.preparing, stopSpeaking: speak.stop,
+    availability, movedFrom,
   };
 }
