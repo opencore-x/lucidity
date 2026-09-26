@@ -364,14 +364,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
   );
   /** Set when a question was asked about a task ("When is it due?"); the next words answer it. */
   const awaiting = React.useRef<{ task: Task; question: TaskEditQuestion; until: number } | null>(null);
-  /**
-   * Tasks Fast mode acted on lately, newest first, for "Which task?" when an edit that needs one
-   * is said with no task open.
-   */
-  const recentTasks = React.useCallback(
-    () => recent.current.map((id) => findTask(queryClient, id)).filter((t): t is Task => !!t).slice(0, 3),
-    [queryClient]
-  );
+
 
   /** Set when "add a new task" asked what the task should say; the next words are the answer. */
   const titleUntil = React.useRef(0);
@@ -432,6 +425,15 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
   const loadTask = React.useCallback(
     async (id: string) => findTask(queryClient, id) ?? (await tasksApi.get(id)),
     [queryClient]
+  );
+  /**
+   * Tasks Fast mode acted on lately, newest first, for "Which task?" when an edit that needs one
+   * is said with no task open. Fetched when no list holds them: the Dashboard loads none.
+   */
+  const recentTasks = React.useCallback(
+    async () => (await Promise.all(recent.current.slice(0, 3).map((id) => loadTask(id).catch(() => null))))
+      .filter((t): t is Task => !!t),
+    [loadTask]
   );
   /** A task's description, its latest comments, or both with its title, as a reply to be spoken. */
   const readOut = React.useCallback(
@@ -686,10 +688,11 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         // task" as completing one, and "add a comment ..." as a new task, so offer the tasks just
         // acted on instead.
         if (edit && !target && phoneOnlyEdit(edit)) {
-          const options = edit.kind === 'close' ? [] : recentTasks().flatMap((t) => {
+          const options = edit.kind === 'close' ? [] : (await recentTasks()).flatMap((t) => {
             const made = stepForEdit(edit, t);
             return made && 'step' in made ? [{ label: t.title, step: made.step }] : [];
           });
+          if (id !== runId.current) return;
           const reply = edit.kind === 'close' ? 'No task is open.' : options.length ? 'Which task?' : 'Open the task first, then say that again.';
           const step: CommandStep | undefined = options.length ? { kind: 'clarify', question: reply, options } : undefined;
           note(heard, 'phone', options.length ? 'clarify' : 'unclear', {
