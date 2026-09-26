@@ -3,6 +3,7 @@ import { z } from 'zod';
 export const TASK_ACTIVITY_FIELDS = [
   'title', 'description', 'status', 'dueDate', 'reminderAt', 'recurringFrequency',
   'projectId', 'milestoneId', 'parentTaskId', 'assigneeId', 'priority',
+  'recurringReminder', 'recurrenceTimeZone',
 ] as const;
 
 export const TaskActivityChangeSchema = z.object({
@@ -14,6 +15,8 @@ export const TaskActivityChangeSchema = z.object({
 export const TaskEventSchema = z.object({
   id: z.uuid(),
   taskId: z.uuid(),
+  occurrenceId: z.uuid().nullable().optional(),
+  occurrenceDate: z.iso.date().nullable().optional(),
   actorId: z.uuid().nullable(),
   actorKind: z.enum(['human', 'agent', 'system', 'unknown']),
   actorName: z.string().nullable(),
@@ -21,7 +24,7 @@ export const TaskEventSchema = z.object({
   agentProvider: z.enum(['claude', 'codex']).nullable(),
   agentModel: z.string().nullable(),
   agentClient: z.string().nullable(),
-  type: z.enum(['created', 'updated', 'deleted', 'restored']),
+  type: z.enum(['created', 'updated', 'deleted', 'restored', 'occurrence']),
   changes: z.array(TaskActivityChangeSchema),
   createdAt: z.coerce.date(),
 });
