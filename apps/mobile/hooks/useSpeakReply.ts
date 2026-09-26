@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { resolveTtsEngine } from '@/lib/voice/tts';
+import { resolveTtsEngine, stopTtsEngines } from '@/lib/voice/tts';
 import { setReplySpeaking } from '@/lib/voice/tts/speaker';
 import { SentenceStreamer } from '@/lib/voice/speakable';
 import { useEnvStore } from '@/stores/envStore';
@@ -51,7 +51,8 @@ export function useSpeakReply(opts: {
 }): SpeakReply {
   const { messages, shouldSpeakRef } = opts;
   const rate = useEnvStore((s) => s.speechRate);
-  const engine = React.useMemo(() => resolveTtsEngine(), []);
+  // Select once per reply; Android Kokoro may become ready after this hook mounts.
+  const engineRef = React.useRef(resolveTtsEngine());
 
   const [speaking, setSpeaking] = React.useState(false);
   const [utterance, setUtterance] = React.useState<string | null>(null);
@@ -77,8 +78,8 @@ export function useSpeakReply(opts: {
     setPreparing(false);
     setUtterance(null);
     setReplySpeaking(false);
-    void engine.stop();
-  }, [engine]);
+    void stopTtsEngines();
+  }, []);
   // `stop` is handed to the shared speaker so the Stop fab can reach in here; a ref keeps that
   // registration pointing at the latest closure.
   const stopRef = React.useRef(stop);
@@ -99,6 +100,7 @@ export function useSpeakReply(opts: {
 
     setPreparing(true); // synthesis starts now; nothing is audible yet
     void (async () => {
+      const engine = engineRef.current;
       const opts = { rate: rateRef.current };
       const synth = (text: string): Promise<TtsClip> =>
         engine.synthesize
@@ -150,7 +152,7 @@ export function useSpeakReply(opts: {
         setReplySpeaking(false); // queue drained → the Stop fab goes away with the audio
       }
     })();
-  }, [engine]);
+  }, []);
 
   const enqueue = React.useCallback(
     (sentences: string[]) => {
@@ -168,6 +170,7 @@ export function useSpeakReply(opts: {
     if (activeIdRef.current !== last.id) {
       // A new reply just appeared — decide once whether to speak it, and consume the flag.
       activeIdRef.current = last.id;
+      engineRef.current = resolveTtsEngine();
       streamerRef.current = new SentenceStreamer();
       speakThisReplyRef.current = shouldSpeakRef.current;
       shouldSpeakRef.current = false;

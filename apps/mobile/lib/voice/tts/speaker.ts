@@ -1,7 +1,7 @@
 import * as React from 'react';
 import type { VoiceDiagChunk } from '@lucidity/shared';
 import type { TtsSpeakOptions } from '../types';
-import { resolveTtsEngine } from './index';
+import { resolveTtsEngine, stopTtsEngines } from './index';
 import { toSpeakable, splitIntoChunks } from '../speakable';
 import { shipVoiceDiag, KOKORO_SAMPLE_RATE } from '../voiceDiag';
 import { useEnvStore } from '@/stores/envStore';
@@ -130,7 +130,7 @@ async function speakChunks(
 export async function speakAloud(raw: string): Promise<void> {
   const { speechRate } = useEnvStore.getState();
   const myToken = ++token;
-  await resolveTtsEngine().stop(); // barge-in over any current speech (auto-reply or a previous Speak)
+  await stopTtsEngines(); // barge-in over any current speech (auto-reply or a previous Speak)
   const chunks = splitIntoChunks(toSpeakable(raw));
   if (!chunks.length) return;
   setSpeaking(true);
@@ -195,7 +195,7 @@ export async function stopAloud(): Promise<void> {
   replyActive = false;
   replyStop = null;
   setSpeaking(false);
-  await resolveTtsEngine().stop();
+  await stopTtsEngines();
 }
 
 /** Reactive "is a Speak in progress" flag so the context menu can toggle Speak ↔ Stop. */

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Platform } from 'react-native';
 import { useEnvStore } from '@/stores/envStore';
+import { useAndroidVoiceModels } from '../androidVoiceModels';
 import { kokoroBridge } from './kokoroBridge';
 
 /**
@@ -22,7 +23,7 @@ class KokoroBoundary extends React.Component<{ children: React.ReactNode }, { fa
     kokoroBridge.setStatus({
       available: false,
       isReady: false,
-      error: 'Kokoro voice needs a native rebuild (run luc-ios). Using the device voice for now.',
+      error: 'Kokoro could not load. Check the model download and install the latest app build.',
     });
   }
   render() {
@@ -30,17 +31,22 @@ class KokoroBoundary extends React.Component<{ children: React.ReactNode }, { fa
   }
 }
 
+function AndroidKokoroProvider() {
+  const enabled = useEnvStore((s) => s.androidKokoroEnabled);
+  const models = useAndroidVoiceModels();
+  if (!enabled || !models.kokoroFiles || !models.kokoro.installed) return null;
+  return (
+    <KokoroBoundary>
+      <React.Suspense fallback={null}>
+        <KokoroInner files={models.kokoroFiles} />
+      </React.Suspense>
+    </KokoroBoundary>
+  );
+}
+
 export function KokoroProvider() {
   const enabled = useEnvStore((s) => s.kokoroEnabled);
-  // Only mount (and thus download ~300 MB + load the model) once the user has enabled Kokoro in
-  // Settings — never unprompted at launch.
-  //
-  // The platform check is a backstop rather than the gate. Android's Voice settings offer no
-  // Kokoro row at all (`resolveTtsEngine` hands Android `expo-speech`), but `kokoroEnabled` is
-  // persisted per install and nothing stops a flag from arriving some other way: a restored
-  // backup, a future sync, a debug build. Mounting on that flag started a ~300 MB fetch that
-  // never finished and showed as "Preparing…" with no error and no voice, which is the one
-  // failure worth making unreachable rather than merely unlikely.
+  if (Platform.OS === 'android') return <AndroidKokoroProvider />;
   if (!enabled || Platform.OS !== 'ios') return null;
   return (
     <KokoroBoundary>
