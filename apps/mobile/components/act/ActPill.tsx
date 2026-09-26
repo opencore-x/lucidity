@@ -12,7 +12,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown, LinearTransition } from 'react-native-reanimated';
-import { Check, CircleAlert, MessageCircle, Trash2, X, Zap } from 'lucide-react-native';
+import { Check, CircleAlert, MessageCircle, Square, Trash2, X, Zap } from 'lucide-react-native';
 import { FullWindowOverlay } from 'react-native-screens';
 import { isDismissal, type CommandStep, type Task } from '@lucidity/shared';
 import GlassMaterial from '@/components/tabbar/GlassMaterial';
@@ -30,6 +30,8 @@ import { useEnvStore } from '@/stores/envStore';
 import { useSheetStore } from '@/stores/sheetStore';
 import { useTranscriptSheetStore } from '@/stores/transcriptSheetStore';
 import { useChatTurn } from './useChatTurn';
+import { shouldAutoHandoff } from '@/lib/fastHandoff';
+import { useAutoHandoff } from '@/hooks/useAutoHandoff';
 
 /**
  * How long the pill stays up after the last thing that happened. The mic stays open all that time,
@@ -101,8 +103,12 @@ export function ActPill() {
   const voiceMode = useEnvStore((s) => s.voiceMode);
   const kokoroEnabled = useEnvStore((s) => Platform.OS === 'android' || s.kokoroEnabled);
   const setVoiceTarget = useEnvStore((s) => s.setVoiceTarget);
+  const trial = useEnvStore((s) => s.autoHandoffTrial);
+  const target = useActStore((s) => s.target);
+  const setTarget = useActStore((s) => s.setTarget);
   // Fast mode acts on what is said; Chat mode asks Lucid and reads the answer. Same pill.
-  const chatMode = useEnvStore((s) => s.voiceTarget !== 'act');
+  const savedTarget = useEnvStore((s) => s.voiceTarget);
+  const chatMode = (trial ? target : savedTarget) === 'ask';
   const openTaskSheet = useSheetStore((s) => s.openSheet);
   const { colorScheme } = useColorScheme();
   const colors = COLORS[colorScheme === 'dark' ? 'dark' : 'light'];
@@ -135,7 +141,8 @@ export function ActPill() {
         return;
       }
       setHeard(text);
-      if (useEnvStore.getState().voiceTarget === 'act') run(text);
+      const env = useEnvStore.getState();
+      if ((env.autoHandoffTrial ? useActStore.getState().target : env.voiceTarget) === 'act') run(text);
       else chat.send(text);
     },
     // Talking over the spoken reply cuts it off. The result itself stays up (and its Undo with it)
@@ -146,6 +153,19 @@ export function ActPill() {
     },
   });
   const { open: sessionOpen, openSession, closeSession, toggle, cancel } = voice;
+  const auto = shouldAutoHandoff(trial, active, chatMode ? 'ask' : 'act', act.state.step?.kind) && act.state.status === 'done' && !!act.state.handoff;
+  useAutoHandoff(auto, act.state.handoff, (handoff) => {
+    cancel();
+    void stopAloud();
+    setTarget('ask');
+    chat.send(handoff.remaining.join('\n'), { handoff, automatic: true });
+    reset();
+  });
+  // Direct Chat access can interrupt a pending Jev classification too.
+  const enteredChat = React.useEffectEvent(() => reset());
+  React.useEffect(() => {
+    if (chatMode) enteredChat();
+  }, [chatMode]);
 
   useActVoiceTrigger({ active, presses, sessionOpen, openSession, toggle });
 
@@ -173,7 +193,7 @@ export function ActPill() {
   // say?" can simply be answered. Listening only after the voice has finished keeps the mic from
   // hearing the app talk.
   React.useEffect(() => {
-    if (!active || !finished || typing) return;
+    if (!active || chatMode || auto || !finished || typing) return;
     let cancelled = false;
     void (async () => {
       if (quiet) await new Promise((r) => setTimeout(r, NAVIGATION_NOTE_MS));
@@ -183,7 +203,7 @@ export function ActPill() {
     return () => {
       cancelled = true;
     };
-  }, [active, finished, reply, kokoroEnabled, quiet, typing, openSession]);
+  }, [active, chatMode, auto, finished, reply, kokoroEnabled, quiet, typing, openSession]);
 
   // Chat is hands-free too: once Lucid has answered and finished reading it out, listen again. The
   // short wait covers the moment between the reply landing and its voice starting.
@@ -195,8 +215,8 @@ export function ActPill() {
     return () => clearTimeout(timer);
   }, [active, chatMode, typing, chat.asked, chat.finished, chat.speaking, chat.replyId, openSession]);
 
-  const choices = choicesOf(step);
-  const offerLucid = finished && (status === 'error' || step?.kind === 'lucid' || step?.kind === 'unclear');
+  const choices = chatMode ? [] : choicesOf(step);
+  const offerLucid = !chatMode && !auto && finished && (status === 'error' || step?.kind === 'lucid' || step?.kind === 'unclear');
   const busy = voice.opening || voice.recording || voice.stopping || status === 'thinking' || (chatMode && chat.sending);
 
   // Counted from the last thing that happened. An open mic hearing nothing isn't something
@@ -260,15 +280,18 @@ export function ActPill() {
     ]);
   };
   /**
-   * Over to Chat, for good: the Lucid button stays on Chat. What was just said goes along only when
-   * Fast mode couldn't do it; "open projects" already happened.
+   * A manual transfer uses the same context as an automatic one. The trial keeps this choice
+   * only for the open interaction; legacy mode still remembers it.
    */
   const switchToChat = (carry: string | null = offerLucid && heard ? heard : null) => {
-    setVoiceTarget('ask');
+    setTarget('ask');
+    if (!trial) setVoiceTarget('ask');
+    const handoff = act.state.handoff;
+    cancel();
     reset();
     if (carry) {
-      act.handedToChat();
-      chat.send(carry);
+      const accepted = chat.send(handoff ? handoff.remaining.join('\n') : carry, { handoff });
+      if (accepted && !handoff) act.handedToChat();
     }
     else if (!voice.recording) openSession();
   };
@@ -276,7 +299,9 @@ export function ActPill() {
   const switchToFast = () => {
     halt();
     forget();
-    setVoiceTarget('act');
+    reset();
+    setTarget('act');
+    if (!trial) setVoiceTarget('act');
     if (!voice.recording) openSession();
   };
   /** The full conversation, when the reply is longer than a glance. */
@@ -285,6 +310,8 @@ export function ActPill() {
     ? null
     : !chat.availability.canSend
       ? `${chat.availability.title}. ${chat.availability.detail}`
+      : chat.blocked
+        ? 'Your request is saved. Retry when you’re ready.'
       : !chat.asked
         ? chat.movedFrom
         : null;
@@ -296,6 +323,9 @@ export function ActPill() {
         entering={FadeInDown.duration(220)}
         exiting={FadeOutDown.duration(180)}
         style={[styles.container, { bottom: bottom + 8, left: 16 + leading, right: 16 }]}>
+        {chatMode && chat.notice ? (
+          <Text accessibilityLiveRegion="polite" style={[styles.action, { color: colors.foreground }]}>{chat.notice}</Text>
+        ) : null}
         {chatMode && (chatNotice || chat.asked) ? (
           <Animated.View layout={LinearTransition}>
             <Glass radius={MESSAGE_RADIUS} style={{ maxWidth: width - 32 - leading }}>
@@ -337,13 +367,16 @@ export function ActPill() {
             </Glass>
           </Animated.View>
         ) : null}
-        {choices.length > 0 || offerLucid || (chatMode && chat.failed) ? (
+        {choices.length > 0 || offerLucid || (chatMode && (chat.failed || chat.blocked)) ? (
           <Animated.View layout={LinearTransition} style={styles.choices} pointerEvents="box-none">
             {choices.map((c, i) => (
               <Chip key={`${i}-${c.label}`} label={c.label} color={colors.foreground} onPress={() => choose(c.step)} />
             ))}
             {chatMode && chat.failed ? (
             <Chip label={chat.switchLabel} color={colors.foreground} onPress={chat.switchProvider} />
+          ) : null}
+          {chatMode && chat.blocked && chat.availability.canSend ? (
+            <Chip label="Retry" color={colors.foreground} onPress={chat.retry} />
           ) : null}
           {offerLucid && heard ? (
               <Chip label="Chat with Lucid instead" color={colors.foreground} onPress={askLucid} />
@@ -371,20 +404,22 @@ export function ActPill() {
             </View>
           </Glass>
           {/* Beside the pill rather than in it: switching mode isn't part of what the pill is doing. */}
-          <Glass radius={PILL_HEIGHT / 2}>
+          {(!trial || chatMode) ? <Glass radius={PILL_HEIGHT / 2}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={chatMode ? 'Switch to Fast mode' : 'Chat with Lucid instead'}
-              onPress={chatMode ? switchToFast : () => switchToChat()}
+              accessibilityLabel={chatMode && chat.sending ? 'Stop reply' : chatMode ? 'Switch to Fast mode' : 'Chat with Lucid instead'}
+              onPress={chatMode && chat.sending ? halt : chatMode ? switchToFast : () => switchToChat()}
               hitSlop={6}
               style={styles.round}>
-              {chatMode ? (
+              {chatMode && chat.sending ? (
+                <Square size={18} color={colors.foreground} fill={colors.foreground} />
+              ) : chatMode ? (
                 <Zap size={20} color={colors.foreground} strokeWidth={2} />
               ) : (
                 <MessageCircle size={20} color={colors.foreground} strokeWidth={2} />
               )}
             </Pressable>
-          </Glass>
+          </Glass> : null}
         </Animated.View>
       </Animated.View>
     </AboveSheets>

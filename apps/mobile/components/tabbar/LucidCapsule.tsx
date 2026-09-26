@@ -16,6 +16,7 @@ import GlassMaterial from './GlassMaterial';
 import { GlowOverlay } from './GlowOverlay';
 import { LucidMark } from './LucidMark';
 import { useEnvStore } from '@/stores/envStore';
+import { useActStore } from '@/stores/actStore';
 import { selectionTick } from './haptics';
 import {
   COLORS,
@@ -63,7 +64,10 @@ export function LucidCapsule({
   // would drop a touch already in flight (the very touch that's trying to stop the reply).
   const stopping = stopAction != null;
   // Set to Act, the same button opens the Act pill instead of the overlay, so it says so.
-  const act = useEnvStore((s) => s.voiceTarget === 'act');
+  const trial = useEnvStore((s) => s.autoHandoffTrial);
+  const savedTarget = useEnvStore((s) => s.voiceTarget);
+  const target = useActStore((s) => s.target);
+  const act = (trial ? target : savedTarget) === 'act';
   const stopRef = useRef(stopAction);
   useEffect(() => {
     stopRef.current = stopAction;
@@ -74,7 +78,12 @@ export function LucidCapsule({
     else onLucidPress();
   }, [onLucidPress]);
 
-  const { gesture, style, touchX, touchY, glowProgress } = useLucidButtonGestures(onPress);
+  const onLongPress = useCallback(() => {
+    if (stopRef.current) return;
+    if (!useEnvStore.getState().autoHandoffTrial) useEnvStore.getState().setVoiceTarget('ask');
+    useActStore.getState().chat();
+  }, []);
+  const { gesture, style, touchX, touchY, glowProgress } = useLucidButtonGestures(onPress, onLongPress);
 
   // Cross-fade rather than swap: the glyph changes under a thumb that may already be resting there,
   // and an instant flip reads as the Lucid button having done something strange. Slow enough to
@@ -89,8 +98,12 @@ export function LucidCapsule({
   return (
     <GestureDetector gesture={gesture}>
       <Animated.View
+        accessible
         accessibilityRole="button"
         accessibilityLabel={stopping ? 'Stop reply' : act ? 'Fast mode' : 'Chat with Lucid'}
+        accessibilityHint={stopping ? undefined : 'Long-press to chat directly with Lucid'}
+        accessibilityActions={[{ name: 'activate' }, { name: 'longpress', label: 'Chat with Lucid' }]}
+        onAccessibilityAction={(event) => event.nativeEvent.actionName === 'longpress' ? onLongPress() : onPress()}
         style={style}>
         <GlassMaterial borderRadius={LUCID_HALF} style={styles.lucid}>
           <View style={styles.lucidInner}>
@@ -126,7 +139,7 @@ export function LucidCapsule({
   );
 }
 
-function useLucidButtonGestures(onPress: () => void) {
+function useLucidButtonGestures(onPress: () => void, onLongPress: () => void) {
   const pressed = useSharedValue(0);
   const overflowX = useSharedValue(0);
   const overflowY = useSharedValue(0);
@@ -146,8 +159,19 @@ function useLucidButtonGestures(onPress: () => void) {
       .onFinalize(() => {
         pressed.set(withTiming(0, { duration: 150 }));
         glowProgress.set(withTiming(2, { duration: 300 }));
-        scheduleOnRN(selectionTick);
-        scheduleOnRN(onPress);
+      })
+      .onEnd((_event, success) => {
+        if (success) {
+          scheduleOnRN(selectionTick);
+          scheduleOnRN(onPress);
+        }
+      });
+    const longPress = Gesture.LongPress().minDuration(450)
+      .onEnd((_event, success) => {
+        if (success) {
+          scheduleOnRN(selectionTick);
+          scheduleOnRN(onLongPress);
+        }
       });
 
     const pan = Gesture.Pan()
@@ -169,8 +193,8 @@ function useLucidButtonGestures(onPress: () => void) {
         overflowY.set(withSpring(0, SPRING_BOUNCY));
       });
 
-    return Gesture.Simultaneous(tap, pan);
-  }, [pressed, overflowX, overflowY, touchX, touchY, glowProgress, onPress]);
+    return Gesture.Simultaneous(Gesture.Race(longPress, tap), pan);
+  }, [pressed, overflowX, overflowY, touchX, touchY, glowProgress, onPress, onLongPress]);
 
   const style = useAnimatedStyle(() =>
     liquidGlassTransform(

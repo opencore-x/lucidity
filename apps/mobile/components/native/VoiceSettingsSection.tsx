@@ -165,6 +165,8 @@ function StoredRow({
 export function VoiceSettingsSection({ accent }: { accent: string }) {
   const voiceMode = useEnvStore((s) => s.voiceMode);
   const setVoiceMode = useEnvStore((s) => s.setVoiceMode);
+  const trial = useEnvStore((s) => s.autoHandoffTrial);
+  const setTrial = useEnvStore((s) => s.setAutoHandoffTrial);
   const speechRate = useEnvStore((s) => s.speechRate);
   const setSpeechRate = useEnvStore((s) => s.setSpeechRate);
   const kokoroEnabled = useEnvStore((s) => s.kokoroEnabled);
@@ -230,6 +232,9 @@ export function VoiceSettingsSection({ accent }: { accent: string }) {
 
   return (
     <>
+      <Section title="Lucid button" footer={<Text>Start with Fast mode, then continue on your computer when more thinking is needed. Long-press for Chat. Turn this off to return to manual mode selection.</Text>}>
+        <Toggle label="Automatic handoff trial" isOn={trial} onIsOnChange={setTrial} />
+      </Section>
       <Section
         title="Dictation"
         footer={<Text>{TALK_FOOTER} Recognition stays on your iPhone.</Text>}>
