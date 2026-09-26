@@ -17,7 +17,8 @@
     "format": "prettier --write \"**/*.{ts,tsx,md}\"",
     "check-types": "turbo run check-types",
     "pack:npm": "node scripts/pack-npm.mjs",
-    "verify:npm": "node scripts/verify-npm.mjs"
+    "verify:npm": "node scripts/verify-npm.mjs",
+    "fastmode:log": "pnpm --silent --filter @lucidity/mcp-server exec tsx scripts/fastmode-log.ts"
   },
   "devDependencies": {
     "prettier": "^3.7.4",
