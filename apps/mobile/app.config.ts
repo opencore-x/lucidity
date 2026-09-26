@@ -118,8 +118,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // not bump it for JS, which is the whole point of shipping over the air. Marketing `version`
   // above is deliberately separate, since a release with no native change should not strand
   // updates for builds that could have taken them.
-  // Android speech adds Parakeet and Kokoro native modules; iOS keeps its own boundary below.
-  runtimeVersion: '4-android-device-speech',
+  // Android includes device speech and Firebase push registration; iOS keeps its boundary below.
+  runtimeVersion: '5-android-push-speech',
   ios: {
     // Watch pairing requires the native WatchCapture module. Keep OTA bundles
     // separate from older App Intent and iCloud/Journal binaries.
@@ -153,6 +153,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     },
   },
   android: {
+    // Public Firebase client configuration contains both the release and development package IDs.
+    googleServicesFile: './google-services.json',
     adaptiveIcon: {
       foregroundImage: './assets/images/adaptive-icon.png',
       monochromeImage: './assets/images/adaptive-icon.png',
