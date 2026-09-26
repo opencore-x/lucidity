@@ -1,0 +1,39 @@
+// Consume only the published native libraries: the SDK Kotlin facade is not used.
+// This avoids upgrading the entire Expo app to the SDK Kotlin / coroutine versions.
+// The published SDK and its matching headers form one pinned native ABI.
+configurations { speechSdkNative }
+dependencies {
+  speechSdkNative('audio.soniqo:speech:0.0.22@aar') { transitive = false }
+}
+def nativeSdk = layout.buildDirectory.dir('speech-sdk')
+def unpackSpeechSdk = tasks.register('unpackSpeechSdk', Copy) {
+  from { zipTree(configurations.speechSdkNative.singleFile) }
+  include 'jni/**'
+  into nativeSdk
+}
+android {
+  defaultConfig {
+    minSdkVersion Math.max(android.defaultConfig.minSdkVersion?.apiLevel ?: 24, 24)
+    ndk {
+      abiFilters(*((project.findProperty('reactNativeArchitectures') ?: 'arm64-v8a')
+        .split(',').findAll { it in ['arm64-v8a', 'x86_64'] }))
+    }
+    externalNativeBuild {
+      cmake {
+        arguments '-DANDROID_STL=c++_shared',
+          "-DSPEECH_SDK_DIR=${nativeSdk.get().asFile.absolutePath}"
+      }
+    }
+  }
+  externalNativeBuild {
+    cmake {
+      path new File(project.ext.speechBridgeDir, 'src/main/cpp/CMakeLists.txt')
+      version '3.22.1'
+    }
+  }
+}
+tasks.configureEach { task ->
+  if (task.name == 'preBuild' || task.name.startsWith('configureCMake')) {
+    task.dependsOn(unpackSpeechSdk)
+  }
+}

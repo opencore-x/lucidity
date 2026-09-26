@@ -1,7 +1,8 @@
 import * as React from 'react';
-import { InteractionManager } from 'react-native';
+import { AppState, InteractionManager, Platform } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
-import { resolveSttEngine } from '@/lib/voice/stt';
+import { useAndroidVoiceModels } from '@/lib/voice/androidVoiceModels';
+import { ANDROID_PARAKEET_MODEL_ID, resolveSttEngine } from '@/lib/voice/stt';
 import { spokenVocabulary } from '@/lib/voice/vocab';
 import { useEnvStore } from '@/stores/envStore';
 import type { SttEngine } from '@/lib/voice/types';
@@ -87,6 +88,7 @@ export function useVoiceInput(opts: {
   endAfterPauseMs?: number;
 }): VoiceInput {
   const { enabled, onFinal, onRecordingStart, rollOverAtCap = false, endAfterPauseMs } = opts;
+  const androidModels = useAndroidVoiceModels();
   const sttModelId = useEnvStore((s) => s.sttModelId);
   const resolvedEngine = React.useMemo(() => resolveSttEngine(sttModelId), [sttModelId]);
   // The engine we'll actually use. Starts as the selected one, but falls back to Apple if that
@@ -154,6 +156,13 @@ export function useVoiceInput(opts: {
       if (okSelected) {
         setEngine(resolvedEngine);
         setSupported(true);
+        setError(null);
+        return;
+      }
+      if (Platform.OS === 'android' && resolvedEngine.id === ANDROID_PARAKEET_MODEL_ID) {
+        setEngine(resolvedEngine);
+        setSupported(false);
+        setError('Download Parakeet in Voice settings, or select system recognition.');
         return;
       }
       // Selected model missing/unavailable → fall back to the built-in Apple recognizer.
@@ -166,7 +175,7 @@ export function useVoiceInput(opts: {
     return () => {
       alive = false;
     };
-  }, [resolvedEngine]);
+  }, [resolvedEngine, androidModels.revision]);
 
   const clearTimers = React.useCallback(() => {
     if (maxTimer.current) clearTimeout(maxTimer.current);
@@ -215,7 +224,7 @@ export function useVoiceInput(opts: {
       if (!available) {
         finish();
         setError(
-          'Voice recognition is not ready — download a model in Settings, or switch to Apple.'
+          'Voice recognition is not ready. Download a model in Settings, or select system recognition.'
         );
         return;
       }
@@ -270,7 +279,8 @@ export function useVoiceInput(opts: {
           // capture quietly — surfacing it as an alert while you're holding the mic is only noise.
           // Actionable, pre-flight problems (permission off, model missing) still alert above.
           finish();
-          if (__DEV__) console.warn('[voice] capture error (ignored):', m);
+          if (engine.id === ANDROID_PARAKEET_MODEL_ID) setError(m);
+          if (__DEV__) console.warn('[voice] capture error:', m);
         },
       });
       // Only now is the mic tap actually installed. Flipping `recording` at the top of this
@@ -385,6 +395,17 @@ export function useVoiceInput(opts: {
   const closeSession = React.useCallback(() => {
     setOpen(false);
     cancel();
+  }, [cancel]);
+
+  React.useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') {
+        setOpen(false);
+        cancel();
+      }
+    });
+    return () => subscription.remove();
   }, [cancel]);
 
   // Voice mode switched off in Settings → tear the whole session down, not just the capture. The

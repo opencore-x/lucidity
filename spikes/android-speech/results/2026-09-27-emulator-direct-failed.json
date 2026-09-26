@@ -1,0 +1,91 @@
+{
+  "status": "failed",
+  "sdk": "audio.soniqo:speech:0.0.22",
+  "sttModel": "PARAKEET_EOU",
+  "backend": "ONNX CPU",
+  "device": "sdk_gphone64_arm64",
+  "fingerprint": "google/sdk_gphone64_arm64/emu64a:16/BE4B.251210.005/14574095:user/release-keys",
+  "api": 36,
+  "abis": [
+    "arm64-v8a"
+  ],
+  "emulator": true,
+  "timestamp": 1790447695054,
+  "checks": [
+    {
+      "elapsedMs": 373,
+      "name": "eou-direct-load",
+      "pssKb": 263521
+    },
+    {
+      "text": "the meeting starts at nine tomorrow morning and the budget review comes first",
+      "partials": [
+        "the meeting",
+        "the meeting starts",
+        "the meeting starts at n",
+        "the meeting starts at nine to",
+        "the meeting starts at nine tomorrow mor",
+        "the meeting starts at nine tomorrow morning",
+        "the meeting starts at nine tomorrow morning and",
+        "the meeting starts at nine tomorrow morning and the budget",
+        "the meeting starts at nine tomorrow morning and the budget rev",
+        "the meeting starts at nine tomorrow morning and the budget review com"
+      ],
+      "elapsedMs": 4779,
+      "name": "eou-direct-1",
+      "pssKb": 250492
+    },
+    {
+      "text": "the meeting starts at nine tomorrow morning and the budget review comes first",
+      "partials": [
+        "the meeting",
+        "the meeting starts",
+        "the meeting starts at n",
+        "the meeting starts at nine to",
+        "the meeting starts at nine tomorrow mor",
+        "the meeting starts at nine tomorrow morning",
+        "the meeting starts at nine tomorrow morning and",
+        "the meeting starts at nine tomorrow morning and the budget",
+        "the meeting starts at nine tomorrow morning and the budget rev",
+        "the meeting starts at nine tomorrow morning and the budget review com"
+      ],
+      "elapsedMs": 4709,
+      "name": "eou-direct-2",
+      "pssKb": 248539
+    },
+    {
+      "text": "the meeting starts at nine tomorrow morning the budget review comes first",
+      "name": "eou-delayed-start",
+      "pssKb": 249011
+    }
+  ],
+  "directOnly": true,
+  "modelFiles": [
+    {
+      "file": "parakeet-eou-encoder.onnx",
+      "bytes": 131741896,
+      "sha256": "fcd0452f27a49d266a7b13a048f603798c66afe453838cd1ac685b30c1bae55c"
+    },
+    {
+      "file": "parakeet-eou-decoder.onnx",
+      "bytes": 15757826,
+      "sha256": "205cd7d44b5320f81d82dd6683e49e05ba4d72e0564151eb21a86e172f69f488"
+    },
+    {
+      "file": "parakeet-eou-joint.onnx",
+      "bytes": 5589132,
+      "sha256": "6fb4b7674c2988ff8a4aa9c9181c6f06990d318a828e9696c4619505d2c08457"
+    },
+    {
+      "file": "vocab.json",
+      "bytes": 17437,
+      "sha256": "83fd42ad33dae1bd3ceee6c0bb6c625f314cf0b2dc8430be441ac1e2643d5c36"
+    },
+    {
+      "file": "config.json",
+      "bytes": 524,
+      "sha256": "db0d95f8575e6610f4f524c87d647d5bcd5a868ed5102044e5ccdf4352d5da4b"
+    }
+  ],
+  "error": "java.lang.IllegalStateException: Leading silence mismatch: the meeting starts at nine tomorrow morning the budget review comes first\n\tat my.lucidity.speechprobe.ProbeActivity$runProbe$1.invokeSuspend(ProbeActivity.kt:180)\n\tat kotlin.coroutines.jvm.internal.BaseContinuationImpl.resumeWith(ContinuationImpl.kt:34)\n\tat kotlinx.coroutines.DispatchedTask.run(DispatchedTask.kt:100)\n\tat kotlinx.coroutines.scheduling.CoroutineScheduler.runSafely(CoroutineScheduler.kt:586)\n\tat kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.executeTask(CoroutineScheduler.kt:807)\n\tat kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.runWorker(CoroutineScheduler.kt:717)\n\tat kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.run(CoroutineScheduler.kt:704)\n"
+}

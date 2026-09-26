@@ -1,0 +1,41 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "parakeet-loaded"
+    },
+    {
+      "name": "microphone-abort"
+    },
+    {
+      "name": "microphone-stop",
+      "text": "",
+      "events": [
+        {
+          "sessionId": 9002,
+          "text": ""
+        }
+      ]
+    },
+    {
+      "name": "kokoro-loaded",
+      "ms": 0
+    },
+    {
+      "name": "kokoro-1",
+      "elapsedMs": 1133,
+      "samples": 51483,
+      "sampleRate": 24000,
+      "rms": 0.05409766543575467,
+      "peak": 0.3112850785255432
+    },
+    {
+      "name": "kokoro-2",
+      "elapsedMs": 829,
+      "samples": 51484,
+      "sampleRate": 24000,
+      "rms": 0.05422751935405289,
+      "peak": 0.3117099404335022
+    }
+  ]
+}

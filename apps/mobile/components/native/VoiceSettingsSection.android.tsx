@@ -16,27 +16,26 @@ import { SfIcon } from '@/lib/icons/sfToLucide';
 import { ANDROID_ACCENT, SURFACES } from '@/lib/androidTheme';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useEnvStore } from '@/stores/envStore';
+import { useKokoroStatus } from '@/lib/voice/tts/kokoroBridge';
+import { ANDROID_PARAKEET_MODEL_ID } from '@/lib/voice/stt';
+import {
+  useAndroidVoiceModels,
+  installAndroidVoiceModel,
+  cancelAndroidVoiceDownload,
+  removeAndroidVoiceModel,
+  refreshAndroidVoiceModels,
+} from '@/lib/voice/androidVoiceModels';
 import { useVoicePreview } from '@/hooks/useVoicePreview';
 // Copy and derivations are shared with the iOS file, see voiceSettings.ts.
 import {
   rateTag,
   rateValue,
-  ANDROID_ENGINE_LABEL,
   ANDROID_RECOGNITION_FOOTER,
   ANDROID_TTS_SETTINGS_PATH,
   ANDROID_VOICE_FOOTER,
-  ANDROID_VOICE_VALUE,
   SPOKEN_REPLIES_FOOTER,
   TALK_FOOTER,
 } from './voiceSettings';
-
-/**
- * Android uses the phone's speech recognition and text-to-speech engines, so it needs no
- * download management. The rows follow the iOS screen (setting on the left, current value on
- * the right) so the two read the same, and the voice itself is chosen in Android's own
- * text-to-speech settings, which the Voice row opens. The shared accent prop is replaced by the
- * Android palette below.
- */
 
 const SPEEDS = [
   { id: 'slow', label: 'Slow' },
@@ -133,19 +132,28 @@ function ValueRow({
  * full-width row inside it is measuring against itself. The anchor sits at the value's end of the
  * row so the menu opens under the value.
  */
-function SpeedRow({
+function ChoiceRow({
+  label,
+  choices,
   value,
   onChange,
   scheme,
 }: {
+  label: string;
+  choices: { id: string; label: string }[];
   value: string;
   onChange: (v: string) => void;
   scheme: Scheme;
 }) {
   const menuRef = React.useRef<MenuComponentRef>(null);
   const actions = React.useMemo<MenuAction[]>(
-    () => SPEEDS.map((o) => ({ id: o.id, title: o.label, state: o.id === value ? 'on' : 'off' })),
-    [value]
+    () =>
+      choices.map((o) => ({
+        id: o.id,
+        title: o.label,
+        state: o.id === value ? 'on' : 'off',
+      })),
+    [value, choices]
   );
   return (
     <View>
@@ -158,8 +166,8 @@ function SpeedRow({
         <View style={styles.menuAnchorDot} />
       </MenuView>
       <ValueRow
-        label="Speaking speed"
-        value={SPEEDS.find((o) => o.id === value)?.label ?? 'Normal'}
+        label={label}
+        value={choices.find((o) => o.id === value)?.label ?? value}
         icon="chevron.down"
         onPress={() => menuRef.current?.show()}
         scheme={scheme}
@@ -175,23 +183,100 @@ function openTtsSettings() {
   );
 }
 
+const RECOGNIZERS = [
+  { id: 'system', label: 'System' },
+  { id: ANDROID_PARAKEET_MODEL_ID, label: 'Parakeet · experimental' },
+];
+const REPLY_ENGINES = [
+  { id: 'system', label: 'System' },
+  { id: 'kokoro', label: 'Kokoro · offline' },
+];
+const VOICES = ['heart', 'river', 'sarah', 'adam', 'michael', 'santa'].map((id) => ({
+  id,
+  label: id[0]!.toUpperCase() + id.slice(1),
+}));
+
 export function VoiceSettingsSection(_props: { accent: string }) {
   const { colorScheme } = useColorScheme();
   const scheme: Scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const s = SURFACES[scheme];
   const accent = ANDROID_ACCENT[scheme];
-
   const preview = useVoicePreview();
+  const models = useAndroidVoiceModels();
+  const kokoro = useKokoroStatus();
   const voiceMode = useEnvStore((st) => st.voiceMode);
   const setVoiceMode = useEnvStore((st) => st.setVoiceMode);
   const speechRate = useEnvStore((st) => st.speechRate);
   const setSpeechRate = useEnvStore((st) => st.setSpeechRate);
+  const sttModelId = useEnvStore((st) => st.sttModelId);
+  const setSttModelId = useEnvStore((st) => st.setSttModelId);
+  const enabled = useEnvStore((st) => st.androidKokoroEnabled);
+  const setEnabled = useEnvStore((st) => st.setAndroidKokoroEnabled);
+  const voice = useEnvStore((st) => st.kokoroVoice);
+  const setVoice = useEnvStore((st) => st.setKokoroVoice);
+  React.useEffect(() => {
+    void refreshAndroidVoiceModels();
+  }, []);
+
+  const downloadRow = (kind: 'parakeet' | 'kokoro', size: string) => {
+    const model = models[kind];
+    const title = kind === 'kokoro' ? 'Kokoro' : 'Parakeet';
+    if (!models.checked)
+      return <ValueRow label={title} value="Checking download…" scheme={scheme} />;
+    if (model.busy && model.progress < 0)
+      return <ValueRow label={title} value="Removing…" scheme={scheme} />;
+    if (model.busy)
+      return (
+        <ValueRow
+          label={`${title} · ${Math.round(model.progress * 100)}%`}
+          value="Cancel"
+          scheme={scheme}
+          onPress={() => void cancelAndroidVoiceDownload(kind)}
+        />
+      );
+    if (model.installed)
+      return (
+        <ValueRow
+          label={`${title} downloaded`}
+          value="Remove"
+          scheme={scheme}
+          onPress={() => {
+            preview.stop();
+            if (kind === 'kokoro') setEnabled(false);
+            else if (sttModelId === ANDROID_PARAKEET_MODEL_ID) setSttModelId(null);
+            // Let the provider unmount before deleting its local assets.
+            setTimeout(() => void removeAndroidVoiceModel(kind), 0);
+          }}
+        />
+      );
+    return (
+      <ValueRow
+        label={`Download ${title}`}
+        value={size}
+        scheme={scheme}
+        onPress={() => void installAndroidVoiceModel(kind)}
+      />
+    );
+  };
+  const recognitionFooter =
+    sttModelId === ANDROID_PARAKEET_MODEL_ID
+      ? models.parakeet.installed
+        ? 'Experimental English dictation, processed on this device. Parakeet may miss words after pauses; check the transcript.'
+        : 'Download Parakeet before using the microphone. Experimental English dictation, processed on this device; it may miss words after pauses.'
+      : ANDROID_RECOGNITION_FOOTER;
+  const replyStatus = enabled
+    ? !models.kokoro.installed
+      ? 'Download Kokoro to use this voice. Using the system voice for now.'
+      : kokoro.isReady
+        ? 'Kokoro is ready for offline speech.'
+        : `${kokoro.error ?? 'Kokoro is preparing.'} Using the system voice until it is ready.`
+    : ANDROID_VOICE_FOOTER;
 
   return (
     <>
       <Group
         title="Dictation"
-        footer={`${TALK_FOOTER} ${ANDROID_RECOGNITION_FOOTER}`}
+        footer={`${TALK_FOOTER} ${recognitionFooter}${models.parakeet.error ? ` ${models.parakeet.error}` : ''}`}
         scheme={scheme}>
         <Row>
           <Text style={[styles.rowLabel, styles.rowText, { color: s.foreground }]}>
@@ -205,21 +290,53 @@ export function VoiceSettingsSection(_props: { accent: string }) {
             thumbColor={voiceMode ? s.card : s.background}
           />
         </Row>
-        <ValueRow label="Recognition" value={ANDROID_ENGINE_LABEL} scheme={scheme} />
-      </Group>
-
-      <Group
-        title="Spoken replies"
-        footer={`${SPOKEN_REPLIES_FOOTER} ${ANDROID_VOICE_FOOTER}`}
-        scheme={scheme}>
-        <ValueRow
-          label="Voice"
-          value={ANDROID_VOICE_VALUE}
-          icon="arrow.up.right"
-          onPress={openTtsSettings}
+        <ChoiceRow
+          label="Recognition"
+          value={sttModelId === ANDROID_PARAKEET_MODEL_ID ? sttModelId : 'system'}
+          choices={RECOGNIZERS}
+          onChange={(id) => setSttModelId(id === 'system' ? null : id)}
           scheme={scheme}
         />
-        <SpeedRow
+        {downloadRow('parakeet', '153 MB')}
+      </Group>
+      <Group
+        title="Spoken replies"
+        footer={`${SPOKEN_REPLIES_FOOTER} ${replyStatus}${models.kokoro.error ? ` ${models.kokoro.error}` : ''}`}
+        scheme={scheme}>
+        <ChoiceRow
+          label="Reply voice"
+          value={enabled ? 'kokoro' : 'system'}
+          choices={REPLY_ENGINES}
+          onChange={(id) => {
+            preview.stop();
+            setEnabled(id === 'kokoro');
+          }}
+          scheme={scheme}
+        />
+        {enabled ? (
+          <ChoiceRow
+            label="Voice"
+            value={voice}
+            choices={VOICES}
+            onChange={(id) => {
+              preview.stop();
+              setVoice(id);
+            }}
+            scheme={scheme}
+          />
+        ) : (
+          <ValueRow
+            label="System voice"
+            value="Android settings"
+            icon="arrow.up.right"
+            onPress={openTtsSettings}
+            scheme={scheme}
+          />
+        )}
+        {downloadRow('kokoro', '354 MB')}
+        <ChoiceRow
+          label="Speaking speed"
+          choices={SPEEDS}
           value={rateTag(speechRate)}
           onChange={(v) => {
             preview.stop();
@@ -253,7 +370,12 @@ const styles = StyleSheet.create({
   },
   card: { marginHorizontal: 16, borderRadius: 22, overflow: 'hidden' },
   separator: { height: StyleSheet.hairlineWidth, marginLeft: 16 },
-  groupFooter: { fontSize: 13, marginHorizontal: 24, marginTop: 10, lineHeight: 19 },
+  groupFooter: {
+    fontSize: 13,
+    marginHorizontal: 24,
+    marginTop: 10,
+    lineHeight: 19,
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -265,6 +387,12 @@ const styles = StyleSheet.create({
   rowText: { flex: 1, gap: 1 },
   rowLabel: { fontSize: 16 },
   rowValue: { fontSize: 16, flexShrink: 1 },
-  menuAnchor: { position: 'absolute', right: 16, bottom: 0, width: 1, height: 1 },
+  menuAnchor: {
+    position: 'absolute',
+    right: 16,
+    bottom: 0,
+    width: 1,
+    height: 1,
+  },
   menuAnchorDot: { width: 1, height: 1 },
 });

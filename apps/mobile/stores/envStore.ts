@@ -61,6 +61,8 @@ interface EnvState {
    *  the user downloads Kokoro (~300 MB, once). Gates mounting/downloading so we never pull the
    *  model unprompted. */
   kokoroEnabled: boolean;
+  /** Android opt-in is independent from restored iOS preferences. */
+  androidKokoroEnabled: boolean;
   /** Selected Kokoro en_us voice (heart/river/sarah/adam/michael/santa). */
   kokoroVoice: string;
   /** Selected downloadable on-device STT model id (#295/#296), or null for the Apple default. */
@@ -75,6 +77,7 @@ interface EnvState {
   setVoiceHintSeen: (voiceHintSeen: boolean) => void;
   setSlowVoiceNudgeSeen: (slowVoiceNudgeSeen: boolean) => void;
   setSpeechRate: (speechRate: number) => void;
+  setAndroidKokoroEnabled: (enabled: boolean) => void;
   setKokoroEnabled: (kokoroEnabled: boolean) => void;
   setKokoroVoice: (kokoroVoice: string) => void;
   setSttModelId: (sttModelId: string | null) => void;
@@ -107,6 +110,7 @@ export const useEnvStore = create<EnvState>()(
       slowVoiceNudgeSeen: false,
       speechRate: 0.5,
       kokoroEnabled: false,
+      androidKokoroEnabled: false,
       kokoroVoice: 'heart',
       sttModelId: null,
       voiceTarget: 'ask',
@@ -115,6 +119,7 @@ export const useEnvStore = create<EnvState>()(
       setVoiceHintSeen: (voiceHintSeen) => set({ voiceHintSeen }),
       setSlowVoiceNudgeSeen: (slowVoiceNudgeSeen) => set({ slowVoiceNudgeSeen }),
       setSpeechRate: (speechRate) => set({ speechRate }),
+      setAndroidKokoroEnabled: (androidKokoroEnabled) => set({ androidKokoroEnabled }),
       setKokoroEnabled: (kokoroEnabled) => set({ kokoroEnabled }),
       setKokoroVoice: (kokoroVoice) => set({ kokoroVoice }),
       setSttModelId: (sttModelId) => set({ sttModelId }),
@@ -139,7 +144,10 @@ export const useEnvStore = create<EnvState>()(
         let state = persisted as Partial<EnvState> | undefined;
         if (!state) return state;
         if (version < 1) {
-          state = { ...state, defaultWorkspaceMode: 'in-place' as WorkspaceMode };
+          state = {
+            ...state,
+            defaultWorkspaceMode: 'in-place' as WorkspaceMode,
+          };
         }
         if (version < 2) {
           // v1 → v2: the API-environment switch and the room-follows-environment toggle
@@ -161,6 +169,7 @@ export const useEnvStore = create<EnvState>()(
         slowVoiceNudgeSeen: state.slowVoiceNudgeSeen,
         speechRate: state.speechRate,
         kokoroEnabled: state.kokoroEnabled,
+        androidKokoroEnabled: state.androidKokoroEnabled,
         kokoroVoice: state.kokoroVoice,
         sttModelId: state.sttModelId,
         voiceTarget: state.voiceTarget,
