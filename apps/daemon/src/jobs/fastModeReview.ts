@@ -24,7 +24,8 @@ const TIMEOUT_MS = 10 * 60_000;
 /** Every task this files starts with this, which is how open ones are found again. */
 export const TASK_PREFIX = 'Fast mode: ';
 /** Outcomes that mean Fast mode didn't simply do what was asked. */
-const PROBLEMS = new Set(['failed', 'unclear', 'clarify', 'undone', 'handed_to_chat', 'lucid']);
+const PROBLEMS = new Set(['failed', 'unclear', 'undone', 'blocked', 'incomplete']);
+const DAY_MS = 24 * 60 * 60_000;
 
 export interface FastModeReviewState {
   load(): { since: string | null; keys: Record<string, string> };
@@ -40,10 +41,12 @@ const SYSTEM_PROMPT = `You review how Fast mode, the quick voice actions of the 
 You get a summary line, then what was said, grouped by sentence. Each group starts with when, the screen, and whether a task was open. Each row says what was heard, who read it (the phone, with the rule that read it such as taskEdit:comment or resolveLocalCommand:open, or Jev with its answers and their confidences), what it did and to what, the outcome, the time taken, the reply, and which earlier question it answers.
 
 Look for, in order of value:
-1. Instructions that did the wrong thing or nothing: failed, unclear, clarify, undone, handed_to_chat, or said again within a minute.
+1. Instructions that did the wrong thing or nothing: failed, unclear, undone, blocked, incomplete, or said again within a minute. A clarification can be the correct response to ambiguity.
 2. Sentences Jev read that have a fixed shape the phone could read itself.
 3. Speech-recognition mistakes, especially names of projects, milestones and organizations.
 4. Slow turns.
+
+The automatic handoff trial starts new interactions in Fast mode and transfers explicit lucid results to the computer agent. Chat rows marked handoff:auto:v1 or handoff:manual:v1 share the original turnId and name the source Fast row in replyTo. Their ms is time from the original request to the agent result; target names the provider. chat:followup:v1 rows answer the previous chat row. A successful handoff is expected behavior, not a defect. answered means a reply arrived, not that the task was verified complete. Look for repeated requests, missing screen/task context, duplicate actions, unnecessary transfers, blocked computers, cancellations and unsuccessful agent replies. Quote the evidence and distinguish a suspected failure from a confirmed one; Undo alone does not establish a wrong task match. Never change task status merely to reopen a closed task sheet. Propose at most one or two changes for the next day's trial when evidence is small.
 
 You may read the repository to make each change exact: the file, the function, and what to add. Phone rules live in packages/shared/src/commandLocal.ts and are carried out in apps/mobile/hooks/useActCommands.ts; Jev's side is packages/decisions/src/command.ts and apps/api/src/routes/commands.ts; docs/fast-mode.md lists what is understood today. Never modify anything.
 
@@ -66,13 +69,16 @@ export async function runFastModeReview(deps: {
   // First run: the last day, so it starts with something rather than two weeks at once.
   const since = saved.since ?? new Date(now.getTime() - 24 * 3600_000).toISOString();
   const { events } = await deps.api.request<{ events: CommandEvent[] }>(
-    `/api/command-events?${new URLSearchParams({ since, limit: '500' })}`,
+    `/api/command-events?${new URLSearchParams({ updated_since: since, limit: '500' })}`,
   );
   const fast = events.filter((e) => e.mode === 'fast');
   const sentences = new Set(fast.map((e) => e.turnId ?? e.id)).size;
-  const problems = fast.filter((e) => PROBLEMS.has(e.outcome)).length;
+  const trial = events.filter((e) => e.mode === 'chat' && /^(handoff:|chat:.*:v1)/.test(e.rule ?? ''));
+  const problems = [...fast, ...trial].filter((e) => PROBLEMS.has(e.outcome)).length;
+  // Even a small trial gets a next-day review; a quiet day still costs nothing.
+  const dailyReview = events.length > 0 && now.getTime() - Date.parse(events[0]!.updatedAt ?? events[0]!.createdAt) >= DAY_MS;
   // Not enough yet: the cursor stays put, so these sentences count toward the next check.
-  if (sentences < MIN_SENTENCES && problems < MIN_PROBLEMS)
+  if (sentences < MIN_SENTENCES && problems < MIN_PROBLEMS && !dailyReview)
     return {
       text: `Waiting for more: ${sentences} sentence(s) and ${problems} problem(s) since ${since}. A review runs at ${MIN_SENTENCES} sentences or ${MIN_PROBLEMS} problems.`,
     };
@@ -127,7 +133,7 @@ export async function runFastModeReview(deps: {
     created.push(`- ${title}`);
   }
   const last = events[events.length - 1];
-  deps.state.save({ since: last ? laterThan(last.createdAt) : now.toISOString(), keys });
+  deps.state.save({ since: last ? laterThan(last.updatedAt ?? last.createdAt) : now.toISOString(), keys });
 
   const where = home ? 'in Lucidity' : 'in the Inbox (no project called Lucidity)';
   return {

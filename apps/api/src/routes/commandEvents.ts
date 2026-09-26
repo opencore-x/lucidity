@@ -38,7 +38,7 @@ export function createCommandEventRouter() {
     const parsed = UpdateCommandEventSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
     const updated = await db.update(commandEvents)
-      .set({ outcome: parsed.data.outcome, detail: parsed.data.detail, updatedAt: new Date() })
+      .set({ ...parsed.data, updatedAt: new Date() })
       .where(and(eq(commandEvents.id, c.req.param('id')), eq(commandEvents.userId, user.id)))
       .returning({ id: commandEvents.id });
     return updated.length ? c.json({ updated: true }) : c.json({ error: 'Not found' }, 404);
@@ -47,14 +47,17 @@ export function createCommandEventRouter() {
   router.get('/', async (c) => {
     const user = await getCurrentUser(c);
     const since = c.req.query('since');
+    const updatedSince = c.req.query('updated_since');
     const limit = Math.min(Math.max(parseInt(c.req.query('limit') || '200', 10) || 200, 1), 500);
     const sinceDate = since ? new Date(since) : undefined;
+    const updatedDate = updatedSince ? new Date(updatedSince) : undefined;
     const events = await db.select().from(commandEvents)
       .where(and(
         eq(commandEvents.userId, user.id),
         ...(sinceDate && !Number.isNaN(sinceDate.getTime()) ? [gte(commandEvents.createdAt, sinceDate)] : []),
+        ...(updatedDate && !Number.isNaN(updatedDate.getTime()) ? [gte(commandEvents.updatedAt, updatedDate)] : []),
       ))
-      .orderBy(asc(commandEvents.createdAt))
+      .orderBy(asc(updatedSince ? commandEvents.updatedAt : commandEvents.createdAt), asc(commandEvents.id))
       .limit(limit);
     return c.json({ events });
   });
