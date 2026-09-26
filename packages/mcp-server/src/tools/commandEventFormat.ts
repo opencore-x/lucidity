@@ -103,6 +103,6 @@ export function summarizeCommandEvents(events: CommandEvent[]): string {
     fast.length ? `phone read ${phone} of ${fast.length} Fast mode rows (${Math.round((phone / fast.length) * 100)}%)` : '',
     jevMs.length ? `Jev median ${jevMs[Math.floor(jevMs.length / 2)]}ms, slowest ${jevMs.at(-1)}ms` : '',
     handoffs.length ? `handoffs ${handoffs.length} (${handoffs.filter((e) => e.rule === 'handoff:auto:v1').length} automatic), ${answered.length} agent replies received (completion not verified)${elapsed.length ? `, median ${elapsed[Math.floor(elapsed.length / 2)]}ms from original request` : ''}` : '',
-    outcomes.size ? `not done: ${[...outcomes].map(([o, n]) => `${o} ${n}`).join(', ')}` : 'every row done',
+    outcomes.size ? `not done: ${[...outcomes].map(([o, n]) => `${o} ${n}`).join(', ')}` : 'no failures or pending replies recorded',
   ].filter(Boolean).join('; ') + '.';
 }

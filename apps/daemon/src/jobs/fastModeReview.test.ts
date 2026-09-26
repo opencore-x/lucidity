@@ -9,13 +9,20 @@ const event = (n: number, outcome = 'done', extra: Record<string, unknown> = {})
   outcome, detail: null, createdAt: at(n), turnId: `01a0dd00-0000-7000-9000-${String(n).padStart(12, '0')}`, step: 0, ...extra,
 });
 
-function fakes(events: unknown[], reply: string, filed: unknown[] = []) {
+function fakes(events: unknown[], reply: string, filed: unknown[] = [], filterWindow = false) {
   const requests: { endpoint: string; method: string; body?: Record<string, unknown> }[] = [];
   const api = {
     async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
       const method = options.method ?? 'GET';
       requests.push({ endpoint, method, body: options.body ? JSON.parse(String(options.body)) : undefined });
-      if (endpoint.startsWith('/api/command-events')) return { events } as T;
+      if (endpoint.startsWith('/api/command-events')) {
+        const since = new URL(endpoint, 'http://localhost').searchParams.get('updated_since');
+        const rows = filterWindow && since ? events.filter((event) => {
+          const row = event as { createdAt: string; updatedAt?: string };
+          return Date.parse(row.updatedAt ?? row.createdAt) >= Date.parse(since);
+        }) : events;
+        return { events: rows } as T;
+      }
       if (endpoint === '/api/projects') return [{ id: 'p-lucidity', name: 'Lucidity' }, { id: 'p-other', name: 'Other' }] as T;
       if (endpoint.startsWith('/api/tasks?')) return { tasks: filed } as T;
       if (endpoint === '/api/tasks' && method === 'POST') return { id: `t-${requests.length}` } as T;
@@ -47,7 +54,7 @@ test('a quiet stretch costs no model call and keeps its place for the next check
   const result = await runFastModeReview({ ...f, repoRoot: null, now: () => new Date(at(30)) });
   assert.match(result.text, /Waiting for more: 2 sentence\(s\) and 1 problem\(s\)/);
   assert.equal(f.inputs.length, 0);
-  assert.equal(f.saved().since, null, 'the cursor does not move');
+  assert.equal(f.saved().since, '2026-09-25T10:30:00.000Z', 'the initial window is retained without skipping its rows');
 });
 
 test('enough sentences: proposals become tasks in Lucidity, and the repository is read only', async () => {
@@ -91,7 +98,7 @@ test('the reply is read defensively', () => {
 });
 
 test('a small sample is reviewed the next day without treating a transfer as a failure', async () => {
-  const f = fakes([event(1, 'handed_to_chat')], '{"summary":"No change needed.","proposals":[]}');
+  const f = fakes([event(1, 'handed_to_chat')], '{"summary":"No change needed.","proposals":[]}', [], true);
   const early = await runFastModeReview({ ...f, repoRoot: null, now: () => new Date(at(30)) });
   assert.match(early.text, /1 sentence\(s\) and 0 problem\(s\)/);
   await runFastModeReview({ ...f, repoRoot: null, now: () => new Date('2026-09-27T10:02:00Z') });
