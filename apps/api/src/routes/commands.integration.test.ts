@@ -105,6 +105,15 @@ describe('Jev commands against real migrations', { skip: !hasDb && 'set TEST_DAT
     assert.equal(res.body.reply, 'Due today: “Call the dentist”.');
   });
 
+  test('"how many" is answered with a count of the whole set, then the first few', async () => {
+    script = () => ({ action: 'list', scope: 'inbox' });
+    const res = await as(app, ALICE)('POST', '/api/commands', { text: 'How many tasks do I have in my inbox?', ...now() });
+    assert.equal(res.body.reply, 'One task open in your Inbox: “Call the dentist”.');
+    script = () => ({ action: 'list', scope: 'overdue' });
+    const none = await as(app, ALICE)('POST', '/api/commands', { text: 'how many tasks are overdue', ...now() });
+    assert.equal(none.body.reply, 'Nothing is overdue.');
+  });
+
   test('several instructions hand back the clauses still to run', async () => {
     script = (st) => ({ split: st.clauses ? 'split' : undefined, action: 'navigate', destination: 'dest_4' });
     const res = await as(app, ALICE)('POST', '/api/commands', { text: 'go to projects and then open the first task', ...now() });
