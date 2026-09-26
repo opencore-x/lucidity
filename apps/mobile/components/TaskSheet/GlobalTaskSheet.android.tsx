@@ -34,6 +34,7 @@ import {
 } from '@/hooks/useTasks';
 import { useUndoableDeleteTask } from '@/hooks/useUndoableDeleteTask';
 import { useComments, useCreateComment, useUndoableDeleteComment } from '@/hooks/useComments';
+import { useTaskActivity } from '@/hooks/useTaskActivity';
 import { patchTasks, snapshotTasks, restoreTasks } from '@/hooks/taskCache';
 import { canEditSheetTask, taskListConfirmsRemoval } from '@/lib/taskSheet';
 import { HOST_SEED } from '@/lib/androidTheme';
@@ -138,6 +139,7 @@ function TaskDetails({
   const assignees = useAssigneeOptions(project);
   const milestones = useMilestones(task.projectId);
   const comments = useComments(task.id);
+  const activity = useTaskActivity(task.id);
   const me = useMe();
   const update = useUpdateTask();
   const toggle = useToggleTask();
@@ -200,6 +202,7 @@ function TaskDetails({
         list.refetch(),
         projects.refetch(),
         comments.refetch(),
+        activity.refetch(),
         ...(task.projectId ? [milestones.refetch(), assignees.refetch()] : []),
       ]);
       if (results.flat().some((result) => result.isError))
@@ -251,12 +254,23 @@ function TaskDetails({
         assignees={assignees.assignees}
         milestones={milestones.data ?? []}
         comments={comments.data ?? []}
+        activity={{
+          events: activity.data?.pages.flatMap((page) => page.events) ?? [],
+          loading: activity.isPending,
+          offline: activity.fetchStatus === 'paused',
+          error: activity.isError,
+          hasMore: activity.hasNextPage,
+          loadingMore: activity.isFetchingNextPage,
+          onLoadMore: () => { if (!activity.isFetching) void activity.fetchNextPage(); },
+          onRetry: () => void activity.refetch(),
+        }}
         currentUserId={me.data?.id}
         dark={colorScheme === 'dark'}
         canEdit={canEdit}
         checkingAccess={!!task.projectId && projects.isPending}
         loading={list.isPending}
         commentsLoading={comments.isPending}
+        commentsError={comments.isError}
         assigneesLoading={assignees.isLoading || assignees.isError}
         milestonesLoading={milestones.isPending || milestones.isError}
         busy={busy}
@@ -266,6 +280,7 @@ function TaskDetails({
           (list.isError ||
           projects.isError ||
           comments.isError ||
+          activity.isError ||
           (task.projectId && (milestones.isError || assignees.isError))
             ? 'Some task details could not be loaded. Use Refresh in the task menu to retry.'
             : null)

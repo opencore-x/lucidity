@@ -15,6 +15,8 @@ config.server.rewriteRequestUrl = (url) => {
 const resolve = config.resolver.resolveRequest;
 const apiClient = path.resolve(__dirname, '../../api/client.ts');
 config.resolver.resolveRequest = (context, name, platform) => {
+  if (name === '@clerk/clerk-expo')
+    return { type: 'sourceFile', filePath: path.join(__dirname, 'clerk.ts') };
   if (name === 'expo-router')
     return { type: 'sourceFile', filePath: path.join(__dirname, 'router.ts') };
   if (name === '@/lib/notifications')

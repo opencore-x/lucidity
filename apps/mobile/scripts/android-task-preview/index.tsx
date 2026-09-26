@@ -4,7 +4,8 @@ import { Button, Text, View } from 'react-native';
 import { useFonts } from 'expo-font';
 import { FONT_ASSETS } from '../../lib/fonts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { GlobalTaskSheet } from '../../components/TaskSheet/GlobalTaskSheet.android';
+import { GlobalTaskSheet } from '../../components/TaskSheet/GlobalTaskSheet';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useSheetStore } from '../../stores/sheetStore';
 import { useToastStore } from '../../stores/toastStore';
 import { useColorScheme } from '../../hooks/useColorScheme';
@@ -35,7 +36,7 @@ function Fixture() {
           color: colorScheme === 'dark' ? 'white' : 'black',
           fontSize: 24,
         }}>
-        Android task preview
+        Task sheet preview
       </Text>
       <Text style={{ color: '#888' }}>Synthetic data · no account or network access</Text>
       <Button title="Open task" onPress={open} />
@@ -81,6 +82,6 @@ function Fixture() {
 }
 registerRootComponent(() => (
   <QueryClientProvider client={client}>
-    <Fixture />
+    <SafeAreaProvider><Fixture /></SafeAreaProvider>
   </QueryClientProvider>
 ));

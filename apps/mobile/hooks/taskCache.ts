@@ -180,5 +180,6 @@ export function invalidateTasks(qc: QueryClient): Promise<void> {
     qc.invalidateQueries({ queryKey: ['taskCounts'] }),
     qc.invalidateQueries({ queryKey: ['taskSearch'] }),
     qc.invalidateQueries({ queryKey: ['card-studio-weekly'] }),
+    qc.invalidateQueries({ queryKey: ['task-activity'] }),
   ]).then(() => undefined);
 }

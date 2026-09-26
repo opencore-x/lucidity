@@ -60,7 +60,7 @@ production migrations, and TestFlight publication are separate from local work.
 | --- | --- | --- |
 | iOS comments placement | Implemented locally | Comments follow scheduling, before the Delete footer. Mobile typecheck passes; full lint has 0 errors (99 existing warnings). Device visual check to accompany the later timeline work. |
 | AI attribution | Implemented locally | Optional provider/model/host metadata survives MCP → API → mobile. Historical unknowns say AI. 17 MCP tests, 10 API attribution tests (4 real-DB), and 4 mobile attribution tests pass; API/mobile typechecks pass. Migration 0049 and coordinated API/MCP/mobile release remain necessary. |
-| Task activity | Backend implemented | Migration 0050 records actual row transitions transactionally. Authenticated actor context covers task CRUD, inherited field changes, capture, accepted proposals, procurement, milestone changes and member reassignment. Paginated read API and MCP history tool added. All 288 API tests pass against isolated PostgreSQL, including concurrency, rollback, access control and pagination. Mobile timeline is next. |
+| Task activity | Backend and mobile implemented | Migration 0050 records actual row transitions transactionally. Authenticated actor context covers task CRUD, inherited field changes, capture, accepted proposals, procurement, milestone changes and member reassignment. Paginated read API and MCP history tool added. All 288 API tests pass against isolated PostgreSQL, including concurrency, rollback, access control and pagination. Both native sheets now merge comments and paginated changes below task properties. Read-only history and owner-only comment deletion are enforced in the UI. Mobile suite passes (337 tests before 4 new activity tests); timeline/cache tests and typecheck pass. Simulator visual verification is pending after disk exhaustion interrupted the isolated iOS device startup. |
 | Deletion and identifiers | Research | Read #148 and #402; compare current implementation with their dated notes. |
 | Recurring occurrences/reminders | Queued | Implement after the preceding foundations. |
 
@@ -119,3 +119,7 @@ executable in `~/.codex/config.toml` points into
 of rollout, then reconnect the client. New local source cannot change an already
 connected tool schema. No Conductor artwork was added: this was missing provider
 metadata from the old integration, not a missing host-logo lookup.
+
+Mobile preview now resolves the actual platform sheet and includes synthetic model/host attribution and grouped activity. The newly created iOS simulator was removed after the shared machine ran out of disk space; no other workspace files or simulators were removed. Android device is also in use by another workspace. Finish native visual checks when resources are available.
+
+Deletion implementation assumption: 30-day Trash, then content removal with a minimal deletion record and permanently reserved numbers. The owner was offered a retention choice asynchronously; no answer yet. This assumption applies to local implementation, not authorization to purge production content.

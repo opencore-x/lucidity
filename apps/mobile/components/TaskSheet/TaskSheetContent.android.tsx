@@ -1,5 +1,7 @@
 import { formatCapturedDueDate } from '@lucidity/shared';
 import * as React from 'react';
+import { taskTimeline } from '@/lib/taskActivity';
+import { TaskActivityRow } from './TaskActivityRow.android';
 import {
   Image as RNImage,
   Pressable,
@@ -65,6 +67,7 @@ import {
   TASK_STATUS_VALUES,
   taskIdentifier,
   type Comment,
+  type TaskEvent,
   type Milestone,
   type Project,
   type Task,
@@ -226,12 +229,23 @@ export type TaskSheetContentProps = {
   assignees: Assignee[];
   milestones: Milestone[];
   comments: Comment[];
+  activity: {
+    events: TaskEvent[];
+    loading: boolean;
+    offline: boolean;
+    error: boolean;
+    hasMore: boolean;
+    loadingMore: boolean;
+    onLoadMore: () => void;
+    onRetry: () => void;
+  };
   currentUserId?: string;
   dark: boolean;
   canEdit: boolean;
   checkingAccess: boolean;
   loading: boolean;
   commentsLoading: boolean;
+  commentsError: boolean;
   assigneesLoading: boolean;
   milestonesLoading: boolean;
   busy: boolean;
@@ -1233,11 +1247,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
           <Column verticalArrangement={{ spacedBy: 12 }} modifiers={[fillMaxWidth()]}>
             <Surface
               color="transparent"
-              onClick={() => {
-                if (!props.comments.length && !props.commentsLoading && canEdit)
-                  setEditor('comment');
-                else setCommentsExpanded((open) => !open);
-              }}
+              onClick={() => setCommentsExpanded((open) => !open)}
               enabled={!busy}
               modifiers={[fillMaxWidth(), testID('task-comments')]}>
               <Row
@@ -1250,37 +1260,47 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
                 ]}>
                 <TaskIcon icon={MessageCircle} />
                 <Text style={{ fontWeight: '500' }} modifiers={[weight(1)]}>
-                  {props.commentsLoading
-                    ? 'Loading comments…'
-                    : !props.comments.length && canEdit
-                      ? 'Add a comment…'
-                      : `Comments · ${props.comments.length}`}
+                  Activity
                 </Text>
                 <TaskIcon icon={commentsExpanded ? ChevronUp : ChevronRight} size={16} />
               </Row>
             </Surface>
             {commentsExpanded ? (
               <Column verticalArrangement={{ spacedBy: 16 }} modifiers={[fillMaxWidth()]}>
-                {props.comments.map((comment) => (
-                  <Column key={comment.id} modifiers={[fillMaxWidth()]}>
+                {props.commentsLoading ? <Text>Loading comments…</Text> : null}
+                {props.activity.loading ? <Text>{props.activity.offline ? 'Connect to load changes.' : 'Loading changes…'}</Text> : null}
+                {props.activity.error ? (
+                  <TextButton onClick={props.activity.onRetry}><Text>Couldn’t load changes. Retry</Text></TextButton>
+                ) : null}
+                {props.activity.hasMore ? (
+                  <TextButton enabled={!props.activity.loadingMore} onClick={props.activity.onLoadMore}>
+                    <Text>{props.activity.loadingMore ? 'Loading earlier changes…' : 'Load earlier changes'}</Text>
+                  </TextButton>
+                ) : null}
+                {!props.commentsLoading && !props.commentsError && !props.activity.loading && !props.activity.error
+                  && !props.comments.length && !props.activity.events.length ? <Text>No activity yet.</Text> : null}
+                {taskTimeline(props.comments, props.activity.events).map((entry) => entry.kind === 'event' ? (
+                  <TaskActivityRow key={entry.id} event={entry.event} />
+                ) : (
+                  <Column key={entry.id} modifiers={[fillMaxWidth()]}>
                     <CommentBody
-                      comment={comment}
+                      comment={entry.comment}
                       dark={props.dark}
                       onOpenAuthor={props.onOpenAuthor}
                     />
-                    {canEdit && comment.userId === props.currentUserId ? (
-                      <TextButton enabled={!busy} onClick={() => props.onDeleteComment(comment.id)}>
+                    {canEdit && entry.comment.userId === props.currentUserId ? (
+                      <TextButton enabled={!busy} onClick={() => props.onDeleteComment(entry.comment.id)}>
                         <Text>Delete comment</Text>
                       </TextButton>
                     ) : null}
                   </Column>
                 ))}
-                {canEdit ? (
-                  <TextButton enabled={!busy} onClick={() => setEditor('comment')}>
-                    <Text>Add comment</Text>
-                  </TextButton>
-                ) : null}
               </Column>
+            ) : null}
+            {canEdit ? (
+              <TextButton enabled={!busy} onClick={() => setEditor('comment')}>
+                <Text>Add comment</Text>
+              </TextButton>
             ) : null}
           </Column>
         </LazyColumn>
