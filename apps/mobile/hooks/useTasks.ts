@@ -1,8 +1,12 @@
-import { createCaptureContext } from '@lucidity/shared';
+import { createCaptureContext, displayTaskDueDate } from '@lucidity/shared';
+import { Alert } from 'react-native';
+import { useToastStore } from '@/stores/toastStore';
+import { localCalendarDate, deviceTimeZone } from '@/lib/recurrenceDisplay';
+import { taskCompletion, type TaskCompletion } from '@/lib/taskCompletion';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { uuidv7 } from 'uuidv7';
 import { tasksApi } from '@/api/tasks';
-import { scheduleTaskReminder, cancelTaskReminder } from '@/lib/notifications';
+import { cancelTaskReminder, reconcileSavedTaskReminder } from '@/lib/notifications';
 import { pendingTaskDeletions } from '@/lib/pendingTaskDeletions';
 import {
   cancelTaskFetches,
@@ -13,6 +17,7 @@ import {
   restoreTasks,
   snapshotTasks,
   taskListKey,
+  taskKey,
 } from '@/hooks/taskCache';
 import type { TaskFilter } from '@/api/tasks';
 import type { CreateTask, UpdateTask, Task } from '@lucidity/shared';
@@ -71,6 +76,11 @@ export function useCreateTask() {
       // same object the mutationFn will send.) This is why an open task sheet survives the
       // create: the id never changes underneath it.
       if (!newTask.id) newTask.id = uuidv7();
+      if (newTask.recurringFrequency && newTask.dueDate) {
+        newTask.recurrenceTimeZone ??= deviceTimeZone();
+        newTask.recurrenceAnchor ??= localCalendarDate(new Date(newTask.dueDate as string | number | Date));
+        newTask.dueDate = new Date(`${newTask.recurrenceAnchor}T00:00:00Z`);
+      }
       newTask.captureContext = createCaptureContext('app', newTask);
 
       // Cancel any outgoing refetches
@@ -114,6 +124,7 @@ export function useCreateTask() {
       // Return context with the snapshot
       return { previousTasks };
     },
+    onSuccess: (task) => { void reconcileSavedTaskReminder(task); },
     onError: (_err, _newTask, context) => {
       // Rollback on error. The optimistic row is removed; if a sheet is open on it, the
       // sheet's own auto-close effect dismisses it (the id is gone from the list).
@@ -131,11 +142,35 @@ export function useCreateTask() {
 
 export function useUpdateTask() {
   const queryClient = useQueryClient();
+  type Variables = { id: string; data: UpdateTask; completion?: TaskCompletion };
 
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: UpdateTask }) =>
-      afterPendingCreate(id, () => tasksApi.update(id, data)),
-    onMutate: async ({ id, data }) => {
+    mutationFn: ({ id, data, completion }: Variables) =>
+      afterPendingCreate(id, () => {
+        if (completion) {
+          if (completion.needsRefresh) throw new Error('Refresh this task before completing it.');
+          return tasksApi.complete(id, completion.state, completion.occurrenceId);
+        }
+        return tasksApi.update(id, data);
+      }),
+    onMutate: async (variables) => {
+      const { id, data } = variables;
+      const current = findTask(queryClient, id) ?? queryClient.getQueryData<Task>(taskKey(id));
+      if (current?.recurringFrequency && data.status === 'completed' && data.recurringFrequency !== null) {
+        if (Object.entries(data).some(([key, value]) => key !== 'status' && value !== undefined)) {
+          throw new Error('Save other changes before completing this occurrence.');
+        }
+        variables.completion = taskCompletion(current, id);
+      }
+      if (data.recurringFrequency && !current?.recurringFrequency) {
+        data.recurrenceTimeZone ??= deviceTimeZone();
+        const due = data.dueDate ?? (current && displayTaskDueDate(current));
+        if (due) data.recurrenceAnchor ??= localCalendarDate(new Date(due));
+      }
+      if (current?.recurringFrequency && data.dueDate) {
+        data.recurrenceAnchor ??= localCalendarDate(new Date(data.dueDate));
+        data.dueDate = new Date(`${data.recurrenceAnchor}T00:00:00Z`);
+      }
       await cancelTaskFetches(queryClient);
       const previousTasks = snapshotTasks(queryClient);
 
@@ -151,19 +186,15 @@ export function useUpdateTask() {
       return { previousTasks };
     },
     onSuccess: (updatedTask, { id, data }) => {
-      if ('reminderAt' in data) {
-        const task = updatedTask ?? findTask(queryClient, id);
-        if (data.reminderAt && task) {
-          scheduleTaskReminder(id, task.title, new Date(data.reminderAt as string | number | Date));
-        } else {
-          cancelTaskReminder(id);
-        }
-      }
+      patchTasks(queryClient, (rows) => rows.map((row) => row.id === id ? updatedTask : row));
+      queryClient.setQueryData(taskKey(id), updatedTask);
+      void reconcileSavedTaskReminder(updatedTask, 'reminderAt' in data || 'recurringReminder' in data);
     },
-    onError: (_err, _vars, context) => {
+    onError: (error, _vars, context) => {
       if (context?.previousTasks) {
         restoreTasks(queryClient, context.previousTasks);
       }
+      Alert.alert('Couldn’t update this task', error.message);
     },
     onSettled: () => {
       void invalidateTasks(queryClient);
@@ -174,51 +205,51 @@ export function useUpdateTask() {
 
 export function useToggleTask() {
   const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: (id: string) => afterPendingCreate(id, () => tasksApi.toggleComplete(id)),
-    onMutate: async (id) => {
+  const mutation = useMutation({
+    mutationFn: (request: TaskCompletion) => afterPendingCreate(request.id, () => {
+      if (request.needsRefresh) throw new Error('Refresh this task before completing it.');
+      return tasksApi.complete(request.id, request.state, request.occurrenceId);
+    }),
+    onMutate: async (request) => {
       await cancelTaskFetches(queryClient);
       const previousTasks = snapshotTasks(queryClient);
-
-      // Optimistically toggle the task status
-      patchTasks(queryClient, (tasks) =>
-        tasks.map((task) => {
-          if (task.id === id) {
-            const newStatus = task.status === 'completed' ? 'pending' : 'completed';
-            return {
-              ...task,
-              status: newStatus,
-              completedAt: newStatus === 'completed' ? new Date() : null,
-              updatedAt: new Date(),
-            };
-          }
-          return task;
-        })
-      );
-
+      patchTasks(queryClient, (rows) => rows.map((task) => task.id === request.id
+        ? { ...task, status: request.state, completedAt: request.state === 'completed' ? new Date() : null }
+        : task));
       return { previousTasks };
     },
-    onSuccess: (_data, id) => {
-      const task = findTask(queryClient, id);
-      if (!task) return;
-
-      if (task.status === 'completed') {
-        cancelTaskReminder(id);
-      } else if (task.reminderAt && new Date(task.reminderAt).getTime() > Date.now()) {
-        scheduleTaskReminder(id, task.title, new Date(task.reminderAt));
+    onSuccess: async (task, request) => {
+      // The API may advance a recurring task. Reconcile from that response, never the optimistic checkbox.
+      patchTasks(queryClient, (rows) => rows.map((row) => row.id === task.id ? task : row));
+      queryClient.setQueryData(taskKey(task.id), task);
+      await reconcileSavedTaskReminder(task, false);
+      if (request.occurrenceId && request.state === 'completed') {
+        const date = (value: string) => new Date(`${value.slice(0, 10)}T12:00:00`).toLocaleDateString([], { dateStyle: 'medium' });
+        const next = task.dueDate ? ` · Next: ${date(new Date(task.dueDate).toISOString())}` : '';
+        useToastStore.getState().showToast(`Completed ${request.occurrenceDate ? date(request.occurrenceDate) : 'occurrence'}${next}`, () => {
+          void tasksApi.updateOccurrence(task.id, request.occurrenceId!, { state: 'pending' })
+            .then(async ({ task: restored }) => {
+              await reconcileSavedTaskReminder(restored, false);
+              await invalidateTasks(queryClient);
+            })
+            .catch((error: Error) => Alert.alert('Couldn’t undo completion', error.message));
+        });
       }
     },
-    onError: (_err, _id, context) => {
-      if (context?.previousTasks) {
-        restoreTasks(queryClient, context.previousTasks);
-      }
+    onError: (error, _request, context) => {
+      if (context?.previousTasks) restoreTasks(queryClient, context.previousTasks);
+      Alert.alert('Couldn’t update this task', error.message);
     },
     onSettled: () => {
       void invalidateTasks(queryClient);
-      queryClient.invalidateQueries({ queryKey: ['milestoneProgress'] });
+      void queryClient.invalidateQueries({ queryKey: ['milestoneProgress'] });
     },
   });
+  const selected = (id: string) => taskCompletion(findTask(queryClient, id) ?? queryClient.getQueryData<Task>(taskKey(id)), id);
+  return { ...mutation,
+    mutate: (id: string) => mutation.mutate(selected(id)),
+    mutateAsync: (id: string) => mutation.mutateAsync(selected(id)),
+  };
 }
 
 export function useDeleteTask() {

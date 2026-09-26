@@ -104,9 +104,6 @@ export const tasksApi = {
   delete: (id: string) =>
     apiClient<void>(`/api/tasks/${id}`, { method: 'DELETE' }),
 
-  toggleComplete: (id: string) =>
-    apiClient<Task>(`/api/tasks/${id}/complete`, { method: 'PATCH' }),
-
   complete: (id: string, state: 'pending' | 'completed', occurrenceId?: string) =>
     apiClient<Task>(`/api/tasks/${id}/complete`, { method: 'PATCH', body: JSON.stringify({ state, occurrenceId }) }),
 
