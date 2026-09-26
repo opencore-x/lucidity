@@ -393,3 +393,12 @@ test('"archive it" on a project screen is that project', () => {
   assert.deepEqual(projectEdit('archive it', [goa], goa), { kind: 'archiveProject', project: goa, name: 'Vacation in goa' });
   assert.deepEqual(projectEdit('archive it', [goa]), { kind: 'archiveProject', project: null, name: '' });
 });
+
+test('"second mile" is the second milestone, as speech recognition cuts it', () => {
+  const onScreen = [
+    { kind: 'milestone', id: 'm1', title: 'M9: iPad' },
+    { kind: 'milestone', id: 'm2', title: 'M10: Journal' },
+  ] as const;
+  assert.deepEqual(resolveLocalCommand('Open second Mile', { ...context, onScreen }), open('milestone', 'm2', 'M10: Journal'), 'said to Fast mode on 2026-09-26');
+  assert.deepEqual(ordinalReference('the first mile'), { position: 1, kind: 'milestone' });
+});
