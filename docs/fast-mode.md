@@ -4,7 +4,7 @@ Fast mode is the quick-action side of the Lucid button: say one instruction and 
 
 Most instructions never leave the phone. `packages/shared/src/commandLocal.ts` reads them (`resolveLocalCommand`, `addedTaskWords`, `taskEdit`) and `apps/mobile/hooks/useActCommands.ts` carries them out with the same React Query mutations the app's buttons use. Only what the phone can't read with certainty goes to Jev through `POST /api/commands` (`packages/decisions/src/command.ts`), which costs a call and one to two seconds. Design notes and timings for the Jev side are in `docs/jev-decisions.md`.
 
-Every instruction is recorded in `command_events` (what was heard, who handled it, what it did) for accounts with a `smart_capture` grant, and read back with the MCP tool `get_command_events`. The "Fast mode review" automation reads the same rows. The examples below that carry a date came from that log.
+Every instruction is recorded in `command_events` for accounts with a `smart_capture` grant, and read back with the MCP tool `get_command_events` or `pnpm fastmode:log --since 6h`. The daemon's Fast mode review reads the same rows. The examples below that carry a date came from that log; see "Reading the log" at the end.
 
 ## Going places
 
@@ -112,3 +112,20 @@ A new edit touches, in order: the pattern and its test in `commandLocal.ts` and 
 ## Trying it in the simulator
 
 The simulator can't run speech recognition, so type: long-press the Speak button on the pill, type into the "Fast mode" prompt and tap Go. Use your own Metro on a spare port with `-RCT_jsLocation` (see CLAUDE.md), never 8090. Sign in with `apps/mobile/scripts/dev-signin.sh`; in a Conductor worktree run it with `NODE_PATH` pointing at `node_modules/.pnpm/dotenv@*/node_modules`, or it fails without printing anything. An account with no paired computer and no grant is enough for everything the phone does, and records nothing in `command_events`.
+
+## Reading the log
+
+`pnpm fastmode:log --since 6h` (or `30m`, `2d`, an ISO time) prints what was said, grouped by sentence, using the daemon's key from `~/.lucidity/config.json`. The first line is the summary a review starts from: rows, sentences, the share the phone read, Jev's median and slowest turn, and every outcome that wasn't done. `get_command_events` prints the same.
+
+Each sentence is headed with when, the screen, its title, and the task open in its sheet (or "no task open"). Each row under it has a short id, what was heard, who read it and with which rule (`taskEdit:comment`, `addedTaskWords`, `resolveLocalCommand:open`, `answer:comment`, `projectEdit:deleteProject`, `jev`), what it did and to which task or project, the outcome, the time, which earlier row's question it answers ("answers #7fbb21"), and for Jev its answers with confidences ("action=edit@0.80 edit=remind@0.23"). A development build logs every row as `[act:event]` in Metro, so a simulator run shows exactly what would be recorded, even for an account without a grant.
+
+Rows recorded before 2026-09-26 have none of the trace fields. For those, which task was open has to be worked out from the rows before it, which is how the "Close the task" misfire was found.
+
+## The review
+
+The daemon's builtin "Fast mode review" (`apps/daemon/src/jobs/fastModeReview.ts`) checks every two hours and runs a model only when 15 sentences have been said since the last review, or 3 went wrong. It reads the Lucidity checkout with read-only tools to make each change exact, and files each proposal as a "Fast mode: ..." task in the Lucidity project with the quoted sentences, the change and its risk. A proposal carries a stable key written into the task ("Review key: `ordinal-mile`"); when the same issue comes up again while that task is open, the new evidence is added to it as a comment instead of a second task. Where it got to is kept in `~/.lucidity/fastmode-review.json`.
+
+It replaced an agent automation that reported every six hours whatever had happened, and whose reports waited to be read: on 2026-09-26 two sat unreviewed while one had found the stale "it" and "second mile" bugs.
+
+The next step, not built yet: the review opens a draft PR that adds each failing sentence as a test in `commandLocal.test.ts` (written the way the existing ones are, "said to Fast mode on 2026-09-25") together with the fix, so a misread sentence becomes a permanent regression test and the owner only approves or rejects.
+
