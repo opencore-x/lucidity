@@ -1,3 +1,4 @@
+import { displayTaskDueDate } from '@lucidity/shared';
 import * as React from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MenuView, type MenuAction, type MenuComponentRef } from '@expo/ui/community/menu';
@@ -183,7 +184,7 @@ export function TaskRow({
   const { colorScheme } = useColorScheme();
   const { data: rowProjects = [] } = useProjects();
   const rowProject = task.projectId ? rowProjects.find((p) => p.id === task.projectId) : undefined;
-  const due = completed ? null : getDueInfo(task.dueDate);
+  const due = completed ? null : getDueInfo(displayTaskDueDate(task));
   const reminderColor = completed ? null : getReminderColor(task.reminderAt);
 
   const theme = COLORS[colorScheme];

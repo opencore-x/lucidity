@@ -1,3 +1,4 @@
+import { displayTaskDueDate } from '@lucidity/shared';
 import * as React from 'react';
 import { HStack, VStack, Image, Text, ProgressView, Button, ContextMenu } from '@expo/ui/swift-ui';
 import { Monogram } from '@/components/native/Monogram';
@@ -133,7 +134,7 @@ export function TaskRow({
   const { data: rowOrgs = [] } = useOrganizations();
   const rowProject = task.projectId ? rowProjects.find((p) => p.id === task.projectId) : undefined;
   const rowOrg = rowOrgs.find((org) => org.id === rowProject?.organizationId);
-  const due = completed ? null : getDueInfo(task.dueDate);
+  const due = completed ? null : getDueInfo(displayTaskDueDate(task));
   const reminderColor = completed ? null : getReminderColor(task.reminderAt);
 
   // Build the quiet glass chips. Order: project, #number, status,
