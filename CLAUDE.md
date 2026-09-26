@@ -1293,6 +1293,22 @@ when running EAS locally. Clerk imports get new IDs, so preserve Lucidity UUIDs 
 explicit `legacy_clerk_id` mapping, never automatic email linking. See
 `docs/clerk-production-cutover.md` for the temporary verifier and deployment order.
 
+**"Could not sign in with Google" on iOS, while Clerk's dashboard shows the sign-in succeeded.**
+The Google sheet completes and closes, then the app shows the generic error. Underneath it is a
+Clerk `401 signed_out` ("You are signed out") on `GET /v1/client/sign_ins/<id>?rotating_token_nonce=...`,
+the call where the app claims the session Google just created. Each attempt still leaves an active
+session on the user in Clerk, on a client the app then throws away, so the dashboard makes it look
+as though sign-in works. Cause: the iOS redirect was the bare `lucidity://`, which Clerk returns as
+`lucidity:?created_session_id=...&rotating_token_nonce=...`. Since at least 2026-09-26 the browser
+adds an empty `#` to that redirect, and in a URL with no `//` or path it lands inside the query as
+`%23`, so the 40-character nonce reached Clerk as 41. Every native Google sign-in failed, TestFlight
+included; the 0.3.0 TestFlight looked fine only because it was already signed in. `lib/auth/redirect.ts`
+had kept the bare scheme on purpose because it "has been signing people in for months". Fix:
+`<scheme>://sso-callback` on both platforms, which is Clerk's default, so the `#` stays a fragment.
+Diagnosing it took a `console.warn` on the caught error (the app hides it behind the generic
+message), a wrapper on `globalThis.fetch` for Clerk's requests, and Clerk's Backend API
+`GET /v1/sessions?user_id=...` to see the orphaned sessions.
+
 **Clerk's signing-key cache is shared across clients.** `@clerk/backend` 2.33.0
 caches JWKS by `kid`, not by secret key. During a two-instance cutover, changing
 which client verifies a token does not exclude an already cached old signing key.
