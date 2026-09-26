@@ -64,6 +64,7 @@ import {
 } from '@/lib/quickAdd';
 import { toSpeakable } from '@/lib/voice/speakable';
 import { useSheetStore } from '@/stores/sheetStore';
+import type { FastHandoff } from '@/lib/fastHandoff';
 
 /** The screen name each destination publishes (see useCommandScreen), to know when it has arrived. */
 const SCREEN_OF: Partial<Record<CommandDestination, string>> = {
@@ -83,6 +84,7 @@ export type ActState = {
   /** The last step, for what the overlay draws under the reply (a list, choices, Ask Lucid). */
   step?: CommandStep;
   canUndo: boolean;
+  handoff?: FastHandoff;
 };
 
 type Outcome = { reply?: string; undo?: () => Promise<unknown>; touched?: string[]; arrive?: string; stop?: boolean };
@@ -188,6 +190,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
 
   const [state, setState] = React.useState<ActState>({ status: 'idle', canUndo: false });
   const runId = React.useRef(0);
+  const request = React.useRef({ original: '', startedAt: 0, completed: [] as FastHandoff['completed'] });
   const undos = React.useRef<(() => Promise<unknown>)[]>([]);
   /** Tasks the latest steps acted on, newest first: what "it" and "that" mean, for a while. */
   const recent = React.useRef<{ id: string; at: number }[]>([]);
@@ -904,14 +907,21 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         if (__DEV__) console.log('[act]', JSON.stringify({ heard: text, via: edited || projectStep || local || added ? 'phone' : 'jev', did: step.kind, ms: Date.now() - started }));
         const handledBy = edited || projectStep || local || added ? 'phone' : 'jev';
         if (step.kind === 'clarify' || step.kind === 'lucid' || step.kind === 'unclear') {
-          note(heard, handledBy, step.kind, {
+          const eventId = note(heard, handledBy, step.kind, {
             did: step.kind,
             reply: response.reply.slice(0, 500),
             ms: Date.now() - started,
             ...(step.kind === 'clarify' ? { detail: step.options.map((o) => o.label).join(' | ').slice(0, 2000) } : {}),
           });
           pending.current = queue;
-          setState({ status: 'done', reply: response.reply, step, canUndo: undos.current.length > 0 });
+          setState({
+            status: 'done', reply: response.reply, step, canUndo: undos.current.length > 0,
+            handoff: {
+              ...request.current, completed: [...request.current.completed], eventId,
+              turnId: clause.current.turnId!, remaining: [text, ...queue],
+              context: clause.current.context, screen: saidOn.current,
+            },
+          });
           return;
         }
         const from = pathRef.current;
@@ -930,6 +940,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         note(heard, handledBy, 'done', {
           did: step.kind, reply: (outcome.reply ?? response.reply).slice(0, 500), ms: Date.now() - started, target: targetOf(step, outcome.touched),
         });
+        request.current.completed.push({ reply: outcome.reply ?? response.reply, target: targetOf(step, outcome.touched) });
         if (outcome.undo) undos.current.push(outcome.undo);
         if (outcome.touched?.length) touch(outcome.touched);
         lastReply = outcome.reply ?? response.reply;
@@ -970,6 +981,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         if (outcome.undo) undos.current.push(outcome.undo);
         if (outcome.touched?.length) touch(outcome.touched);
         const reply = outcome.reply ?? describe(step);
+        request.current.completed.push({ reply, target: targetOf(step, outcome.touched) });
         if (outcome.stop || !rest.length) {
           setState({ status: 'done', reply, step, canUndo: undos.current.length > 0 });
           return;
@@ -1003,6 +1015,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
       }
       const id = ++runId.current;
       undos.current = [];
+      request.current = { original: text, startedAt: Date.now(), completed: [] };
       pending.current = [];
       events.current = [];
       clause.current = { turnId: uuidv7(), step: -1 };
@@ -1034,7 +1047,10 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
   }, []);
 
   /** Handing the latest instruction to Chat, for the review. */
-  const handedToChat = React.useCallback(() => noteNext('handed_to_chat'), [noteNext]);
+  const handedToChat = React.useCallback((eventId?: string) => {
+    const id = eventId ?? events.current.at(-1);
+    if (id) void commandEventsApi.update(id, { outcome: 'handed_to_chat' });
+  }, []);
 
   return { state, run, choose, undo, reset, warm, handedToChat };
 }

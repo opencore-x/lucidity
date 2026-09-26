@@ -206,6 +206,8 @@ export function VoiceSettingsSection(_props: { accent: string }) {
   const kokoro = useKokoroStatus();
   const voiceMode = useEnvStore((st) => st.voiceMode);
   const setVoiceMode = useEnvStore((st) => st.setVoiceMode);
+  const trial = useEnvStore((st) => st.autoHandoffTrial);
+  const setTrial = useEnvStore((st) => st.setAutoHandoffTrial);
   const speechRate = useEnvStore((st) => st.speechRate);
   const setSpeechRate = useEnvStore((st) => st.setSpeechRate);
   const sttModelId = useEnvStore((st) => st.sttModelId);
@@ -274,6 +276,9 @@ export function VoiceSettingsSection(_props: { accent: string }) {
 
   return (
     <>
+      <Group title="Lucid button" footer="Start with Fast mode, then continue on your computer when more thinking is needed. Long-press for Chat. Manual restores mode selection." scheme={scheme}>
+        <ChoiceRow label="Automatic handoff trial" value={trial ? 'auto' : 'manual'} choices={[{ id: 'auto', label: 'On' }, { id: 'manual', label: 'Manual' }]} onChange={(value) => setTrial(value === 'auto')} scheme={scheme} />
+      </Group>
       <Group
         title="Dictation"
         footer={`${TALK_FOOTER} ${recognitionFooter}${models.parakeet.error ? ` ${models.parakeet.error}` : ''}`}

@@ -11,6 +11,8 @@ Most instructions never leave the phone. `packages/shared/src/commandLocal.ts` r
 
 Every instruction is recorded in `command_events` for accounts with a `smart_capture` grant, and read back with the MCP tool `get_command_events` or `pnpm fastmode:log --since 6h`. The daemon's Fast mode review reads the same rows. The examples below that carry a date came from that log; see "Reading the log" at the end.
 
+The [automatic handoff trial](fast-agent-trial.md) starts each new button interaction in Fast mode. When Jev returns `lucid`, the request continues with the computer's Chat agent and the pill names that agent. Follow-ups stay in Chat until the pill closes. Long-press the navigation button to enter Chat directly. Enable or disable **Automatic handoff trial** in Voice settings; development builds start with it enabled, release builds require opting in.
+
 ## Going places
 
 Read on the phone, in 1 to 3 ms.
@@ -128,7 +130,9 @@ Rows recorded before 2026-09-26 have none of the trace fields. For those, which 
 
 ## The review
 
-The daemon's builtin "Fast mode review" (`apps/daemon/src/jobs/fastModeReview.ts`) checks every two hours and runs a model only when 15 sentences have been said since the last review, or 3 went wrong. It reads the Lucidity checkout with read-only tools to make each change exact, and files each proposal as a "Fast mode: ..." task in the Lucidity project with the quoted sentences, the change and its risk. A proposal carries a stable key written into the task ("Review key: `ordinal-mile`"); when the same issue comes up again while that task is open, the new evidence is added to it as a comment instead of a second task. Where it got to is kept in `~/.lucidity/fastmode-review.json`.
+The daemon's builtin "Fast mode review" (`apps/daemon/src/jobs/fastModeReview.ts`) checks every two hours and runs a model when 15 sentences have been said since the last review, 3 went wrong, or a nonempty sample has waited 24 hours. Empty samples cost nothing. It reads the Lucidity checkout with read-only tools to make each change exact, and files each proposal as a "Fast mode: ..." task in the Lucidity project with the quoted sentences, the change and its risk. A proposal carries a stable key written into the task ("Review key: `ordinal-mile`"); when the same issue comes up again while that task is open, the new evidence is added to it as a comment instead of a second task. Where it got to is kept in `~/.lucidity/fastmode-review.json`.
+
+Reviews use `updated_since` so an agent reply that finishes after the previous review is still included. Handoff rows share the Fast instruction's `turnId`, link its event with `replyTo`, and distinguish automatic from manual transfers. Their elapsed time starts with the original Fast request. `answered` means a reply arrived, not that the requested work was verified complete. A handoff or clarification is not itself a defect; the review looks for blocked computers, incomplete replies, cancellations, unnecessary transfers, repeated requests and duplicate actions.
 
 It replaced an agent automation that reported every six hours whatever had happened, and whose reports waited to be read: on 2026-09-26 two sat unreviewed while one had found the stale "it" and "second mile" bugs.
 

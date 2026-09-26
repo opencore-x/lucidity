@@ -72,6 +72,8 @@ interface EnvState {
    * `act` opens the small Act pill, which carries out quick instructions in the app itself.
    */
   voiceTarget: 'ask' | 'act';
+  autoHandoffTrial: boolean;
+  setAutoHandoffTrial: (enabled: boolean) => void;
   setDefaultWorkspaceMode: (defaultWorkspaceMode: WorkspaceMode) => void;
   setVoiceMode: (voiceMode: boolean) => void;
   setVoiceHintSeen: (voiceHintSeen: boolean) => void;
@@ -114,6 +116,8 @@ export const useEnvStore = create<EnvState>()(
       kokoroVoice: 'heart',
       sttModelId: null,
       voiceTarget: 'ask',
+      autoHandoffTrial: __DEV__,
+      setAutoHandoffTrial: (autoHandoffTrial) => set({ autoHandoffTrial }),
       setDefaultWorkspaceMode: (defaultWorkspaceMode) => set({ defaultWorkspaceMode }),
       setVoiceMode: (voiceMode) => set({ voiceMode }),
       setVoiceHintSeen: (voiceHintSeen) => set({ voiceHintSeen }),
@@ -173,6 +177,7 @@ export const useEnvStore = create<EnvState>()(
         kokoroVoice: state.kokoroVoice,
         sttModelId: state.sttModelId,
         voiceTarget: state.voiceTarget,
+        autoHandoffTrial: state.autoHandoffTrial,
       }),
     }
   )

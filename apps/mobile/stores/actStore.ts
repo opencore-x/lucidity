@@ -10,13 +10,19 @@ import { create } from 'zustand';
 interface ActStoreState {
   active: boolean;
   presses: number;
+  target: 'act' | 'ask';
   press: () => void;
+  chat: () => void;
+  setTarget: (target: 'act' | 'ask') => void;
   close: () => void;
 }
 
 export const useActStore = create<ActStoreState>()((set) => ({
   active: false,
   presses: 0,
+  target: 'act',
   press: () => set((s) => ({ active: true, presses: s.presses + 1 })),
-  close: () => set({ active: false }),
+  chat: () => set((s) => ({ active: true, target: 'ask', presses: s.presses + 1 })),
+  setTarget: (target) => set({ target }),
+  close: () => set({ active: false, target: 'act' }),
 }));
