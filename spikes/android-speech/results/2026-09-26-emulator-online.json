@@ -1,0 +1,226 @@
+{
+  "status": "passed",
+  "sdk": "audio.soniqo:speech:0.0.22",
+  "sttModel": "PARAKEET_EOU",
+  "ttsModel": "KOKORO_SHORT_TURN",
+  "backend": "ONNX CPU",
+  "device": "sdk_gphone64_arm64",
+  "fingerprint": "google/sdk_gphone64_arm64/emu64a:16/BE4B.251210.005/14574095:user/release-keys",
+  "api": 36,
+  "abis": [
+    "arm64-v8a"
+  ],
+  "emulator": true,
+  "timestamp": 1790441594114,
+  "checks": [
+    {
+      "elapsedMs": 8549,
+      "name": "load",
+      "pssKb": 648969
+    },
+    {
+      "elapsedMs": 11611,
+      "audioSeconds": 2.65,
+      "rms": 0.06598896600735331,
+      "name": "kokoro-1",
+      "pssKb": 734693
+    },
+    {
+      "elapsedMs": 8823,
+      "audioSeconds": 2.65,
+      "rms": 0.06833170532842411,
+      "name": "kokoro-2",
+      "pssKb": 735105
+    },
+    {
+      "text": " meeting starts at nine tomorrow morning and the budget review comes first",
+      "partialCount": 7,
+      "partials": [
+        " meeting",
+        " starts at n",
+        "ine tomorrow mor",
+        "ning and",
+        " the budget review",
+        " comes",
+        " first"
+      ],
+      "firstPartialMs": 1341,
+      "elapsedMs": 5471,
+      "reportedSttMs": 33.1775,
+      "finalCount": 1,
+      "keywordMatches": 8,
+      "expectedKeywords": 8,
+      "name": "parakeet-1",
+      "pssKb": 740237
+    },
+    {
+      "text": " meeting starts at nine tomorrow morning and the budget review comes first",
+      "partialCount": 7,
+      "partials": [
+        " meeting",
+        " starts at n",
+        "ine tomorrow mor",
+        "ning and",
+        " the budget",
+        " review",
+        " comes first"
+      ],
+      "firstPartialMs": 1197,
+      "elapsedMs": 5448,
+      "reportedSttMs": 144.14192,
+      "finalCount": 1,
+      "keywordMatches": 8,
+      "expectedKeywords": 8,
+      "name": "parakeet-2",
+      "pssKb": 740545
+    }
+  ],
+  "modelFiles": [
+    {
+      "file": "voices/zf_xiaobei.bin",
+      "bytes": 1024,
+      "sha256": "f5a0f42e321c19bea18f8e144215bc3425f17de7b0c0a053be09c4a2aaa54aa1"
+    },
+    {
+      "file": "voices/af_heart.bin",
+      "bytes": 1024,
+      "sha256": "3bc1d7444ad012b5c78f3fe7546e7bfcc505a487debf24c799cf97ecf34dc191"
+    },
+    {
+      "file": "voices/ff_siwis.bin",
+      "bytes": 1024,
+      "sha256": "1463f96b33b5144a7b44c144e01370d4abf3cb8a3476c12d77d010bfa8b34405"
+    },
+    {
+      "file": "voices/ef_dora.bin",
+      "bytes": 1024,
+      "sha256": "8faf228a433794a511a935de4ba79fe7283cc4f62675591c25acb9d9fbb2c9cd"
+    },
+    {
+      "file": "voices/if_sara.bin",
+      "bytes": 1024,
+      "sha256": "f779ef7bf9f9a62058bb45779e44a1671cb0df771fcdbc3e9d8ebd09ef4746a2"
+    },
+    {
+      "file": "voices/pf_dora.bin",
+      "bytes": 1024,
+      "sha256": "da057fa319cdd38a2a1a38c449e8b5ebefe3ec494cf8d6d59b0f3646bc442aea"
+    },
+    {
+      "file": "voices/hf_alpha.bin",
+      "bytes": 1024,
+      "sha256": "3d0c56076ccb75aed26b7e15511f4187092595da8737f03a153a8a6368e6c452"
+    },
+    {
+      "file": "voices/jf_alpha.bin",
+      "bytes": 1024,
+      "sha256": "9b54a3b0089be375ac816b0aa8e148067c20e3e51ee018239d9809aa32abb883"
+    },
+    {
+      "file": "precision.txt",
+      "bytes": 4,
+      "sha256": "5ea3f3b816f987216cb11b01f4cc5d1c7b6f53ed8a4d6ce77497ac872fafa2d8"
+    },
+    {
+      "file": "silero-vad.onnx",
+      "bytes": 2243022,
+      "sha256": "a4a068cd6cf1ea8355b84327595838ca748ec29a25bc91fc82e6c299ccdc5808"
+    },
+    {
+      "file": "parakeet-eou-encoder.onnx",
+      "bytes": 131741896,
+      "sha256": "fcd0452f27a49d266a7b13a048f603798c66afe453838cd1ac685b30c1bae55c"
+    },
+    {
+      "file": "parakeet-eou-decoder.onnx",
+      "bytes": 15757826,
+      "sha256": "205cd7d44b5320f81d82dd6683e49e05ba4d72e0564151eb21a86e172f69f488"
+    },
+    {
+      "file": "parakeet-eou-joint.onnx",
+      "bytes": 5589132,
+      "sha256": "6fb4b7674c2988ff8a4aa9c9181c6f06990d318a828e9696c4619505d2c08457"
+    },
+    {
+      "file": "vocab.json",
+      "bytes": 17437,
+      "sha256": "83fd42ad33dae1bd3ceee6c0bb6c625f314cf0b2dc8430be441ac1e2643d5c36"
+    },
+    {
+      "file": "config.json",
+      "bytes": 524,
+      "sha256": "db0d95f8575e6610f4f524c87d647d5bcd5a868ed5102044e5ccdf4352d5da4b"
+    },
+    {
+      "file": "kokoro-e2e.onnx",
+      "bytes": 3514419,
+      "sha256": "7040937abb513000b31fe114af179acce5eb5781b2eec0b22bc128f2df31eb4c"
+    },
+    {
+      "file": "kokoro-e2e-realtime.onnx",
+      "bytes": 2880477,
+      "sha256": "52e0206f7cfdd2c622dd782de62215cba79057b6a29f02185906b3f497f1978b"
+    },
+    {
+      "file": "kokoro-e2e.onnx.data",
+      "bytes": 162095104,
+      "sha256": "272bbac32e99c25a7fc59131371e94907b4ecbaa1b4f67a66fcfb2825e6f927e"
+    },
+    {
+      "file": "vocab_index.json",
+      "bytes": 2501,
+      "sha256": "d392acfec384f050de86c7ac4ab56833cf56a6268315f4d6aeb350e9627404b8"
+    },
+    {
+      "file": "us_gold.json",
+      "bytes": 3000469,
+      "sha256": "dc414872a49a28ae6c141463d502fd945f3b2fde040484fdc47d00cc4612686f"
+    },
+    {
+      "file": "us_silver.json",
+      "bytes": 3099517,
+      "sha256": "de8f67be911bb6c659187b4a65fd966b6a30e56350e0f790d763210b053ac475"
+    },
+    {
+      "file": "dict_fr.json",
+      "bytes": 51497,
+      "sha256": "445e45ae84d8a779d22b4df3b90e169ee6e737856765a812abfbbfddd08b4488"
+    },
+    {
+      "file": "dict_es.json",
+      "bytes": 5077,
+      "sha256": "0011eaaccbffb825d6d3c48543ee176053ee224036e09873170c0b89be2faea4"
+    },
+    {
+      "file": "dict_it.json",
+      "bytes": 3926,
+      "sha256": "9e920c5e24b9aea14642b0b53e2788c69c0f36b492f408bcbe586233dfb3a316"
+    },
+    {
+      "file": "dict_pt.json",
+      "bytes": 37438,
+      "sha256": "8c4f5ac84fbf822e8558ac28c4291dbceb754aadc0fad3f6124b528512129ea1"
+    },
+    {
+      "file": "dict_hi.json",
+      "bytes": 3983,
+      "sha256": "6cb736986de8966f87779e9d89438f07a9c0c935a4a975be080b87a251d37a6f"
+    },
+    {
+      "file": "deepfilter-auxiliary.bin",
+      "bytes": 126976,
+      "sha256": "47e84480f823ab95bee69d9f8a2344074e3d8e7dbb4370d44785b91698a4dca1"
+    },
+    {
+      "file": "version.txt",
+      "bytes": 1,
+      "sha256": "e7f6c011776e8db7cd330b54174fd76f7d0216b612387a5ffcfb81e6f0919683"
+    },
+    {
+      "file": "model-set.txt",
+      "bytes": 58,
+      "sha256": "560a0c7b73960c1a828b43a1e0d95575ab32e5118c624891ba26b99c9ff88bfc"
+    }
+  ],
+  "fixtureSha256": "f47b89e155613f35f386c6d4035eb08481a9b18e8bb7c185d7db429d453b1979"
+}

@@ -38,9 +38,33 @@ function voiceConfig(voice: string) {
   return VOICES[key]();
 }
 
-export default function KokoroInner() {
+export default function KokoroInner({ files }: { files?: Record<string, string> }) {
   const voice = useEnvStore((s) => s.kokoroVoice);
-  const config = React.useMemo(() => voiceConfig(voice), [voice]);
+  const config = React.useMemo(() => {
+    const original = voiceConfig(voice);
+    if (!files) return original;
+    const local = (source: unknown) => {
+      const name = String(source).split('/').pop()!;
+      const path = files[name];
+      if (!path) throw new Error(`Download Kokoro again: missing ${name}`);
+      return path;
+    };
+    return {
+      ...original,
+      model: {
+        ...original.model,
+        durationPredictorSource: local(original.model.durationPredictorSource),
+        synthesizerSource: local(original.model.synthesizerSource),
+      },
+      voiceSource: local(original.voiceSource),
+      phonemizerConfig: {
+        ...original.phonemizerConfig,
+        taggerSource: local(original.phonemizerConfig.taggerSource),
+        lexiconSource: local(original.phonemizerConfig.lexiconSource),
+        neuralModelSource: local(original.phonemizerConfig.neuralModelSource),
+      },
+    };
+  }, [voice, files]);
   const tts = useTextToSpeech(config);
 
   // The handle is published once but must read the LATEST hook state, so mirror it into a ref.
@@ -72,7 +96,7 @@ export default function KokoroInner() {
       downloadProgress: () => ttsRef.current.downloadProgress,
       forward,
       play: (wave) =>
-        new Promise<void>((resolve) => {
+        new Promise<void>((resolve, reject) => {
           try {
             const ctx = getCtx();
             // Pad the clip with trailing silence so sentences keep a natural gap. The extra frames
@@ -96,8 +120,8 @@ export default function KokoroInner() {
             // Backstop in case `onEnded` doesn't fire: resolve just past the padded clip length.
             const ms = (frames / SAMPLE_RATE) * 1000 + 250;
             setTimeout(finish, ms);
-          } catch {
-            resolve();
+          } catch (error) {
+            reject(error);
           }
         }),
       stopPlayback: () => {
@@ -117,6 +141,8 @@ export default function KokoroInner() {
       } catch {
         // ignore
       }
+      void ctxRef.current?.close();
+      ctxRef.current = null;
       kokoroBridge.setHandle(null);
       kokoroBridge.setStatus({ available: false, isReady: false });
     };
@@ -138,7 +164,10 @@ export default function KokoroInner() {
     }
     if (warmedRef.current) return;
     warmedRef.current = true;
-    void kokoroBridge.getHandle()?.forward('Hi', 1).catch(() => {});
+    void kokoroBridge
+      .getHandle()
+      ?.forward('Hi', 1)
+      .catch(() => {});
   }, [tts.isReady]);
 
   return null;

@@ -99,7 +99,7 @@ export function ActPill() {
   const press = useActStore((s) => s.press);
   const close = useActStore((s) => s.close);
   const voiceMode = useEnvStore((s) => s.voiceMode);
-  const kokoroEnabled = useEnvStore((s) => s.kokoroEnabled);
+  const kokoroEnabled = useEnvStore((s) => Platform.OS === 'android' || s.kokoroEnabled);
   const setVoiceTarget = useEnvStore((s) => s.setVoiceTarget);
   // Fast mode acts on what is said; Chat mode asks Lucid and reads the answer. Same pill.
   const chatMode = useEnvStore((s) => s.voiceTarget !== 'act');
