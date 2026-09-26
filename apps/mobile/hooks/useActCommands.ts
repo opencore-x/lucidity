@@ -331,8 +331,13 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
 
   const execute = React.useCallback(
     async (step: CommandExecutableStep, heard?: Heard): Promise<Outcome> => {
+      // The task sheet covers every screen, so going somewhere behind it looks like nothing happened.
+      const leaveSheet = () => {
+        if (useSheetStore.getState().isPresented) useSheetStore.getState().closeSheet();
+      };
       switch (step.kind) {
         case 'navigate':
+          leaveSheet();
           if (step.destination === 'standups' || step.destination === 'procurement') {
             // Always given an organization by the time it gets here; see `inOrganization`.
             if (step.organizationId) router.push(`/${step.destination}/${step.organizationId}` as Href);
@@ -360,6 +365,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
             onOpenTask(await loadTask(step.item.id));
             return { touched: [step.item.id], stop: true };
           }
+          leaveSheet();
           router.push((step.item.kind === 'project' ? `/project/${step.item.id}` : `/milestone/${step.item.id}`) as Href);
           return { arrive: step.item.kind };
         }
