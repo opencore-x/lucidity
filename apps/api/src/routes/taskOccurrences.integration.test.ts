@@ -130,12 +130,19 @@ describe('fixed-schedule task occurrences', { skip: !hasDb && 'set TEST_DATABASE
   });
   test('occurrence history and edits obey shared access, identity and Trash boundaries', async () => {
     const task = await create(); const other = await create();
+    const occurrencePath = `/api/tasks/${task.id}/occurrences/${task.currentOccurrenceId}`;
+    const firstPage = await alice('GET', `/api/tasks/${task.id}/occurrences?limit=1`);
+    assert.equal(firstPage.body.occurrences[0].id, task.currentOccurrenceId);
+    assert.equal((await alice('GET', occurrencePath)).body.scheduledDate, '2027-09-25');
+    assert.equal((await carol('GET', occurrencePath)).status, 403);
+    assert.equal((await alice('GET', `/api/tasks/${task.id}/occurrences/${other.currentOccurrenceId}`)).status, 404);
     assert.equal((await carol('GET', `/api/tasks/${task.id}/occurrences`)).status, 403);
     await alice('POST', `/api/projects/${projectId}/members`, { identifier: '@carol', access: 'view' });
     assert.equal((await carol('GET', `/api/tasks/${task.id}/occurrences`)).status, 200);
     assert.equal((await carol('PATCH', `/api/tasks/${task.id}/occurrences/${task.currentOccurrenceId}`, { state: 'completed' })).status, 403);
     assert.equal((await bob('PATCH', `/api/tasks/${task.id}/occurrences/${other.currentOccurrenceId}`, { state: 'completed' })).status, 404);
     await alice('DELETE', `/api/tasks/${task.id}`);
+    assert.equal((await alice('GET', occurrencePath)).status, 404);
     assert.equal((await alice('GET', `/api/tasks/${task.id}/occurrences`)).status, 404);
     assert.equal((await bob('PATCH', `/api/tasks/${task.id}/occurrences/${task.currentOccurrenceId}`, { state: 'completed' })).status, 404);
   });
