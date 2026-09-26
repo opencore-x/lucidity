@@ -68,6 +68,8 @@ function toneOf(status: ActStatus, step: CommandStep | undefined): Tone {
     case 'add_subtasks':
     case 'rename':
     case 'describe':
+    case 'set_status':
+    case 'priority':
       return 'changed';
     default:
       return 'plain';

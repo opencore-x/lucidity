@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PRIORITY_MAX, PRIORITY_MIN } from './constants.js';
 
 /**
  * Jev commands: one spoken or typed instruction, interpreted by the API and carried out by the
@@ -143,6 +144,9 @@ const ExecutableStep = z.discriminatedUnion('kind', [
   /** One or more subtasks under an existing task: "add subtasks pack, book flights and call the hotel". */
   z.object({ kind: z.literal('add_subtasks'), task: Ref, titles: z.array(z.string().min(1).max(500)).min(1).max(10) }),
   z.object({ kind: z.literal('rename'), task: Ref, title: z.string().min(1).max(500) }),
+  /** The statuses besides done and in progress, which have steps of their own. */
+  z.object({ kind: z.literal('set_status'), task: Ref, status: z.enum(['pending', 'blocked', 'deferred']) }),
+  z.object({ kind: z.literal('priority'), task: Ref, priority: z.number().int().min(PRIORITY_MIN).max(PRIORITY_MAX) }),
   /** A new description, added to the end of the one there when `append`; null clears it. */
   z.object({ kind: z.literal('describe'), task: Ref, description: z.string().min(1).max(10_000).nullable(), append: z.boolean() }),
   z.object({ kind: z.literal('list'), title: z.string(), tasks: z.array(Ref.extend({ due: z.string().nullable() })) }),
