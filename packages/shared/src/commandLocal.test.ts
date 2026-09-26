@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addedTaskWords, answerTo, describeLocalStep, isDismissal, ordinalReference, namedTarget, organizationFor, phoneOnlyEdit, pickByOrdinal, planLocally, priorityLabel, resolveLocalCommand, spokenProject, taskEdit, type LocalCommandContext } from './commandLocal.js';
+import { addedTaskWords, answerTo, describeLocalStep, frequencyIn, isDismissal, isTaskEditPhrase, priorityIn, ordinalReference, namedTarget, organizationFor, phoneOnlyEdit, pickByOrdinal, planLocally, priorityLabel, resolveLocalCommand, spokenProject, taskEdit, type LocalCommandContext } from './commandLocal.js';
 
 const context: LocalCommandContext = {
   projects: [
@@ -335,4 +335,30 @@ test('reading the open task out', () => {
     ['what does it say', { kind: 'read', what: 'all' }],
   ] as const) assert.deepEqual(taskEdit(said, []), edit, said);
   assert.equal(taskEdit('read the task pajama', []), null, 'a task by name is for Jev');
+});
+
+test('an edit that names another task is left for Jev to find', () => {
+  for (const said of [
+    'add a comment to car wash saying the car is clean',
+    'add a description to the railway task: carry ID',
+    'change the description of car wash to use the foam',
+    'rename car wash to wash the car',
+    'add a subtask to car wash: buy soap',
+  ]) assert.equal(taskEdit(said, []), null, said);
+  assert.deepEqual(taskEdit('rename it to wash the car', []), { kind: 'rename', title: 'Wash the car' });
+  assert.deepEqual(taskEdit('add a subtask to call the bank', []), { kind: 'subtasks', titles: ['Call the bank'] });
+  assert.deepEqual(taskEdit('add a comment on it saying done', []), { kind: 'comment', text: 'Done' });
+  for (const said of ['add a comment to car wash saying hi', 'Add a description Segovia one day', "let's add subtasks to the trip"])
+    assert.equal(isTaskEditPhrase(said), true, said);
+  assert.equal(isTaskEditPhrase('add buy milk'), false);
+});
+
+test('priority and repeat said anywhere in an instruction', () => {
+  assert.equal(priorityIn('mark car wash as high priority'), 200);
+  assert.equal(priorityIn('make the dentist task urgent'), 100);
+  assert.equal(priorityIn('set car wash to priority 4'), 400);
+  assert.equal(priorityIn('call the dentist'), null);
+  assert.equal(frequencyIn('make car wash repeat every week'), 'weekly');
+  assert.equal(frequencyIn('stop car wash from repeating'), null);
+  assert.equal(frequencyIn('open car wash'), undefined);
 });

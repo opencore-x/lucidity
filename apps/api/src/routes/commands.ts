@@ -218,6 +218,15 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
     return c.json({ ...response, step: checked.data, elapsedMs: Date.now() - started } satisfies CommandResponse);
 
     async function respond(plan: CommandPlan, rest: string[]): Promise<Omit<CommandResponse, 'elapsedMs'>> {
+      // Jev sees milestones by name only; a task can only join one in its own project, as in the sheet.
+      if (plan.kind === 'set_milestone' && plan.milestoneId) {
+        const [[milestone], [task]] = await Promise.all([
+          db.select({ projectId: milestones.projectId }).from(milestones).where(eq(milestones.id, plan.milestoneId)),
+          db.select({ projectId: tasks.projectId }).from(tasks).where(and(access, eq(tasks.id, plan.task.id))),
+        ]);
+        if (!milestone || !task || milestone.projectId !== task.projectId)
+          return { step: { kind: 'unclear' }, reply: `${plan.milestoneName} is in a different project from “${plan.task.title}”.`, rest };
+      }
       if (plan.kind !== 'list') return { step: plan as CommandStep, reply: replyFor(plan, COMMAND_DESTINATIONS), rest };
       const open = sql`${tasks.status} <> 'completed'`;
       const root = isNull(tasks.parentTaskId);

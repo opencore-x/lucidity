@@ -11,6 +11,7 @@ type State = {
   dates: { option: string; words: string }[];
   destinations: { option: string; name: string }[];
   clauses?: string[];
+  words?: { option: string; words: string }[];
 };
 type Pick = string | { choice: string; confidence?: number; probabilities?: Record<string, number> };
 type Script = (state: State, questions: Record<string, DecisionQuestion>) => Record<string, Pick | undefined>;
@@ -251,4 +252,72 @@ test('a task can be deleted, as a step the phone holds back for Undo', async () 
   })), { ...base, text: 'delete the first one' });
   assert.deepEqual(result.plan, { kind: 'delete', task: { id: base.tasks[0]!.id, title: 'Call the dentist' } });
   assert.equal(replyFor(result.plan, base.destinations), 'Deleted “Call the dentist”.');
+});
+
+const dentist = (s: State) => option(s.items, (i) => i.title === 'Call the dentist');
+const wordsFor = (s: State, w: string) => option(s.words ?? [], (x) => x.words === w);
+
+test('a comment on a task named by its words, in the words that follow "saying"', async () => {
+  const text = 'add a comment to call the dentist saying bring the insurance card';
+  const calls: DecisionRequest<Record<string, DecisionQuestion>>[] = [];
+  const { plan } = await interpretCommand(jev((s) => ({
+    action: 'edit', edit: 'comment', item: dentist(s), words: wordsFor(s, 'Bring the insurance card'),
+  }), calls), { ...base, text, allowSplit: false });
+  assert.deepEqual(plan, { kind: 'comment', task: { id: base.tasks[0]!.id, title: 'Call the dentist' }, text: 'Bring the insurance card' });
+  const offered = (calls[0]!.state as unknown as State).words!.map((w) => w.words);
+  assert.ok(offered.includes('Bring the insurance card'), offered.join(' | '));
+  assert.equal(replyFor(plan, base.destinations), 'Commented on “Call the dentist”: “Bring the insurance card”.');
+});
+
+test('rename, status, priority and repeat of a named task', async () => {
+  const run = (text: string, picks: Script) => interpretCommand(jev(picks), { ...base, text, allowSplit: false }).then((r) => r.plan);
+  const task = { id: base.tasks[0]!.id, title: 'Call the dentist' };
+  assert.deepEqual(
+    await run('rename call the dentist to call the orthodontist', (s) => ({ action: 'edit', edit: 'rename', item: dentist(s), words: wordsFor(s, 'Call the orthodontist') })),
+    { kind: 'rename', task, title: 'Call the orthodontist' });
+  assert.deepEqual(await run('mark call the dentist blocked', (s) => ({ action: 'edit', edit: 'blocked', item: dentist(s) })),
+    { kind: 'set_status', task, status: 'blocked' });
+  assert.deepEqual(await run('make call the dentist high priority', (s) => ({ action: 'edit', edit: 'priority', item: dentist(s) })),
+    { kind: 'priority', task, priority: 200 });
+  assert.deepEqual(await run('make call the dentist repeat every month', (s) => ({ action: 'edit', edit: 'repeat', item: dentist(s) })),
+    { kind: 'repeat', task, frequency: 'monthly' });
+  assert.deepEqual(await run('read the comments on call the dentist', (s) => ({ action: 'edit', edit: 'read_comments', item: dentist(s) })),
+    { kind: 'read', task, what: 'comments' });
+});
+
+test('a reminder for a day with no time is at 9 in the morning, there', async () => {
+  const { plan } = await interpretCommand(jev((s) => ({
+    action: 'edit', edit: 'remind', item: dentist(s), when: s.dates[0]?.option,
+  })), { ...base, text: 'remind me about call the dentist tomorrow', allowSplit: false });
+  assert.equal(plan.kind, 'remind');
+  if (plan.kind !== 'remind') return;
+  assert.equal(plan.reminderAt, '2026-09-26T03:30:00Z');
+  assert.equal(plan.reminderLabel, 'tomorrow at 9 AM');
+});
+
+test('an edit with no words to use, or no task, is never guessed', async () => {
+  const none = await interpretCommand(jev((s) => ({ action: 'edit', edit: 'priority', item: dentist(s) })),
+    { ...base, text: 'change the priority of call the dentist', allowSplit: false });
+  assert.equal(none.plan.kind, 'unclear', 'no level said');
+  const noTask = await interpretCommand(jev(() => ({ action: 'edit', edit: 'blocked', item: 'none' })),
+    { ...base, text: 'mark it blocked', allowSplit: false });
+  assert.notEqual(noTask.plan.kind, 'set_status');
+});
+
+test('words naming one kind of edit settle it when Jev is unsure which', async () => {
+  const { plan } = await interpretCommand(jev((s) => ({
+    action: 'edit', edit: { choice: 'none', confidence: 0.2 }, item: dentist(s), when: s.dates[0]?.option,
+  })), { ...base, text: 'remind me about call the dentist tomorrow at 10 am', allowSplit: false });
+  assert.equal(plan.kind, 'remind');
+  const two = await interpretCommand(jev((s) => ({
+    action: 'edit', edit: { choice: 'none', confidence: 0.2 }, item: dentist(s),
+  })), { ...base, text: 'add a comment to call the dentist saying this is important', allowSplit: false });
+  assert.equal(two.plan.kind, 'unclear', 'a comment and a priority are both named');
+});
+
+test('a task named word for word is the one edited when Jev picks none', async () => {
+  const { plan } = await interpretCommand(jev((s) => ({
+    action: 'edit', edit: 'subtasks', item: 'none', words: wordsFor(s, 'Book, pay'),
+  })), { ...base, text: 'add subtasks to call the dentist: book, pay', allowSplit: false });
+  assert.deepEqual(plan, { kind: 'add_subtasks', task: { id: base.tasks[0]!.id, title: 'Call the dentist' }, titles: ['Book', 'Pay'] });
 });

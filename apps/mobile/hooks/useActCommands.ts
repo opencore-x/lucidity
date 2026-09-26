@@ -6,6 +6,7 @@ import {
   addedTaskWords,
   answerTo,
   describeLocalStep,
+  isTaskEditPhrase,
   namedTarget,
   taskEdit,
   normalizeInstruction,
@@ -606,6 +607,8 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         }
         case 'repeat': {
           const task = await loadTask(step.task.id);
+          // Checked again here for a step Jev read, which never passed through stepForEdit.
+          if (step.frequency && !task.dueDate) throw new Error(`Give “${task.title}” a due date first, then it can repeat.`);
           await updateTask.mutateAsync({ id: task.id, data: { recurringFrequency: step.frequency } });
           return {
             touched: [task.id],
@@ -615,6 +618,7 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         case 'remind': {
           // The update schedules (or cancels) the notification, as the sheet's toggle does.
           const task = await loadTask(step.task.id);
+          if (step.reminderAt && Date.parse(step.reminderAt) <= Date.now()) throw new Error('That time has already passed.');
           await updateTask.mutateAsync({ id: task.id, data: { reminderAt: step.reminderAt ? new Date(step.reminderAt) : null } });
           return {
             touched: [task.id],
@@ -753,6 +757,9 @@ export function useActCommands({ onOpenTask }: { onOpenTask: (task: Task) => voi
         isSingle = true;
         queue = [...response.rest, ...queue];
         response = inOrganization(response);
+        // "Add a comment ..." is never a new task, whoever read it: Jev once had no other way to read it.
+        if (response.step.kind === 'create_task' && !added && isTaskEditPhrase(text))
+          response = { step: { kind: 'unclear' }, reply: 'Which task? Open it first, then say that again.', rest: response.rest };
         if (response.step.kind === 'create_task' && !added) {
           const completed = completeNewTask(response.step, text);
           if (completed !== response.step) response = { ...response, step: completed, reply: addedReply(completed) };

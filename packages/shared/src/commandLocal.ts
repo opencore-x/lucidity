@@ -509,7 +509,9 @@ const DUE_THIS = new RegExp(
  * they keep their capitals and punctuation: "saying", "that", a colon, or nothing at all.
  */
 const ON_THIS = String.raw`(?:\s+(?:on|to|for|under|in)\s+${THIS})?`;
-const SAYING = String.raw`(?:\s*[:,\-–]\s*|\s+(?:saying|that says|which says|says|reading|that reads|that)\b[\s:,]*|\s+|$)`;
+// A bare space before the words, unless what follows names another task ("add a comment to car
+// wash saying ..."): that one is Jev's to find, not the open task's.
+const SAYING = String.raw`(?:\s*[:,\-–]\s*|\s+(?:saying|that says|which says|says|reading|that reads|that)\b[\s:,]*|\s+(?!(?:to|on|for|in|under|about|of)\s)|$)`;
 const COMMENT = new RegExp(String.raw`^(?:(?:add|leave|post|write|put|make|drop)\s+(?:a\s+|an\s+)?(?:new\s+|quick\s+)?comment|comment)${ON_THIS}${SAYING}(.*)$`, 'i');
 const DESCRIPTION = String.raw`(?:the\s+|its\s+)?(?:description|details)`;
 const DESCRIBE_APPEND = new RegExp(String.raw`^(?:add|append|put|write)\s+(?:this\s+)?(?:to|onto|in|into)\s+${DESCRIPTION}${ON_THIS}${SAYING}(.*)$`, 'i');
@@ -518,6 +520,7 @@ const DESCRIBE_ADD = new RegExp(String.raw`^(?:(?:add|write|put|give\s+it)\s+(?:
 const DESCRIBE_SET = new RegExp(String.raw`^(?:set|change|update|replace|edit|rewrite)\s+${DESCRIPTION}(?:\s+(?:of|on|for)\s+${THIS})?(?:\s+(?:to|as|with))?${SAYING}(.*)$`, 'i');
 const CLEAR_DESCRIPTION = new RegExp(String.raw`^(?:remove|clear|delete|erase|wipe)\s+${DESCRIPTION}(?:\s+(?:of|on|from)\s+${THIS})?$`, 'i');
 const RENAME = new RegExp(String.raw`^(?:rename(?:\s+${THIS})?(?:\s+(?:to|as))?|(?:change|update|set|edit|fix)\s+(?:the\s+|its\s+)?(?:title|name)(?:\s+(?:of\s+)?${THIS})?(?:\s+(?:to|as))?|(?:call|retitle|title)\s+(?:this\s+task|this|it)(?:\s+(?:to|as))?)${SAYING}(.*)$`, 'i');
+const RENAME_OWN = new RegExp(String.raw`^rename\s+(?:${THIS}\b|to\b|as\b)`, 'i');
 const SUBTASK = new RegExp(String.raw`^(?:(?:add|create|make|new|put)\s+)?(?:a\s+|an\s+|some\s+)?(?:new\s+)?sub[\s-]?task(s)?${ON_THIS}(?:\s*[:,\-–]\s*|\s+(?:called|named|saying|titled|to)\b[\s:,]*|\s+|$)(.*)$`, 'i');
 
 /** Said words as a title or a comment: trimmed, with a capital first letter. */
@@ -543,6 +546,8 @@ export function taskEdit(
   if (subtask) {
     // "add subtasks pack, book flights and call the hotel" is three; a single subtask keeps its "and".
     const words = subtask[2] ?? '';
+    // "add a subtask to car wash: buy soap" names the parent; "to call the bank" is the subtask.
+    if (/sub[\s-]?tasks?\s+to\s/i.test(raw) && /:|\bsaying\b/i.test(words)) return null;
     const titles = (subtask[1] ? words.split(/\s*,\s*(?:and\s+)?|\s+and\s+/i) : [words]).map(spoken).filter(Boolean);
     return { kind: 'subtasks', titles: titles.slice(0, 10) };
   }
@@ -554,7 +559,11 @@ export function taskEdit(
   const add = DESCRIBE_ADD.exec(raw);
   if (add) return { kind: 'describe', text: spoken(add[1] ?? ''), mode: 'add' };
   const rename = RENAME.exec(raw);
-  if (rename) return { kind: 'rename', title: spoken(rename[1] ?? '') };
+  if (rename) {
+    // "rename car wash to wash the car" names the task being renamed: Jev's to find.
+    const another = /^rename\s/i.test(raw) && !RENAME_OWN.test(raw) && /\s(?:to|as)\s/i.test(rename[1] ?? '');
+    return another ? null : { kind: 'rename', title: spoken(rename[1] ?? '') };
+  }
   const said = fold(raw).replace(TRAILING, '').trim();
   if (CLEAR_DUE.test(said)) return { kind: 'clearDue' };
   if (DELETE_THIS.test(said)) return { kind: 'delete' };
@@ -638,6 +647,34 @@ export function answerTo(question: TaskEditQuestion, text: string): TaskEdit {
 export function phoneOnlyEdit(edit: TaskEdit): boolean {
   if (edit.kind === 'status') return ['blocked', 'deferred', 'pending'].includes(edit.status);
   return !['due', 'clearDue', 'move', 'delete'].includes(edit.kind);
+}
+
+/** A priority named anywhere in an instruction ("mark car wash as high priority"), for Jev's steps. */
+export function priorityIn(text: string): number | null {
+  const said = fold(normalizeInstruction(text));
+  const m = new RegExp(`(?:^| )(?:priority (?:of |to |at |as )?(${LEVEL_WORDS}|${LEVEL_NUMBER})|(${LEVEL_WORDS}|${LEVEL_NUMBER}) priority|(urgent|critical|important))(?: |$)`).exec(said);
+  const words = m?.slice(1).find(Boolean);
+  return words ? priorityOf(words) : null;
+}
+
+/**
+ * How often an instruction says a task repeats, from anywhere in it: null when it says to stop,
+ * undefined when it says neither.
+ */
+export function frequencyIn(text: string): 'daily' | 'weekly' | 'monthly' | 'yearly' | null | undefined {
+  const said = fold(normalizeInstruction(text));
+  if (/\b(?:stop|dont|do not|no longer|never|not)\b.*\b(?:repeat|recur)|\b(?:remove|clear|cancel|turn off)\b.*\b(?:repeat|recurrence)/.test(said)) return null;
+  const m = new RegExp(`(?:^| )${FREQUENCY}(?: |$)`).exec(said);
+  return m ? frequencyOf(m[1]!) : undefined;
+}
+
+/**
+ * Words that start an edit of an existing task ("add a comment ...", "add subtasks ..."), which
+ * must never become a new task whoever read them.
+ */
+export function isTaskEditPhrase(text: string): boolean {
+  const said = normalizeInstruction(text).replace(ADD_OPENER, '');
+  return /^(?:(?:add|leave|post|write|put|create|make|new)\s+(?:a\s+|an\s+|some\s+)?(?:new\s+)?(?:comment|sub[\s-]?tasks?|description|details)|comment)\b/i.test(said);
 }
 
 /** How a priority reads in a reply: "high priority", or "priority 300" between the named levels. */

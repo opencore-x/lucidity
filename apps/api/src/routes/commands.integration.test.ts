@@ -124,4 +124,25 @@ describe('Jev commands against real migrations', { skip: !hasDb && 'set TEST_DAT
       process.env.JEV_CAPTURE_DAILY_LIMIT = '100';
     }
   });
+
+  test('a task named by its words gets a comment in the words after "saying"', async () => {
+    script = (st) => ({
+      action: 'edit', edit: 'comment', item: item(st, (i) => i.title === 'Order printer ink'),
+      words: (st as unknown as { words?: { option: string; words: string }[] }).words?.find((w) => w.words === 'Get the black one')?.option,
+    });
+    const res = await as(app, ALICE)('POST', '/api/commands', { text: 'add a comment to order printer ink saying get the black one', ...now(), single: true });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.step, { kind: 'comment', task: { id: ink, title: 'Order printer ink' }, text: 'Get the black one' });
+  });
+
+  test('a milestone from another project than the task is refused, not applied', async () => {
+    const launch = uuidv7();
+    await db.insert(s.milestones).values({ id: launch, projectId: office, userId: ALICE.id, name: 'Q3 launch' });
+    script = (st) => ({ action: 'edit', edit: 'milestone', item: item(st, (i) => i.title === 'Call the dentist'), milestone: 'm_0' });
+    const refused = await as(app, ALICE)('POST', '/api/commands', { text: 'add call the dentist to the Q3 launch milestone', ...now(), single: true });
+    assert.equal(refused.body.step.kind, 'unclear', 'the dentist task is in the Inbox');
+    script = (st) => ({ action: 'edit', edit: 'milestone', item: item(st, (i) => i.title === 'Order printer ink'), milestone: 'm_0' });
+    const moved = await as(app, ALICE)('POST', '/api/commands', { text: 'add order printer ink to the Q3 launch milestone', ...now(), single: true });
+    assert.deepEqual(moved.body.step, { kind: 'set_milestone', task: { id: ink, title: 'Order printer ink' }, milestoneId: launch, milestoneName: 'Q3 launch' });
+  });
 });
