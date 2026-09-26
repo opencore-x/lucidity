@@ -53,6 +53,8 @@ export interface AskMessage {
    *  export) need to know it exists. */
   role: 'user' | 'lucid' | 'notice';
   text: string;
+  /** App context carried with a Fast-mode request, retained for retries and provider switches. */
+  handoffContext?: string;
   /** Notices only: this conversation moves to another provider from here (see providerHandoff). */
   handoff?: { to: 'claude' | 'codex'; from: 'claude' | 'codex' };
   /** User turns only: local file uris of the photos attached to this message, echoed as
@@ -778,7 +780,7 @@ function useLucidAskState() {
   // Hand every message to the computer immediately. The predecessor identifies continuity;
   // the daemon resolves its final provider session when this turn actually starts.
   const runTurn = React.useCallback(
-    (session: string, userLabel: string, invoke: TurnInvoke, userImages?: { uri: string }[]) => {
+    (session: string, userLabel: string, invoke: TurnInvoke, userImages?: { uri: string }[], handoffContext?: string) => {
       const userId = `u-${nextStamp()}`;
       const lucidId = `l-${nextStamp()}`;
       const history = sessionsRef.current[session] ?? [];
@@ -809,12 +811,14 @@ function useLucidAskState() {
             id: userId,
             role: 'user',
             text: userLabel,
+            ...(handoffContext ? { handoffContext } : {}),
             ...(userImages?.length ? { images: userImages } : {}),
           },
           { id: lucidId, role: 'lucid', text: '', state: 'sending', requestId },
         ],
       }));
       setCloseCode(null);
+      return requestId;
     },
     [makeCallbacks]
   );
@@ -897,7 +901,7 @@ function useLucidAskState() {
   );
 
   const ask = React.useCallback(
-    (prompt: string, options?: { spoken?: boolean; images?: ComposerImage[] }) => {
+    (prompt: string, options?: { spoken?: boolean; images?: ComposerImage[]; context?: string }) => {
       const client = clientRef.current;
       const p = prompt.trim();
       const { wire, echo } = splitImages(options?.images);
@@ -913,11 +917,11 @@ function useLucidAskState() {
       }
       // Image-only turns display an empty bubble (just the photos) but send a caption so the
       // wire's non-empty-prompt rule holds and Lucid has something to answer.
-      const toSend = p || IMAGE_ONLY_ASK_PROMPT;
+      const toSend = [options?.context, p || IMAGE_ONLY_ASK_PROMPT].filter(Boolean).join('\n\n');
       const sent = options?.spoken ? withSpokenReplyNudge(toSend) : toSend;
       // `resume` arrives from the dispatcher, and the client is re-read there too — a turn can
       // sit queued across a reconnect, and the client it was typed against may be long gone.
-      runTurn(
+      return runTurn(
         CHAT_SESSION,
         p,
         (cb, { resume, afterRequestId, switchTo }) =>
@@ -935,7 +939,8 @@ function useLucidAskState() {
             afterRequestId,
             switchTo
           ),
-        echo
+        echo,
+        options?.context
       );
     },
     [runTurn, accountId, providerFor]
@@ -1012,10 +1017,11 @@ function useLucidAskState() {
       const msgs = sessionsRef.current[session] ?? [];
       const idx = msgs.findIndex((m) => m.id === lucidId);
       if (idx < 1) return;
-      const prompt = msgs
+      const userMessage = msgs
         .slice(0, idx)
         .reverse()
-        .find((m) => m.role === 'user')?.text;
+        .find((m) => m.role === 'user');
+      const prompt = userMessage?.text;
       if (!prompt) return;
       // Retire this reply's Resend affordance the instant we retry, so it can't be tapped again to
       // spawn duplicate turns (it otherwise stays 'incomplete'/'error' forever and keeps the button).
@@ -1025,7 +1031,7 @@ function useLucidAskState() {
           m.id === lucidId ? { ...m, resent: true } : m
         ),
       }));
-      if (session === CHAT_SESSION) ask(prompt);
+      if (session === CHAT_SESSION) return ask(prompt, { context: userMessage?.handoffContext });
       else code(session, prompt);
     },
     [ask, code]
@@ -1065,11 +1071,14 @@ function useLucidAskState() {
   // Prefer the computer's running receipt, falling back to the latest local active turn after
   // a relaunch. Queued turns behind it are untouched; stopping does not abandon waiting prompts.
   const stop = React.useCallback(
-    (session: string) => {
+    (session: string, requestId?: string) => {
       const client = clientRef.current;
       if (!client) return;
       // A restored/reconnecting turn may have no runningRef until the next queue receipt.
-      const running = stoppableTurn(sessionsRef.current[session] ?? [], runningRef.current[session]);
+      const messages = sessionsRef.current[session] ?? [];
+      const running = requestId
+        ? messages.find((message) => message.requestId === requestId && !message.observed)
+        : stoppableTurn(messages, runningRef.current[session]);
       if (running?.requestId) client.stop(running.requestId);
     },
     []
@@ -1174,14 +1183,14 @@ function useLucidAskState() {
    * A reply that just failed is sent again straight away, so one tap gets the answer.
    */
   const continueWith = React.useCallback(
-    (key: string, to: ComputerProvider) => {
+    (key: string, to: ComputerProvider, options?: { retry?: boolean }) => {
       const msgs = sessionsRef.current[key] ?? [];
       // A second tap before the first switch has a session of its own changes nothing.
       if (!sessionIdsRef.current[key] && pendingSwitch(msgs)?.to === to) return;
       const from = sessionProvider(sessionIdsRef.current[key]) ?? otherProvider(to);
       const last = msgs.findLast((m) => m.role === 'lucid');
       const retry =
-        last && !last.resent && (last.state === 'error' || last.state === 'incomplete') ? last : undefined;
+        options?.retry !== false && last && !last.resent && (last.state === 'error' || last.state === 'incomplete') ? last : undefined;
       const notice: AskMessage = {
         id: `n-${nextStamp()}`,
         role: 'notice',
@@ -1197,7 +1206,7 @@ function useLucidAskState() {
       sessionIdsRef.current = sessionIdsLeft;
       sessionsRef.current = { ...sessionsRef.current, [key]: [...msgs, notice] };
       setSessions((prev) => ({ ...prev, [key]: [...(prev[key] ?? []), notice] }));
-      if (retry) resend(key, retry.id);
+      if (retry) return resend(key, retry.id);
     },
     [forgetThread, resend]
   );

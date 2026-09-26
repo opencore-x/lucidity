@@ -53,7 +53,7 @@ export function handoffTranscript(messages: AskMessage[], max = MAX_TRANSCRIPT):
     }
     if (m.role === 'user') {
       const photos = m.images?.length ? `\n(${m.images.length} photo${m.images.length > 1 ? 's' : ''} attached)` : '';
-      if (m.text.trim() || photos) blocks.push(`User:\n${m.text.trim()}${photos}`);
+      if (m.text.trim() || photos) blocks.push(`User:\n${m.handoffContext ? `${m.handoffContext}\n\n` : ''}${m.text.trim()}${photos}`);
       continue;
     }
     const lines: string[] = [];
