@@ -10,9 +10,10 @@
 # ~/.appstoreconnect/private_keys/AuthKey_<ASC_KEY_ID>.p8) the upload is headless. Without them
 # xcodebuild uses the Apple ID signed into Xcode, which can prompt for 2FA.
 #
-# The archive itself is signed with the Apple Development identity; the export re-signs with an
-# Apple Distribution certificate and an App Store profile, both of which -allowProvisioningUpdates
-# creates on the developer portal the first time.
+# The archive itself is signed with the Apple Development identity; the export re-signs with the
+# distribution certificate, which must be in the keychain: the API key can't create one, and cloud
+# signing is refused ("Cloud signing permission error"). The Mac mini has EAS's certificate in its
+# login keychain since 2026-09-26; see the CLAUDE.md gotcha for a Mac that doesn't.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

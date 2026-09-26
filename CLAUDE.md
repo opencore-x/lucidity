@@ -1234,14 +1234,16 @@ voice preview started 1ms after the first ended, against 540ms of synthesis that
 pause). Never call `ttsRef.current.forward` directly.
 
 **`pnpm ios:testflight --upload` archives fine and then fails with `No signing certificate "iOS
-Distribution" found`.** This Mac holds only an Apple Development identity. The distribution
-certificate lives in EAS, and the App Store Connect API key cannot create one through
-`-allowProvisioningUpdates` ("Cloud signing permission error"), despite what the script's header
-says. The working path since 0.2.8: archive with the script, then export with
-`~/.lucidity/releases/0.2.8-2026-09-25/export-ios-with-existing-signing.mjs` (fetches EAS's
-existing certificate into a temporary keychain and removes it afterwards; point its `root` at your
-checkout), then upload with `xcrun altool --upload-app` and the key in
-`~/.config/expo/lucidity.env`. 0.3.0 (1196) went out this way on 2026-09-26.
+Distribution" found`.** The Mac is missing the distribution identity. The certificate lives in EAS,
+and the App Store Connect API key cannot create one through `-allowProvisioningUpdates` ("Cloud
+signing permission error"). On 2026-09-26 EAS's certificate (`4YRM4C3BTH`, "iPhone Distribution:
+Ankit Sejwal") was imported into the Mac mini's login keychain, and an export of the 0.3.0 archive
+then succeeded with nothing else, so `pnpm ios:testflight --upload` works end to end here (source
+`~/.config/expo/lucidity.env` first for the API key). Check with `security find-identity -v -p
+codesigning`. On a Mac without it, the fallback is
+`~/.lucidity/releases/0.2.8-2026-09-25/export-ios-with-existing-signing.mjs`, which loads the same
+certificate into a temporary keychain for one export (point its `root` at your checkout), then
+`xcrun altool --upload-app`. 0.2.8 and 0.3.0 (1196) went out that way.
 
 **A release archive dies in `[CP] Copy XCFrameworks` for RNAudioAPI with `rsync ... ffmpeg_ios/
 libavcodec.xcframework/ios-arm64/*: No such file or directory`.** react-native-audio-api downloads
