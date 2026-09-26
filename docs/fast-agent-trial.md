@@ -58,3 +58,13 @@ Before a wider rollout, try these on the paired phone:
 8. Let one agent reply finish after a review and confirm the next review includes its updated result.
 
 Automated checks cover routing, effect replay, event write ordering, linked diagnostics, late review results, provider context, transcript behavior and room-client transport. The local iOS simulator checks navigation and settings. A real paired-computer handoff still needs the paired-device checks above; the simulator account used for this change has no paired computer.
+
+## Paired-device rollout checkpoint (27 September, 03:39 IST)
+
+I rebuilt the daemon from latest main `84d09d33`, which includes merged #395, and installed it privately at `~/.lucidity/integrations/handoff-84d09d33/`. Launchd and the local `lucidity` shortcut now use that package. The previous launchers, configuration, computer identity and jobs are backed up privately under `~/.lucidity/backups/handoff-84d09d33-20260927/`. Configuration and computer identity are byte-for-byte unchanged; all ten jobs retain their enabled states and schedules. I retained the existing speech helper after confirming its source and pinned dependency match. The new process is healthy and connected to the hosted room. The installed reviewer and shared event contract match the rebuilt files.
+
+The production API is live on the same main commit. Authenticated diagnostics reads succeed: an ordinary query returns an existing event, while a future `updated_since` filter returns none. The daemon reviewer/socket tests pass 57 checks; mobile handoff/routing/event-recorder tests pass 13. No scheduler change or second reviewer was added.
+
+Lucidity Dev on the paired iPhone loaded a fresh JavaScript bundle from this main checkout on Metro 8098, using the hosted API and the existing compatible native development build. Clerk reports the account signed in. #395 has no iOS native changes, so no native rebuild or new TestFlight release was needed. The usual Metro 8090 is untouched. This workspace's gitignored `.env.local` selects the hosted REST API; the daemon also keeps the hosted room.
+
+The iPhone locked before I could inspect its saved trial setting or perform a live handoff, follow-up and Stop. An unlock request is pending. No new diagnostic events were created during setup, and I have not claimed the physical flow passed. Development's default does not prove the saved toggle is on; release defaults remain off. After unlock, I will verify the setting, use a harmless comparison prompt, ask for a shorter follow-up, stop a third request, and correlate the recorded `handoff:auto:v1`, `chat:followup:v1` and cancellation with the daemon request IDs. Metro 8098 remains running for that check.
