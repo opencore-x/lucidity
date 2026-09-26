@@ -6,6 +6,8 @@ checkpoints; verify live Lucidity tasks before changing their status.
 
 Latest rollout: the foundations, recurrence, Quick actions and Firebase PRs are merged with their individual commits preserved. The API is migrated, iOS 0.5.0 is published on beta, and Android 0.5.0 (1199) was submitted successfully to Play internal testing. Physical iPhone delivery and the exact-occurrence tap are logged; fully closed-app confirmation remains pending and production sending stays off. See [the 27 September release receipt](mobile-release-2026-09-27.md) before repeating any build, upload or migration.
 
+The follow-up #395 activation is tracked in [the handoff trial checkpoint](fast-agent-trial.md#paired-device-rollout-checkpoint-27-september-0339-ist): latest-main phone JavaScript is loaded, the daemon is rebuilt and restarted, and the API diagnostics are live. The phone locked before the trial toggle and physical handoff/follow-up/Stop checks; an unlock request is pending. Release defaults remain off.
+
 ## Owner's order and scope
 
 1. Move iOS task comments below task settings, following the recently redesigned
