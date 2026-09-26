@@ -1,0 +1,88 @@
+# Task foundations work log
+
+Started 26 September 2026. This is the durable handoff for the long-running
+`lucidity-reminders-calendar` workspace. Keep it current at implementation
+checkpoints; verify live Lucidity tasks before changing their status.
+
+## Owner's order and scope
+
+1. Move iOS task comments below task settings, following the recently redesigned
+   Android sheet. Preserve native controls and existing editing behavior.
+2. Diagnose AI comment icons end to end. Distinguish person, provider/model, and
+   hosting application. Only add a Conductor mark if recorded attribution justifies
+   it; do not infer the model from the host or relabel historical unknown comments.
+3. Add concise task activity, especially for shared projects: who changed title,
+   description, due date, reminder, and other meaningful task properties. Use
+   GitHub/Linear as references; keep the first UI simple.
+4. Resolve deletion, restoration, and old identifier behavior using the existing
+   architecture discussions. Never reuse project task numbers.
+5. Return to the accepted recurring-task architecture in
+   [recurring-tasks.md](recurring-tasks.md): stable task identity, individual dated
+   occurrences and history, reminder rules, and fixed-date birthdays that continue
+   even when the prior occurrence was not completed.
+
+Calendar UI and integrations remain deferred. The earlier missing birthday task
+investigation remains deferred. Do not complete or delete the owner's birthday
+task to test recurrence.
+
+The owner requested frequent commits and permits multiple PRs to organize the
+work. Do not rename this workspace's branch. Use isolated test data; deployment,
+production migrations, and TestFlight publication are separate from local work.
+
+## Existing work
+
+- `0a1f9885`: opening the lightning bubble starts voice capture automatically.
+  Focused voice tests and mobile typechecking passed; no TestFlight publication.
+- `fcd55121`: recurring-task architecture proposal, accepted by the owner as the
+  direction. Planning comments are on #23 and #460; implementation is next after
+  the task foundations above.
+
+## Current findings
+
+- iOS `GlobalTaskSheet.tsx` renders comments before subtasks and settings. Android
+  already places comments below its property group.
+- Provider logos already exist on both platforms. `agentProvider` is optional;
+  unknown historical agents deliberately receive neutral sparkles. Legacy
+  `source: claude` was used by every AI client, including Codex.
+- Repository MCP code accepts `agent_provider` and recognizes some provider-specific
+  client names. This session's exposed tool schema does not include that field.
+  Check the installed MCP/API path before blaming Conductor or adding a host logo.
+- #217 is the existing activity-history/typed-links discussion. Its solo-app
+  assumptions are superseded by today's explicit shared-project requirements.
+  Typed links are separate from the requested activity implementation.
+- #148 is the deletion discussion; #402 covers old identifiers after transfers.
+  Current code uses an atomic per-project counter and records previous identifiers.
+  The June MAX+1/concurrency diagnosis is historical, not current behavior.
+
+## Checkpoints
+
+| Work | Status | Evidence / next step |
+| --- | --- | --- |
+| iOS comments placement | In progress | Move below settings; verify and commit. |
+| AI attribution | Investigating | Trace API fields, deployed MCP schema and logo fallback. |
+| Task activity | Research | Read #217; inspect all task mutation paths and authorization. |
+| Deletion and identifiers | Research | Read #148 and #402; compare current implementation with their dated notes. |
+| Recurring occurrences/reminders | Queued | Implement after the preceding foundations. |
+
+## Live task references
+
+Lucidity project: `019c3705-bee7-7d39-aed8-18bfd0344ae1`.
+
+- #23 recurring completion: `019c3dee-cc28-79f9-99ec-897f0f28abc2`
+- #24 recurring subtask dates: `019c3dee-e0aa-777b-a7b0-01ad70acd408`
+- #148 deletion architecture: `019c7625-2f51-7f46-be4a-bc9b9f62eec4`
+- #217 task links/activity: `019e9eb4-d254-7d66-bb70-294cc6455d28`
+- #402 old identifier lookup: `019fdbef-c54c-7366-8512-8935948e08a4`
+- #460 notification gaps: `01a0d7c2-eee0-7de6-acd9-26308daa83ef`
+
+## Research references
+
+- [GitHub deletion](https://docs.github.com/en/issues/tracking-your-work-with-issues/administering-issues/deleting-an-issue):
+  administrators can permanently delete issues; this is not indefinite content
+  preservation. Admins can see who deleted an issue and when.
+- [Linear deletion](https://linear.app/docs/delete-archive-issues): deleted issues
+  are recoverable for 30 days, then permanently removed.
+- [Linear activity](https://linear.app/docs/assigning-issues): assignment and
+  delegation history records changes and their actors.
+
+Do not treat proposed behavior or passing local tests as shipped functionality.
