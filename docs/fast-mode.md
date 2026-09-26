@@ -72,7 +72,7 @@ Deleting a project deletes every task in it on the server, with no undo, so Fast
 
 ## Asking Jev
 
-Anything naming a task by its words rather than "it" goes to Jev, which picks from candidates the API gathers (on screen, recently touched, sharing its words, on the days it names): "complete car wash", "delete the task book flight tickets", "open socks", "move the railway task to Friday". Lists too: "what's due this week", "which tasks are overdue", "what's in my inbox".
+Anything naming a task by its words rather than "it" goes to Jev, which picks from candidates the API gathers (on screen, recently touched, sharing its words, on the days it names): "complete car wash", "delete the task book flight tickets", "open socks", "move the railway task to Friday". Lists too: "what's due this week", "which tasks are overdue", "what's in my inbox". Asked "how many", the answer leads with a count of the whole set and names the first three: "30 tasks open in your Inbox: ..." (live, 2026-09-26). The same question on 2026-09-25 got five names and "15 more", because the list stops at 20.
 
 Every open-task edit above also works on a task named this way, through one `edit` action with a second question for which edit. These came back right from live Jev on 2026-09-26, each in about a second:
 

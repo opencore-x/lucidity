@@ -234,23 +234,31 @@ export function createCommandRouter(options: { client?: DecisionClient } = {}) {
         const d = localDays(capturedAt, timeZone, offset, span);
         return and(gte(tasks.dueDate, new Date(d.start)), lt(tasks.dueDate, new Date(d.end)));
       };
-      const scopes: Record<ListScope, { title: string; empty: string; where: SQL | undefined; order?: SQL }> = {
-        today: { title: 'Due today', empty: 'Nothing is due today.', where: and(open, lt(tasks.dueDate, new Date(today.end))) },
-        tomorrow: { title: 'Due tomorrow', empty: 'Nothing is due tomorrow.', where: and(open, dueIn(1, 1)) },
-        week: { title: 'Due this week', empty: 'Nothing is due in the next seven days.', where: and(open, dueIn(0, 7)) },
-        overdue: { title: 'Overdue', empty: 'Nothing is overdue.', where: and(open, lt(tasks.dueDate, new Date(today.start))) },
-        inbox: { title: 'Inbox', empty: 'Your Inbox is empty.', where: and(open, isNull(tasks.projectId), eq(tasks.userId, user.id)) },
-        project: { title: plan.projectName ?? 'Project', empty: `Nothing is open in ${plan.projectName}.`, where: and(open, plan.projectId ? eq(tasks.projectId, plan.projectId) : sql`false`) },
+      // `counted` finishes "You have 20 tasks ..." for "how many" questions; recent has no count to give.
+      const scopes: Record<ListScope, { title: string; empty: string; counted?: string; where: SQL | undefined; order?: SQL }> = {
+        today: { title: 'Due today', empty: 'Nothing is due today.', counted: 'due today or overdue', where: and(open, lt(tasks.dueDate, new Date(today.end))) },
+        tomorrow: { title: 'Due tomorrow', empty: 'Nothing is due tomorrow.', counted: 'due tomorrow', where: and(open, dueIn(1, 1)) },
+        week: { title: 'Due this week', empty: 'Nothing is due in the next seven days.', counted: 'due in the next seven days', where: and(open, dueIn(0, 7)) },
+        overdue: { title: 'Overdue', empty: 'Nothing is overdue.', counted: 'overdue', where: and(open, lt(tasks.dueDate, new Date(today.start))) },
+        inbox: { title: 'Inbox', empty: 'Your Inbox is empty.', counted: 'open in your Inbox', where: and(open, isNull(tasks.projectId), eq(tasks.userId, user.id)) },
+        project: { title: plan.projectName ?? 'Project', empty: `Nothing is open in ${plan.projectName}.`, counted: `open in ${plan.projectName}`, where: and(open, plan.projectId ? eq(tasks.projectId, plan.projectId) : sql`false`) },
         recent: { title: 'Added recently', empty: 'You haven’t added anything yet.', where: undefined, order: desc(tasks.createdAt) },
-        done_today: { title: 'Done today', empty: 'Nothing is done yet today.', where: and(gte(tasks.completedAt, new Date(today.start)), lt(tasks.completedAt, new Date(today.end))), order: desc(tasks.completedAt) },
+        done_today: { title: 'Done today', empty: 'Nothing is done yet today.', counted: 'done today', where: and(gte(tasks.completedAt, new Date(today.start)), lt(tasks.completedAt, new Date(today.end))), order: desc(tasks.completedAt) },
       };
       const scope = scopes[plan.scope];
-      const rows = await db.select().from(tasks).where(and(access, root, scope.where))
-        .orderBy(scope.order ?? sql`${tasks.dueDate} ASC NULLS LAST`).limit(plan.scope === 'recent' ? 5 : 20);
+      const where = and(access, root, scope.where);
+      // "How many tasks are in my inbox?" was answered with five names and "15 more" on
+      // 2026-09-25. A count question gets the count first, from the whole set rather than the page.
+      const counting = /\bhow many\b|\bcount\b|\bnumber of\b/i.test(input.text) && scope.counted;
+      const [rows, [{ total } = { total: 0 }]] = await Promise.all([
+        db.select().from(tasks).where(where).orderBy(scope.order ?? sql`${tasks.dueDate} ASC NULLS LAST`).limit(plan.scope === 'recent' ? 5 : 20),
+        counting ? db.select({ total: sql<number>`count(*)::int` }).from(tasks).where(where) : Promise.resolve([{ total: 0 }]),
+      ]);
       const list = rows.map((t) => ({ id: t.id, title: t.title, due: label(t.dueDate, hasTime(t, timeZone)) }));
-      const reply = list.length
-        ? `${scope.title}: ${spokenList(list.map((t) => t.title))}.`
-        : scope.empty;
+      const titles = list.map((t) => t.title);
+      const reply = !list.length ? scope.empty
+        : counting ? `${total === 1 ? 'One task' : `${total} tasks`} ${scope.counted}: ${spokenList(titles.slice(0, 3))}${total > 3 ? ` and ${total - 3} more` : ''}.`
+        : `${scope.title}: ${spokenList(titles)}.`;
       return { step: { kind: 'list', title: scope.title, tasks: list }, reply, rest };
     }
   });
