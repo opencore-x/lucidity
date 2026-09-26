@@ -1,6 +1,6 @@
 import { useSheetStore } from '@/stores/sheetStore';
 import * as React from 'react';
-import { Section, Text, Button, VStack, HStack, DatePicker, Menu, Picker } from '@expo/ui/swift-ui';
+import { Section, Text, Button, VStack, HStack, Spacer, DatePicker, Menu, Picker } from '@expo/ui/swift-ui';
 import { buttonStyle, disabled, font, foregroundStyle, pickerStyle, tag } from '@/lib/ui/modifiers';
 import type { Task, UpdateTask } from '@lucidity/shared';
 import { useTaskOccurrences, useUpdateOccurrence } from '@/hooks/useTaskOccurrences';
@@ -48,8 +48,9 @@ export function TaskRecurrenceSection({ task, readOnly, onUpdate }: {
       {query.isPending ? <Text>{query.fetchStatus === 'paused' ? 'Connect to load occurrences.' : 'Loading occurrences…'}</Text> : null}
       {query.isError ? <Button label="Retry loading occurrences" onPress={() => void query.refetch()} /> : null}
       {rows.map((row) => <VStack key={row.id} alignment="leading" spacing={6}>
-        <HStack>
+        <HStack spacing={12}>
           <Text>{`${dateLabel(row.dueDate)} · ${row.state}`}</Text>
+          <Spacer />
           {enabled && row.state !== 'cancelled' ? <Menu label="Actions">
             {row.state === 'pending' ? <>
               <Button label="Complete this occurrence" onPress={() => update.mutate({ occurrenceId: row.id, data: { state: 'completed' } })} />
