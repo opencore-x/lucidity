@@ -1,3 +1,5 @@
+import { displayTaskDueDate } from '@lucidity/shared';
+import { TaskRecurrenceSection } from './TaskRecurrenceSection';
 import * as React from 'react';
 import { Asset } from 'expo-asset';
 import {
@@ -1186,7 +1188,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
                   <Text>Due</Text>
                   <Spacer />
                   <DatePicker
-                    selection={new Date(task.dueDate)}
+                    selection={displayTaskDueDate(task)!}
                     displayedComponents={['date']}
                     onDateChange={(d) => handleUpdateField({ dueDate: d })}
                     modifiers={[datePickerStyle('compact'), labelsHidden()]}
@@ -1255,7 +1257,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
                   color={ICON_BLUE}
                   modifiers={[frame({ width: ICON_COL })]}
                 />
-                <Text>Reminder</Text>
+                <Text>{task.recurringFrequency ? 'One-time reminder' : 'Reminder'}</Text>
                 <Spacer />
                 <Toggle
                   isOn={!!task.reminderAt}
@@ -1276,6 +1278,8 @@ function TaskSheetLevel({ depth }: { depth: number }) {
                 />
               ) : null}
             </Section>
+
+            {task.recurringFrequency || task.recurrenceVersion ? <TaskRecurrenceSection task={task} readOnly={readOnly} onUpdate={handleUpdateField} /> : null}
 
             <ActivitySection taskId={task.id} onAdd={addComment} readOnly={readOnly} />
 

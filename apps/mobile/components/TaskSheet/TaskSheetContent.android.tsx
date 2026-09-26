@@ -1,4 +1,5 @@
-import { formatCapturedDueDate } from '@lucidity/shared';
+import { TaskRecurrenceSection } from './TaskRecurrenceSection.android';
+import { formatCapturedDueDate, displayTaskDueDate } from '@lucidity/shared';
 import * as React from 'react';
 import { taskTimeline } from '@/lib/taskActivity';
 import { TaskActivityRow } from './TaskActivityRow.android';
@@ -1102,7 +1103,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
               <Divider />
               {formatCapturedDueDate(task) ? <Text>{formatCapturedDueDate(task)!.label}</Text> : null}
               <DueDateRow
-                date={task.dueDate}
+                date={displayTaskDueDate(task)}
                 enabled={editable}
                 onPick={() => setPicker('due')}
                 onClear={() => void onUpdate({ dueDate: null, recurringFrequency: null })}
@@ -1168,7 +1169,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
                   />
                   <Divider />
                   <PropertyRow
-                    label="Reminder"
+                    label={task.recurringFrequency ? 'One-time reminder' : 'Reminder'}
                     icon={Bell}
                     value={
                       task.reminderAt
@@ -1245,6 +1246,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
 
           {canEdit && props.onCaptureUpdated ? <SmartCaptureSection task={task} onUpdated={props.onCaptureUpdated} onOpen={props.onOpenSubtask} /> : null}
           <Column verticalArrangement={{ spacedBy: 12 }} modifiers={[fillMaxWidth()]}>
+            {task.recurringFrequency || task.recurrenceVersion ? <TaskRecurrenceSection task={task} readOnly={!canEdit} onUpdate={onUpdate} /> : null}
             <Surface
               color="transparent"
               onClick={() => setCommentsExpanded((open) => !open)}
@@ -1322,7 +1324,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
         <DatePickerDialog
           color={colors.primary}
           initialDate={dateForPicker(
-            (picker === 'due' ? task.dueDate : task.reminderAt) ?? new Date()
+            (picker === 'due' ? displayTaskDueDate(task) : task.reminderAt) ?? new Date()
           )}
           onDismissRequest={() => setPicker(null)}
           onDateSelected={(picked) => {
