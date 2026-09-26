@@ -1275,6 +1275,13 @@ cannot be found: .../ios/build/generated/ios/ReactCodegen/...`.** That directory
 Native's codegen output, written by `pod install`, not only build products. Re-run `pod install`,
 or delete just `ios/build/Lucidity.xcarchive` and `ios/build/export` next time.
 
+**An Android build can fail with `Skia prebuilt binaries not found` even though Skia is installed.**
+Skia 2.6.2 stores the binaries in separate platform packages; its postinstall copies them into
+`@shopify/react-native-skia/libs`. A fresh release checkout on 27 September had the Android
+package but lacked that copy. Run Skia's `scripts/install-libs.js`, or for an Android-only build
+copy the installed `react-native-skia-android/libs` into Skia's `libs/android`. The latter avoids
+copying Apple frameworks on a nearly full disk. Do not change dependency versions to fix this.
+
 **`pnpm install` can rewrite hundreds of lockfile lines when you only added one workspace
 dependency.** On 2026-09-25 adding `@lucidity/shared` to `packages/decisions` came back as 935
 changed lines in `pnpm-lock.yaml`, all peer-resolution hashes, with the same package versions
