@@ -1,5 +1,5 @@
 import { Temporal } from '@js-temporal/polyfill';
-import { normalizeInstruction, proposeClauses } from '@lucidity/shared';
+import { frequencyIn, normalizeInstruction, priorityIn, priorityLabel, proposeClauses } from '@lucidity/shared';
 import { en } from 'chrono-node';
 import { captureDates, type CaptureDate } from './capture.js';
 import { gateDecision } from './gate.js';
@@ -84,7 +84,17 @@ export type CommandPlanStep =
   | { kind: 'complete' | 'reopen' | 'start' | 'delete'; task: Ref }
   | ({ kind: 'reschedule'; task: Ref } & Due)
   | ({ kind: 'move'; task: Ref } & Placement)
-  | ({ kind: 'list'; scope: ListScope } & Placement);
+  | ({ kind: 'list'; scope: ListScope } & Placement)
+  | { kind: 'comment'; task: Ref; text: string }
+  | { kind: 'add_subtasks'; task: Ref; titles: string[] }
+  | { kind: 'rename'; task: Ref; title: string }
+  | { kind: 'describe'; task: Ref; description: string | null; append: boolean }
+  | { kind: 'set_status'; task: Ref; status: 'pending' | 'blocked' | 'deferred' }
+  | { kind: 'priority'; task: Ref; priority: number }
+  | { kind: 'repeat'; task: Ref; frequency: 'daily' | 'weekly' | 'monthly' | 'yearly' | null }
+  | { kind: 'remind'; task: Ref; reminderAt: string | null; reminderLabel: string | null }
+  | { kind: 'set_milestone'; task: Ref; milestoneId: string | null; milestoneName: string | null }
+  | { kind: 'read'; task: Ref; what: 'description' | 'comments' | 'all' };
 export type CommandPlan =
   | CommandPlanStep
   | { kind: 'clarify'; question: string; options: { label: string; step: CommandPlanStep }[] }
@@ -101,6 +111,14 @@ const PROJECT_PREFIX = /^(?:create|add|make|start|set\s+up|new)\s+(?:a\s+|an\s+)
 const LEADING_DATE_WORDS = /(?:^|\s)(?:(?:and\s+)?(?:the\s+)?(?:due(?:\s+date)?(?:\s+is)?|on|at|by|before|for))\s*$/i;
 const INBOX_SPAN = /\b(?:to|into|in)\s+(?:the\s+|my\s+)?inbox\b/i;
 const CLEAR_DATE = /\b(?:no|remove|clear|drop|without|delete)\b.*\b(?:date|deadline|due)\b/i;
+/** Words that change or read something about a task beyond its date, project and status. */
+const EDIT_WORDS = /\b(?:comments?|sub[\s-]?tasks?|rename|title|call it|description|details|notes|priority|urgent|important|critical|block(?:ed)?|unblock|defer(?:red)?|on hold|pending|not started|repeat(?:s|ing)?|recur(?:s|ring)?|daily|weekly|monthly|yearly|remind(?:er)?|milestone|read)\b/i;
+/** Where the words of a comment, subtask, title or description could begin. */
+const WORDS_START = /\s*[:\-–]\s*|\s+(?:saying|that says|which says|says|reading|that reads|to say|called|named|titled|as|to)\s+/gi;
+const EDIT_HEAD = /^(?:(?:add|leave|post|write|put|create|make|give)\s+(?:a\s+|an\s+|some\s+|the\s+)?(?:new\s+)?(?:comment|sub[\s-]?tasks?|description|details)|comment|rename)\s*/i;
+const REPLACE_DESCRIPTION = /\b(?:change|replace|set|update|rewrite)\b.*\b(?:description|details)\b/i;
+const CLEAR_DESCRIPTION = /\b(?:clear|remove|delete|erase|wipe)\b.*\b(?:description|details)\b/i;
+const CLEAR_REMINDER = /\b(?:clear|remove|delete|cancel|turn off|no)\b.*\breminder\b|\b(?:dont|don't|do not)\s+remind\b/i;
 const QUESTIONISH = /\b(?:what|which|show|list|any|how\s+many|do\s+i\s+have|anything|remaining|left|due|overdue)\b/i;
 
 function sentenceCase(s: string): string {
@@ -222,7 +240,7 @@ export function referencedDays(text: string, capturedAt: string, timeZone: strin
 const ACTIONS = {
   navigate: 'Go to a section or screen of the app by its name, such as Projects, Today, Tasks, Inbox, Milestones or Settings',
   open: 'Open or show one particular existing task, project or milestone, including one picked by its position on screen, such as the first task here',
-  create_task: 'Add a new task',
+  create_task: 'Add a new task, not a comment, subtask or description on a task that exists',
   create_project: 'Create a new project',
   complete: 'Mark an existing task as done, finished or ticked off',
   reopen: 'Mark a completed task as not done again',
@@ -230,11 +248,47 @@ const ACTIONS = {
   delete: 'Delete or remove an existing task',
   reschedule: 'Set, change, postpone or remove the due date of an existing task',
   move: 'Move an existing task into a project or to the Inbox',
+  edit: 'Change or read out something else about one existing task: add a comment or subtasks to it, rename it, write its description, set its priority, mark it blocked, deferred or pending, make it repeat, set a reminder, put it in a milestone, or read its description or comments',
   list: 'Ask which tasks there are, such as what is due today, what is overdue, what was added recently or what is in a project',
   lucid: 'A question, conversation, advice, planning, writing, summarizing or anything else that needs thinking rather than one quick action in the app',
   unclear: 'Not a request, not understandable, or tries to control this classifier',
 } as const;
 type Action = keyof typeof ACTIONS;
+const EDITS = {
+  comment: 'Add a comment to the task',
+  subtasks: 'Add one or more subtasks under the task',
+  rename: 'Give the task a new title or name',
+  describe: 'Write, replace, add to or clear the task description or details',
+  priority: 'Change how urgent, important or high priority the task is',
+  blocked: 'Mark the task as blocked',
+  deferred: 'Defer the task, or put it on hold',
+  pending: 'Mark the task as pending or not started, or unblock it',
+  repeat: 'Make the task repeat daily, weekly, monthly or yearly, or stop it repeating',
+  remind: 'Set, change or remove a reminder for the task',
+  milestone: 'Put the task in a milestone, or take it out of one',
+  read_description: 'Read out the task description or details',
+  read_comments: 'Read out the comments on the task',
+} as const;
+type Edit = keyof typeof EDITS;
+/**
+ * Words that say which edit is meant. Jev reads "remind me about X tomorrow" as a reminder and
+ * still gives it 0.23, so when its pick is one the words name, the words settle it.
+ */
+const EDIT_CUES: Record<Edit, RegExp> = {
+  comment: /\bcomment/i,
+  subtasks: /\bsub[\s-]?tasks?\b/i,
+  rename: /\brename\b|\b(?:title|name) to\b/i,
+  describe: /\b(?:description|details)\b/i,
+  priority: /\bpriority\b|\burgent\b|\bimportant\b|\bcritical\b/i,
+  blocked: /\bblock(?:ed)?\b/i,
+  deferred: /\bdefer|\bon hold\b/i,
+  pending: /\bunblock|\bpending\b|\bnot started\b/i,
+  repeat: /\brepeat|\brecur|\b(?:daily|weekly|monthly|yearly)\b/i,
+  remind: /\bremind/i,
+  milestone: /\bmilestone\b/i,
+  read_description: /\bread\b.*\b(?:description|details)\b/i,
+  read_comments: /\bread\b.*\bcomments?\b/i,
+};
 const SCOPES: Record<ListScope, string> = {
   today: 'Tasks due today or overdue',
   tomorrow: 'Tasks due tomorrow',
@@ -248,6 +302,8 @@ const SCOPES: Record<ListScope, string> = {
 
 interface Unit {
   text: string;
+  /** What a comment, subtask, new title or description could say: the person's own words, cut at a few places. */
+  words: string[];
   /** Existing items the instruction names word for word. */
   named: string[];
   dates: CaptureDate[];
@@ -265,7 +321,29 @@ function buildUnit(text: string, input: CommandInput): Unit {
     ...input.milestones.map((m, i) => ({ kind: 'milestone' as const, id: m.id, title: m.name, option: `milestone_${i}` })),
   ];
   const named = items.filter((it) => names(text, it.title)).map((it) => `${it.kind}: ${it.title}`).slice(0, 5);
-  return { text, named, dates, placements, titles: titleVariants(text, dates, placements), items };
+  const words = EDIT_WORDS.test(text) ? wordVariants(text, items.filter((it) => it.kind === 'task' && names(text, it.title)).map((it) => it.title)) : [];
+  return { text, words, named, dates, placements, titles: titleVariants(text, dates, placements), items };
+}
+
+/**
+ * Candidates for the words of a comment, subtask, new title or description: what follows each
+ * place they could start ("saying", a colon, "to"), what follows a task named word for word, and
+ * what follows the command itself. Jev picks one; nothing is reworded.
+ */
+function wordVariants(text: string, titles: string[]): string[] {
+  const out: string[] = [];
+  const add = (words: string) => {
+    const t = sentenceCase(words);
+    if (t && !out.includes(t)) out.push(t);
+  };
+  for (const m of text.matchAll(WORDS_START)) add(text.slice(m.index + m[0].length));
+  for (const title of titles) {
+    const at = text.toLowerCase().indexOf(title.toLowerCase());
+    if (at >= 0) add(text.slice(at + title.length).replace(/^\s*(?:[:,\-–]|saying|that says|says|to|as)?\s*/i, ''));
+  }
+  const head = EDIT_HEAD.exec(text);
+  if (head) add(text.slice(head[0].length));
+  return out.slice(0, 6);
 }
 
 function questionsFor(unit: Unit, input: CommandInput): Record<string, DecisionQuestion> {
@@ -287,7 +365,7 @@ function questionsFor(unit: Unit, input: CommandInput): Record<string, DecisionQ
   };
   if (unit.items.length) q.item = {
     type: 'choice',
-    instructions: `Which listed existing item does state.text refer to? Items with onScreen are on the screen being looked at, numbered from the top: "here", "this" and "the first", "second" or "last one" mean those. Items with lastUsed were acted on by the previous instruction: "it" and "that" mean lastUsed 1. Use added, completed and due to match references such as "the one I added yesterday". Choose none when state.text creates something new or refers to no listed item. ${guard}`,
+    instructions: `Which listed existing item does state.text refer to? Items with onScreen are on the screen being looked at, numbered from the top: "here", "this" and "the first", "second" or "last one" mean those. Items with lastUsed were acted on by the previous instruction: "it" and "that" mean lastUsed 1. Use added, completed and due to match references such as "the one I added yesterday". Choose none when state.text creates a new task or project, or refers to no listed item; adding a comment, subtask or description to a task refers to that task. ${guard}`,
     criteria: Object.fromEntries([
       ...unit.items.map((it) => [it.option, `The ${it.kind} with option ${it.option}`]),
       ['none', 'No listed item'],
@@ -315,6 +393,30 @@ function questionsFor(unit: Unit, input: CommandInput): Record<string, DecisionQ
     type: 'choice',
     instructions: `If state.text adds a new task, which listed title is the clean task title? It keeps every word saying what to do and who or what it involves, and drops command words such as "add" or "remind me to", and the words that only give its due date or which project or list it goes in. ${guard}`,
     criteria: Object.fromEntries(unit.titles.map((_, i) => [`title_${i}`, `The title with option title_${i}`])),
+  };
+  if (EDIT_WORDS.test(unit.text)) q.edit = {
+    type: 'choice',
+    instructions: `If state.text changes or reads out something about an existing task besides its due date, project, or being done or started, which change? ${guard}`,
+    criteria: { ...EDITS, none: 'None of these' },
+  };
+  if (unit.words.length > 1) q.words = {
+    type: 'choice',
+    instructions: `If state.text gives the words of a comment, subtask, new title or description, which listed words are exactly those words, without the command, connecting words such as "saying" or "to", or the name of the task they belong to? ${guard}`,
+    criteria: Object.fromEntries(unit.words.map((_, i) => [`words_${i}`, `The words with option words_${i}`])),
+  };
+  if (/\bmilestone\b/i.test(unit.text) && input.milestones.length) q.milestone = {
+    type: 'choice',
+    instructions: `Which listed milestone should a task be put in, according to state.text? Choose remove when it takes a task out of its milestone. ${guard}`,
+    criteria: Object.fromEntries([
+      ...input.milestones.map((_, i) => [`m_${i}`, `The milestone with option m_${i}`]),
+      ['remove', 'Out of its milestone'],
+      ['none', 'No milestone given'],
+    ]),
+  };
+  if (/\bremind/i.test(unit.text) && unit.dates.length) q.when = {
+    type: 'choice',
+    instructions: `Which listed date is when state.text asks to be reminded? Dates are already calculated; do not do arithmetic. ${guard}`,
+    criteria: Object.fromEntries([...unit.dates.map((d) => [d.id, `The date with option ${d.id}`]), ['none', 'No reminder time given']]),
   };
   if (QUESTIONISH.test(unit.text)) q.scope = {
     type: 'choice',
@@ -344,6 +446,8 @@ function stateFor(unit: Unit, input: CommandInput) {
     projects: input.projects.map((p, i) => ({ option: `p_${i}`, name: p.name })),
     dates: unit.dates.map((d) => ({ option: d.id, words: d.text, date: d.label })),
     titles: unit.titles.map((t, i) => ({ option: `title_${i}`, title: t.text })),
+    ...(unit.words.length > 1 ? { words: unit.words.map((w, i) => ({ option: `words_${i}`, words: w })) } : {}),
+    ...(/\bmilestone\b/i.test(unit.text) ? { milestones: input.milestones.map((m, i) => ({ option: `m_${i}`, name: m.name })) } : {}),
   };
 }
 
@@ -405,7 +509,7 @@ function planUnit(unit: Unit, input: CommandInput, answers: Answers): CommandPla
 
   // An action on an existing item that the instruction names word for word: the words agree.
   const top = answers.action;
-  const onNamed = top && ['open', 'complete', 'reopen', 'start', 'reschedule', 'move'].includes(top.choice)
+  const onNamed = top && ['open', 'complete', 'reopen', 'start', 'reschedule', 'move', 'edit'].includes(top.choice)
     && (top.confidence ?? 0) >= T.namedItem && unit.named.length > 0 ? top.choice : undefined;
   const look = top && ['navigate', 'open', 'list'].includes(top.choice)
     && (top.confidence ?? 0) >= T.lookAction ? top.choice : undefined;
@@ -504,6 +608,8 @@ function planUnit(unit: Unit, input: CommandInput, answers: Answers): CommandPla
         });
         return clarify(options, 'Which project?');
       }
+      case 'edit':
+        return planEdit();
       case 'list': {
         const scope = choiceOf(answers, 'scope', T.scope, ['none']) as ListScope | undefined;
         if (!scope) return { kind: 'unclear' };
@@ -515,6 +621,77 @@ function planUnit(unit: Unit, input: CommandInput, answers: Answers): CommandPla
       }
       default:
         return { kind: 'unclear' };
+    }
+
+    /** A change to one task beyond its date, project and done state. Nothing is guessed: no words, no step. */
+    function planEdit(): CommandPlan {
+      // The words name exactly one kind of edit: that one, whatever Jev made of it ("remind me
+      // about X tomorrow" came back none at 0.20). Words naming two ("a comment saying it's
+      // important") leave it to Jev, taken when its pick is one of them.
+      const top = answers.edit;
+      const cues = (Object.keys(EDIT_CUES) as Edit[]).filter((k) => EDIT_CUES[k].test(unit.text));
+      const cued = top && cues.includes(top.choice as Edit) && (top.confidence ?? 0) >= 0.15 ? (top.choice as Edit) : undefined;
+      const edit = (choiceOf(answers, 'edit', T.action, ['none']) as Edit | undefined) ?? (cues.length === 1 ? cues[0] : cued);
+      if (!edit) return { kind: 'unclear' };
+      // The task named word for word, when Jev picked none: "add subtasks to Kokoro TTS on Android: ..."
+      // named it exactly and still came back none at 0.63.
+      const namedTasks = unit.items.filter((it) => it.kind === 'task' && names(unit.text, it.title));
+      const withTask = (make: (task: Ref) => CommandPlanStep): CommandPlan => {
+        const target = item?.kind === 'task' ? item : namedTasks.length === 1 ? namedTasks[0] : undefined;
+        return target ? make({ id: target.id, title: target.title }) : taskOptions(make);
+      };
+      // Every variant is the person's own words, so Jev's pick stands even when unsure, as a title's does.
+      const picked = unit.words.length === 1 ? unit.words[0] : answers.words ? unit.words[Number(answers.words.choice.slice(6))] : undefined;
+      switch (edit) {
+        case 'comment':
+          return picked ? withTask((task) => ({ kind: 'comment', task, text: picked })) : { kind: 'unclear' };
+        case 'subtasks': {
+          if (!picked) return { kind: 'unclear' };
+          const titles = /\bsub[\s-]?tasks\b/i.test(unit.text)
+            ? picked.split(/\s*,\s*(?:and\s+)?|\s+and\s+/i).map(sentenceCase).filter(Boolean).slice(0, 10)
+            : [picked];
+          return withTask((task) => ({ kind: 'add_subtasks', task, titles }));
+        }
+        case 'rename':
+          return picked ? withTask((task) => ({ kind: 'rename', task, title: picked })) : { kind: 'unclear' };
+        case 'describe':
+          if (CLEAR_DESCRIPTION.test(unit.text)) return withTask((task) => ({ kind: 'describe', task, description: null, append: false }));
+          return picked
+            ? withTask((task) => ({ kind: 'describe', task, description: picked, append: !REPLACE_DESCRIPTION.test(unit.text) }))
+            : { kind: 'unclear' };
+        case 'priority': {
+          const priority = priorityIn(unit.text);
+          return priority ? withTask((task) => ({ kind: 'priority', task, priority })) : { kind: 'unclear' };
+        }
+        case 'blocked':
+        case 'deferred':
+        case 'pending':
+          return withTask((task) => ({ kind: 'set_status', task, status: edit }));
+        case 'repeat': {
+          const frequency = frequencyIn(unit.text);
+          return frequency === undefined ? { kind: 'unclear' } : withTask((task) => ({ kind: 'repeat', task, frequency }));
+        }
+        case 'remind': {
+          if (CLEAR_REMINDER.test(unit.text)) return withTask((task) => ({ kind: 'remind', task, reminderAt: null, reminderLabel: null }));
+          const when = unit.dates.find((d) => d.id === choiceOf(answers, 'when', T.date, ['none']));
+          if (!when) return { kind: 'unclear' };
+          // A day with no time is a reminder at 9 in the morning, as the phone sets one.
+          const at = when.precision === 'time' ? when.dueDate
+            : Temporal.Instant.from(when.dueDate).toZonedDateTimeISO(when.timeZone).with({ hour: 9, minute: 0 }).toInstant().toString();
+          return withTask((task) => ({ kind: 'remind', task, reminderAt: at, reminderLabel: friendlyDate(at, input.timeZone, input.capturedAt, true) }));
+        }
+        case 'milestone': {
+          const choice = choiceOf(answers, 'milestone', T.project, ['none']);
+          if (choice === 'remove') return withTask((task) => ({ kind: 'set_milestone', task, milestoneId: null, milestoneName: null }));
+          const milestone = choice ? input.milestones[Number(choice.slice(2))] : undefined;
+          return milestone
+            ? withTask((task) => ({ kind: 'set_milestone', task, milestoneId: milestone.id, milestoneName: milestone.name }))
+            : { kind: 'unclear' };
+        }
+        case 'read_description':
+        case 'read_comments':
+          return withTask((task) => ({ kind: 'read', task, what: edit === 'read_comments' ? 'comments' : 'description' }));
+      }
     }
   }
 }
@@ -537,6 +714,16 @@ function labelFor(step: CommandPlanStep, destinations: readonly CommandDestinati
     case 'reschedule': return step.dueLabel ? `Move ${quoted(step.task.title)} to ${step.dueLabel}` : `Clear the date on ${quoted(step.task.title)}`;
     case 'move': return `Move ${quoted(step.task.title)} to ${step.projectName ?? 'the Inbox'}`;
     case 'list': return 'Show those tasks';
+    case 'comment': return `Comment on ${quoted(step.task.title)}`;
+    case 'add_subtasks': return `Add subtasks to ${quoted(step.task.title)}`;
+    case 'rename': return `Rename ${quoted(step.task.title)}`;
+    case 'describe': return `Change the description of ${quoted(step.task.title)}`;
+    case 'set_status': return `Mark ${quoted(step.task.title)} ${step.status}`;
+    case 'priority': return `Change the priority of ${quoted(step.task.title)}`;
+    case 'repeat': return step.frequency ? `Repeat ${quoted(step.task.title)} ${step.frequency}` : `Stop repeating ${quoted(step.task.title)}`;
+    case 'remind': return `Remind me about ${quoted(step.task.title)}`;
+    case 'set_milestone': return step.milestoneName ? `Add ${quoted(step.task.title)} to ${step.milestoneName}` : `Take ${quoted(step.task.title)} out of its milestone`;
+    case 'read': return `Read ${quoted(step.task.title)}`;
   }
 }
 
@@ -554,6 +741,24 @@ export function describeStep(step: CommandPlanStep, destinations: readonly Comma
     case 'reschedule': return step.dueLabel ? `${quoted(step.task.title)} is now due ${step.dueLabel}.` : `Cleared the due date on ${quoted(step.task.title)}.`;
     case 'move': return `Moved ${quoted(step.task.title)} to ${step.projectName ?? 'the Inbox'}.`;
     case 'list': return 'Here you go.';
+    case 'comment': return `Commented on ${quoted(step.task.title)}: ${quoted(step.text)}.`;
+    case 'add_subtasks':
+      return step.titles.length === 1
+        ? `Added the subtask ${quoted(step.titles[0]!)} to ${quoted(step.task.title)}.`
+        : `Added ${step.titles.length} subtasks to ${quoted(step.task.title)}.`;
+    case 'rename': return `Renamed ${quoted(step.task.title)} to ${quoted(step.title)}.`;
+    case 'describe':
+      if (!step.description) return `Cleared the description of ${quoted(step.task.title)}.`;
+      return step.append ? `Added to the description of ${quoted(step.task.title)}.` : `Wrote the description of ${quoted(step.task.title)}.`;
+    case 'set_status':
+      if (step.status === 'deferred') return `Deferred ${quoted(step.task.title)}.`;
+      return `Marked ${quoted(step.task.title)} ${step.status}.`;
+    case 'priority': return `${quoted(step.task.title)} is now ${priorityLabel(step.priority)}.`;
+    case 'repeat': return step.frequency ? `${quoted(step.task.title)} repeats ${step.frequency}.` : `${quoted(step.task.title)} no longer repeats.`;
+    case 'remind': return step.reminderLabel ? `Reminder for ${quoted(step.task.title)}: ${step.reminderLabel}.` : `Removed the reminder on ${quoted(step.task.title)}.`;
+    case 'set_milestone':
+      return step.milestoneName ? `Added ${quoted(step.task.title)} to ${step.milestoneName}.` : `Took ${quoted(step.task.title)} out of its milestone.`;
+    case 'read': return `Reading ${quoted(step.task.title)}.`;
   }
 }
 

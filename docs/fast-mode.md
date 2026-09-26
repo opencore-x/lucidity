@@ -56,11 +56,31 @@ Leaving the words out asks for them, and the next words answer: "add a comment" 
 
 ## With no task open
 
-The edits above that Jev can't make (everything except due date, project, done, reopen, start and delete, which Jev does for a named task) never go to Jev without a task. Before this rule, "Add a comment that" and "Add a description Segovia one day Bharat train" each made a junk task on 2026-09-25. Fast mode instead offers the tasks it just acted on as a "Which task?" choice; tap one or say "the first one". With none, it asks for the task to be opened first. "Read the description of the first task" counts the task on screen, and "close the task" answers "No task is open."
+The edits above said without naming a task ("add a comment saying ...", "mark it blocked") need a task to land on, and with none open they don't go to Jev. Due date, project, done, reopen, start and delete are the exception: those still go to Jev, which reads "it" as the task the last instruction touched. Before this rule, "Add a comment that" and "Add a description Segovia one day Bharat train" each made a junk task on 2026-09-25. Fast mode instead offers the tasks it just acted on as a "Which task?" choice; tap one or say "the first one". With none, it asks for the task to be opened first. "Read the description of the first task" counts the task on screen, and "close the task" answers "No task is open."
 
 ## Asking Jev
 
 Anything naming a task by its words rather than "it" goes to Jev, which picks from candidates the API gathers (on screen, recently touched, sharing its words, on the days it names): "complete car wash", "delete the task book flight tickets", "open socks", "move the railway task to Friday". Lists too: "what's due this week", "which tasks are overdue", "what's in my inbox".
+
+Every open-task edit above also works on a task named this way, through one `edit` action with a second question for which edit. These came back right from live Jev on 2026-09-26, each in about a second:
+
+| Said | Step |
+| --- | --- |
+| "add a comment to Kokoro TTS on Android saying try the CoreML export first" | comment, "Try the CoreML export first" |
+| "add subtasks to Kokoro TTS on Android: export the model, measure latency and ship it" | three subtasks |
+| "rename Kokoro TTS on Android to Kokoro voice on Android" | rename |
+| "add a description to Kokoro TTS on Android saying use the executorch build" | description, added to the end |
+| "mark Kokoro TTS on Android blocked", "put Kokoro TTS on Android on hold" | blocked, deferred |
+| "make Run test on every K-series model for Jaquar high priority" | priority 200 |
+| "make the Kokoro TTS on Android task repeat every week" | repeat weekly |
+| "remind me about Kokoro TTS on Android tomorrow at 10 am" | reminder, tomorrow at 10 AM |
+| "read the description of Kokoro TTS on Android" | read out on the phone |
+
+Jev never writes words. For a comment, subtask, title or description, code cuts the sentence at every place the words could start ("saying", a colon, "to", after the task's own name, after the command) and Jev picks one of those cuts. Priority and repeat are read from the words by the same code the phone uses (`priorityIn`, `frequencyIn`), and a reminder's time is one of the dates code already worked out. A milestone must be in the task's own project, which the API checks, since Jev only sees names.
+
+Two rules make up for Jev being unsure where the words already agree. When the sentence names exactly one kind of edit ("remind", "subtasks", "blocked"), that kind stands even if Jev's pick for which edit was low: "remind me about X tomorrow" came back as none at 0.20. And a task named word for word is the one edited when Jev picks no task, as "add subtasks to Kokoro TTS on Android: ..." did at 0.63. A sentence naming two kinds ("add a comment saying this is important") is left to Jev.
+
+The phone reads an edit that names another task ("add a comment to car wash saying ...", "rename car wash to wash the car") as not its own, even with a sheet open, and passes it to Jev. And if Jev ever answers "add a comment ..." with a new task, the phone refuses it.
 
 ## Traps that cost time
 
@@ -70,6 +90,8 @@ Anything naming a task by its words rather than "it" goes to Jev, which picks fr
 - The sheet's title didn't change after a rename from Fast mode while its status did. The title is a concatenated SwiftUI `Text`, which keeps its first string when only a child's text changes; it is keyed on the title now.
 - "Which task?" found nothing on the Dashboard: `findTask` reads only lists already cached, and the Dashboard loads none. Recent tasks are loaded like any step's task.
 - "remind me to ..." is a new task, not a reminder, and stays that way.
+- "add buy socks tomorrow" sent to Jev reads as rescheduling the existing task "Socks" (0.56 to 0.70, with the old prompt as well as the new). The phone reads that phrase itself, so it only matters for adds the phone isn't sure of.
+- Jev's gateway answers a quick run of calls with 503 or 429. Space live test calls a few seconds apart.
 
 ## Adding a phrase
 
