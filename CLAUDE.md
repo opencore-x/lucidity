@@ -117,6 +117,16 @@ Development builds need no bump. Settings names the Metro a dev build loaded fro
 branch and commit that checkout is on (`lib/appVersion.ts`), so "is the phone running my
 code?" is answered there, not by the version number.
 
+**Two apps.** Since 2026-09-26 a development build (any `APP_ENV` other than `production`) is a
+separate app, "Lucidity Dev": `com.lucidity.app.dev`, scheme `lucidity-dev://`, App Group
+`group.com.lucidity.app.dev`, iCloud container `iCloud.my.lucidity.dev`. TestFlight and the stores
+stay `com.lucidity.app`, so installing one never replaces the other. Launch and log commands for a
+dev build therefore take the `.dev` ID. Invite links and GitHub connect still return to the release
+app, because their callbacks are fixed URLs (`inviteLanding.ts`, `GITHUB_CONNECT_REDIRECT`); a
+GitHub connection is per account, so connect it from the release app. Both variants prebuild into
+the same `ios/` project, and the first device build of the dev app needs an Apple Account signed
+into Xcode so automatic signing can register its IDs, group and container.
+
 ## Connection Diagnostics & Incidents
 
 Lucid's phone↔Mac connection has a flight recorder. When a chat turn fails or a socket misbehaves, an **incident bundle** is written to `~/.lucidity/incidents/<ISO-ts>.json` on the Mac (where the daemon and Claude Code both run). Each bundle is the phone's per-message ledger joined to the daemon's turn log, keyed by the prompt's uuidv7 `requestId`, plus the surrounding connection timeline.
@@ -395,15 +405,15 @@ edits appear to do nothing and every screenshot is of someone else's build. Symp
 your Metro log shows no bundle requests at all while the app is plainly running. The dev-client
 deep link (`lucidity://expo-development-client/?url=…`) does **not** override it on a build without
 expo-dev-launcher. What does work is the RN launch argument:
-`xcrun simctl launch <udid> com.lucidity.app -RCT_jsLocation 127.0.0.1:8082`. Confirm by watching
+`xcrun simctl launch <udid> com.lucidity.app.dev -RCT_jsLocation 127.0.0.1:8082`. Confirm by watching
 your own Metro log for the bundle before trusting a single screenshot. Note `expo run:ios` itself
 re-points you at :8081 the moment it finishes — it auto-opens
-`com.lucidity.app://expo-development-client/?url=http%3A%2F%2F<lan-ip>%3A8081` regardless of what
+`com.lucidity.app.dev://expo-development-client/?url=http%3A%2F%2F<lan-ip>%3A8081` regardless of what
 you're running, so after every build you have to terminate and relaunch with `-RCT_jsLocation`. And
 you can't head that off with `expo run:ios --port 8082`: `--port` and `--no-bundler` are mutually
 exclusive, and `--no-bundler` is what you want anyway when Metro is already up. And
 `-RCT_jsLocation` lasts ONE launch, on a phone as much as a simulator
-(`xcrun devicectl device process launch … com.lucidity.app -- -RCT_jsLocation <ip>:8082`): the
+(`xcrun devicectl device process launch … com.lucidity.app.dev -- -RCT_jsLocation <ip>:8082`): the
 moment someone kills the app and opens it from the home screen it loads from :8081 again, which
 on 2026-09-25 was another checkout's Metro, so "your changes are gone" came back three times.
 When a phone has to stay on your branch, serve your Metro on :8081 itself. Related: a fresh checkout
@@ -419,7 +429,7 @@ and within seconds another workspace's agent had its own Metro on 8081, pointed 
 that rejects its live Clerk token. Nothing on the phone says which Metro it loaded. The owner's
 phone therefore uses **8090**: start Metro from the main checkout with
 `APP_ENV=development LUCIDITY_ICLOUD_VAULT=1 npx expo start --port 8090` and launch with
-`xcrun devicectl device process launch --device <id> --terminate-existing com.lucidity.app -- -RCT_jsLocation <mac-ip>:8090`.
+`xcrun devicectl device process launch --device <id> --terminate-existing com.lucidity.app.dev -- -RCT_jsLocation <mac-ip>:8090`.
 The `--` matters; without it devicectl takes the flag as its own and prints usage. A launch argument
 lasts one launch; Dev Menu → Configure Bundler stores the same host:port on the phone so home-screen
 launches keep it. Agents: leave 8090 alone, and never stop a Metro you didn't start.
@@ -851,7 +861,7 @@ paired (`xcrun devicectl list devices`):
 
 `.ips` files are JSON after the first line, so `tail -n +2 f.ips | jq '.exception, .termination'`
 and `jq '.faultingThread as $t | .threads[$t].frames[]'` give the faulting stack directly. The
-same `copy from` with `--domain-type appDataContainer --domain-identifier com.lucidity.app` pulls
+same `copy from` with `--domain-type appDataContainer --domain-identifier com.lucidity.app` (`.dev` for a development build) pulls
 the app's Documents — which is how you get `lucid-flight-recorder.json` and `lucid-sessions.json`
 off the phone without touching the UI. Note `log stream --device` is GONE on modern macOS (iOS 17+
 moved to CoreDevice), so don't waste time on it. Also note the crash logs are named for the
