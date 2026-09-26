@@ -260,6 +260,9 @@ Use synthetic data for development; these requests are billed to the key's team.
 
 ## Act commands
 
+What Fast mode understands today, phrase by phrase, is in `docs/fast-mode.md`. This
+section is the design history.
+
 Added 25 September 2026. The Lucid button has two modes. Ask opens the voice
 overlay and talks to Lucid on the computer. Act opens a small glass pill above the
 tab bar and carries out one instruction in the app: go to a screen, open a task,

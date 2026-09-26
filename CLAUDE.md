@@ -7,6 +7,9 @@ unconfirmed taste hypotheses as hypotheses. Use Lucidity's automation tools to
 read saved runs and feedback before continuing a design from another client.
 See `docs/deck-designer.md` for setup and the review workflow.
 
+For Fast mode (the Lucid button's quick actions), read `docs/fast-mode.md` before adding
+or changing a phrase: it lists what is understood today, where each is read, and the traps.
+
 ## Project Overview
 
 Lucidity is a task management app built as a pnpm monorepo with Turborepo. It consists of a Hono REST API, an Expo React Native mobile app, a shared types/validation package, a Drizzle database package, and an MCP server for Claude integration.

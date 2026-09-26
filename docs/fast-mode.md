@@ -1,0 +1,80 @@
+# Fast mode: what you can say
+
+Fast mode is the quick-action side of the Lucid button: say one instruction and the app carries it out, with Undo. This page lists what it understands today, where each kind of instruction is read, and the traps that cost time while building it. Read it before adding a phrase, so nothing here gets rediscovered.
+
+Most instructions never leave the phone. `packages/shared/src/commandLocal.ts` reads them (`resolveLocalCommand`, `addedTaskWords`, `taskEdit`) and `apps/mobile/hooks/useActCommands.ts` carries them out with the same React Query mutations the app's buttons use. Only what the phone can't read with certainty goes to Jev through `POST /api/commands` (`packages/decisions/src/command.ts`), which costs a call and one to two seconds. Design notes and timings for the Jev side are in `docs/jev-decisions.md`.
+
+Every instruction is recorded in `command_events` (what was heard, who handled it, what it did) for accounts with a `smart_capture` grant, and read back with the MCP tool `get_command_events`. The "Fast mode review" automation reads the same rows. The examples below that carry a date came from that log.
+
+## Going places
+
+Read on the phone, in 1 to 3 ms.
+
+| Said | Does |
+| --- | --- |
+| "open projects", "take me to my milestones please", "go home" | Goes to that screen |
+| "open voice settings", "settings voice", "open organization settings" | A screen inside another, by its name or with its parent's |
+| "open Lucidity", "open the Q3 launch milestone", "open nucleus soft" | A project or milestone by name, misheard names repaired first |
+| "open Neucleosoft procurement", "standups for OpenCore" | A place that belongs to an organization |
+| "open the first task", "the second one", "open the last project" | Counted on the screen, top to bottom |
+| "go back", "back to the previous screen" | Out of the task sheet a level first, then back a screen |
+
+Going somewhere closes an open task sheet first. The sheet covers every screen, so on 2026-09-26 "Dashboard" changed the screen behind it and looked like nothing had happened.
+
+## Adding
+
+"add buy milk tomorrow to the shopping list", "remind me to water the plants at six", "create a task called review the PR". The phone reads the date and project the way the composer does, and on a project or milestone screen the task lands there. "add a new task" asks "What should the task say?" and the next words are the answer. Anything unsure (several tasks at once, "new york trip") goes to Jev.
+
+## The task that's open
+
+With a task open in its sheet, "it", "this" and "the task" mean that task. All of these run on the phone, can be undone, and read the task from the cache rather than the sheet's copy (which is the task as it was when opened).
+
+| Said | Does |
+| --- | --- |
+| "make it due Friday", "push it to next monday", "remove the due date" | Due date |
+| "move it to Lucidity", "put this in the inbox" | Project |
+| "mark it done", "reopen it", "start working on it" | Done, reopened, in progress |
+| "mark it blocked", "put it on hold", "unblock it" | Blocked, deferred, pending |
+| "delete this task" | Deleted, held back for two minutes so Undo works |
+| "close the task" | Closes the sheet |
+| "add a comment saying the plumber comes at 5", "comment: looks good" | Comment, in the words said |
+| "add a subtask call the hotel", "add subtasks pack, book flights and call the hotel" | One subtask, or one per item when "subtasks" is plural |
+| "rename it to Book the Vande Bharat", "change the title to ...", "call it ..." | Title |
+| "add a description take the 6 AM train" | Writes one, or adds to the end of the one there |
+| "change the description to ...", "add ... to the description", "clear the description" | Replaces, appends, clears |
+| "make it high priority", "mark it urgent", "priority 3", "it's low priority" | Priority |
+| "make it repeat weekly", "make it a monthly task", "stop repeating it" | Repeat |
+| "remind me tomorrow at 9", "remind me in 30 minutes", "remove the reminder" | Reminder, scheduled like the sheet's toggle |
+| "add it to the Q3 launch milestone", "move it to Q3 launch", "take it out of the milestone" | Milestone |
+| "read the description", "read the comments", "read it to me", "what does it say" | Reads it out, cut near 600 characters |
+
+Priority has no named levels anywhere else in the app, so the words land on the task sheet's 100 to 1000 slider, where lower comes first: urgent, top or critical is 100, high or important 200, normal 500, low 800, lowest 1000. "priority 3" is 300, since 1 to 10 are the slider's steps. A bare number needs the word "priority", because "make it 5" could be a time.
+
+The same rules as the sheet apply and are said out loud rather than passed to Jev: repeating needs a due date, a milestone must be in the task's own project, and a reminder can't be in the past. A reminder given a day but no time is set for 9 AM, 2 PM for "afternoon", 6 PM for "evening" and 8 PM for "tonight".
+
+Leaving the words out asks for them, and the next words answer: "add a comment" asks "What should the comment say?", "rename it" asks "What should it be called?", "add a reminder" asks "When should I remind you?", "add a due date" asks "When is it due?".
+
+## With no task open
+
+The edits above that Jev can't make (everything except due date, project, done, reopen, start and delete, which Jev does for a named task) never go to Jev without a task. Before this rule, "Add a comment that" and "Add a description Segovia one day Bharat train" each made a junk task on 2026-09-25. Fast mode instead offers the tasks it just acted on as a "Which task?" choice; tap one or say "the first one". With none, it asks for the task to be opened first. "Read the description of the first task" counts the task on screen, and "close the task" answers "No task is open."
+
+## Asking Jev
+
+Anything naming a task by its words rather than "it" goes to Jev, which picks from candidates the API gathers (on screen, recently touched, sharing its words, on the days it names): "complete car wash", "delete the task book flight tickets", "open socks", "move the railway task to Friday". Lists too: "what's due this week", "which tasks are overdue", "what's in my inbox".
+
+## Traps that cost time
+
+- "close" read as "complete". "Close the task" completed a task on 2026-09-26, because `COMPLETE_THIS` listed "close". Close now closes the sheet.
+- Anything starting "add" read as a new task. `addedTaskWords` is the last reader in the chain, so every edit phrase starting with "add" needs to be caught by `taskEdit` first and listed in `NOT_A_TASK`, or it becomes a task called "Comment that".
+- A regex alternation for "it" that lists "this" before "this task" matches "this" and leaves "task" in the comment. `THIS` lists the longer forms first.
+- The sheet's title didn't change after a rename from Fast mode while its status did. The title is a concatenated SwiftUI `Text`, which keeps its first string when only a child's text changes; it is keyed on the title now.
+- "Which task?" found nothing on the Dashboard: `findTask` reads only lists already cached, and the Dashboard loads none. Recent tasks are loaded like any step's task.
+- "remind me to ..." is a new task, not a reminder, and stays that way.
+
+## Adding a phrase
+
+A new edit touches, in order: the pattern and its test in `commandLocal.ts` and `commandLocal.test.ts`; a step in `ExecutableStep` in `packages/shared/src/commands.ts`; `stepForEdit`, `execute` and `describe` in `useActCommands.ts`; the tone in `toneOf` in `components/act/ActPill.tsx`; `QUESTIONS` and `answerTo` if it can ask for a missing part; `phoneOnlyEdit` if Jev can't do it; and this page. Run `pnpm --filter @lucidity/shared test`, then check it in the simulator.
+
+## Trying it in the simulator
+
+The simulator can't run speech recognition, so type: long-press the Speak button on the pill, type into the "Fast mode" prompt and tap Go. Use your own Metro on a spare port with `-RCT_jsLocation` (see CLAUDE.md), never 8090. Sign in with `apps/mobile/scripts/dev-signin.sh`; in a Conductor worktree run it with `NODE_PATH` pointing at `node_modules/.pnpm/dotenv@*/node_modules`, or it fails without printing anything. An account with no paired computer and no grant is enough for everything the phone does, and records nothing in `command_events`.
