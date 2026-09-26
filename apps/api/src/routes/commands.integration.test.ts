@@ -76,6 +76,8 @@ describe('Jev commands against real migrations', { skip: !hasDb && 'set TEST_DAT
     assert.equal(res.status, 200);
     assert.deepEqual(res.body.step, { kind: 'complete', task: { id: dentist, title: 'Call the dentist' } });
     assert.equal(res.body.reply, 'Completed “Call the dentist”.');
+    assert.equal(res.body.trace.calls[0].action, 'complete@1.00', 'what Jev answered comes back for the record');
+    assert.equal(res.body.trace.attempts, 1);
     const titles = states[0]!.items.map((i) => i.title ?? i.name);
     assert.ok(!titles.includes('Carol’s dentist appointment'), 'another person’s task never reaches Jev');
     const [{ n }] = await db.select({ n: s.sql<number>`count(*)::int` }).from(s.captureAttempts) as [{ n: number }];

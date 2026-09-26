@@ -178,6 +178,18 @@ export const CommandStepSchema = z.union([
 ]);
 export type CommandStep = z.infer<typeof CommandStepSchema>;
 
+/**
+ * What Jev made of one instruction, returned with the step so the phone can record it: each
+ * call's answers as "choice@confidence" per question ("edit@0.80"), or the reason a call failed.
+ */
+export const CommandTraceSchema = z.object({
+  calls: z.array(z.union([z.record(z.string(), z.string()), z.string()])).max(6),
+  attempts: z.number().int().min(0),
+  gatherMs: z.number().int().min(0),
+  jevMs: z.number().int().min(0),
+});
+export type CommandTrace = z.infer<typeof CommandTraceSchema>;
+
 export const CommandResponseSchema = z.object({
   step: CommandStepSchema,
   /** One short sentence describing the step, written by code rather than Jev. */
@@ -185,6 +197,7 @@ export const CommandResponseSchema = z.object({
   /** The remaining clauses of a split instruction, to send one at a time after this step runs. */
   rest: z.array(z.string()),
   elapsedMs: z.number(),
+  trace: CommandTraceSchema.optional(),
 });
 export type CommandResponse = z.infer<typeof CommandResponseSchema>;
 
@@ -209,6 +222,20 @@ export const CommandEventSchema = z.object({
   screen: z.string().max(40).optional(),
   outcome: Outcome,
   detail: z.string().max(2000).optional(),
+  /** Shared by every row one sentence led to; see command_events in @lucidity/db. */
+  turnId: z.uuid().optional(),
+  step: z.number().int().min(0).max(20).optional(),
+  replyTo: z.uuid().optional(),
+  rule: z.string().max(64).optional(),
+  target: z.object({ kind: z.string().max(24), id: z.string().max(64).optional(), title: z.string().max(200).optional() }).optional(),
+  context: z.object({
+    sheetTaskId: z.uuid().optional(),
+    sheetTaskTitle: z.string().max(200).optional(),
+    projectId: z.uuid().optional(),
+    milestoneId: z.uuid().optional(),
+    screenTitle: z.string().max(200).optional(),
+  }).optional(),
+  jev: CommandTraceSchema.optional(),
 });
 export type CommandEvent = z.infer<typeof CommandEventSchema>;
 export const UpdateCommandEventSchema = z.object({ outcome: Outcome, detail: z.string().max(2000).optional() });
