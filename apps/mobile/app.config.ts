@@ -28,6 +28,21 @@ if (APP_ENV !== 'production') {
 
 const iCloudVaultEnabled = process.env.LUCIDITY_ICLOUD_VAULT === '1';
 
+// Development builds install as a separate app, "Lucidity Dev", beside the TestFlight and store
+// one, so installing either never replaces the other. Everything tied to the bundle ID follows it:
+// the link scheme (so Clerk hands sign-ins back to the right app), the App Group and the iCloud
+// container (so a dev build can't touch the real app's data). The project name stays Lucidity, so
+// both variants share one ios/ project and the release scripts' paths.
+const devVariant = APP_ENV !== 'production';
+const bundleId = devVariant ? 'com.lucidity.app.dev' : 'com.lucidity.app';
+const scheme = devVariant ? 'lucidity-dev' : 'lucidity';
+const appGroup = `group.${bundleId}`;
+const iCloudContainer = devVariant ? 'iCloud.my.lucidity.dev' : 'iCloud.my.lucidity';
+const iCloudVaultPlugin: [string, { container: string; name: string }] = [
+  './plugins/withICloudVault',
+  { container: iCloudContainer, name: devVariant ? 'Lucidity Dev' : 'Lucidity' },
+];
+
 const clerkPublishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
 if (APP_ENV === 'production' && !clerkPublishableKey?.startsWith('pk_live_')) {
   throw new Error('Production mobile builds require a live Clerk publishable key.');
@@ -64,7 +79,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   version,
   orientation: 'portrait',
   icon: './assets/images/icon.png',
-  scheme: 'lucidity',
+  scheme,
   // Dark whatever the OS is set to — see hooks/useColorScheme.ts, which is the JS half of the
   // same decision. This one covers launch, before JS is up: 'automatic' let a light-mode device
   // flash a white window behind the splash.
@@ -110,7 +125,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // separate from older App Intent and iCloud/Journal binaries.
     runtimeVersion: iCloudVaultEnabled ? '7-icloud-journal-watch-capture' : '5-watch-capture',
     supportsTablet: true,
-    bundleIdentifier: 'com.lucidity.app',
+    bundleIdentifier: bundleId,
     buildNumber: iosBuildNumber,
     // The paid Individual team (Ankit Sejwal). Automatic signing needs it in the pbxproj, and a
     // clean prebuild would otherwise leave DEVELOPMENT_TEAM empty and make xcodebuild ask.
@@ -121,6 +136,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       usesNonExemptEncryption: false,
     },
     infoPlist: {
+      // The home-screen name. `name` stays Lucidity because it also names the Xcode project.
+      CFBundleDisplayName: devVariant ? 'Lucidity Dev' : 'Lucidity',
       // iPhone stays portrait (the top-level `orientation: 'portrait'`), but iPad gets all four so
       // it's a real large-screen app instead of a portrait-locked phone blow-up. iOS reads the
       // `~ipad` variant on iPad and falls back to the base key everywhere else. (M9 #298)
@@ -132,7 +149,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       ],
     },
     entitlements: {
-      'com.apple.security.application-groups': ['group.com.lucidity.app'],
+      'com.apple.security.application-groups': [appGroup],
     },
   },
   android: {
@@ -142,7 +159,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       backgroundImage: './assets/images/adaptive-icon-background.png',
       backgroundColor: '#020626',
     },
-    package: 'com.lucidity.app',
+    package: bundleId,
     versionCode: androidVersionCode,
   },
   web: {
@@ -154,7 +171,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-router',
     // Store profiles enable iCloud on iOS and retain local storage on Android.
     // This is a build-time rollout switch, not a user provider picker.
-    ...(iCloudVaultEnabled ? ['./plugins/withICloudVault'] : []),
+    ...(iCloudVaultEnabled ? [iCloudVaultPlugin] : []),
     // Build Expo modules from source instead of the SDK 56 precompiled binaries.
     // The prebuilt ExpoModulesCore.xcframework carries a direct `SwiftUICore`
     // autolink that Xcode 26+ rejects ("not an allowed client of it") at link time.
@@ -239,6 +256,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     notesStorage: iCloudVaultEnabled ? 'icloud' : 'local',
     clerkPublishableKey,
     apiUrl: process.env.EXPO_PUBLIC_API_URL,
+    // Read by lib/keychain.ts, which shares the API key with App Intents through the group.
+    appGroup,
     // The branch and commit a release build or OTA update was made from, shown in Settings.
     source: gitSource(__dirname),
     // Written by hand because `eas init` cannot edit a dynamic config. Every EAS command resolves

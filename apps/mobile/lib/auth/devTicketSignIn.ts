@@ -14,7 +14,7 @@ import { useSignIn } from '@clerk/clerk-expo';
  * password path cannot complete at all (see the TODO in `sign-in-form.tsx`).
  *
  * A sign-in token settles all of it. `POST /v1/sign_in_tokens` on the Backend API mints one,
- * `scripts/dev-signin.sh` fires it at the device as `lucidity:///?dev_ticket=...`, and the ticket
+ * `scripts/dev-signin.sh` fires it at the device as `lucidity-dev:///?dev_ticket=...` (the dev app), and the ticket
  * strategy completes in a single call with no factors to satisfy.
  *
  * The ticket rides on the ROOT path with a query parameter rather than on a path of its own.

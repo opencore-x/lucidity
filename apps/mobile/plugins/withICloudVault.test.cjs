@@ -2,8 +2,8 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const withICloudVault = require('./withICloudVault');
 
-async function apply(name, values) {
-  const config = withICloudVault({ name: 'Lucidity', slug: 'lucidity' });
+async function apply(name, values, props) {
+  const config = withICloudVault({ name: 'Lucidity', slug: 'lucidity' }, props);
   const result = await config.mods.ios[name]({
     ...config,
     modResults: values,
@@ -40,4 +40,20 @@ test('Files visibility is public document scope without replacing other containe
     NSUbiquitousContainerName: 'Lucidity',
     NSUbiquitousContainerSupportedFolderLevels: 'Any',
   });
+});
+
+test("the dev app's own container, named for the Files app and the native module", async () => {
+  const props = { container: 'iCloud.my.lucidity.dev', name: 'Lucidity Dev' };
+  // A project last prebuilt for the release app still names its container.
+  const entitlements = await apply(
+    'entitlements',
+    { 'com.apple.developer.icloud-container-identifiers': ['iCloud.other', 'iCloud.my.lucidity'] },
+    props
+  );
+  assert.deepEqual(entitlements['com.apple.developer.icloud-container-identifiers'], ['iCloud.other', 'iCloud.my.lucidity.dev']);
+  const plist = await apply('infoPlist', { NSUbiquitousContainers: { 'iCloud.my.lucidity': {} } }, props);
+  assert.deepEqual(Object.keys(plist.NSUbiquitousContainers), ['iCloud.my.lucidity.dev']);
+  assert.equal(plist.NSUbiquitousContainers['iCloud.my.lucidity.dev'].NSUbiquitousContainerName, 'Lucidity Dev');
+  assert.equal(plist.LucidityICloudContainer, 'iCloud.my.lucidity.dev');
+  assert.equal((await apply('infoPlist', {})).LucidityICloudContainer, 'iCloud.my.lucidity');
 });

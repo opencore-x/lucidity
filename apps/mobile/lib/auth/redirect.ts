@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import Constants from 'expo-constants';
 import * as AuthSession from 'expo-auth-session';
 
 /**
@@ -12,10 +13,17 @@ import * as AuthSession from 'expo-auth-session';
  * reports "no session" as though the provider rejected you. Giving it a real
  * path is the fix, and `app/sso-callback.tsx` is the route that receives it.
  *
- * Keep both forms registered in the Clerk dashboard's allowed redirect list.
+ * Keep both forms registered in the Clerk dashboard's allowed redirect list, for both apps:
+ * `lucidity://` and `lucidity-dev://` (development builds are a separate app, see app.config.ts).
  */
 export function ssoRedirectUrl(): string {
   return Platform.OS === 'android'
-    ? AuthSession.makeRedirectUri({ scheme: 'lucidity', path: 'sso-callback' })
+    ? AuthSession.makeRedirectUri({ scheme: appScheme(), path: 'sso-callback' })
     : AuthSession.makeRedirectUri();
+}
+
+/** `lucidity`, or `lucidity-dev` in a development build. */
+function appScheme(): string {
+  const scheme = Constants.expoConfig?.scheme;
+  return (Array.isArray(scheme) ? scheme[0] : scheme) ?? 'lucidity';
 }
