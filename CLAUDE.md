@@ -125,7 +125,11 @@ dev build therefore take the `.dev` ID. Invite links and GitHub connect still re
 app, because their callbacks are fixed URLs (`inviteLanding.ts`, `GITHUB_CONNECT_REDIRECT`); a
 GitHub connection is per account, so connect it from the release app. Both variants prebuild into
 the same `ios/` project, and the first device build of the dev app needs an Apple Account signed
-into Xcode so automatic signing can register its IDs, group and container.
+into Xcode so automatic signing can register its IDs, group and container. It did all three by itself
+on 2026-09-26, with no developer-portal step. That Xcode session expires every few days: an empty
+`defaults read com.apple.dt.Xcode DVTDeveloperAccountManagerAppleIDLists`, or xcodebuild saying "No
+Accounts", means the owner has to sign in again, since the App Store Connect key can't register IDs.
+A fresh install also asks for Local Network access and loads nothing from Metro until it's allowed.
 
 ## Connection Diagnostics & Incidents
 
