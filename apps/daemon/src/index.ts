@@ -36,6 +36,7 @@ import { runBriefing } from './jobs/briefing.js';
 import { runWeeklyReview } from './jobs/weeklyReview.js';
 import { runExtraction } from './jobs/extraction.js';
 import { fileState, runVoiceReview } from './jobs/voiceReview.js';
+import { fileState as fastModeReviewState, runFastModeReview } from './jobs/fastModeReview.js';
 import { createDeliverer, isDeliveryChannel } from './delivery/index.js';
 import { createAttentionPublisher } from './attention.js';
 import { installAgent, uninstallAgent, agentStatus } from './install.js';
@@ -66,6 +67,9 @@ const KNOWN_JOBS = ['briefing', 'weekly-review', 'extraction'] as const;
 /** How often the journal sweep runs. Four hours keeps a morning capture from waiting for
  *  tomorrow while staying well inside a day's worth of model calls. */
 const EXTRACTION_INTERVAL_HOURS = 4;
+
+/** The checkout the Fast mode review reads to make its proposals exact. */
+const LUCIDITY_REPO = 'opencore/lucidity';
 
 /** Delay between acking a restart-inducing `setConfig` and exiting, so the reply flushes
  *  to the phone before the socket drops (launchd then relaunches with the new config). */
@@ -283,6 +287,14 @@ async function main(): Promise<void> {
             executor: bounded,
             state: fileState(join(CONFIG_DIR, 'voice-review.json')),
           });
+        else if (job.id === 'builtin:fastmode-review')
+          result = await runFastModeReview({
+            api: createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
+            executor: bounded,
+            // Read to make each proposal exact; the review never writes to it.
+            repoRoot: resolveRepo(LUCIDITY_REPO, listAllowlist(config))?.root ?? null,
+            state: fastModeReviewState(join(CONFIG_DIR, 'fastmode-review.json')),
+          });
         else if (job.id === 'builtin:prune') {
           turnLogs.prune();
           result = { text: 'Expired conversation recovery logs removed.' };
@@ -334,6 +346,13 @@ async function main(): Promise<void> {
     ...daily('00:00'),
     frequency: 'interval',
     everyHours: 4,
+  });
+  // Files what Fast mode should read better as Lucidity tasks. Checks every two hours; a check with
+  // too little new to learn from costs one API call and no model run.
+  automations.registerBuiltin('builtin:fastmode-review', 'Fast mode review', {
+    ...daily('00:00'),
+    frequency: 'interval',
+    everyHours: 2,
   });
   automations.registerBuiltin(
     'builtin:prune',
