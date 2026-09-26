@@ -156,8 +156,10 @@ const ORDINAL_WORDS: Record<string, number> = {
   first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10,
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
 };
-const ORDINAL = /^(?:the )?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d{1,2}(?:st|nd|rd|th))(?: (task|project|milestone|one|item|result)s?)?$/;
-const NUMBERED = /^(task|project|milestone|item|result|number)(?: number)? (\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)$/;
+// "mile" is "milestone" with its end dropped by speech recognition: "Open second Mile" went to Jev
+// and took 4.1 s on 2026-09-26, the slowest turn of that window.
+const ORDINAL = /^(?:the )?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d{1,2}(?:st|nd|rd|th))(?: (task|project|milestone|mile|one|item|result)s?)?$/;
+const NUMBERED = /^(task|project|milestone|mile|item|result|number)(?: number)? (\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)$/;
 /** "in it", "here", "on the screen": where the list is, which is the screen either way. */
 const ON_SCREEN = / (?:in it|on it|here|in here|on (?:the|this|my) (?:screen|page|list)|in (?:the|this) (?:list|project|milestone))$/;
 
@@ -177,7 +179,7 @@ export function ordinalReference(text: string): OrdinalReference | null {
   if (lead) said = said.slice(lead[0].length);
   said = said.replace(TRAILING, '').replace(ON_SCREEN, '').trim();
   const kindOf = (word?: string) =>
-    word === 'task' || word === 'project' || word === 'milestone' ? word : undefined;
+    word === 'mile' ? 'milestone' : word === 'task' || word === 'project' || word === 'milestone' ? word : undefined;
   const ordinal = ORDINAL.exec(said);
   if (ordinal) {
     const [, which, kind] = ordinal;
