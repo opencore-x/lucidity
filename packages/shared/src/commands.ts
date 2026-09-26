@@ -142,6 +142,9 @@ const ExecutableStep = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('comment'), task: Ref, text: z.string().min(1).max(5000) }),
   /** One or more subtasks under an existing task: "add subtasks pack, book flights and call the hotel". */
   z.object({ kind: z.literal('add_subtasks'), task: Ref, titles: z.array(z.string().min(1).max(500)).min(1).max(10) }),
+  z.object({ kind: z.literal('rename'), task: Ref, title: z.string().min(1).max(500) }),
+  /** A new description, added to the end of the one there when `append`; null clears it. */
+  z.object({ kind: z.literal('describe'), task: Ref, description: z.string().min(1).max(10_000).nullable(), append: z.boolean() }),
   z.object({ kind: z.literal('list'), title: z.string(), tasks: z.array(Ref.extend({ due: z.string().nullable() })) }),
 ]);
 export type CommandExecutableStep = z.infer<typeof ExecutableStep>;
