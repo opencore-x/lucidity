@@ -4,6 +4,8 @@ Started 26 September 2026. This is the durable handoff for the long-running
 `lucidity-reminders-calendar` workspace. Keep it current at implementation
 checkpoints; verify live Lucidity tasks before changing their status.
 
+Latest rollout: the foundations, recurrence, Quick actions and Firebase PRs are merged with their individual commits preserved. The API is migrated, iOS 0.5.0 is published on beta, and Android 0.5.0 (1199) was submitted successfully to Play internal testing. Physical iPhone delivery and the exact-occurrence tap are logged; fully closed-app confirmation remains pending and production sending stays off. See [the 27 September release receipt](mobile-release-2026-09-27.md) before repeating any build, upload or migration.
+
 ## Owner's order and scope
 
 1. Move iOS task comments below task settings, following the recently redesigned
@@ -37,7 +39,7 @@ production migrations, and TestFlight publication are separate from local work.
   direction. Planning comments are on #23 and #460; implementation is next after
   the task foundations above.
 
-## Current findings
+## Initial findings
 
 - iOS `GlobalTaskSheet.tsx` renders comments before subtasks and settings. Android
   already places comments below its property group.
