@@ -12,6 +12,8 @@ interface ActivityPage {
     agentModel: string | null;
     agentClient: string | null;
     type: string;
+    occurrenceDate?: string | null;
+    occurrenceId?: string | null;
     changes: { field: string; from: unknown; to: unknown }[];
     createdAt: string;
   }[];
@@ -42,7 +44,8 @@ export function registerTaskActivityTools(server: McpServer) {
         const changes = event.changes.map((change) => change.field === 'description'
           ? 'edited description'
           : `${change.field}: ${short(change.from)} → ${short(change.to)}`).join('; ');
-        return `[${event.createdAt} · ${person}${agent}] ${changes || event.type} [${event.id}]`;
+        const occurrence = event.occurrenceId ? `Occurrence ${event.occurrenceDate ?? ''} [${event.occurrenceId}]: ` : '';
+        return `[${event.createdAt} · ${person}${agent}] ${occurrence}${changes || event.type} [${event.id}]`;
       });
       return { content: [{ type: 'text' as const, text: [
         ...(lines.length ? lines : ['No activity recorded. Older task changes were not backfilled.']),

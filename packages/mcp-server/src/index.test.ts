@@ -149,10 +149,10 @@ test(
       instructions.length <= 512,
       'discovery guidance must fit the documented preview',
     );
-    assert.match(instructions, /complete_task toggles/);
+    assert.match(instructions, /complete_task sets a desired state/);
 
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 35);
+    assert.equal(tools.length, 37);
     assert.ok(!tools.some((tool) => tool.name === 'read_memory'));
     const reads = new Set([
       'get_task',
@@ -163,6 +163,7 @@ test(
       'list_comments',
       'list_task_activity',
       'list_task_trash',
+      'list_task_occurrences',
       'get_today',
       'get_week',
       'search',
@@ -184,8 +185,10 @@ test(
         tool.name,
       );
     }
+    const completion = tools.find((tool) => tool.name === 'complete_task')!;
+    assert.equal(completion.annotations?.idempotentHint, true);
+    assert.equal(completion.annotations?.destructiveHint, false);
     for (const name of [
-      'complete_task',
       'delete_task',
       'merge_milestones',
       'write_note',
@@ -255,7 +258,7 @@ test(
   async (t) => {
     const { client, root } = await connect(t, { memory: true });
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 38);
+    assert.equal(tools.length, 40);
     for (const name of ['read_memory', 'remember', 'forget']) {
       const tool = tools.find((tool) => tool.name === name)!;
       assert.equal(tool.annotations?.openWorldHint, false, name);
