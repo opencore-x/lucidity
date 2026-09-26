@@ -325,7 +325,7 @@ router.post('/:id/accept', async (c) => {
     const [task] = await db
       .select()
       .from(tasks)
-      .where(and(eq(tasks.id, move.taskId), eq(tasks.userId, user.id)));
+      .where(and(eq(tasks.id, move.taskId), eq(tasks.userId, user.id), sql`${tasks.deletedAt} IS NULL`));
     if (!task) return c.json({ error: 'That task is not yours to move' }, 400);
 
     const writable = new Set(await accessibleProjectIds(user.id, 'write'));

@@ -21,7 +21,7 @@ export const TaskEventSchema = z.object({
   agentProvider: z.enum(['claude', 'codex']).nullable(),
   agentModel: z.string().nullable(),
   agentClient: z.string().nullable(),
-  type: z.enum(['created', 'updated']),
+  type: z.enum(['created', 'updated', 'deleted', 'restored']),
   changes: z.array(TaskActivityChangeSchema),
   createdAt: z.coerce.date(),
 });

@@ -5,6 +5,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { registerTaskTools } from './tools/tasks.js';
 import { registerTaskActivityTools } from './tools/taskActivity.js';
+import { registerTaskTrashTools } from './tools/taskTrash.js';
 import { setClientNameReader } from './client.js';
 import { registerProjectTools } from './tools/projects.js';
 import { registerQueryTools } from './tools/queries.js';
@@ -36,6 +37,7 @@ const server = new McpServer(
 setClientNameReader(() => server.server.getClientVersion()?.name);
 registerTaskTools(server);
 registerTaskActivityTools(server);
+registerTaskTrashTools(server);
 registerProjectTools(server);
 registerQueryTools(server);
 registerMilestoneTools(server);

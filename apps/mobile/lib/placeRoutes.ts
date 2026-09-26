@@ -32,6 +32,7 @@ export const PLACE_ROUTES: Record<Exclude<CommandDestination, 'standups' | 'proc
   computer: '/connect-computer',
   computer_settings: '/lucid-daemon',
   automations: '/automations',
+  trash: '/trash',
   apple_watch: '/apple-watch',
   tab_bar: '/tab-bar',
   organizations: '/organizations',

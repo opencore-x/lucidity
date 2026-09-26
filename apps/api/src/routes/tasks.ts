@@ -22,6 +22,7 @@ import { notify } from '../lib/notify.js';
 import { withAssignees } from '../lib/assignees.js';
 import { withSubtaskCounts } from '../lib/subtaskCounts.js';
 import { taskActor, withTaskActor } from '../lib/taskActivity.js';
+import { trashTask } from '../lib/taskTrash.js';
 import {
   accessibleProjectIds,
   assertAssignable,
@@ -257,6 +258,15 @@ router.post('/', async (c) => {
     await assertAssignable(parsed.data.assigneeId, parsed.data.projectId ?? null, user.id);
   }
 
+  if (parsed.data.parentTaskId) {
+    const [parent] = await db.select().from(tasks).where(eq(tasks.id, parsed.data.parentTaskId));
+    if (!parent) return c.json({ error: 'Parent task not found' }, 404);
+    await assertTaskAccess(user.id, parent, 'write');
+    if (parent.projectId !== (parsed.data.projectId ?? null)) {
+      return c.json({ error: 'A subtask must belong to its parent’s project' }, 400);
+    }
+  }
+
   let taskNumber: number | null = null;
   if (parsed.data.projectId) {
     taskNumber = await allocateTaskNumber(parsed.data.projectId);
@@ -429,10 +439,10 @@ router.patch('/:id', async (c) => {
   if (parsed.data.dueDate !== undefined) {
     await withTaskActor(taskActor(c, user.id), (database) => database.execute(sql`
       WITH RECURSIVE descendants AS (
-        SELECT id FROM tasks WHERE parent_task_id = ${id}
+        SELECT id FROM tasks WHERE parent_task_id = ${id} AND deleted_at IS NULL
         UNION ALL
         SELECT t.id FROM tasks t
-        JOIN descendants d ON t.parent_task_id = d.id
+        JOIN descendants d ON t.parent_task_id = d.id WHERE t.deleted_at IS NULL
       )
       UPDATE tasks
       SET due_date = ${updated.dueDate}
@@ -447,10 +457,10 @@ router.patch('/:id', async (c) => {
   ) {
     await withTaskActor(taskActor(c, user.id), (database) => database.execute(sql`
       WITH RECURSIVE descendants AS (
-        SELECT id FROM tasks WHERE parent_task_id = ${id}
+        SELECT id FROM tasks WHERE parent_task_id = ${id} AND deleted_at IS NULL
         UNION ALL
         SELECT t.id FROM tasks t
-        JOIN descendants d ON t.parent_task_id = d.id
+        JOIN descendants d ON t.parent_task_id = d.id WHERE t.deleted_at IS NULL
       )
       UPDATE tasks
       SET project_id = ${updated.projectId}, milestone_id = NULL
@@ -462,10 +472,10 @@ router.patch('/:id', async (c) => {
   if (updateData.recurringFrequency !== undefined) {
     await withTaskActor(taskActor(c, user.id), (database) => database.execute(sql`
       WITH RECURSIVE descendants AS (
-        SELECT id FROM tasks WHERE parent_task_id = ${id}
+        SELECT id FROM tasks WHERE parent_task_id = ${id} AND deleted_at IS NULL
         UNION ALL
         SELECT t.id FROM tasks t
-        JOIN descendants d ON t.parent_task_id = d.id
+        JOIN descendants d ON t.parent_task_id = d.id WHERE t.deleted_at IS NULL
       )
       UPDATE tasks
       SET recurring_frequency = ${updateData.recurringFrequency}
@@ -486,20 +496,7 @@ router.delete('/:id', async (c) => {
   if (!task) return c.json({ error: 'Task not found' }, 404);
   await assertTaskAccess(user.id, task, 'write');
 
-  // Recursively delete all descendants using a CTE. The root is already
-  // authorized; the subtree belongs to the same project, so no user filter.
-  await db.execute(sql`
-    WITH RECURSIVE descendants AS (
-      SELECT id FROM tasks WHERE parent_task_id = ${id}
-      UNION ALL
-      SELECT t.id FROM tasks t
-      JOIN descendants d ON t.parent_task_id = d.id
-    )
-    DELETE FROM tasks WHERE id IN (SELECT id FROM descendants)
-  `);
-
-  // Delete the parent task
-  await db.delete(tasks).where(eq(tasks.id, id));
+  await trashTask(id, taskActor(c, user.id));
 
   return c.body(null, 204);
 });
@@ -542,10 +539,10 @@ router.patch('/:id/complete', async (c) => {
   // Reset all descendants too
   await withTaskActor(taskActor(c, user.id), (database) => database.execute(sql`
     WITH RECURSIVE descendants AS (
-      SELECT id FROM tasks WHERE parent_task_id = ${id}
+      SELECT id FROM tasks WHERE parent_task_id = ${id} AND deleted_at IS NULL
       UNION ALL
       SELECT t.id FROM tasks t
-      JOIN descendants d ON t.parent_task_id = d.id
+      JOIN descendants d ON t.parent_task_id = d.id WHERE t.deleted_at IS NULL
     )
     UPDATE tasks SET status = 'pending', due_date = ${nextDueDate}, completed_at = NULL
     WHERE id IN (SELECT id FROM descendants)

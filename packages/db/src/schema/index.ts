@@ -6,6 +6,7 @@ export * from './projects.js';
 export * from './milestones.js';
 export * from './comments.js';
 export * from './taskEvents.js';
+export * from './taskTombstones.js';
 export * from './apiKeys.js';
 export * from './timeSessions.js';
 export * from './projectMembers.js';

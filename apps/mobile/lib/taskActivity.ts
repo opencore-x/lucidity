@@ -65,6 +65,8 @@ export function activityChangeLabel(change: TaskActivityChange, locale?: string)
 
 export function activitySummary(event: TaskEvent, locale?: string): string {
   if (event.type === 'created') return 'created this task';
+  if (event.type === 'deleted') return 'moved this task to Trash';
+  if (event.type === 'restored') return 'restored this task';
   if (event.changes.length === 1) return activityChangeLabel(event.changes[0]!, locale);
   return `updated ${event.changes.map((change) => fieldNames[change.field]).join(', ')}`;
 }

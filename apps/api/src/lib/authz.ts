@@ -392,9 +392,10 @@ export async function assertTaskAccess(
   userId: string,
   task: { id: string; projectId: string | null; userId: string },
   mode: AccessMode,
+  options: { includeDeleted?: boolean } = {},
 ): Promise<void> {
   const [visible] = await db.select({ id: tasks.id }).from(tasks)
-    .where(and(eq(tasks.id, task.id), taskPrivacyCondition(userId)));
+    .where(and(eq(tasks.id, task.id), taskPrivacyCondition(userId, options.includeDeleted)));
   if (!visible) throw notFoundError('Task not found');
   if (task.projectId) {
     await assertProjectAccess(userId, task.projectId, mode);
@@ -407,8 +408,8 @@ export async function assertTaskAccess(
 
 /** Private requests and their descendants keep the request's audience on every
  * task surface, including public project links. UNION also terminates bad cycles. */
-export function taskPrivacyCondition(userId: string | null): SQL {
-  return sql`NOT EXISTS (
+export function taskPrivacyCondition(userId: string | null, includeDeleted = false): SQL {
+  return sql`${includeDeleted ? sql`true` : isNull(tasks.deletedAt)} AND NOT EXISTS (
     WITH RECURSIVE ancestors AS (
       SELECT t.id, t.parent_task_id, t.user_id, t.assignee_id FROM tasks t WHERE t.id = ${tasks.id}
       UNION
@@ -429,10 +430,10 @@ export function taskPrivacyCondition(userId: string | null): SQL {
  * `mode`: personal Inbox tasks (projectId NULL, owned) plus tasks in any
  * accessible project. Use for ORM `.where(...)` queries over tasks.
  */
-export function taskAccessCondition(userId: string, accessibleIds: string[]): SQL {
+export function taskAccessCondition(userId: string, accessibleIds: string[], includeDeleted = false): SQL {
   const inAccessibleProject =
     accessibleIds.length > 0 ? inArray(tasks.projectId, accessibleIds) : sql`false`;
-  return and(taskPrivacyCondition(userId), or(
+  return and(taskPrivacyCondition(userId, includeDeleted), or(
     and(isNull(tasks.projectId), eq(tasks.userId, userId))!,
     inAccessibleProject,
   ))!;

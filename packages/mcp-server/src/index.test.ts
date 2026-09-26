@@ -152,7 +152,7 @@ test(
     assert.match(instructions, /complete_task toggles/);
 
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 33);
+    assert.equal(tools.length, 35);
     assert.ok(!tools.some((tool) => tool.name === 'read_memory'));
     const reads = new Set([
       'get_task',
@@ -162,6 +162,7 @@ test(
       'get_milestone_progress',
       'list_comments',
       'list_task_activity',
+      'list_task_trash',
       'get_today',
       'get_week',
       'search',
@@ -254,7 +255,7 @@ test(
   async (t) => {
     const { client, root } = await connect(t, { memory: true });
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 36);
+    assert.equal(tools.length, 38);
     for (const name of ['read_memory', 'remember', 'forget']) {
       const tool = tools.find((tool) => tool.name === name)!;
       assert.equal(tool.annotations?.openWorldHint, false, name);

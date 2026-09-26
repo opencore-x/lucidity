@@ -61,7 +61,7 @@ production migrations, and TestFlight publication are separate from local work.
 | iOS comments placement | Implemented locally | Comments follow scheduling, before the Delete footer. Mobile typecheck passes; full lint has 0 errors (99 existing warnings). Device visual check to accompany the later timeline work. |
 | AI attribution | Implemented locally | Optional provider/model/host metadata survives MCP → API → mobile. Historical unknowns say AI. 17 MCP tests, 10 API attribution tests (4 real-DB), and 4 mobile attribution tests pass; API/mobile typechecks pass. Migration 0049 and coordinated API/MCP/mobile release remain necessary. |
 | Task activity | Backend and mobile implemented | Migration 0050 records actual row transitions transactionally. Authenticated actor context covers task CRUD, inherited field changes, capture, accepted proposals, procurement, milestone changes and member reassignment. Paginated read API and MCP history tool added. All 288 API tests pass against isolated PostgreSQL, including concurrency, rollback, access control and pagination. Both native sheets now merge comments and paginated changes below task properties. Read-only history and owner-only comment deletion are enforced in the UI. Mobile suite passes (337 tests before 4 new activity tests); timeline/cache tests and typecheck pass. Simulator visual verification is pending after disk exhaustion interrupted the isolated iOS device startup. |
-| Deletion and identifiers | Research | Read #148 and #402; compare current implementation with their dated notes. |
+| Deletion and identifiers | Trash implemented; transfers next | 30-day Trash, restore, retention worker, native recovery screens and MCP tools implemented. All 293 API, 343 mobile, 18 MCP and 27 command tests pass; API/mobile types and full mobile lint pass (99 existing warnings). Identifier namespace and subtree transfer fixes are next. |
 | Recurring occurrences/reminders | Queued | Implement after the preceding foundations. |
 
 ## Live task references
@@ -123,3 +123,27 @@ metadata from the old integration, not a missing host-logo lookup.
 Mobile preview now resolves the actual platform sheet and includes synthetic model/host attribution and grouped activity. The newly created iOS simulator was removed after the shared machine ran out of disk space; no other workspace files or simulators were removed. Android device is also in use by another workspace. Finish native visual checks when resources are available.
 
 Deletion implementation assumption: 30-day Trash, then content removal with a minimal deletion record and permanently reserved numbers. The owner was offered a retention choice asynchronously; no answer yet. This assumption applies to local implementation, not authorization to purge production content.
+
+## Trash implementation checkpoint
+
+Migration 0051 adds 30-day Trash, batched subtree deletion/restoration, lifecycle
+activity, and content retention cleanup. Numbers remain monotonic. Restoring a
+parent restores only the same deletion batch, preserving earlier independent
+subtask deletions. Normal task APIs/search/public surfaces exclude Trash; restore
+and Trash listing require write access and retain private-request boundaries.
+A bounded hourly worker removes expired task content and leaves only a minimal
+identity/deletion record. Entire-project deletion remains its existing explicit
+owner-only permanent operation; project Trash is outside this change.
+
+The mobile Settings → Trash screen has native iOS and Android implementations.
+Undo now persists deletion immediately and waits for that write before restoring
+through the server, instead of relying on a local four-second delete timer. MCP
+adds list_task_trash and restore_task. API suite passed all 292 tests; an additional
+milestone/trashed-parent regression test also passes. Final mobile checks and the
+new lifecycle UI visual verification remain in progress.
+
+Disk space was exhausted twice during other workspace builds. The owner replied
+“I’ll free disk space.” Continue small code/tests; do not clear other workspaces'
+files or build caches. No production migrations or retention sweeps have run.
+
+Trash final checks: 293 API tests (all real-DB suites enabled), 343 mobile tests, 18 MCP tests and 27 focused command tests pass. Mobile and API typechecks pass; full mobile lint has zero errors and the same 99 baseline warnings. Native screenshots remain pending.

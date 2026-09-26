@@ -349,6 +349,7 @@ router.get('/by-handle/:handle', async (c) => {
             visibleProjects.map((p) => p.id),
           ),
           ne(tasks.status, 'completed'),
+        isNull(tasks.deletedAt),
           isNull(tasks.parentTaskId),
         ),
       )
@@ -1097,6 +1098,7 @@ async function openWorkloadIn(organizationId: string, userId: string) {
         eq(projects.organizationId, organizationId),
         eq(tasks.assigneeId, userId),
         ne(tasks.status, 'completed'),
+        isNull(tasks.deletedAt),
       ),
     );
 }

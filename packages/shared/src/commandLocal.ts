@@ -56,6 +56,7 @@ const ALIASES: Record<CommandDestination, readonly string[]> = {
   computer: ['my computer', 'my mac'],
   computer_settings: ['mac settings', 'lucid settings'],
   automations: ['schedules', 'scheduled jobs'],
+  trash: ['deleted tasks', 'bin'],
   apple_watch: ['watch'],
   tab_bar: ['tab bar settings', 'bottom bar'],
   organizations: ['manage organizations'],
