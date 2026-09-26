@@ -89,14 +89,25 @@ export function useCreateTask() {
 
 export function useUpdateTask() {
   const queryClient = useQueryClient()
+  type Variables = { id: string; data: UpdateTask; occurrenceId?: string }
 
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: UpdateTask }) =>
-      apiClient<Task>(`/api/tasks/${id}`, {
+    mutationFn: ({ id, data, occurrenceId }: Variables) =>
+      apiClient<Task>(`/api/tasks/${id}${occurrenceId ? '/complete' : ''}`, {
         method: 'PATCH',
-        body: JSON.stringify(data),
+        body: JSON.stringify(occurrenceId ? { occurrenceId, state: 'completed' } : data),
       }),
-    onMutate: async ({ id, data }) => {
+    onMutate: async (variables) => {
+      const { id, data } = variables
+      const task = queryClient.getQueryData<Task[]>(['tasks'])?.find((row) => row.id === id)
+        ?? queryClient.getQueryData<Task>(['tasks', id])
+      if (task?.recurringFrequency && data.status === 'completed' && data.recurringFrequency !== null) {
+        if (!task.currentOccurrenceId) throw new Error('Refresh this task before completing it.')
+        if (Object.entries(data).some(([key, value]) => key !== 'status' && value !== undefined)) {
+          throw new Error('Save other changes before completing this occurrence.')
+        }
+        variables.occurrenceId = task.currentOccurrenceId
+      }
       await queryClient.cancelQueries({ queryKey: ['tasks'] })
       const previousTasks = queryClient.getQueryData<Task[]>(['tasks'])
 
@@ -107,6 +118,10 @@ export function useUpdateTask() {
       )
 
       return { previousTasks }
+    },
+    onSuccess: (task) => {
+      queryClient.setQueryData<Task[]>(['tasks'], (old) => old?.map((row) => row.id === task.id ? task : row))
+      queryClient.setQueryData(['tasks', task.id], task)
     },
     onError: (_err, _vars, context) => {
       if (context?.previousTasks) {
@@ -122,42 +137,39 @@ export function useUpdateTask() {
 
 export function useToggleTask() {
   const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: (id: string) =>
-      apiClient<Task>(`/api/tasks/${id}/complete`, { method: 'PATCH' }),
-    onMutate: async (id) => {
+  type Completion = { id: string; state: 'completed' | 'pending'; occurrenceId?: string; needsRefresh: boolean }
+  const mutation = useMutation({
+    mutationFn: (input: Completion) => {
+      if (input.needsRefresh) return Promise.reject(new Error('Refresh this task before completing it.'))
+      return apiClient<Task>(`/api/tasks/${input.id}/complete`, { method: 'PATCH', body: JSON.stringify(input) })
+    },
+    onMutate: async ({ id, state }) => {
       await queryClient.cancelQueries({ queryKey: ['tasks'] })
       const previousTasks = queryClient.getQueryData<Task[]>(['tasks'])
-
-      queryClient.setQueryData<Task[]>(['tasks'], (old) =>
-        old?.map((task) => {
-          if (task.id === id) {
-            const newStatus =
-              task.status === 'completed' ? 'pending' : 'completed'
-            return {
-              ...task,
-              status: newStatus,
-              completedAt: newStatus === 'completed' ? new Date() : null,
-              updatedAt: new Date(),
-            }
-          }
-          return task
-        }),
-      )
-
+      queryClient.setQueryData<Task[]>(['tasks'], (old) => old?.map((task) => task.id === id
+        ? { ...task, status: state, completedAt: state === 'completed' ? new Date() : null } : task))
       return { previousTasks }
     },
-    onError: (_err, _id, context) => {
-      if (context?.previousTasks) {
-        queryClient.setQueryData(['tasks'], context.previousTasks)
-      }
+    onSuccess: (task) => {
+      queryClient.setQueryData<Task[]>(['tasks'], (old) => old?.map((row) => row.id === task.id ? task : row))
+      queryClient.setQueryData(['tasks', task.id], task)
+    },
+    onError: (_error, _input, context) => {
+      if (context?.previousTasks) queryClient.setQueryData(['tasks'], context.previousTasks)
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks'] })
-      queryClient.invalidateQueries({ queryKey: ['milestoneProgress'] })
+      void queryClient.invalidateQueries({ queryKey: ['tasks'] })
+      void queryClient.invalidateQueries({ queryKey: ['milestoneProgress'] })
     },
   })
+  const selected = (id: string): Completion => {
+    const task = queryClient.getQueryData<Task[]>(['tasks'])?.find((row) => row.id === id)
+      ?? queryClient.getQueryData<Task>(['tasks', id])
+    return { id, state: task?.recurringFrequency || task?.status !== 'completed' ? 'completed' : 'pending',
+      occurrenceId: task?.recurringFrequency ? task.currentOccurrenceId ?? undefined : undefined,
+      needsRefresh: !task || !!task.recurringFrequency && !task.currentOccurrenceId }
+  }
+  return { ...mutation, mutate: (id: string) => mutation.mutate(selected(id)), mutateAsync: (id: string) => mutation.mutateAsync(selected(id)) }
 }
 
 export function useDeleteTask() {
