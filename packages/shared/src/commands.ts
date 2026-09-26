@@ -151,6 +151,8 @@ const ExecutableStep = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('repeat'), task: Ref, frequency: z.enum(RECURRING_FREQUENCY_VALUES).nullable() }),
   /** Null removes the reminder. `reminderLabel` is how the time reads in a reply. */
   z.object({ kind: z.literal('remind'), task: Ref, reminderAt: z.string().nullable(), reminderLabel: z.string().nullable() }),
+  /** Read out, with nothing changed: the reply is the words. */
+  z.object({ kind: z.literal('read'), task: Ref, what: z.enum(['description', 'comments', 'all']) }),
   z.object({ kind: z.literal('set_milestone'), task: Ref, milestoneId: z.uuid().nullable(), milestoneName: z.string().nullable() }),
   /** A new description, added to the end of the one there when `append`; null clears it. */
   z.object({ kind: z.literal('describe'), task: Ref, description: z.string().min(1).max(10_000).nullable(), append: z.boolean() }),

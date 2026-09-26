@@ -414,7 +414,12 @@ export type TaskEdit =
   | { kind: 'remind'; words: string }
   | { kind: 'clearReminder' }
   /** A milestone by the words it was called, looked up in the task's own project. Null takes it out of one. */
-  | { kind: 'milestone'; name: string | null };
+  | { kind: 'milestone'; name: string | null }
+  /**
+   * Read out the description, the comments, or the task itself. `position` is a task counted on
+   * the screen ("the description of the first task"), for when none is open.
+   */
+  | { kind: 'read'; what: 'description' | 'comments' | 'all'; position?: number | 'last' };
 
 const THIS = '(?:this task|this one|the task|it|this|that)';
 const CLEAR_DUE = new RegExp(`^(?:remove|clear|delete|drop|take off|get rid of)(?: ${THIS}s?)? (?:the |its )?(?:due date|deadline|date)$`);
@@ -449,6 +454,10 @@ const MILESTONE_THIS = [
   new RegExp(`^(?:set|change) (?:the |its )?milestone(?: of ${THIS})? to (?:the )?(.+?)(?: milestone)?$`),
 ];
 const CLEAR_MILESTONE = new RegExp(`^(?:(?:remove|take) ${THIS} (?:out of|from|off) (?:the |its )?milestone|(?:remove|clear) (?:the |its )?milestone|no milestone)$`);
+
+const ON_SCREEN_TASK = '(?:the |this )?(first|second|third|fourth|fifth|last) (?:task|one)';
+const READ_FIELD = new RegExp(`^(?:read|tell me|what is|whats|what are|show me|say)(?: out)?(?: me)?(?: the| its)? (description|details|comments?)(?: (?:of|on|for|in) (?:${THIS}|${ON_SCREEN_TASK}))?(?: out)?$`);
+const READ_TASK = new RegExp(`^(?:read(?: out)?(?: me)? (?:${THIS}|${ON_SCREEN_TASK})(?: out| to me)?|what does ${THIS} say|whats (?:in |on )?${THIS})$`);
 
 /**
  * The one item in `list` called `words` as people say names: without "the" or emoji, in either
@@ -570,6 +579,14 @@ export function taskEdit(
   if (CLEAR_REMINDER.test(said)) return { kind: 'clearReminder' };
   const remind = REMIND_THIS.exec(said);
   if (remind) return { kind: 'remind', words: (remind[1] ?? '').trim() };
+  const readField = READ_FIELD.exec(said);
+  const readTask = readField ? null : READ_TASK.exec(said);
+  if (readField || readTask) {
+    const what = readField ? (readField[1]!.startsWith('comment') ? 'comments' : 'description') : 'all';
+    const which = readField ? readField[2] : readTask![1];
+    const position = which === 'last' ? 'last' : which ? ORDINAL_WORDS[which] : undefined;
+    return { kind: 'read', what, ...(position ? { position } : {}) };
+  }
   if (CLEAR_MILESTONE.test(said)) return { kind: 'milestone', name: null };
   for (const form of MILESTONE_THIS) {
     const m = form.exec(said);
