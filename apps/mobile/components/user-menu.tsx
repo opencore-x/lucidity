@@ -1,3 +1,4 @@
+import { disableReminderDelivery } from '@/lib/notifications';
 import * as React from 'react';
 import { Host, Menu, Section, Button, Image, Text, ZStack } from '@expo/ui/swift-ui';
 import { frame, glassEffect, resizable, clipShape, padding } from '@/lib/ui/modifiers';
@@ -63,7 +64,7 @@ export function UserMenu({ showActivity = true }: { showActivity?: boolean }) {
   const onActivity = () => router.push('/notifications');
   const onSignOut = () => {
     disableQuickCapture();
-    void signOut();
+    void disableReminderDelivery().finally(() => signOut());
   };
 
   const avatarLabel = avatarUri ? (

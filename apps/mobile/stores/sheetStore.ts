@@ -1,9 +1,10 @@
 import { create } from 'zustand';
-import type { Task } from '@lucidity/shared';
+import type { Task, TaskOccurrence } from '@lucidity/shared';
 
 interface SheetState {
   taskStack: Task[];
   isPresented: boolean;
+  occurrenceFocus: TaskOccurrence | null;
 
   // Computed getters
   currentTask: () => Task | null;
@@ -11,7 +12,7 @@ interface SheetState {
   canGoBack: () => boolean;
 
   // Actions
-  openSheet: (task: Task) => void;
+  openSheet: (task: Task, occurrence?: TaskOccurrence) => void;
   closeSheet: () => void;
   onDismissed: () => void;
   resetState: () => void;
@@ -26,6 +27,7 @@ interface SheetState {
 export const useSheetStore = create<SheetState>((set, get) => ({
   taskStack: [],
   isPresented: false,
+  occurrenceFocus: null,
 
   currentTask: () => {
     const stack = get().taskStack;
@@ -41,16 +43,16 @@ export const useSheetStore = create<SheetState>((set, get) => ({
 
   // Present the sheet on a fresh single-task stack. The native BottomSheet is
   // driven by `isPresented` (state), not an imperative ref.
-  openSheet: (task) => set({ taskStack: [task], isPresented: true }),
+  openSheet: (task, occurrence) => set({ taskStack: [task], isPresented: true, occurrenceFocus: occurrence ?? null }),
 
   // Request dismissal. taskStack is cleared in onDismissed (after the sheet has
   // fully animated away) so the content doesn't blank mid-animation.
   closeSheet: () => set({ isPresented: false }),
 
   // Wired to the native BottomSheet `onDismiss` (fires post-animation).
-  onDismissed: () => set({ taskStack: [] }),
+  onDismissed: () => set({ taskStack: [], occurrenceFocus: null }),
 
-  resetState: () => set({ taskStack: [], isPresented: false }),
+  resetState: () => set({ taskStack: [], isPresented: false, occurrenceFocus: null }),
 
   drillDown: (task) =>
     set((state) => ({
