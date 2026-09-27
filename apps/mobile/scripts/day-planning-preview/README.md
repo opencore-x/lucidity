@@ -1,0 +1,77 @@
+# Native daily planning preview
+
+Uses the real planning screen, native Expo UI controls, SQLite drafts, API routes
+and PostgreSQL migrations. Only authentication, speech recognition, AI responses,
+notifications and navigation destinations are fixtures. No paid provider calls.
+The first successful save loses its response intentionally, so Retry exercises
+the server's mutation idempotency. This does not verify the microphone, a live
+provider, real account access or full app navigation.
+
+Run on a dedicated local simulator with an existing compatible Lucidity native
+client installed. The normal phone Metro can remain on 8098. Do not point a real
+account or phone at this fixture.
+
+## Start
+
+Build the shared packages first. Create a disposable local PostgreSQL database
+whose name ends in `_day_plan_preview`. The server **resets that database** on
+startup and refuses remote hosts or other names.
+
+From the repository root, in separate terminals:
+
+```sh
+TEST_DATABASE_URL=postgresql://127.0.0.1:55349/lucidity_day_plan_preview \
+  pnpm --filter @lucidity/api exec tsx ../mobile/scripts/day-planning-preview/server.mts
+```
+
+```sh
+cd apps/mobile
+APP_ENV=development node scripts/day-planning-preview/start.cjs
+```
+
+The API binds to 127.0.0.1:3121; preview Metro binds to 127.0.0.1:8097.
+Fonts are served by the fixture API because standalone Metro does not use Expo
+CLI's monorepo asset handling. The Android fixture uses the emulator's 10.0.2.2.
+
+```sh
+xcrun simctl launch --terminate-running-process SIMULATOR_UUID \
+  com.lucidity.app -RCT_jsLocation localhost:8097
+```
+
+## iOS regression checks
+
+Requires Xcode and Ruby's `xcodeproj` gem (also installed with CocoaPods).
+Generate only a UI test runner; no native app rebuild is needed:
+
+```sh
+ruby apps/mobile/scripts/day-planning-preview/create-ui-tests.rb .context/day-plan-ui-tests
+xcodebuild test \
+  -project .context/day-plan-ui-tests/DayPlanningUITests.xcodeproj \
+  -scheme DayPlanningUITests \
+  -destination 'platform=iOS Simulator,id=SIMULATOR_UUID' \
+  -derivedDataPath .context/day-plan-ui-derived \
+  -resultBundlePath .context/day-plan-ui-results.xcresult \
+  CODE_SIGNING_ALLOWED=NO
+```
+
+Run the full suite against a freshly started fixture database and no saved draft
+in this simulator's app. The first test creates the plan used by the second.
+Tests cover immediate recording state, existing-task linking, focus, lost-save
+retry, completion/undo availability, reopening, fast native typing, SQLite draft
+recovery while the API is unavailable, and saving the recovered edited title.
+Use a new result-bundle path on repeat runs. Screenshots are XCTest attachments:
+
+```sh
+xcrun xcresulttool export attachments --path .context/day-plan-ui-results.xcresult \
+  --output-path .context/day-plan-ui-attachments
+```
+
+If a failed test leaves the fixture offline, restore it before inspection:
+
+```sh
+curl -X POST http://127.0.0.1:3121/__preview/network/online
+```
+
+Stop these two fixture processes and remove only the dedicated simulator and
+derived data after inspection. Keep useful screenshots with dated provenance in
+`docs/assets/ui/`. Never delete another workspace's simulator or build artifacts.

@@ -51,6 +51,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
   const focused = useIsFocused();
   const { user } = useUser();
   const field = React.useRef<PlanningFieldHandle>(null);
+  const pickerField = React.useRef<PlanningFieldHandle>(null);
   const reviewFields = React.useRef<PlanningReviewHandle>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [search, setSearch] = React.useState('');
@@ -64,7 +65,11 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
   const locked = query.save.isPending || !!draft?.pendingSave;
   React.useEffect(() => onEditing(!!draft), [draft, onEditing]);
   const voice = useVoiceInput({ enabled: focused && !historical, rollOverAtCap: true, onFinal: (words) => {
-    local.update((old) => old ? { ...old, text: [old.text.trim(), words].filter(Boolean).join('\n'), pendingSave: null } : old);
+    const old = local.current.current;
+    if (!old) return;
+    const text = [(field.current?.read() ?? old.text).trim(), words].filter(Boolean).join('\n');
+    field.current?.write(text);
+    local.update({ ...old, text, pendingSave: null });
   } });
   const { refetch } = query;
   useFocusEffect(React.useCallback(() => { void refetch(); }, [refetch]));
@@ -92,7 +97,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
       return;
     }
     local.update((old) => old ? { ...addDraftTask(old, task), unresolved: old.unresolved.filter((words) => words !== resolving) } : old);
-    setResolving(null); setSearch('');
+    setResolving(null); setSearch(''); pickerField.current?.write('');
   };
   const addNew = (raw: string) => {
     const title = raw.trim();
@@ -101,7 +106,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
     local.update((old) => old ? { ...old, pendingSave: null,
       unresolved: old.unresolved.filter((words) => words !== resolving),
       items: [...old.items, { input: { kind: 'new', taskId: uuidv7(), title, focus: false }, task: null }] } : old);
-    setResolving(null); setSearch(''); Keyboard.dismiss();
+    setResolving(null); setSearch(''); pickerField.current?.write(''); Keyboard.dismiss();
   };
   const review = async () => {
     if (interpretation.isPending) return;
@@ -177,11 +182,12 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
         {draft?.stage === 'review' && <>
           <PlanningReview ref={reviewFields} draft={draft} locked={locked} onChange={change} previous={unfinished} onAdd={add}
             onCapture={() => start('type')} onResolve={(words) => {
-              setResolving(words); setSearch(words); scroller.current?.scrollTo({ y: pickerTop.current, animated: true });
+              setResolving(words); setSearch(words); pickerField.current?.write(words);
+              scroller.current?.scrollTo({ y: pickerTop.current, animated: true });
             }} />
           <View onLayout={(event) => { pickerTop.current = event.nativeEvent.layout.y; }}>
             {!!resolving && <PlanningText muted>{`Choosing a task for: ${resolving}`}</PlanningText>}
-            <PlanningTaskPicker query={search} onQuery={setSearch} tasks={candidates.data ?? []} busy={candidates.isFetching}
+            <PlanningTaskPicker field={pickerField} query={search} onQuery={setSearch} tasks={candidates.data ?? []} busy={candidates.isFetching}
               error={candidates.error?.message ?? null} locked={locked} onAdd={add} onNew={addNew} onRetry={() => void candidates.refetch()} />
           </View>
           <PlanningText size={13} muted>New tasks go to Inbox. Your existing deadlines stay as they are.</PlanningText>

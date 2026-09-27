@@ -5,7 +5,7 @@ import { useNativeTextChange } from '@/hooks/useNativeTextChange';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useCardColors } from '@/components/native/deck/useCardColors';
 
-export interface PlanningFieldHandle { read: () => string }
+export interface PlanningFieldHandle { read: () => string; write: (text: string) => void }
 export interface PlanningFieldProps {
   value: string; onChange: (value: string) => void; label: string;
   multiline?: boolean; editable?: boolean; ref?: React.Ref<PlanningFieldHandle>;
@@ -15,8 +15,9 @@ export function PlanningField({ value, onChange, label, multiline = false, edita
   const colors = useCardColors();
   const { colorScheme } = useColorScheme();
   useNativeTextChange(state, onChange);
-  React.useEffect(() => { if (state.get() !== value) state.set(value); }, [state, value]);
-  React.useImperativeHandle(ref, () => ({ read: () => state.get() }), [state]);
+  // Native owns edits. Mirroring each React echo into the binding can overwrite
+  // newer keystrokes; only explicit actions (dictation/reset) write to it.
+  React.useImperativeHandle(ref, () => ({ read: () => state.get(), write: (text) => state.set(text) }), [state]);
   return <Host matchContents={{ vertical: true }} colorScheme={colorScheme} style={{ width: '100%' }}>
     <TextField text={state} placeholder={label} axis={multiline ? 'vertical' : 'horizontal'} maxLength={multiline ? 4000 : 500}
       modifiers={[accessibilityLabel(label), font({ size: multiline ? 20 : 17 }), foregroundStyle(colors.foreground),

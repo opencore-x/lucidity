@@ -4,11 +4,11 @@ import type { PlanTask } from '@lucidity/shared';
 import { PlanningActions, PlanningButton, PlanningCard, PlanningText } from './controls';
 import { PlanningField, type PlanningFieldHandle } from './field';
 
-export function PlanningTaskPicker({ query, onQuery, tasks, busy, error, locked, onAdd, onNew, onRetry }: {
+export function PlanningTaskPicker({ query, onQuery, tasks, busy, error, locked, onAdd, onNew, onRetry, field }: {
   query: string; onQuery: (text: string) => void; tasks: PlanTask[]; busy: boolean; error: string | null;
   locked: boolean; onAdd: (task: PlanTask) => void; onNew: (title: string) => void; onRetry: () => void;
+  field: React.RefObject<PlanningFieldHandle | null>;
 }) {
-  const field = React.useRef<PlanningFieldHandle>(null);
   return <View style={{ gap: 12 }}>
     <PlanningText size={20} bold>Add to your day</PlanningText>
     <PlanningCard>
