@@ -11,6 +11,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Stack, useRouter, type Href } from 'expo-router';
+import { useNavigation, useNavigationState } from 'expo-router/react-navigation';
 import { UserMenu } from '@/components/user-menu';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { useAutomationRefresh } from '@/components/automations/controls';
@@ -120,14 +121,15 @@ export default function DashboardScreen() {
   // and scrolls is better than one that's always in frame and always slightly wrong.
   const deckH = preferredDeckHeight(cardWidth);
 
-  const headerRight = React.useCallback(() => <UserMenu />, []);
   const router = useRouter();
+  const navigation = useNavigation();
+  const canGoBack = useNavigationState((state) => state.index > 0);
   useAutomationRefresh();
   const needsAttention = useAutomationStore(
     (state) => state.snapshot?.pendingRuns.some((run) => run.status !== 'running') ?? false
   );
   const openAutomations = React.useCallback(() => router.push('/automations' as Href), [router]);
-  const headerLeft = React.useCallback(
+  const automationsButton = React.useCallback(
     () => (
       <HeaderGlassButton
         systemImage="clock.arrow.circlepath"
@@ -138,6 +140,15 @@ export default function DashboardScreen() {
     ),
     [openAutomations, needsAttention]
   );
+
+  // The Deck is now also opened from My day. Keep a visible way back while
+  // preserving Automations on the original dashboard fallback.
+  const headerLeft = React.useCallback(() => canGoBack
+    ? <HeaderGlassButton systemImage="chevron.left" accessibilityLabel="Back to my day" onPress={() => navigation.goBack()} />
+    : automationsButton(), [canGoBack, navigation, automationsButton]);
+  const headerRight = React.useCallback(() => <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+    {canGoBack && automationsButton()}<UserMenu />
+  </View>, [canGoBack, automationsButton]);
 
   return (
     <>
