@@ -15,6 +15,13 @@ provider receipt check. Socket heartbeats update only in-memory liveness;
 computer identity and last activity are persisted on connection, metadata changes
 and application traffic.
 
+The saved `lastSeenAt` deliberately trades timestamp precision for lower Neon
+compute usage. A computer that connects at 09:00, stays idle and disconnects at
+17:00 can still show 09:00 as its saved "last seen" time. Live online/offline
+detection still uses the socket. The decision from 27 September 2026, deployment
+observations and future changes are tracked in
+[issue #404](https://github.com/opencore-x/lucidity/issues/404).
+
 Workers reconcile on startup and at most an hour after their previous sweep, to
 recover work after a server crash, a direct database write or work handled by
 another replica. Trash retention still runs hourly. Idle databases can sleep
