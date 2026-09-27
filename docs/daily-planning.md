@@ -33,12 +33,64 @@ See [native UI references](design-references/lucidity-ui.md).
 4. Verify types, lint, focused functional tests and native layouts. Save useful
    synthetic screenshots with platform and state metadata.
 
-## Rollout
+## Implemented locally (28 September)
+
+The welcome, speech/text capture, reviewed task links, main focus, manual picker,
+saved plan, completion and previous-plan carryover are implemented. The home route
+opens planning; the previous Dashboard lives at `/(dashboard)/deck`. Both Today
+and Deck remain one action away. A server without planning routes falls back to
+the existing Dashboard.
+
+Private plans use optimistic revisions and idempotent mutation IDs. New Inbox
+tasks and the plan save in one database transaction. Repeated tasks link to the
+selected occurrence, and every server read rechecks access to linked tasks.
+Interpretation is read-only, shares the existing capture allowance and decision
+provider, and sends ambiguous words back for review. SQLite keeps drafts per
+account, API environment and day, including failed save requests.
+
+### Verification
+
+- 21 focused tests pass: shared contract (2), interpretation (5), PostgreSQL/API
+  plan persistence (7), interpretation routes/access/allowance (4), mobile draft
+  logic (3). PostgreSQL tests use an isolated local database, never Neon.
+- API and supporting package builds pass. Mobile typechecking and iOS/Android
+  Metro bundles pass. Full mobile lint reports 0 errors and 105 existing warnings;
+  focused planning/preview lint is clean.
+- Two native iOS XCTest scenarios pass on iPhone 14 Pro / iOS 26.5. They exercise
+  first-tap recording state, linking Lucidity #37, new Inbox tasks, a lost save
+  response and retry, task completion, reopening, fast typing, and a draft
+  recovered after app termination with the API unavailable.
+- SQL readback after native testing confirms exactly one of each new Inbox task,
+  plan revision 2 with three links, and the existing task's original deadline.
+- Native testing caught and fixed stale React values overwriting fast native
+  keystrokes. Fields now own their native text; dictation and resets write
+  explicitly. Draft recovery and authoritative reads on Save also have fixes.
+- The broader Android audit still reports its existing unmapped `icloud` and
+  `guitar` symbols and 26 older SwiftUI surfaces without Android twins. None are
+  introduced by planning. Android runtime UI has not been tested in this increment.
+
+The [native preview and reproduction steps](../apps/mobile/scripts/day-planning-preview/README.md)
+use real controls, routes and storage with **synthetic speech and AI responses**.
+They do not verify hardware dictation or the live model. Screenshots and their
+provenance are in the [UI reference gallery](design-references/lucidity-ui.md).
+
+## Rollout and remaining acceptance
 
 The phone currently reads the hosted API and gets JavaScript from this workspace's
 Metro on 8098. New server routes require deployment before the connected mobile
 flow can use them. Do not silently redirect the app to an incomplete local API or
 test destructive database operations against the shared Neon database.
 
-Implementation status: in progress. Existing task #8 is still pending; calendar
-and time-boxing parts of that ticket are outside this increment.
+Implementation is committed locally through `c5183395`; it is not merged or
+deployed. Apply migrations 0056/0057 with the normal API rollout before publishing
+the mobile feature. Metro on 8098 still uses the hosted API, so the phone keeps
+the current Dashboard until that backend supports planning.
+
+A direct check using the locally configured AI Gateway credential returned HTTP
+403 (`authentication`). Fix or replace that credential, verify real interpretation
+with the existing entitlement, and test hardware speech on the phone before
+calling the voice flow accepted. Also inspect the real app's navigation, large
+text and Android controls; the fixture intentionally replaces navigation.
+
+Task #8 remains pending. Calendar views, calendar sync and time blocking are
+outside this increment.
