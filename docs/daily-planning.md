@@ -110,3 +110,9 @@ text and Android controls; the fixture intentionally replaces navigation.
 
 Task #8 remains pending. Calendar views, calendar sync and time blocking are
 outside this increment.
+
+## Design revision, 28 September
+
+The first native UI was rejected after phone review. The selected HTML now defines the composition, with green replaced by Lucidity's black/white light and dark palette. Keep its three-line question, small greeting/date, short supporting copy, full-width microphone action and quiet typing link. Expo UI supplies the native controls; it is not a reason to rearrange the design.
+
+The revision removes competing actions and oversized task cards. Capture, review and task selection become distinct steps. The saved day becomes a compact checklist with one main-focus surface. I will inspect the whole flow, its navigation, keyboard and error recovery in the simulator before leaving the local phone build ready for another review. The original HTML stays preserved.

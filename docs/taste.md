@@ -105,3 +105,7 @@ specific direction and show it in the actual rendered card.
 
 Confirmed lasting feedback belongs here. Feedback on one proposal stays with
 that run unless the owner asks to remember it across future work.
+
+## Daily planning correction, 28 September 2026
+
+The first native interpretation was rejected. For this feature, follow the selected HTML composition closely and replace green with the app's black/white light and dark palette. Keep the reference's proportions, hierarchy, spacing and action placement wherever native Expo UI permits. Merely retaining the heading and microphone while rearranging the rest is insufficient. Review complete flows in the simulator, including the navigation and keyboard, rather than approving a standalone opening screenshot.
