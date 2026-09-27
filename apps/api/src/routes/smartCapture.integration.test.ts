@@ -71,6 +71,22 @@ describe('backend smart capture with real migrations', { skip: !hasDb && 'set TE
   const jobs = () => db.select().from(s.captureJobs).orderBy(s.asc(s.captureJobs.createdAt));
   const review = (id: string, action: string, actor = ALICE) => as(app, actor)('POST', `/api/tasks/${id}/analysis`, { action });
 
+  test('worker deadlines follow queued captures, provider cooldowns and interrupted leases', async () => {
+    const { nextCaptureAt } = await import('../smartCapture/worker.js');
+    assert.equal(await nextCaptureAt(), null);
+    await grant(); await create();
+    const now = Date.now();
+    const available = new Date(now + 60_000), resume = new Date(now + 900_000);
+    await db.update(s.captureJobs).set({ availableAt: available });
+    assert.equal(await nextCaptureAt(), available.getTime());
+    await db.update(s.captureServiceState).set({ pausedUntil: resume });
+    assert.equal(await nextCaptureAt(), resume.getTime());
+    await db.update(s.captureJobs).set({ status: 'processing', leaseUntil: new Date(now + 1800_000) });
+    assert.equal(await nextCaptureAt(), now + 1800_000);
+    await db.update(s.captureJobs).set({ status: 'ready' });
+    assert.equal(await nextCaptureAt(), null, 'completed work schedules no retry');
+  });
+
   test('a Fast mode task keeps what was heard, is analysed when Jev read it, and lists as spoken', async () => {
     await grant();
     const said = { ...captureContext, analyze: true, heard: "let's create a new task call it by a new car", readBy: 'jev' };
