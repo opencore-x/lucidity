@@ -131,7 +131,15 @@ corresponding Swift source, pinned FluidAudio dependency and third-party notices
 The helper runs only on Apple Silicon macOS; other platforms retain the regular CLI
 and MCP experience. The install verifier checks its startup without downloading models.
 
-The package workflow globally and locally installs the same archive on Windows, macOS, and Linux using
+The `npm release checks` workflow runs when an `npm-v*` tag is pushed, or when manually started for a release candidate. Ordinary pull requests and branch pushes do not start the cross-platform matrix. To check a candidate on `main` before tagging it:
+
+```sh
+gh workflow run npm-package.yml --ref main
+```
+
+Select the candidate branch or tag with `--ref` when it is elsewhere, and confirm the run's commit matches the source being released. Pushing a release tag already starts a run, so no additional manual dispatch is needed for that tag. Review the complete matrix result before publishing the release archive.
+
+The workflow globally and locally installs the same archive on Windows, macOS, and Linux using
 Node.js 22. It verifies CLI/imports, platform-specific provider binaries (and absence
 of foreign-platform binaries), Codex
 app-server initialization, and both MCP entry points without running inference.
