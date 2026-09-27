@@ -76,15 +76,31 @@ provenance are in the [UI reference gallery](design-references/lucidity-ui.md).
 
 ## Rollout and remaining acceptance
 
-The phone currently reads the hosted API and gets JavaScript from this workspace's
-Metro on 8098. New server routes require deployment before the connected mobile
-flow can use them. Do not silently redirect the app to an incomplete local API or
-test destructive database operations against the shared Neon database.
+The phone preview now reads this workspace's local API on 192.168.1.6:3001 and
+gets JavaScript from Metro on 8098. This was explicitly selected on 28 September:
+use a local copy of the tasks, with changes confined to that copy. Hosted mobile
+clients still require the new server routes to be deployed.
 
 Implementation is committed locally through `c5183395`; it is not merged or
 deployed. Apply migrations 0056/0057 with the normal API rollout before publishing
-the mobile feature. Metro on 8098 still uses the hosted API, so the phone keeps
-the current Dashboard until that backend supports planning.
+the mobile feature. The local phone preview has those migrations applied only to
+`lucidity_phone_planning` on 127.0.0.1:55349. The shared Neon schema is unchanged.
+
+At 01:24 IST, Lucidity Dev was launched successfully on the paired iPhone 14 Pro.
+Its loaded API URL was verified through the debugger, and the local server
+returned 200 for the authenticated daily-plan, account, project and task reads.
+The snapshot contains 716 tasks. PostgreSQL 18's dump restored into local 16 with
+only the unsupported `transaction_timeout` session setting ignored. All schema
+and data restored, then the normal migration command succeeded. Main was fetched
+again and is fully included through `1fe6174f`.
+
+The local launcher is `.context/day-plan-local-api.mts`, with logs in
+`.context/day-plan-local-api.log`; it uses the real routes and Clerk authentication
+without background workers. AI review and server push remain disabled in this
+local preview. The previous `.env.local` is backed up in
+`.context/day-plan-phone-env-local.before`. Restore it and restart Metro to return
+the phone to the hosted API. Keep the local task copy for review until explicitly
+discarded; work done there does not sync back to Neon.
 
 A direct check using the locally configured AI Gateway credential returned HTTP
 403 (`authentication`). Fix or replace that credential, verify real interpretation
