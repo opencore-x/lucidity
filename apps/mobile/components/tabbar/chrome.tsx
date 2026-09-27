@@ -137,3 +137,10 @@ export function useBarReserve(): number {
   const { bottom, safeAreaExtra } = useChromeInsets();
   return bottom + safeAreaExtra;
 }
+
+/** RN surfaces own their safe area, including on iOS where native Hosts normally supply it. */
+export function useRNBarReserve(): number {
+  const { bottom } = useChromeInsets();
+  const realBottom = React.useContext(RealBottomInset);
+  return bottom > 0 ? bottom + realBottom : 0;
+}

@@ -1,6 +1,9 @@
 import * as React from 'react';
-import { ActivityIndicator, Alert, Keyboard, ScrollView, View } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, Keyboard, Pressable, ScrollView, View } from 'react-native';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ChevronRight } from 'lucide-react-native';
+import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { useIsFocused } from 'expo-router/react-navigation';
 import { useAuth, useUser } from '@clerk/clerk-expo';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -12,12 +15,12 @@ import { tasksApi } from '@/api/tasks';
 import { useDayPlan, usePlanningDay } from '@/hooks/useDayPlan';
 import { useDayPlanDraft } from '@/hooks/useDayPlanDraft';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
-import { useBarReserve } from '@/components/tabbar/chrome';
+import { useRNBarReserve } from '@/components/tabbar/chrome';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useSheetStore } from '@/stores/sheetStore';
 import { beginPlanDraft, addDraftTask, draftItemKey, preparePlanSave, reviewPlanDraft, type PlanDraft } from '@/lib/day-plan-draft';
 import { COLORS } from '@/lib/theme';
-import { PlanningActions, PlanningButton, PlanningText } from './controls';
+import { PlanningButton, PlanningIconButton, PlanningMenu, PlanningText } from './controls';
 import { PlanningWelcome } from './welcome';
 import { PlanningCapture } from './capture';
 import { PlanningReview, type PlanningReviewHandle } from './review';
@@ -59,7 +62,9 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
   const [resolving, setResolving] = React.useState<string | null>(null);
   const [openingTask, setOpeningTask] = React.useState(false);
   const scroller = React.useRef<ScrollView>(null);
-  const pickerTop = React.useRef(0);
+  const [picker, setPicker] = React.useState<'tasks' | 'previous' | null>(null);
+  const [paused, setPaused] = React.useState(false);
+  const editing = !!draft && !paused;
   const saving = React.useRef(false);
   const plan = query.data?.plan ?? null;
   const locked = query.save.isPending || !!draft?.pendingSave;
@@ -78,11 +83,11 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
     return () => clearTimeout(timer);
   }, [search]);
   const candidates = useQuery({ queryKey: ['plan-task-search', getApiUrl(), owner, searchTerm],
-    queryFn: ({ signal }) => dayPlansApi.search(searchTerm, signal), enabled: draft?.stage === 'review', staleTime: 15_000, retry: false });
+    queryFn: ({ signal }) => dayPlansApi.search(searchTerm, signal), enabled: editing && picker === 'tasks', staleTime: 15_000, retry: false });
   const interpretation = useMutation({ mutationFn: dayPlansApi.interpret });
 
   const start = (mode: 'voice' | 'type' | 'manual') => {
-    setError(null);
+    setError(null); setPaused(false); setPicker(null);
     const next = local.current.current ?? beginPlanDraft(plan);
     local.update({ ...next, stage: mode === 'manual' ? 'review' : 'capture' });
     if (mode === 'voice') voice.openSession();
@@ -97,7 +102,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
       return;
     }
     local.update((old) => old ? { ...addDraftTask(old, task), unresolved: old.unresolved.filter((words) => words !== resolving) } : old);
-    setResolving(null); setSearch(''); pickerField.current?.write('');
+    setResolving(null); setSearch(''); setPicker(null); Keyboard.dismiss(); scroller.current?.scrollTo({ y: 0, animated: false });
   };
   const addNew = (raw: string) => {
     const title = raw.trim();
@@ -106,7 +111,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
     local.update((old) => old ? { ...old, pendingSave: null,
       unresolved: old.unresolved.filter((words) => words !== resolving),
       items: [...old.items, { input: { kind: 'new', taskId: uuidv7(), title, focus: false }, task: null }] } : old);
-    setResolving(null); setSearch(''); pickerField.current?.write(''); Keyboard.dismiss();
+    setResolving(null); setSearch(''); setPicker(null); Keyboard.dismiss(); scroller.current?.scrollTo({ y: 0, animated: false }); Keyboard.dismiss();
   };
   const review = async () => {
     if (interpretation.isPending) return;
@@ -137,7 +142,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
   const discard = () => Alert.alert('Discard this draft?', 'Your saved plan and existing tasks will stay as they are.', [
     { text: 'Keep draft', style: 'cancel' },
     { text: 'Discard draft', style: 'destructive', onPress: () => {
-      voice.closeSession(); local.update(null); setError(null); void query.refetch();
+      voice.closeSession(); local.update(null); setPicker(null); setPaused(false); setError(null); void query.refetch();
     } },
   ]);
   const open = async (item: DayPlanItem) => {
@@ -149,63 +154,132 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
     finally { setOpeningTask(false); }
   };
 
+  const keepCurrentWords = () => {
+    const current = local.current.current;
+    if (!current) return;
+    if (current.stage === 'review') local.update(reviewFields.current?.read() ?? current);
+    else {
+      const text = [field.current?.read() ?? current.text, voice.partial].filter(Boolean).join('\n');
+      voice.closeSession();
+      local.update({ ...current, text });
+    }
+  };
+  const back = () => {
+    if (query.save.isPending || interpretation.isPending) return;
+    Keyboard.dismiss(); setError(null);
+    if (picker) { setPicker(null); setResolving(null); }
+    else { keepCurrentWords(); setPaused(true); }
+    scroller.current?.scrollTo({ y: 0, animated: false });
+  };
+  const backRef = React.useRef(back);
+  React.useLayoutEffect(() => { backRef.current = back; });
+  useFocusEffect(React.useCallback(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!editing) return false;
+      backRef.current(); return true;
+    });
+    return () => subscription.remove();
+  }, [editing]));
+  const showPicker = (kind: 'tasks' | 'previous', words?: string) => {
+    keepCurrentWords(); Keyboard.dismiss(); setPicker(kind); setResolving(words ?? null);
+    setSearch(words ?? ''); setSearchTerm(words ?? ''); setError(null);
+    scroller.current?.scrollTo({ y: 0, animated: false });
+  };
   const previous = query.data?.previous;
   const unfinished = previous?.items.filter((item) => item.task && !item.task.completed &&
     !draft?.items.some((row) => draftItemKey(row) === `${item.taskId}:${item.occurrenceId ?? ''}`)) ?? [];
   const hour = new Date().getHours();
-  const greeting = `${hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'}${user?.firstName ? `, ${user.firstName}` : ''}.`;
+  const greeting = `${hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'}${user?.firstName ? `, ${user.firstName}` : ''}`;
   const { colorScheme } = useColorScheme();
-  const reserve = useBarReserve() + 32;
-  const background = COLORS[colorScheme].background;
+  const insets = useSafeAreaInsets();
+  const reserve = useRNBarReserve();
+  const colors = COLORS[colorScheme];
   const loading = !local.loaded || (query.data === undefined && !draft);
+  const header = editing || historical;
+  const message = error ?? local.error ?? query.error?.message;
+  const displayDate = new Date(`${date}T12:00:00`).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
   if (query.error instanceof PlanningUnavailableError && legacyFallback) return legacyFallback;
 
-  return <View style={{ flex: 1, backgroundColor: background }}>
-    <Stack.Screen options={{ title: historical ? 'Previous plan' : 'My day', headerLargeTitleEnabled: false }} />
-    <ScrollView ref={scroller} contentInsetAdjustmentBehavior="automatic" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ flexGrow: 1, padding: 24, paddingBottom: reserve + 16, gap: 20, maxWidth: 640, width: '100%', alignSelf: 'center' }}>
-      <PlanningText size={13} muted>{new Date(`${date}T12:00:00`).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }).toUpperCase()}</PlanningText>
-      {loading ? <View style={{ gap: 16 }}>
+  return <View style={{ flex: 1, backgroundColor: colors.background }}>
+    <Stack.Screen options={{ headerShown: header, title: historical ? 'Previous plan' : picker ? 'Add to your day' : draft?.stage === 'review' ? 'Review your day' : 'Your thoughts',
+      headerLargeTitleEnabled: false, headerBackVisible: historical,
+      ...(editing ? { headerLeft: () => <HeaderGlassButton systemImage={picker ? 'chevron.left' : 'xmark'} accessibilityLabel={picker ? 'Back to review' : 'Close planning'} onPress={back} />,
+        headerRight: () => <PlanningMenu actions={[{ id: 'discard', title: 'Discard draft', attributes: { destructive: true, disabled: query.save.isPending || interpretation.isPending } }]}
+          onSelect={discard} /> } : {}) }} />
+    <ScrollView ref={scroller} contentInsetAdjustmentBehavior={header ? 'automatic' : 'never'} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 28, paddingTop: header ? 20 : insets.top + 12,
+        paddingBottom: reserve + 20, gap: 20, maxWidth: 640, width: '100%', alignSelf: 'center' }}>
+      {!header && <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <View style={{ flex: 1 }}><PlanningText size={11} label muted>{greeting.toUpperCase()}</PlanningText></View>
+        <PlanningMenu actions={[
+          { id: 'manual', title: plan ? 'Edit my plan' : 'Choose tasks myself', attributes: { disabled: loading } },
+          ...(draft ? [{ id: 'discard', title: 'Discard draft', attributes: { destructive: true } }] : []),
+          ...(previous ? [{ id: 'previous', title: 'Previous plan' }] : []),
+          { id: 'deck', title: 'Open Deck' },
+        ]} onSelect={(id) => {
+          if (id === 'manual') { start('manual'); if (!plan) setPicker('tasks'); }
+          else if (id === 'discard') discard();
+          else if (id === 'previous' && previous) router.push({ pathname: '/(tabs)/(dashboard)/plan', params: { date: previous.date } });
+          else if (id === 'deck') router.push('/(tabs)/(dashboard)/deck');
+        }} />
+      </View>}
+      {loading ? <View style={{ flex: 1, justifyContent: 'center', gap: 16 }}>
         {query.error || local.error ? <>
-          <PlanningText>{local.error ?? query.error!.message}</PlanningText>
+          <PlanningText size={28} bold>Let’s try that again.</PlanningText>
+          <PlanningText muted>{local.error ?? 'Couldn’t reach your plan. Check your connection and try again.'}</PlanningText>
           <PlanningButton label="Try again" onPress={() => { if (!local.loaded) onRetryStorage(); else void query.refetch(); }} />
         </> : <><ActivityIndicator /><PlanningText muted>Opening your day…</PlanningText></>}
       </View> : <>
-        {(error || local.error || query.error) && <PlanningText>{error ?? local.error ?? query.error!.message}</PlanningText>}
-        {!draft && !plan && !historical && <PlanningWelcome greeting={greeting} previousCount={unfinished.length}
-          onSpeak={() => start('voice')} onType={() => start('type')} onManual={() => start('manual')} />}
-        {!draft && !plan && historical && <PlanningText muted>No saved plan for this day.</PlanningText>}
-        {draft?.stage === 'capture' && <PlanningCapture text={draft.text} fieldRef={field} voice={voice} busy={interpretation.isPending} locked={locked}
+        {!!message && <View accessibilityRole="alert" style={{ gap: 6 }}><PlanningText size={14} muted>{friendlyPlanningError(message)}</PlanningText></View>}
+        {!editing && !plan && !historical && <PlanningWelcome date={displayDate} hasDraft={!!draft}
+          onSpeak={() => start('voice')} onType={() => start('type')} onResume={() => setPaused(false)} />}
+        {!editing && !plan && historical && <PlanningText muted>No saved plan for this day.</PlanningText>}
+        {editing && draft && !picker && draft.stage === 'capture' && <PlanningCapture text={draft.text} fieldRef={field} voice={voice} busy={interpretation.isPending} locked={locked}
           onChange={(text) => local.update((old) => old ? { ...old, text } : old)}
-          onMic={() => voice.open ? voice.toggle() : voice.openSession()} onReview={() => void review()}
-          onManual={() => { voice.closeSession(); change({ ...draft, text: field.current?.read() ?? draft.text, stage: 'review' }); }} />}
-        {draft?.stage === 'review' && <>
-          <PlanningReview ref={reviewFields} draft={draft} locked={locked} onChange={change} previous={unfinished} onAdd={add}
-            onCapture={() => start('type')} onResolve={(words) => {
-              setResolving(words); setSearch(words); pickerField.current?.write(words);
-              scroller.current?.scrollTo({ y: pickerTop.current, animated: true });
-            }} />
-          <View onLayout={(event) => { pickerTop.current = event.nativeEvent.layout.y; }}>
-            {!!resolving && <PlanningText muted>{`Choosing a task for: ${resolving}`}</PlanningText>}
-            <PlanningTaskPicker field={pickerField} query={search} onQuery={setSearch} tasks={candidates.data ?? []} busy={candidates.isFetching}
-              error={candidates.error?.message ?? null} locked={locked} onAdd={add} onNew={addNew} onRetry={() => void candidates.refetch()} />
-          </View>
-          <PlanningText size={13} muted>New tasks go to Inbox. Your existing deadlines stay as they are.</PlanningText>
+          onMic={() => { Keyboard.dismiss(); if (voice.open) voice.toggle(); else voice.openSession(); }} onReview={() => void review()}
+          onManual={() => { keepCurrentWords(); local.update((old) => old ? { ...old, stage: 'review' } : old); setPicker('tasks'); }} />}
+        {editing && draft && !picker && draft.stage === 'review' && <>
+          <PlanningReview ref={reviewFields} draft={draft} locked={locked} onChange={change} previousCount={unfinished.length}
+            onPrevious={() => showPicker('previous')} onAdd={() => showPicker('tasks')} onResolve={(words) => showPicker('tasks', words)} />
           <PlanningButton label={query.save.isPending ? 'Saving your day…' : draft.pendingSave ? 'Retry saving my day' : 'Save my day'}
             disabled={query.save.isPending || draft.unresolved.length > 0 || draft.items.some((item) => item.input.kind === 'new' && !item.input.title.trim())}
             onPress={() => void save()} />
         </>}
-        {!draft && plan && <PlanningSaved plan={plan} historical={historical} busy={query.completion.isPending || openingTask}
-          onEdit={() => start('manual')} onOpen={(item) => void open(item)} onToggle={(item) => {
-            setError(null); query.completion.mutate(item, { onError: (failure) => setError(failure.message) });
-          }} />}
-        {draft && <PlanningButton label="Discard draft" secondary disabled={query.save.isPending || interpretation.isPending} onPress={discard} />}
-        {!draft && previous && <PlanningButton label="Previous plan" secondary onPress={() => router.push({ pathname: '/(tabs)/(dashboard)/plan', params: { date: previous.date } })} />}
+        {editing && draft && picker === 'tasks' && <>
+          {!!resolving && <PlanningText muted>{`Choosing a task for: ${resolving}`}</PlanningText>}
+          <PlanningTaskPicker field={pickerField} query={search} onQuery={setSearch} tasks={candidates.data ?? []} busy={candidates.isFetching}
+            error={candidates.error?.message ?? null} locked={locked} chosen={draft.items.map(draftItemKey)} onAdd={add} onNew={addNew} onRetry={() => void candidates.refetch()} />
+        </>}
+        {editing && picker === 'previous' && <View style={{ gap: 24 }}>
+          <PlanningText size={32} bold>Still on your mind?</PlanningText>
+          <PlanningText muted>Bring forward only what belongs in today.</PlanningText>
+          {unfinished.map((item) => <View key={`${item.taskId}:${item.occurrenceId}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <View style={{ flex: 1 }}><PlanningText size={17}>{item.task!.title}</PlanningText><PlanningText size={12} muted>{item.task!.projectName ?? 'Inbox'}</PlanningText></View>
+            <PlanningIconButton icon="plus" label={`Bring forward ${item.task!.title}`} disabled={locked} onPress={() => add(item.task!)} />
+          </View>)}
+          {!unfinished.length && <PlanningText muted>Nothing unfinished to bring forward.</PlanningText>}
+        </View>}
+        {!editing && plan && <>
+          <PlanningText size={13} muted>{displayDate}</PlanningText>
+          <PlanningSaved plan={plan} historical={historical} busy={query.completion.isPending || openingTask}
+            onOpen={(item) => void open(item)} onToggle={(item) => {
+              setError(null); query.completion.mutate(item, { onError: (failure) => setError(failure.message) });
+            }} />
+          {!historical && <PlanningButton label={draft ? 'Continue planning' : 'Edit my plan'} secondary onPress={() => draft ? setPaused(false) : start('manual')} />}
+        </>}
       </>}
-      <PlanningActions>
-        <PlanningButton label="Today’s tasks" secondary onPress={() => router.push('/(tabs)/(dashboard)/today')} />
-        <PlanningButton label="Open Deck" secondary onPress={() => router.push('/(tabs)/(dashboard)/deck')} />
-      </PlanningActions>
+      {!editing && <View style={{ marginTop: plan ? 12 : 4, borderTopWidth: 0.5, borderColor: colors.border }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Today’s tasks" onPress={() => router.push('/(tabs)/(dashboard)/today')}
+          style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 52, gap: 12 }}>
+          <PlanningText size={13} muted>Just need your tasks? Open Today</PlanningText><ChevronRight size={16} color={colors.mutedForeground} />
+        </Pressable>
+      </View>}
     </ScrollView>
   </View>;
+}
+
+function friendlyPlanningError(message: string): string {
+  if (/fetch|network|connection|load your plan/i.test(message)) return 'You’re offline. Your draft is kept on this phone. Try again when you’re connected.';
+  if (/403|authentication|credential|provider|gateway/i.test(message)) return 'Couldn’t organise your words right now. Your words are saved. You can choose tasks yourself below.';
+  return message;
 }
