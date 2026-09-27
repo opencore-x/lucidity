@@ -29,3 +29,4 @@ export * from './quickCapture.js';
 export * from './smartCapture.js';
 export * from './commandEvents.js';
 export * from './watchCapture.js';
+export * from './dayPlans.js';
