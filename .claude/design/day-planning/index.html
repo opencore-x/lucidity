@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Lucidity · A place to start</title>
     <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="walkthrough.css" />
+    <script src="prototype.js" defer></script>
   </head>
   <body>
     <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -78,16 +80,17 @@
                 </p>
               </div>
               <div class="welcome-actions">
-                <div class="primary">
+                <button class="primary" data-open="a" data-stage="capture">
                   <svg class="icon"><use href="#mic" /></svg> Talk through your
-                  day
-                </div>
-                <div class="text-button">I’d rather type</div>
+                  day</button
+                ><button class="text-button" data-open="a" data-stage="type">
+                  I’d rather type
+                </button>
               </div>
-              <div class="today-link">
+              <button class="today-link" data-open="a" data-stage="today">
                 Go straight to Today
                 <svg class="icon"><use href="#arrow" /></svg>
-              </div>
+              </button>
             </div>
             <div class="home-indicator" aria-hidden="true"></div>
           </div>
@@ -120,18 +123,25 @@
                 </p>
               </div>
               <div class="b-action">
-                <div class="round-mic" aria-label="Talk through your day">
+                <button
+                  class="round-mic"
+                  aria-label="Talk through your day"
+                  data-open="b"
+                  data-stage="capture"
+                >
                   <svg class="icon"><use href="#mic" /></svg>
-                </div>
+                </button>
                 <div>
-                  <strong>Let’s hear it.</strong>
-                  <div class="text-button">Or write it down</div>
+                  <strong>Let’s hear it.</strong
+                  ><button class="text-button" data-open="b" data-stage="type">
+                    Or write it down
+                  </button>
                 </div>
               </div>
-              <div class="today-link">
+              <button class="today-link" data-open="b" data-stage="today">
                 Already know? Open Today
                 <svg class="icon"><use href="#arrow" /></svg>
-              </div>
+              </button>
             </div>
             <div class="home-indicator" aria-hidden="true"></div>
           </div>
@@ -164,21 +174,21 @@
                 </p>
               </div>
               <div class="thought-card">
-                <span class="eyebrow">A PLACE TO BEGIN</span>
-                <div class="thought-input">
+                <span class="eyebrow">A PLACE TO BEGIN</span
+                ><button data-open="c" data-stage="type" class="thought-input">
                   Today, I’d like to…
                   <svg class="icon"><use href="#arrow" /></svg>
-                </div>
+                </button>
                 <div class="thought-rule"></div>
-                <div class="speak-small">
+                <button data-open="c" data-stage="capture" class="speak-small">
                   <svg class="icon"><use href="#mic" /></svg> Say it out loud
-                </div>
+                </button>
               </div>
               <p class="c-footnote">The rest can follow.</p>
-              <div class="today-link">
+              <button class="today-link" data-open="c" data-stage="today">
                 Go straight to Today
                 <svg class="icon"><use href="#arrow" /></svg>
-              </div>
+              </button>
             </div>
             <div class="home-indicator" aria-hidden="true"></div>
           </div>
@@ -201,8 +211,29 @@
       </section>
       <footer class="studio-footer">
         <span>Exploration, not a shipped screen. Sample tasks throughout.</span
-        ><span>Static wireframes. Nothing changes in Lucidity.</span>
+        ><span
+          >Voice and matching are simulated. Nothing changes in Lucidity.</span
+        >
       </footer>
     </main>
+    <dialog id="prototype" aria-labelledby="prototype-title">
+      <div class="demo-toolbar">
+        <span id="prototype-title">Open space · Interactive wireframe</span
+        ><button id="close-prototype" aria-label="Close prototype">
+          <svg class="icon"><use href="#close" /></svg>
+        </button>
+      </div>
+      <div class="phone demo-phone">
+        <div class="statusbar" aria-hidden="true">
+          <span>9:41</span><span class="island"></span
+          ><span class="status-icons">▮▮▮ <span class="battery"></span></span>
+        </div>
+        <div id="stage" class="screen demo-screen" tabindex="-1"></div>
+        <div class="home-indicator" aria-hidden="true"></div>
+      </div>
+      <p class="demo-caption" id="demo-caption">
+        Sample content · Simulated voice · No live task changes
+      </p>
+    </dialog>
   </body>
 </html>

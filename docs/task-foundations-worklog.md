@@ -294,3 +294,9 @@ The iPhone is now unlocked and running the isolated test screen. A synthetic yea
 ## iPhone comment entry (27 September)
 
 The user chose to keep the description and subtasks together, including their existing spacing. Add Comment now has its own inset-grouped card below Activity, so collapsing the timeline keeps comment creation available. Read-only tasks still hide the action. Android already keeps Add Comment outside its collapse condition. Mobile typechecking and targeted iOS sheet lint pass (five existing warnings, no errors); physical-phone visual verification follows this focused commit.
+
+## Daily planning exploration (27 September)
+
+I checked main and the current Today screen before exploring daily planning. Today currently groups due and overdue tasks; personal planning needs a separate selection without changing project deadlines. The chosen product direction is a clean greeting and planning invitation before showing the task list, with Today still directly accessible. The proposed flow accepts free-form speech, links existing tasks, suggests new ones and lets me review my day before saving it. Calendar integration remains deferred.
+
+Three opening directions and a shared clickable HTML walkthrough are in [.claude/design/day-planning](../.claude/design/day-planning/README.md). Open space, The big question and One thing first explore different hierarchy, copy and voice entry. No visual option is approved yet. The walkthrough uses local fixtures and simulated voice, with draft retention, editable new tasks, a main focus, completion/undo and a Today bypass. Desktop and narrow-phone browser checks pass. Native UI, real speech matching, daily-plan storage and rollout are not implemented by this design study.
