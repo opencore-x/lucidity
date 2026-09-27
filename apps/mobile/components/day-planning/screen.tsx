@@ -146,7 +146,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
   const { colorScheme } = useColorScheme();
   const reserve = useBarReserve() + 32;
   const background = COLORS[colorScheme].background;
-  const loading = query.data === undefined || !local.loaded;
+  const loading = !local.loaded || (query.data === undefined && !draft);
   if (query.error instanceof PlanningUnavailableError && legacyFallback) return legacyFallback;
 
   return <View style={{ flex: 1, backgroundColor: background }}>
