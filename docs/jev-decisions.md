@@ -10,6 +10,8 @@ Tracking: Lucidity **#457** (M2, intentionally open for ideas and decisions) and
 **#458** (M11, Free/Pro access and quotas). This implementation is the first capture
 slice, not the complete task-command router, billing product or movie card.
 
+The 27 September 2026 idle-polling incident and the switch to task-triggered worker wakeups are recorded in [GitHub issue #405](https://github.com/opencore-x/lucidity/issues/405), including validation and pending production observations.
+
 ## Implemented behavior
 
 1. Save the task immediately through the existing API. A database trigger creates
