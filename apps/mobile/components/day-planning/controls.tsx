@@ -11,13 +11,13 @@ import { FONTS, NATIVE_FONTS } from '@/lib/fonts';
 
 const nativeFamily = Platform.OS === 'ios' ? NATIVE_FONTS : FONTS;
 
-export function PlanningText({ children, size = 15, bold = false, muted = false, style, label = false }: {
+export function PlanningText({ children, size = 15, bold = false, muted = false, style, label = false, maxFontSizeMultiplier }: {
   children: React.ReactNode; size?: number; bold?: boolean; muted?: boolean;
-  style?: StyleProp<TextStyle>; label?: boolean;
+  style?: StyleProp<TextStyle>; label?: boolean; maxFontSizeMultiplier?: number;
 }) {
   const { colorScheme } = useColorScheme();
   const colors = COLORS[colorScheme];
-  return <RNText selectable accessibilityRole={bold && size >= 28 ? 'header' : undefined}
+  return <RNText maxFontSizeMultiplier={maxFontSizeMultiplier ?? (size >= 28 ? 1.3 : undefined)} accessibilityRole={bold && size >= 28 ? 'header' : undefined}
     style={[{ fontFamily: bold ? FONTS.bold : label ? FONTS.semibold : FONTS.regular,
       fontSize: size, lineHeight: size * (size >= 32 ? 1.05 : 1.45),
       letterSpacing: label ? 1.2 : size >= 32 ? -1.6 : -0.15,

@@ -106,6 +106,10 @@ final class DayPlanningUITests: XCTestCase {
     tap(app, "Close planning")
     tap(app, "Continue planning")
     XCTAssertEqual(field.value as? String, "Review the daily planning redesign")
+    tap(app, "Review my plan")
+    XCTAssertTrue(app.staticTexts["Does this\nfeel right?"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Save my day"].isHittable)
+    capture(app, "redesign-review-text-check")
     tap(app, "Plan options")
     tap(app, "Discard draft")
     XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
@@ -140,6 +144,8 @@ final class DayPlanningUITests: XCTestCase {
     button.tap()
   }
   private func capture(_ app: XCUIApplication, _ name: String) {
+    // Let native menu dismissal and glass transitions finish before the still.
+    Thread.sleep(forTimeInterval: 0.5)
     let attachment = XCTAttachment(screenshot: app.screenshot())
     attachment.name = name
     attachment.lifetime = .keepAlways
