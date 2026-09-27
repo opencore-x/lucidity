@@ -1,18 +1,10 @@
-name: npm package
+name: npm release checks
 
+# Verify release candidates before publishing to npm.
 on:
-  pull_request:
-    paths:
-      - 'npm/**'
-      - 'scripts/*npm.mjs'
-      - 'apps/daemon/**'
-      - 'packages/runtime/**'
-      - 'packages/decisions/**'
-      - 'packages/shared/**'
-      - 'packages/notes/**'
-      - 'packages/mcp-server/**'
-      - 'pnpm-lock.yaml'
-      - '.github/workflows/npm-package.yml'
+  push:
+    tags:
+      - 'npm-v*'
   workflow_dispatch:
 
 permissions:
