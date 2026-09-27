@@ -35,6 +35,7 @@ import organizationRouter from './routes/organizations.js';
 import requestRouter from './routes/requests.js';
 import notificationRouter from './routes/notifications.js';
 import standupRouter from './routes/standup.js';
+import dayPlanRouter from './routes/dayPlans.js';
 import githubRouter from './routes/github.js';
 import cardStudioRouter from './routes/cardStudio.js';
 import quickCaptureRouter from './routes/quickCapture.js';
@@ -119,6 +120,7 @@ export function createApp(options: { commandClient?: DecisionClient } = {}) {
   app.route('/api/requests', requestRouter);
   app.route('/api/notifications', notificationRouter);
   app.route('/api/standup', standupRouter);
+  app.route('/api/day-plans', dayPlanRouter);
   app.route('/api/github', githubRouter);
   app.route('/api/card-studio', cardStudioRouter);
   app.route('/api/quick-capture', quickCaptureRouter);
