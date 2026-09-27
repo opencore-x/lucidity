@@ -64,6 +64,26 @@ while the API is unavailable, and opening the real task sheet. The test runner
 disables Xcode 26’s animation-idle heuristic when available because it waits
 indefinitely on the floating bar. Explicit element waits and interaction checks
 remain enabled; production animations are unchanged.
+The third scenario clears only the synthetic user's plan and checks first-tap
+typing, closing/resuming, review and explicit draft discard. It leaves no plan
+or draft, ready for another visual review.
+
+Repeat that scenario at an accessibility text size to check that the writing
+surface, wrapping task titles and primary actions remain usable:
+
+```sh
+xcrun simctl ui SIMULATOR_UUID content_size accessibility-large
+xcodebuild test \
+  -project .context/day-plan-ui-tests/DayPlanningUITests.xcodeproj \
+  -scheme DayPlanningUITests \
+  -destination 'platform=iOS Simulator,id=SIMULATOR_UUID' \
+  -only-testing:DayPlanningUITests/DayPlanningUITests/test03TypingAndClosingDraft \
+  -derivedDataPath .context/day-plan-ui-derived \
+  -resultBundlePath .context/day-plan-large-text-results.xcresult \
+  CODE_SIGNING_ALLOWED=NO
+xcrun simctl ui SIMULATOR_UUID content_size large
+```
+
 Use a new result-bundle path on repeat runs. Screenshots are XCTest attachments:
 
 ```sh

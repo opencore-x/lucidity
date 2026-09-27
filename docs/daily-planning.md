@@ -81,7 +81,7 @@ gets JavaScript from Metro on 8098. This was explicitly selected on 28 September
 use a local copy of the tasks, with changes confined to that copy. Hosted mobile
 clients still require the new server routes to be deployed.
 
-Implementation is committed locally through `c5183395`; it is not merged or
+Implementation and the revised UI are committed locally through `2f1d499d`; they are not merged or
 deployed. Apply migrations 0056/0057 with the normal API rollout before publishing
 the mobile feature. The local phone preview has those migrations applied only to
 `lucidity_phone_planning` on 127.0.0.1:55349. The shared Neon schema is unchanged.
@@ -105,8 +105,9 @@ discarded; work done there does not sync back to Neon.
 A direct check using the locally configured AI Gateway credential returned HTTP
 403 (`authentication`). Fix or replace that credential, verify real interpretation
 with the existing entitlement, and test hardware speech on the phone before
-calling the voice flow accepted. Also inspect the real app's navigation, large
-text and Android controls; the fixture intentionally replaces navigation.
+calling the voice flow accepted. Android runtime controls still need acceptance.
+The revised fixture now uses the real native stack, floating tab bar, Today,
+Deck and task sheet; unrelated destinations remain placeholders.
 
 Task #8 remains pending. Calendar views, calendar sync and time blocking are
 outside this increment.
@@ -115,4 +116,42 @@ outside this increment.
 
 The first native UI was rejected after phone review. The selected HTML now defines the composition, with green replaced by Lucidity's black/white light and dark palette. Keep its three-line question, small greeting/date, short supporting copy, full-width microphone action and quiet typing link. Expo UI supplies the native controls; it is not a reason to rearrange the design.
 
-The revision removes competing actions and oversized task cards. Capture, review and task selection become distinct steps. The saved day becomes a compact checklist with one main-focus surface. I will inspect the whole flow, its navigation, keyboard and error recovery in the simulator before leaving the local phone build ready for another review. The original HTML stays preserved.
+The revision removes competing actions and oversized task cards. Capture, review
+and task selection are distinct steps. The saved day is a compact checklist with
+one main-focus surface. Today has a quiet footer link; Deck, appearance, Activity
+and Settings stay in the opening menu. Pushing Deck now offers a visible return
+to My day. Closing planning preserves the draft; discarding requires an explicit
+choice. The original HTML stays preserved.
+
+Native inspection caught two navigation/input problems beyond the visual redesign:
+the transparent header could overlap review after scrolling back to the top, and
+large text plus the keyboard could hide capture's main action. The screen now
+owns its header insets and keeps capture/review actions above the keyboard.
+Editable task titles wrap, body text scales with accessibility settings, and the
+already-large display headings scale up to 130% to preserve their composition.
+Speech uses one continuous text surface instead of an empty field followed by
+live words. Connection errors distinguish a recovered draft from a cached plan.
+
+Focused revision commits:
+
+- `8c4f6af5`, `e1322ec5`: typography, native controls and the simpler screen flow.
+- `989529f5`, `6e439181`: home shortcuts and the contextual return from Deck.
+- `df18ce76`, `6e7b4726`: navigation insets, keyboard access and large text.
+- `65d3e35b`: accurate connection/draft error messages.
+- `2f1d499d`: compact review cards and wrapping editable titles.
+
+The final 02:28–02:30 IST native run passed all three scenarios using the real navigation
+frame: Today and Deck return paths, first-tap recording state, review/back,
+separate search, closing/resuming, lost-save retry, completion, cold reopen,
+fast native title edits, offline SQLite draft recovery, opening the real task
+sheet, first-tap typing and explicit discard. Speech and model responses remain
+synthetic. Mobile typechecking and focused planning lint pass; the normal Android
+Metro bundle returns 200. A separate run at iOS `accessibility-large` passed the
+typing, resume, review and discard scenario; screenshots verify readable wrapping
+titles and visible primary actions. Existing backend/draft tests remain unchanged.
+
+The phone continues using the approved local task snapshot, API :3001 and Metro
+:8098 from this branch. The main fetch at 02:18 IST included `1fe6174f`, with no
+commits behind. The phone is locked overnight; the final redesign has been
+inspected in the simulator, not yet accepted on the physical phone. No production
+release, shared database migration or merge was performed for this revision.
