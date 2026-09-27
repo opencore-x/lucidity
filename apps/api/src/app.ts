@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
 import { clerkMigrationMiddleware } from './lib/clerkMigration.js';
+import { wakeTaskWorkersAfterWrite } from './lib/taskWorkers.js';
 import { isAppError } from './lib/errors.js';
 import { createRoomHandler } from './room/index.js';
 
@@ -69,6 +70,7 @@ export function createApp(options: { commandClient?: DecisionClient } = {}) {
   // here can turn an old/new instance cookie mismatch into a server error before
   // the sign-in UI has a chance to recover during the production cutover.
   app.use('/api/*', clerkMigrationMiddleware());
+  app.use('/api/*', wakeTaskWorkersAfterWrite);
 
   app.onError((err, c) => {
   if (isAppError(err)) {

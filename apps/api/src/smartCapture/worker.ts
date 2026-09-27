@@ -4,6 +4,7 @@ import { captureJobs, captureAttempts, captureServiceState, featureGrants, tasks
 import { db } from '../lib/db.js';
 import { accessibleProjectIds, assertTaskAccess, taskAccessCondition } from '../lib/authz.js';
 import { smartCaptureConfig } from './config.js';
+import { startTaskWorker } from '../lib/taskWorkers.js';
 
 type Thresholds = { project: number; date: number; duplicate: number };
 export const CAPTURE_THRESHOLDS: Thresholds = { project: 0.95, date: 0.95, duplicate: 0.98 };
@@ -145,6 +146,18 @@ export async function processNextCapture(options: {
   return true;
 }
 
+export async function nextCaptureAt(): Promise<number | null> {
+  const result = await db.execute(sql`
+    SELECT extract(epoch FROM min(greatest(
+      CASE WHEN status = 'pending' THEN available_at ELSE lease_until END,
+      (SELECT paused_until FROM capture_service_state WHERE id = 'jev')
+    ))) * 1000 AS next_at FROM capture_jobs
+    WHERE status IN ('pending', 'processing') AND task_id IS NOT NULL
+  `);
+  const at = result.rows[0]?.next_at;
+  return at == null ? null : Number(at);
+}
+
 /** Explicit server opt-in. No Keychain lookup, SDK executors, or network work at import time. */
 export function startSmartCaptureWorker(env: NodeJS.ProcessEnv = process.env) {
   const config = smartCaptureConfig(env);
@@ -154,19 +167,13 @@ export function startSmartCaptureWorker(env: NodeJS.ProcessEnv = process.env) {
   }
   const { dailyLimit } = config;
   const client = new JevDecisionClient({ apiKey: config.apiKey });
-  const controller = new AbortController();
-  let active: Promise<void> | undefined;
-  const tick = () => {
-    if (active || controller.signal.aborted) return;
-    active = (async () => {
-      for (let i = 0; i < 5 && !controller.signal.aborted; i++) {
-        if (!await processNextCapture({ client, dailyLimit, signal: controller.signal })) break;
+  return startTaskWorker({
+    run: async (signal) => {
+      for (let i = 0; i < 5 && !signal.aborted; i++) {
+        if (!await processNextCapture({ client, dailyLimit, signal })) break;
       }
-    })().catch(() => { console.error('Smart capture worker could not process its queue.'); })
-      .finally(() => { active = undefined; });
-  };
-  const timer = setInterval(tick, 1000);
-  timer.unref();
-  tick();
-  return async () => { clearInterval(timer); controller.abort(); await active; };
+      return signal.aborted ? null : nextCaptureAt();
+    },
+    onError: () => { console.error('Smart capture worker could not process its queue.'); },
+  });
 }

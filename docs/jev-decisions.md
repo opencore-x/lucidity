@@ -20,6 +20,10 @@ slice, not the complete task-command router, billing product or movie card.
 2. A background API worker reserves quota, rechecks access and calls Jev once with
    bundled intent, project, date and duplicate questions. Task creation does not
    wait for this request. No automatic reasoning-model fallback runs on failure.
+   Successful task writes wake the worker. Once the queue drains, it stops polling;
+   deferred jobs wake at their stored deadline or provider cooldown. Startup and
+   hourly reconciliation recover durable jobs after a crash or a write on another
+   replica. This allows Neon to suspend between captures and maintenance sweeps.
 3. The task details in iOS, Android and web show suggested project/date fields and
    possible duplicates. The creator can **Apply**, **Dismiss**, open the duplicate,
    or **Undo** an application. Applying never deletes or merges another task.
