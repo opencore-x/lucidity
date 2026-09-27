@@ -140,6 +140,7 @@ export function createRoomHandler(
   // Runtime health is live only. Durable computer identity belongs to the authenticated account.
   const runtimes = new Map<string, ComputerRuntime>();
   const pushPresence = async (userId: string) => {
+    if (!registry.phones(userId).length) return;
     let computer: Computer | null | undefined;
     try {
       computer = await computers.get(userId);
@@ -246,7 +247,6 @@ export function createRoomHandler(
         if (role === 'daemon') {
           runtimes.delete(userId);
           observe(true);
-          ws.raw?.on('pong', () => observe());
         }
         // Buffer replay (#88): a (re)joining phone first receives any frames from
         // turns that ran while its socket was gone — including the terminal `done`
@@ -298,7 +298,6 @@ export function createRoomHandler(
             /* ordinary opaque frame */
           }
         }
-        observe();
         // Keepalive control frame: already marked alive above; echo a pong so the SENDER
         // has proof of life (RN can't see protocol pongs). Never forwarded to the peer —
         // it's a routing/control header, not message content.
@@ -306,6 +305,9 @@ export function createRoomHandler(
           ws.send('{"t":"kb"}');
           return;
         }
+        // Heartbeats only prove the socket is alive. Persist actual activity so
+        // an idle paired computer does not keep the database awake.
+        observe();
         if (registry.isObserver(userId, ws)) {
           // Pull is output recovery, never execution. Settings/catalog reads are safe too.
           let request: { id?: string; kind?: string } = {};
