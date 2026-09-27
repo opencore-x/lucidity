@@ -190,7 +190,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
     !draft?.items.some((row) => draftItemKey(row) === `${item.taskId}:${item.occurrenceId ?? ''}`)) ?? [];
   const hour = new Date().getHours();
   const greeting = `${hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'}${user?.firstName ? `, ${user.firstName}` : ''}`;
-  const { colorScheme } = useColorScheme();
+  const { colorScheme, setColorScheme } = useColorScheme();
   const insets = useSafeAreaInsets();
   const reserve = useRNBarReserve();
   const colors = COLORS[colorScheme];
@@ -216,11 +216,17 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
           ...(draft ? [{ id: 'discard', title: 'Discard draft', attributes: { destructive: true } }] : []),
           ...(previous ? [{ id: 'previous', title: 'Previous plan' }] : []),
           { id: 'deck', title: 'Open Deck' },
+          { id: 'activity', title: 'Activity' },
+          { id: 'appearance', title: colorScheme === 'dark' ? 'Light Mode' : 'Dark Mode' },
+          { id: 'settings', title: 'Settings' },
         ]} onSelect={(id) => {
           if (id === 'manual') { start('manual'); if (!plan) setPicker('tasks'); }
           else if (id === 'discard') discard();
           else if (id === 'previous' && previous) router.push({ pathname: '/(tabs)/(dashboard)/plan', params: { date: previous.date } });
           else if (id === 'deck') router.push('/(tabs)/(dashboard)/deck');
+          else if (id === 'appearance') setColorScheme(colorScheme === 'dark' ? 'light' : 'dark');
+          else if (id === 'activity') router.push('/notifications');
+          else if (id === 'settings') router.push('/settings');
         }} />
       </View>}
       {loading ? <View style={{ flex: 1, justifyContent: 'center', gap: 16 }}>

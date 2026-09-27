@@ -6,7 +6,7 @@ export function PlanningWelcome({ date, hasDraft, onSpeak, onType, onResume }: {
 }) {
   const { height } = useWindowDimensions();
   return <View style={{ flexGrow: 1 }}>
-    <View style={{ paddingTop: height < 750 ? 16 : 28, gap: 20 }}>
+    <View style={{ paddingTop: 0, gap: 18 }}>
       <PlanningText size={13} muted>{date}</PlanningText>
       <PlanningText size={height < 750 ? 56 : 64} bold style={{ letterSpacing: -3, lineHeight: height < 750 ? 56 : 64 }}>{'What\nmatters\ntoday?'}</PlanningText>
       <PlanningText size={15} muted>{'Big plans. Small things.\nStart wherever you are.'}</PlanningText>
