@@ -214,7 +214,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
   const loading = !local.loaded || (query.data === undefined && !draft);
   const header = editing || historical;
   const saveVisible = editing && draft?.stage === 'review' && !picker;
-  const message = error ?? local.error ?? query.error?.message;
+  const message = local.error ?? error ?? query.error?.message;
   const displayDate = new Date(`${date}T12:00:00`).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
   if (query.error instanceof PlanningUnavailableError && legacyFallback) return legacyFallback;
 
@@ -255,7 +255,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
           <PlanningButton label="Try again" onPress={() => { if (!local.loaded) onRetryStorage(); else void query.refetch(); }} />
         </> : <><ActivityIndicator /><PlanningText muted>Opening your day…</PlanningText></>}
       </View> : <>
-        {!!message && <View accessibilityRole="alert" style={{ gap: 6 }}><PlanningText size={14} muted>{friendlyPlanningError(message)}</PlanningText></View>}
+        {!!message && <View accessibilityRole="alert" style={{ gap: 6 }}><PlanningText size={14} muted>{friendlyPlanningError(message, !!draft)}</PlanningText></View>}
         {!editing && !plan && !historical && <PlanningWelcome date={displayDate} hasDraft={!!draft}
           onSpeak={() => start('voice')} onType={() => start('type')} onResume={() => setPaused(false)} />}
         {!editing && !plan && historical && <PlanningText muted>No saved plan for this day.</PlanningText>}
@@ -307,8 +307,10 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
   </KeyboardAvoidingView>;
 }
 
-function friendlyPlanningError(message: string): string {
-  if (/fetch|network|connection|load your plan/i.test(message)) return 'You’re offline. Your draft is kept on this phone. Try again when you’re connected.';
+function friendlyPlanningError(message: string, hasDraft: boolean): string {
+  if (/fetch|network|connection|load your plan/i.test(message)) return hasDraft
+    ? 'Couldn’t reach your plan. Your draft is kept on this phone. Try again when you’re connected.'
+    : 'Couldn’t refresh your plan. Showing your last saved version.';
   if (/403|authentication|credential|provider|gateway/i.test(message)) return 'Couldn’t organise your words right now. Your words are saved. You can choose tasks yourself below.';
   return message;
 }
