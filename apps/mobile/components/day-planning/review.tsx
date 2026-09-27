@@ -27,16 +27,17 @@ export function PlanningReview({ draft, locked, onChange, onResolve, onAdd, prev
         <View style={{ flexDirection: 'row', alignItems: 'center', marginVertical: -8 }}>
           <View style={{ flex: 1 }}><PlanningText size={11} label muted>{item.input.kind === 'new' ? 'NEW TASK · INBOX'
             : `${item.task?.projectName ?? 'Inbox'}${item.task?.taskNumber ? ` · #${item.task.taskNumber}` : ''}`.toUpperCase()}</PlanningText></View>
+          <View style={{ width: 90 }}><PlanningButton label={item.input.focus ? 'Main focus' : 'Set focus'} secondary disabled={locked} onPress={() => update({ items: read().items.map((row, i) =>
+            ({ ...row, input: { ...row.input, focus: i === index && !item.input.focus } })) })} /></View>
           <PlanningMenu label={`Options for ${item.input.kind === 'new' ? item.input.title : item.task?.title ?? 'unavailable task'}`}
             actions={[{ id: 'remove', title: 'Remove from plan', attributes: { destructive: true, disabled: locked } }]}
             onSelect={() => update({ items: read().items.filter((_, i) => i !== index) })} />
         </View>
         {item.input.kind === 'new'
-          ? <PlanningField ref={(handle) => { if (handle) fields.current.set(item.input.taskId, handle); else fields.current.delete(item.input.taskId); }} value={item.input.title} label="Task title" editable={!locked} onChange={(title) => update({ items: draft.items.map((row, i) =>
+          ? <PlanningField ref={(handle) => { if (handle) fields.current.set(item.input.taskId, handle); else fields.current.delete(item.input.taskId); }} value={item.input.title} wrap label="Task title" editable={!locked} onChange={(title) => update({ items: draft.items.map((row, i) =>
             i === index && row.input.kind === 'new' ? { ...row, input: { ...row.input, title } } : row) })} />
           : <PlanningText size={18} bold>{item.task?.title ?? 'Task no longer available'}</PlanningText>}
-        <PlanningButton label={item.input.focus ? 'My main focus' : 'Make this my focus'} secondary align="leading" disabled={locked} onPress={() => update({ items: read().items.map((row, i) =>
-          ({ ...row, input: { ...row.input, focus: i === index && !item.input.focus } })) })} />
+
       </PlanningCard>)}
     </View>
     {draft.unresolved.length > 0 && <View style={{ gap: 12 }}>

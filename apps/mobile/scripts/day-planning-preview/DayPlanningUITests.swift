@@ -65,9 +65,11 @@ final class DayPlanningUITests: XCTestCase {
     if app.buttons["Continue"].exists { app.buttons["Continue"].tap() }
     search.typeText("Write release notes")
     tap(app, "+ Create a new Inbox task")
-    let title = app.textFields["Task title"].firstMatch
+    let title = app.descendants(matching: .any).matching(identifier: "Task title").firstMatch
     for _ in 0..<6 { if title.isHittable { break }; app.swipeUp() }
-    title.tap()
+    // A wrapping native field can place its default tap before the first line.
+    // Tap past that line explicitly when testing an appended edit.
+    title.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.25)).tap()
     title.typeText(" for the beta")
     XCTAssertEqual(title.value as? String, "Write release notes for the beta")
     capture(app, "redesign-keyboard-dark")
