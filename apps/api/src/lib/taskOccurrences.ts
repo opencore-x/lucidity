@@ -3,6 +3,7 @@ import { db } from './db.js';
 import { withTaskActor, type TaskActor } from './taskActivity.js';
 import type { UpdateOccurrence } from '@lucidity/shared';
 import { notFoundError, createError } from './errors.js';
+import { startTaskWorker } from './taskWorkers.js';
 
 export async function updateOccurrence(taskId: string, occurrenceId: string, data: UpdateOccurrence, actor: TaskActor) {
   await withTaskActor(actor, (database) => database.execute(sql`
@@ -19,30 +20,36 @@ export async function updateOccurrence(taskId: string, occurrenceId: string, dat
   return { task, occurrence };
 }
 
-/** Walk every active series in bounded batches; replicas serialize on each task's row. */
-export function startOccurrenceWorker(): () => void {
-  let running = false, stopped = false;
+export async function nextOccurrenceMaintenanceAt(): Promise<number | null> {
+  const result = await db.execute(sql`
+    SELECT extract(epoch FROM min(
+      ((now() AT TIME ZONE recurrence_time_zone)::date + 1)::timestamp AT TIME ZONE recurrence_time_zone
+    )) * 1000 AS next_at FROM tasks
+    WHERE deleted_at IS NULL AND recurring_frequency IS NOT NULL
+  `);
+  const at = result.rows[0]?.next_at;
+  return at == null ? null : Number(at);
+}
+
+/** Task edits maintain their series in a trigger; idle series advance at local midnight. */
+export function startOccurrenceWorker() {
   let after: string | undefined;
-  const sweep = async () => {
-    if (running || stopped) return;
-    running = true;
-    try {
+  return startTaskWorker({
+    run: async signal => {
       const page = await db.select({ id: tasks.id }).from(tasks).where(and(
         isNull(tasks.deletedAt), isNotNull(tasks.recurringFrequency), after ? gt(tasks.id, after) : undefined,
       )).orderBy(asc(tasks.id)).limit(100);
       for (const task of page) {
-        if (stopped) break;
+        if (signal.aborted) return null;
         await withTaskActor({ userId: null, kind: 'system' }, (database) => database.execute(sql`
           SELECT maintain_task_occurrences(${task.id}::uuid)
         `));
         after = task.id;
       }
-      if (page.length < 100) after = undefined;
-    } catch (error) { console.error('Occurrence maintenance failed', error); }
-    finally { running = false; }
-  };
-  const timer = setInterval(() => void sweep(), 60_000);
-  timer.unref();
-  void sweep();
-  return () => { stopped = true; clearInterval(timer); };
+      if (page.length === 100) return Date.now();
+      after = undefined;
+      return signal.aborted ? null : nextOccurrenceMaintenanceAt();
+    },
+    onError: error => { console.error('Occurrence maintenance failed', error); },
+  });
 }
