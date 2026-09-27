@@ -63,6 +63,20 @@ describe('fixed-schedule task occurrences', { skip: !hasDb && 'set TEST_DATABASE
     assert.equal(rows.find((o: any) => o.id === task.currentOccurrenceId).state, 'pending');
     assert.equal(rows.find((o: any) => o.id === next.currentOccurrenceId).reminderAt, '2028-09-24T16:30:00.000Z');
   });
+  test('maintenance sleeps until the next local calendar day', async () => {
+    const { nextOccurrenceMaintenanceAt } = await import('../lib/taskOccurrences.js');
+    const { db } = await import('../lib/db.js'); const { sql } = await import('@lucidity/db');
+    assert.equal(await nextOccurrenceMaintenanceAt(), null);
+    const task = await create();
+    await db.execute(sql`UPDATE tasks SET recurrence_time_zone = 'America/New_York' WHERE id = ${task.id}`);
+    const now = Date.now();
+    const next = await nextOccurrenceMaintenanceAt();
+    assert.ok(next && next > now && next <= now + 25 * 3600_000);
+    const local = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' }).format(new Date(next));
+    assert.equal(local, '00:00');
+    await alice('DELETE', `/api/tasks/${task.id}`);
+    assert.equal(await nextOccurrenceMaintenanceAt(), null);
+  });
   test('month end, leap years and local DST reminder policies are explicit', async () => {
     const { db } = await import('../lib/db.js'); const { sql } = await import('@lucidity/db');
     const result = await db.execute(sql`SELECT

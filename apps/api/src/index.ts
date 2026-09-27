@@ -33,8 +33,8 @@ const stopReminders = startReminderWorker();
 process.once('SIGTERM', () => {
   stopHeartbeat();
   stopTaskRetention();
-  stopOccurrences();
-  stopReminders();
-  void shutdownServer({ server, stopWorker: stopSmartCapture, closeSockets: closeRoomConnections })
+  void shutdownServer({ server, stopWorker: async () => {
+    await Promise.all([stopSmartCapture(), stopOccurrences(), stopReminders()]);
+  }, closeSockets: closeRoomConnections })
     .finally(() => process.exit(0));
 });
