@@ -1,0 +1,31 @@
+import { tasks, projects, and, desc, eq, inArray, or, sql } from '@lucidity/db';
+import { planningTaskNumbers } from '@lucidity/decisions';
+import type { PlanTask } from '@lucidity/shared';
+import { db } from './db.js';
+import { accessibleProjectIds, taskAccessCondition } from './authz.js';
+
+const STOPWORDS = new Set('the and for with from this that today task tasks ticket issue work want need have plan going should would first then also important about into before after my day'.split(' '));
+
+export async function findPlanningTasks(userId: string, text: string): Promise<PlanTask[]> {
+  const [readable, writable] = await Promise.all([accessibleProjectIds(userId), accessibleProjectIds(userId, 'write')]);
+  const words = [...new Set((text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((word) => !STOPWORDS.has(word)))].slice(0, 16);
+  const numbers = planningTaskNumbers(text);
+  const rows = await db.select({ task: tasks, projectName: projects.name, projectKey: projects.key })
+    .from(tasks).leftJoin(projects, eq(tasks.projectId, projects.id))
+    .where(and(taskAccessCondition(userId, readable), sql`${tasks.status} <> 'completed'`,
+      text.trim() ? or(
+        ...(numbers.length ? [inArray(tasks.taskNumber, numbers)] : []),
+        ...words.map((word) => or(sql`${tasks.title} ILIKE ${`%${word}%`}`, sql`${projects.name} ILIKE ${`%${word}%`}`)),
+        ...(!numbers.length && !words.length ? [sql`false`] : []),
+      ) : undefined))
+    .orderBy(desc(tasks.updatedAt)).limit(200);
+  const rank = (row: typeof rows[number]) =>
+    (numbers.includes(row.task.taskNumber ?? -1) ? 1000 : 0) +
+    ([row.projectName, row.projectKey].some((name) => name && text.toLowerCase().includes(name.toLowerCase())) ? 100 : 0) +
+    words.filter((word) => row.task.title.toLowerCase().includes(word)).length;
+  return rows.sort((a, b) => rank(b) - rank(a)).slice(0, 25).map(({ task, projectName, projectKey }) => ({
+    id: task.id, title: task.title, projectName, projectKey, taskNumber: task.taskNumber,
+    occurrenceId: task.currentOccurrenceId, completed: false,
+    canComplete: !task.projectId || writable.includes(task.projectId),
+  }));
+}

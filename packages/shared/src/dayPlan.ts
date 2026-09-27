@@ -59,6 +59,18 @@ export interface DayPlan {
 }
 export interface DayPlanResponse { plan: DayPlan | null; previous: DayPlan | null }
 
+export const InterpretDayPlanSchema = z.object({ text: z.string().trim().min(1).max(4000) });
+export interface PlanSuggestion {
+  words: string;
+  title: string;
+  task: PlanTask | null;
+  focus: boolean;
+}
+export interface PlanInterpretation {
+  suggestions: PlanSuggestion[];
+  unresolved: string[];
+}
+
 export function localPlanDate(now: Date, timeZone: string): string {
   const parts = new Intl.DateTimeFormat('en', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
   const value = (name: string) => parts.find((part) => part.type === name)!.value;
