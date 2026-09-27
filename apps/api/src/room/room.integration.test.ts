@@ -139,6 +139,38 @@ function waitFor(cond: () => boolean, ms = 3000, label = '') {
   });
 }
 
+test('idle daemon heartbeats do not read or write computer presence', async (t) => {
+  const userId = 'idle-computer';
+  let reads = 0, writes = 0;
+  const get = computers.get, observe = computers.observe;
+  t.mock.method(computers, 'get', async (id: string) => {
+    if (id === userId) reads++;
+    return get(id);
+  });
+  t.mock.method(computers, 'observe', async (uid: string, id: string, name: string) => {
+    if (uid === userId) writes++;
+    return observe(uid, id, name);
+  });
+  const daemon = connect('daemon', userId);
+  t.after(() => daemon.ws.close());
+  await daemon.open;
+  await waitFor(() => writes === 1);
+  const baseline = writes;
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  for (let minute = 0; minute < 10; minute++) {
+    now += 60_001;
+    daemon.inbox.length = 0;
+    daemon.ws.pong();
+    daemon.ws.send('{"t":"ka"}');
+    await waitFor(() => daemon.inbox.includes('{"t":"kb"}'));
+  }
+  assert.equal(writes, baseline);
+  assert.equal(reads, 0, 'no presence lookup without a phone to receive it');
+  daemon.ws.send('actual-work');
+  await waitFor(() => writes === baseline + 1);
+});
+
 test('bridges phone <-> daemon over a real socket, opaquely', async () => {
   const daemon = connect('daemon', 'u1');
   const phone = connect('phone', 'u1');
