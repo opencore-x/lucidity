@@ -84,6 +84,12 @@ This is a refinement of the habit concept, not a rejection of the other cards.
   of a generic violet glow does not rule out a pink or berry habit colour.
 - Approval of a Figma concept does not mean its app implementation has shipped.
 
+## Daily planning — 27 September 2026
+
+- The preferred [HTML opening](../.claude/design/day-planning/README.md) is option two, “What matters today?”, with option one's full-width microphone action. Option one is also liked.
+- Preserve all three HTML studies for future exploration. For the current app, adapt the selected structure using Expo UI, Lucidity's existing bold DM Sans card typography, adaptive surfaces and native Liquid Glass controls on iOS. The HTML colour palette and CSS styling are not a requirement to replace the app's current appearance.
+- Inspect existing app screens before extending the design, and retain representative native screenshots with their capture context so future agents can use them. A concept image and a native app screenshot should be identified separately.
+
 ## Calibration
 
 Study the configured Pinterest board and the existing Figma file. Read the current

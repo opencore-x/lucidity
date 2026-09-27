@@ -402,35 +402,6 @@ h1 {
 .b-message .supporting {
   margin-top: 25px;
 }
-.b-action {
-  display: flex;
-  gap: 19px;
-  align-items: center;
-  margin-top: auto;
-  padding: 25px 0 19px;
-}
-.round-mic {
-  width: 70px;
-  height: 70px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--accent);
-  color: var(--button-ink);
-  box-shadow: 0 0 0 6px #d6ec920a;
-}
-.round-mic .icon {
-  height: 26px;
-  width: 26px;
-}
-.b-action strong {
-  font-size: 17px;
-  font-weight: 600;
-}
-.b-action .text-button {
-  padding-left: 0;
-  text-align: left;
-}
 .c-message {
   margin-top: 75px;
   text-align: center;
