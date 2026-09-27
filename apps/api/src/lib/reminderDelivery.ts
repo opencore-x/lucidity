@@ -2,6 +2,7 @@ import { reminderDeliveries, reminderDevices, tasks, taskOccurrences, eq, and, s
 import { db } from './db.js';
 import { assertTaskAccess } from './authz.js';
 import { isAppError } from './errors.js';
+import { startTaskWorker } from './taskWorkers.js';
 
 type Ticket = { status: 'ok'; id: string } | { status: 'error'; details?: { error?: string } };
 type Receipt = { status: 'ok' | 'error'; details?: { error?: string } };
@@ -23,11 +24,11 @@ const expoTransport: ReminderTransport = {
   receipts: async (ids) => (await expoRequest('getReceipts', { ids })).data as Record<string, Receipt>,
 };
 
-export async function queueDueReminders(): Promise<void> {
-  // Queue at most an hour late after a restart. Creation/edit/Undo timestamps prevent
-  // turning a past date into a new alert. The unique key deduplicates replicas and sweeps.
-  await db.execute(sql`INSERT INTO reminder_deliveries(device_id, task_id, occurrence_id, delivery_key, scheduled_at)
-    SELECT d.id, t.id, o.id, coalesce(o.id::text, t.id::text) || '@' || extract(epoch FROM r.at)::text, r.at
+// Share eligibility between delivery and scheduling so an ineligible reminder
+// cannot repeatedly wake the worker for work it will never send.
+const reminderCandidates = sql`
+    SELECT d.id AS device_id, t.id AS task_id, o.id AS occurrence_id,
+      coalesce(o.id::text, t.id::text) || '@' || extract(epoch FROM r.at)::text AS delivery_key, r.at AS scheduled_at
     FROM tasks t
     LEFT JOIN task_occurrences o ON o.task_id = t.id AND o.version = t.recurrence_version
       AND t.recurring_frequency IS NOT NULL AND o.state = 'pending'
@@ -35,14 +36,21 @@ export async function queueDueReminders(): Promise<void> {
     CROSS JOIN LATERAL (SELECT CASE WHEN t.recurring_frequency IS NULL THEN t.reminder_at AT TIME ZONE 'UTC' ELSE o.reminder_at END AS at,
       CASE WHEN t.recurring_frequency IS NULL THEN t.reminder_updated_at ELSE greatest(o.reminder_updated_at, t.reminder_updated_at) END AS changed) r
     WHERE t.deleted_at IS NULL AND (t.recurring_frequency IS NOT NULL OR t.status <> 'completed')
-      AND r.at <= now() AND r.at >= now() - interval '1 hour' AND r.at >= r.changed
+      AND r.at >= now() - interval '1 hour' AND r.at >= r.changed`;
+
+export async function queueDueReminders(): Promise<void> {
+  // Queue at most an hour late after a restart. Creation/edit/Undo timestamps prevent
+  // turning a past date into a new alert. The unique key deduplicates replicas and sweeps.
+  await db.execute(sql`INSERT INTO reminder_deliveries(device_id, task_id, occurrence_id, delivery_key, scheduled_at)
+    SELECT * FROM (${reminderCandidates}) candidates WHERE scheduled_at <= now()
     ON CONFLICT(device_id, delivery_key) DO NOTHING`);
 }
 
 /** Tests inject a transport; no test makes an outbound push request. */
-export async function runReminderSweep(transport: ReminderTransport = expoTransport): Promise<void> {
+export async function runReminderSweep(transport: ReminderTransport = expoTransport, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return;
   await queueDueReminders();
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 20 && !signal?.aborted; i++) {
     const claimed = await db.execute(sql`UPDATE reminder_deliveries SET state = 'leased', attempts = attempts + 1,
       lease_until = now() + interval '1 minute' WHERE id = (
         SELECT id FROM reminder_deliveries WHERE (state = 'pending' OR (state = 'leased' AND lease_until < now()))
@@ -94,7 +102,7 @@ export async function runReminderSweep(transport: ReminderTransport = expoTransp
         leaseUntil: null, lastError: 'Delivery request failed; retry scheduled' }).where(eq(reminderDeliveries.id, id));
     }
   }
-  await checkReminderReceipts(transport);
+  if (!signal?.aborted) await checkReminderReceipts(transport);
 }
 
 async function disableToken(id: string, token: string) {
@@ -115,15 +123,31 @@ export async function checkReminderReceipts(transport: ReminderTransport): Promi
   }
 }
 
-export function startReminderWorker(): () => void {
+export async function nextReminderAt(): Promise<number | null> {
+  const result = await db.execute(sql`
+    SELECT extract(epoch FROM min(at)) * 1000 AS next_at FROM (
+      SELECT scheduled_at AS at FROM (${reminderCandidates}) candidates
+      WHERE NOT EXISTS (SELECT 1 FROM reminder_deliveries d
+        WHERE d.device_id = candidates.device_id AND d.delivery_key = candidates.delivery_key)
+      UNION ALL
+      SELECT greatest(next_attempt_at, CASE WHEN state = 'leased' THEN lease_until END)
+        FROM reminder_deliveries WHERE state IN ('pending', 'leased')
+      UNION ALL
+      SELECT greatest(sent_at + interval '15 minutes', receipt_checked_at + interval '15 minutes')
+        FROM reminder_deliveries WHERE state = 'sent' AND receipt_status = 'pending'
+    ) deadlines
+  `);
+  const at = result.rows[0]?.next_at;
+  return at == null ? null : Number(at);
+}
+
+export function startReminderWorker() {
   if (process.env.REMINDER_PUSH_ENABLED !== 'true') return () => {};
-  let stopped = false, running = false;
-  const sweep = async () => {
-    if (stopped || running) return;
-    running = true;
-    try { await runReminderSweep(); } catch (error) { console.error('Reminder sweep failed', error); }
-    finally { running = false; }
-  };
-  const timer = setInterval(() => void sweep(), 15_000); timer.unref(); void sweep();
-  return () => { stopped = true; clearInterval(timer); };
+  return startTaskWorker({
+    run: async signal => {
+      await runReminderSweep(expoTransport, signal);
+      return signal.aborted ? null : nextReminderAt();
+    },
+    onError: error => { console.error('Reminder sweep failed', error); },
+  });
 }

@@ -27,6 +27,56 @@ describe('server reminder delivery', { skip: !hasDb && 'set TEST_DATABASE_URL' }
     await db.execute(sql`UPDATE tasks SET reminder_updated_at = now() - interval '1 minute' WHERE id = ${task.id}`);
     return task;
   };
+  test('idle scheduling waits for eligible reminders and follows edits and device removal', async () => {
+    const { nextReminderAt } = await import('../lib/reminderDelivery.js');
+    assert.equal(await nextReminderAt(), null);
+    const later = new Date(Date.now() + 1800_000).toISOString();
+    const earlier = new Date(Date.now() + 600_000).toISOString();
+    const task = (await alice('POST', '/api/tasks', { title: 'Scheduled reminder', reminderAt: later })).body;
+    assert.equal(await nextReminderAt(), Date.parse(later));
+    await alice('PATCH', `/api/tasks/${task.id}`, { reminderAt: earlier });
+    assert.equal(await nextReminderAt(), Date.parse(earlier));
+    await alice('DELETE', `/api/reminder-devices/${deviceId}`);
+    assert.equal(await nextReminderAt(), null, 'no wakeup for a disabled device');
+  });
+
+  test('sent reminders schedule only receipt checks, then leave the worker idle', async () => {
+    await dueTask();
+    const { nextReminderAt, runReminderSweep, checkReminderReceipts } = await import('../lib/reminderDelivery.js');
+    const due = await nextReminderAt();
+    assert.ok(due && due < Date.now());
+    await runReminderSweep(transport);
+    assert.equal(messages.length, 1);
+    const next = await nextReminderAt();
+    assert.ok(next && next > Date.now() + 14 * 60_000 && next <= Date.now() + 15 * 60_000);
+    const { db } = await import('../lib/db.js'); const { sql } = await import('@lucidity/db');
+    await db.execute(sql`UPDATE reminder_deliveries SET sent_at = now() - interval '16 minutes'`);
+    await checkReminderReceipts(transport);
+    assert.equal(await nextReminderAt(), null, 'a delivered reminder never becomes idle polling');
+  });
+
+  test('retry and lease deadlines prevent busy polling of queued deliveries', async () => {
+    await dueTask();
+    const { nextReminderAt, queueDueReminders } = await import('../lib/reminderDelivery.js');
+    await queueDueReminders();
+    const { db } = await import('../lib/db.js'); const { sql } = await import('@lucidity/db');
+    const retry = new Date(Date.now() + 120_000), lease = new Date(Date.now() + 300_000);
+    await db.execute(sql`UPDATE reminder_deliveries SET next_attempt_at = ${retry.toISOString()}::timestamptz`);
+    assert.equal(await nextReminderAt(), retry.getTime());
+    await db.execute(sql`UPDATE reminder_deliveries SET state = 'leased', lease_until = ${lease.toISOString()}::timestamptz`);
+    assert.equal(await nextReminderAt(), lease.getTime());
+    await db.execute(sql`UPDATE reminder_deliveries SET state = 'cancelled'`);
+    assert.equal(await nextReminderAt(), null);
+  });
+
+  test('recurring reminders wake for their next occurrence', async () => {
+    const { nextReminderAt } = await import('../lib/reminderDelivery.js');
+    await alice('POST', '/api/tasks', { title: 'Birthday', dueDate: '2027-09-25T00:00:00Z',
+      recurringFrequency: 'yearly', recurrenceTimeZone: 'Asia/Kolkata',
+      recurringReminder: { daysBefore: 1, time: '22:00' } });
+    assert.equal(await nextReminderAt(), Date.parse('2027-09-24T16:30:00Z'));
+  });
+
   test('concurrent sweeps send one application job, keep content out of the push, and check provider receipts', async () => {
     const task = await dueTask();
     const { runReminderSweep, checkReminderReceipts } = await import('../lib/reminderDelivery.js');
