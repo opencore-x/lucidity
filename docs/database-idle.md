@@ -6,6 +6,8 @@ computer also wrote presence once a minute on WebSocket pongs. These queries
 continued with no phone open or queued work, preventing Neon's five-minute idle
 timeout from suspending compute.
 
+The Smart Capture polling incident, the decision to wake workers from task writes, and future rollout measurements are tracked in [issue #405](https://github.com/opencore-x/lucidity/issues/405).
+
 Successful task-related API writes now wake the workers. Smart Capture drains
 its durable queue and schedules deferred work using its availability, lease and
 provider-cooldown deadlines. Recurring tasks advance at midnight in their own
