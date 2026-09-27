@@ -85,6 +85,12 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
   };
   const change = (next: PlanDraft) => { setError(null); local.update(next); };
   const add = (task: PlanTask) => {
+    const current = local.current.current;
+    const alreadyChosen = current?.items.some((item) => draftItemKey(item) === `${task.id}:${task.occurrenceId ?? ''}`);
+    if (current && current.items.length >= 30 && !alreadyChosen) {
+      setError('This plan has 30 tasks. Remove one before adding another.');
+      return;
+    }
     local.update((old) => old ? { ...addDraftTask(old, task), unresolved: old.unresolved.filter((words) => words !== resolving) } : old);
     setResolving(null); setSearch('');
   };
