@@ -6,6 +6,8 @@ Sources were Lucidity main at `bf4fc91e207237e76103c8c6b97897ec537d8885` and Jaq
 
 **Actual September usage:** GitHub's billing API reports 1,142 runner minutes for Lucidity: 856 Linux, 209 Windows and 77 macOS. That is $12.00 of compute at list prices, entirely covered by the allowance, with $0 net charged. Jaquar used 1,083 Linux minutes, worth $6.498 and also $0 net charged. Neucleosoft as a whole used 2,000 Linux minutes, so its other repositories account for another 917 minutes. Opencore-x's reported Actions usage matches Lucidity's.
 
+The [Neucleosoft follow-up audit](neucleosoft-ci-audit-2026-09-27.md) accounts for the remaining 917 minutes: `neu-invoicing-pro` used 909 and `dwin-tools` used 8. The other 12 repositories have no recorded metered Actions minutes this month.
+
 These are minutes, not hours. Each Free organization has its own 2,000-minute allowance, shared by its repositories. Windows and macOS have higher rates, so raw mixed-platform minutes are not interchangeable with Linux minutes. GitHub, EAS, Render and Neon have separate allowances and bills. Buying GitHub capacity will not resolve a Neon quota block. [GitHub billing documentation](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
 
 The latest failed runs in [Lucidity](https://github.com/opencore-x/lucidity/actions/runs/36118198880) and [Jaquar](https://github.com/neucleosoft/jaquar/actions/runs/36233330962) explicitly say billing prevented the jobs from starting. They had no assigned runner. I excluded them from duration estimates. The failures alone do not demonstrate paid execution or failing code.
