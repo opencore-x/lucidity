@@ -306,7 +306,9 @@ export function createRoomHandler(
           return;
         }
         // Heartbeats only prove the socket is alive. Persist actual activity so
-        // an idle paired computer does not keep the database awake.
+        // an idle paired computer does not keep Neon awake. lastSeenAt can predate
+        // an idle disconnect; this trades timestamp precision for compute savings.
+        // Decision and follow-up history: https://github.com/opencore-x/lucidity/issues/404
         observe();
         if (registry.isObserver(userId, ws)) {
           // Pull is output recovery, never execution. Settings/catalog reads are safe too.
