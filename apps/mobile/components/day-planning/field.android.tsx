@@ -14,7 +14,7 @@ export function PlanningField({ value, onChange, label, multiline = false, edita
   const { colorScheme } = useColorScheme();
   useNativeTextChange(state, onChange);
   React.useImperativeHandle(ref, () => ({ read: () => state.get(), write: (text) => state.set(text) }), [state]);
-  return <Host matchContents={{ vertical: true }} colorScheme={colorScheme} seedColor={colors.foreground} style={{ width: '100%' }}>
+  return <Host matchContents={{ vertical: true }} ignoreSafeArea="all" colorScheme={colorScheme} seedColor={colors.foreground} style={{ width: '100%' }}>
     <TextInput value={state} placeholder={label} editable={editable} multiline={multiline}
       numberOfLines={multiline ? 5 : 1} maxLength={multiline ? 4000 : 500}
       textStyle={{ fontFamily: FONTS.regular, fontSize: multiline ? 20 : 17, color: colors.foreground }} />
