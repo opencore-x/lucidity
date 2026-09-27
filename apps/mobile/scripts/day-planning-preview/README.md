@@ -1,11 +1,12 @@
 # Native daily planning preview
 
-Uses the real planning screen, native Expo UI controls, SQLite drafts, API routes
-and PostgreSQL migrations. Only authentication, speech recognition, AI responses,
-notifications and navigation destinations are fixtures. No paid provider calls.
+Uses the real planning screen, native Expo UI controls, floating tab bar, native
+stack, Today, Deck, task sheet, SQLite drafts, API routes and PostgreSQL migrations.
+Authentication, speech recognition, AI responses, notifications and unrelated
+navigation destinations are fixtures. No paid provider calls.
 The first successful save loses its response intentionally, so Retry exercises
 the server's mutation idempotency. This does not verify the microphone, a live
-provider, real account access or full app navigation.
+provider or real account access. Chat and Search destinations are placeholders.
 
 Run on a dedicated local simulator with an existing compatible Lucidity native
 client installed. The normal phone Metro can remain on 8098. Do not point a real
@@ -56,9 +57,13 @@ xcodebuild test \
 
 Run the full suite against a freshly started fixture database and no saved draft
 in this simulator's app. The first test creates the plan used by the second.
-Tests cover immediate recording state, existing-task linking, focus, lost-save
-retry, completion/undo availability, reopening, fast native typing, SQLite draft
-recovery while the API is unavailable, and saving the recovered edited title.
+Tests cover native navigation to Today and Deck, closing/resuming a draft, the
+separate task picker, immediate recording state, existing-task linking, focus,
+lost-save retry, completion/undo, reopening, fast native typing, SQLite recovery
+while the API is unavailable, and opening the real task sheet. The test runner
+disables Xcode 26’s animation-idle heuristic when available because it waits
+indefinitely on the floating bar. Explicit element waits and interaction checks
+remain enabled; production animations are unchanged.
 Use a new result-bundle path on repeat runs. Screenshots are XCTest attachments:
 
 ```sh

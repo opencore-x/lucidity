@@ -1,10 +1,10 @@
 import * as React from 'react';
-import { ActivityIndicator, Alert, BackHandler, Keyboard, Pressable, ScrollView, View } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronRight } from 'lucide-react-native';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
-import { useIsFocused } from 'expo-router/react-navigation';
+import { useIsFocused, useHeaderHeight } from 'expo-router/react-navigation';
 import { useAuth, useUser } from '@clerk/clerk-expo';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { uuidv7 } from 'uuidv7';
@@ -64,6 +64,13 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
   const scroller = React.useRef<ScrollView>(null);
   const [picker, setPicker] = React.useState<'tasks' | 'previous' | null>(null);
   const [paused, setPaused] = React.useState(false);
+  const [typeImmediately, setTypeImmediately] = React.useState(false);
+  const [keyboardVisible, setKeyboardVisible] = React.useState(() => Keyboard.isVisible());
+  React.useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardVisible(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
   const editing = !!draft && !paused;
   const saving = React.useRef(false);
   const plan = query.data?.plan ?? null;
@@ -87,7 +94,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
   const interpretation = useMutation({ mutationFn: dayPlansApi.interpret });
 
   const start = (mode: 'voice' | 'type' | 'manual') => {
-    setError(null); setPaused(false); setPicker(null);
+    setError(null); setPaused(false); setPicker(null); setTypeImmediately(mode === 'type');
     const next = local.current.current ?? beginPlanDraft(plan);
     local.update({ ...next, stage: mode === 'manual' ? 'review' : 'capture' });
     if (mode === 'voice') voice.openSession();
@@ -111,7 +118,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
     local.update((old) => old ? { ...old, pendingSave: null,
       unresolved: old.unresolved.filter((words) => words !== resolving),
       items: [...old.items, { input: { kind: 'new', taskId: uuidv7(), title, focus: false }, task: null }] } : old);
-    setResolving(null); setSearch(''); setPicker(null); Keyboard.dismiss(); scroller.current?.scrollTo({ y: 0, animated: false }); Keyboard.dismiss();
+    setResolving(null); setSearch(''); setPicker(null); Keyboard.dismiss(); scroller.current?.scrollTo({ y: 0, animated: false });
   };
   const review = async () => {
     if (interpretation.isPending) return;
@@ -164,11 +171,20 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
       local.update({ ...current, text });
     }
   };
+  const close = () => {
+    if (query.save.isPending || interpretation.isPending) return;
+    keepCurrentWords(); Keyboard.dismiss(); setPicker(null); setPaused(true); setError(null);
+    scroller.current?.scrollTo({ y: 0, animated: false });
+  };
+  const backToThoughts = draft?.stage === 'review' && !!draft.text.trim() && !locked;
   const back = () => {
     if (query.save.isPending || interpretation.isPending) return;
     Keyboard.dismiss(); setError(null);
     if (picker) { setPicker(null); setResolving(null); }
-    else { keepCurrentWords(); setPaused(true); }
+    else if (backToThoughts) {
+      keepCurrentWords(); setTypeImmediately(false);
+      local.update((old) => old ? { ...old, stage: 'capture' } : old);
+    } else close();
     scroller.current?.scrollTo({ y: 0, animated: false });
   };
   const backRef = React.useRef(back);
@@ -193,22 +209,25 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
   const { colorScheme, setColorScheme } = useColorScheme();
   const insets = useSafeAreaInsets();
   const reserve = useRNBarReserve();
+  const headerHeight = useHeaderHeight();
   const colors = COLORS[colorScheme];
   const loading = !local.loaded || (query.data === undefined && !draft);
   const header = editing || historical;
+  const saveVisible = editing && draft?.stage === 'review' && !picker;
   const message = error ?? local.error ?? query.error?.message;
   const displayDate = new Date(`${date}T12:00:00`).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
   if (query.error instanceof PlanningUnavailableError && legacyFallback) return legacyFallback;
 
-  return <View style={{ flex: 1, backgroundColor: colors.background }}>
+  return <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} enabled={saveVisible}>
     <Stack.Screen options={{ headerShown: header, title: historical ? 'Previous plan' : picker ? 'Add to your day' : draft?.stage === 'review' ? 'Review your day' : 'Your thoughts',
-      headerLargeTitleEnabled: false, headerBackVisible: historical,
-      ...(editing ? { headerLeft: () => <HeaderGlassButton systemImage={picker ? 'chevron.left' : 'xmark'} accessibilityLabel={picker ? 'Back to review' : 'Close planning'} onPress={back} />,
-        headerRight: () => <PlanningMenu actions={[{ id: 'discard', title: 'Discard draft', attributes: { destructive: true, disabled: query.save.isPending || interpretation.isPending } }]}
-          onSelect={discard} /> } : {}) }} />
-    <ScrollView ref={scroller} contentInsetAdjustmentBehavior={header ? 'automatic' : 'never'} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 28, paddingTop: header ? 20 : insets.top + 12,
-        paddingBottom: reserve + 20, gap: 20, maxWidth: 640, width: '100%', alignSelf: 'center' }}>
+      headerLargeTitle: false, headerLargeTitleEnabled: false, headerBackVisible: historical,
+      ...(editing ? { headerLeft: () => <HeaderGlassButton systemImage={picker || backToThoughts ? 'chevron.left' : 'xmark'} accessibilityLabel={picker ? 'Back to review' : backToThoughts ? 'Back to thoughts' : 'Close planning'} onPress={back} />,
+        headerRight: () => <PlanningMenu actions={[{ id: 'close', title: 'Close planning', attributes: { disabled: query.save.isPending || interpretation.isPending } },
+          { id: 'discard', title: 'Discard draft', attributes: { destructive: true, disabled: query.save.isPending || interpretation.isPending } }]}
+          onSelect={(id) => id === 'close' ? close() : discard()} /> } : {}) }} />
+    <ScrollView ref={scroller} style={{ flex: 1 }} contentInsetAdjustmentBehavior="never" automaticallyAdjustKeyboardInsets={!saveVisible} keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 28, paddingTop: header ? (Platform.OS === 'ios' ? Math.max(headerHeight, insets.top + 44) : 0) + 20 : insets.top + 12,
+        paddingBottom: saveVisible ? 16 : reserve + 20, gap: 20, maxWidth: 640, width: '100%', alignSelf: 'center' }}>
       {!header && <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
         <View style={{ flex: 1 }}><PlanningText size={11} label muted>{greeting.toUpperCase()}</PlanningText></View>
         <PlanningMenu actions={[
@@ -240,16 +259,14 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
         {!editing && !plan && !historical && <PlanningWelcome date={displayDate} hasDraft={!!draft}
           onSpeak={() => start('voice')} onType={() => start('type')} onResume={() => setPaused(false)} />}
         {!editing && !plan && historical && <PlanningText muted>No saved plan for this day.</PlanningText>}
-        {editing && draft && !picker && draft.stage === 'capture' && <PlanningCapture text={draft.text} fieldRef={field} voice={voice} busy={interpretation.isPending} locked={locked}
+        {editing && draft && !picker && draft.stage === 'capture' && <PlanningCapture text={draft.text} autoFocus={typeImmediately} fieldRef={field} voice={voice} busy={interpretation.isPending} locked={locked}
           onChange={(text) => local.update((old) => old ? { ...old, text } : old)}
           onMic={() => { Keyboard.dismiss(); if (voice.open) voice.toggle(); else voice.openSession(); }} onReview={() => void review()}
           onManual={() => { keepCurrentWords(); local.update((old) => old ? { ...old, stage: 'review' } : old); setPicker('tasks'); }} />}
         {editing && draft && !picker && draft.stage === 'review' && <>
           <PlanningReview ref={reviewFields} draft={draft} locked={locked} onChange={change} previousCount={unfinished.length}
             onPrevious={() => showPicker('previous')} onAdd={() => showPicker('tasks')} onResolve={(words) => showPicker('tasks', words)} />
-          <PlanningButton label={query.save.isPending ? 'Saving your day…' : draft.pendingSave ? 'Retry saving my day' : 'Save my day'}
-            disabled={query.save.isPending || draft.unresolved.length > 0 || draft.items.some((item) => item.input.kind === 'new' && !item.input.title.trim())}
-            onPress={() => void save()} />
+
         </>}
         {editing && draft && picker === 'tasks' && <>
           {!!resolving && <PlanningText muted>{`Choosing a task for: ${resolving}`}</PlanningText>}
@@ -277,11 +294,17 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
       {!editing && <View style={{ marginTop: plan ? 12 : 4, borderTopWidth: 0.5, borderColor: colors.border }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Today’s tasks" onPress={() => router.push('/(tabs)/(dashboard)/today')}
           style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 52, gap: 12 }}>
-          <PlanningText size={13} muted>Just need your tasks? Open Today</PlanningText><ChevronRight size={16} color={colors.mutedForeground} />
+          <PlanningText size={13} muted style={{ flex: 1 }}>Just need your tasks? Open Today</PlanningText><ChevronRight size={16} color={colors.mutedForeground} />
         </Pressable>
       </View>}
     </ScrollView>
-  </View>;
+    {saveVisible && draft && <View style={{ paddingHorizontal: 28, paddingTop: 12, paddingBottom: keyboardVisible ? 16 : reserve + 20,
+      maxWidth: 640, width: '100%', alignSelf: 'center' }}>
+          <PlanningButton label={query.save.isPending ? 'Saving your day…' : draft.pendingSave ? 'Retry saving my day' : 'Save my day'}
+            disabled={query.save.isPending || draft.unresolved.length > 0 || draft.items.some((item) => item.input.kind === 'new' && !item.input.title.trim())}
+            onPress={() => void save()} />
+    </View>}
+  </KeyboardAvoidingView>;
 }
 
 function friendlyPlanningError(message: string): string {

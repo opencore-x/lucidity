@@ -9,9 +9,9 @@ import { NATIVE_FONTS } from '@/lib/fonts';
 export interface PlanningFieldHandle { read: () => string; write: (text: string) => void }
 export interface PlanningFieldProps {
   value: string; onChange: (value: string) => void; label: string;
-  multiline?: boolean; editable?: boolean; ref?: React.Ref<PlanningFieldHandle>;
+  multiline?: boolean; editable?: boolean; autoFocus?: boolean; ref?: React.Ref<PlanningFieldHandle>;
 }
-export function PlanningField({ value, onChange, label, multiline = false, editable = true, ref }: PlanningFieldProps) {
+export function PlanningField({ value, onChange, label, multiline = false, editable = true, autoFocus = false, ref }: PlanningFieldProps) {
   const state = useNativeState(value);
   const colors = useCardColors();
   const { colorScheme } = useColorScheme();
@@ -20,7 +20,7 @@ export function PlanningField({ value, onChange, label, multiline = false, edita
   // newer keystrokes; only explicit actions (dictation/reset) write to it.
   React.useImperativeHandle(ref, () => ({ read: () => state.get(), write: (text) => state.set(text) }), [state]);
   return <Host matchContents={{ vertical: true }} ignoreSafeArea="all" colorScheme={colorScheme} style={{ width: '100%' }}>
-    <TextField text={state} placeholder={label} axis={multiline ? 'vertical' : 'horizontal'} maxLength={multiline ? 4000 : 500}
+    <TextField autoFocus={autoFocus} text={state} placeholder={label} axis={multiline ? 'vertical' : 'horizontal'} maxLength={multiline ? 4000 : 500}
       modifiers={[accessibilityLabel(label), font({ family: NATIVE_FONTS.regular, size: multiline ? 23 : 17 }), foregroundStyle(colors.foreground),
         frame({ minHeight: multiline ? 140 : 44, maxWidth: Infinity, alignment: 'topLeading' }),
         multiline ? lineLimit({ min: 5, max: 12 }) : lineLimit(2), disabled(!editable)]} />

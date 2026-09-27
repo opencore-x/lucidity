@@ -30,6 +30,11 @@ app.get('/__preview/font/:weight', (c) => {
  return new Response(readFileSync(requireFromMobile.resolve('@expo-google-fonts/dm-sans/' + font)), {headers:{'Content-Type':'font/ttf'}});
 });
 let offline = false;
+app.post('/__preview/clear-plan', async (c) => {
+  await db.execute(sql`DELETE FROM day_plans WHERE user_id = ${ALICE.id}`);
+  offline = false;
+  return c.json({ cleared: true });
+});
 app.post('/__preview/network/:state', (c) => { offline = c.req.param('state') === 'offline'; return c.json({ offline }); });
 const alice = as(app, ALICE);
 const project = (await alice('POST', '/api/projects', { name: 'Lucidity', key: 'LUC' })).body;

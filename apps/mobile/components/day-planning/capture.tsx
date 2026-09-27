@@ -4,8 +4,8 @@ import type { VoiceInput } from '@/hooks/useVoiceInput';
 import { PlanningButton, PlanningText } from './controls';
 import { PlanningField, type PlanningFieldHandle } from './field';
 
-export function PlanningCapture({ text, onChange, voice, busy, locked, onMic, onReview, onManual, fieldRef }: {
-  text: string; onChange: (text: string) => void; voice: VoiceInput; busy: boolean; locked: boolean;
+export function PlanningCapture({ text, onChange, voice, busy, locked, onMic, onReview, onManual, fieldRef, autoFocus }: {
+  autoFocus: boolean; text: string; onChange: (text: string) => void; voice: VoiceInput; busy: boolean; locked: boolean;
   onMic: () => void; onReview: () => void; onManual: () => void; fieldRef: React.Ref<PlanningFieldHandle>;
 }) {
   const active = voice.recording || voice.opening || voice.stopping;
@@ -15,7 +15,7 @@ export function PlanningCapture({ text, onChange, voice, busy, locked, onMic, on
       <PlanningText muted>{'Talk it through, in any order.\nWe’ll help you find the tasks in it.'}</PlanningText>
     </View>
     <View style={{ minHeight: 190, flexGrow: 1, paddingTop: 8 }}>
-      <PlanningField ref={fieldRef} value={text} onChange={onChange} label="Today I want to…" multiline editable={!active && !busy && !locked} />
+      <PlanningField autoFocus={autoFocus} ref={fieldRef} value={text} onChange={onChange} label="Today I want to…" multiline editable={!active && !busy && !locked} />
       {!!voice.partial && <PlanningText size={23}>{voice.partial}</PlanningText>}
     </View>
     <View style={{ gap: 8 }}>
