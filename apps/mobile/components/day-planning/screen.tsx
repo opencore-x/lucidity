@@ -20,7 +20,7 @@ import { COLORS } from '@/lib/theme';
 import { PlanningActions, PlanningButton, PlanningText } from './controls';
 import { PlanningWelcome } from './welcome';
 import { PlanningCapture } from './capture';
-import { PlanningReview } from './review';
+import { PlanningReview, type PlanningReviewHandle } from './review';
 import { PlanningSaved } from './saved-plan';
 import { PlanningTaskPicker } from './task-picker';
 import type { PlanningFieldHandle } from './field';
@@ -51,6 +51,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
   const focused = useIsFocused();
   const { user } = useUser();
   const field = React.useRef<PlanningFieldHandle>(null);
+  const reviewFields = React.useRef<PlanningReviewHandle>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [search, setSearch] = React.useState('');
   const [searchTerm, setSearchTerm] = React.useState('');
@@ -109,10 +110,11 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
     } catch (failure) { setError((failure as Error).message); }
   };
   const save = async () => {
-    const old = local.current.current;
+    const old = local.current.current?.pendingSave ? local.current.current : reviewFields.current?.read() ?? local.current.current;
     if (!old || saving.current) return;
     saving.current = true; setError(null); Keyboard.dismiss();
     try {
+      if (old.items.some((item) => item.input.kind === 'new' && !item.input.title.trim())) throw new Error('Add a title to each new task before saving.');
       const request = preparePlanSave(old, timeZone, uuidv7);
       await local.flush({ ...old, pendingSave: request });
       await query.save.mutateAsync(request);
@@ -167,7 +169,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
           onMic={() => voice.open ? voice.toggle() : voice.openSession()} onReview={() => void review()}
           onManual={() => { voice.closeSession(); change({ ...draft, text: field.current?.read() ?? draft.text, stage: 'review' }); }} />}
         {draft?.stage === 'review' && <>
-          <PlanningReview draft={draft} locked={locked} onChange={change} previous={unfinished} onAdd={add}
+          <PlanningReview ref={reviewFields} draft={draft} locked={locked} onChange={change} previous={unfinished} onAdd={add}
             onCapture={() => start('type')} onResolve={(words) => {
               setResolving(words); setSearch(words); scroller.current?.scrollTo({ y: pickerTop.current, animated: true });
             }} />

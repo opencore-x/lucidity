@@ -1,14 +1,21 @@
+import * as React from 'react';
 import { View } from 'react-native';
 import type { DayPlanItem, PlanTask } from '@lucidity/shared';
 import type { PlanDraft } from '@/lib/day-plan-draft';
 import { draftItemKey } from '@/lib/day-plan-draft';
 import { PlanningActions, PlanningButton, PlanningCard, PlanningText } from './controls';
-import { PlanningField } from './field';
+import { PlanningField, type PlanningFieldHandle } from './field';
 
-export function PlanningReview({ draft, locked, onChange, onCapture, onResolve, previous, onAdd }: {
+export interface PlanningReviewHandle { read: () => PlanDraft }
+
+export function PlanningReview({ draft, locked, onChange, onCapture, onResolve, previous, onAdd, ref }: {
   draft: PlanDraft; locked: boolean; onChange: (draft: PlanDraft) => void; onCapture: () => void;
   onResolve: (words: string) => void; previous: DayPlanItem[]; onAdd: (task: PlanTask) => void;
+  ref?: React.Ref<PlanningReviewHandle>;
 }) {
+  const fields = React.useRef(new Map<string, PlanningFieldHandle>());
+  React.useImperativeHandle(ref, () => ({ read: () => ({ ...draft, items: draft.items.map((item) =>
+    item.input.kind === 'new' ? { ...item, input: { ...item.input, title: fields.current.get(item.input.taskId)?.read() ?? item.input.title } } : item) }) }), [draft]);
   const update = (patch: Partial<PlanDraft>) => onChange({ ...draft, ...patch, pendingSave: null });
   return <View style={{ gap: 22, paddingTop: 16 }}>
     <PlanningText size={36} bold>A little shape for your day.</PlanningText>
@@ -17,7 +24,7 @@ export function PlanningReview({ draft, locked, onChange, onCapture, onResolve, 
     {draft.items.map((item, index) => <PlanningCard key={draftItemKey(item)}>
       <PlanningText size={12} muted>{item.input.focus ? 'MAIN FOCUS' : item.input.kind === 'new' ? 'NEW · INBOX' : 'EXISTING TASK'}</PlanningText>
       {item.input.kind === 'new'
-        ? <PlanningField value={item.input.title} label="Task title" editable={!locked} onChange={(title) => update({ items: draft.items.map((row, i) =>
+        ? <PlanningField ref={(handle) => { if (handle) fields.current.set(item.input.taskId, handle); else fields.current.delete(item.input.taskId); }} value={item.input.title} label="Task title" editable={!locked} onChange={(title) => update({ items: draft.items.map((row, i) =>
           i === index && row.input.kind === 'new' ? { ...row, input: { ...row.input, title } } : row) })} />
         : <PlanningText size={21} bold>{item.task?.title ?? 'Task no longer available'}</PlanningText>}
       {!!item.task?.projectName && <PlanningText size={13} muted>{`${item.task.projectName}${item.task.taskNumber ? ` · #${item.task.taskNumber}` : ''}`}</PlanningText>}
