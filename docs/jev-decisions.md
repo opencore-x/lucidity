@@ -10,6 +10,8 @@ Tracking: Lucidity **#457** (M2, intentionally open for ideas and decisions) and
 **#458** (M11, Free/Pro access and quotas). This implementation is the first capture
 slice, not the complete task-command router, billing product or movie card.
 
+The 27 September 2026 idle-polling incident and the switch to task-triggered worker wakeups are recorded in [GitHub issue #405](https://github.com/opencore-x/lucidity/issues/405), including validation and pending production observations.
+
 ## Implemented behavior
 
 1. Save the task immediately through the existing API. A database trigger creates
@@ -20,6 +22,10 @@ slice, not the complete task-command router, billing product or movie card.
 2. A background API worker reserves quota, rechecks access and calls Jev once with
    bundled intent, project, date and duplicate questions. Task creation does not
    wait for this request. No automatic reasoning-model fallback runs on failure.
+   Successful task writes wake the worker. Once the queue drains, it stops polling;
+   deferred jobs wake at their stored deadline or provider cooldown. Startup and
+   hourly reconciliation recover durable jobs after a crash or a write on another
+   replica. This allows Neon to suspend between captures and maintenance sweeps.
 3. The task details in iOS, Android and web show suggested project/date fields and
    possible duplicates. The creator can **Apply**, **Dismiss**, open the duplicate,
    or **Undo** an application. Applying never deletes or merges another task.
