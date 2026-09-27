@@ -506,18 +506,15 @@ function CommentRow({
 }
 
 /**
- * The task's comments as their OWN inset-grouped `Section` after task details:
- * a count header row, a `List.ForEach` of comment rows
- * (swipe-to-delete via `useDeleteComment`'s optimistic removal), and an "Add Comment"
- * row that opens the shared floating composer.
+ * The task's comments and changes in a collapsible inset-grouped section.
+ * Comment creation lives in a separate section so collapsing the timeline keeps
+ * the shared floating composer accessible.
  */
 function ActivitySection({
   taskId,
-  onAdd,
   readOnly = false,
 }: {
   taskId: string;
-  onAdd: () => void;
   readOnly?: boolean;
 }) {
   const { user } = useUser();
@@ -603,16 +600,6 @@ function ActivitySection({
               </List.ForEach>
             )
           ) : null}
-
-          {readOnly ? null : (
-            <HStack
-              spacing={12}
-              modifiers={[contentShape(shapes.rectangle()), onTapGesture(onAdd)]}>
-              <Image systemName="plus.circle.fill" size={22} color={ICON_BLUE} />
-              <Text modifiers={[foregroundStyle(ICON_BLUE)]}>Add Comment</Text>
-              <Spacer />
-            </HStack>
-          )}
         </>
       ) : null}
     </Section>
@@ -1281,7 +1268,19 @@ function TaskSheetLevel({ depth }: { depth: number }) {
 
             {task.recurringFrequency || task.recurrenceVersion ? <TaskRecurrenceSection task={task} readOnly={readOnly} onUpdate={handleUpdateField} /> : null}
 
-            <ActivitySection taskId={task.id} onAdd={addComment} readOnly={readOnly} />
+            <ActivitySection taskId={task.id} readOnly={readOnly} />
+
+            {readOnly ? null : (
+              <Section>
+                <HStack
+                  spacing={12}
+                  modifiers={[contentShape(shapes.rectangle()), onTapGesture(addComment)]}>
+                  <Image systemName="plus.circle.fill" size={22} color={ICON_BLUE} />
+                  <Text modifiers={[foregroundStyle(ICON_BLUE)]}>Add Comment</Text>
+                  <Spacer />
+                </HStack>
+              </Section>
+            )}
 
             {/* Destructive delete — its own card at the end, centered red text */}
             <Section>
