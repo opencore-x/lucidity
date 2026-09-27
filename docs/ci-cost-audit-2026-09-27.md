@@ -8,6 +8,17 @@ Sources were Lucidity main at `bf4fc91e207237e76103c8c6b97897ec537d8885` and Jaq
 
 The [Neucleosoft follow-up audit](neucleosoft-ci-audit-2026-09-27.md) accounts for the remaining 917 minutes: `neu-invoicing-pro` used 909 and `dwin-tools` used 8. The other 12 repositories have no recorded metered Actions minutes this month.
 
+I also checked all 23 repositories in `opencore-x`. The detailed September usage report attributes every metered Actions minute to Lucidity; the other 22 repositories have no recorded metered usage. There is no additional repository consuming the apparent difference between 1,142 actual minutes and the 2,000-minute allowance. The operating-system rates explain it:
+
+| Lucidity runner | Actual minutes | Recorded compute value | Equivalent Linux minutes, rounded |
+| --- | ---: | ---: | ---: |
+| Linux | 856 | $5.136 | 856 |
+| Windows | 209 | $2.090 | 348 |
+| macOS | 77 | $4.774 | 796 |
+| Total | 1,142 | $12.000 | 2,000 |
+
+The equivalent column divides recorded compute value by the current Linux rate of $0.006/minute. This explains the allowance consumption without treating 1,142 mixed-platform minutes as 1,142 Linux minutes. The actual compute charge remains $0 after the allowance. Windows and macOS together account for about 57% of Lucidity's compute value, making the cross-platform npm matrix the largest cost-reduction target. The detailed and summary billing responses reconcile; raw evidence is in `.context/ci-audit-opencore-usage-detail.json`, `.context/ci-audit-opencore-billing-refresh.json` and `.context/ci-audit-opencore-repositories.jsonl`. [Current GitHub runner rates](https://docs.github.com/en/billing/concepts/product-billing/github-actions#baseline-minute-costs)
+
 These are minutes, not hours. Each Free organization has its own 2,000-minute allowance, shared by its repositories. Windows and macOS have higher rates, so raw mixed-platform minutes are not interchangeable with Linux minutes. GitHub, EAS, Render and Neon have separate allowances and bills. Buying GitHub capacity will not resolve a Neon quota block. [GitHub billing documentation](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
 
 The latest failed runs in [Lucidity](https://github.com/opencore-x/lucidity/actions/runs/36118198880) and [Jaquar](https://github.com/neucleosoft/jaquar/actions/runs/36233330962) explicitly say billing prevented the jobs from starting. They had no assigned runner. I excluded them from duration estimates. The failures alone do not demonstrate paid execution or failing code.
