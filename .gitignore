@@ -73,3 +73,6 @@ quiz/
 
 # Playwright MCP browser artifacts
 .playwright-mcp/
+
+# Conductor workspace scratch files may include local release credentials.
+.context/
