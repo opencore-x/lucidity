@@ -8,10 +8,10 @@ Latest rollout, 28 September: the foundations, recurrence, Quick actions, Fireba
 
 The GitHub organization remains **opencore-x**. The preferred replacement names are unavailable; renaming is not pending work.
 
-The three partial items still need these steps:
+Current status of the three follow-ups:
 
 - CI/deploy savings: implemented and rebase-merged in Lucidity [#413](https://github.com/opencore-x/lucidity/pull/413), Jaquar [#214](https://github.com/neucleosoft/jaquar/pull/214) and Invoicing [#374](https://github.com/neucleosoft/neu-invoicing-pro/pull/374). General Lucidity CI is re-enabled; full local gates pass. GitHub still refuses hosted jobs because of account billing/spending settings. The self-hosted runner remains deferred until the SSD upgrade. Details are in [the CI work log](ci-cost-worklog-2026-09-28.md).
-- Automatic handoff: verify the saved Voice trial toggle on the paired phone, then a live automatic handoff, follow-up, Stop and correlated diagnostic events. The API/daemon/mobile implementation is deployed and automated checks pass; the physical sequence and subsequent trial observation remain unverified. Release defaults remain off. See the [trial checkpoint](fast-agent-trial.md#paired-device-rollout-checkpoint-27-september-0339-ist).
+- Automatic handoff: saved toggle across relaunch, automatic Codex handoff, linked follow-up, running-request Stop and recorded diagnostics passed on the paired iPhone through the real type-instead UI handlers. Claude hit its weekly limit; explicit Codex recovery worked. The trial is left on, release defaults stay off, and the three-day observation/microphone check remain. See [physical acceptance](fast-agent-trial.md).
 - Closed-app reminders: Lucidity Dev passed fully swiped-away iPhone delivery and exact-occurrence opening on 28 September at 22:52 IST (receipt below). Release-app and physical Android delivery remain unverified. Production server reminder sending stays disabled.
 
 ## Owner's order and scope
