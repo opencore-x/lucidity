@@ -176,6 +176,21 @@ test('billing, authentication, rate limits, and outages defer without retries or
   }
 });
 
+test('a model restricted to paid credits is a billing failure, not a rejected key', async () => {
+  const client = new JevDecisionClient({
+    apiKey: 'secret-key',
+    fetch: async () => Response.json({ error: {
+      type: 'no_providers_available',
+      message: 'Free tier users do not have access to this model.',
+      param: { name: 'RestrictedModelsError', statusCode: 403 },
+    } }, { status: 403 }),
+  });
+  const result = await client.evaluate(request);
+  assert.ok(!result.ok);
+  assert.equal(result.reason, 'billing');
+  assert.equal(result.status, 403);
+});
+
 test('network errors and non-JSON responses are safe failures', async () => {
   const throwing = new JevDecisionClient({
     apiKey: 'secret-key',
