@@ -1,4 +1,6 @@
 import { useAgentCommands } from '@/hooks/useAgentCommands';
+import { useAgentModels } from '@/hooks/useAgentModels';
+import { agentModelLabel, composerModelPreferences } from '@/lib/agentModels';
 import { CommandHints } from './CommandHints';
 import { ComposerPanel } from './ComposerPanel';
 import {
@@ -58,7 +60,6 @@ import {
   onSubmit as onSubmitModifier,
 } from '@/lib/ui/modifiers';
 import {
-  claudeModelLabel,
   effortLabel,
   parseAgentCommand,
   findAgentCommand,
@@ -66,8 +67,6 @@ import {
 import { useColorScheme } from '@/hooks/useColorScheme';
 import {
   useDaemonConfigStore,
-  roleModel,
-  roleEffort,
   type ModelRole,
 } from '@/stores/daemonConfigStore';
 import { PROVIDER_NAMES, otherProvider } from '@/lib/providerHandoff';
@@ -288,13 +287,18 @@ export const LucidComposer = React.forwardRef<
   const draftRestored = useComputerDraftStore((s) => s.drafts[draftKey]?.restoredAt);
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
-  // The daemon's live model/effort (shared with the Daemon Settings screen). Null until the
-  // config hydrates or when the Mac's daemon is offline → the pill shows a muted placeholder.
+  // Confirmed settings and the provider catalog are shared with the model picker.
   const daemonConfig = useDaemonConfigStore((s) => s.config);
-  const commandProvider =
-    provider ??
-    (role === 'code' ? daemonConfig?.codeProvider : daemonConfig?.chatProvider) ??
-    'claude';
+  const modelPreferences = composerModelPreferences(daemonConfig, role, provider, commandSessionId);
+  const commandProvider = modelPreferences.provider ?? 'claude';
+  const modelCatalog = useAgentModels(commandProvider, !!modelPreferences.provider);
+  const modelLabel = agentModelLabel(
+    modelPreferences.provider,
+    modelCatalog.models,
+    modelPreferences.model,
+    !daemonConfig || modelCatalog.loading
+  );
+  const selectedEffort = modelPreferences.effort === 'auto' ? null : modelPreferences.effort;
   const alternative = otherProvider(commandProvider);
   const alternativeReady = useComputerAvailability(feature, alternative).canSend;
   const canHandOff = useComputerAvailability('provider-handoff').canSend;
@@ -745,9 +749,7 @@ export const LucidComposer = React.forwardRef<
                 ) : null}
               </Menu>
             )}
-            {/* Model/effort pill (like the Claude iOS composer). Reads the daemon's live model +
-            effort; tap to open the picker sheet. Muted, inert placeholder until config loads
-            or when the daemon is offline. Absent entirely in a voice session, with the whole row. */}
+            {/* Cached model names stay visible offline. Automatic effort is kept in the picker. */}
             <Button
               onPress={() => {
                 openModelSheet(role);
@@ -755,7 +757,9 @@ export const LucidComposer = React.forwardRef<
               modifiers={[
                 buttonStyle('plain'),
                 lineLimit(1),
-                accessibilityLabel('Model and effort'),
+                accessibilityLabel(
+                  `Model and effort, ${modelLabel}${selectedEffort ? `, ${effortLabel(selectedEffort)}` : ''}`
+                ),
                 accessibilityIdentifier('composer-model'),
               ]}>
               <HStack
@@ -771,11 +775,11 @@ export const LucidComposer = React.forwardRef<
                       ? [font({ size: 14 }), layoutPriority(-1)]
                       : [font({ size: 14 }), layoutPriority(-1), foregroundStyle(MUTED_GRAY)]
                   }>
-                  {daemonConfig ? claudeModelLabel(roleModel(daemonConfig, role)) : 'Model'}
+                  {modelLabel}
                 </Text>
-                {daemonConfig ? (
+                {selectedEffort ? (
                   <Text modifiers={[font({ size: 14 }), foregroundStyle(MUTED_GRAY), fixedSize()]}>
-                    {effortLabel(roleEffort(daemonConfig, role))}
+                    {effortLabel(selectedEffort)}
                   </Text>
                 ) : null}
               </HStack>

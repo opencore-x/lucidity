@@ -429,7 +429,7 @@ export const EFFORT_LEVELS = [
 export const EFFORT_OPTIONS = [
   {
     value: 'auto',
-    label: 'Provider default',
+    label: 'Automatic',
     blurb: 'Use the model’s recommended effort',
   },
   { value: 'low', label: 'Low', blurb: 'Fastest, least thorough' },
@@ -446,13 +446,13 @@ export const EFFORT_OPTIONS = [
 
 /** A safe fallback when the live provider catalog is unavailable. Never guess a version. */
 export function claudeModelLabel(alias: string): string {
-  return alias === 'default' ? 'Provider default' : alias;
+  return alias === 'default' ? 'Claude' : alias;
 }
 
-/** Friendly label for an effort level; unset (null) reads as "Provider default". */
+/** Friendly label for an effort level; unset values use automatic reasoning. */
 export function effortLabel(value: string | null | undefined): string {
   return (
-    EFFORT_OPTIONS.find((e) => e.value === value)?.label ?? 'Provider default'
+    EFFORT_OPTIONS.find((e) => e.value === value)?.label ?? 'Automatic'
   );
 }
 

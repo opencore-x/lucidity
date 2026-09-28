@@ -1,4 +1,6 @@
 import { useAgentCommands } from '@/hooks/useAgentCommands';
+import { useAgentModels } from '@/hooks/useAgentModels';
+import { agentModelLabel, composerModelPreferences } from '@/lib/agentModels';
 import { CommandHints } from './CommandHints';
 import { ComposerPanel } from './ComposerPanel';
 import {
@@ -27,7 +29,6 @@ import {
 import { MenuView, type MenuAction } from '@expo/ui/community/menu';
 
 import {
-  claudeModelLabel,
   effortLabel,
   parseAgentCommand,
   findAgentCommand,
@@ -38,8 +39,6 @@ import { COLORS } from '@/lib/theme';
 import { ANDROID_ACCENT, SURFACES } from '@/lib/androidTheme';
 import {
   useDaemonConfigStore,
-  roleModel,
-  roleEffort,
   type ModelRole,
 } from '@/stores/daemonConfigStore';
 import { PROVIDER_NAMES, otherProvider } from '@/lib/providerHandoff';
@@ -287,13 +286,18 @@ export const LucidComposer = React.forwardRef<
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const dark = scheme === 'dark';
   const accent = ANDROID_ACCENT[scheme];
-  // The daemon's live model/effort (shared with the Daemon Settings screen). Null until the
-  // config hydrates or when the Mac's daemon is offline → the pill shows a muted placeholder.
+  // Confirmed settings and the provider catalog are shared with the model picker.
   const daemonConfig = useDaemonConfigStore((s) => s.config);
-  const commandProvider =
-    provider ??
-    (role === 'code' ? daemonConfig?.codeProvider : daemonConfig?.chatProvider) ??
-    'claude';
+  const modelPreferences = composerModelPreferences(daemonConfig, role, provider, commandSessionId);
+  const commandProvider = modelPreferences.provider ?? 'claude';
+  const modelCatalog = useAgentModels(commandProvider, !!modelPreferences.provider);
+  const modelLabel = agentModelLabel(
+    modelPreferences.provider,
+    modelCatalog.models,
+    modelPreferences.model,
+    !daemonConfig || modelCatalog.loading
+  );
+  const selectedEffort = modelPreferences.effort === 'auto' ? null : modelPreferences.effort;
   const alternative = otherProvider(commandProvider);
   const alternativeReady = useComputerAvailability(feature, alternative).canSend;
   const canHandOff = useComputerAvailability('provider-handoff').canSend;
@@ -697,14 +701,13 @@ export const LucidComposer = React.forwardRef<
                 </View>
               </MenuView>
             )}
-            {/* Model/effort pill. Reads the daemon's live model + effort; tap to open the picker
-              sheet. Muted, inert placeholder until config loads or when the daemon is offline. */}
+            {/* Cached model names stay visible offline. Automatic effort is kept in the picker. */}
             <Pressable
               onPress={() => {
                 openModelSheet(role);
               }}
               accessibilityRole="button"
-              accessibilityLabel="Model and effort"
+              accessibilityLabel={`Model and effort, ${modelLabel}${selectedEffort ? `, ${effortLabel(selectedEffort)}` : ''}`}
               testID="composer-model"
               android_ripple={{ color: dark ? '#FFFFFF1F' : '#0000000F' }}
               style={[styles.pill, { backgroundColor: dark ? '#FFFFFF1A' : '#0000000D' }]}>
@@ -714,11 +717,11 @@ export const LucidComposer = React.forwardRef<
                   styles.pillLabel,
                   { color: daemonConfig ? COLORS[scheme].foreground : MUTED_GRAY },
                 ]}>
-                {daemonConfig ? claudeModelLabel(roleModel(daemonConfig, role)) : 'Model'}
+                {modelLabel}
               </Text>
-              {daemonConfig ? (
+              {selectedEffort ? (
                 <Text numberOfLines={1} style={{ fontSize: 14, color: MUTED_GRAY }}>
-                  {effortLabel(roleEffort(daemonConfig, role))}
+                  {effortLabel(selectedEffort)}
                 </Text>
               ) : null}
             </Pressable>

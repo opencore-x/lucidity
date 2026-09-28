@@ -6,7 +6,10 @@ import {
   effortForModel,
   findAgentModel,
   agentModelDescription,
+  agentModelLabel,
+  composerModelPreferences,
 } from './agentModels';
+import { effortLabel, EFFORT_OPTIONS } from '@lucidity/shared';
 
 const models = [
   {
@@ -48,13 +51,102 @@ test('a native default row keeps its live description, resolved ID, and effort c
   ];
   const choices = agentModelChoices(catalog);
   assert.equal(choices.length, 1);
-  assert.equal(choices[0]?.label, 'Provider default');
+  assert.equal(choices[0]?.label, 'future-model · Automatic');
   assert.equal(choices[0]?.description, catalog[0]!.description);
   assert.equal(choices[0]?.resolvedId, 'future-model');
   assert.equal(effortForModel(findAgentModel(catalog, 'default'), 'max'), 'max');
   assert.deepEqual(
     agentEffortChoices(choices[0]).map((e) => e.value),
     ['auto', 'low', 'max']
+  );
+});
+
+test('composer resolves automatic Codex and Claude selections to provider and model version', () => {
+  const codex = [{ id: 'gpt-5.4', label: 'GPT-5.4', isDefault: true, efforts: [] }];
+  const claude = [
+    {
+      id: 'default',
+      label: 'Default (recommended)',
+      resolvedId: 'claude-opus-4-6',
+      isDefault: true,
+      efforts: [],
+    },
+    { id: 'opus', label: 'Opus 4.6', resolvedId: 'claude-opus-4-6', efforts: [] },
+  ];
+  assert.equal(agentModelLabel('codex', codex, 'default'), 'Codex GPT-5.4');
+  assert.equal(agentModelLabel('claude', claude, 'default'), 'Claude Opus 4.6');
+  assert.equal(agentModelLabel('claude', claude, 'opus'), 'Claude Opus 4.6');
+  assert.equal(agentModelLabel('claude', claude, 'claude-opus-4-6'), 'Claude Opus 4.6');
+  assert.equal(agentModelLabel('claude', [claude[0]!], 'default'), 'Claude Opus 4.6');
+  assert.equal(agentModelChoices(claude, 'default')[0]?.label, 'Opus 4.6 · Automatic');
+});
+
+test('labels retain explicit versions offline and never invent an unavailable version', () => {
+  assert.equal(agentModelLabel('codex', [], 'gpt-5.4'), 'Codex GPT-5.4');
+  assert.equal(agentModelLabel('claude', [], 'claude-sonnet-4-6'), 'Claude Sonnet 4.6');
+  assert.equal(agentModelLabel('codex', [], 'default', true), 'Codex · Loading model…');
+  assert.equal(agentModelLabel('codex', [], 'default'), 'Codex · Model unavailable');
+  assert.equal(agentModelLabel(undefined, [], undefined, true), 'Loading model…');
+  const named = [{ id: 'opus', label: 'Claude Opus 4.6', efforts: [] }];
+  assert.equal(agentModelLabel('claude', named, 'opus'), 'Claude Opus 4.6');
+  assert.ok(!agentModelChoices([]).some((m) => /provider default/i.test(m.label)));
+  assert.ok(!EFFORT_OPTIONS.some((option) => /provider default/i.test(option.label)));
+  assert.equal(effortLabel('auto'), 'Automatic');
+  assert.equal(effortLabel(undefined), 'Automatic');
+  assert.equal(effortLabel('xhigh'), 'XHigh');
+});
+
+test('composer follows role settings and retained session overrides across provider switches', () => {
+  const config = {
+    codeProvider: 'codex' as const,
+    codeModel: 'gpt-5.4',
+    codeEffort: 'xhigh' as const,
+    chatProvider: 'claude' as const,
+    chatModel: 'sonnet',
+    chatEffort: 'auto' as const,
+  };
+  const resume =
+    'lucidity-session:' +
+    Buffer.from(
+      JSON.stringify({
+        provider: 'claude',
+        id: 'thread',
+        model: 'opus',
+        effort: 'high',
+      })
+    ).toString('base64url');
+  assert.deepEqual(composerModelPreferences(config, 'code'), {
+    provider: 'codex',
+    model: 'gpt-5.4',
+    effort: 'xhigh',
+  });
+  assert.deepEqual(composerModelPreferences(config, 'chat'), {
+    provider: 'claude',
+    model: 'sonnet',
+    effort: 'auto',
+  });
+  assert.deepEqual(composerModelPreferences(config, 'code', 'claude', resume), {
+    provider: 'claude',
+    model: 'opus',
+    effort: 'high',
+  });
+  assert.deepEqual(composerModelPreferences(config, 'code', 'claude'), {
+    provider: 'claude',
+    model: 'default',
+    effort: 'auto',
+  });
+  assert.deepEqual(composerModelPreferences(config, 'code', 'codex', resume), {
+    provider: 'codex',
+    model: 'gpt-5.4',
+    effort: 'xhigh',
+  });
+  assert.deepEqual(
+    composerModelPreferences({ ...config, chatModel: 'default' }, 'chat', 'claude', resume),
+    {
+      provider: 'claude',
+      model: 'opus',
+      effort: 'high',
+    }
   );
 });
 

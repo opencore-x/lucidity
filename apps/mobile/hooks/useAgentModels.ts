@@ -1,53 +1,31 @@
-import * as React from 'react';
-import type { AgentModelOption } from '@lucidity/shared';
+import { useQuery } from '@tanstack/react-query';
 import { getSharedRoomClient } from '@/lib/roomClient';
+import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
 
 export function useAgentModels(provider: 'claude' | 'codex', enabled = true) {
-  const [revision, refresh] = React.useReducer((value: number) => value + 1, 0);
-  const request = React.useMemo(
-    () => ({ provider, enabled, revision }),
-    [provider, enabled, revision]
-  );
-  const [result, setResult] = React.useState<{
-    request: typeof request;
-    models: AgentModelOption[];
-    error?: string;
-  }>();
-  React.useEffect(() => {
-    if (!request.enabled) return;
-    let disposed = false;
-    const discover = async () => {
+  const availability = useComputerAvailability('models', provider);
+  const account = useComputerStore((s) => s.account);
+  const computerId = useComputerStore((s) => s.presence?.computer?.id);
+  const canDiscover = enabled && availability.canSend;
+  const query = useQuery({
+    queryKey: ['agent-models', account, computerId, provider],
+    enabled: canDiscover,
+    staleTime: 60_000,
+    retry: false,
+    queryFn: async () => {
       const client = getSharedRoomClient();
       if (!client) throw new Error('Connect to Lucid to load models.');
-      return client.listModels(request.provider);
-    };
-    void discover().then(
-      (models) => {
-        if (!disposed)
-          setResult({
-            request,
-            models,
-            error: models.length ? undefined : 'No models are available for this account.',
-          });
-      },
-      (reason: unknown) => {
-        if (!disposed)
-          setResult({
-            request,
-            models: [],
-            error: reason instanceof Error ? reason.message : 'Could not load models.',
-          });
-      }
-    );
-    return () => {
-      disposed = true;
-    };
-  }, [request]);
-  const current = result?.request === request ? result : undefined;
+      const models = await client.listModels(provider);
+      if (!models.length) throw new Error('No models are available for this account.');
+      return models;
+    },
+  });
   return {
-    models: current?.models ?? [],
-    error: current?.error,
-    loading: enabled && !current,
-    refresh,
+    models: query.data ?? [],
+    error: query.error?.message,
+    loading: canDiscover && query.isPending,
+    refresh: () => {
+      if (canDiscover) void query.refetch();
+    },
   };
 }
