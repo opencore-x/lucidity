@@ -10,9 +10,9 @@ The GitHub organization remains **opencore-x**. The preferred replacement names 
 
 The three partial items still need these steps:
 
-- CI/deploy savings: make mobile releases explicit and stop occupying GitHub runners while EAS builds; select affected Lucidity packages before re-enabling general CI. Jaquar job selection/cancellation and Invoicing local PostgreSQL/selective database checks remain audit proposals. Cross-platform npm checks are already release-only and Render already skips documentation/mobile-only source changes. The self-hosted runner is deferred until the SSD upgrade. GitHub billing still blocked the latest release matrix before it could run.
+- CI/deploy savings: explicit mobile release dispatch and affected-workspace Lucidity checks are committed and validated. Jaquar and Invoicing optimizations are in progress in isolated worktrees; see [the current CI work log](ci-cost-worklog-2026-09-28.md). Cross-platform npm checks are already release-only and Render already skips documentation/mobile-only source changes. The self-hosted runner is deferred until the SSD upgrade. GitHub billing still blocked the latest release matrix before it could run.
 - Automatic handoff: verify the saved Voice trial toggle on the paired phone, then a live automatic handoff, follow-up, Stop and correlated diagnostic events. The API/daemon/mobile implementation is deployed and automated checks pass; the physical sequence and subsequent trial observation remain unverified. Release defaults remain off. See the [trial checkpoint](fast-agent-trial.md#paired-device-rollout-checkpoint-27-september-0339-ist).
-- Closed-app reminders: repeat iPhone delivery after explicitly swiping the app away, verify its tap opens the correct dated occurrence, and verify physical Android delivery. The successful iPhone background delivery is recorded in the [27 September receipt](mobile-release-2026-09-27.md), but does not prove the fully closed state. Production server reminder sending remains disabled pending acceptance.
+- Closed-app reminders: Lucidity Dev passed fully swiped-away iPhone delivery and exact-occurrence opening on 28 September at 22:52 IST (receipt below). Release-app and physical Android delivery remain unverified. Production server reminder sending stays disabled.
 
 ## Owner's order and scope
 
