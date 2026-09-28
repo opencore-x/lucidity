@@ -407,6 +407,13 @@
       "when": 1790533711446,
       "tag": "0057_save_day_plan",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1790623770019,
+      "tag": "0058_account_deletion",
+      "breakpoints": true
     }
   ]
 }
