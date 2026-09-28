@@ -114,4 +114,4 @@ Keep the existing Dashboard as the app's landing page. The Today icon opens dail
 
 ## Today greeting correction, 29 September 2026
 
-Confirmed: remove the personal time-of-day greeting from Today. Keep the date and “What matters today?” question.
+Confirmed: remove the personal time-of-day greeting from Today. Keep the date and “What matters today?” question. Use a subtle content transition between planning steps.
