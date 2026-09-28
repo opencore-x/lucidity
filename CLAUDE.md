@@ -1115,6 +1115,8 @@ call sites (78 distinct names) need a hand-picked Android icon. Check the props 
 component against the modifiers the iOS screen actually uses before assuming a shared component
 is a migration path.
 
+**An Android XML icon can become a solid dot or disappear while its types and asset bundle pass.** Expo UI 57's `VectorIconLoader` reads `pathData` and `fillColor`, but ignores strokes and `fillType`. Planning's stroked circle became a dot, its stroke-only plus disappeared, and its even-odd checkmark lost the cutout. Use filled paths with opposite winding for holes, and inspect the rendered asset in the emulator. Native `IconButton` also avoids the text button's padding shrinking an icon inside its touch target.
+
 **A `refreshControl` collapses a ScrollView to zero height on Android, and the screen reads as
 "no data" rather than as a layout bug.** React Native does not hand the style to the ScrollView
 there: it wraps it in an `AndroidSwipeRefreshLayout` and splits the style in two
