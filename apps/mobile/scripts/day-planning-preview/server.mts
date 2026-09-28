@@ -25,7 +25,7 @@ app.post('/__preview/think', async (c) => {
   const { planningClauses } = await import('../../../../packages/decisions/dist/index.js');
   return c.json({ actions: planningClauses(text).map((words: string, i: number) => ({
     words, title: words.replace(/^(?:I need to |I want to |Then )/i, '').replace(/^./, (letter: string) => letter.toUpperCase()),
-    projectId: /Lucidity.*37/i.test(words) ? context.projects.find((project: any) => project.key === 'LUC')?.id ?? null : null,
+    projectId: /Lucidity.*37/i.test(words) ? context.projects.find((project: any) => project.name === 'Lucidity')?.id ?? null : null,
     taskNumber: /Lucidity.*37/i.test(words) ? 37 : null, focus: i === 0,
   })), questions: [] });
 });
