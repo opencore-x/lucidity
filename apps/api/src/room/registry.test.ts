@@ -23,6 +23,24 @@ const delta = (rid: string, text: string, seq: number) => JSON.stringify({ type:
 const done = (rid: string, text: string, seq: number) => JSON.stringify({ type: 'done', requestId: rid, text, seq });
 const parse = (d: string | ArrayBuffer | Uint8Array) => JSON.parse(d as string) as Record<string, unknown>;
 
+test('account deletion closes all peers and drops buffered replies without affecting another account', () => {
+  const reg = new RoomRegistry();
+  const phone = fakeSocket(), daemon = fakeSocket(), observer = fakeSocket(), other = fakeSocket();
+  reg.join('deleted', 'phone', phone, { deviceId: 'phone' });
+  reg.join('deleted', 'daemon', daemon);
+  reg.join('deleted', 'phone', observer, { deviceId: 'observer', observe: true });
+  reg.join('other', 'phone', other);
+  reg.forward('deleted', 'daemon', done('turn', 'Private reply', 1));
+  reg.forgetAccount('deleted');
+  for (const peer of [phone, daemon, observer]) assert.equal(peer.closedWith(), 4401);
+  assert.equal(other.closedWith(), undefined);
+  const replacement = fakeSocket();
+  reg.replayTo('deleted', replacement);
+  assert.deepEqual(replacement.sent, []);
+  assert.equal(reg.peer('deleted', 'daemon'), undefined);
+  assert.equal(reg.isObserver('deleted', observer), false);
+});
+
 test('forward bridges phone -> daemon and daemon -> phone by userId', () => {
   const reg = new RoomRegistry();
   const phone = fakeSocket();

@@ -113,7 +113,7 @@ export async function resetDatabase(db: {
       notifications, invitations, requests, message_receipts, messages, standup_projects,
       conversation_participants, conversations, membership_requests, organization_domains, organization_members, organizations,
       time_sessions, comments, tasks, milestones, project_members, projects,
-      api_keys, users, capture_service_state
+      api_keys, users, capture_service_state, account_deletions
     RESTART IDENTITY CASCADE
   `);
   await db.execute(`INSERT INTO capture_service_state(id) VALUES ('jev')`);

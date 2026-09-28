@@ -162,6 +162,15 @@ interface Turn {
 }
 
 export class RoomRegistry {
+  forgetAccount(userId: string): void {
+    const room = this.rooms.get(userId);
+    const peers = new Set([room?.phone, room?.daemon, ...(this.observers.get(userId)?.keys() ?? [])]);
+    this.rooms.delete(userId);
+    this.observers.delete(userId);
+    this.turns.delete(userId);
+    for (const peer of peers) peer?.close(4401, 'Account deleted');
+  }
+
   private readonly rooms = new Map<string, RoomPeers>();
   // Keep device identity so a promoted observer can later reconnect as itself.
   private readonly observers = new Map<
