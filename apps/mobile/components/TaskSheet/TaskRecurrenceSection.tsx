@@ -142,165 +142,197 @@ export function TaskReminderRows({ task, readOnly, onUpdate }: ReminderProps) {
 export function TaskRecurrenceSection({ task, readOnly }: { task: Task; readOnly: boolean }) {
   const focused = useSheetStore((state) => state.occurrenceFocus);
   const focus = focused?.taskId === task.id ? focused : undefined;
-  const [history, setHistory] = React.useState(!!focus);
+  const [expanded, setExpanded] = React.useState({ upcoming: !!focus, history: !!focus });
   const [editing, setEditing] = React.useState<string | null>(null);
-  const query = useTaskOccurrences(task.id, history);
+  const query = useTaskOccurrences(task.id, expanded.upcoming || expanded.history);
   const update = useUpdateOccurrence(task.id);
   const fetched = query.data?.pages.flatMap((page) => page.occurrences) ?? [];
   const rows = visibleOccurrences(task, [...(focus ? [focus] : []), ...fetched], true, focus?.id);
   const enabled = !readOnly && !update.isPending;
+  const groups = [
+    {
+      id: 'upcoming',
+      title: 'Upcoming',
+      icon: 'calendar',
+      empty: 'No upcoming dates.',
+      rows: rows.filter((row) => row.state === 'pending'),
+    },
+    {
+      id: 'history',
+      title: 'History',
+      icon: 'clock.arrow.circlepath',
+      empty: 'No repeat history yet.',
+      rows: rows.filter((row) => row.state !== 'pending'),
+    },
+  ] as const;
 
   return (
-    <Section>
-      <Button modifiers={[buttonStyle('plain')]} onPress={() => setHistory(!history)}>
-        <HStack
-          spacing={8}
-          modifiers={[contentShape(shapes.rectangle()), frame({ minHeight: 44 })]}>
-          <Image
-            systemName="clock.arrow.circlepath"
-            size={22}
-            color="#0A84FF"
-            modifiers={[frame({ width: 30 })]}
-          />
-          <Text>{task.recurringFrequency ? 'Upcoming & history' : 'Repeat history'}</Text>
-          <Spacer />
-          <Image systemName={history ? 'chevron.up' : 'chevron.down'} size={12} color="#8E8E93" />
-        </HStack>
-      </Button>
-      {history ? (
-        <>
-          {query.isPending ? (
-            <Text>
-              {query.fetchStatus === 'paused' ? 'Connect to load dates.' : 'Loading dates…'}
-            </Text>
-          ) : null}
-          {query.isError ? (
+    <>
+      {groups
+        .filter(
+          (group) => group.id === 'history' || task.recurringFrequency || group.rows.length > 0
+        )
+        .map((group) => (
+          <Section key={group.id}>
             <Button
-              label="Couldn’t load dates. Tap to retry"
-              onPress={() => void query.refetch()}
-            />
-          ) : null}
-          {query.isSuccess && rows.length === 0 ? (
-            <Text modifiers={[foregroundStyle({ type: 'hierarchical', style: 'secondary' })]}>
-              No repeat history yet.
-            </Text>
-          ) : null}
-          {rows.map((row) => (
-            <VStack key={row.id} alignment="leading" spacing={8}>
-              <HStack spacing={12} modifiers={[frame({ minHeight: 44 })]}>
-                <VStack alignment="leading" spacing={2}>
-                  <Text>{dateLabel(row.dueDate)}</Text>
-                  <Text
-                    modifiers={[
-                      font({ size: 13 }),
-                      foregroundStyle({
-                        type: 'hierarchical',
-                        style: 'secondary',
-                      }),
-                    ]}>
-                    {row.state === 'pending'
-                      ? row.id === task.currentOccurrenceId
-                        ? 'Next due'
-                        : 'Upcoming'
-                      : {
-                          completed: 'Completed',
-                          skipped: 'Skipped',
-                          cancelled: 'Cancelled',
-                        }[row.state]}
-                  </Text>
-                </VStack>
+              modifiers={[buttonStyle('plain')]}
+              onPress={() =>
+                setExpanded((current) => ({ ...current, [group.id]: !current[group.id] }))
+              }>
+              <HStack
+                spacing={8}
+                modifiers={[contentShape(shapes.rectangle()), frame({ minHeight: 44 })]}>
+                <Image
+                  systemName={group.icon}
+                  size={22}
+                  color="#0A84FF"
+                  modifiers={[frame({ width: 30 })]}
+                />
+                <Text>{group.title}</Text>
                 <Spacer />
-                {!readOnly && row.state !== 'cancelled' ? (
-                  <Menu
-                    label={
-                      <Image
-                        systemName="ellipsis.circle"
-                        size={22}
-                        modifiers={[
-                          frame({ width: 44, height: 44 }),
-                          contentShape(shapes.rectangle()),
-                        ]}
-                      />
-                    }
-                    modifiers={[
-                      disabled(!enabled),
-                      accessibilityLabel(`Actions for ${dateLabel(row.dueDate)}`),
-                    ]}>
-                    {row.state === 'pending' ? (
-                      <>
-                        <Button
-                          label="Complete"
-                          systemImage="checkmark"
-                          onPress={() =>
-                            update.mutate({
-                              occurrenceId: row.id,
-                              data: { state: 'completed' },
-                            })
-                          }
-                        />
-                        <Button
-                          label="Skip"
-                          systemImage="forward.end"
-                          onPress={() =>
-                            update.mutate({
-                              occurrenceId: row.id,
-                              data: { state: 'skipped' },
-                            })
-                          }
-                        />
-                        <Button
-                          label="Change this date"
-                          systemImage="calendar"
-                          onPress={() => setEditing(row.id)}
-                        />
-                      </>
-                    ) : (
-                      <Button
-                        label="Mark incomplete"
-                        systemImage="arrow.uturn.backward"
-                        onPress={() =>
-                          update.mutate({
-                            occurrenceId: row.id,
-                            data: { state: 'pending' },
-                          })
-                        }
-                      />
-                    )}
-                  </Menu>
-                ) : null}
+                <Image
+                  systemName={expanded[group.id] ? 'chevron.up' : 'chevron.down'}
+                  size={12}
+                  color="#8E8E93"
+                />
               </HStack>
-              {editing === row.id && enabled ? (
-                <HStack>
-                  <DatePicker
-                    title="Due"
-                    selection={new Date(`${row.dueDate}T12:00:00`)}
-                    displayedComponents={['date']}
-                    onDateChange={(date) => {
-                      setEditing(null);
-                      update.mutate({
-                        occurrenceId: row.id,
-                        data: { dueDate: localCalendarDate(date) },
-                      });
-                    }}
-                  />
+            </Button>
+            {expanded[group.id] ? (
+              <>
+                {query.isPending ? (
+                  <Text>
+                    {query.fetchStatus === 'paused' ? 'Connect to load dates.' : 'Loading dates…'}
+                  </Text>
+                ) : null}
+                {query.isError ? (
                   <Button
-                    label="Cancel"
-                    onPress={() => setEditing(null)}
-                    modifiers={[buttonStyle('borderless')]}
+                    label="Couldn’t load dates. Tap to retry"
+                    onPress={() => void query.refetch()}
                   />
-                </HStack>
-              ) : null}
-            </VStack>
-          ))}
-          {query.hasNextPage ? (
-            <Button
-              label={query.isFetchingNextPage ? 'Loading…' : 'Show more dates'}
-              onPress={() => void query.fetchNextPage()}
-              modifiers={[disabled(query.isFetching)]}
-            />
-          ) : null}
-        </>
-      ) : null}
-    </Section>
+                ) : null}
+                {query.isSuccess && !query.hasNextPage && group.rows.length === 0 ? (
+                  <Text modifiers={[foregroundStyle({ type: 'hierarchical', style: 'secondary' })]}>
+                    {group.empty}
+                  </Text>
+                ) : null}
+                {group.rows.map((row) => (
+                  <VStack key={row.id} alignment="leading" spacing={8}>
+                    <HStack spacing={12} modifiers={[frame({ minHeight: 44 })]}>
+                      <VStack alignment="leading" spacing={2}>
+                        <Text>{dateLabel(row.dueDate)}</Text>
+                        <Text
+                          modifiers={[
+                            font({ size: 13 }),
+                            foregroundStyle({
+                              type: 'hierarchical',
+                              style: 'secondary',
+                            }),
+                          ]}>
+                          {row.state === 'pending'
+                            ? row.id === task.currentOccurrenceId
+                              ? 'Next due'
+                              : 'Upcoming'
+                            : {
+                                completed: 'Completed',
+                                skipped: 'Skipped',
+                                cancelled: 'Cancelled',
+                              }[row.state]}
+                        </Text>
+                      </VStack>
+                      <Spacer />
+                      {!readOnly && row.state !== 'cancelled' ? (
+                        <Menu
+                          label={
+                            <Image
+                              systemName="ellipsis.circle"
+                              size={22}
+                              modifiers={[
+                                frame({ width: 44, height: 44 }),
+                                contentShape(shapes.rectangle()),
+                              ]}
+                            />
+                          }
+                          modifiers={[
+                            disabled(!enabled),
+                            accessibilityLabel(`Actions for ${dateLabel(row.dueDate)}`),
+                          ]}>
+                          {row.state === 'pending' ? (
+                            <>
+                              <Button
+                                label="Complete"
+                                systemImage="checkmark"
+                                onPress={() =>
+                                  update.mutate({
+                                    occurrenceId: row.id,
+                                    data: { state: 'completed' },
+                                  })
+                                }
+                              />
+                              <Button
+                                label="Skip"
+                                systemImage="forward.end"
+                                onPress={() =>
+                                  update.mutate({
+                                    occurrenceId: row.id,
+                                    data: { state: 'skipped' },
+                                  })
+                                }
+                              />
+                              <Button
+                                label="Change this date"
+                                systemImage="calendar"
+                                onPress={() => setEditing(row.id)}
+                              />
+                            </>
+                          ) : (
+                            <Button
+                              label="Mark incomplete"
+                              systemImage="arrow.uturn.backward"
+                              onPress={() =>
+                                update.mutate({
+                                  occurrenceId: row.id,
+                                  data: { state: 'pending' },
+                                })
+                              }
+                            />
+                          )}
+                        </Menu>
+                      ) : null}
+                    </HStack>
+                    {editing === row.id && enabled ? (
+                      <HStack>
+                        <DatePicker
+                          title="Due"
+                          selection={new Date(`${row.dueDate}T12:00:00`)}
+                          displayedComponents={['date']}
+                          onDateChange={(date) => {
+                            setEditing(null);
+                            update.mutate({
+                              occurrenceId: row.id,
+                              data: { dueDate: localCalendarDate(date) },
+                            });
+                          }}
+                        />
+                        <Button
+                          label="Cancel"
+                          onPress={() => setEditing(null)}
+                          modifiers={[buttonStyle('borderless')]}
+                        />
+                      </HStack>
+                    ) : null}
+                  </VStack>
+                ))}
+                {query.hasNextPage ? (
+                  <Button
+                    label={query.isFetchingNextPage ? 'Loading…' : 'Show more dates'}
+                    onPress={() => void query.fetchNextPage()}
+                    modifiers={[disabled(query.isFetching)]}
+                  />
+                ) : null}
+              </>
+            ) : null}
+          </Section>
+        ))}
+    </>
   );
 }

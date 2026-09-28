@@ -129,17 +129,22 @@ export const birthday: Task = {
   description: 'Synthetic reminder fixture. No real birthday task is changed.',
   taskNumber: 48, parentTaskId: null, status: 'pending', previousIdentifiers: [],
   dueDate: new Date('2027-09-25T00:00:00Z'), reminderAt: null,
-  recurringFrequency: 'yearly', recurrenceTimeZone: 'Asia/Kolkata', recurrenceAnchor: '2027-09-25',
+  recurringFrequency: 'yearly', recurrenceTimeZone: 'Asia/Kolkata', recurrenceAnchor: '2026-09-25',
   recurrenceVersion: 1, currentOccurrenceId: '01a00000-0000-7000-8000-000000000021',
   recurringReminder: { daysBefore: 1, time: '22:00' },
 };
 tasks.push(birthday);
 const occurrences: TaskOccurrence[] = [2027, 2028, 2029].map((year, index) => ({
   id: `01a00000-0000-7000-8000-00000000002${index + 1}`, taskId: birthday.id,
-  version: 1, ordinal: index, scheduledDate: `${year}-09-25`, dueDate: `${year}-09-25`,
+  version: 1, ordinal: index + 1, scheduledDate: `${year}-09-25`, dueDate: `${year}-09-25`,
   state: 'pending', reminderAt: new Date(`${year}-09-24T16:30:00Z`),
   oneTimeReminderAt: null, completedAt: null, createdAt: now,
 }));
+occurrences.push({
+  ...occurrences[0], id: '01a00000-0000-7000-8000-000000000019', ordinal: 0,
+  scheduledDate: '2026-09-25', dueDate: '2026-09-25', state: 'completed',
+  reminderAt: null, completedAt: new Date('2026-09-25T16:30:00Z'),
+});
 function changeOccurrence(task: Task, id: string, patch: Partial<TaskOccurrence>) {
   const row = occurrences.find((occurrence) => occurrence.taskId === task.id && occurrence.id === id);
   if (!row) throw new Error('Occurrence not found');
