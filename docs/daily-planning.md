@@ -8,7 +8,7 @@ Current checkpoint: mobile 0.6.1 is merged and published to both beta platforms.
 
 ## Agreed direction
 
-- Keep Dashboard as the app's landing page. Today opens a quiet greeting and a bold “What matters today?”, with the previous due-date list available through a footer link.
+- Keep Dashboard as the app's landing page. Today opens with the date and a bold “What matters today?” (the personal greeting was removed on 29 September), with the previous due-date list available through a footer link.
 - Use option 2's composition with option 1's full-width microphone action and a
   secondary typing action. Adapt to Lucidity's DM Sans, semantic colours and Expo
   UI controls, including native glass on iOS.

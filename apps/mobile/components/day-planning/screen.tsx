@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronRight } from 'lucide-react-native';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
 import { useIsFocused, useHeaderHeight } from 'expo-router/react-navigation';
-import { useAuth, useUser } from '@clerk/clerk-expo';
+import { useAuth } from '@clerk/clerk-expo';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { uuidv7 } from 'uuidv7';
 import { PlanDateSchema, type DayPlanItem, type PlanTask } from '@lucidity/shared';
@@ -53,7 +53,6 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, du
   const local = useDayPlanDraft(JSON.stringify([getApiUrl(), owner, date]));
   const { draft } = local;
   const focused = useIsFocused();
-  const { user } = useUser();
   const field = React.useRef<PlanningFieldHandle>(null);
   const pickerField = React.useRef<PlanningFieldHandle>(null);
   const reviewFields = React.useRef<PlanningReviewHandle>(null);
@@ -233,8 +232,6 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, du
   const previous = query.data?.previous;
   const unfinished = previous?.items.filter((item) => item.task && !item.task.completed &&
     !draft?.items.some((row) => draftItemKey(row) === `${item.taskId}:${item.occurrenceId ?? ''}`)) ?? [];
-  const hour = new Date().getHours();
-  const greeting = `${hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'}${user?.firstName ? `, ${user.firstName}` : ''}`;
   const { colorScheme, setColorScheme } = useColorScheme();
   const insets = useSafeAreaInsets();
   const reserve = useRNBarReserve();
@@ -263,8 +260,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, du
     <ScrollView ref={scroller} style={{ flex: 1 }} contentInsetAdjustmentBehavior="never" automaticallyAdjustKeyboardInsets={!footerVisible} keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 28, paddingTop: header ? (Platform.OS === 'ios' ? Math.max(headerHeight, insets.top + 44) : 0) + 20 : insets.top + 12,
         paddingBottom: footerVisible ? 16 : reserve + 20, gap: 20, maxWidth: 640, width: '100%', alignSelf: 'center' }}>
-      {!header && <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <View style={{ flex: 1 }}><PlanningText size={11} label muted>{greeting.toUpperCase()}</PlanningText></View>
+      {!header && <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' }}>
         <PlanningMenu actions={[
           { id: 'manual', title: plan ? 'Edit my plan' : 'Choose tasks myself', attributes: { disabled: loading } },
           ...(draft ? [{ id: 'discard', title: 'Discard draft', attributes: { destructive: true } }] : []),
