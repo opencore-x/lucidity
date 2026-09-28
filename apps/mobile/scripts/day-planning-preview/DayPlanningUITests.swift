@@ -152,6 +152,57 @@ final class DayPlanningUITests: XCTestCase {
     XCTAssertTrue(app.buttons["Talk through your day"].waitForExistence(timeout: 10))
   }
 
+  func test05SpeakWhenEmptyAndClearWords() async throws {
+    try await preview("clear-plan")
+    let app = launch()
+    XCTAssertTrue(app.buttons["I’d rather type"].waitForExistence(timeout: 45))
+    tap(app, "I’d rather type")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    if app.buttons["Continue"].exists { app.buttons["Continue"].tap() }
+    XCTAssertFalse(app.buttons["Review my plan"].exists)
+    XCTAssertTrue(app.buttons["Speak"].isHittable)
+    tap(app, "Speak")
+    XCTAssertTrue(app.buttons["Done speaking"].waitForExistence(timeout: 5))
+    tap(app, "Done speaking")
+    let field = app.descendants(matching: .any).matching(identifier: "Today I want to…").firstMatch
+    XCTAssertTrue(app.buttons["Review my plan"].waitForExistence(timeout: 10))
+    let spoken = field.value as? String
+    XCTAssertFalse(spoken?.isEmpty ?? true)
+    tap(app, "Clear text")
+    XCTAssertFalse(app.buttons["Review my plan"].exists)
+    XCTAssertFalse(app.keyboards.firstMatch.exists)
+    let speakReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: app.buttons["Speak"])
+    guard XCTWaiter.wait(for: [speakReady], timeout: 5) == .completed else {
+      XCTFail("Speak must become tappable after clearing the words")
+      return
+    }
+    XCTAssertTrue((field.value as? String ?? "").isEmpty || field.value as? String == "Today I want to…")
+    capture(app, "capture-empty-speak")
+    tap(app, "Undo clear")
+    XCTAssertEqual(field.value as? String, spoken)
+    XCTAssertTrue(app.buttons["Review my plan"].exists)
+    capture(app, "capture-clear-text")
+    tap(app, "Clear text")
+    field.tap()
+    field.typeText("Read the beta notes")
+    XCTAssertTrue(app.buttons["Review my plan"].waitForExistence(timeout: 5))
+    tap(app, "Clear text")
+    XCTAssertFalse(app.buttons["Review my plan"].exists)
+    let keyboardClosed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
+    guard XCTWaiter.wait(for: [keyboardClosed], timeout: 5) == .completed else {
+      XCTFail("Clear text must dismiss the keyboard")
+      return
+    }
+    capture(app, "capture-cleared-typed-text")
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(app.buttons["Speak"].waitForExistence(timeout: 30))
+    XCTAssertFalse(app.buttons["Review my plan"].exists)
+    XCTAssertTrue((field.value as? String ?? "").isEmpty || field.value as? String == "Today I want to…")
+    tap(app, "Choose tasks")
+    XCTAssertTrue(app.textFields["Find a task or write a new one"].waitForExistence(timeout: 10))
+  }
+
   private func preview(_ path: String) async throws {
     var request = URLRequest(url: URL(string: "http://127.0.0.1:3121/__preview/" + path)!)
     request.httpMethod = "POST"

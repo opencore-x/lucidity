@@ -65,6 +65,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
   const [picker, setPicker] = React.useState<'tasks' | 'previous' | null>(null);
   const [paused, setPaused] = React.useState(false);
   const [typeImmediately, setTypeImmediately] = React.useState(false);
+  const [clearedText, setClearedText] = React.useState<string | null>(null);
   const [keyboardVisible, setKeyboardVisible] = React.useState(() => Keyboard.isVisible());
   React.useEffect(() => {
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboardVisible(true));
@@ -80,6 +81,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
     const old = local.current.current;
     if (!old) return;
     const text = [(field.current?.read() ?? old.text).trim(), words].filter(Boolean).join('\n');
+    setClearedText(null);
     field.current?.write(text);
     local.update({ ...old, text, pendingSave: null });
   } });
@@ -132,6 +134,22 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
       scroller.current?.scrollTo({ y: 0, animated: true });
     } catch (failure) { setError((failure as Error).message); }
   };
+  const clearText = () => {
+    const old = local.current.current;
+    if (!old || locked || interpretation.isPending || voice.recording || voice.opening || voice.stopping) return;
+    const text = field.current?.read() ?? old.text;
+    if (!text.trim()) return;
+    setClearedText(text); setError(null); setTypeImmediately(false);
+    field.current?.write(''); field.current?.blur(); Keyboard.dismiss();
+    local.update({ ...old, text: '' });
+  };
+  const undoClear = () => {
+    const old = local.current.current;
+    if (!old || clearedText === null || locked || interpretation.isPending) return;
+    field.current?.write(clearedText);
+    local.update({ ...old, text: clearedText });
+    setClearedText(null);
+  };
   const save = async () => {
     const old = local.current.current?.pendingSave ? local.current.current : reviewFields.current?.read() ?? local.current.current;
     if (!old || saving.current) return;
@@ -149,7 +167,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
   const discard = () => Alert.alert('Discard this draft?', 'Your saved plan and existing tasks will stay as they are.', [
     { text: 'Keep draft', style: 'cancel' },
     { text: 'Discard draft', style: 'destructive', onPress: () => {
-      voice.closeSession(); local.update(null); setPicker(null); setPaused(false); setError(null); void query.refetch();
+      voice.closeSession(); local.update(null); setPicker(null); setPaused(false); setError(null); setClearedText(null); void query.refetch();
     } },
   ]);
   const open = async (item: DayPlanItem) => {
@@ -266,7 +284,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
           onSpeak={() => start('voice')} onType={() => start('type')} onResume={() => setPaused(false)} />}
         {!editing && !plan && historical && <PlanningText muted>No saved plan for this day.</PlanningText>}
         {editing && draft && !picker && draft.stage === 'capture' && <PlanningCapture text={draft.text} autoFocus={typeImmediately} fieldRef={field} voice={voice} busy={interpretation.isPending} locked={locked}
-          onChange={(text) => local.update((old) => old ? { ...old, text } : old)}
+          onChange={(text) => { if (text.trim()) setClearedText(null); local.update((old) => old ? { ...old, text } : old); }}
           onFocus={() => scroller.current?.scrollToEnd({ animated: true })} />}
         {editing && draft && !picker && draft.stage === 'review' && <>
           <PlanningReview ref={reviewFields} draft={draft} locked={locked} onChange={change} previousCount={unfinished.length}
@@ -309,6 +327,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
             disabled={query.save.isPending || draft.unresolved.length > 0 || draft.items.some((item) => item.input.kind === 'new' && !item.input.title.trim())}
             onPress={() => void save()} />}
       {captureVisible && <PlanningCaptureActions text={draft.text} voice={voice} busy={interpretation.isPending} locked={locked}
+          canUndoClear={clearedText !== null} onClear={clearText} onUndoClear={undoClear}
           onMic={() => {
             Keyboard.dismiss();
             if (!voice.recording && !voice.opening && !voice.stopping) {

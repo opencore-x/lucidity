@@ -21,19 +21,25 @@ export function PlanningCapture({ text, onChange, voice, busy, locked, fieldRef,
   </View>;
 }
 
-export function PlanningCaptureActions({ text, voice, busy, locked, onMic, onReview, onManual }: {
+export function PlanningCaptureActions({ text, voice, busy, locked, canUndoClear, onMic, onReview, onManual, onClear, onUndoClear }: {
   text: string; voice: VoiceInput; busy: boolean; locked: boolean;
-  onMic: () => void; onReview: () => void; onManual: () => void;
+  canUndoClear: boolean; onMic: () => void; onReview: () => void; onManual: () => void; onClear: () => void; onUndoClear: () => void;
 }) {
   const active = voice.recording || voice.opening || voice.stopping;
+  const hasWords = !!text.trim();
   return <View style={{ gap: 8 }}>
     {active && <PlanningText size={13} muted style={{ textAlign: 'center' }}>{voice.opening ? 'Getting the microphone ready…' : voice.stopping ? 'Finishing your words…' : 'Listening. Take your time.'}</PlanningText>}
     {!!voice.error && <PlanningText size={13} muted>{voice.error}</PlanningText>}
     {active ? <PlanningButton label={voice.opening ? 'Cancel opening' : voice.stopping ? 'Finishing…' : 'Done speaking'}
       disabled={voice.stopping || busy || locked} onPress={onMic} /> : <>
-      <PlanningButton label={busy ? 'Finding your tasks…' : 'Review my plan'} disabled={!text.trim() || busy || locked} onPress={onReview} />
-      <View style={{ flexDirection: 'row', gap: 12 }}>
-        <View style={{ flex: 1 }}><PlanningButton label="Speak" microphone secondary disabled={busy || locked || voice.supported === false} onPress={onMic} /></View>
+      {hasWords ? <PlanningButton key="review" label={busy ? 'Finding your tasks…' : 'Review my plan'} disabled={busy || locked} onPress={onReview} />
+        : <PlanningButton key="speak" label="Speak" microphone disabled={busy || locked || voice.supported === false} onPress={onMic} />}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {hasWords && <>
+          <View style={{ flex: 1 }}><PlanningButton label="Speak" microphone secondary disabled={busy || locked || voice.supported === false} onPress={onMic} /></View>
+          <View style={{ flex: 1 }}><PlanningButton label="Clear text" secondary disabled={busy || locked} onPress={onClear} /></View>
+        </>}
+        {!hasWords && canUndoClear && <View style={{ flex: 1 }}><PlanningButton label="Undo clear" secondary disabled={busy || locked} onPress={onUndoClear} /></View>}
         <View style={{ flex: 1 }}><PlanningButton label="Choose tasks" secondary disabled={busy || locked} onPress={onManual} /></View>
       </View>
     </>}
