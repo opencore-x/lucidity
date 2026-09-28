@@ -42,6 +42,11 @@ const defaultAuthenticate: RoomAuthenticator = async (c) => {
  */
 
 const registry = new RoomRegistry();
+let accountEpoch = 0;
+export function closeAccountConnections(userId: string): void {
+  accountEpoch++;
+  registry.forgetAccount(userId);
+}
 export const captureBridge = new CaptureBridge(registry);
 
 // Render imposes no idle WS timeout, but app-level ping/pong is still required to
@@ -169,6 +174,7 @@ export function createRoomHandler(
   };
   return upgradeWebSocket(async (c) => {
     const epoch = credentialEpoch();
+    const deletionEpoch = accountEpoch;
     const user = await authenticate(c);
     const userId = user?.id ?? null; // null → closed in onOpen with a policy code
     const role = roleFromQuery(c.req.query('role'));
@@ -212,6 +218,10 @@ export function createRoomHandler(
 
     return {
       onOpen(_evt, ws) {
+        if (deletionEpoch !== accountEpoch) {
+          ws.close(4401, 'Please reconnect');
+          return;
+        }
         if (!userId) {
           ws.close(4401, 'unauthorized');
           return;

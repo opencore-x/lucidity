@@ -5,6 +5,7 @@ import { db } from './db.js';
 import { uuidv7 } from 'uuidv7';
 import { unauthorizedError, createError } from './errors.js';
 import { getUserByApiKey } from './apiKeyAuth.js';
+import { deletionForIdentity } from './accountDeletion.js';
 
 /**
  * Whether this request authenticated with an API key (`Bearer luc_…`) rather than a Clerk
@@ -68,6 +69,10 @@ export async function getCurrentUser(c: Context) {
       }
     }
     return user;
+  }
+
+  if (await deletionForIdentity(auth.userId)) {
+    throw createError('ACCOUNT_DELETED', 'This account has been deleted.', 401);
   }
 
   // The old instance may authenticate existing installs, but must not create new

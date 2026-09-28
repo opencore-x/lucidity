@@ -16,6 +16,7 @@ import taskOccurrenceRouter from './routes/taskOccurrences.js';
 import reminderDeviceRouter from './routes/reminderDevices.js';
 import taskReminderRouter from './routes/taskReminders.js';
 import userRouter from './routes/users.js';
+import accountRouter from './routes/account.js';
 import projectRouter from './routes/projects.js';
 import projectMemberRouter from './routes/projectMembers.js';
 import milestoneRouter from './routes/milestones.js';
@@ -115,6 +116,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/api/tasks', taskRouter);
   app.route('/api/reminder-devices', reminderDeviceRouter);
   app.route('/api/users', userRouter);
+  app.route('/api/account', accountRouter);
   app.route('/api/connections', connectionRouter);
   app.route('/api/conversations', conversationRouter);
   app.route('/api/journal', journalRouter);
