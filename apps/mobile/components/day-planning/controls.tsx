@@ -1,15 +1,13 @@
 import * as React from 'react';
 import { Platform, Text as RNText, View, type StyleProp, type TextStyle } from 'react-native';
-import { Host, Button, Text, Row, Icon, Spacer } from '@expo/ui';
+import { Host, Button, Row, Icon, Spacer } from '@expo/ui';
 import { MenuView, type MenuAction } from '@expo/ui/community/menu';
 import { Ellipsis } from 'lucide-react-native';
-import { accessibilityLabel, buttonBorderShape, buttonStyle, contentShape, foregroundStyle, frame, shapes, tint } from '@/lib/ui/modifiers';
+import { accessibilityLabel, buttonStyle, contentShape, shapes } from '@/lib/ui/modifiers';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useCardColors } from '@/components/native/deck/useCardColors';
 import { COLORS } from '@/lib/theme';
-import { FONTS, NATIVE_FONTS } from '@/lib/fonts';
-
-const nativeFamily = Platform.OS === 'ios' ? NATIVE_FONTS : FONTS;
+import { FONTS } from '@/lib/fonts';
 
 export function PlanningText({ children, size = 15, bold = false, muted = false, style, label = false, maxFontSizeMultiplier }: {
   children: React.ReactNode; size?: number; bold?: boolean; muted?: boolean;
@@ -24,29 +22,7 @@ export function PlanningText({ children, size = 15, bold = false, muted = false,
       color: muted ? colors.mutedForeground : colors.foreground }, style]}>{children}</RNText>;
 }
 
-export function PlanningButton({ label, onPress, secondary = false, disabled = false, microphone = false, align = 'center' }: {
-  label: string; onPress: () => void; secondary?: boolean; disabled?: boolean; microphone?: boolean;
-  align?: 'center' | 'leading';
-}) {
-  const { colorScheme } = useColorScheme();
-  const colors = COLORS[colorScheme];
-  const [width, setWidth] = React.useState(0);
-  const ink = secondary ? colors.mutedForeground : colors.background;
-  return <View style={{ width: '100%', minHeight: secondary ? 44 : 54 }} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
-    {width > 0 && <Host matchContents={{ vertical: true }} ignoreSafeArea="all" colorScheme={colorScheme} seedColor={colors.foreground} style={{ width }}>
-      <Button onPress={onPress} variant={secondary ? 'text' : 'filled'} disabled={disabled}
-        style={{ width, borderRadius: 18 }}
-        modifiers={Platform.OS === 'ios' ? [accessibilityLabel(label), buttonStyle(secondary ? 'plain' : 'glassProminent'),
-          buttonBorderShape('roundedRectangle', 18), tint(colors.foreground), foregroundStyle(ink)] : []}>
-        <Row spacing={10} alignment="center" modifiers={Platform.OS === 'ios'
-          ? [frame({ maxWidth: Infinity, minHeight: secondary ? 44 : 38, alignment: align }), contentShape(shapes.rectangle())] : []}>
-          {microphone && <Icon name={Icon.select({ ios: 'mic.fill', android: require('./microphone.xml') })} size={18} color={ink} />}
-          <Text textStyle={{ fontFamily: secondary ? nativeFamily.medium : nativeFamily.semibold, fontSize: secondary ? 14 : 16, color: ink }}>{label}</Text>
-        </Row>
-      </Button>
-    </Host>}
-  </View>;
-}
+export { PlanningButton } from './button';
 
 const icons = {
   circle: { ios: 'circle', android: require('./circle.xml') },
