@@ -1,5 +1,6 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
+import * as Notifications from 'expo-notifications';
 import { openDatabaseAsync } from 'expo-sqlite';
 import { create } from 'zustand';
 import { Platform } from 'react-native';
@@ -17,6 +18,7 @@ import { localSearchIndex } from '../vault-search/storage';
 import { flushSessionWrites } from '../sessionStore';
 import { flushContributionWrites } from '../githubContributionStorage';
 import { resetAccountUi } from './resetAccountUi';
+import { disableReminderDelivery } from '../notifications';
 import { useNavPrefsStore } from '../../stores/navPrefsStore';
 import { useComputerStore } from '../../stores/computerStore';
 import { useAttentionStore } from '../../stores/attentionStore';
@@ -51,6 +53,8 @@ export async function clearDeletedAccountData(account: DeletedAccount) {
   blockDeletedAccountWrites(account);
   quickCaptureRegistration?.disable();
   watchCaptureRegistration?.disable();
+  await disableReminderDelivery();
+  await Notifications.dismissAllNotificationsAsync();
   const removed = await removeApiKeyFromKeychain();
   if (Platform.OS === 'ios' && !removed)
     throw new Error('Could not clear the saved API key');
