@@ -229,15 +229,27 @@ export function computerAvailability(
 
 /** Session affinity can be read in RN without importing Node Buffer. Legacy IDs are Claude. */
 export function sessionProvider(resume?: string): ComputerProvider | undefined {
+  return sessionPreferences(resume)?.provider;
+}
+
+/** Saved overrides are needed when a conversation keeps a different provider from settings. */
+export function sessionPreferences(resume?: string):
+  | { provider: ComputerProvider; model?: string; effort?: string }
+  | undefined {
   if (!resume) return undefined;
-  if (!resume.startsWith('lucidity-session:')) return 'claude';
+  if (!resume.startsWith('lucidity-session:')) return { provider: 'claude' };
   try {
     const encoded = resume
       .slice('lucidity-session:'.length)
       .replace(/-/g, '+')
       .replace(/_/g, '/');
     const session = JSON.parse(atob(encoded));
-    return session.provider === 'codex' ? 'codex' : 'claude';
+    if (session.provider !== 'codex' && session.provider !== 'claude') return undefined;
+    return {
+      provider: session.provider,
+      model: typeof session.model === 'string' ? session.model : undefined,
+      effort: typeof session.effort === 'string' ? session.effort : undefined,
+    };
   } catch {
     return undefined;
   }

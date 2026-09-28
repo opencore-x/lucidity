@@ -38,6 +38,7 @@ import {
   agentModelChoices,
   agentEffortChoices,
   agentModelDescription,
+  agentModelName,
   findAgentModel,
 } from '@/lib/agentModels';
 import { useAgentModels } from '@/hooks/useAgentModels';
@@ -195,7 +196,7 @@ export function GlobalModelSheet() {
               ) : null}
               {effortPage ? (
                 <Section
-                  title={selected?.label ?? currentModel}
+                  title={agentModelName(models, currentModel) ?? 'Reasoning effort'}
                   footer={
                     <Text>
                       Higher effort spends more time reasoning. Applies to the next message using

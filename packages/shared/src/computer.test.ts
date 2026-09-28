@@ -4,6 +4,7 @@ import {
   ComputerHelloSchema,
   computerAvailability,
   sessionProvider,
+  sessionPreferences,
   type ComputerPresence,
 } from './computer.js';
 const now = '2026-09-10T12:00:00.000Z';
@@ -185,4 +186,17 @@ test('legacy and encoded session provider affinity survive changed defaults', ()
   assert.equal(sessionProvider(`lucidity-session:${encoded}`), 'codex');
   assert.equal(sessionProvider(), undefined);
   assert.equal(sessionProvider('lucidity-session:broken!'), undefined);
+});
+
+test('session preferences expose saved model choices without accepting malformed fields', () => {
+  const encode = (value: unknown) => 'lucidity-session:' + Buffer.from(JSON.stringify(value)).toString('base64url');
+  assert.deepEqual(sessionPreferences(encode({ provider: 'codex', id: 'thread', model: 'gpt-5.4', effort: 'high' })), {
+    provider: 'codex', model: 'gpt-5.4', effort: 'high',
+  });
+  assert.deepEqual(sessionPreferences(encode({ provider: 'claude', model: 42, effort: null })), {
+    provider: 'claude', model: undefined, effort: undefined,
+  });
+  assert.deepEqual(sessionPreferences('legacy'), { provider: 'claude' });
+  assert.equal(sessionPreferences(encode({ provider: 'unknown' })), undefined);
+  assert.equal(sessionPreferences('lucidity-session:invalid!'), undefined);
 });
