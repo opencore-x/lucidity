@@ -18,6 +18,10 @@ export function visibleOccurrences(task: Task, rows: TaskOccurrence[], history: 
       if (b.id === focusedId) return 1;
       if (a.id === task.currentOccurrenceId) return -1;
       if (b.id === task.currentOccurrenceId) return 1;
-      return b.scheduledDate.localeCompare(a.scheduledDate);
+      if (a.state === 'pending' && b.state !== 'pending') return -1;
+      if (b.state === 'pending' && a.state !== 'pending') return 1;
+      return a.state === 'pending'
+        ? a.dueDate.localeCompare(b.dueDate)
+        : b.dueDate.localeCompare(a.dueDate);
     });
 }

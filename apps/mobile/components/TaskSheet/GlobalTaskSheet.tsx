@@ -1,5 +1,6 @@
 import { displayTaskDueDate } from '@lucidity/shared';
-import { TaskRecurrenceSection } from './TaskRecurrenceSection';
+import { TaskRecurrenceSection, TaskReminderRows } from './TaskRecurrenceSection';
+import { TaskOptionRow as MenuRow } from './TaskOptionRow';
 import * as React from 'react';
 import { Asset } from 'expo-asset';
 import {
@@ -15,9 +16,7 @@ import {
   Spacer,
   List,
   Section,
-  Menu,
   DatePicker,
-  Toggle,
   useNativeState,
 } from '@expo/ui/swift-ui';
 import {
@@ -94,7 +93,6 @@ const ICON_BLUE = '#0A84FF';
 const ICON_SIZE = 22;
 // Fixed leading-icon column width so every row's label lines up. Tune to taste.
 const ICON_COL = 30;
-// Secondary gray for the trailing selected-value text + chevron (systemGray, reads in both modes).
 const MENU_VALUE_GRAY = '#8E8E93';
 // Subtask checkbox: green when complete, systemGray3 ring when not.
 const SUBTASK_DONE_GREEN = '#22C55E';
@@ -159,78 +157,16 @@ const PRIORITY_OPTIONS = [
   { value: '1000', label: 'Lowest' },
 ] as const;
 
-type MenuOption = { value: string; label: string };
-
-/**
- * A menu-backed option row (Project / Milestone / Repeat). Built on `Menu` (not the
- * native `Picker`) because a menu-style Picker auto-renders its selected value as
- * trailing detail text that wraps vertically in a List row — `lineLimit(1)` on the
- * Picker doesn't reach that internal label. Here the value `Text` is ours, so
- * `frame(maxWidth: Infinity, alignment: 'trailing')` + `lineLimit(1)` +
- * `truncationMode('tail')` makes a long name truncate with an ellipsis instead.
- */
 /** Menu selection sentinel for "nobody", since MenuRow speaks in strings. */
 const UNASSIGNED = '__unassigned__';
 
-function MenuRow({
-  icon,
-  label,
-  value,
-  options,
-  selection,
-  onSelect,
-}: {
-  icon: React.ComponentProps<typeof Image>['systemName'];
-  label: string;
-  value: string;
-  options: readonly MenuOption[];
-  selection: string;
-  onSelect: (value: string) => void;
-}) {
-  return (
-    <HStack spacing={8}>
-      <Image
-        systemName={icon}
-        size={ICON_SIZE}
-        color={ICON_BLUE}
-        modifiers={[frame({ width: ICON_COL })]}
-      />
-      <Text>{label}</Text>
-      <Menu
-        label={
-          <HStack spacing={4} modifiers={[frame({ maxWidth: Infinity, alignment: 'trailing' })]}>
-            <Text
-              modifiers={[
-                foregroundStyle(MENU_VALUE_GRAY),
-                lineLimit(1),
-                truncationMode('tail'),
-                frame({ maxWidth: Infinity, alignment: 'trailing' }),
-              ]}>
-              {value}
-            </Text>
-            <Image systemName="chevron.up.chevron.down" size={12} color={MENU_VALUE_GRAY} />
-          </HStack>
-        }>
-        {options.map((o) => (
-          <Button
-            key={o.value}
-            label={o.label}
-            systemImage={o.value === selection ? 'checkmark' : undefined}
-            onPress={() => {
-              if (o.value !== selection) onSelect(o.value);
-            }}
-          />
-        ))}
-      </Menu>
-    </HStack>
-  );
-}
-
 function PriorityRow({
   priority,
+  readOnly,
   onCommit,
 }: {
   priority: number;
+  readOnly: boolean;
   onCommit: (priority: number) => void;
 }) {
   const selection = String(priority);
@@ -244,6 +180,7 @@ function PriorityRow({
       value={selected?.label ?? custom.label}
       selection={selection}
       options={selected ? PRIORITY_OPTIONS : [custom, ...PRIORITY_OPTIONS]}
+      readOnly={readOnly}
       onSelect={(value) => onCommit(Number(value))}
     />
   );
@@ -1138,6 +1075,11 @@ function TaskSheetLevel({ depth }: { depth: number }) {
                 options={parentOptions}
                 onSelect={(value) => handleParentChange(value === PARENT_NONE ? null : value)}
               />
+              <PriorityRow
+                priority={task.priority}
+                readOnly={readOnly}
+                onCommit={(priority) => handleUpdateField({ priority })}
+              />
             </Section>
 
             {/* Scheduling — when/how the task is due */}
@@ -1210,43 +1152,10 @@ function TaskSheetLevel({ depth }: { depth: number }) {
                 />
               ) : null}
 
-              <PriorityRow
-                priority={task.priority}
-                onCommit={(priority) => handleUpdateField({ priority })}
-              />
-
-              {/* Reminder stays last within scheduling because its revealed
-                    graphical calendar is tall. Discussion follows all settings. */}
-              <HStack spacing={8}>
-                <Image
-                  systemName="bell"
-                  size={ICON_SIZE}
-                  color={ICON_BLUE}
-                  modifiers={[frame({ width: ICON_COL })]}
-                />
-                <Text>{task.recurringFrequency ? 'One-time reminder' : 'Reminder'}</Text>
-                <Spacer />
-                <Toggle
-                  isOn={!!task.reminderAt}
-                  onIsOnChange={(on) =>
-                    handleUpdateField({
-                      reminderAt: on ? new Date(Date.now() + 60 * 60 * 1000) : null,
-                    })
-                  }
-                  modifiers={[labelsHidden()]}
-                />
-              </HStack>
-              {task.reminderAt ? (
-                <DatePicker
-                  selection={new Date(task.reminderAt)}
-                  displayedComponents={['date', 'hourAndMinute']}
-                  onDateChange={(d) => handleUpdateField({ reminderAt: d })}
-                  modifiers={[datePickerStyle('graphical'), labelsHidden()]}
-                />
-              ) : null}
+              <TaskReminderRows task={task} readOnly={readOnly} onUpdate={handleUpdateField} />
             </Section>
 
-            {task.recurringFrequency || task.recurrenceVersion ? <TaskRecurrenceSection task={task} readOnly={readOnly} onUpdate={handleUpdateField} /> : null}
+            {task.recurringFrequency || task.recurrenceVersion ? <TaskRecurrenceSection key={task.id} task={task} readOnly={readOnly} /> : null}
 
             <ActivitySection taskId={task.id} readOnly={readOnly} />
 
