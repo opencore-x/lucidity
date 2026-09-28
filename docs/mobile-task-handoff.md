@@ -2,7 +2,7 @@
 
 ## Current release, 28 September 2026
 
-Mobile 0.6.1 is published to both beta platforms and daemon 0.7.0 is public on npm. Dashboard remains the landing page; Today opens daily planning. The API includes the planning migrations and diagnostics. See the [28 September release receipt](mobile-release-2026-09-28.md) and [remaining session work](task-foundations-worklog.md) before repeating builds or treating the older checkpoints below as current. Physical handoff acceptance and fully closed-app reminder delivery remain pending.
+Mobile 0.6.1 is published to both beta platforms and daemon 0.7.0 is public on npm. Dashboard remains the landing page; Today opens daily planning. The API includes the planning migrations and diagnostics. See the [28 September release receipt](mobile-release-2026-09-28.md) and [remaining session work](task-foundations-worklog.md) before repeating builds or treating the older checkpoints below as current. Fully closed-app server push and exact-occurrence opening passed on the physical iPhone in Lucidity Dev at 22:52 IST. Release-app and physical Android delivery remain unverified; production sending stays off. Physical automatic handoff acceptance is still in progress.
 
 ## Cloud release — 21 September 2026
 
