@@ -203,6 +203,36 @@ final class DayPlanningUITests: XCTestCase {
     XCTAssertTrue(app.textFields["Find a task or write a new one"].waitForExistence(timeout: 10))
   }
 
+  func test06StopThinkingKeepsWordsAndAllowsRetry() async throws {
+    try await preview("clear-plan")
+    let app = launch()
+    XCTAssertTrue(app.buttons["Plan options"].waitForExistence(timeout: 45))
+    if !app.buttons["I’d rather type"].exists {
+      tap(app, "Plan options")
+      tap(app, "Discard draft")
+      XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
+      try await Task.sleep(for: .milliseconds(500))
+      app.alerts.buttons["Discard draft"].tap()
+    }
+    tap(app, "I’d rather type")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    let field = app.descendants(matching: .any).matching(identifier: "Today I want to…").firstMatch
+    field.typeText("Clean my room")
+    try await preview("interpretation/slow")
+    tap(app, "Review my plan")
+    XCTAssertTrue(app.buttons["Thinking through your day…"].waitForExistence(timeout: 5))
+    capture(app, "thinking-with-stop")
+    tap(app, "Stop review")
+    XCTAssertTrue(app.buttons["Review my plan"].waitForExistence(timeout: 5))
+    XCTAssertEqual(field.value as? String, "Clean my room")
+    try await preview("interpretation/available")
+    tap(app, "Review my plan")
+    XCTAssertTrue(app.staticTexts["Does this\nfeel right?"].waitForExistence(timeout: 10))
+    let title = app.descendants(matching: .any).matching(identifier: "Task title").firstMatch
+    XCTAssertEqual(title.value as? String, "Clean my room")
+    capture(app, "thinking-review-result")
+  }
+
   private func preview(_ path: String) async throws {
     var request = URLRequest(url: URL(string: "http://127.0.0.1:3121/__preview/" + path)!)
     request.httpMethod = "POST"

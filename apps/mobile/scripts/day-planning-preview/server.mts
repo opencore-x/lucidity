@@ -17,13 +17,14 @@ const { app } = createApp();
 app.post('/__preview/think', async (c) => {
   if (interpretationUnavailable) return c.json({ error: 'Speech review is unavailable right now. Your words are kept; you can add tasks manually.' }, 503);
   const { text, context } = await c.req.json();
+  if (interpretationDelayMs) await new Promise((resolve) => setTimeout(resolve, interpretationDelayMs));
   if (context.phase === 'match') return c.json({ matches: context.actions.map((action: any, actionIndex: number) => ({
     actionIndex, taskId: context.candidates.find((group: any) => group.actionIndex === actionIndex)?.tasks.find((task: any) =>
       action.taskNumber && task.taskNumber === action.taskNumber)?.id ?? null, question: null,
   })) });
   const { planningClauses } = await import('../../../../packages/decisions/dist/index.js');
   return c.json({ actions: planningClauses(text).map((words: string, i: number) => ({
-    words, title: words.replace(/^(?:I need to |I want to )/i, ''),
+    words, title: words.replace(/^(?:I need to |I want to |Then )/i, '').replace(/^./, (letter: string) => letter.toUpperCase()),
     projectId: /Lucidity.*37/i.test(words) ? context.projects.find((project: any) => project.key === 'LUC')?.id ?? null : null,
     taskNumber: /Lucidity.*37/i.test(words) ? 37 : null, focus: i === 0,
   })), questions: [] });
@@ -35,6 +36,7 @@ app.get('/__preview/font/:weight', (c) => {
 });
 let offline = false;
 let interpretationUnavailable = false;
+let interpretationDelayMs = 0;
 app.post('/__preview/clear-plan', async (c) => {
   await db.execute(sql`DELETE FROM day_plans WHERE user_id = ${ALICE.id}`);
   offline = false;
@@ -44,6 +46,7 @@ app.post('/__preview/clear-plan', async (c) => {
 app.post('/__preview/network/:state', (c) => { offline = c.req.param('state') === 'offline'; return c.json({ offline }); });
 app.post('/__preview/interpretation/:state', (c) => {
   interpretationUnavailable = c.req.param('state') === 'unavailable';
+  interpretationDelayMs = c.req.param('state') === 'slow' ? 12_000 : 0;
   return c.json({ interpretationUnavailable });
 });
 const alice = as(app, ALICE);
