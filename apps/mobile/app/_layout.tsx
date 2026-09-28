@@ -1,6 +1,7 @@
 import { LucidProvider } from '@/hooks/useLucidAsk';
 import { NAV_THEME } from '@/lib/theme';
 import { ApiProvider } from '@/providers/ApiProvider';
+import { AccountDeletionBoundary } from '@/components/account-deletion-boundary';
 import { ClerkProvider, useAuth } from '@clerk/clerk-expo';
 import { tokenCache } from '@clerk/clerk-expo/token-cache';
 import Constants from 'expo-constants';
@@ -80,21 +81,23 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <ClerkProvider publishableKey={clerkPublishableKey} tokenCache={tokenCache}>
-        <ApiProvider>
-          <ThemeProvider value={NAV_THEME[colorScheme === 'dark' ? 'dark' : 'light']}>
-            <BottomSheetModalProvider>
-              <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
-              <Routes />
-              <PortalHost />
-              <Toast />
-              <UpdateToast />
-              <DevBadge />
-              {/* Mounts the on-device Kokoro TTS engine only while it's the selected reply
-                    voice (#293); renders null otherwise. Safe here — lazy + guarded. */}
-              <KokoroProvider />
-            </BottomSheetModalProvider>
-          </ThemeProvider>
-        </ApiProvider>
+        <AccountDeletionBoundary>
+          <ApiProvider>
+            <ThemeProvider value={NAV_THEME[colorScheme === 'dark' ? 'dark' : 'light']}>
+              <BottomSheetModalProvider>
+                <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
+                <Routes />
+                <PortalHost />
+                <Toast />
+                <UpdateToast />
+                <DevBadge />
+                {/* Mounts the on-device Kokoro TTS engine only while it's the selected reply
+                      voice (#293); renders null otherwise. Safe here — lazy + guarded. */}
+                <KokoroProvider />
+              </BottomSheetModalProvider>
+            </ThemeProvider>
+          </ApiProvider>
+        </AccountDeletionBoundary>
       </ClerkProvider>
     </GestureHandlerRootView>
   );
@@ -144,6 +147,7 @@ function Routes() {
           {/* The one-time welcome. Registered here and REDIRECTED to below —
               `Stack.Protected` decides whether a route exists, not which one you land
               on, so gating alone left it reachable and never shown. */}
+          <Stack.Screen name="account/delete" options={{ title: 'Delete account', headerBackButtonDisplayMode: 'minimal' }} />
           <Stack.Screen name="connect-computer" options={{ title: 'Connect a computer' }} />
           <Stack.Screen name="ask-lucid" options={{ title: 'Ask Lucid' }} />
           <Stack.Screen name="welcome" options={{ headerShown: false }} />
