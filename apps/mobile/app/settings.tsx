@@ -170,6 +170,10 @@ export default function SettingsScreen() {
           </Section>
         ) : null}
 
+        <Section title="Account">
+          <NavRow systemImage="trash" label="Delete account" accent={accent} chevron={chevron} onPress={() => router.push('/account/delete')} />
+        </Section>
+
         {/* Carries the top gap only when the account card above it isn't rendered — the
             air belongs under the large title, not between two sections. */}
         <Section
