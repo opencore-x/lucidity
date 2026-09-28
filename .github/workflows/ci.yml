@@ -1,32 +1,58 @@
 name: CI
 
-# Fleet workers push their own throwaway branches; verification is CI's job, not
-# something we install node_modules on every worktree to do. So this runs on the PR
-# a worker opens (and on main after merge) — a branch that never opens a PR never
-# burns a runner minute.
 on:
   pull_request:
-  push:
-    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+      - '.claude/**'
+      - '.agents/**'
+  workflow_dispatch:
 
-# A new push to the same PR cancels the in-flight run — with a fleet churning branches
-# there's no point finishing a check for a commit that's already been superseded.
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  verify:
+  scope:
     runs-on: ubuntu-latest
-    # A hung test used to sit on a runner until the six-hour default. It is worth
-    # a hard stop regardless of what caused it.
-    timeout-minutes: 15
+    timeout-minutes: 3
+    outputs:
+      packages: ${{ steps.scope.outputs.packages }}
+      run: ${{ steps.scope.outputs.run }}
+      database: ${{ steps.scope.outputs.database }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: scope
+        env:
+          CI_FULL: ${{ github.event_name == 'workflow_dispatch' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node .github/ci-scope.mjs
 
-    # A throwaway Postgres for the route-level authorization tests. They can't
-    # run against Neon (the neon-http driver speaks Neon's HTTP API and nothing
-    # else), and they're the only tests that prove the ~40 route handlers
-    # actually call the authorization seam rather than merely that the seam is
-    # correct. Without a database they skip rather than fail.
+  verify:
+    name: Verify without database
+    needs: scope
+    if: needs.scope.outputs.run == 'true' && needs.scope.outputs.database != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/verify
+        with:
+          packages: ${{ needs.scope.outputs.packages }}
+
+  verify-database:
+    name: Verify with PostgreSQL
+    needs: scope
+    if: needs.scope.outputs.database == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16
@@ -41,35 +67,10 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-
     steps:
       - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4 # version comes from the root packageManager field
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm # keyed on pnpm-lock.yaml — first run installs, the rest restore in seconds
-
-      - run: pnpm install --frozen-lockfile
-
-      # Turbo builds shared/db (their .d.ts) before typechecking the packages that import them,
-      # then only re-runs the packages an actual change touched.
-      - run: pnpm --filter @lucidity/runtime check-runtime-pins
-
-      - run: pnpm check-types
-
-      - run: pnpm lint
-
-      # Until now the suite gated nothing: there was no root `test` script and no
-      # turbo task, so hundreds of passing tests were invisible to CI and a PR
-      # that broke every one of them merged green.
-      #
-      # The daemon suite is back in (#399). It used to hang here forever while
-      # passing in ~7s locally: one test called mkdirSync on a path under /proc,
-      # which fails instantly on macOS because there is no /proc and BLOCKS on
-      # Linux. Every package's suite now gates PRs.
-      - run: pnpm exec turbo run test
+      - uses: ./.github/actions/verify
         env:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/lucidity_test
+        with:
+          packages: ${{ needs.scope.outputs.packages }}
