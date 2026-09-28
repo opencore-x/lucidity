@@ -24,9 +24,7 @@ See [native UI references](design-references/lucidity-ui.md).
    atomically with the plan; reject conflicting edits and make retries safe.
    Test authorization, deadlines, recurrence, deletion and concurrent saves on
    isolated local PostgreSQL.
-2. Add bounded speech/text interpretation using the existing decision service.
-   Resolve project task numbers and accessible tasks; ambiguous matches require
-   review. Interpretation makes no task changes. Preserve words on failure.
+2. Interpret the whole transcript through Lucid's thinking provider, then retrieve candidates per action and validate task matches. Resolve project task numbers and accessible tasks; ambiguous matches require review. Interpretation makes no task changes. Preserve words on failure.
 3. Add native welcome, capture, review and saved-plan screens using current
    navigation, typography, controls and voice input. Preserve drafts, support
    typing/manual selection, and keep due-date Today available.
@@ -44,9 +42,7 @@ the existing Dashboard.
 Private plans use optimistic revisions and idempotent mutation IDs. New Inbox
 tasks and the plan save in one database transaction. Repeated tasks link to the
 selected occurrence, and every server read rechecks access to linked tasks.
-Interpretation is read-only, shares the existing capture allowance and decision
-provider, and sends ambiguous words back for review. SQLite keeps drafts per
-account, API environment and day, including failed save requests.
+Interpretation is read-only and uses the paired computer's thinking provider, with specific questions for unclear actions or task matches. It no longer consumes the Jev capture allowance. SQLite keeps drafts per account, API environment and day, including failed save requests. The earlier decision-provider implementation and its failed phone review are retained below as history.
 
 ### Verification
 
@@ -202,4 +198,24 @@ At 11:51 IST, after adding paid credits, the phone's real interpretation request
 
 Code inspection identifies a structural problem in `packages/decisions/src/dayPlan.ts`: regex splitting fixes action boundaries before inference, Jev only classifies each fragment, and new titles are derived from that fragment. It cannot return newly composed action titles or repair the boundaries. Retrieval also considers only the first 16 non-stopword tokens and returns at most 25 candidates, so a project mentioned later can be missed. Successful fixture checks did not establish real free-form interpretation quality.
 
-The proposed correction is to give the whole transcript to Lucid's selected Claude/Codex provider, extract coherent actions and focus, retrieve accessible candidates per action, then validate proposed task links before review. Keep this a separate interpretation request with no task-writing tools; saving remains the explicit mutation. The daemon already supports both providers and tool-disabled interpretation, but planning is not wired to that path yet. This route requires the paired computer online. Test this failed capture and additional natural speech cases before claiming acceptance; do not infer model quality from schema or UI fixture checks alone. Provider selection and this replacement remain proposals, not implemented behavior.
+The correction proposed after that failure was to give the whole transcript to Lucid's thinking provider, extract coherent actions and focus, retrieve accessible candidates per action, then validate proposed task links before review. The following checkpoint records its implementation.
+
+## Thinking-model review, 28 September
+
+Daily planning now uses the existing Claude/Codex computer provider with high effort. It follows the configured code provider and model, upgrading a Haiku selection to that provider's default. The current Claude default resolves to `claude-opus-5[1m]` (Opus 5); ordinary chat settings remain unchanged. The computer must be online and advertise the new `day-plan` capability. There is no silent fallback to the fragment classifier.
+
+The API supplies accessible projects, Lucid extracts coherent actions from the entire transcript, and the API searches separately for each action. A second model call compares candidates when any exist. The final API review rechecks access, project/task numbers and current task occurrences before returning authoritative task details. Both model calls require structured output and have no tools, workspace access or conversation resume. Only Save creates tasks or changes the personal plan. Bare task numbers and unclear matches ask for clarification instead of linking arbitrary tasks.
+
+The mobile screen shows thinking, search and matching progress with Stop review. Words are saved before the request. Model calls and REST requests have time limits; errors and cancellation retain the draft. Re-review replaces unedited generated suggestions while preserving manual choices and edits, including removing the old isolated “And”/“I” suggestions. Candidate ranking now happens before the bounded database selection, so recent unrelated tasks do not crowd out older matches.
+
+Screenshot inspection caught an iOS dark-mode contrast problem in the disabled progress button. `c76fcc38` gives disabled labels the theme's muted foreground, matching Android. Mobile types/lint pass and the native Stop/retry scenario passed again after the correction; the inspected capture is in the UI gallery.
+
+The implementation is split into focused commits: provider structured output (`f2f4dcde`), shared contract and no-tools interpreter (`2f6ea4de`), daemon routing (`1da5a9aa`), API validation (`a461c0fc`), mobile orchestration (`2e7be30f`), provider-compatible JSON Schema (`3e5f8a44`), draft replacement (`8c79c946`), candidate ranking (`ca9629b0`), native Stop regression (`7fb2d76e`) and bounded server requests (`7f7b34b6`). These commits are local and unmerged.
+
+Real provider checks used a reconstruction of the failed capture, with the same fragmented phrasing and synthetic project IDs. Claude high effort returned seven coherent actions and one specific clarification in 26.9 seconds. Its separate matching check linked the relevant Jaquar candidate and left unrelated actions new in 6.4 seconds. Codex high effort returned six coherent actions and a specific clarification in 34.6 seconds. Neither returned isolated “And”/“I” tasks. These are bounded examples, not proof of general interpretation quality. Personal transcript/output files remain in gitignored `.context/planning-live-*`.
+
+Provider adapter tests (55), daemon room/computer tests (52), mobile core/room/draft tests (52), focused draft replacement tests (5), API thinking routes (5) and prompt tests pass. The eight focused orchestration/timeout tests also pass, including cancellation, a stalled server and invented task IDs. API/runtime/daemon builds and mobile types pass; focused lint has no errors. Native iOS scenarios 04–06 pass for failure/retry, Clear/Undo and Stop/retry. Android manual checks pass for thinking progress, Stop with exact words retained and a successful retry. Native UI uses synthetic model/speech responses and the real context/candidate/review API routes; live provider checks are separate. Screenshots and provenance are in the UI gallery.
+
+The normal preview stays on Metro :8098 and API :3001 with `lucidity_phone_planning`, the approved local snapshot. The API has been restarted with the new routes and ranking. The daemon has been rebuilt and its existing launch agent temporarily points to this workspace's `apps/daemon/dist/index.js`; its normal configuration and hosted relay remain in use. A read-only relay observer verified `day-plan` availability. The original launch-agent plist is backed up at `.context/planning-daemon-launchagent.before.plist`. Before archiving the workspace, restore that plist after unloading `my.lucidity.daemon`, then bootstrap it again, or install a reviewed release containing these commits. The globally installed npm daemon is unchanged.
+
+Physical-phone acceptance remains pending because CoreDevice reports the iPhone unavailable and Metro has no connected phone. Reconnect it to the Mac's Wi-Fi and open Lucidity Dev on :8098, then re-review the retained words. The simulator checks do not establish an end-to-end phone/relay/model pass. Task #8 stays pending until that review. No shared database migration, production release or merge was performed.

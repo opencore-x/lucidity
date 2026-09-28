@@ -4,6 +4,7 @@ Uses the real planning screen, native Expo UI controls, floating tab bar, native
 stack, Today, Deck, task sheet, SQLite drafts, API routes and PostgreSQL migrations.
 Authentication, speech recognition, AI responses, notifications and unrelated
 navigation destinations are fixtures. No paid provider calls.
+The model fixture replaces `day-plan-thinking`; extraction and matching responses still pass through the real `/context`, `/candidates` and `/review` routes. It is for native interaction checks, not assessing free-form model quality.
 The first successful save loses its response intentionally, so Retry exercises
 the server's mutation idempotency. This does not verify the microphone, a live
 provider or real account access. Chat and Search destinations are placeholders.
@@ -76,6 +77,8 @@ them as `test04ReviewFailureStaysBesideAction` and
 `test05SpeakWhenEmptyAndClearWords`. The fixture's
 `POST /__preview/interpretation/unavailable` and `/available` endpoints switch only
 interpretation failures; ordinary task reads keep working.
+
+The sixth scenario, `test06StopThinkingKeepsWordsAndAllowsRetry`, delays the model response through `POST /__preview/interpretation/slow`, verifies Stop retains the exact typed words, then restores `/available` and retries. It also captures the thinking progress state for contrast inspection. The simulated delay is 12 seconds; it does not call Claude or Codex.
 
 Repeat the third scenario at an accessibility text size to check that the writing
 surface, wrapping task titles and primary actions remain usable:

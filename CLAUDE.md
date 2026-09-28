@@ -161,6 +161,8 @@ New captures are surfaced at session start by `.claude/hooks/voice-diag-digest.s
 
 ## Gotchas
 
+**Claude structured output needs the JSON Schema dialect supported by the installed SDK.** Zod 4's `z.toJSONSchema()` defaults to draft 2020-12. The pinned Claude Agent SDK rejected that dialect before the first planning call, despite TypeScript and fixture tests passing. Generate planning schemas with `{ target: 'draft-7' }` and exercise a real provider after changing schema generation. Codex also accepts this dialect. The live check and regression are recorded in `docs/daily-planning.md` and `packages/runtime/src/prompts/dayPlanning.test.ts`.
+
 **A local phone build still uses the hosted Lucid relay.** `EXPO_PUBLIC_API_URL`
 selects REST requests, while `useLucidAsk` deliberately calls
 `roomWsUrl(PROD_API_URL, deviceId)`. Repointing the daemon to localhost disconnects
