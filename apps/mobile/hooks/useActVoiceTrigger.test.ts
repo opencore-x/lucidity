@@ -6,7 +6,7 @@ import { useActVoiceTrigger } from './useActVoiceTrigger';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-type State = { active: boolean; presses: number; sessionOpen: boolean };
+type State = { active: boolean; presses: number; sessionOpen: boolean; resumeAfterSilence?: boolean };
 
 async function setup(t: TestContext, initial: State) {
   const calls: string[] = [];
@@ -60,4 +60,29 @@ test('further presses toggle the open session; a hidden pill never captures', as
   await pill.update({ active: true, presses: 3, sessionOpen: true });
   await pill.update({ active: false, presses: 4, sessionOpen: false });
   assert.deepEqual(pill.calls, ['listen', 'toggle', 'toggle']);
+});
+
+test('an empty recognizer result resumes listening without another lightning tap', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pill = await setup(t, { active: true, presses: 1, sessionOpen: false });
+  await pill.update({ active: true, presses: 1, sessionOpen: true, resumeAfterSilence: true });
+  assert.deepEqual(pill.calls, ['listen']);
+  await act(async () => { t.mock.timers.tick(250); });
+  assert.deepEqual(pill.calls, ['listen', 'listen']);
+  await pill.update({ active: true, presses: 1, sessionOpen: true, resumeAfterSilence: false });
+  await act(async () => { t.mock.timers.tick(1000); });
+  assert.deepEqual(pill.calls, ['listen', 'listen']);
+});
+
+test('closing or a blocked capture cancels the pending silence restart', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pill = await setup(t, { active: true, presses: 1, sessionOpen: false });
+  await pill.update({ active: true, presses: 1, sessionOpen: true, resumeAfterSilence: true });
+  await pill.update({ active: true, presses: 1, sessionOpen: true, resumeAfterSilence: false });
+  await act(async () => { t.mock.timers.tick(1000); });
+  assert.deepEqual(pill.calls, ['listen']);
+  await pill.update({ active: true, presses: 1, sessionOpen: true, resumeAfterSilence: true });
+  await pill.update({ active: false, presses: 1, sessionOpen: false });
+  await act(async () => { t.mock.timers.tick(1000); });
+  assert.deepEqual(pill.calls, ['listen']);
 });

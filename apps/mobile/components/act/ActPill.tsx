@@ -167,7 +167,10 @@ export function ActPill() {
     if (chatMode) enteredChat();
   }, [chatMode]);
 
-  useActVoiceTrigger({ active, presses, sessionOpen, openSession, toggle });
+  useActVoiceTrigger({ active, presses, sessionOpen, openSession, toggle,
+    resumeAfterSilence: sessionOpen && !typing && !voice.opening && !voice.recording &&
+      !voice.stopping && !voice.error && act.state.status === 'idle' && !chat.asked,
+  });
 
   // Runs when the pill closes, not whenever these functions change: halt() is new on every render,
   // and as a dependency it re-ran this while closed, whose reset() re-rendered, in a loop.
@@ -245,7 +248,7 @@ export function ActPill() {
           ? tail(heard)
           : null;
   const label =
-    voice.error && !busy && status === 'idle'
+    voice.error && !busy
       ? voice.error
       : voice.recording
         ? voice.partial
@@ -255,7 +258,7 @@ export function ActPill() {
           ? 'Getting ready…'
           : voice.stopping
             ? 'Transcribing…'
-            : (settled ?? (sessionOpen ? 'Tap to speak' : 'Getting ready…'));
+            : (settled ?? (typing ? 'Type your instruction…' : 'Getting ready…'));
   // The pill is yours: listening, what it heard, working. What Act says back sits above it.
   const tone = toneOf(status, step);
   const ToneIcon = tone === 'plain' ? null : TONE_ICONS[tone];
