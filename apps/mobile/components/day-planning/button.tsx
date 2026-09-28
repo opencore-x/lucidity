@@ -17,7 +17,7 @@ export function PlanningButton({ label, onPress, secondary = false, disabled = f
   const { colorScheme } = useColorScheme();
   const colors = COLORS[colorScheme];
   const [width, setWidth] = React.useState(0);
-  const ink = secondary ? colors.mutedForeground : colors.background;
+  const ink = secondary || disabled ? colors.mutedForeground : colors.background;
   return <View style={{ width: '100%', minHeight: secondary ? 44 : 54 }} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
     {width > 0 && <Host matchContents={{ vertical: true }} ignoreSafeArea="all" colorScheme={colorScheme} seedColor={colors.foreground} style={{ width }}>
       <Button onPress={onPress} variant={secondary ? 'text' : 'filled'} disabled={disabled}
