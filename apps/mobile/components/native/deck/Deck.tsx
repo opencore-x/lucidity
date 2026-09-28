@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { View } from 'react-native';
 import { Host, TabView, VStack } from '@expo/ui/swift-ui';
-import { frame, padding, tabViewStyle } from '@/lib/ui/modifiers';
+import { frame, ignoreSafeArea, padding, tabViewStyle } from '@/lib/ui/modifiers';
 import { DeckPagination } from './DeckPagination';
 import type { DeckPage } from './types';
 
@@ -27,8 +27,7 @@ export function Deck({
   pages: DeckPage[];
   /** Full width of the paging surface — the swipe runs edge-to-edge across this, not the card. */
   width: number;
-  /** Explicit, because the caller is the only thing that knows how much vertical room is left
-   *  once the shortcut row and the floating tab bar have taken their share. */
+  /** Fixed portrait height derived from the visible card width. */
   height: number;
   /** Transparent side margin applied *inside* each page. The card reads centered at rest, but
    *  because the margin lives on the page rather than on an outer container, a swipe carries the
@@ -41,16 +40,10 @@ export function Deck({
   const selection = pages.some((page) => page.id === selected) ? selected : pages[0]?.id;
   if (selected !== selection) setSelected(selection);
   return (
-    // `ignoreSafeArea` is load-bearing, and only during a scroll. A host's container safe area is
-    // its frame's overlap with the screen's, so it changes every frame the Deck spends crossing
-    // the nav bar — and SwiftUI answers each change with an animated relayout that the RN scroll
-    // view knows nothing about. The card then slides down out of its own frame, and since a host
-    // doesn't clip, it lands on the heading and the shortcut row below. Measured on the sim: the
-    // gap from the card's bottom edge to the first tile is a steady 147px and drops to 15px for
-    // ~6 frames on the way past the bar. The frame is the whole layout here; nothing in the Deck
-    // wants a safe area.
+    // The dashboard's RN ScrollView owns navigation and keyboard insets. The pager creates its
+    // own hosting views, so its pages must also ignore insets when returning from another screen.
     <View style={{ width }}>
-      <Host style={{ width, height }} colorScheme={scheme} ignoreSafeArea="container">
+      <Host style={{ width, height }} colorScheme={scheme} ignoreSafeArea="all">
         <TabView
           selection={selection}
           onSelectionChange={setSelected}
@@ -60,12 +53,11 @@ export function Deck({
           ]}>
           {pages.map((page) => (
             <TabView.Tab key={page.id} value={page.id} label={page.title}>
-              {/* Inset first (hugs the card), then fill the page — so the card sits `inset` from each
-                page edge and is centered, while the page itself still spans the full width. */}
               <VStack
                 modifiers={[
+                  frame({ width: width - inset * 2, height }),
                   padding({ horizontal: inset }),
-                  frame({ maxWidth: Infinity, maxHeight: Infinity }),
+                  ignoreSafeArea(),
                 ]}>
                 {page.render()}
               </VStack>
