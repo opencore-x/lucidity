@@ -220,7 +220,8 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
   const displayDate = new Date(`${date}T12:00:00`).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
   if (query.error instanceof PlanningUnavailableError && legacyFallback) return legacyFallback;
 
-  return <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} enabled={footerVisible}>
+  return <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    keyboardVerticalOffset={Platform.OS === 'android' && header ? headerHeight : 0} enabled={footerVisible}>
     <Stack.Screen options={{ headerShown: header, title: historical ? 'Previous plan' : picker ? 'Add to your day' : draft?.stage === 'review' ? 'Review your day' : 'Your thoughts',
       headerLargeTitle: false, headerLargeTitleEnabled: false, headerBackVisible: historical,
       ...(editing ? { headerLeft: () => <HeaderGlassButton systemImage={picker || backToThoughts ? 'chevron.left' : 'xmark'} accessibilityLabel={picker ? 'Back to review' : backToThoughts ? 'Back to thoughts' : 'Close planning'} onPress={back} />,
