@@ -4,6 +4,7 @@ import { useAuth, useSession } from '@clerk/clerk-expo';
 import { useQuery } from '@tanstack/react-query';
 import { Host, Column, Text, Button } from '@expo/ui';
 import { apiFetch } from '@/api/client';
+import { withRequestTimeout } from '@/lib/request-timeout';
 import { AccountDeletionForm } from './account-deletion-form';
 import { matchesDeletionConfirmation } from '@/lib/auth/account-deletion';
 import {
@@ -29,8 +30,10 @@ export default function AccountDeletionScreen() {
   const preview = useQuery({
     queryKey: ['account-deletion', clerkId],
     retry: false,
-    queryFn: async () => {
-      const response = await apiFetch('/api/account/deletion');
+    queryFn: async ({ signal }) => {
+      const response = await withRequestTimeout(signal, (signal) =>
+        apiFetch('/api/account/deletion', { signal }),
+      );
       if (!response.ok)
         throw new Error(
           'Could not load your account. Check your connection and retry.',
@@ -128,10 +131,15 @@ export default function AccountDeletionScreen() {
               await saveDeletionMarker({ ...account, pending: true });
               let response: Response;
               try {
-                response = await apiFetch('/api/account/deletion', {
-                  method: 'POST',
-                  body: JSON.stringify({ confirmation }),
-                });
+                response = await withRequestTimeout(
+                  new AbortController().signal,
+                  (signal) =>
+                    apiFetch('/api/account/deletion', {
+                      method: 'POST',
+                      body: JSON.stringify({ confirmation }),
+                      signal,
+                    }),
+                );
               } catch {
                 beginLocalAccountDeletion({ ...account, pending: true });
                 return;

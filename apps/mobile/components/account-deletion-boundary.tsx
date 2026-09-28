@@ -7,6 +7,7 @@ import {
   finishAccountDeletion,
 } from '@/lib/auth/account-deletion';
 import { getApiUrl } from '@/api/client';
+import { withRequestTimeout } from '@/lib/request-timeout';
 import {
   useAccountDeletion,
   loadDeletionMarker,
@@ -62,11 +63,16 @@ export function AccountDeletionBoundary({
           return;
         }
         // ApiProvider stays unmounted during recovery. Use this session directly.
-        const response = await fetch(`${getApiUrl()}/api/account/deletion`, {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: 'no-store',
-          signal: AbortSignal.timeout(15_000),
-        });
+        const response = await withRequestTimeout(
+          new AbortController().signal,
+          (signal) =>
+            fetch(`${getApiUrl()}/api/account/deletion`, {
+              headers: { Authorization: `Bearer ${token}` },
+              cache: 'no-store',
+              signal,
+            }),
+          15_000,
+        );
         const outcome = deletionRecovery(response.status);
         if (outcome === 'not-accepted') {
           await forgetDeletionMarker();
