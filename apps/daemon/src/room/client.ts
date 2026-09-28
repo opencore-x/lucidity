@@ -281,8 +281,9 @@ export async function dispatchRequest(
     return;
   }
   const req = parsed.data;
-  const send = (frame: unknown) => sendFrame(req.kind === 'ask' && req.projectPlan
-    ? { ...(frame as Record<string, unknown>), purpose: 'project-plan' } : frame);
+  const structured = req.kind === 'ask' && (req.dayPlan ? 'day-plan' : req.projectPlan ? 'project-plan' : undefined);
+  const send = (frame: unknown) => sendFrame(structured
+    ? { ...(frame as Record<string, unknown>), purpose: structured } : frame);
   if (req.kind === 'voice-capture' || req.kind === 'voice-capture-status') {
     try {
       if (!deps.captures)
@@ -351,7 +352,7 @@ export async function dispatchRequest(
   ) {
     let provider: AgentProvider | undefined;
     try {
-      provider =
+      provider = req.kind === 'ask' && req.dayPlan ? deps.runtime().defaults.code :
         'resume' in req && req.resume
           ? decodeSession(req.resume).provider
           : 'provider' in req
@@ -369,7 +370,7 @@ export async function dispatchRequest(
     const availability = computerAvailability(
       { type: 'presence', daemonConnected: true, runtime: deps.runtime() },
       'online',
-      req.kind,
+      req.kind === 'ask' && req.dayPlan ? 'day-plan' : req.kind,
       provider,
     );
     if (!availability.canSend) {
@@ -614,13 +615,14 @@ export async function dispatchRequest(
     if (req.kind === 'ask') {
       await onLane('room:ask', async () => {
         const base = {
-          ...(req.projectPlan ? { user: { name: '' } } : await askContext(req.prompt)),
+          ...(structured ? { user: { name: '' } } : await askContext(req.prompt)),
           prompt:
-            req.handoff && !req.resume
+            req.handoff && !req.resume && !structured
               ? handoffPrompt(req.prompt, req.handoff, { coding: false })
               : req.prompt,
           provider: req.resume ? undefined : req.provider,
           projectPlan: req.projectPlan,
+          dayPlan: req.dayPlan,
           images: req.images,
           requestId: req.id,
           onApproval: deps.controls
@@ -641,7 +643,7 @@ export async function dispatchRequest(
           // attempt with a first-output deadline. Yields nothing in time → retry once
           // fresh so the turn still lands and a new session id is captured. A user
           // cancel (`signal.aborted`) must not retry. Mirrors runCodeTurn.
-          const resumed = req.resume && !req.projectPlan
+          const resumed = req.resume && !structured
             ? await consumeResumed(
                 (sig) =>
                   harness.askStream({
@@ -669,7 +671,7 @@ export async function dispatchRequest(
               onEvent(ev);
           }
         } else {
-          const reply = await harness.ask({ ...base, resume: req.projectPlan ? undefined : req.resume });
+          const reply = await harness.ask({ ...base, resume: structured ? undefined : req.resume });
           send({
             requestId: req.id,
             kind: 'ask',

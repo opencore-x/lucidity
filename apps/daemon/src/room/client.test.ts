@@ -1277,3 +1277,16 @@ test('command discovery returns the selected provider catalog and surfaces failu
     message: 'Command discovery timed out.',
   });
 });
+
+test('daily planning is isolated from chat context, resume and handoff', async () => {
+  const dayPlan = { phase: 'extract', projects: [] };
+  let received: any;
+  const { deps, sent } = harness({ askStream: (input) => { received = input; return streamOf([{ type: 'done', text: '{"actions":[],"questions":[]}' }]); } });
+  deps.askContext = async () => { throw new Error('Must not read personal context'); };
+  await dispatchRequest(JSON.stringify({ kind: 'ask', id: rid(997), prompt: 'Clean my room', stream: true, dayPlan,
+    resume: 'private-chat', handoff: { from: 'codex', transcript: 'Private chat' } }), deps);
+  assert.equal(received.resume, undefined);
+  assert.equal(received.prompt, 'Clean my room');
+  assert.deepEqual(received.dayPlan, dayPlan);
+  assert.ok(sent.every((frame) => (frame as { purpose?: string }).purpose === 'day-plan'));
+});

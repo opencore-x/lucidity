@@ -40,6 +40,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
     features: [
       'ask',
       'project-plan',
+      'day-plan',
       'briefing',
       'journal',
       'repos',

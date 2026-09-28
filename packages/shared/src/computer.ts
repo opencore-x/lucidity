@@ -52,6 +52,7 @@ export type ComputerFeature =
   | 'turn-queue'
   | 'provider-handoff'
   | 'queue-control'
+  | 'day-plan'
   | 'ask'
   | 'code'
   | 'conduct'
@@ -93,6 +94,7 @@ export type Availability = {
 };
 export const INFERENCE_FEATURES = new Set<string>([
   'ask',
+  'day-plan',
   'code',
   'conduct',
   'briefing',
