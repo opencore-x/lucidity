@@ -39,6 +39,18 @@ describe('thinking-model day planning', { skip: !hasDb && 'set TEST_DATABASE_URL
     assert.equal(response.body.suggestions[0].task.id, target.id);
     assert.equal(response.body.suggestions[0].title, 'Test modules');
   });
+  test('an older exact title is ranked before a busy project’s recent tasks', async () => {
+    const project = (await alice('POST', '/api/projects', { name: 'Jaquar', key: 'JAQ' })).body;
+    const target = (await alice('POST', '/api/tasks', { title: 'Verify tenant isolation', projectId: project.id })).body;
+    const { db } = await import('../lib/db.js'); const { sql } = await import('@lucidity/db');
+    await db.execute(sql`INSERT INTO tasks (id, user_id, project_id, title, updated_at)
+      SELECT gen_random_uuid(), ${ALICE.id}::uuid, ${project.id}::uuid, 'Unrelated maintenance ' || n, now() + interval '1 minute'
+      FROM generate_series(1, 205) n`);
+    const text = 'Verify tenant isolation in Jaquar';
+    const result = await alice('POST', '/api/day-plans/candidates', { text, extraction: { actions: [action(text, project.id)], questions: [] } });
+    assert.equal(result.status, 200);
+    assert.equal(result.body.candidates[0].tasks[0].id, target.id);
+  });
   test('private projects/tasks never reach context, candidates or a forged review', async () => {
     const privateProject = (await bob('POST', '/api/projects', { name: 'Secret', key: 'SEC' })).body;
     const privateTask = (await bob('POST', '/api/tasks', { title: 'Clean my room', projectId: privateProject.id })).body;
