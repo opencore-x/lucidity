@@ -121,6 +121,44 @@ final class DayPlanningUITests: XCTestCase {
     XCTAssertTrue(app.buttons["Talk through your day"].waitForExistence(timeout: 10))
   }
 
+  func test04ReviewFailureStaysBesideAction() async throws {
+    try await preview("clear-plan")
+    let app = launch()
+    XCTAssertTrue(app.buttons["I’d rather type"].waitForExistence(timeout: 45))
+    tap(app, "I’d rather type")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    if app.buttons["Continue"].exists { app.buttons["Continue"].tap() }
+    let field = app.descendants(matching: .any).matching(identifier: "Today I want to…").firstMatch
+    let words = "Review the beta notes\nCall Nitin before lunch\nRead the design feedback\nPlan tomorrow\nWrite the release checklist"
+    field.typeText(words)
+    try await preview("interpretation/unavailable")
+    tap(app, "Review my plan")
+    let error = app.staticTexts.matching(identifier: "Speech review is unavailable right now. Your words are kept; you can add tasks manually.").firstMatch
+    XCTAssertTrue(error.waitForExistence(timeout: 10))
+    XCTAssertGreaterThanOrEqual(error.frame.minY, app.navigationBars.firstMatch.frame.maxY)
+    XCTAssertLessThanOrEqual(error.frame.maxY, app.buttons["Review my plan"].frame.minY)
+    XCTAssertLessThan(app.buttons["Review my plan"].frame.minY - error.frame.maxY, 60)
+    XCTAssertEqual(field.value as? String, words)
+    XCTAssertTrue(app.buttons["Choose tasks"].isHittable)
+    capture(app, "review-unavailable-visible")
+    try await preview("interpretation/available")
+    tap(app, "Review my plan")
+    XCTAssertTrue(app.staticTexts["Does this\nfeel right?"].waitForExistence(timeout: 10))
+    tap(app, "Plan options")
+    tap(app, "Discard draft")
+    XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
+    try await Task.sleep(for: .milliseconds(500))
+    app.alerts.buttons["Discard draft"].tap()
+    XCTAssertTrue(app.buttons["Talk through your day"].waitForExistence(timeout: 10))
+  }
+
+  private func preview(_ path: String) async throws {
+    var request = URLRequest(url: URL(string: "http://127.0.0.1:3121/__preview/" + path)!)
+    request.httpMethod = "POST"
+    let (_, response) = try await URLSession.shared.data(for: request)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+  }
+
   private func launch() -> XCUIApplication {
     let app = XCUIApplication(bundleIdentifier: "com.lucidity.app")
     // Xcode 26 waits forever for the floating bar's animation-idle notification.

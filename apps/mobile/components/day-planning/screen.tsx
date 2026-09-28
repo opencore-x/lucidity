@@ -217,6 +217,9 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
   const captureVisible = editing && draft?.stage === 'capture' && !picker;
   const footerVisible = saveVisible || captureVisible;
   const message = local.error ?? error ?? query.error?.message;
+  const errorNotice = message ? <View accessibilityRole="alert" accessibilityLiveRegion="polite">
+    <PlanningText size={14}>{friendlyPlanningError(message, !!draft)}</PlanningText>
+  </View> : null;
   const displayDate = new Date(`${date}T12:00:00`).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
   if (query.error instanceof PlanningUnavailableError && legacyFallback) return legacyFallback;
 
@@ -258,7 +261,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
           <PlanningButton label="Try again" onPress={() => { if (!local.loaded) onRetryStorage(); else void query.refetch(); }} />
         </> : <><ActivityIndicator /><PlanningText muted>Opening your day…</PlanningText></>}
       </View> : <>
-        {!!message && <View accessibilityRole="alert" style={{ gap: 6 }}><PlanningText size={14} muted>{friendlyPlanningError(message, !!draft)}</PlanningText></View>}
+        {!footerVisible && errorNotice}
         {!editing && !plan && !historical && <PlanningWelcome date={displayDate} hasDraft={!!draft}
           onSpeak={() => start('voice')} onType={() => start('type')} onResume={() => setPaused(false)} />}
         {!editing && !plan && historical && <PlanningText muted>No saved plan for this day.</PlanningText>}
@@ -299,8 +302,9 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
         </Pressable>
       </View>}
     </ScrollView>
-    {footerVisible && draft && <View style={{ paddingHorizontal: 28, paddingTop: 12, paddingBottom: keyboardVisible ? 16 : reserve + 20,
+    {footerVisible && draft && <View style={{ gap: 12, paddingHorizontal: 28, paddingTop: 12, paddingBottom: keyboardVisible ? 16 : reserve + 20,
       maxWidth: 640, width: '100%', alignSelf: 'center' }}>
+      {errorNotice}
       {saveVisible && <PlanningButton label={query.save.isPending ? 'Saving your day…' : draft.pendingSave ? 'Retry saving my day' : 'Save my day'}
             disabled={query.save.isPending || draft.unresolved.length > 0 || draft.items.some((item) => item.input.kind === 'new' && !item.input.title.trim())}
             onPress={() => void save()} />}

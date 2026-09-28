@@ -30,12 +30,18 @@ app.get('/__preview/font/:weight', (c) => {
  return new Response(readFileSync(requireFromMobile.resolve('@expo-google-fonts/dm-sans/' + font)), {headers:{'Content-Type':'font/ttf'}});
 });
 let offline = false;
+let interpretationUnavailable = false;
 app.post('/__preview/clear-plan', async (c) => {
   await db.execute(sql`DELETE FROM day_plans WHERE user_id = ${ALICE.id}`);
   offline = false;
+  interpretationUnavailable = false;
   return c.json({ cleared: true });
 });
 app.post('/__preview/network/:state', (c) => { offline = c.req.param('state') === 'offline'; return c.json({ offline }); });
+app.post('/__preview/interpretation/:state', (c) => {
+  interpretationUnavailable = c.req.param('state') === 'unavailable';
+  return c.json({ interpretationUnavailable });
+});
 const alice = as(app, ALICE);
 const project = (await alice('POST', '/api/projects', { name: 'Lucidity', key: 'LUC' })).body;
 await db.execute(sql`UPDATE projects SET next_task_number = 37 WHERE id = ${project.id}`);
@@ -44,5 +50,7 @@ await alice('POST', '/api/tasks', { title: 'Review Jaquar changes' });
 await db.execute(sql`INSERT INTO feature_grants(id, user_id, feature, source, monthly_limit, reason) VALUES (${uuidv7()}, ${ALICE.id}, 'smart_capture', 'complimentary', 100, 'native UI fixture')`);
 serve({ fetch: (request) => offline && new URL(request.url).pathname.startsWith('/api/day-plans')
   ? new Response(JSON.stringify({error:'Preview API is offline.'}), {status:503, headers:{'Content-Type':'application/json'}})
-  : app.fetch(request), port: 3121, hostname: '127.0.0.1' });
+  : interpretationUnavailable && new URL(request.url).pathname === '/api/day-plans/interpret'
+    ? new Response(JSON.stringify({error:'Speech review is unavailable right now. Your words are kept; you can add tasks manually.'}), {status:503, headers:{'Content-Type':'application/json'}})
+    : app.fetch(request), port: 3121, hostname: '127.0.0.1' });
 console.log('Synthetic planning API on 127.0.0.1:3121');
