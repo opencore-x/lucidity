@@ -23,6 +23,7 @@ export function createDayPlanDraftRouter(options: { client?: DecisionClient } = 
     const user = await getCurrentUser(c);
     const parsed = InterpretDayPlanSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'Use up to 4,000 characters, or add tasks manually.' }, 400);
+    if (!options.client) return c.json({ error: 'Update Lucidity to review your day with the thinking model on your computer.' }, 410);
     const config = smartCaptureConfig();
     if (!config.enabled && !options.client) return c.json({ error: 'Speech review is unavailable right now. Your words are kept; you can add tasks manually.' }, 503);
     const grant = await db.execute(sql`SELECT 1 FROM feature_grants g WHERE capture_grant_matches(g.id, ${user.id}::uuid, NULL) LIMIT 1`);

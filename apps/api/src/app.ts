@@ -1,3 +1,4 @@
+import dayPlanningRouter from './routes/dayPlanning.js';
 import { createNodeWebSocket } from '@hono/node-ws';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
@@ -121,6 +122,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/api/requests', requestRouter);
   app.route('/api/notifications', notificationRouter);
   app.route('/api/standup', standupRouter);
+  app.route('/api/day-plans', dayPlanningRouter);
   app.route('/api/day-plans', createDayPlanDraftRouter({ client: options.planningClient }));
   app.route('/api/day-plans', dayPlanRouter);
   app.route('/api/github', githubRouter);
