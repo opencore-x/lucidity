@@ -4,7 +4,7 @@ Work for Lucidity #8, begun 27 September 2026. The saved HTML exploration is in
 `.claude/design/day-planning/`; it is a reference for composition, not app styling.
 See [native UI references](design-references/lucidity-ui.md).
 
-Current checkpoint: mobile 0.6.0 is published to both beta platforms. The subsequent navigation correction restores Dashboard as the landing page and puts planning behind Today, with the old task list in its footer. See the latest entry below and the [release receipt](mobile-release-2026-09-28.md). Earlier entries retain their original testing history.
+Current checkpoint: mobile 0.6.1 is merged and published to both beta platforms. Dashboard is the landing page; Today opens planning, with the old task list in its footer. See the latest entry below and the [release receipt](mobile-release-2026-09-28.md). Earlier entries retain their original testing history.
 
 ## Agreed direction
 
@@ -235,3 +235,5 @@ The Mac now runs the verified daemon 0.7.0 package from its global npm installat
 Dashboard remains the app's landing page. Its Today icon, card action and existing Today shortcuts now open planning. The footer opens the previous task list as “Due today”, including overdue and this-week filters. Both Dashboard and Tasks stacks have their own due-list route so Back stays in the originating stack. The Today destination remains selected while viewing due tasks or a previous plan. An API without planning support falls back to the due-task list.
 
 All 383 mobile tests, mobile types and the normal Android bundle pass. Focused lint has no errors and one existing Dashboard hook warning. The native iOS scenario passes Dashboard launch, Today, Due today, Back, the Deck shortcut, review, save retry, completion and cold reopening. Android manually passes Dashboard, Today, Due today, Back and returning to Dashboard. These checks use synthetic tasks, speech and model responses on iPhone 14 Pro / iOS 26.5 and Medium Phone / Android 16 API 36.1. The preview's project lookup was corrected in a separate commit because its generated project key is not the fixture's formerly hard-coded value.
+
+[PR #411](https://github.com/opencore-x/lucidity/pull/411) merged the correction with all four commits preserved. Compatible mobile 0.6.1 beta updates are published for Android and iOS from clean merge `a655fb98`; actual manifests and downloaded bundle hashes pass. Physical update activation remains unverified. Screenshots are retained in the UI gallery. The dedicated native test devices and fixture servers are stopped; the phone's regular local preview remains available.

@@ -1,5 +1,9 @@
 # Mobile tasks: session handoff
 
+## Current release, 28 September 2026
+
+Mobile 0.6.1 is published to both beta platforms and daemon 0.7.0 is public on npm. Dashboard remains the landing page; Today opens daily planning. The API includes the planning migrations and diagnostics. See the [28 September release receipt](mobile-release-2026-09-28.md) and [remaining session work](task-foundations-worklog.md) before repeating builds or treating the older checkpoints below as current. Physical handoff acceptance and fully closed-app reminder delivery remain pending.
+
 ## Cloud release — 21 September 2026
 
 PR #353 and its included Automations PR #351 are merged. Release source is
