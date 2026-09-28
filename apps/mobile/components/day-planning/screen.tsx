@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { ActivityIndicator, Alert, BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
-import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronRight } from 'lucide-react-native';
 import { HeaderGlassButton } from '@/components/native/HeaderGlassButton';
@@ -29,7 +29,7 @@ import { PlanningSaved } from './saved-plan';
 import { PlanningTaskPicker } from './task-picker';
 import type { PlanningFieldHandle } from './field';
 
-export function DayPlanningScreen({ legacyFallback }: { legacyFallback?: React.ReactNode }) {
+export function DayPlanningScreen({ legacyFallback, dueTasksHref = '/(tabs)/(dashboard)/due-today' }: { legacyFallback?: React.ReactNode; dueTasksHref?: Href }) {
   const day = usePlanningDay();
   const { userId } = useAuth();
   const params = useLocalSearchParams<{ date?: string }>();
@@ -40,12 +40,12 @@ export function DayPlanningScreen({ legacyFallback }: { legacyFallback?: React.R
   const date = PlanDateSchema.safeParse(params.date).success ? params.date! : pinnedDay.date;
   if (!userId) return null;
   return <PlanningSession key={`${getApiUrl()}:${userId}:${date}:${attempt}`} date={date} timeZone={pinnedDay.timeZone}
-    owner={userId} historical={date !== day.date && !draftDay} legacyFallback={legacyFallback}
+    owner={userId} historical={date !== day.date && !draftDay} legacyFallback={legacyFallback} dueTasksHref={dueTasksHref}
     onEditing={onEditing} onRetryStorage={() => setAttempt((value) => value + 1)} />;
 }
 
-function PlanningSession({ date, timeZone, owner, historical, legacyFallback, onEditing, onRetryStorage }: {
-  date: string; timeZone: string; owner: string; historical: boolean; legacyFallback?: React.ReactNode;
+function PlanningSession({ date, timeZone, owner, historical, legacyFallback, dueTasksHref, onEditing, onRetryStorage }: {
+  date: string; timeZone: string; owner: string; historical: boolean; legacyFallback?: React.ReactNode; dueTasksHref: Href;
   onEditing: (editing: boolean) => void; onRetryStorage: () => void;
 }) {
   const router = useRouter();
@@ -325,9 +325,9 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
         </>}
       </>}
       {!editing && <View style={{ marginTop: plan ? 12 : 4, borderTopWidth: 0.5, borderColor: colors.border }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Today’s tasks" onPress={() => router.push('/(tabs)/(dashboard)/today')}
+        <Pressable accessibilityRole="button" accessibilityLabel="Due today" onPress={() => router.push(dueTasksHref)}
           style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 52, gap: 12 }}>
-          <PlanningText size={13} muted style={{ flex: 1 }}>Just need your tasks? Open Today</PlanningText><ChevronRight size={16} color={colors.mutedForeground} />
+          <PlanningText size={13} muted style={{ flex: 1 }}>View due and overdue tasks</PlanningText><ChevronRight size={16} color={colors.mutedForeground} />
         </Pressable>
       </View>}
     </ScrollView>

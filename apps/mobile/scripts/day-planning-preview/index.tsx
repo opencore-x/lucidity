@@ -12,6 +12,8 @@ import { createBottomTabNavigator } from 'expo-router/build/react-navigation/bot
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DayPlanningScreen } from '../../components/day-planning/screen';
 import TodayScreen from '../../app/(tabs)/(dashboard)/today';
+import DueTasksScreen from '../../app/(tabs)/(dashboard)/due-today';
+import DashboardScreen from '../../app/(tabs)/(dashboard)/index';
 import DeckScreen from '../../app/(tabs)/(dashboard)/deck';
 import { GlobalTaskSheet } from '../../components/TaskSheet/GlobalTaskSheet';
 import { LucidTabBar } from '../../components/tabbar/LucidTabBar';
@@ -29,9 +31,10 @@ const Stack = createNativeStackNavigator();
 const Tabs = createBottomTabNavigator();
 function Dashboard() {
   return <Stack.Navigator screenOptions={LARGE_TITLE_SCREEN_OPTIONS}>
-    <Stack.Screen name="index" component={DayPlanningScreen} />
+    <Stack.Screen name="index" component={DashboardScreen} />
     <Stack.Screen name="plan" component={DayPlanningScreen} />
     <Stack.Screen name="today" component={TodayScreen} />
+    <Stack.Screen name="due-today" component={DueTasksScreen} />
     <Stack.Screen name="deck" component={DeckScreen} />
   </Stack.Navigator>;
 }
