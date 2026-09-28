@@ -41,7 +41,7 @@ export type DayPlanningCandidate = z.infer<typeof DayPlanningCandidateSchema>;
 export type DayPlanningReview = z.infer<typeof DayPlanningReviewSchema>;
 
 export const dayPlanningOutputSchema = (phase: DayPlanningContext['phase']) =>
-  z.toJSONSchema(phase === 'extract' ? DayPlanningExtractionSchema : DayPlanningMatchesSchema);
+  z.toJSONSchema(phase === 'extract' ? DayPlanningExtractionSchema : DayPlanningMatchesSchema, { target: 'draft-7' });
 
 const normalized = (value: string) => value.toLowerCase().replace(/\s+/g, ' ').trim();
 export function validateDayPlanningExtraction(text: string, result: DayPlanningExtraction, projects: DayPlanningProject[]) {

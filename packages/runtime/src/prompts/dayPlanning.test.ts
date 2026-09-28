@@ -27,7 +27,7 @@ test('whole-transcript planning uses only the dedicated thinking executor and pr
   assert.equal(JSON.parse(sent!.userPrompt).transcript, transcript);
   assert.equal(sent?.effort, 'high');
   assert.equal(sent?.noTools, true);
-  assert.ok(sent?.outputSchema);
+  assert.equal(sent?.outputSchema?.$schema, 'http://json-schema.org/draft-07/schema#');
   for (const key of ['resume', 'mcp', 'cwd', 'permissionMode', 'images', 'model'] as const) assert.equal(sent?.[key], undefined);
   assert.doesNotMatch(sent!.systemPrompt!, /private memory|secret/);
   assert.equal((events.at(-1) as { sessionId?: string }).sessionId, undefined);
