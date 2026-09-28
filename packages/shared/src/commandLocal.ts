@@ -37,6 +37,8 @@ export type LocalCommandStep = Extract<CommandExecutableStep, { kind: 'navigate'
  */
 const ALIASES: Record<CommandDestination, readonly string[]> = {
   dash: ['home', 'go home', 'main'],
+  plan: ['daily plan', 'day plan', 'plan my day'],
+  deck: ['my deck'],
   search: ['task list', 'search'],
   today: ['todays tasks', 'tasks for today', 'whats due today'],
   inbox: [],

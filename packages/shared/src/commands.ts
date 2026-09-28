@@ -15,6 +15,8 @@ import { RecurringReminderSchema } from './recurrence.js';
  */
 export const COMMAND_DESTINATIONS = [
   { key: 'dash', label: 'Dashboard', description: 'The Dashboard or home screen' },
+  { key: 'plan', label: 'My day', description: 'Plan the day and review its chosen tasks and main focus' },
+  { key: 'deck', label: 'Deck', description: 'The cards for habits, projects and daily summaries' },
   { key: 'search', label: 'Tasks', description: 'The Tasks tab: recent tasks, search and quick capture' },
   { key: 'today', label: 'Today', description: 'Today: tasks due today and overdue' },
   { key: 'inbox', label: 'Inbox', description: 'The Inbox: tasks not filed in any project' },
