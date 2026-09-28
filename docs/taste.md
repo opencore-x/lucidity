@@ -111,3 +111,7 @@ that run unless the owner asks to remember it across future work.
 The first native interpretation was rejected. For this feature, follow the selected HTML composition closely and replace green with the app's black/white light and dark palette. Keep the reference's proportions, hierarchy, spacing and action placement wherever native Expo UI permits. Merely retaining the heading and microphone while rearranging the rest is insufficient. Review complete flows in the simulator, including the navigation and keyboard, rather than approving a standalone opening screenshot.
 
 Keep the existing Dashboard as the app's landing page. The Today icon opens daily planning; the previous due-date task list stays accessible from a quiet footer link on that page. Planning must not replace the Dashboard.
+
+## Today greeting correction, 29 September 2026
+
+Confirmed: remove the personal time-of-day greeting from Today. Keep the date and “What matters today?” question. Use a subtle content transition between planning steps.
