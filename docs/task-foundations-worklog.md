@@ -4,11 +4,15 @@ Started 26 September 2026. This is the durable handoff for the long-running
 `lucidity-reminders-calendar` workspace. Keep it current at implementation
 checkpoints; verify live Lucidity tasks before changing their status.
 
-Latest rollout: the foundations, recurrence, Quick actions and Firebase PRs are merged with their individual commits preserved. The API is migrated, iOS 0.5.0 is published on beta, and Android 0.5.0 (1199) was submitted successfully to Play internal testing. Physical iPhone delivery and the exact-occurrence tap are logged; fully closed-app confirmation remains pending and production sending stays off. See [the 27 September release receipt](mobile-release-2026-09-27.md) before repeating any build, upload or migration.
+Latest rollout, 28 September: the foundations, recurrence, Quick actions, Firebase and daily-planning work is merged with focused commits preserved. Mobile 0.6.1 is published to both beta platforms, and daemon 0.7.0 is public on npm and running on the Mac. Dashboard is restored as the landing page; Today opens planning, with a footer link to the old due-date list. The API includes planning migrations and diagnostics. See [the current release receipt](mobile-release-2026-09-28.md) before repeating any build, upload or migration.
 
-The follow-up #395 activation is tracked in [the handoff trial checkpoint](fast-agent-trial.md#paired-device-rollout-checkpoint-27-september-0339-ist): latest-main phone JavaScript is loaded, the daemon is rebuilt and restarted, and the API diagnostics are live. The phone locked before the trial toggle and physical handoff/follow-up/Stop checks; an unlock request is pending. Release defaults remain off.
+The GitHub organization remains **opencore-x**. The preferred replacement names are unavailable; renaming is not pending work.
 
-Daemon 0.6.0 is now public on npm, with registry integrity and clean installation verified. The Mac runs that published package, including the rebuilt speech helper; configuration, computer identity and all ten jobs are preserved. The archive and evidence are recorded in the [release receipt](mobile-release-2026-09-27.md). The mobile beta releases already include #395 and need no duplicate upload. Physical handoff acceptance is still pending after the phone locked again.
+The three partial items still need these steps:
+
+- CI/deploy savings: make mobile releases explicit and stop occupying GitHub runners while EAS builds; select affected Lucidity packages before re-enabling general CI. Jaquar job selection/cancellation and Invoicing local PostgreSQL/selective database checks remain audit proposals. Cross-platform npm checks are already release-only and Render already skips documentation/mobile-only source changes. The self-hosted runner is deferred until the SSD upgrade. GitHub billing still blocked the latest release matrix before it could run.
+- Automatic handoff: verify the saved Voice trial toggle on the paired phone, then a live automatic handoff, follow-up, Stop and correlated diagnostic events. The API/daemon/mobile implementation is deployed and automated checks pass; the physical sequence and subsequent trial observation remain unverified. Release defaults remain off. See the [trial checkpoint](fast-agent-trial.md#paired-device-rollout-checkpoint-27-september-0339-ist).
+- Closed-app reminders: repeat iPhone delivery after explicitly swiping the app away, verify its tap opens the correct dated occurrence, and verify physical Android delivery. The successful iPhone background delivery is recorded in the [27 September receipt](mobile-release-2026-09-27.md), but does not prove the fully closed state. Production server reminder sending remains disabled pending acceptance.
 
 ## Owner's order and scope
 
