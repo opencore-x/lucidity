@@ -34,6 +34,16 @@ test('cancellation after thinking never publishes or reviews a partial result', 
   await assert.rejects(interpretDailyPlan(text, deps, controller.signal), /stopped/);
   assert.deepEqual(calls, ['context']);
 });
+test('a stalled server request times out before invoking the model', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { deps, calls } = fixture({ context: (signal) => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })));
+  }) });
+  const pending = interpretDailyPlan(text, deps, new AbortController().signal);
+  t.mock.timers.tick(20_000);
+  await assert.rejects(pending, /server took too long.*words are saved/);
+  assert.deepEqual(calls, []);
+});
 test('offline, malformed model output and server validation failures remain errors', async () => {
   for (const overrides of [
     { check() { throw new Error('Computer offline'); } },
