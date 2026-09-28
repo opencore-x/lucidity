@@ -32,7 +32,8 @@ export function findDestination(
   activeName: string | undefined,
   list: readonly TabDestination[]
 ): number {
-  const byPath = list.findIndex((d) => d.href === pathname);
+  const destinationPath = pathname === '/due-today' || pathname === '/plan' ? '/today' : pathname;
+  const byPath = list.findIndex((d) => d.href === destinationPath);
   if (byPath >= 0) return byPath;
 
   // Only reached for the destinations whose path is bare `/`, where the route name is the one

@@ -1,3 +1,6 @@
-/** Today, pushed inside the Tasks stack rather than jumping to the Dashboard's copy.
- *  See `projects.tsx` next to this for why the shortcut row needs its own routes. */
-export { default } from '../(dashboard)/today';
+import { DayPlanningScreen } from '@/components/day-planning/screen';
+import DueTasksScreen from './due-today';
+
+export default function TodayScreen() {
+  return <DayPlanningScreen dueTasksHref="/(tabs)/(search)/due-today" legacyFallback={<DueTasksScreen />} />;
+}

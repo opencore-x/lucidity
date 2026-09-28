@@ -1,7 +1,7 @@
 # Native daily planning preview
 
 Uses the real planning screen, native Expo UI controls, floating tab bar, native
-stack, Today, Deck, task sheet, SQLite drafts, API routes and PostgreSQL migrations.
+stack, Dashboard, Today planning, Due today, Deck, task sheet, SQLite drafts, API routes and PostgreSQL migrations.
 Authentication, speech recognition, AI responses, notifications and unrelated
 navigation destinations are fixtures. No paid provider calls.
 The model fixture replaces `day-plan-thinking`; extraction and matching responses still pass through the real `/context`, `/candidates` and `/review` routes. It is for native interaction checks, not assessing free-form model quality.
@@ -58,7 +58,7 @@ xcodebuild test \
 
 Run the full suite against a freshly started fixture database and no saved draft
 in this simulator's app. The first test creates the plan used by the second.
-Tests cover native navigation to Today and Deck, closing/resuming a draft, the
+Tests start on Dashboard, open planning through its Today icon, and cover the Due today footer and return from Deck, closing/resuming a draft, the
 separate task picker, immediate recording state, existing-task linking, focus,
 lost-save retry, completion/undo, reopening, fast native typing, SQLite recovery
 while the API is unavailable, and opening the real task sheet. The test runner

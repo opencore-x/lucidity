@@ -4,11 +4,11 @@ Work for Lucidity #8, begun 27 September 2026. The saved HTML exploration is in
 `.claude/design/day-planning/`; it is a reference for composition, not app styling.
 See [native UI references](design-references/lucidity-ui.md).
 
-Current checkpoint: the phone review was accepted on 28 September, the implementation is merged, and mobile 0.6.0 is published to both beta platforms. See the [release receipt](mobile-release-2026-09-28.md). The dated entries below retain the earlier testing history.
+Current checkpoint: mobile 0.6.0 is published to both beta platforms. The subsequent navigation correction restores Dashboard as the landing page and puts planning behind Today, with the old task list in its footer. See the latest entry below and the [release receipt](mobile-release-2026-09-28.md). Earlier entries retain their original testing history.
 
 ## Agreed direction
 
-- Open on a quiet greeting and a bold “What matters today?” before the task list.
+- Keep Dashboard as the app's landing page. Today opens a quiet greeting and a bold “What matters today?”, with the previous due-date list available through a footer link.
 - Use option 2's composition with option 1's full-width microphone action and a
   secondary typing action. Adapt to Lucidity's DM Sans, semantic colours and Expo
   UI controls, including native glass on iOS.
@@ -33,7 +33,7 @@ Current checkpoint: the phone review was accepted on 28 September, the implement
 4. Verify types, lint, focused functional tests and native layouts. Save useful
    synthetic screenshots with platform and state metadata.
 
-## Implemented locally (28 September)
+## Initial implementation (28 September, navigation superseded below)
 
 The welcome, speech/text capture, reviewed task links, main focus, manual picker,
 saved plan, completion and previous-plan carryover are implemented. The home route
@@ -72,7 +72,7 @@ use real controls, routes and storage with **synthetic speech and AI responses**
 They do not verify hardware dictation or the live model. Screenshots and their
 provenance are in the [UI reference gallery](design-references/lucidity-ui.md).
 
-## Rollout and remaining acceptance
+## Initial rollout and remaining acceptance (historical)
 
 The phone preview now reads this workspace's local API on 192.168.1.6:3001 and
 gets JavaScript from Metro on 8098. This was explicitly selected on 28 September:
@@ -229,3 +229,9 @@ The real phone flow was subsequently confirmed working. [PR #407](https://github
 Render applied migrations 0056 and 0057 and deployed the planning API. Authenticated context, plan, candidate and review requests pass against the live service. Mobile 0.6.0 reached Android beta first, then iOS beta, using their existing compatible native runtimes. Publication, routing and downloaded bundle hashes are verified; installation of these beta updates on physical devices is still unverified. Exact update IDs and validation limits are in the release receipt.
 
 The Mac now runs the verified daemon 0.7.0 package from its global npm installation, with its original configuration and ten jobs preserved. launchd and the CLI no longer depend on this workspace. The hosted relay advertises planning with both providers authenticated. Daemon 0.7.0 is now public on npm as `latest`, with registry integrity matching the prepared archive. Metro :8098 and API :3001 remain available for Lucidity Dev with the approved local task snapshot. Calendar integration, sync and time blocking remain deferred under the broader #8 planning work.
+
+## Dashboard and Today correction, 28 September
+
+Dashboard remains the app's landing page. Its Today icon, card action and existing Today shortcuts now open planning. The footer opens the previous task list as “Due today”, including overdue and this-week filters. Both Dashboard and Tasks stacks have their own due-list route so Back stays in the originating stack. The Today destination remains selected while viewing due tasks or a previous plan. An API without planning support falls back to the due-task list.
+
+All 383 mobile tests, mobile types and the normal Android bundle pass. Focused lint has no errors and one existing Dashboard hook warning. The native iOS scenario passes Dashboard launch, Today, Due today, Back, the Deck shortcut, review, save retry, completion and cold reopening. Android manually passes Dashboard, Today, Due today, Back and returning to Dashboard. These checks use synthetic tasks, speech and model responses on iPhone 14 Pro / iOS 26.5 and Medium Phone / Android 16 API 36.1. The preview's project lookup was corrected in a separate commit because its generated project key is not the fixture's formerly hard-coded value.

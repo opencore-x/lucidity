@@ -10,8 +10,8 @@ final class DayPlanningUITests: XCTestCase {
     tap(app, "Plan options")
     tap(app, "Light Mode")
     capture(app, "redesign-welcome-light")
-    tap(app, "Today’s tasks")
-    XCTAssertTrue(app.navigationBars["Today"].waitForExistence(timeout: 10))
+    tap(app, "Due today")
+    XCTAssertTrue(app.navigationBars["Due today"].waitForExistence(timeout: 10))
     capture(app, "redesign-today-light")
     app.navigationBars.buttons.element(boundBy: 0).tap()
     tap(app, "Plan options")
@@ -50,6 +50,7 @@ final class DayPlanningUITests: XCTestCase {
     capture(app, "redesign-saved-dark")
     app.terminate()
     app.launch()
+    openToday(app)
     XCTAssertTrue(app.staticTexts["Your day,\na little clearer."].waitForExistence(timeout: 30))
     XCTAssertTrue(app.buttons["Undo completion of Time blocking"].exists)
   }
@@ -76,6 +77,7 @@ final class DayPlanningUITests: XCTestCase {
     try await network("offline")
     app.terminate()
     app.launch()
+    openToday(app)
     XCTAssertTrue(title.waitForExistence(timeout: 30), "A saved draft must open even if the API is unavailable")
     XCTAssertEqual(title.value as? String, "Write release notes for the beta")
     capture(app, "redesign-offline-draft-dark")
@@ -196,6 +198,7 @@ final class DayPlanningUITests: XCTestCase {
     capture(app, "capture-cleared-typed-text")
     app.terminate()
     app.launch()
+    openToday(app)
     XCTAssertTrue(app.buttons["Speak"].waitForExistence(timeout: 30))
     XCTAssertFalse(app.buttons["Review my plan"].exists)
     XCTAssertTrue((field.value as? String ?? "").isEmpty || field.value as? String == "Today I want to…")
@@ -249,7 +252,15 @@ final class DayPlanningUITests: XCTestCase {
     }
     app.launchArguments = ["-RCT_jsLocation", "localhost:8097"]
     app.launch()
+    openToday(app)
     return app
+  }
+  private func openToday(_ app: XCUIApplication) {
+    let today = app.staticTexts["Today"].firstMatch
+    XCTAssertTrue(today.waitForExistence(timeout: 30), "Dashboard must open before planning")
+    for _ in 0..<6 { if today.isHittable { break }; app.swipeUp() }
+    XCTAssertTrue(today.isHittable)
+    today.tap()
   }
   private func network(_ state: String) async throws {
     var request = URLRequest(url: URL(string: "http://127.0.0.1:3121/__preview/network/" + state)!)

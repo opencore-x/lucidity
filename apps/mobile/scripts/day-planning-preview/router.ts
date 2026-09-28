@@ -18,7 +18,7 @@ export function useLocalSearchParams<T>() { return (useRoute().params ?? {}) as 
 const navigate = (target: string | { pathname: string; params?: object }) => {
   const path = typeof target === 'string' ? target : target.pathname;
   const name = path.split('/').filter(Boolean).pop() ?? 'index';
-  if (['today', 'deck', 'plan'].includes(name)) {
+  if (['today', 'due-today', 'deck', 'plan'].includes(name)) {
     const stack = navigationRef.getRootState().routes.find((route) => route.name === '(dashboard)')?.state;
     navigationRef.dispatch({ type: 'PUSH', target: stack?.key, payload: { name, params: typeof target === 'string' ? undefined : target.params } });
   }

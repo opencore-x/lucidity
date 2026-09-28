@@ -141,8 +141,7 @@ export default function DashboardScreen() {
     [openAutomations, needsAttention]
   );
 
-  // The Deck is now also opened from My day. Keep a visible way back while
-  // preserving Automations on the original dashboard fallback.
+  // The dashboard is also reachable through its Deck shortcut.
   const headerLeft = React.useCallback(() => canGoBack
     ? <HeaderGlassButton systemImage="chevron.left" accessibilityLabel="Back to my day" onPress={() => navigation.goBack()} />
     : automationsButton(), [canGoBack, navigation, automationsButton]);
