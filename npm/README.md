@@ -9,7 +9,7 @@ on your machine for scheduled briefings and interactive chat.
 Requires Node.js 22 or newer.
 
 ```sh
-npm install -g @opencorelabs/lucidity@0.6.0
+npm install -g @opencorelabs/lucidity@0.7.0
 lucidity setup
 ```
 
@@ -123,7 +123,7 @@ npm run verify:npm -- --local
 This builds the agent and its workspace dependencies, vendors the internal
 libraries as local file dependencies with a private Zod 3 copy for MCP, writes the publishable archive to `dist/npm/`, and verifies the CLI
 and MCP server from isolated global and local installations. Publish that
-archive with `npm publish dist/npm/opencorelabs-lucidity-0.6.0.tgz --access public`.
+archive with `npm publish dist/npm/opencorelabs-lucidity-0.7.0.tgz --access public`.
 The private workspace packages do not need separate npm publications.
 
 When the speech helper has been built, the archive includes its executable,
