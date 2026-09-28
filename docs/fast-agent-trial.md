@@ -10,7 +10,7 @@ Replies after a transfer stay with that agent while the pill is open. For exampl
 
 ## Enable and undo
 
-In Voice settings, enable **Automatic handoff trial**. Development builds default to on; release builds default to off. The choice is saved on that device. Turning it off restores the previous manual mode selector and its saved preference. There is no automatic expiry or account-wide rollout.
+In Voice settings, enable **Automatic handoff trial**. Development builds default to on; release builds default to off. The choice is saved on that device. Turning it off keeps the saved mode preference and requires an explicit transfer to Chat. The extra Chat icon beside Fast mode is removed in both settings; long-press the navigation button for direct Chat. There is no automatic expiry or account-wide rollout.
 
 The trial uses the conversation's current agent, otherwise the computer's Chat default. If that provider is unavailable and the other is ready, the next send uses the available provider without replaying an older failed request. A disconnected or unpaired computer leaves the request in the pill with an availability explanation; Retry becomes available when it can send. Closing the pill discards that unsent retry. Agent errors and incomplete replies retain the existing explicit option to continue with the other provider.
 
@@ -54,7 +54,7 @@ Before a wider rollout, try these on the paired phone:
 4. An ambiguous target should ask for clarification. An execution error should retain the manual transfer option.
 5. Stop during dispatch, queueing, and a running reply; verify that the intended request is stopped.
 6. Disconnect the computer, try a handoff, reconnect, and use Retry. No request should run twice.
-7. Close and tap again for Fast, long-press for direct Chat, then disable the trial and verify manual selection.
+7. Close and tap again for Fast, long-press for direct Chat, then disable the trial and verify explicit handoff and long-press Chat access.
 8. Let one agent reply finish after a review and confirm the next review includes its updated result.
 
 Automated checks cover routing, effect replay, event write ordering, linked diagnostics, late review results, provider context, transcript behavior and room-client transport. The local iOS simulator checks navigation and settings. A real paired-computer handoff still needs the paired-device checks above; the simulator account used for this change has no paired computer.

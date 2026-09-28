@@ -5,7 +5,7 @@ Quick actions (previously Fast mode) is the command side of the Lucid button: sa
 Tapping the lightning button opens the pill and starts the microphone automatically, including
 when reopening it. No second tap is needed. The pill shows “Getting ready…” during microphone
 setup, then “Listening…” when speech is actually being captured. A permission or model error is
-shown in the pill so it can be corrected and retried.
+shown in the pill so it can be corrected and retried. If recognition ends before hearing any words, the open interaction resumes listening automatically. Fast mode has no separate Chat icon, whether the handoff trial is enabled or disabled; long-press the navigation button for direct Chat.
 
 Most instructions never leave the phone. `packages/shared/src/commandLocal.ts` reads them (`resolveLocalCommand`, `addedTaskWords`, `taskEdit`) and `apps/mobile/hooks/useActCommands.ts` carries them out with the same React Query mutations the app's buttons use. Only what the phone can't read with certainty goes to Jev through `POST /api/commands` (`packages/decisions/src/command.ts`), which costs a call and one to two seconds. Design notes and timings for the Jev side are in `docs/jev-decisions.md`.
 

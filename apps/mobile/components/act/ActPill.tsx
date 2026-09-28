@@ -12,7 +12,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown, LinearTransition } from 'react-native-reanimated';
-import { Check, CircleAlert, MessageCircle, Square, Trash2, X, Zap } from 'lucide-react-native';
+import { Check, CircleAlert, Square, Trash2, X, Zap } from 'lucide-react-native';
 import { FullWindowOverlay } from 'react-native-screens';
 import { isDismissal, type CommandStep, type Task } from '@lucidity/shared';
 import GlassMaterial from '@/components/tabbar/GlassMaterial';
@@ -407,19 +407,17 @@ export function ActPill() {
             </View>
           </Glass>
           {/* Beside the pill rather than in it: switching mode isn't part of what the pill is doing. */}
-          {(!trial || chatMode) ? <Glass radius={PILL_HEIGHT / 2}>
+          {chatMode ? <Glass radius={PILL_HEIGHT / 2}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={chatMode && chat.sending ? 'Stop reply' : chatMode ? 'Switch to Quick actions' : 'Chat with Lucid instead'}
-              onPress={chatMode && chat.sending ? halt : chatMode ? switchToFast : () => switchToChat()}
+              accessibilityLabel={chat.sending ? 'Stop reply' : 'Switch to Quick actions'}
+              onPress={chat.sending ? halt : switchToFast}
               hitSlop={6}
               style={styles.round}>
-              {chatMode && chat.sending ? (
+              {chat.sending ? (
                 <Square size={18} color={colors.foreground} fill={colors.foreground} />
-              ) : chatMode ? (
-                <Zap size={20} color={colors.foreground} strokeWidth={2} />
               ) : (
-                <MessageCircle size={20} color={colors.foreground} strokeWidth={2} />
+                <Zap size={20} color={colors.foreground} strokeWidth={2} />
               )}
             </Pressable>
           </Glass> : null}
