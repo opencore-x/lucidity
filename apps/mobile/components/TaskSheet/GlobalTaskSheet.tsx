@@ -16,7 +16,6 @@ import {
   List,
   Section,
   Menu,
-  Slider,
   DatePicker,
   Toggle,
   useNativeState,
@@ -152,6 +151,14 @@ const REPEAT_OPTIONS = [
   { value: 'yearly', label: 'Yearly' },
 ] as const;
 
+const PRIORITY_OPTIONS = [
+  { value: '100', label: 'Urgent' },
+  { value: '200', label: 'High' },
+  { value: '500', label: 'Normal' },
+  { value: '800', label: 'Low' },
+  { value: '1000', label: 'Lowest' },
+] as const;
+
 type MenuOption = { value: string; label: string };
 
 /**
@@ -219,55 +226,28 @@ function MenuRow({
   );
 }
 
-/**
- * Priority slider row. Keeps the live drag value in LOCAL state so dragging only
- * re-renders this row (not the whole sheet), and commits once on release.
- */
-const PriorityRow = React.memo(function PriorityRow({
+function PriorityRow({
   priority,
   onCommit,
 }: {
   priority: number;
   onCommit: (priority: number) => void;
 }) {
-  const [live, setLive] = React.useState<number | null>(null);
-  const liveRef = React.useRef<number | null>(null);
+  const selection = String(priority);
+  const selected = PRIORITY_OPTIONS.find((option) => option.value === selection);
+  const custom = { value: selection, label: `Custom (${priority})` };
 
   return (
-    <VStack spacing={4}>
-      <HStack spacing={8}>
-        <Image
-          systemName="exclamationmark.circle"
-          size={ICON_SIZE}
-          color={ICON_BLUE}
-          modifiers={[frame({ width: ICON_COL })]}
-        />
-        <Text>Priority</Text>
-        <Spacer />
-        <Text>{String(live ?? priority)}</Text>
-      </HStack>
-      <Slider
-        value={priority}
-        min={100}
-        max={1000}
-        step={100}
-        onValueChange={(v) => {
-          const val = Math.round(v);
-          liveRef.current = val;
-          setLive(val);
-        }}
-        onEditingChanged={(editing) => {
-          if (!editing) {
-            const val = liveRef.current;
-            liveRef.current = null;
-            setLive(null);
-            if (val != null && val !== priority) onCommit(val);
-          }
-        }}
-      />
-    </VStack>
+    <MenuRow
+      icon="exclamationmark.circle"
+      label="Priority"
+      value={selected?.label ?? custom.label}
+      selection={selection}
+      options={selected ? PRIORITY_OPTIONS : [custom, ...PRIORITY_OPTIONS]}
+      onSelect={(value) => onCommit(Number(value))}
+    />
   );
-});
+}
 
 /** A single subtask row: native circle checkbox + title + nested progress. */
 function SubtaskRow({
@@ -652,7 +632,7 @@ const PARENT_NONE = '__noparent__';
  * Single global native (@expo/ui) bottom sheet for task details. Mounted once in
  * the root layout (signed-in only) and driven by `sheetStore.isPresented`. Sources
  * its own data from hooks. Phases done: 3.1 shell, 3.2 top bar + status pill,
- * 3.3a options (Project/Milestone/Repeat pickers + priority slider). Still to
+ * 3.3a options (Project/Milestone/Repeat/Priority menus). Still to
  * migrate: due/reminder pickers (3.3b), subtasks (3.4), comments (3.5), inline
  * title/description editing (3.6), parent picker (3.7).
  *
