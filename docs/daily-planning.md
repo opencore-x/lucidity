@@ -105,7 +105,8 @@ discarded; work done there does not sync back to Neon.
 A direct check using the locally configured AI Gateway credential returned HTTP
 403 (`authentication`). Fix or replace that credential, verify real interpretation
 with the existing entitlement, and test hardware speech on the phone before
-calling the voice flow accepted. Android runtime controls still need acceptance.
+calling the voice flow accepted. Android emulator acceptance is recorded below;
+physical Android speech and provider access remain unverified.
 The revised fixture now uses the real native stack, floating tab bar, Today,
 Deck and task sheet; unrelated destinations remain placeholders.
 
@@ -155,3 +156,32 @@ The phone continues using the approved local task snapshot, API :3001 and Metro
 commits behind. The phone is locked overnight; the final redesign has been
 inspected in the simulator, not yet accepted on the physical phone. No production
 release, shared database migration or merge was performed for this revision.
+
+## Android inspection, 28 September
+
+The morning emulator pass uses Android 16 / API 36.1, a Medium Phone at
+1080×2400 and default text size, with the existing compatible Lucidity debug
+client 0.2.6 (1338). The same native planning fixture runs on :8097 / :3121,
+isolated from the phone's local task copy. The AVD runs with a disposable
+read-only overlay; its existing app data is not changed.
+
+Inspection found and fixed three Android-specific problems in separate commits:
+
+- `2a8fb1ea`: explicit monochrome Material button colours and compact secondary
+  padding. A black theme seed alone still produced blue buttons.
+- `241d6aca`: native icon buttons and filled vector paths. Expo UI's XML loader
+  ignores stroke attributes, which had produced solid circles and missing icons.
+- `f86920a9`: keyboard avoidance for capture and review. Save and Review now stay
+  visible and tappable above the native keyboard.
+
+Manual native checks passed for light/dark appearance, immediate recording state,
+existing-task linking, new Inbox tasks, lost-save retry, completion/undo, picker
+search/selection, title editing, Save with the keyboard open, and cold reopening.
+The edited title was read back from the local API. First-tap typing opened the
+keyboard and Review retained the entered text. Mobile typechecking, focused
+planning lint, and normal iOS/Android Metro bundles pass. Speech and AI responses
+are synthetic; this pass does not verify hardware dictation or Android large text.
+Final captures are in the [UI gallery](design-references/lucidity-ui.md).
+
+These changes remain local. Phone Metro :8098, API :3001 and its task snapshot are
+retained; only the Android fixture processes and disposable emulator are stopped.

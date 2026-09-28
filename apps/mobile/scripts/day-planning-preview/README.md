@@ -100,3 +100,31 @@ curl -X POST http://127.0.0.1:3121/__preview/network/online
 Stop these two fixture processes and remove only the dedicated simulator and
 derived data after inspection. Keep useful screenshots with dated provenance in
 `docs/assets/ui/`. Never delete another workspace's simulator or build artifacts.
+
+## Android inspection
+
+Use an emulator with an existing compatible SDK 57 Lucidity debug client. For
+an existing AVD, start a disposable overlay so fixture data never replaces its
+normal app state:
+
+```sh
+emulator -avd YOUR_AVD -port 5580 -read-only -no-snapshot -memory 2048 -cores 2
+```
+
+In that emulator's React Native developer settings, set the debug server host to
+`10.0.2.2:8097`, then reload. This is stored in the default shared preferences
+(`com.lucidity.app_preferences.xml`), not `ReactNativeDevPrefs.xml`. The fixture
+automatically uses `10.0.2.2:3121` for the local API. Do not change a physical
+phone's settings or its app data for this fixture.
+
+Check both appearances, first-tap typing/recording, review, task selection, the
+intentional failed-save response and Retry, completion/undo, and cold reopening.
+With the native keyboard visible, edit a task title and tap Save; read back the
+saved title to verify both input and action accessibility. Also check capture's
+Review action above the keyboard. These use real native controls and local
+storage, with synthetic speech/model responses.
+
+Capture originals with `adb -s emulator-5580 exec-out screencap -p > .context/NAME.png`.
+Finish with `adb -s emulator-5580 emu kill` and stop only the two fixture servers.
+Do not delete the existing AVD. The 28 September Android 16 / API 36.1 pass and
+its focused fixes are recorded in [daily planning](../../../../docs/daily-planning.md).
