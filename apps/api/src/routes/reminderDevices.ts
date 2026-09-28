@@ -7,15 +7,25 @@ import { getCurrentUser } from '../lib/auth.js';
 const router = new Hono();
 router.put('/:id', async (c) => {
   const user = await getCurrentUser(c);
-  if (process.env.REMINDER_PUSH_ENABLED !== 'true') return c.json({ error: 'Server reminders are not enabled yet', code: 'REMINDERS_NOT_ENABLED' }, 503);
+  const enabled = process.env.REMINDER_PUSH_ENABLED === 'true';
+  const verification = !enabled && process.env.REMINDER_VERIFICATION_USER_ID === user.id;
+  const unavailable = () => c.json({ error: 'Server reminders are not enabled yet', code: 'REMINDERS_NOT_ENABLED' }, 503);
+  if (!enabled && !verification) return unavailable();
   const parsed = z.object({ id: z.uuid(), revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0), pushToken: z.string().max(200).regex(/^(?:ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_-]+\]$/),
     appId: z.enum(['com.lucidity.app', 'com.lucidity.app.dev']) }).safeParse({ ...await c.req.json(), id: c.req.param('id') });
   if (!parsed.success) return c.json({ error: 'Invalid reminder device' }, 400);
+  if (verification && parsed.data.appId !== 'com.lucidity.app') return unavailable();
   // A token is an installation capability; an unrelated account cannot replace an ID with its own token.
   try {
     const result = await db.execute(sql`SELECT register_reminder_device(${parsed.data.id}::uuid, ${user.id}::uuid,
       ${parsed.data.pushToken}, ${parsed.data.appId}, ${parsed.data.revision}::bigint) AS id`);
-    return c.json({ id: String(result.rows[0]!.id), delivery: 'server' });
+    const id = String(result.rows[0]!.id);
+    if (verification) {
+      await db.update(reminderDevices).set({ disabled: true }).where(and(eq(reminderDevices.id, id), eq(reminderDevices.userId, user.id)));
+      // Keep the client's local one-time reminders active while the server sender stays off.
+      return unavailable();
+    }
+    return c.json({ id, delivery: 'server' });
   } catch (error) {
     if ((error as { cause?: { code?: string } }).cause?.code === '40001') {
       const [existing] = await db.select({ revision: reminderDevices.registrationRevision }).from(reminderDevices).where(eq(reminderDevices.pushToken, parsed.data.pushToken));
