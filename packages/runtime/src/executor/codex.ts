@@ -500,6 +500,7 @@ export class CodexExecutor implements AgentExecutor {
         input: userInput(input),
         model: input.model,
         effort: input.effort as TurnStartParams['effort'],
+        outputSchema: input.outputSchema as TurnStartParams['outputSchema'],
       };
       if (command?.name === 'compact') {
         yield {

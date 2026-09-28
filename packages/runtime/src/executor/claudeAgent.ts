@@ -89,6 +89,7 @@ export function claudeAgentOptions(
     env: claudeSubscriptionEnv(oauthToken),
     model: input.model,
     effort: input.effort as Options['effort'],
+    outputFormat: input.outputSchema ? { type: 'json_schema', schema: input.outputSchema } : undefined,
     resume: input.resume,
     sessionId: input.resume ? undefined : input.sessionId,
     systemPrompt: input.systemPrompt
@@ -411,12 +412,15 @@ export class ClaudeAgentExecutor implements AgentExecutor {
           // A late priority message may become a subsequent loop in this same SDK
           // query. Keep consuming until its echoed user message and result arrive.
           if (pending.size) continue;
+          if (input.outputSchema && event.structured_output === undefined)
+            throw new Error('Claude did not return the requested structured result.');
           ended = true;
           if (command)
             yield { type: 'tool_call', name: `/${commandName}`, phase: 'end' };
           yield {
             type: 'done',
             text:
+              (input.outputSchema ? JSON.stringify(event.structured_output) : '') ||
               event.result.trim() ||
               commandOutput.trim() ||
               (compacted

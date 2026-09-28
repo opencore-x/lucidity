@@ -161,6 +161,8 @@ New captures are surfaced at session start by `.claude/hooks/voice-diag-digest.s
 
 ## Gotchas
 
+**Claude structured output needs the JSON Schema dialect supported by the installed SDK.** Zod 4's `z.toJSONSchema()` defaults to draft 2020-12. The pinned Claude Agent SDK rejected that dialect before the first planning call, despite TypeScript and fixture tests passing. Generate planning schemas with `{ target: 'draft-7' }` and exercise a real provider after changing schema generation. Codex also accepts this dialect. The live check and regression are recorded in `docs/daily-planning.md` and `packages/runtime/src/prompts/dayPlanning.test.ts`.
+
 **A local phone build still uses the hosted Lucid relay.** `EXPO_PUBLIC_API_URL`
 selects REST requests, while `useLucidAsk` deliberately calls
 `roomWsUrl(PROD_API_URL, deviceId)`. Repointing the daemon to localhost disconnects
@@ -1114,6 +1116,8 @@ documented "SF Symbols map to Material Symbols automatically" is not what shippe
 call sites (78 distinct names) need a hand-picked Android icon. Check the props on the universal
 component against the modifiers the iOS screen actually uses before assuming a shared component
 is a migration path.
+
+**An Android XML icon can become a solid dot or disappear while its types and asset bundle pass.** Expo UI 57's `VectorIconLoader` reads `pathData` and `fillColor`, but ignores strokes and `fillType`. Planning's stroked circle became a dot, its stroke-only plus disappeared, and its even-odd checkmark lost the cutout. Use filled paths with opposite winding for holes, and inspect the rendered asset in the emulator. Native `IconButton` also avoids the text button's padding shrinking an icon inside its touch target.
 
 **A `refreshControl` collapses a ScrollView to zero height on Android, and the screen reads as
 "no data" rather than as a layout bug.** React Native does not hand the style to the ScrollView

@@ -89,3 +89,4 @@ export * from './schema/quickCapture.js';
 export * from './schema/smartCapture.js';
 export * from './schema/commandEvents.js';
 export * from './schema/watchCapture.js';
+export * from './schema/dayPlans.js';

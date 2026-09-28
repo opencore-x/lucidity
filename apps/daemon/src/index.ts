@@ -173,6 +173,11 @@ async function main(): Promise<void> {
     model: config.chatModel,
     effort: config.chatEffort,
   }));
+  const planningExecutor = new ProviderRouter(providers, () => ({
+    provider: config.codeProvider ?? 'claude',
+    model: /haiku/i.test(config.codeModel ?? '') ? 'default' : config.codeModel,
+    effort: 'high',
+  }));
   const queue = new LaneQueue();
 
   // Chat/ask tool dial (GitHub #98): when the user opts a capability in, wire the
@@ -387,6 +392,7 @@ async function main(): Promise<void> {
   const harness = createLucidHarness({
     executor,
     chatExecutor,
+    planningExecutor,
     persona: vault.readPersona(),
     journalSource: createSessionJournalSource(
       join(config.vaultPath, 'sessions'),

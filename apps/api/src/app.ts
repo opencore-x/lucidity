@@ -1,3 +1,4 @@
+import dayPlanningRouter from './routes/dayPlanning.js';
 import { createNodeWebSocket } from '@hono/node-ws';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
@@ -35,6 +36,8 @@ import organizationRouter from './routes/organizations.js';
 import requestRouter from './routes/requests.js';
 import notificationRouter from './routes/notifications.js';
 import standupRouter from './routes/standup.js';
+import dayPlanRouter from './routes/dayPlans.js';
+import { createDayPlanDraftRouter } from './routes/dayPlanDrafts.js';
 import githubRouter from './routes/github.js';
 import cardStudioRouter from './routes/cardStudio.js';
 import quickCaptureRouter from './routes/quickCapture.js';
@@ -53,7 +56,7 @@ import type { DecisionClient } from '@lucidity/decisions';
  * the seam, and a unit test of the policy function can't tell you whether they
  * do. All three leaks fixed in #264 were in exactly that gap.
  */
-export function createApp(options: { commandClient?: DecisionClient } = {}) {
+export function createApp(options: { commandClient?: DecisionClient; planningClient?: DecisionClient } = {}) {
   const app = new Hono();
   const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
 
@@ -119,6 +122,9 @@ export function createApp(options: { commandClient?: DecisionClient } = {}) {
   app.route('/api/requests', requestRouter);
   app.route('/api/notifications', notificationRouter);
   app.route('/api/standup', standupRouter);
+  app.route('/api/day-plans', dayPlanningRouter);
+  app.route('/api/day-plans', createDayPlanDraftRouter({ client: options.planningClient }));
+  app.route('/api/day-plans', dayPlanRouter);
   app.route('/api/github', githubRouter);
   app.route('/api/card-studio', cardStudioRouter);
   app.route('/api/quick-capture', quickCaptureRouter);

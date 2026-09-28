@@ -29,6 +29,8 @@ export interface ExecutorRunInput {
   images?: ExecutorImage[];
   /** Structured interpretation: disable native tools as well as MCP. */
   noTools?: boolean;
+  /** JSON Schema for a machine-readable final answer. Callers still validate it. */
+  outputSchema?: Record<string, unknown>;
   /** Model alias or full id (`--model`). Falls back to the executor default. */
   model?: string;
   /** Reasoning-effort level (`--effort`): `low | medium | high | xhigh | max`.

@@ -752,3 +752,18 @@ test('a cancelled Codex clear cannot replace the current session', async () => {
     { name: 'AbortError' },
   );
 });
+
+test('structured interpretation sends a per-turn schema with reasoning effort', async () => {
+  const connection = new FakeCodex();
+  const schema = { type: 'object', properties: { title: { type: 'string' } }, required: ['title'], additionalProperties: false };
+  const executor = new CodexExecutor({ connect: () => connection });
+  const stream = executor.runStream({ requestId: 'schema-test', userPrompt: 'Plan my day', noTools: true, outputSchema: schema, effort: 'high' });
+  for await (const event of stream) {
+    if (event.type === 'delta') {
+      assert.deepEqual(connection.calls.find((call) => call.method === 'turn/start')?.params.outputSchema, schema);
+      assert.equal(connection.calls.find((call) => call.method === 'turn/start')?.params.effort, 'high');
+      break;
+    }
+  }
+  assert.ok(connection.closed);
+});

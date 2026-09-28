@@ -13,6 +13,7 @@ import {
   AutomationCommandSchema,
   AutomationSnapshotSchema,
 } from '../automations.js';
+import { DayPlanningContextSchema } from '../dayPlanning.js';
 import { ProjectPlanningContextSchema } from '../projectCapture.js';
 import { validatedCardSegments } from '../cardStatement.js';
 import {
@@ -81,6 +82,7 @@ export const AskRequestSchema = HarnessRequestBase.extend({
   prompt: z.string().min(1).max(8000),
   /** Feature-gated, tool-free project interpretation; never resumes a chat session. */
   projectPlan: ProjectPlanningContextSchema.optional(),
+  dayPlan: DayPlanningContextSchema.optional(),
   /** Photos attached to the question (vision). Optional; absent on a text-only ask. */
   images: harnessImagesField,
   /** Claude Code session id to continue (conversation continuity via --resume). */

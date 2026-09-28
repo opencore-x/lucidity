@@ -15,6 +15,8 @@ import { INBOX_PROJECT_ID } from '@/utils/helpers';
  */
 export const PLACE_ROUTES: Record<Exclude<CommandDestination, 'standups' | 'procurement' | 'profile'>, string> = {
   dash: '/(tabs)/(dashboard)',
+  plan: '/(tabs)/(dashboard)/plan',
+  deck: '/(tabs)/(dashboard)/deck',
   search: '/(tabs)/(search)',
   today: '/(tabs)/(dashboard)/today',
   inbox: `/project/${INBOX_PROJECT_ID}`,

@@ -568,3 +568,21 @@ test('Claude command failures retain their reason and silent successes have a re
   ], []) });
   assert.equal((await silent.run({ userPrompt: '/verify', resume: 's' })).text, '/verify completed.');
 });
+
+test('structured interpretation uses the structured result and rejects a missing result', async () => {
+  const schema = { type: 'object', properties: { title: { type: 'string' } }, required: ['title'], additionalProperties: false };
+  const result = { title: 'Clean my room' };
+  for (const present of [true, false]) {
+    const fakeQuery = ((args: Parameters<typeof query>[0]) => {
+      assert.deepEqual(args.options?.outputFormat, { type: 'json_schema', schema });
+      assert.deepEqual(args.options?.tools, []);
+      return Object.assign((async function* () {
+        yield { type: 'result', subtype: 'success', is_error: false, result: 'unstructured prose',
+          session_id: 'structured-test', ...(present ? { structured_output: result } : {}) };
+      })(), { accountInfo: async () => ({ apiProvider: 'firstParty', tokenSource: 'claude.ai' }), close() {} });
+    }) as unknown as typeof query;
+    const request = new ClaudeAgentExecutor({ query: fakeQuery }).run({ userPrompt: 'Clean my room', noTools: true, outputSchema: schema });
+    if (present) assert.deepEqual(JSON.parse((await request).text), result);
+    else await assert.rejects(request, /structured result/);
+  }
+});

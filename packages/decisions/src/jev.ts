@@ -162,7 +162,9 @@ function parseAnswers<Q extends Record<string, DecisionQuestion>>(
 
 function httpFailure(status: number, body: unknown): DecisionFailureReason {
   const error = object(body) && object(body.error) ? body.error : {};
-  if (error.type === 'customer_verification_required' || status === 402)
+  const details = object(error.param) ? error.param : {};
+  if (error.type === 'customer_verification_required' || status === 402 ||
+    (status === 403 && details.name === 'RestrictedModelsError'))
     return 'billing';
   if (status === 401 || status === 403) return 'authentication';
   if (status === 400 || status === 422) return 'invalid_request';

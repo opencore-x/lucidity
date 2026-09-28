@@ -1,3 +1,4 @@
+export * from './dayPlanning.js';
 export * from './githubContributions.js';
 export * from './projectCapture.js';
 export * from './taskActivity.js';
@@ -441,6 +442,7 @@ export * from './spokenNames.js';
 export * from './voiceCapture.js';
 export * from './automations.js';
 export * from './automationTemplates.js';
+export * from './dayPlan.js';
 
 export { parseAgentCommand, findAgentCommand } from './agentCommands.js';
 export type { AgentCommandOption, AgentCommandContext } from './agentCommands.js';

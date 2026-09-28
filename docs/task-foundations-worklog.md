@@ -290,3 +290,23 @@ Firebase is active on the existing `opencore-lucidity` project after the explici
 The EAS local attempt reserved Android build 1199, but its redundant dependency install spent time and disk on other platforms. I stopped it before Gradle and switched to the repository's local release script using the existing EAS upload key and the same reserved build number. The fresh checkout needed Skia's Android libraries copied from its installed dependency, and RNAudioAPI downloads its native libraries on the first build. The build guard stops only this build if free space falls below 3.5 GiB. No Android artifact has been submitted yet.
 
 The iPhone is now unlocked and running the isolated test screen. A synthetic yearly occurrence is scheduled for 03:14 IST, with the app moved to the background. This harness temporarily persists Metro 8098 so a notification cold launch can reach the test, then restores 8090 when the dated occurrence opens or the test registration ends. Production sending remains disabled until delivery and the tap destination are verified. I posted the credential resolution and remaining acceptance to #405; its wider message/feed push work remains open.
+
+## iPhone comment entry (27 September)
+
+The user chose to keep the description and subtasks together, including their existing spacing. Add Comment now has its own inset-grouped card below Activity, so collapsing the timeline keeps comment creation available. Read-only tasks still hide the action. Android already keeps Add Comment outside its collapse condition. Mobile typechecking and targeted iOS sheet lint pass (five existing warnings, no errors); physical-phone visual verification follows this focused commit.
+
+## Daily planning exploration (27 September)
+
+I checked main and the current Today screen before exploring daily planning. Today currently groups due and overdue tasks; personal planning needs a separate selection without changing project deadlines. The chosen product direction is a clean greeting and planning invitation before showing the task list, with Today still directly accessible. The proposed flow accepts free-form speech, links existing tasks, suggests new ones and lets me review my day before saving it. Calendar integration remains deferred.
+
+Three opening directions and a shared clickable HTML walkthrough are in [.claude/design/day-planning](../.claude/design/day-planning/README.md). Open space, The big question and One thing first explore different hierarchy, copy and voice entry. No visual option is approved yet. The walkthrough uses local fixtures and simulated voice, with draft retention, editable new tasks, a main focus, completion/undo and a Today bypass. Desktop and narrow-phone browser checks pass. Native UI, real speech matching, daily-plan storage and rollout are not implemented by this design study.
+
+## Combined phone checkout (27 September, evening)
+
+I merged main through 1fe6174f, including PR #406's database-idle fixes, into this branch with merge commit 1b42b7f6. The API and workspace dependencies build, mobile typechecking passes, and the five task-worker tests pass. The separate Add Comment change and both planning-study commits remain in this checkout.
+
+Metro had stopped. I restarted it from this workspace on 8098 and relaunched Lucidity Dev on the paired iPhone with 192.168.1.6:8098. Metro served the iOS bundle successfully. The phone still uses https://api.lucidity.my for REST and the hosted daemon relay. I checked the local API setup, but its missing Quick actions configuration would return 503 for server-interpreted commands; I restored the existing hosted API override before starting Metro. No local API or second paid capture worker was left running. The phone launch argument selects this Metro for this launch; the persisted bundler setting was not changed.
+
+## Selected daily planning direction (27 September)
+
+The selected opening is The big question (option two), with Open space’s full-width microphone button and secondary typing action. Option one remains a liked alternative. I updated the HTML study to show that combination. The follow-up direction is to preserve the HTML designs for future exploration and adapt the current app implementation to Expo UI, its existing bold DM Sans card typography, adaptive surfaces and native Liquid Glass controls on iOS. This supersedes my initial plan to closely reproduce the HTML palette and styling. The capture, review and planned-day screens still need refinement; this selection does not change the rest of Lucidity’s theme or mean the mobile feature has shipped.

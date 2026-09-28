@@ -1049,6 +1049,11 @@ export class LucidRoomClient {
     return this.enqueue({ kind: 'ask', prompt, projectPlan, queue: true }, cb, 150_000, id);
   }
 
+  /** Independent planning turn, with no chat history or task-writing tools. */
+  planDay(id: string, prompt: string, dayPlan: import('@lucidity/shared').DayPlanningContext, cb: AskCallbacks): string {
+    return this.enqueue({ kind: 'ask', prompt, dayPlan }, cb, 125_000, id);
+  }
+
   /** Request today's briefing (streamed). Returns the request id. */
   briefing(cb: AskCallbacks): string {
     return this.enqueue({ kind: 'briefing' }, cb);
@@ -1331,7 +1336,7 @@ export class LucidRoomClient {
 
   private enqueue(body: Record<string, unknown>, cb: AskCallbacks, timeoutMs?: number, id = uuidv7()): string {
     const availability = this.availability(
-      String(body.kind),
+      body.dayPlan ? 'day-plan' : String(body.kind),
       sessionProvider(typeof body.resume === 'string' ? body.resume : undefined) ??
         (body.provider as ComputerProvider | undefined)
     );
@@ -1535,7 +1540,7 @@ export class LucidRoomClient {
     }
 
     // Structured project output belongs to its durable request, never passive chat.
-    if (msg.purpose === 'project-plan' && typeof msg.requestId === 'string' && !this.pending.has(msg.requestId)) return;
+    if (['project-plan', 'day-plan'].includes(String(msg.purpose)) && typeof msg.requestId === 'string' && !this.pending.has(msg.requestId)) return;
 
     // Sequence dedup (#88): the room stamps a per-turn monotonic `seq` on every
     // daemon→phone turn frame and replays buffered frames when we rejoin mid-turn.
