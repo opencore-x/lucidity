@@ -79,13 +79,11 @@ Icon and native launch-screen changes need a new app build; an OTA update only
 updates the in-app artwork. Verify launch screens in a preview or production build,
 as described in the [Expo splash-screen guide](https://docs.expo.dev/develop/user-interface/splash-screen-and-app-icon/).
 
-Mobile changes merged to `main` are released through EAS after GitHub CI passes.
-[Mobile beta release](../../.github/workflows/mobile-beta.yml) checks out the exact
-verified commit and starts [the EAS workflow](.eas/workflows/beta-release.yml), which
-verifies mobile code, builds both signed apps, and submits them to TestFlight and
-Google Play internal testing. The repository's `EXPO_TOKEN` secret authenticates a
+Mobile releases are explicit. Run [Mobile beta release](../../.github/workflows/mobile-beta.yml) manually from `main`, choosing Android, iOS or both. It uploads the selected main commit to [the EAS workflow](.eas/workflows/beta-release.yml), which verifies mobile code, builds the selected signed apps, and submits them to TestFlight or Google Play internal testing. Ordinary merges do not release apps. The repository's `EXPO_TOKEN` secret authenticates a
 dedicated Expo CI user; signing and store submission credentials stay in EAS.
 Store processing happens after submission and can delay availability to testers.
+
+GitHub exits after EAS accepts the workflow and puts its run link in the job summary. A green dispatch does not prove a successful build or store submission. Follow that link for the release result. Another active beta workflow blocks a new GitHub dispatch; finish or cancel it in EAS before retrying. Compatible JavaScript-only changes can use `update:beta` instead of a native build.
 
 To release a reviewed checkout manually without building on this Mac:
 

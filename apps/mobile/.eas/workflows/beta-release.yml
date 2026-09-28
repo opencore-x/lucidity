@@ -1,9 +1,15 @@
 name: Mobile beta release
 
-# GitHub Actions starts this after CI passes on main. It uploads that exact
-# checkout, so this also works without the separate Expo GitHub App integration.
+# Started explicitly from a reviewed checkout. EAS owns verification, builds and
+# submission; a successful GitHub dispatch only means EAS accepted the run.
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      platform:
+        type: choice
+        options: [all, android, ios]
+        default: all
+        required: true
 
 defaults:
   tools:
@@ -32,6 +38,7 @@ jobs:
 
   build_ios:
     name: Build iOS for TestFlight
+    if: ${{ inputs.platform == 'all' || inputs.platform == 'ios' }}
     needs: [verify_mobile]
     type: build
     params:
@@ -40,6 +47,7 @@ jobs:
 
   build_android:
     name: Build Android for internal testing
+    if: ${{ inputs.platform == 'all' || inputs.platform == 'android' }}
     needs: [verify_mobile]
     type: build
     params:
