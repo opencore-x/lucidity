@@ -1208,12 +1208,12 @@ function TaskSheetLevel({ depth }: { depth: number }) {
       }}
       onDismiss={depth === 0 ? onDismissed : undefined}>
       <Group modifiers={sheetGroupModifiers}>
-        <VStack spacing={12}>
+        <VStack spacing={0}>
           {task ? fullContent : null}
 
           {/* Recurse: the next stack entry presents as a sheet on top of this one.
-              Wrapped 0-height so its hidden anchor view doesn't consume layout space in
-              this sheet. Only mounted when this level has a task (recursion base case). */}
+              Its zero-height anchor also needs zero stack spacing so the List reaches
+              the sheet's bottom safe area. Only mounted while this level has a task. */}
           {task ? (
             <HStack modifiers={[frame({ height: 0 })]}>
               <TaskSheetLevel depth={depth + 1} />

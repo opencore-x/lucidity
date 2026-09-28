@@ -1,0 +1,22 @@
+name: Verify selected Lucidity packages
+description: Run the same selected package checks with or without a database service
+inputs:
+  packages:
+    description: JSON array of affected workspace names
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: pnpm
+    - shell: bash
+      run: pnpm install --frozen-lockfile
+    - shell: bash
+      run: node --test .github/ci-scope.test.mjs
+    - shell: bash
+      env:
+        CI_PACKAGES: ${{ inputs.packages }}
+      run: node .github/run-ci.mjs

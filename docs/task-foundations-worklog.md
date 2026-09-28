@@ -8,11 +8,11 @@ Latest rollout, 28 September: the foundations, recurrence, Quick actions, Fireba
 
 The GitHub organization remains **opencore-x**. The preferred replacement names are unavailable; renaming is not pending work.
 
-The three partial items still need these steps:
+Current status of the three follow-ups:
 
-- CI/deploy savings: make mobile releases explicit and stop occupying GitHub runners while EAS builds; select affected Lucidity packages before re-enabling general CI. Jaquar job selection/cancellation and Invoicing local PostgreSQL/selective database checks remain audit proposals. Cross-platform npm checks are already release-only and Render already skips documentation/mobile-only source changes. The self-hosted runner is deferred until the SSD upgrade. GitHub billing still blocked the latest release matrix before it could run.
-- Automatic handoff: verify the saved Voice trial toggle on the paired phone, then a live automatic handoff, follow-up, Stop and correlated diagnostic events. The API/daemon/mobile implementation is deployed and automated checks pass; the physical sequence and subsequent trial observation remain unverified. Release defaults remain off. See the [trial checkpoint](fast-agent-trial.md#paired-device-rollout-checkpoint-27-september-0339-ist).
-- Closed-app reminders: repeat iPhone delivery after explicitly swiping the app away, verify its tap opens the correct dated occurrence, and verify physical Android delivery. The successful iPhone background delivery is recorded in the [27 September receipt](mobile-release-2026-09-27.md), but does not prove the fully closed state. Production server reminder sending remains disabled pending acceptance.
+- CI/deploy savings: implemented and rebase-merged in Lucidity [#413](https://github.com/opencore-x/lucidity/pull/413), Jaquar [#214](https://github.com/neucleosoft/jaquar/pull/214) and Invoicing [#374](https://github.com/neucleosoft/neu-invoicing-pro/pull/374). General Lucidity CI is re-enabled; full local gates pass. GitHub still refuses hosted jobs because of account billing/spending settings. The self-hosted runner remains deferred until the SSD upgrade. Details are in [the CI work log](ci-cost-worklog-2026-09-28.md).
+- Automatic handoff: saved toggle across relaunch, automatic Codex handoff, linked follow-up, running-request Stop and recorded diagnostics passed on the paired iPhone through the real type-instead UI handlers. Claude hit its weekly limit; explicit Codex recovery worked. The trial is left on, release defaults stay off, and the three-day observation/microphone check remain. See [physical acceptance](fast-agent-trial.md).
+- Closed-app reminders: Lucidity Dev passed fully swiped-away iPhone delivery and exact-occurrence opening on 28 September at 22:52 IST (receipt below). Release-app and physical Android delivery remain unverified. Production server reminder sending stays disabled.
 
 ## Owner's order and scope
 
@@ -314,3 +314,15 @@ Metro had stopped. I restarted it from this workspace on 8098 and relaunched Luc
 ## Selected daily planning direction (27 September)
 
 The selected opening is The big question (option two), with Open space’s full-width microphone button and secondary typing action. Option one remains a liked alternative. I updated the HTML study to show that combination. The follow-up direction is to preserve the HTML designs for future exploration and adapt the current app implementation to Expo UI, its existing bold DM Sans card typography, adaptive surfaces and native Liquid Glass controls on iOS. This supersedes my initial plan to closely reproduce the HTML palette and styling. The capture, review and planned-day screens still need refinement; this selection does not change the rest of Lucidity’s theme or mean the mobile feature has shipped.
+
+## Closed-app iPhone reminder acceptance, 28 September, 22:52 IST
+
+The paired iPhone received a real server push while Lucidity Dev was fully swiped away. The owner confirmed the alert arrived and was tapped. The phone opened task `01a0e908-4695-7fb4-b00e-bb1f40ecb0f9`, occurrence `47d816bd-4b00-47d6-9fe7-44fc18281df7`, dated 28 September, matching the scheduled annual test occurrence exactly. The local worker sent it at 22:52:00.412 IST and Expo's receipt returned `ok`. This resolves the earlier APNs `InvalidCredentials` failure for the installed development app. It does not establish delivery for the separate TestFlight bundle or a physical Android phone.
+
+The fixture used a new synthetic PostgreSQL database on port 55349, API 3109 and temporary Metro 8101. No live task data was changed. I removed its device registration and push token, stopped both temporary servers and removed the temporary app entry files. The sanitized result is `.context/closed-reminder-result.json`. The phone was relaunched on the usual workspace Metro 8098, with the local planning API on 3001. Production server reminders remain off while release-app and Android acceptance are outstanding.
+
+## iOS task sheet bottom clipping, 28 September
+
+The reminder screenshot exposed a blank band beneath the task list. The recursive subtask sheet has a zero-height anchor, but its parent VStack still added 12 points between that anchor and the content. That gap also prevented the native List from extending into the bottom safe area. Setting only that stack's spacing to zero restores scrolling to the sheet edge without ignoring keyboard or container safe areas.
+
+I reproduced the cutoff in the existing synthetic task-sheet fixture on an isolated iPhone 14 Pro / iOS 26.5 simulator. The list's accessibility frame now ends at y=844 instead of y=799.87 at the medium detent, recovering about 44 points. Light/dark appearances, medium/large detents, opening and dismissing a nested subtask, reaching Add Comment/Delete Task, and the comment composer above the keyboard were checked. Screenshots are in `.context/task-sheet-{before,after-dark,after-light,child-dark,bottom-dark}.png`. Mobile TypeScript and lint passed (lint reports existing warnings). This is an iOS-only change; Android is untouched. Metro 8098 serves the fix for the phone preview; no store update was published.
