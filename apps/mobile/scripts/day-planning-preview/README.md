@@ -68,7 +68,16 @@ The third scenario clears only the synthetic user's plan and checks first-tap
 typing, closing/resuming, review and explicit draft discard. It leaves no plan
 or draft, ready for another visual review.
 
-Repeat that scenario at an accessibility text size to check that the writing
+The fourth scenario injects a failed interpretation and verifies that its message
+stays beside Review, preserves the words, and allows a successful retry. The fifth
+checks Speak as the empty primary action, spoken/typed Clear and Undo, keyboard
+dismissal, persisted empty text after reopening, and manual task selection. Run
+them as `test04ReviewFailureStaysBesideAction` and
+`test05SpeakWhenEmptyAndClearWords`. The fixture's
+`POST /__preview/interpretation/unavailable` and `/available` endpoints switch only
+interpretation failures; ordinary task reads keep working.
+
+Repeat the third scenario at an accessibility text size to check that the writing
 surface, wrapping task titles and primary actions remain usable:
 
 ```sh

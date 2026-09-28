@@ -96,14 +96,16 @@ again and is fully included through `1fe6174f`.
 
 The local launcher is `.context/day-plan-local-api.mts`, with logs in
 `.context/day-plan-local-api.log`; it uses the real routes and Clerk authentication
-without background workers. AI review and server push remain disabled in this
-local preview. The previous `.env.local` is backed up in
+without background workers. AI review was initially disabled; the morning
+checkpoint below enables request-only review with the existing Keychain key.
+Server push remains disabled. The previous `.env.local` is backed up in
 `.context/day-plan-phone-env-local.before`. Restore it and restart Metro to return
 the phone to the hosted API. Keep the local task copy for review until explicitly
 discarded; work done there does not sync back to Neon.
 
-A direct check using the locally configured AI Gateway credential returned HTTP
-403 (`authentication`). Fix or replace that credential, verify real interpretation
+A direct AI Gateway check returned HTTP 403, initially classified as
+`authentication`. The morning investigation below identifies a paid-model access
+restriction, not an expired key. Restore that access, verify real interpretation
 with the existing entitlement, and test hardware speech on the phone before
 calling the voice flow accepted. Android emulator acceptance is recorded below;
 physical Android speech and provider access remain unverified.
@@ -185,3 +187,13 @@ Final captures are in the [UI gallery](design-references/lucidity-ui.md).
 
 These changes remain local. Phone Metro :8098, API :3001 and its task snapshot are
 retained; only the Android fixture processes and disposable emulator are stopped.
+
+## Phone feedback and AI access, 28 September
+
+The phone reached the local API, but Review returned 503 while request-only AI was disabled. Its error was above the scrolled content, making the tap look inert. `c417c6fb` keeps capture and save errors beside their primary action. A native iOS regression verifies a failed review remains visible with the words intact, and a retry succeeds when the fixture recovers.
+
+`e7610057` makes Speak with a microphone the main action when capture is empty. Review appears after typing or dictation. Clear text removes either kind of input without opening the keyboard, with Undo clear until new input replaces it. Clearing words preserves selected tasks. iOS testing caught a stale native hit target when swapping Review back to Speak; distinct React keys fix that transition. Native checks pass for spoken and typed clearing, Undo, keyboard dismissal, persisted empty text after reopening, and manual selection. Android manual checks cover the same primary-action transition, typed Clear/Undo and a visible review failure. Mobile types/lint and the normal Android bundle pass. Speech remains synthetic in these checks.
+
+The complete Gateway response says `RestrictedModelsError`: “Free tier users do not have access to this model.” The dashboard shows an active key, no expiry and $0.97 remaining under its $1 spending cap. That cap is not the team's credit balance. The response explicitly requires paid Gateway credits for Jev; rotating the key is not indicated. `2ea856c9` classifies this restriction as billing instead of bad authentication, with nine passing client tests and a successful package build. No credits were purchased and the key was not changed.
+
+The local launcher now reads the documented Keychain entry into server memory, enables request-only AI and caps it at 100 attempts/day. It still uses `lucidity_phone_planning`, calls `createApp()` without starting workers, and disables server push. API health returns 200. Once paid model access is available, verify a real review through the phone; the restored configuration alone is not acceptance. Metro :8098 stays on this branch. Screenshots and fixture provenance are in the UI gallery; no shared database migration, release or merge was performed.
