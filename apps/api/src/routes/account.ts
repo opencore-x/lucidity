@@ -28,8 +28,9 @@ router.use('*', async (c, next) => {
 
 router.get('/deletion', async (c) => {
   const auth = getAuth(c)!;
-  if (await deletionForIdentity(auth.userId!))
-    return c.json({ status: 'accepted' }, 202);
+  const existing = await deletionForIdentity(auth.userId!);
+  if (existing)
+    return c.json({ status: 'accepted', userId: existing.userId }, 202);
   const user = await getCurrentUser(c);
   return c.json({ email: user.email, userId: user.id });
 });
