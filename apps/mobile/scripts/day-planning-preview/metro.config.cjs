@@ -19,12 +19,14 @@ config.server.rewriteRequestUrl = (url) => {
 };
 const resolve = config.resolver.resolveRequest;
 const api = path.resolve(__dirname, '../../api/client.ts');
+const thinking = path.resolve(__dirname, '../../lib/day-plan-thinking.ts');
 const mocks = { '@clerk/clerk-expo': 'clerk.ts', 'expo-router': 'router.ts',
   '@/lib/notifications': '../android-task-preview/notifications.ts', '@/hooks/useVoiceInput': 'voice.ts' };
 config.resolver.resolveRequest = (context, name, platform) => {
   if (name === '@react-native/assets-registry/registry') return { type: 'sourceFile', filePath: require.resolve(name, { paths: [require.resolve('react-native')] }) };
   if (mocks[name]) return { type: 'sourceFile', filePath: path.join(__dirname, mocks[name]) };
   const result = resolve(context, name.startsWith('@/') ? path.resolve(__dirname, '../..', name.slice(2)) : name, platform);
+  if (result.filePath === thinking) return { type: 'sourceFile', filePath: path.join(__dirname, 'thinking.ts') };
   return result.filePath === api ? { type: 'sourceFile', filePath: path.join(__dirname, 'api.ts') } : result;
 };
 module.exports = config;

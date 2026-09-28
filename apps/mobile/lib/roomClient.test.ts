@@ -168,6 +168,7 @@ const presence = (socket: FakeSocket, daemonConnected: boolean) =>
       features: [
         'turn-queue',
         'project-plan',
+        'day-plan',
         'queue-control',
         'ask',
         'code',
@@ -1031,4 +1032,24 @@ test('command catalogs are correlated, provider-specific, and fail promptly when
   const before = socket().sent.length;
   await assert.rejects(client.listCommands('claude'), /offline|Open Lucidity/);
   assert.equal(socket().sent.length, before);
+});
+
+test('planning uses an isolated request and ignores late planning output after Stop', async (t) => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  let done = false, stopped = false;
+  const id = '01900000-0000-7000-8000-000000000088';
+  client.planDay(id, 'Clean my room', { phase: 'extract', projects: [] }, {
+    onDelta() {}, onDone() { done = true; }, onError(message) { assert.fail(message); }, onCancelled() { stopped = true; },
+  });
+  const payload = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(payload.kind, 'ask');
+  assert.equal(payload.dayPlan.phase, 'extract');
+  assert.equal(payload.resume, undefined);
+  assert.equal(payload.queue, undefined);
+  client.stop(id);
+  assert.ok(stopped);
+  socket().message({ type: 'done', requestId: id, text: '{}', purpose: 'day-plan' });
+  assert.equal(done, false);
 });

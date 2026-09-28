@@ -41,7 +41,7 @@ export function PlanningReview({ draft, locked, onChange, onResolve, onAdd, prev
       </PlanningCard>)}
     </View>
     {draft.unresolved.length > 0 && <View style={{ gap: 12 }}>
-      <PlanningText size={18} bold>A few words need your choice</PlanningText>
+      <PlanningText size={18} bold>A few things to clarify</PlanningText>
       {draft.unresolved.map((words, index) => <PlanningCard key={`${index}:${words}`}>
         <PlanningText>{words}</PlanningText>
         <PlanningButton label="Choose a task for this" secondary align="leading" disabled={locked} onPress={() => onResolve(words)} />

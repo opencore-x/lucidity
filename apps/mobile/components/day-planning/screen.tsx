@@ -19,6 +19,7 @@ import { useRNBarReserve } from '@/components/tabbar/chrome';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { useSheetStore } from '@/stores/sheetStore';
 import { beginPlanDraft, addDraftTask, draftItemKey, preparePlanSave, reviewPlanDraft, type PlanDraft } from '@/lib/day-plan-draft';
+import type { PlanningProgress } from '@/lib/day-plan-interpretation';
 import { COLORS } from '@/lib/theme';
 import { PlanningButton, PlanningIconButton, PlanningMenu, PlanningText } from './controls';
 import { PlanningWelcome } from './welcome';
@@ -93,7 +94,12 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
   }, [search]);
   const candidates = useQuery({ queryKey: ['plan-task-search', getApiUrl(), owner, searchTerm],
     queryFn: ({ signal }) => dayPlansApi.search(searchTerm, signal), enabled: editing && picker === 'tasks', staleTime: 15_000, retry: false });
-  const interpretation = useMutation({ mutationFn: dayPlansApi.interpret });
+  const reviewing = React.useRef<AbortController | null>(null);
+  const [reviewProgress, setReviewProgress] = React.useState<PlanningProgress>('thinking');
+  const interpretation = useMutation({ mutationFn: ({ text, signal }: { text: string; signal: AbortSignal }) =>
+    dayPlansApi.interpret(text, signal, setReviewProgress) });
+  React.useEffect(() => () => { reviewing.current?.abort(); }, []);
+  const stopReview = () => { reviewing.current?.abort(); setError('Review stopped. Your words are saved.'); };
 
   const start = (mode: 'voice' | 'type' | 'manual') => {
     setError(null); setPaused(false); setPicker(null); setTypeImmediately(mode === 'type');
@@ -123,16 +129,21 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
     setResolving(null); setSearch(''); setPicker(null); Keyboard.dismiss(); scroller.current?.scrollTo({ y: 0, animated: false });
   };
   const review = async () => {
-    if (interpretation.isPending) return;
+    if (reviewing.current || interpretation.isPending) return;
     const old = local.current.current;
     if (!old) return;
     const next = { ...old, text: field.current?.read() ?? old.text };
+    const controller = new AbortController();
+    reviewing.current = controller;
     local.update(next); field.current?.blur(); Keyboard.dismiss(); setError(null);
     try {
-      const result = await interpretation.mutateAsync(next.text);
+      await local.flush(next);
+      const result = await interpretation.mutateAsync({ text: next.text, signal: controller.signal });
+      if (controller.signal.aborted) return;
       local.update(reviewPlanDraft(next, result, uuidv7));
       scroller.current?.scrollTo({ y: 0, animated: true });
-    } catch (failure) { setError((failure as Error).message); }
+    } catch (failure) { if (!controller.signal.aborted) setError((failure as Error).message); }
+    finally { if (reviewing.current === controller) reviewing.current = null; }
   };
   const clearText = () => {
     const old = local.current.current;
@@ -327,7 +338,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
             disabled={query.save.isPending || draft.unresolved.length > 0 || draft.items.some((item) => item.input.kind === 'new' && !item.input.title.trim())}
             onPress={() => void save()} />}
       {captureVisible && <PlanningCaptureActions text={draft.text} voice={voice} busy={interpretation.isPending} locked={locked}
-          canUndoClear={clearedText !== null} onClear={clearText} onUndoClear={undoClear}
+          progress={reviewProgress} onStop={stopReview} canUndoClear={clearedText !== null} onClear={clearText} onUndoClear={undoClear}
           onMic={() => {
             Keyboard.dismiss();
             if (!voice.recording && !voice.opening && !voice.stopping) {

@@ -13,17 +13,21 @@ const { sql } = await import('../../../../packages/db/dist/index.js');
 await resetDatabase(db as any);
 const { createApp } = await import('../../../api/src/app.js');
 const { uuidv7 } = requireFromApi('uuidv7');
-const client = { async evaluate(request: any) {
- const answers: any = {};
- for (const key of Object.keys(request.questions)) {
-   const text = request.state.fragments[Number(key.split('_')[1])] ?? '';
-   const matching = request.state.tasks.find((task: any) => /37/.test(text) && task.number === 37);
-   const choice = key === 'focus' ? 'item_0' : matching?.option ?? 'new';
-   answers[key] = { type: 'choice', choice, confidence: 1, probabilities: { [choice]: 1 } };
- }
- return { ok: true, answers, model: 'synthetic-native-test', elapsedMs: 1 };
-} };
-const { app } = createApp({ planningClient: client as any });
+const { app } = createApp();
+app.post('/__preview/think', async (c) => {
+  if (interpretationUnavailable) return c.json({ error: 'Speech review is unavailable right now. Your words are kept; you can add tasks manually.' }, 503);
+  const { text, context } = await c.req.json();
+  if (context.phase === 'match') return c.json({ matches: context.actions.map((action: any, actionIndex: number) => ({
+    actionIndex, taskId: context.candidates.find((group: any) => group.actionIndex === actionIndex)?.tasks.find((task: any) =>
+      action.taskNumber && task.taskNumber === action.taskNumber)?.id ?? null, question: null,
+  })) });
+  const { planningClauses } = await import('../../../../packages/decisions/dist/index.js');
+  return c.json({ actions: planningClauses(text).map((words: string, i: number) => ({
+    words, title: words.replace(/^(?:I need to |I want to )/i, ''),
+    projectId: /Lucidity.*37/i.test(words) ? context.projects.find((project: any) => project.key === 'LUC')?.id ?? null : null,
+    taskNumber: /Lucidity.*37/i.test(words) ? 37 : null, focus: i === 0,
+  })), questions: [] });
+});
 app.get('/__preview/font/:weight', (c) => {
  const fonts = {regular:'400Regular/DMSans_400Regular.ttf', medium:'500Medium/DMSans_500Medium.ttf', semibold:'600SemiBold/DMSans_600SemiBold.ttf', bold:'700Bold/DMSans_700Bold.ttf', extrabold:'800ExtraBold/DMSans_800ExtraBold.ttf'};
  const font = fonts[c.req.param('weight')]; if (!font) return c.notFound();
