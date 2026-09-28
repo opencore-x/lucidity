@@ -298,7 +298,7 @@ function PlanningSession({ date, timeZone, owner, historical, legacyFallback, on
           onChange={(text) => { if (text.trim()) setClearedText(null); local.update((old) => old ? { ...old, text } : old); }}
           onFocus={() => scroller.current?.scrollToEnd({ animated: true })} />}
         {editing && draft && !picker && draft.stage === 'review' && <>
-          <PlanningReview ref={reviewFields} draft={draft} locked={locked} onChange={change} previousCount={unfinished.length}
+          <PlanningReview onEditWords={() => { keepCurrentWords(); local.update((old) => old ? { ...old, stage: 'capture' } : old); setTypeImmediately(true); scroller.current?.scrollTo({ y: 0, animated: false }); }} ref={reviewFields} draft={draft} locked={locked} onChange={change} previousCount={unfinished.length}
             onPrevious={() => showPicker('previous')} onAdd={() => showPicker('tasks')} onResolve={(words) => showPicker('tasks', words)} />
         </>}
         {editing && draft && picker === 'tasks' && <>

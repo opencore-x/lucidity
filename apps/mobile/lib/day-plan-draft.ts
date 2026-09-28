@@ -3,7 +3,7 @@ import { PlanInputItemSchema, SaveDayPlanSchema, type DayPlan, type PlanInputIte
 
 const TaskSchema = z.object({ id: z.string(), title: z.string(), projectName: z.string().nullable(), projectKey: z.string().nullable(),
   taskNumber: z.number().nullable(), occurrenceId: z.string().nullable(), completed: z.boolean(), canComplete: z.boolean() });
-const DraftItemSchema = z.object({ input: PlanInputItemSchema, task: TaskSchema.nullable() });
+const DraftItemSchema = z.object({ input: PlanInputItemSchema, task: TaskSchema.nullable(), source: z.enum(['manual', 'suggested']).optional() });
 export const PlanDraftSchema = z.object({
   version: z.literal(1), revision: z.number().int().min(0), text: z.string(),
   stage: z.enum(['capture', 'review']), items: z.array(DraftItemSchema).max(30),
@@ -23,13 +23,15 @@ export function addDraftTask(draft: PlanDraft, task: PlanTask): PlanDraft {
   return { ...draft, pendingSave: null, items: [...draft.items, item] };
 }
 export function reviewPlanDraft(draft: PlanDraft, result: PlanInterpretation, newId: () => string): PlanDraft {
-  let next: PlanDraft = { ...draft, stage: 'review', unresolved: result.unresolved, pendingSave: null };
+  let next: PlanDraft = { ...draft, stage: 'review', unresolved: result.unresolved, pendingSave: null,
+    items: draft.items.filter((item) => item.source !== 'suggested' &&
+      !(draft.text.trim() && item.input.kind === 'new' && /^(and|i)$/i.test(item.input.title.trim()))) };
   for (const suggestion of result.suggestions) {
     if (next.items.length >= 30) { next.unresolved = [...next.unresolved, suggestion.words]; continue; }
     const input: PlanInputItem = suggestion.task
       ? { kind: 'task', taskId: suggestion.task.id, occurrenceId: suggestion.task.occurrenceId, focus: false }
       : { kind: 'new', taskId: newId(), title: suggestion.title, focus: false };
-    const item: DraftPlanItem = { input, task: suggestion.task };
+    const item: DraftPlanItem = { input, task: suggestion.task, source: 'suggested' };
     if (next.items.some((existing) => draftItemKey(existing) === draftItemKey(item) ||
       (existing.input.kind === 'new' && input.kind === 'new' && existing.input.title.toLowerCase() === input.title.toLowerCase()))) continue;
     input.focus = suggestion.focus && !next.items.some((existing) => existing.input.focus);
