@@ -4,6 +4,8 @@ Work for Lucidity #8, begun 27 September 2026. The saved HTML exploration is in
 `.claude/design/day-planning/`; it is a reference for composition, not app styling.
 See [native UI references](design-references/lucidity-ui.md).
 
+Current checkpoint: the phone review was accepted on 28 September, the implementation is merged, and mobile 0.6.0 is published to both beta platforms. See the [release receipt](mobile-release-2026-09-28.md). The dated entries below retain the earlier testing history.
+
 ## Agreed direction
 
 - Open on a quiet greeting and a bold “What matters today?” before the task list.
@@ -219,3 +221,11 @@ Provider adapter tests (55), daemon room/computer tests (52), mobile core/room/d
 The normal preview stays on Metro :8098 and API :3001 with `lucidity_phone_planning`, the approved local snapshot. The API has been restarted with the new routes and ranking. The daemon has been rebuilt and its existing launch agent temporarily points to this workspace's `apps/daemon/dist/index.js`; its normal configuration and hosted relay remain in use. A read-only relay observer verified `day-plan` availability. The original launch-agent plist is backed up at `.context/planning-daemon-launchagent.before.plist`. Before archiving the workspace, restore that plist after unloading `my.lucidity.daemon`, then bootstrap it again, or install a reviewed release containing these commits. The globally installed npm daemon is unchanged.
 
 At 17:07 IST the iPhone reconnected. Lucidity Dev launched successfully with the temporary `-RCT_jsLocation 192.168.1.6:8098` argument; Metro confirms the physical iPhone session and its local day-plan/project reads returned 200. The hosted relay still advertises planning with authenticated Claude/Codex providers. This verifies launch and connectivity; the retained draft still needs a real phone review before calling the complete phone/relay/model flow accepted. Task #8 stays pending until that review. No shared database migration, production release or merge was performed.
+
+## Accepted phone flow and beta release, 28 September
+
+The real phone flow was subsequently confirmed working. [PR #407](https://github.com/opencore-x/lucidity/pull/407) merged the focused planning commits; [#408](https://github.com/opencore-x/lucidity/pull/408) corrected the bundled MCP version for daemon 0.7.0. Both preserve commit history. Full local validation passed 1,464 tests with no skips, plus types and lint, using disposable PostgreSQL for database suites.
+
+Render applied migrations 0056 and 0057 and deployed the planning API. Authenticated context, plan, candidate and review requests pass against the live service. Mobile 0.6.0 reached Android beta first, then iOS beta, using their existing compatible native runtimes. Publication, routing and downloaded bundle hashes are verified; installation of these beta updates on physical devices is still unverified. Exact update IDs and validation limits are in the release receipt.
+
+The Mac now runs the verified daemon 0.7.0 package from its global npm installation, with its original configuration and ten jobs preserved. launchd and the CLI no longer depend on this workspace. The hosted relay advertises planning with both providers authenticated. Public npm publication still needs renewed authentication; the prepared archive is retained. Metro :8098 and API :3001 remain available for Lucidity Dev with the approved local task snapshot. Calendar integration, sync and time blocking remain deferred under the broader #8 planning work.
