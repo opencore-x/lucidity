@@ -47,7 +47,7 @@ BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended(identity, 442));
   END LOOP;
   -- Serialize ownership checks with membership/task changes and concurrent deletions.
-  LOCK TABLE projects, project_members, tasks, comments, time_sessions, organization_members IN SHARE ROW EXCLUSIVE MODE;
+  LOCK TABLE projects, project_members, tasks, milestones, comments, time_sessions, organization_members IN SHARE ROW EXCLUSIVE MODE;
   SELECT * INTO account FROM users WHERE id = owner_id FOR UPDATE;
   IF NOT FOUND THEN RETURN; END IF;
   IF confirmation IS DISTINCT FROM account.email THEN

@@ -327,6 +327,13 @@ describe(
       assert.equal(finished?.clerkId, null);
       assert.equal(finished?.legacyClerkId, null);
       assert.equal((await request()).status, 202);
+      const receipt = await app.request('/api/account/deletion', {
+        headers: { Authorization: 'Bearer alice-session' },
+      });
+      assert.equal(receipt.status, 202);
+      assert.deepEqual(await receipt.json(), {
+        status: 'accepted', userId: ALICE.id,
+      });
       const response = await app.request('/api/users/me', {
         headers: { Authorization: 'Bearer alice-session' },
       });
