@@ -4,6 +4,7 @@ import {
   parseBoards,
 } from '../prompts/briefing.js';
 import { buildChatSystemPrompt, buildChatToolsNote } from '../prompts/chat.js';
+import { buildDayPlanningPrompt, parseDayPlanningResult } from '../prompts/dayPlanning.js';
 import { buildProjectPlanningPrompt, parseProjectPlanningResult } from '../prompts/projectCapture.js';
 import type { AgentExecutor } from '../executor/types.js';
 import type {
@@ -28,6 +29,7 @@ export interface LucidHarnessDeps {
   /** Default model engine for batch work; chat can select another provider. */
   executor: AgentExecutor;
   chatExecutor?: AgentExecutor;
+  planningExecutor?: AgentExecutor;
   /** Persona/system text (SOUL.md or the packaged default). */
   persona: string;
   /** Optional run-log/DB source for journal reads (transport supplies it). */
@@ -104,6 +106,15 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
   return {
     strictResume: chatExecutor.strictResume,
     async ask(input) {
+      if (input.dayPlan) {
+        if (!deps.planningExecutor) throw new Error('Daily planning needs a computer update.');
+        const result = await deps.planningExecutor.run({
+          ...buildDayPlanningPrompt(input.prompt, input.dayPlan),
+          requestId: input.requestId, noTools: true, effort: 'high',
+          timeoutMs: 120_000, signal: input.signal,
+        });
+        return { text: JSON.stringify(parseDayPlanningResult(result.text, input.prompt, input.dayPlan)), costUsd: result.costUsd };
+      }
       if (input.projectPlan) {
         const result = await chatExecutor.run({
           ...buildProjectPlanningPrompt(input.prompt, input.projectPlan),
@@ -146,7 +157,7 @@ export function createLucidHarness(deps: LucidHarnessDeps): LucidHarness {
     },
 
     askStream(input) {
-      if (input.projectPlan) {
+      if (input.projectPlan || input.dayPlan) {
         const ask = this.ask.bind(this);
         return (async function* () {
           const reply = await ask(input);

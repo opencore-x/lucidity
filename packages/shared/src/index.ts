@@ -1,3 +1,4 @@
+export * from './dayPlanning.js';
 export * from './githubContributions.js';
 export * from './projectCapture.js';
 export * from './taskActivity.js';
