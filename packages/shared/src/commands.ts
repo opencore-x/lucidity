@@ -15,8 +15,6 @@ import { RecurringReminderSchema } from './recurrence.js';
  */
 export const COMMAND_DESTINATIONS = [
   { key: 'dash', label: 'Dashboard', description: 'The Dashboard or home screen' },
-  { key: 'plan', label: 'My day', description: 'Plan the day and review its chosen tasks and main focus' },
-  { key: 'deck', label: 'Deck', description: 'The cards for habits, projects and daily summaries' },
   { key: 'search', label: 'Tasks', description: 'The Tasks tab: recent tasks, search and quick capture' },
   { key: 'today', label: 'Today', description: 'Today: tasks due today and overdue' },
   { key: 'inbox', label: 'Inbox', description: 'The Inbox: tasks not filed in any project' },
@@ -49,6 +47,8 @@ export const COMMAND_DESTINATIONS = [
   { key: 'focus', label: 'Focus', description: 'The focus timer' },
   { key: 'card_studio', label: 'Card Studio', description: 'Choosing the cards on the Dashboard' },
   { key: 'ask_lucid', label: 'Lucid', description: 'A conversation with Lucid on your computer' },
+  { key: 'plan', label: 'My day', description: 'Plan the day and review its chosen tasks and main focus' },
+  { key: 'deck', label: 'Deck', description: 'The cards for habits, projects and daily summaries' },
 ] as const;
 export type CommandDestination = (typeof COMMAND_DESTINATIONS)[number]['key'];
 /**
