@@ -58,6 +58,7 @@ export async function loadSessions(): Promise<PersistedSessions | null> {
 }
 
 let saving = Promise.resolve();
+export const flushSessionWrites = () => saving;
 export function saveSessions(data: PersistedSessions): Promise<void> {
   const snapshot = JSON.stringify(data);
   saving = saving.then(async () => {

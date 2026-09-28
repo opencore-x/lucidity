@@ -2,6 +2,7 @@ import { openDatabaseAsync } from 'expo-sqlite';
 import * as FileSystem from 'expo-file-system/legacy';
 import { StudioSnapshotSchema } from '@lucidity/shared';
 import type { DurableStorage } from './card-store';
+import { accountWritesBlocked } from '../auth/account-deletion';
 
 const database = () => openDatabaseAsync('lucidity-local-sync.db');
 let initialized: ReturnType<typeof database> | undefined;
@@ -46,6 +47,7 @@ export function cardStorage(scope: string, legacyKey: readonly unknown[]): Durab
       const snapshot = StudioSnapshotSchema.safeParse(parsed);
       if (!snapshot.success) return null; // Only an incompatible read cache, no pending writes.
       const record = { version: 1 as const, confirmed: snapshot.data, operations: [], faces: {} };
+      if (accountWritesBlocked(scope)) return null;
       await db.runAsync(
         'INSERT INTO sync_accounts (scope, record) VALUES (?, ?)',
         scope,
@@ -55,6 +57,7 @@ export function cardStorage(scope: string, legacyKey: readonly unknown[]): Durab
     },
     async write(record) {
       const db = await open();
+      if (accountWritesBlocked(scope)) return;
       await db.runAsync(
         `INSERT INTO sync_accounts (scope, record) VALUES (?, ?)
         ON CONFLICT(scope) DO UPDATE SET record = excluded.record`,

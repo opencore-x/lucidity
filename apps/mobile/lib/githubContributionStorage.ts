@@ -26,6 +26,7 @@ export async function loadGitHubContributions(
 }
 
 let saving = Promise.resolve();
+export const flushContributionWrites = () => saving;
 export function saveGitHubContributions(key: string, data: GitHubContributionsResponse) {
   const snapshot = JSON.stringify(data);
   saving = saving.then(async () => {

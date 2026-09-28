@@ -1,5 +1,6 @@
 import { openDatabaseAsync } from 'expo-sqlite';
 import { PlanDraftSchema, type PlanDraft } from './day-plan-draft';
+import { accountWritesBlocked } from './auth/account-deletion';
 
 let opening: ReturnType<typeof openDatabaseAsync> | undefined;
 function database() {
@@ -22,6 +23,7 @@ export function dayPlanStorage(scope: string) {
     write(draft: PlanDraft | null) {
       writing = writing.catch(() => {}).then(async () => {
         const db = await database();
+        if (accountWritesBlocked(scope)) return;
         if (!draft) await db.runAsync('DELETE FROM drafts WHERE scope = ?', scope);
         else await db.runAsync(`INSERT INTO drafts(scope, payload) VALUES (?, ?)
           ON CONFLICT(scope) DO UPDATE SET payload = excluded.payload`, scope, JSON.stringify(draft));

@@ -1,5 +1,6 @@
 import { openDatabaseAsync } from 'expo-sqlite';
 import type { ProjectCaptureStorage } from './project-capture';
+import { accountWritesBlocked } from './auth/account-deletion';
 
 let opening: ReturnType<typeof openDatabaseAsync> | undefined;
 function database() {
@@ -30,6 +31,7 @@ export function projectCaptureStorage(scope: string): ProjectCaptureStorage {
     },
     async save(requests) {
       const db = await database();
+      if (accountWritesBlocked(scope)) return;
       await db.runAsync(
         `INSERT INTO requests (scope, payload) VALUES (?, ?)
         ON CONFLICT(scope) DO UPDATE SET payload = excluded.payload`,
