@@ -12,8 +12,12 @@ export function workerRunMessages(
     (m) => m.role === 'lucid' && m.requestId === run.requestId,
   );
   const previous = cached[at];
-  const question =
-    at > 0 && cached[at - 1]?.role === 'user' ? cached[at - 1] : undefined;
+  const question = cached.find((m) => m.role === 'user' && m.requestId === run.requestId) ??
+    (at > 0 && cached[at - 1]?.role === 'user' ? cached[at - 1] : undefined) ??
+    { id: `${run.requestId}:user`, requestId: run.requestId, role: 'user' as const, text: run.prompt };
+  const terminal = run.frames.at(-1);
+  if (terminal?.type === 'cancelled' && terminal.queueAction === 'cancel') return [];
+  if (terminal?.type === 'cancelled' && terminal.queueAction === 'steer') return [question];
   let message: AskMessage = {
     id: previous?.id ?? `${run.requestId}:reply`,
     role: 'lucid',
@@ -46,8 +50,12 @@ export function workerRunMessages(
       typeof frame.toolName === 'string'
     )
       message.approvals = [
-        ...(message.approvals ?? []),
-        { id: frame.id, requestId: run.requestId, toolName: frame.toolName },
+        ...(message.approvals ?? []).filter((approval) => approval.id !== frame.id),
+        { id: frame.id, requestId: run.requestId, toolName: frame.toolName,
+          ...(frame.toolInput && typeof frame.toolInput === 'object' && !Array.isArray(frame.toolInput)
+            ? { toolInput: frame.toolInput as Record<string, unknown> } : {}),
+          ...(typeof frame.cwd === 'string' ? { cwd: frame.cwd } : {}),
+        },
       ];
     if (frame.type === 'approval_resolved')
       message.approvals = message.approvals?.filter((a) => a.id !== frame.id);
@@ -55,6 +63,7 @@ export function workerRunMessages(
       if (typeof frame.checkpointWarning === 'string') message.checkpointWarning = frame.checkpointWarning;
       if (typeof frame.diff === 'string') message.diff = frame.diff;
       if (typeof frame.branch === 'string') message.branch = frame.branch;
+      if (typeof frame.movedFrom === 'string') message.movedFrom = frame.movedFrom;
       if (frame.mode === 'in-place' || frame.mode === 'worktree')
         message.mode = frame.mode;
     }
@@ -63,6 +72,7 @@ export function workerRunMessages(
       message.log = workingLogText(message.text, text);
       message.text = text;
       message.state = 'done';
+      message.freshStart = frame.freshStart === true || undefined;
       message.approvals = undefined;
     }
     if (frame.type === 'error' || frame.type === 'cancelled') {
@@ -76,7 +86,7 @@ export function workerRunMessages(
     message = previous;
   return [
     ...(run.handoff ? [{ id: `${run.requestId}:handoff`, role: 'notice' as const, text: `Continuing with ${PROVIDER_NAMES[run.handoff.to]}.`, handoff: run.handoff }] : []),
-    question ?? { id: `${run.requestId}:user`, role: 'user', text: run.prompt },
+    question,
     message,
   ];
 }

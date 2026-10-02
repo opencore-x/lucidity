@@ -435,7 +435,7 @@ export function useFleet() {
                     ...s.workers[workerId].messages.map((m) =>
                       m.id === resendId ? { ...m, resent: true } : m,
                     ),
-                    { id: uuidv7(), role: 'user', text: prompt },
+                    { id: uuidv7(), role: 'user', text: prompt, requestId },
                     {
                       id: messageId,
                       role: 'lucid',
