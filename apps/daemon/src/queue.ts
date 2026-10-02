@@ -7,6 +7,10 @@
 export class LaneQueue {
   private readonly tails = new Map<string, Promise<unknown>>();
 
+  async drain(): Promise<void> {
+    while (this.tails.size) await Promise.all(this.tails.values());
+  }
+
   run<T>(lane: string, task: () => Promise<T>): Promise<T> {
     const prevTail = this.tails.get(lane) ?? Promise.resolve();
     // Run after the previous task settles, regardless of its outcome, so one
