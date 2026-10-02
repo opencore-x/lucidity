@@ -94,6 +94,19 @@ test('cancel waits for the running owner to release before publishing its termin
   assert.deepEqual(sent, [{ type: 'cancelled', requestId: rid(984) }]);
 });
 
+test('a late Stop replays completed work without appending another terminal', async () => {
+  const store = tmpStore();
+  const targetId = rid(987);
+  store.append(targetId, { type: 'delta', requestId: targetId, text: 'answer' });
+  store.append(targetId, { type: 'done', requestId: targetId, text: 'answer', sessionId: 'session' });
+  const before = store.read(targetId).frames;
+  const { deps, sent } = harness({}, store);
+  deps.codeHandler = async () => assert.fail('Stop must not start new inference');
+  await dispatchRequest(JSON.stringify({ id: rid(988), kind: 'cancel', targetId }), deps);
+  assert.deepEqual(sent, before);
+  assert.deepEqual(store.read(targetId).frames, before);
+});
+
 test('failed durable admission never starts provider work', async () => {
   const store = tmpStore();
   store.close();

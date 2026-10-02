@@ -694,6 +694,7 @@ function useLucidAskState() {
               text: summary,
               log,
               state: 'done',
+              lastSeq: meta.seq ?? m.lastSeq,
               approvals: undefined,
               freshStart: meta.freshStart || undefined,
             };
@@ -728,7 +729,7 @@ function useLucidAskState() {
             approvals: m.approvals?.filter((a) => a.id !== id),
           }));
         },
-        onCancelled: (queueAction) => {
+        onCancelled: (queueAction, seq) => {
           flush();
           if (queueAction) {
             setSessions((previous) => {
@@ -742,7 +743,7 @@ function useLucidAskState() {
                 [session]: [...messages.slice(0, from), ...messages.slice(at + 1)],
               };
             });
-          } else patch((m) => ({ ...prep(m), state: 'cancelled', approvals: undefined }));
+          } else patch((m) => ({ ...prep(m), state: 'cancelled', lastSeq: seq ?? m.lastSeq, approvals: undefined }));
           settleTurnRef.current(session, lucidId);
         },
         // A drop/timeout keeps waiting prompts in the queue and partial replies reconnecting;
@@ -759,9 +760,9 @@ function useLucidAskState() {
           settleTurnRef.current(session, lucidId);
         },
         // A genuine daemon error — keep any partial text, surface the message as a note.
-        onError: (msg) => {
+        onError: (msg, seq) => {
           flush();
-          patch((m) => ({ ...m, state: 'error', note: msg, approvals: undefined }));
+          patch((m) => ({ ...m, state: 'error', lastSeq: seq ?? m.lastSeq, note: msg, approvals: undefined }));
           settleTurnRef.current(session, lucidId);
         },
       };
@@ -1217,6 +1218,7 @@ function useLucidAskState() {
   const continueWith = React.useCallback(
     (key: string, to: ComputerProvider, options?: { retry?: boolean }) => {
       const msgs = sessionsRef.current[key] ?? [];
+      if (msgs.some((m) => m.role === 'lucid' && ['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? ''))) return;
       // A second tap before the first switch has a session of its own changes nothing.
       if (!sessionIdsRef.current[key] && pendingSwitch(msgs)?.to === to) return;
       const from = sessionProvider(sessionIdsRef.current[key]) ?? otherProvider(to);

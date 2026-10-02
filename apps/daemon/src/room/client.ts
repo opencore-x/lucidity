@@ -501,8 +501,11 @@ export async function dispatchRequest(
       controller.abort();
       // The owner publishes cancellation after the provider and workspace are released.
     } else {
-      // Conductor workers have provider-owned request IDs, separate from the parent lane.
       await deps.controls?.interrupt(req.targetId);
+      // Completion can beat Stop while its terminal frame is lost in transit. Replay
+      // the actual outcome so the phone settles without rewriting finished work.
+      const state = deps.turnLogs.read(req.targetId);
+      if (state.terminated) for (const frame of state.frames) deps.sendRaw(frame);
     }
     return;
   }
