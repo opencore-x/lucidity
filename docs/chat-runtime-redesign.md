@@ -2,7 +2,7 @@
 
 ## Current implementation checkpoint (October 3)
 
-The core redesign is implemented in Roseau on `ankitsejwal/claude/codex-sdk-issues`, based on `b77d3fb7`. Last verified implementation commit: `eab8cbfc`. Main checkout remains alongside persistent independent workers, using the existing screen composition and FAB. The user authorized implementation and local validation. Nothing has been published, deployed, merged, or installed into the running app/daemon. The temporary clean-install packaging test is separate from the installed global daemon, which remains `@opencorelabs/lucidity@0.7.0` with its previous runtimes.
+The core redesign is implemented in Roseau on `ankitsejwal/claude/codex-sdk-issues`, based on `b77d3fb7`. Last verified implementation commit: `a8db9289`. Main checkout remains alongside persistent independent workers, using the existing screen composition and FAB. The user authorized implementation and local validation. Nothing has been published, deployed, merged, or installed into the running app/daemon. The temporary clean-install packaging test is separate from the installed global daemon, which remains `@opencorelabs/lucidity@0.7.0` with its previous runtimes.
 
 Implemented behavior:
 
@@ -27,9 +27,27 @@ Validation covering the implementation through `eab8cbfc`:
 
 The tests also cover real SQLite capacity failure, legacy import, setup retry, archive/restore, competing ownership, late events, unreadable review baselines, and checkpoint failures. Android's audit still reports existing missing twins/icons and an unrelated export mismatch; Android acceptance is not complete. The full native-phone reconnect/approval scenario and two-workers-plus-Main acceptance sequence below remain to be exercised against a matching development daemon and mobile build. Do not replace another workspace's active Metro session or install into the user's running environment as part of merely resuming this checkpoint.
 
-The historical proposal below includes further options, not all implemented requirements: Codex still opens an App Server per turn, with serialization and awaited disposal, rather than using a long-lived supervisor. Shared ownership covers automation callers, while their existing history store remains. Main retains its existing phone history cache; rebuilding history entirely from the daemon is implemented for workers. Richer native event/error metadata, owner generations with cross-process reconciliation, queue-blocker navigation, and hosted history mirroring remain future work. The ledger reports uncertain interrupted runs rather than claiming to reconcile external side effects.
+The historical proposal below includes further options, not all implemented requirements: Codex still opens an App Server per turn, with serialization and awaited disposal, rather than using a long-lived supervisor. Shared ownership covers automation callers, while their existing history store remains. Main and workers now rebuild their histories from the daemon, with the phone retaining a revision-bound cache. Richer native event/error metadata, reconciliation of external side effects after abrupt process death, queue-blocker navigation, and hosted history mirroring remain future work. The ledger reports uncertain interrupted runs rather than claiming to reconcile external side effects.
 
 Next: run the native acceptance scenarios in an isolated development setup, address any findings in focused commits, then review the commit series before any separately authorized release. Primary entry points are `apps/daemon/src/runtimeStore.ts`, `coding/workspaceRegistry.ts`, `room/client.ts`, `packages/runtime/src/executor/ownership.ts`, `apps/mobile/hooks/useFleet.ts`, and `apps/mobile/lib/workerHistory.ts`. Evidence and generated packages remain under `.context/` and `dist/npm/`; neither is a published release.
+
+### Overnight hardening and native acceptance in progress
+
+The October 3 overnight instruction authorizes finishing implementation, polishing and local acceptance without waiting for the owner, with ongoing disk monitoring. It does not authorize replacing their installed daemon, taking over their active Metro/phone connection, publishing or merging. The original startup question was deferred; do not repeat it.
+
+Additional committed changes through `a8db9289`:
+
+- SQLite exclusive daemon lease prevents two supervisors from owning one configuration and releases automatically after process death. Active execution drains before config restart or shutdown. Claude SDK iterator return and Codex process close are awaited before ownership release.
+- Main checkout history is authoritative on the computer, with revision-bound import/clear and a durable clear boundary that cannot erase files or resurrect stale phone cache. Main and workers recover missing live subscriptions; buffered tokens do not duplicate a newer history snapshot.
+- Stop targets the actual worker run through reconnect and replays an already-completed result if completion won the race. Terminal cursors persist on the phone. Provider handoff refuses to change bindings while active/queued work remains.
+- Native polish constrains long branch headers, gives new workers an empty state, removes unused Solo/Squad menu controls, and replaces the old fleet notice with unread worker results/permissions that open the correct worker. Opening a reply persists its read receipt.
+- Development bundles can opt into `EXPO_PUBLIC_ROOM_API_URL`; production ignores it. This enables isolated native acceptance without touching the owner's room.
+
+Overnight targeted checks and builds passed, including daemon lease/process-death tests, real WebSocket shutdown draining, actual SDK read/cancel/resume for both providers, and Main history persistence/clear/import/restart tests. Latest full mobile suite: **402 passed**, `.context/overnight-worker-polish-mobile.log`; mobile type check: `.context/worker-attention-types.log`. iOS export passed after Main recovery implementation; final post-polish export remains to run.
+
+Native acceptance uses a cloned local simulator we created, `676399E0-994D-4C40-A35C-B583D9F04A2B`, Metro 8096, and loopback relay/daemon 3098. Fixture code and Git repositories live under `.context/native-acceptance*`, not the user's configuration. Main and Delhi completed actual Opus 5.5 tool turns; Delhi recovered across a forced disconnect and resumed. Screenshots found and verified the header overflow fix. Concurrent Main/Delhi/Chicago acceptance with actual Claude/Codex is now running (`.context/concurrent-workers.mjs`). Initial incremental hot reloads briefly saw intermediate missing exports; a complete cold launch of the final source succeeded.
+
+Before finishing: exercise queued controls and approval recovery, cold history recovery from the server, and archive/restore; inspect concurrent fixture results; run final relevant suites/export/package checks; inspect the commit series and update this checkpoint. Restore `.env.local` from `.context/native-env-local-backup` (existence marker beside it), stop only our local fixture/Metro/idb processes, and delete only our cloned simulator after capturing evidence. Never stop the existing 8090/8098 Metro or installed daemon. Disk currently has about 5.8 GiB available.
 
 ## Original investigation and design (October 2)
 
