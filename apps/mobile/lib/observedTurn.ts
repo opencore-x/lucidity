@@ -41,7 +41,7 @@ export function observeTurn(
   if (event.type === 'done')
     message = { ...message, text: event.text || message.text, state: 'done', approvals: undefined };
   if (event.type === 'error')
-    message = { ...message, state: 'error', note: event.message, approvals: undefined };
+    message = { ...message, state: 'error', note: event.message, errorCode: event.code, approvals: undefined };
   if (event.type === 'cancelled')
     message = { ...message, state: 'cancelled', approvals: undefined };
   if (event.type === 'code_result')

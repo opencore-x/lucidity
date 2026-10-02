@@ -1,5 +1,5 @@
 import { observeTurn } from '@/lib/observedTurn';
-import { appendTurnDeltas, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
+import { appendTurnDeltas, canResendTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
 import { ProjectCaptureProvider } from '@/hooks/useProjectCapture';
 import { workingLogText } from '@/lib/workingLog';
 import { useComputerStore, useComputerAvailability } from '@/stores/computerStore';
@@ -80,6 +80,8 @@ export interface AskMessage {
    *  disconnect/timeout hint. Kept separate from `text` (the real partial reply) so an
    *  error message never clobbers the content Lucid did stream. */
   note?: string;
+  /** Stable daemon outcome, retained through live delivery and history replay. */
+  errorCode?: string;
   /** The room request id backing a streaming turn, so the stop button can cancel it. */
   requestId?: string;
   /** Highest daemon-authored `seq` whose content is already committed to this turn's
@@ -742,9 +744,9 @@ function useLucidAskState() {
           settleTurnRef.current(session, lucidId);
         },
         // A genuine daemon error — keep any partial text, surface the message as a note.
-        onError: (msg, seq) => {
+        onError: (msg, seq, errorCode) => {
           flush();
-          patch((m) => ({ ...m, state: 'error', lastSeq: seq ?? m.lastSeq, note: msg, approvals: undefined }));
+          patch((m) => ({ ...m, state: 'error', lastSeq: seq ?? m.lastSeq, note: msg, errorCode, approvals: undefined }));
           settleTurnRef.current(session, lucidId);
         },
       };
@@ -918,9 +920,9 @@ function useLucidAskState() {
             sent,
             {
               ...cb,
-              onError: (message) => {
-                restoreRejectedDraft('chat', { text: p, images: options?.images }, accountId);
-                cb.onError(message);
+              onError: (message, seq, code) => {
+                if (code !== 'interrupted_unknown') restoreRejectedDraft('chat', { text: p, images: options?.images }, accountId);
+                cb.onError(message, seq, code);
               },
             },
             resume,
@@ -981,10 +983,10 @@ function useLucidAskState() {
             toSend,
             {
               ...cb,
-              onError: (m) => {
-                restoreRejectedDraft(`code:${repoId}`, { text: p, images }, accountId);
+              onError: (m, seq, errorCode) => {
+                if (errorCode !== 'interrupted_unknown') restoreRejectedDraft(`code:${repoId}`, { text: p, images }, accountId);
                 refreshRepos();
-                cb.onError(m);
+                cb.onError(m, seq, errorCode);
               },
             },
             // Resolved at dispatch. A queued coding turn that sent `undefined` here would make
@@ -1010,7 +1012,7 @@ function useLucidAskState() {
     (session: string, lucidId: string) => {
       const msgs = sessionsRef.current[session] ?? [];
       const idx = msgs.findIndex((m) => m.id === lucidId);
-      if (idx < 1) return;
+      if (idx < 1 || !canResendTurn(msgs[idx])) return;
       const userMessage = msgs
         .slice(0, idx)
         .reverse()

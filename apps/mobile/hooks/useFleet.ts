@@ -3,7 +3,7 @@ import { pendingSwitch, switchFields, PROVIDER_NAMES, otherProvider } from '@/li
 import { sessionProvider, type ComputerProvider } from '@lucidity/shared';
 import { useFleetAttentionStore } from '@/stores/fleetAttentionStore';
 import { workerNeedsAttention, workerReceipt } from '@/lib/workerAttention';
-import { interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
+import { canResendTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
 import { useComputerStore } from '@/stores/computerStore';
 import {
   useComputerDraftStore,
@@ -312,9 +312,9 @@ export function useFleet() {
           settled();
           patch((m) => ({ ...m, state: 'incomplete' }));
         },
-        onError: (note, seq) => {
+        onError: (note, seq, errorCode) => {
           settled();
-          patch((m) => ({ ...m, state: 'error', lastSeq: seq ?? m.lastSeq, note, approvals: undefined }));
+          patch((m) => ({ ...m, state: 'error', lastSeq: seq ?? m.lastSeq, note, errorCode, approvals: undefined }));
         },
       };
     },
@@ -366,6 +366,7 @@ export function useFleet() {
       const client = getSharedRoomClient();
       const lane = stateRef.current.workers[workerId];
       if (!client || !lane || !prompt.trim()) return;
+      if (resendId && !canResendTurn(lane.messages.find((m) => m.id === resendId))) return;
       if (
         lane.archived ||
         (lane.computerId &&
@@ -411,13 +412,13 @@ export function useFleet() {
         prompt,
         {
           ...cb,
-          onError: (error) => {
-            restoreRejectedDraft(
+          onError: (error, seq, errorCode) => {
+            if (errorCode !== 'interrupted_unknown') restoreRejectedDraft(
               `worker:${workerId}`,
               { text: prompt },
               draftAccount,
             );
-            cb.onError(error);
+            cb.onError(error, seq, errorCode);
           },
         },
         lane.resume,

@@ -970,6 +970,7 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     type: z.literal('error'),
     requestId: z.uuidv7(),
     message: z.string(),
+    code: z.string().optional(),
   }),
   // A `cancel` request successfully stopped this in-flight turn.
   z.object({

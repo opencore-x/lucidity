@@ -77,6 +77,7 @@ export function workerRunMessages(
     }
     if (frame.type === 'error' || frame.type === 'cancelled') {
       message.state = frame.type === 'error' ? 'error' : 'cancelled';
+      message.errorCode = typeof frame.code === 'string' ? frame.code : undefined;
       message.note =
         typeof frame.message === 'string' ? frame.message : undefined;
       message.approvals = undefined;

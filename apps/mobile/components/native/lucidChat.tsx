@@ -1,5 +1,5 @@
 import { useQueuedMessageEditing } from '@/hooks/useQueuedMessageEditing';
-import { isActiveTurn, isPendingTurn, transcriptMessages } from '@/lib/chat-transcript';
+import { canResendTurn, isActiveTurn, isPendingTurn, transcriptMessages } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';
 import * as React from 'react';
 import {
@@ -790,7 +790,7 @@ const LucidBubble = React.memo(function LucidBubble({
   // one-tap re-send of the prompt behind it. Not during 'interrupted' — that's still trying to
   // reconnect/recover on its own, so a manual resend would race it.
   const resendButton =
-    (msg.state === 'incomplete' || msg.state === 'error') && !msg.resent && onResend ? (
+    canResendTurn(msg) && onResend ? (
       <Button
         systemImage="arrow.clockwise"
         label="Resend"

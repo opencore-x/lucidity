@@ -1089,3 +1089,23 @@ test('planning uses an isolated request and ignores late planning output after S
   socket().message({ type: 'done', requestId: id, text: '{}', purpose: 'day-plan' });
   assert.equal(done, false);
 });
+
+test('pull preserves a durable execution error instead of replacing it with a delivery failure', async (t) => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  presence(socket(), true);
+  const errors: unknown[] = [];
+  const callbacks: AskCallbacks = {
+    ...NOOP,
+    onInterrupted: () => {},
+    onGaveUp: () => assert.fail('Stored terminal errors are not missing history'),
+    onError: (...args) => errors.push(args),
+  };
+  const id = client.ask('change a file', callbacks);
+  client.pull(id, 0, callbacks);
+  socket().message({ type: 'error', requestId: id, seq: 3, code: 'interrupted_unknown', message: 'Review its work before continuing.' });
+  assert.deepEqual(errors, [['Review its work before continuing.', 3, 'interrupted_unknown']]);
+  assert.equal(turn(client, id)!.state, 'error');
+  assert.equal(socket().sent.filter((raw) => JSON.parse(raw).kind === 'ask').length, 1);
+});
