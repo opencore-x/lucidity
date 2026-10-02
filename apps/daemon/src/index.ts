@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { HealthAwareExecutor } from '@lucidity/runtime';
+import { HealthAwareExecutor, ExecutionOwnership, OwnedExecutor } from '@lucidity/runtime';
 import { AgentControls } from './agentControls.js';
 import { join } from 'node:path';
 import {
@@ -156,11 +156,12 @@ async function main(): Promise<void> {
   // (ask/voice) passes the Chat pair explicitly, and coding turns pass the Coding pair
   // explicitly; this default catches only the batch jobs (briefing/weekly/attention),
   // which want depth, not speed. So nothing ever silently falls back to the fast model.
+  const ownership = new ExecutionOwnership();
   const providers = {
     claude: new HealthAwareExecutor(
-      new ClaudeAgentExecutor({ oauthToken: config.oauthToken }),
+      new OwnedExecutor(new ClaudeAgentExecutor({ oauthToken: config.oauthToken }), 'claude', ownership),
     ),
-    codex: new HealthAwareExecutor(new CodexExecutor()),
+    codex: new HealthAwareExecutor(new OwnedExecutor(new CodexExecutor(), 'codex', ownership)),
   };
   const controls = new AgentControls(Object.values(providers));
   const executor = new ProviderRouter(providers, () => ({
