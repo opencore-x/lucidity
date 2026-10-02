@@ -86,9 +86,8 @@ export default function WorkerScreen() {
   useFocusEffect(
     React.useCallback(() => {
       fleet.setViewingWorker(workerId);
-      void fleet.loadWorker(workerId);
       return () => fleet.setViewingWorker(null);
-    }, [workerId, fleet.loadWorker, fleet.setViewingWorker]),
+    }, [workerId, fleet.setViewingWorker]),
   );
   // "Worker 1", "Worker 2"… in spawn order, scoped to this worker's repo so the number matches the
   // board card (the board only shows one repo's lanes). Record keys keep insertion order for uuidv7.
