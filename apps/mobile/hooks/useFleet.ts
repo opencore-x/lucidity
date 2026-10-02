@@ -1,6 +1,6 @@
 import { pendingSwitch, switchFields, PROVIDER_NAMES, otherProvider } from '@/lib/providerHandoff';
 import { sessionProvider, type ComputerProvider } from '@lucidity/shared';
-import { interruptTurn } from '@/lib/chat-transcript';
+import { interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
 import { useComputerStore } from '@/stores/computerStore';
 import {
   useComputerDraftStore,
@@ -290,14 +290,15 @@ export function useFleet() {
             text: full || m.text,
             log: workingLogText(m.log ?? m.text, full || m.text),
             state: 'done',
+            lastSeq: meta.seq ?? m.lastSeq,
             note: undefined,
             approvals: undefined,
           }));
         },
-        onCancelled: (action) => {
+        onCancelled: (action, seq) => {
           settled();
           patch(
-            (m) => ({ ...m, state: 'cancelled', approvals: undefined }),
+            (m) => ({ ...m, state: 'cancelled', lastSeq: seq ?? m.lastSeq, approvals: undefined }),
             action,
           );
         },
@@ -306,9 +307,9 @@ export function useFleet() {
           settled();
           patch((m) => ({ ...m, state: 'incomplete' }));
         },
-        onError: (note) => {
+        onError: (note, seq) => {
           settled();
-          patch((m) => ({ ...m, state: 'error', note, approvals: undefined }));
+          patch((m) => ({ ...m, state: 'error', lastSeq: seq ?? m.lastSeq, note, approvals: undefined }));
         },
       };
     },
@@ -500,12 +501,13 @@ export function useFleet() {
     [patchWorker],
   );
 
-  /** Stop a worker's in-flight chat turn (design-first). Its onCancelled settles the lane. */
+  /** Stop the current run, including while reconnecting after its live lane was cleared. */
   const stopWorker = React.useCallback((workerId: string) => {
     const client = getSharedRoomClient();
     const lane = stateRef.current.workers[workerId];
     if (!client || !lane) return;
-    client.stop(lane.turnId ?? workerId);
+    const requestId = stoppableTurn(lane.messages)?.requestId ?? lane.turnId;
+    if (requestId) client.stop(requestId);
   }, []);
 
   /** Stop the whole fleet (auto run / integrate) — cancels the conduct turn, which makes the

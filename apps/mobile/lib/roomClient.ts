@@ -210,9 +210,9 @@ export interface AskCallbacks {
   onDelta: (text: string, seq?: number) => void;
   onDone: (
     full: string,
-    meta: { sessionId?: string; costUsd?: number; freshStart?: boolean }
+    meta: { sessionId?: string; costUsd?: number; freshStart?: boolean; seq?: number }
   ) => void;
-  onError: (message: string) => void;
+  onError: (message: string, seq?: number) => void;
   /** A drop/timeout interrupted the turn but it's kept recoverable for the grace window —
    *  the daemon may still be working and the room replays the turn on reconnect. Distinct
    *  from {@link onError}: the UI keeps the partial reply and shows a "reconnecting" spinner
@@ -1654,7 +1654,7 @@ export class LucidRoomClient {
       this.recorder.done(ev.requestId, seq);
       if (freshStart) this.maybeAutoIncident(ev.requestId, 'session reset'); // #314 step 5
       this.finish(ev.requestId);
-      cb.onDone(full, { sessionId: ev.sessionId, costUsd: ev.costUsd, freshStart });
+      cb.onDone(full, { sessionId: ev.sessionId, costUsd: ev.costUsd, freshStart, ...(seq === undefined ? {} : { seq }) });
     } else if (ev.type === 'cancelled') {
       this.recorder.cancelled(ev.requestId, seq);
       this.finish(ev.requestId);
@@ -1688,7 +1688,7 @@ export class LucidRoomClient {
       this.diag('error', ev.message, ev.requestId);
       this.recorder.error(ev.requestId, ev.message, seq);
       this.finish(ev.requestId);
-      cb.onError(ev.message);
+      cb.onError(ev.message, seq);
     }
   }
 

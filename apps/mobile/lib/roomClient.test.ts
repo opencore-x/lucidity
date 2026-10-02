@@ -407,6 +407,24 @@ test('Stop waits for the daemon to release the writer before recording cancellat
   client.close();
 });
 
+test('terminal callbacks carry the durable cursor for history reconciliation', async (t) => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const seen: unknown[] = [];
+  const callbacks: AskCallbacks = {
+    ...NOOP,
+    onDone: (text, meta) => seen.push(['done', text, meta.seq]),
+    onError: (message, seq) => seen.push(['error', message, seq]),
+    onCancelled: (_, seq) => seen.push(['cancelled', seq]),
+  };
+  for (const type of ['done', 'error', 'cancelled']) {
+    const requestId = client.ask('hi', callbacks);
+    socket().message({ type, requestId, seq: 8, text: 'answer', message: 'failed' });
+  }
+  assert.deepEqual(seen, [['done', 'answer', 8], ['error', 'failed', 8], ['cancelled', 8]]);
+});
+
 test('the ledger persists to the injected store on background', async () => {
   const { client, socket, box } = await makeClient();
   socket().open();
