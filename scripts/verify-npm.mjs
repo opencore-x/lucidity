@@ -61,6 +61,14 @@ try {
   const help = execFileSync(process.execPath, [cli, '--help'], { cwd: consumer, encoding: 'utf8' });
   assert.match(help, /Run the MCP server over stdio/);
   assert.match(help, /Open guided computer setup/);
+  const { RuntimeStore } = await import(pathToFileURL(join(installed, 'dist/runtimeStore.js')).href);
+  const ledgerPath = join(consumer, 'run-ledger.sqlite');
+  const ledger = new RuntimeStore(ledgerPath);
+  ledger.append('package-check', { type: 'done', requestId: 'package-check', text: 'Stored' });
+  ledger.close();
+  const reopened = new RuntimeStore(ledgerPath);
+  assert.equal(reopened.read('package-check').frames.at(-1).text, 'Stored');
+  reopened.close();
   const { createSetupServer } = await import(pathToFileURL(join(installed, 'dist/setup/server.js')).href);
   const setup = await createSetupServer({ directory: join(consumer, 'setup-check') });
   try {
