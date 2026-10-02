@@ -85,3 +85,21 @@ test('SQLITE_FULL rolls back the event and blocks further admission until restar
     assert.throws(() => f.store.accept({ ...f.request, id: uuidv7() }), /unavailable until restart/);
   } finally { f.close(); }
 });
+
+
+test('history pagination follows daemon admission order even when phone clocks disagree', () => {
+  const f = fixture();
+  try {
+    const newerId = f.request.id, olderId = '00000000-0000-7000-8000-000000000001';
+    f.store.accept(f.request);
+    f.store.append(newerId, { type: 'done', sessionId: 'first-native', text: 'first' });
+    f.store.accept({ ...f.request, id: olderId });
+    f.store.append(olderId, { type: 'session', sessionId: 'second-native' });
+    const key = conversationKey(f.request);
+    const latest = f.store.commands(key, { limit: 1 });
+    assert.equal(latest[0]?.request.id, olderId);
+    assert.equal(f.store.commands(key, { limit: 1, before: olderId })[0]?.request.id, newerId);
+    assert.equal(f.store.latestSession(key), 'second-native');
+    assert.equal(f.store.unfinished(key), true);
+  } finally { f.close(); }
+});

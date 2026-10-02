@@ -131,7 +131,8 @@ export class TurnLogStore {
 
   /** Log + stamp one outgoing stream frame; returns the stamped frame to send. */
   append(requestId: string, event: Record<string, unknown>): TurnFrame {
-    const before = this.read(requestId);
+    if (!this.runtime.status(requestId).exists) this.read(requestId);
+    const before = this.runtime.status(requestId);
     const frame = this.runtime.append(requestId, event);
     if (before.terminated) return frame;
     // Bounded diagnostic exports are optional; a failed export never loses the SQLite event.
