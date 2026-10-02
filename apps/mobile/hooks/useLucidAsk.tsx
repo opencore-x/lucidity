@@ -1335,12 +1335,16 @@ function useLucidAskState() {
     if (messages.some((m) => ['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? '')))
       throw new Error('Wait for this checkout conversation to finish before switching to Main.');
     const resume = sessionIdsRef.current[repoId];
-    if (resume) {
+    if (resume || messages.length) {
       const client = clientRef.current;
       if (!client) throw new Error('Reconnect to preserve this workspace conversation.');
       await client.workspaces({ action: 'import', repoId, title: 'Previous workspace',
         legacy: { messages: messages.map((m) => ({ ...m })), resume, sessionCheckout: true } });
       forgetThread(repoId);
+      setSessions((current) => ({ ...current, [repoId]: [{
+        id: `n-${nextStamp()}`, role: 'notice',
+        text: 'Your previous workspace conversation is preserved under Workers. This is a new conversation in Main checkout.',
+      }] }));
     }
     setModes((current) => ({ ...current, [repoId]: 'in-place' }));
   }, [modeFor, forgetThread]);
