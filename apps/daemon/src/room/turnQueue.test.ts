@@ -184,6 +184,7 @@ test('an interrupted execution is never restarted and its follow-ups fail visibl
     restarted.wake();
     await until(() => f.logs.read(b.id).terminated);
     assert.equal(f.calls.length, 1);
+    assert.equal(f.logs.read(a.id).frames.at(-1)?.code, 'interrupted_unknown');
     assert.match(
       String(f.logs.read(a.id).frames.at(-1)?.message),
       /not run again/,
@@ -322,4 +323,17 @@ test('a new conversation cannot overtake an older queued turn in the same worksp
   } finally {
     f.close();
   }
+});
+
+test('restart preserves an uncertain outcome saved just before its terminal event', () => {
+  const f = fixture();
+  try {
+    const req = request();
+    const failure = { code: 'interrupted_unknown', message: 'Review its work before continuing.' };
+    f.logs.runtime.accept(req, { request: req, state: 'failed', failure });
+    f.create();
+    assert.equal(f.calls.length, 0);
+    assert.equal(f.logs.read(req.id).frames.at(-1)?.code, failure.code);
+    assert.equal(f.logs.read(req.id).frames.at(-1)?.message, failure.message);
+  } finally { f.close(); }
 });
