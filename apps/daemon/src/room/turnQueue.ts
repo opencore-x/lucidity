@@ -250,11 +250,11 @@ export class DurableTurnQueue {
     return { ready: true, resume };
   }
   wake(): void {
-    if (this.stopped || this.pumping) return;
+    if (this.stopped || this.pumping || !this.deps.logs.runtime.writable) return;
     this.pumping = true;
     queueMicrotask(() => {
       this.pumping = false;
-      if (this.stopped) return;
+      if (this.stopped || !this.deps.logs.runtime.writable) return;
       const occupied = new Set<string>();
       for (const [id, entry] of this.entries) {
         const lane = turnLane(entry.request);
@@ -272,7 +272,7 @@ export class DurableTurnQueue {
         void this.deps.lanes
           .run(turnLane(entry.request), async () => {
             const current = this.entries.get(id)!;
-            if (this.stopped || current.state !== 'queued') return;
+            if (this.stopped || !this.deps.logs.runtime.writable || current.state !== 'queued') return;
             const previous = this.predecessor(current);
             if (!previous.ready) return;
             this.save({ ...current, state: 'running' });
@@ -295,9 +295,9 @@ export class DurableTurnQueue {
                 'The turn ended before completion. Review it before resending.',
               );
           })
-          .catch((error) =>
-            this.fail(this.entries.get(id)!, String(error.message)),
-          )
+          .catch((error) => {
+            if (this.deps.logs.runtime.writable) this.fail(this.entries.get(id)!, String(error.message));
+          })
           .finally(() => {
             this.scheduled.delete(id);
             this.wake();

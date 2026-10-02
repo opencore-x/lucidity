@@ -69,3 +69,19 @@ test('recovery records unknown outcomes without replaying commands or failing qu
     assert.deepEqual(f.store.read(f.request.id), state);
   } finally { f.close(); }
 });
+
+
+test('SQLITE_FULL rolls back the event and blocks further admission until restart', () => {
+  const f = fixture();
+  try {
+    f.store.accept(f.request);
+    const db = (f.store as any).db;
+    const pages = db.prepare('PRAGMA page_count').get().page_count;
+    db.exec(`PRAGMA max_page_count=${pages}`);
+    assert.throws(() => f.store.append(f.request.id, { type: 'delta', text: 'x'.repeat(128_000) }), /full/);
+    assert.equal(f.store.read(f.request.id).maxSeq, 1);
+    assert.equal(f.store.read(f.request.id).terminated, false);
+    assert.equal(f.store.writable, false);
+    assert.throws(() => f.store.accept({ ...f.request, id: uuidv7() }), /unavailable until restart/);
+  } finally { f.close(); }
+});

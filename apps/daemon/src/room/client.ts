@@ -1,3 +1,4 @@
+import { publishDurably } from './durablePublish.js';
 import { computerId, computerRuntime } from './computer.js';
 import { DurableTurnQueue } from './turnQueue.js';
 import type { AgentControls } from '../agentControls.js';
@@ -288,7 +289,7 @@ export async function dispatchRequest(
   let terminal: Record<string, unknown> | undefined;
   const send = (frame: unknown) => {
     const event = frame as Record<string, unknown>;
-    if (deferTerminal && event?.requestId === req.id && ['done', 'error', 'cancelled'].includes(String(event.type))) {
+    if (deferTerminal && event?.requestId === req.id && (['done', 'error', 'cancelled'].includes(String(event.type)) || ['ask', 'briefing', 'attention'].includes(String(event.kind)))) {
       terminal ??= event;
       return;
     }
@@ -1097,10 +1098,21 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         STREAM_EVENT_TYPES.has(rec.type) &&
         typeof rec.requestId === 'string'
       ) {
-        sendRaw(turnLogs.append(rec.requestId, rec));
+        publishDurably(turnLogs, { ...rec, requestId: rec.requestId }, inFlight, sendRaw);
         durableQueue?.wake();
         return;
       }
+    }
+    const buffered = obj as Record<string, unknown>;
+    if (buffered && typeof buffered.requestId === 'string' && ['ask', 'briefing', 'attention'].includes(String(buffered.kind))) {
+      publishDurably(turnLogs, { ...buffered, type: 'done', requestId: buffered.requestId }, inFlight,
+        (frame) => {
+          const saved = frame as Record<string, unknown>;
+          if (saved.type === 'error') sendRaw(frame);
+          else sendRaw({ ...buffered, seq: saved.seq });
+        });
+      durableQueue?.wake();
+      return;
     }
     sendRaw(obj);
   };
