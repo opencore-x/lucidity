@@ -51,6 +51,7 @@ import { SpeechService } from './speech/service.js';
 import { FluidAudioEngine } from './speech/fluidAudio.js';
 import { createSessionJournalSource } from './room/journalSource.js';
 import { TurnLogStore } from './turnLog.js';
+import { DaemonLease } from './daemonLease.js';
 import { commandContext } from './coding/commandContext.js';
 import { runCodeTurn } from './coding/runCodeTurn.js';
 import { runConductTurn } from './coding/conduct.js';
@@ -157,6 +158,8 @@ async function main(): Promise<void> {
   // (ask/voice) passes the Chat pair explicitly, and coding turns pass the Coding pair
   // explicitly; this default catches only the batch jobs (briefing/weekly/attention),
   // which want depth, not speed. So nothing ever silently falls back to the fast model.
+  const lease = args.runNow === undefined ? new DaemonLease(CONFIG_DIR) : undefined;
+  process.once('exit', () => lease?.close());
   const ownership = new ExecutionOwnership();
   const providers = {
     claude: new HealthAwareExecutor(
@@ -240,6 +243,7 @@ async function main(): Promise<void> {
   }
 
   const turnLogs = new TurnLogStore();
+  turnLogs.runtime.set('supervisor', 'current', lease!.owner);
   const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config));
   turnLogs.prune();
   const automationStore = new AutomationStore(join(CONFIG_DIR, 'automations'));
