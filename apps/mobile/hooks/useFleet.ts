@@ -1,5 +1,7 @@
 import { pendingSwitch, switchFields, PROVIDER_NAMES, otherProvider } from '@/lib/providerHandoff';
 import { sessionProvider, type ComputerProvider } from '@lucidity/shared';
+import { useFleetAttentionStore } from '@/stores/fleetAttentionStore';
+import { workerNeedsAttention, workerReceipt } from '@/lib/workerAttention';
 import { interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
 import { useComputerStore } from '@/stores/computerStore';
 import {
@@ -45,6 +47,8 @@ export interface WorkerLane {
   branch?: string;
   /** The worker's Claude session id, so a follow-up chat turn continues its conversation. */
   resume?: string;
+  /** Most recent completed run opened on this device. */
+  readThrough?: string;
   /** A chat turn to this worker is in flight. */
   sending?: boolean;
   /** The in-flight chat turn's request id, so it can be stopped. */
@@ -108,6 +112,7 @@ export function useFleet() {
   stateRef.current = state;
   const hydratedRef = React.useRef(false);
   const [hydrated, setHydrated] = React.useState(false);
+  const [viewingWorker, setViewingWorker] = React.useState<string | null>(null);
 
   // Hydrate the saved lanes once on mount (#302). Only `workers` is restored: `phase` and
   // `conductTurnId` describe a conduct turn that died with the process, and putting them back
@@ -710,9 +715,22 @@ export function useFleet() {
       ([, lane]) => !lane.computerId || lane.computerId === computerId,
     ),
   );
+  React.useEffect(() => {
+    const lane = viewingWorker ? state.workers[viewingWorker] : undefined;
+    const receipt = workerReceipt(lane?.messages.findLast((message) => message.role === 'lucid'));
+    if (lane && receipt && lane.readThrough !== receipt) patchWorker(lane.workerId, { readThrough: receipt });
+  }, [state.workers, viewingWorker, patchWorker]);
+  React.useEffect(() => {
+    useFleetAttentionStore.getState().setLanes(Object.values(state.workers)
+      .filter((lane) => (!lane.computerId || lane.computerId === computerId) && workerNeedsAttention(lane, viewingWorker))
+      .map((lane) => ({ workerId: lane.workerId, repoId: lane.repoId, title: lane.title,
+        blocked: lane.messages.findLast((message) => message.role === 'lucid')?.state !== 'done' })));
+  }, [state.workers, computerId, viewingWorker]);
+  React.useEffect(() => () => useFleetAttentionStore.getState().setLanes([]), []);
   return {
     state: { ...state, workers: visible },
     hydrated,
+    setViewingWorker,
     refreshWorkers,
     createWorker,
     restoreWorker,
