@@ -11,6 +11,7 @@ import type { CodeTurnRequest } from './runCodeTurn.js';
 
 const cities = ['Delhi', 'Chicago', 'San Diego', 'Lisbon', 'Kyoto', 'Oslo', 'Lima', 'Perth'];
 type SavedWorker = WorkerWorkspace & { path?: string; sessionCheckout?: boolean; legacy?: boolean; legacyMessages?: NonNullable<WorkspaceSnapshot['legacyMessages']> };
+type SavedCheckout = { revision: string; clearedThrough?: string; legacyMessages?: WorkspaceSnapshot['legacyMessages']; resume?: string };
 
 /** Workspace lifetime is independent of runs, provider sessions, PRs, and phone storage. */
 export class WorkspaceRegistry {
@@ -36,6 +37,13 @@ export class WorkspaceRegistry {
   }
 
   resume(request: CodeTurnRequest): string | undefined {
+    if (!request.workerId && request.mode === 'in-place' && !request.handoff) {
+      const conversation = conversationKey({ ...request, kind: 'code' });
+      const checkout = this.store.get<SavedCheckout>('checkout-conversations', conversation);
+      const resume = this.store.latestSession(conversation, checkout?.clearedThrough) ?? checkout?.resume ??
+        (checkout && checkout.revision !== '0' ? undefined : request.resume);
+      return request.provider && sessionProvider(resume) !== request.provider ? undefined : resume;
+    }
     if (!request.workerId || request.handoff) return request.resume;
     const worker = this.store.get<SavedWorker>('workers', request.workerId);
     if (!worker || worker.repoId !== request.repoId) return request.resume;
@@ -100,7 +108,59 @@ export class WorkspaceRegistry {
     return workspace;
   }
 
-  async command(command: WorkspaceCommand): Promise<WorkspaceSnapshot> {
+  private checkout(command: WorkspaceCommand, commandId?: string): WorkspaceSnapshot {
+    if (!command.repoId || command.workerId) throw new Error('Select a repository main checkout.');
+    this.repo(command.repoId);
+    const conversationId = conversationKey({ kind: 'code', repoId: command.repoId, mode: 'in-place' });
+    if (!['history', 'import', 'clear-history'].includes(command.action))
+      throw new Error('Main checkout supports history, import and clear.');
+    const saved = () => this.store.get<SavedCheckout>('checkout-conversations', conversationId) ?? { revision: '0' };
+    if (command.action !== 'history') {
+      this.store.transaction(() => {
+        const receipt = commandId && this.store.get<{ input: string }>('workspace-commands', commandId);
+        if (receipt) {
+          if (receipt.input !== JSON.stringify(command)) throw new Error('This command ID already belongs to different input.');
+          return;
+        }
+        const checkout = saved();
+        if ((command.revision ?? '0') !== checkout.revision)
+          throw new Error('This conversation changed on the computer. Refresh before changing its history.');
+        if (command.action === 'clear-history') {
+          if (this.store.unfinished(conversationId)) throw new Error('Finish or stop active and queued messages before clearing this conversation.');
+          this.store.set('checkout-conversations', conversationId, {
+            revision: commandId ?? `${Date.now()}:${checkout.revision}`,
+            clearedThrough: this.store.lastCommand(conversationId),
+          } satisfies SavedCheckout);
+        } else {
+          const messages = new Map((checkout.legacyMessages ?? []).map((message) => [message.id, message]));
+          for (const message of command.legacy?.messages ?? []) if (!messages.has(message.id)) messages.set(message.id, message);
+          this.store.set('checkout-conversations', conversationId, { ...checkout,
+            legacyMessages: [...messages.values()], resume: checkout.resume ?? command.legacy?.resume,
+          });
+        }
+        if (commandId) this.store.set('workspace-commands', commandId, { input: JSON.stringify(command) });
+      });
+    }
+    const checkout = saved();
+    const page = this.store.commands(conversationId, { before: command.before, after: checkout.clearedThrough, limit: 10 });
+    return {
+      workers: [], checkout: { repoId: command.repoId, conversationId, revision: checkout.revision,
+        resume: this.store.latestSession(conversationId, checkout.clearedThrough) ?? checkout.resume },
+      legacyMessages: command.before ? [] : checkout.legacyMessages,
+      runs: this.historyRuns(page),
+      ...(page.length === 10 ? { nextBefore: page[0]!.request.id } : {}),
+    };
+  }
+
+  private historyRuns(page: ReturnType<RuntimeStore['commands']>): WorkspaceSnapshot['runs'] {
+    return page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '',
+      ...('handoff' in request && request.handoff && request.provider ? { handoff: { from: request.handoff.from, to: request.provider } } : {}),
+      frames: state.frames, terminated: state.terminated }));
+  }
+
+  async command(command: WorkspaceCommand, commandId?: string): Promise<WorkspaceSnapshot> {
+    if (command.checkout) return this.checkout(command, commandId);
+    if (command.action === 'clear-history') throw new Error('Select Main checkout to clear its history.');
     const { action, repoId } = command;
     let workerId = command.workerId;
     if (action === 'list') return { workers: this.list(repoId) };
@@ -132,7 +192,7 @@ export class WorkspaceRegistry {
         const resume = [...frames].reverse().find((f) => typeof f.sessionId === 'string')?.sessionId;
         return { workers: [{ ...this.public(worker), ...(typeof resume === 'string' ? { resume } : {}) }],
           legacyMessages: command.before ? [] : worker.legacyMessages,
-          runs: page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '', ...('handoff' in request && request.handoff && request.provider ? { handoff: { from: request.handoff.from, to: request.provider } } : {}), frames: state.frames, terminated: state.terminated })),
+          runs: this.historyRuns(page),
           ...(page.length === 10 ? { nextBefore: page[0]!.request.id } : {}) };
       }
       if (action === 'archive') {

@@ -730,7 +730,7 @@ export async function dispatchRequest(
       });
     } else if (req.kind === 'workspaces') {
       if (!deps.workspaces) throw new Error('Update Lucidity on the computer to use persistent workers.');
-      send({ requestId: req.id, kind: 'workspaces', snapshot: await deps.workspaces.command(req.command) });
+      send({ requestId: req.id, kind: 'workspaces', snapshot: await deps.workspaces.command(req.command, req.id) });
     } else if (req.kind === 'repos') {
       send({
         requestId: req.id,

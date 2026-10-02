@@ -26,6 +26,55 @@ function fixture() {
     close: () => { store.close(); rmSync(root, { recursive: true, force: true }); } };
 }
 
+test('Main history imports once, rebuilds after restart and stays separate from workers', async () => {
+  const f = fixture();
+  try {
+    const legacy = { messages: [{ id: 'old', role: 'lucid' as const, text: 'Local history' }], resume: 'old-session' };
+    const command = { action: 'import' as const, checkout: true, repoId: 'repo', legacy };
+    await f.registry.command(command, 'import-once');
+    await f.registry.command(command, 'import-once');
+    const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, mode: 'in-place' as const, repoId: 'repo', prompt: 'continue', stream: true };
+    f.store.accept(request);
+    f.store.append(request.id, { type: 'done', text: 'Completed', sessionId: 'current-session' });
+    f.store.accept({ ...request, id: uuidv7(), workerId: uuidv7(), mode: 'worktree', prompt: 'other workspace' });
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base);
+    const history = await restarted.command({ action: 'history', checkout: true, repoId: 'repo' });
+    assert.deepEqual(history.legacyMessages, legacy.messages);
+    assert.deepEqual(history.runs?.map((run) => run.prompt), ['continue']);
+    assert.equal(history.checkout?.resume, 'current-session');
+    assert.equal(restarted.resume({ ...request, resume: 'old-session' }), 'current-session');
+    assert.equal(git(f.repo, 'worktree', 'list', '--porcelain').split('worktree ').length, 2);
+  } finally { f.close(); }
+});
+
+test('clearing Main creates a durable boundary without deleting receipts or checkout files', async () => {
+  const f = fixture();
+  try {
+    writeFileSync(join(f.repo, 'draft'), 'keep my changes');
+    const request = { id: uuidv7(), kind: 'code' as const, senderKind: 'human' as const, mode: 'in-place' as const, repoId: 'repo', prompt: 'work', stream: true };
+    f.store.accept(request);
+    await assert.rejects(f.registry.command({ action: 'clear-history', checkout: true, repoId: 'repo' }), /active and queued/);
+    f.store.append(request.id, { type: 'done', text: 'Done', sessionId: 'old-session' });
+    const clear = { action: 'clear-history' as const, checkout: true, repoId: 'repo', revision: '0' };
+    const cleared = await f.registry.command(clear, 'clear-once');
+    assert.equal(cleared.checkout?.revision, 'clear-once');
+    assert.deepEqual(cleared.runs, []);
+    assert.equal(cleared.checkout?.resume, undefined);
+    assert.equal(f.registry.resume({ ...request, resume: 'old-session' }), undefined);
+    assert.equal(f.store.read(request.id).terminated, true);
+    assert.equal(readFileSync(join(f.repo, 'draft'), 'utf8'), 'keep my changes');
+    await assert.rejects(f.registry.command({ action: 'import', checkout: true, repoId: 'repo',
+      legacy: { messages: [{ id: 'stale', role: 'user', text: 'Old cached message' }] } }), /conversation changed/);
+    const next = { ...request, id: uuidv7(), prompt: 'new context' };
+    f.store.accept(next);
+    f.store.append(next.id, { type: 'done', text: 'New answer', sessionId: 'new-session' });
+    const repeated = await f.registry.command(clear, 'clear-once');
+    assert.deepEqual(repeated.runs?.map((run) => run.requestId), [next.id]);
+    assert.equal(repeated.checkout?.resume, 'new-session');
+    assert.equal((await f.registry.command({ action: 'history', checkout: true, repoId: 'repo', before: next.id })).runs?.length, 0);
+  } finally { f.close(); }
+});
+
 test('new workers fetch the remote base without changing a dirty feature checkout', async () => {
   const f = fixture();
   try {

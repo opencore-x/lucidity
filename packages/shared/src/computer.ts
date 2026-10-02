@@ -49,6 +49,7 @@ export const ComputerPresenceSchema = z.object({
 });
 export type ComputerPresence = z.infer<typeof ComputerPresenceSchema>;
 export type ComputerFeature =
+  | 'checkout-history'
   | 'workspaces'
   | 'turn-queue'
   | 'provider-handoff'

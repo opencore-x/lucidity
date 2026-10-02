@@ -156,19 +156,24 @@ export class RuntimeStore {
     });
   }
 
-  commands(conversation: string, page?: { before?: string; limit: number }): { request: HarnessRequest; state: TurnState }[] {
+  commands(conversation: string, page?: { before?: string; after?: string; limit: number }): { request: HarnessRequest; state: TurnState }[] {
     const rows: { id: string; command: string }[] = page
       ? this.db.prepare(`SELECT id,command FROM runs WHERE conversation=? AND command IS NOT NULL
           AND rowid < COALESCE((SELECT rowid FROM runs WHERE id=?), 9223372036854775807)
-          ORDER BY rowid DESC LIMIT ?`).all(conversation, page.before ?? '', page.limit).reverse()
+          AND rowid > COALESCE((SELECT rowid FROM runs WHERE id=?), 0)
+          ORDER BY rowid DESC LIMIT ?`).all(conversation, page.before ?? '', page.after ?? '', page.limit).reverse()
       : this.db.prepare('SELECT id,command FROM runs WHERE conversation=? AND command IS NOT NULL ORDER BY rowid').all(conversation);
     return rows.map((row) => ({ request: JSON.parse(row.command), state: this.read(row.id) }));
   }
-  latestSession(conversation: string): string | undefined {
+  latestSession(conversation: string, after?: string): string | undefined {
     return this.db.prepare(`SELECT json_extract(events.frame, '$.sessionId') AS session
       FROM runs JOIN events ON events.run_id=runs.id WHERE runs.conversation=?
       AND json_type(events.frame, '$.sessionId')='text'
-      ORDER BY runs.rowid DESC, events.seq DESC LIMIT 1`).get(conversation)?.session;
+      AND runs.rowid > COALESCE((SELECT rowid FROM runs WHERE id=?), 0)
+      ORDER BY runs.rowid DESC, events.seq DESC LIMIT 1`).get(conversation, after ?? '')?.session;
+  }
+  lastCommand(conversation: string): string | undefined {
+    return this.db.prepare('SELECT id FROM runs WHERE conversation=? AND command IS NOT NULL ORDER BY rowid DESC LIMIT 1').get(conversation)?.id;
   }
   unfinished(conversation: string): boolean {
     return !!this.db.prepare('SELECT id FROM runs WHERE conversation=? AND terminal IS NULL LIMIT 1').get(conversation);
