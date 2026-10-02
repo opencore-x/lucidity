@@ -585,7 +585,7 @@ test(
       const ack = await gotAck;
       assert.equal(ack.requestId, rid(9));
       assert.equal(ack.written, true);
-      assert.match(String(ack.summary), /outbound-loss/);
+      assert.match(String(ack.summary), /inbound-loss/);
       assert.match(String(ack.summary), /WRONG_ROOM/); // the detector enriched the class
 
       // A real bundle file landed, and re-reading it (as Claude/the hook would) shows the join.
@@ -596,8 +596,8 @@ test(
       const bundle = JSON.parse(
         readFileSync(join(incidentsDir, files[0]!), 'utf8'),
       );
-      assert.equal(bundle.class, 'outbound-loss');
-      assert.equal(bundle.requestId, rid(2));
+      assert.equal(bundle.class, 'inbound-loss');
+      assert.equal(bundle.requestId, rid(1));
       assert.ok(
         bundle.findings.some(
           (f: { invariant: string }) => f.invariant === 'WRONG_ROOM',

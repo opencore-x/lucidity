@@ -140,7 +140,8 @@ Lucid's phone↔Mac connection has a flight recorder. When a chat turn fails or 
 
 To diagnose a failure, read the newest file in that directory and reason about the join. Three failure classes:
 
-- **outbound-loss** — a `requestId` the phone marked `sent`/`stale-send` that the daemon's turn log never received. The prompt never reached the Mac (frozen socket / unflushed outbox).
+- **history-unavailable**: no retained daemon receipt. Older logs may have expired, so missing history alone cannot prove outbound loss. Do not automatically replay uncertain work.
+- **execution-error**: the phone received an error. Delivery succeeded, but execution failed; inspect the error and workspace before retrying.
 - **inbound-loss** — the daemon completed the turn (seq 1..N in its log) but the phone settled `timeout`/`lost`/"cut off". The reply exists and is recoverable via a `pull`.
 - **session-reset** — delivered, but the daemon answered from a fresh memoryless session (`freshStart`). The turn succeeded yet lost its thread memory.
 
