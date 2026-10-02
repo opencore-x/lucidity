@@ -219,9 +219,6 @@ export async function runCodeTurn(
   try {
     ws = await ensureWorkspace(repo.root, req.repoId, {
       mode,
-      // A handoff continues the same conversation on another provider, so the previous one's
-      // work has to still be there.
-      fresh: !req.resume && !req.handoff,
       baseDir,
       workerId: req.workerId,
     });
@@ -405,7 +402,5 @@ export async function runCodeTurn(
     }
     send({ type: 'error', requestId: req.id, message: msg(err) });
   }
-  // A worktree is intentionally left in place — it's the session's home for the next
-  // turn (stable cwd for --resume). Reset happens on the next fresh session. In-place
-  // there is nothing to tear down; the workspace is the user's checkout.
+  // The workspace persists independently of this provider conversation.
 }
