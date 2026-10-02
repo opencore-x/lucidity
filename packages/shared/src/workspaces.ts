@@ -16,8 +16,9 @@ export const WorkerWorkspaceSchema = z.object({
 export type WorkerWorkspace = z.infer<typeof WorkerWorkspaceSchema>;
 
 export const WorkspaceCommandSchema = z.object({
-  action: z.enum(['list', 'create', 'history', 'archive', 'restore', 'import']),
+  action: z.enum(['list', 'create', 'history', 'archive', 'restore', 'import', 'clear-history']),
   repoId: z.string().min(1).optional(), workerId: z.uuidv7().optional(),
+  checkout: z.boolean().optional(), revision: z.string().optional(),
   title: z.string().trim().min(1).max(200).optional(),
   brief: z.string().max(8000).optional(), before: z.string().optional(),
   legacy: z.object({
@@ -36,6 +37,10 @@ export const WorkspaceRunSchema = z.object({
 export type WorkspaceRun = z.infer<typeof WorkspaceRunSchema>;
 export const WorkspaceSnapshotSchema = z.object({
   workers: z.array(WorkerWorkspaceSchema),
+  checkout: z.object({
+    repoId: z.string(), conversationId: z.string(), revision: z.string(),
+    resume: z.string().optional(),
+  }).optional(),
   runs: z.array(WorkspaceRunSchema).optional(),
   legacyMessages: z.array(SavedChatMessageSchema).optional(),
   nextBefore: z.string().optional(),
