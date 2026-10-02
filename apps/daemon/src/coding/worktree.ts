@@ -138,25 +138,13 @@ export async function repoWebUrl(repoRoot: string): Promise<string | undefined> 
   return githubWebUrlFromRemote(raw);
 }
 
-/**
- * Prepare the workspace for a coding turn.
- *
- * `worktree` (default): ensure the persistent worktree for this repo's session exists
- * on its `lucid/<repoId>` branch, at a STABLE path so Claude Code's `--resume` resolves
- * across turns. `fresh: true` (a new session — no resume) resets the branch and worktree
- * to HEAD, discarding any prior session's state. Otherwise the existing worktree is
- * reused as-is so prior turns' commits (files) carry forward; if it's missing (first
- * turn, or pruned), it's created off HEAD.
- *
- * `in-place` (#121): the user's own checkout, on its live branch, uncommitted work and
- * all — the point of the mode is that Lucid continues from where the user left off, so
- * `fresh` resets NOTHING here. It would mean discarding their work.
- */
+/** Resolve a persistent workspace. Provider session changes never reset its files. */
 export async function ensureWorkspace(
   repoRoot: string,
   repoId: string,
   opts: {
     mode?: WorkspaceMode;
+    /** Legacy callers may pass this; conversation resets never reset a workspace. */
     fresh?: boolean;
     baseDir?: string;
     /** Conductor worker id (the fleet subtask's id). Present → an isolated per-worker
@@ -175,12 +163,15 @@ export async function ensureWorkspace(
   const path = sessionWorktreePath(repoId, baseDir, opts.workerId);
   mkdirSync(baseDir, { recursive: true });
 
-  const present = existsSync(path);
-  if (present && !opts.fresh) return { path, branch, mode }; // reuse (resume) — files carry forward
-
-  if (present) await removeWorktree(repoRoot, { path, branch, mode }, { keepBranch: false }); // fresh: wipe old session
-  // (Re)create the branch + worktree at the stable path off HEAD.
-  await git(repoRoot, ['worktree', 'add', '-B', branch, path, 'HEAD']);
+  if (existsSync(path)) {
+    return { path, branch: await currentBranch(path), mode };
+  }
+  // Recover branches left behind by the old automatic delivery path.
+  const existing = await git(repoRoot, ['show-ref', '--verify', `refs/heads/${branch}`])
+    .then(() => true, () => false);
+  await git(repoRoot, existing
+    ? ['worktree', 'add', path, branch]
+    : ['worktree', 'add', '-b', branch, path, 'HEAD']);
   return { path, branch, mode };
 }
 
