@@ -1,4 +1,5 @@
 import { pendingSwitch } from '@/lib/providerHandoff';
+import { stoppableTurn } from '@/lib/chat-transcript';
 import { sessionProvider } from '@lucidity/shared';
 import * as React from 'react';
 import { Alert, Linking, Pressable, Text, View } from 'react-native';
@@ -94,7 +95,7 @@ export default function WorkerScreen() {
       .filter((w) => w.repoId === workerLane?.repoId)
       .findIndex((w) => w.workerId === workerId) + 1;
   const messages = workerLane?.messages ?? EMPTY_MESSAGES;
-  const sending = !!workerLane?.sending || workerLane?.status === 'working';
+  const sending = !!stoppableTurn(messages) || !!workerLane?.sending;
   const composerRef = React.useRef<LucidComposerHandle>(null);
   const connState = useStableConnState(
     connStateOf(status, daemonConnected, closeCode, yielded),
@@ -244,9 +245,9 @@ export default function WorkerScreen() {
           emptyNote={
             workerLane?.detail
               ? { title: 'Worker', body: workerLane.detail }
-              : undefined
+              : { title: workerLane?.title ?? 'Worker', body: 'Your independent workspace is ready. Tell Lucid what you want to work on.' }
           }
-          placeholder="Continue with this worker…"
+          placeholder={messages.length ? 'Continue with this worker…' : 'What would you like to work on?'}
           onSubmit={submit}
           onSteerQueued={(id) => fleet.steerQueued(workerId, id)}
           onDropQueued={(id) => fleet.dropQueued(workerId, id)}
