@@ -23,6 +23,18 @@ export function conversationKey(request: { kind: string; repoId?: string; worker
 /** Local execution authority. Transactions commit before their receipts reach the transport. */
 export class RuntimeStore {
   private db: any;
+  private storageError?: Error;
+  get writable(): boolean { return !this.storageError; }
+  private write<T>(action: () => T): T {
+    if (this.storageError) throw new Error(`Runtime storage is unavailable until restart: ${this.storageError.message}`);
+    try { return action(); }
+    catch (error) {
+      const code = (error as { code?: string })?.code ?? '';
+      if (code.includes('SQLITE') || code === 'ERR_INVALID_STATE')
+        this.storageError = error instanceof Error ? error : new Error(String(error));
+      throw error;
+    }
+  }
   constructor(path: string) {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(path);
@@ -49,15 +61,17 @@ export class RuntimeStore {
   }
 
   transaction<T>(action: () => T): T {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      const result = action();
-      this.db.exec('COMMIT');
-      return result;
-    } catch (error) {
-      this.db.exec('ROLLBACK');
-      throw error;
-    }
+    return this.write(() => {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        const result = action();
+        this.db.exec('COMMIT');
+        return result;
+      } catch (error) {
+        try { this.db.exec('ROLLBACK'); } catch { /* preserve the original storage failure */ }
+        throw error;
+      }
+    });
   }
 
   get<T>(bucket: string, id: string): T | undefined {
@@ -65,8 +79,8 @@ export class RuntimeStore {
     return row ? JSON.parse(row.value) as T : undefined;
   }
   set(bucket: string, id: string, value: unknown): void {
-    this.db.prepare('INSERT INTO records VALUES (?, ?, ?) ON CONFLICT(bucket,id) DO UPDATE SET value=excluded.value')
-      .run(bucket, id, JSON.stringify(value));
+    this.write(() => this.db.prepare('INSERT INTO records VALUES (?, ?, ?) ON CONFLICT(bucket,id) DO UPDATE SET value=excluded.value')
+      .run(bucket, id, JSON.stringify(value)));
   }
   list<T>(bucket: string): T[] {
     return this.db.prepare('SELECT value FROM records WHERE bucket=? ORDER BY rowid').all(bucket)
@@ -109,7 +123,7 @@ export class RuntimeStore {
     const frame = { ...event, seq: run.cursor + 1 };
     const serialized = JSON.stringify(frame);
     const terminal = terminalTypes.has(String(event.type));
-    const state = terminal ? String(event.type) : event.type === 'queue_state' ? String(event.state) : 'running';
+    const state = terminal ? String(event.type) : event.type === 'accepted' ? 'accepted' : event.type === 'queue_state' ? String(event.state) : 'running';
     this.db.prepare('INSERT INTO events VALUES (?,?,?)').run(id, frame.seq, serialized);
     this.db.prepare('UPDATE runs SET cursor=?, terminal=?, state=?, updated=? WHERE id=?')
       .run(frame.seq, terminal ? serialized : null, state, Date.now(), id);
