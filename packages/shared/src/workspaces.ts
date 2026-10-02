@@ -22,6 +22,7 @@ export const WorkspaceCommandSchema = z.object({
   brief: z.string().max(8000).optional(), before: z.string().optional(),
   legacy: z.object({
     messages: z.array(SavedChatMessageSchema).max(10_000), resume: z.string().optional(),
+    sessionCheckout: z.boolean().optional(),
   }).optional(),
 });
 export type WorkspaceCommand = z.infer<typeof WorkspaceCommandSchema>;
