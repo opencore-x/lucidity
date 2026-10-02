@@ -104,6 +104,8 @@ export interface AgentExecutor {
   commands?(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>): Promise<import('@lucidity/shared').AgentCommandOption[]>;
   dispose?(): Promise<void>;
 
+  /** Hold the same session and workspace through preparation and result collection. */
+  withOwnership?<T>(input: ExecutorRunInput, action: () => Promise<T>): Promise<T>;
   run(input: ExecutorRunInput): Promise<ExecutorResult>;
   /** Optional token-streaming variant for interactive chat. */
   runStream?(input: ExecutorRunInput): AsyncIterable<ExecutorStreamEvent>;

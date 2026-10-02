@@ -67,3 +67,27 @@ test('stream ownership includes asynchronous provider cleanup', async () => {
   await Promise.all([first, next]);
   assert.deepEqual(starts, ['first', 'next']);
 });
+
+
+test('an outer coding lease includes the baseline and final snapshot without deadlocking the adapter', async () => {
+  const ownership = new ExecutionOwnership();
+  const baseline = gate(), snapshot = gate();
+  const starts: string[] = [];
+  const executor = new OwnedExecutor({ name: 'fixture', run: async (input) => {
+    starts.push(input.userPrompt); return { text: 'done' };
+  } }, 'fixture', ownership);
+  const input = { userPrompt: 'first', resume: 'thread', cwd: '/repo', permissionMode: 'auto' as const };
+  const first = executor.withOwnership(input, async () => {
+    await baseline.promise;
+    await executor.run(input);
+    await snapshot.promise;
+  });
+  await tick();
+  const next = executor.run({ ...input, userPrompt: 'next' });
+  await tick();
+  assert.deepEqual(starts, []);
+  baseline.resolve(); await tick();
+  assert.deepEqual(starts, ['first']);
+  snapshot.resolve(); await Promise.all([first, next]);
+  assert.deepEqual(starts, ['first', 'next']);
+});

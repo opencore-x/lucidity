@@ -76,6 +76,12 @@ export class ProviderRouter implements AgentExecutor {
     };
   }
 
+  withOwnership<T>(input: ExecutorRunInput, action: () => Promise<T>): Promise<T> {
+    const r = this.resolve(input);
+    const executor = this.providers[r.provider];
+    return executor.withOwnership ? executor.withOwnership(r.input, action) : action();
+  }
+
   async run(input: ExecutorRunInput) {
     const r = this.resolve(input);
     const result = await this.providers[r.provider].run(r.input);
