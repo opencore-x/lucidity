@@ -320,3 +320,11 @@ export async function removeWorktree(
     }
   }
 }
+
+
+/** A review can inspect tracked changes without staging or reading unrelated untracked files. */
+export async function reviewDiff(ws: Workspace): Promise<string> {
+  const diff = await git(ws.path, ['diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--']);
+  const limit = 80_000;
+  return diff.length > limit ? diff.slice(0, limit) + '\n[Diff truncated. Read the relevant files for the rest.]' : diff;
+}

@@ -428,7 +428,7 @@ async function main(): Promise<void> {
         ...commandContext(context, config), mcp: context ? codingMcp : mcp,
       });
       return context ? [...commands.filter((command) => command.name !== 'review'), {
-        name: 'review', description: 'Read-only review without a workspace checkpoint', argumentHint: '[instructions]', acceptsArguments: true,
+        name: 'review', description: 'Read-only review without a workspace checkpoint', argumentHint: '[instructions]', acceptsArguments: true, startsConversation: true,
       }] : commands;
     },
     providerHealth: () => ({

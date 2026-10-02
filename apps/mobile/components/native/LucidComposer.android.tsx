@@ -305,7 +305,7 @@ export const LucidComposer = React.forwardRef<
     !!onContinueWith && feature !== 'conduct' && availability.state === 'provider' && alternativeReady && canHandOff;
   const commandCatalog = useAgentCommands(
     commandProvider,
-    feature !== 'conduct' && !!commandSessionId,
+    feature !== 'conduct' && (!!commandSessionId || !!commandContext),
     commandContext
   );
   const openModelSheet = useModelSheetStore((s) => s.open);
@@ -445,7 +445,7 @@ export const LucidComposer = React.forwardRef<
   };
   const hints =
     feature !== 'conduct' && !inVoice ? agentCommandHints(value, commandCatalog.commands) : null;
-  const hintsMessage = !commandSessionId
+  const hintsMessage = !commandSessionId && !commandContext
     ? 'Start a conversation to use commands.'
     : (commandCatalog.error ??
       (commandCatalog.loading
@@ -562,7 +562,7 @@ export const LucidComposer = React.forwardRef<
             commands={hints}
             message={hintsMessage}
             onSelect={chooseCommand}
-            onRetry={commandSessionId && commandCatalog.error ? commandCatalog.refresh : undefined}
+            onRetry={(commandSessionId || commandContext) && commandCatalog.error ? commandCatalog.refresh : undefined}
           />
         </ComposerPanel>
       ) : null}

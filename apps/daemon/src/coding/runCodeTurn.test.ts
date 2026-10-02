@@ -788,6 +788,10 @@ test('/review skips an unreadable baseline and restricts tools to read-only work
   const repo = initRepo();
   const file = join(repo, 'unrelated.bin');
   try {
+    writeFileSync(join(repo, 'tracked.txt'), 'before\n');
+    execFileSync('git', ['add', 'tracked.txt'], { cwd: repo });
+    execFileSync('git', ['commit', '-qm', 'tracked baseline'], { cwd: repo });
+    writeFileSync(join(repo, 'tracked.txt'), 'after\n');
     writeFileSync(file, 'private'); chmodSync(file, 0);
     const executor = fakeExecutor([[{ type: 'done', text: 'Review completed' }]]);
     const sent: any[] = [];
@@ -796,6 +800,8 @@ test('/review skips an unreadable baseline and restricts tools to read-only work
     });
     assert.equal(executor.calls[0]?.permissionMode, 'plan');
     assert.match(executor.calls[0]!.userPrompt, /^Perform a read-only code review/);
+    assert.match(executor.calls[0]!.userPrompt, /\+after/);
+    assert.equal(execFileSync('git', ['diff', '--cached'], { cwd: repo, encoding: 'utf8' }), '');
     assert.deepEqual(executor.calls[0]?.readTools, ['Read', 'Glob', 'Grep']);
     assert.equal(executor.calls[0]?.mcp, undefined);
     assert.equal(sent.at(-1)?.type, 'done');
