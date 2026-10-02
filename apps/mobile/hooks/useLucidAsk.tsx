@@ -11,7 +11,7 @@ import Constants from 'expo-constants';
 import { useAuth } from '@clerk/clerk-expo';
 import type { ComputerProvider, WorkspaceMode } from '@lucidity/shared';
 import { sessionProvider, withSpokenReplyNudge } from '@lucidity/shared';
-import { useEnvStore, PROD_API_URL } from '@/stores/envStore';
+import { useEnvStore, ROOM_API_URL } from '@/stores/envStore';
 import {
   LucidRoomClient,
   roomWsUrl,
@@ -340,7 +340,7 @@ function useLucidAskState() {
   // the socket points at prod, so server-pushed social frames (a live DM) are emitted by
   // the local API into a relay the phone isn't listening to. To exercise live social
   // updates, point the build's EXPO_PUBLIC_API_URL at prod. Repointing only the daemon
-  // to the local API disconnects Lucid: this room URL still uses PROD_API_URL.
+  // to the local API disconnects Lucid: this room URL defaults to the hosted relay.
   //
   // The device id is read from the keychain, so the URL is null for the first frame or two and
   // the client below waits rather than dialing without one — an anonymous socket falls back to
@@ -356,7 +356,7 @@ function useLucidAskState() {
     };
   }, []);
   const url = React.useMemo(
-    () => (deviceId ? roomWsUrl(PROD_API_URL, deviceId) : null),
+    () => (deviceId ? roomWsUrl(ROOM_API_URL, deviceId) : null),
     [deviceId]
   );
 
