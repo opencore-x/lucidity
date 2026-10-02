@@ -380,7 +380,9 @@ async function main(): Promise<void> {
   automations.start();
 
   // Interactive chat server (lite local gateway): loopback + token auth.
+  const roomController = new AbortController();
   const chatServer = createChatServer({
+    signal: roomController.signal,
     config,
     executor: chatExecutor,
     token: ensureChatToken(),
@@ -394,7 +396,6 @@ async function main(): Promise<void> {
   // Room client (free path): dial the hosted relay so the phone can reach Lucid,
   // serving ask/briefing/journal through the shared harness. Best-effort — it
   // reconnects on its own and never takes the daemon down.
-  const roomController = new AbortController();
   const vault = createVault(config.vaultPath);
   const harness = createLucidHarness({
     executor,
@@ -530,8 +531,7 @@ async function main(): Promise<void> {
     requestRestart: () => {
       console.error('[daemon] restarting to apply a config change.');
       setTimeout(() => {
-        speech.dispose();
-        process.exit(0);
+        void shutdown();
       }, RESTART_ACK_FLUSH_MS);
     },
   });
@@ -580,19 +580,31 @@ async function main(): Promise<void> {
       `Room dialing ${config.apiUrl}. ${tools}.${shell} ${runtimeVersions}.`,
   );
 
-  const shutdown = () => {
+  let shuttingDown: Promise<void> | undefined;
+  const shutdown = (): Promise<void> => {
+    if (shuttingDown) return shuttingDown;
     console.error('[daemon] shutting down.');
     speech.dispose();
-    void automations.stop();
+    const stoppedAutomations = automations.stop();
     chatServer.close();
     branchWatcher?.stop();
     roomClient.stop();
     roomController.abort();
-    void Promise.all(
-      Object.values(providers).map((provider) => provider.dispose()),
-    );
-    // Give owned children time to interrupt and reach their kill fallback.
-    setTimeout(() => process.exit(0), 2500).unref();
+    shuttingDown = (async () => {
+      await Promise.all([
+        stoppedAutomations,
+        roomClient.drain(),
+        ...Object.values(providers).map((provider) => provider.dispose()),
+      ]);
+      await queue.drain();
+      turnLogs.close();
+      lease?.close();
+      process.exit(0);
+    })().catch((error) => {
+      console.error(`[daemon] shutdown failed: ${String(error)}`);
+      process.exit(1);
+    });
+    return shuttingDown;
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

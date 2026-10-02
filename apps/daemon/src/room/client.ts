@@ -922,6 +922,7 @@ export interface RoomClientOptions {
 
 export interface RoomClientHandle {
   stop(): void;
+  drain(): Promise<void>;
   /**
    * Send an unsolicited frame to the phone (#320).
    *
@@ -1171,8 +1172,10 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     reconnectTimer.unref?.();
   }
 
-  const dispatch = (raw: string, overrides: Partial<DispatchDeps> = {}) =>
-    dispatchRequest(raw, {
+  const pendingRequests = new Set<Promise<void>>();
+  const dispatch = (raw: string, overrides: Partial<DispatchDeps> = {}): Promise<void> => {
+    if (stopped) return Promise.resolve();
+    const pending = dispatchRequest(raw, {
       harness,
       recordAcceptance: true,
       runtime: opts.providerHealth ? () => computerRuntime(opts) : undefined,
@@ -1214,7 +1217,10 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
 
       turnQueue: durableQueue,
       ...overrides,
-    });
+    }).finally(() => { pendingRequests.delete(pending); });
+    pendingRequests.add(pending);
+    return pending;
+  };
   durableQueue = new DurableTurnQueue({
     dir: turnLogs.queueDirectory(),
     logs: turnLogs,
@@ -1374,6 +1380,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     stopped = true;
     captures?.stop();
     durableQueue?.stop();
+    for (const controller of inFlight.values()) controller.abort();
     clearInterval(redialWatchdog);
     unsubscribeHealth?.();
     if (reconnectTimer) {
@@ -1390,5 +1397,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   }
   if (!stopped) connect();
 
-  return { stop, push: sendRaw, pushRepos };
+  return { stop, push: sendRaw, pushRepos, async drain() {
+    while (pendingRequests.size) await Promise.allSettled(pendingRequests);
+    await executionLanes.drain();
+  } };
 }

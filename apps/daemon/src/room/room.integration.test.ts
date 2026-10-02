@@ -31,6 +31,48 @@ function tmpTurnStore(): TurnLogStore {
 const rid = (n: number) =>
   `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
 
+test('shutdown waits for provider cleanup and records cancellation before the ledger can close', { timeout: 10000 }, async () => {
+  const { server, wss, port } = await startTestServer();
+  const store = tmpTurnStore();
+  let release!: () => void;
+  const cleanup = new Promise<void>((resolve) => { release = resolve; });
+  let started!: () => void;
+  const running = new Promise<void>((resolve) => { started = resolve; });
+  let aborted = false;
+  wss.on('connection', (ws) => {
+    ws.send(JSON.stringify({ id: rid(901), kind: 'code', repoId: 'fixture', prompt: 'work', stream: true }));
+  });
+  const client = startRoomClient({
+    computerId: 'shutdown-fixture', config: baseConfig(port), harness: fakeHarness,
+    vault: fakeVault, turnLogs: store, logger: () => {},
+    async codeHandler(_, ctx) {
+      ctx.signal!.addEventListener('abort', () => { aborted = true; }, { once: true });
+      started();
+      await cleanup;
+    },
+  });
+  try {
+    await running;
+    client.stop();
+    assert.equal(aborted, true);
+    let drained = false;
+    const drain = client.drain().then(() => { drained = true; });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(drained, false);
+    assert.equal(store.read(rid(901)).terminated, false);
+    release();
+    await drain;
+    assert.equal(store.read(rid(901)).frames.at(-1)?.type, 'cancelled');
+    assert.equal(drained, true);
+  } finally {
+    release();
+    client.stop();
+    await client.drain();
+    wss.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
 test(
   'Watch capture accepts once, completes while disconnected and recovers its result on reconnect',
   { timeout: 10000 },
