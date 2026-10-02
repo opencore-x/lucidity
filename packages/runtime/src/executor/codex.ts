@@ -206,7 +206,7 @@ export class CodexExecutor implements AgentExecutor {
       } while (cursor);
       return models;
     } finally {
-      rpc.close();
+      await rpc.close();
     }
   }
 
@@ -331,7 +331,7 @@ export class CodexExecutor implements AgentExecutor {
         await rpc.request('turn/steer', params);
       });
     } catch (error) {
-      rpc.close();
+      await rpc.close();
       throw error;
     }
     const abort = () => {
@@ -631,7 +631,7 @@ export class CodexExecutor implements AgentExecutor {
     } finally {
       ended = true;
       owner.controller.signal.removeEventListener('abort', abort);
-      rpc.close();
+      await rpc.close();
       owner.close();
     }
   }
