@@ -15,6 +15,9 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
     this.error = error;
     this.wake?.();
   }
+  discardPending(): void {
+    this.items = [];
+  }
   async *[Symbol.asyncIterator](): AsyncGenerator<T> {
     for (;;) {
       if (this.items.length) {

@@ -12,6 +12,11 @@ import {
   type RpcMessage,
 } from './codexRpc.js';
 import { LiveTurns, abortError } from './liveTurns.js';
+import {
+  CodexSessions,
+  codexBindingFingerprint,
+  type CodexThread,
+} from './codexSessions.js';
 import type {
   AgentExecutor,
   ExecutorRunInput,
@@ -157,6 +162,7 @@ export class CodexExecutor implements AgentExecutor {
   readonly name = 'codex-app-server';
   readonly strictResume = true;
   private readonly turns = new LiveTurns();
+  private readonly sessions = new CodexSessions();
   constructor(
     private readonly options: {
       command?: string;
@@ -175,7 +181,7 @@ export class CodexExecutor implements AgentExecutor {
     return this.turns.interrupt(requestId);
   }
   async dispose() {
-    await this.turns.dispose();
+    await Promise.all([this.turns.dispose(), this.sessions.dispose()]);
   }
 
   async models(): Promise<ExecutorModel[]> {
@@ -313,39 +319,38 @@ export class CodexExecutor implements AgentExecutor {
     let threadId = '';
     let turnId = '';
     let ended = false;
-    const rpc = this.connect(input.cwd);
-    let owner: ReturnType<LiveTurns['open']>;
-    try {
-      owner = this.turns.open(input, async (text) => {
-        if (command)
-          throw new Error(
-            'Wait for the command to finish before sending a message.',
-          );
-        if (!turnId || ended)
-          throw new Error('Codex has no active turn to steer.');
-        const params: TurnSteerParams = {
-          threadId,
-          expectedTurnId: turnId,
-          input: userInput({ userPrompt: text }),
-        };
-        await rpc.request('turn/steer', params);
-      });
-    } catch (error) {
-      await rpc.close();
-      throw error;
-    }
+    let rpc: CodexConnection | undefined;
+    let thread: CodexThread | undefined;
+    let fingerprint = '';
+    let reusable = false;
+    const owner = this.turns.open(input, async (text) => {
+      if (command)
+        throw new Error(
+          'Wait for the command to finish before sending a message.',
+        );
+      if (!rpc || !turnId || ended)
+        throw new Error('Codex has no active turn to steer.');
+      const params: TurnSteerParams = {
+        threadId,
+        expectedTurnId: turnId,
+        input: userInput({ userPrompt: text }),
+      };
+      await rpc.request('turn/steer', params);
+    });
     const abort = () => {
+      const active = rpc;
+      if (!active) return;
       if (turnId && !ended) {
-        void rpc
+        void active
           .request('turn/interrupt', { threadId, turnId })
           .catch(() => {})
-          .finally(() => rpc.close());
-        const timer = setTimeout(() => rpc.close(), 1000);
+          .finally(() => active.close());
+        const timer = setTimeout(() => active.close(), 1000);
         timer.unref();
-      } else rpc.close();
+      } else active.close();
     };
     owner.controller.signal.addEventListener('abort', abort, { once: true });
-    rpc.onRequest = async (request: RpcMessage) => {
+    const onRequest = async (request: RpcMessage) => {
       const p = request.params ?? {};
       if (
         ended ||
@@ -388,7 +393,21 @@ export class CodexExecutor implements AgentExecutor {
     };
     try {
       owner.check();
-      await initializeCodex(rpc);
+      const pooled = await this.sessions.take(input.resume);
+      rpc = pooled?.rpc ?? this.connect(input.cwd);
+      rpc.onRequest = onRequest;
+      owner.check();
+      if (!pooled) await initializeCodex(rpc);
+      else {
+        const account = await rpc.request<{ account: { type: string } | null }>(
+          'account/read',
+          { refreshToken: false },
+        );
+        if (account.account?.type !== 'chatgpt')
+          throw new Error(
+            'Codex needs ChatGPT subscription login. Run codex login on this computer.',
+          );
+      }
       const inherited = await rpc.request<{ config: Record<string, unknown> }>(
         'config/read',
         { includeLayers: false, cwd: input.cwd },
@@ -416,19 +435,25 @@ export class CodexExecutor implements AgentExecutor {
         developerInstructions: input.systemPrompt,
         config: codexRunConfig(input, inherited.config),
       };
-      type ThreadInfo = {
-        thread: { id: string };
-        model?: string;
-        reasoningEffort?: string | null;
-        cwd?: string;
-      };
-      const thread =
-        input.resume && !isEmptySession(input.resume)
-          ? await rpc.request<ThreadInfo>('thread/resume', {
-              ...params,
-              threadId: input.resume,
-            } satisfies ThreadResumeParams)
-          : await rpc.request<ThreadInfo>('thread/start', params);
+      fingerprint = codexBindingFingerprint(params);
+      if (pooled && pooled.fingerprint !== fingerprint) {
+        // Permissions, MCP tools, model, cwd or instructions changed. A new transport
+        // resumes only after the old owner has fully exited.
+        await rpc.close();
+        owner.check();
+        rpc = this.connect(input.cwd);
+        rpc.onRequest = onRequest;
+        await initializeCodex(rpc);
+      }
+      thread =
+        pooled?.fingerprint === fingerprint
+          ? pooled.thread
+          : input.resume && !isEmptySession(input.resume)
+            ? await rpc.request<CodexThread>('thread/resume', {
+                ...params,
+                threadId: input.resume,
+              } satisfies ThreadResumeParams)
+            : await rpc.request<CodexThread>('thread/start', params);
       threadId = thread.thread.id;
       const sessionId =
         isEmptySession(input.resume) &&
@@ -604,6 +629,7 @@ export class CodexExecutor implements AgentExecutor {
             throw new Error(
               completed.error?.message ?? `Codex turn ${completed.status}.`,
             );
+          reusable = true;
           if (command)
             yield {
               type: 'tool_call',
@@ -631,8 +657,13 @@ export class CodexExecutor implements AgentExecutor {
     } finally {
       ended = true;
       owner.controller.signal.removeEventListener('abort', abort);
-      try { await rpc.close(); }
-      finally { owner.close(); }
+      try {
+        if (rpc && reusable && thread && !owner.controller.signal.aborted)
+          await this.sessions.keep({ rpc, thread, fingerprint });
+        else await rpc?.close();
+      } finally {
+        owner.close();
+      }
     }
   }
 }
