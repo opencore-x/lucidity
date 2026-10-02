@@ -59,6 +59,7 @@ test('companion policy cannot regain shell or subagents, and approvals default t
 });
 
 test('Claude live input stays open and a late correction is drained before completion', async () => {
+  for (const interrupted of [false, true]) {
   let received: SDKUserMessage | undefined;
   const fakeQuery = ((args: Parameters<typeof query>[0]) => {
     const generator = (async function* (): AsyncGenerator<SDKMessage> {
@@ -75,12 +76,13 @@ test('Claude live input stays open and a late correction is drained before compl
       } as SDKMessage;
       yield {
         type: 'result',
-        subtype: 'success',
-        is_error: false,
+        subtype: interrupted ? 'error_during_execution' : 'success',
+        is_error: interrupted,
+        errors: ['[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null'],
         result: 'original',
         session_id: 's',
         total_cost_usd: 0,
-      } as SDKMessage;
+      } as unknown as SDKMessage;
       received = (await iterator.next()).value;
       yield received!;
       yield {
@@ -118,6 +120,7 @@ test('Claude live input stays open and a late correction is drained before compl
     ['corrected'],
   );
   await assert.rejects(executor.steer('turn', 'too late'), /no longer running/);
+  }
 });
 
 test('Claude validates the resolved account and rejects keys, missing login, and third-party backends', () => {
@@ -585,4 +588,12 @@ test('structured interpretation uses the structured result and rejects a missing
     if (present) assert.deepEqual(JSON.parse((await request).text), result);
     else await assert.rejects(request, /structured result/);
   }
+});
+
+
+test('Claude execution failures preserve native details without inventing an account failure', async () => {
+  const executor = new ClaudeAgentExecutor({ query: commandQuery([
+    { type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['Workspace is locked'], session_id: 's' } as SDKMessage,
+  ], []) });
+  await assert.rejects(executor.run({ userPrompt: 'work' }), /^Error: Workspace is locked$/);
 });

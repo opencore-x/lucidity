@@ -400,13 +400,16 @@ export class ClaudeAgentExecutor implements AgentExecutor {
               }
             }
         } else if (event.type === 'result') {
+          // A priority correction interrupts the old native loop before its own loop
+          // starts. The pinned SDK reports this intermediate result before echoing
+          // the queued correction. Drain it without turning it into a Lucidity terminal.
+          if (pending.size && event.subtype === 'error_during_execution' &&
+              event.errors.length === 1 &&
+              event.errors[0] === '[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null') continue;
           if (event.subtype !== 'success' || event.is_error) {
             throw new Error(
-              (command &&
-                (event.subtype === 'success'
-                  ? event.result
-                  : event.errors.join('\n'))) ||
-              `Claude could not complete the turn (${event.subtype}). Check subscription access and usage limits.`,
+              (event.subtype === 'success' ? event.result : event.errors.join('\n')) ||
+              `Claude turn ended with ${event.subtype}.`,
             );
           }
           // A late priority message may become a subsequent loop in this same SDK
