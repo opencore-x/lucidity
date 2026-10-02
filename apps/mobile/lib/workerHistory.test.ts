@@ -82,3 +82,23 @@ test('a replayed handoff stays before its turn and does not switch providers aga
   assert.equal(messages[0]?.role, 'notice');
   assert.equal(pendingSwitch(messages), undefined);
 });
+
+test('removed queued messages stay removed and steering keeps only the correction', () => {
+  for (const queueAction of ['cancel', 'steer']) {
+    const run = { requestId: 'queued', prompt: 'correction', terminated: true,
+      frames: [{ seq: 1, type: 'accepted' }, { seq: 2, type: 'cancelled', queueAction }] };
+    const cached = [{ id: 'question', role: 'user' as const, text: 'correction', requestId: 'queued' }];
+    const restored = workerHistory({ workers: [], runs: [run] }, cached);
+    assert.deepEqual(restored, queueAction === 'steer' ? cached : []);
+    assert.equal(workerHistory({ workers: [], runs: [run] }, []).length, queueAction === 'steer' ? 1 : 0);
+  }
+});
+
+test('approval recovery keeps tool details and deduplicates a reannounced request', () => {
+  const approval = { type: 'approval_request', id: 'permission', toolName: 'Shell',
+    toolInput: { command: 'git status' }, cwd: '/repo' };
+  const [_, message] = workerRunMessages({ requestId: 'run', prompt: 'inspect', terminated: false,
+    frames: [{ ...approval, seq: 1 }, { ...approval, seq: 2 }] });
+  assert.deepEqual(message?.approvals, [{ id: 'permission', requestId: 'run', toolName: 'Shell',
+    toolInput: { command: 'git status' }, cwd: '/repo' }]);
+});

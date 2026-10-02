@@ -813,6 +813,7 @@ function useLucidAskState() {
             id: userId,
             role: 'user',
             text: userLabel,
+            requestId,
             ...(handoffContext ? { handoffContext } : {}),
             ...(userImages?.length ? { images: userImages } : {}),
           },
