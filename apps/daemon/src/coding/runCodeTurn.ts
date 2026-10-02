@@ -229,6 +229,7 @@ export async function runCodeTurn(
       ? req.expectedBranch
       : undefined;
 
+  const execute = async () => {
   try {
     if (!review && !maintenance) baseTree = await snapshotTree(ws);
   } catch (err) {
@@ -251,7 +252,7 @@ export async function runCodeTurn(
       ? RESUME_CODE_LIVE_FIRST_OUTPUT_MS
       : RESUME_CODE_FIRST_OUTPUT_MS);
 
-  const runStream = executor.runStream.bind(executor);
+  const runStream = executor.runStream!.bind(executor);
   // Set once we abandon the resume and restart fresh: the `done` we emit then came from a
   // memoryless session, so we flag it for the phone (see the fallback branch below).
   let fellBackToFresh = false;
@@ -379,4 +380,9 @@ export async function runCodeTurn(
     send({ type: 'error', requestId: req.id, message: msg(err) });
   }
   // The workspace persists independently of this provider conversation.
+  };
+  const ownershipInput = { userPrompt: req.prompt, cwd: ws.path, permissionMode: 'auto' as const,
+    resume: req.resume, provider: req.provider, signal };
+  return executor.withOwnership ? executor.withOwnership(ownershipInput, execute) : execute();
+
 }

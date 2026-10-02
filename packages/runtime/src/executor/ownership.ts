@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { AgentExecutor, ExecutorRunInput } from './types.js';
@@ -5,9 +6,19 @@ import { abortError } from './liveTurns.js';
 
 /** Shared across providers and callers, including scheduled and local chat work. */
 export class ExecutionOwnership {
+  private context = new AsyncLocalStorage<Set<string>>();
+
+  async run<T>(keys: string[], action: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const held = this.context.getStore() ?? new Set<string>();
+    const release = await this.acquire(keys, signal);
+    try { return await this.context.run(new Set([...held, ...keys]), action); }
+    finally { release(); }
+  }
+
   private owners = new Map<string, Promise<void>>();
 
   async acquire(keys: string[], signal?: AbortSignal): Promise<() => void> {
+    keys = [...new Set(keys)].filter((key) => !this.context.getStore()?.has(key));
     for (;;) {
       if (signal?.aborted) throw abortError();
       const blocked = keys.flatMap((key) => this.owners.get(key) ?? []);
@@ -42,6 +53,9 @@ export class OwnedExecutor implements AgentExecutor {
       ...(session ? [`session:${this.provider}:${session}`] : []),
       ...(input.cwd && input.permissionMode && !input.noTools ? [`workspace:${workspaceKey(input.cwd)}`] : []),
     ];
+  }
+  withOwnership<T>(input: ExecutorRunInput, action: () => Promise<T>): Promise<T> {
+    return this.ownership.run(this.keys(input), action, input.signal);
   }
   async run(input: ExecutorRunInput) {
     const release = await this.ownership.acquire(this.keys(input), input.signal);
