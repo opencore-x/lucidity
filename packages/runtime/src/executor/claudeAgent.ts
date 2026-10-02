@@ -213,7 +213,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     return this.turns.interrupt(requestId);
   }
   async dispose() {
-    this.turns.dispose();
+    await this.turns.dispose();
   }
 
   /** Start the SDK control channel without ever supplying an inference prompt. */
@@ -256,6 +256,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       incoming.end();
       abortController.abort();
       active.close();
+      await active.return();
     }
   }
 
@@ -288,6 +289,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       incoming.end();
       abortController.abort();
       active.close();
+      await active.return();
     }
   }
 
@@ -449,8 +451,10 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     } finally {
       ended = true;
       incoming.end();
-      active?.close();
-      owner.close();
+      try {
+        active?.close();
+        await active?.return();
+      } finally { owner.close(); }
     }
   }
 }
