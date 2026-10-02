@@ -109,6 +109,28 @@ class FakeCodex implements CodexConnection {
   }
 }
 
+test('Codex keeps request ownership until connection teardown finishes', async () => {
+  const connection = new FakeCodex();
+  let release!: () => void;
+  const teardown = new Promise<void>((resolve) => { release = resolve; });
+  let closing!: () => void;
+  const closed = new Promise<void>((resolve) => { closing = resolve; });
+  connection.close = async () => { closing(); await teardown; connection.events.end(); };
+  const executor = new CodexExecutor({ connect: () => connection });
+  let finished = false;
+  const run = (async () => {
+    for await (const event of executor.runStream({ requestId: 'owned', userPrompt: 'test' })) {
+      if (event.type === 'delta') await executor.steer('owned', 'finish');
+    }
+    finished = true;
+  })();
+  await closed;
+  assert.equal(finished, false);
+  release();
+  await run;
+  assert.equal(finished, true);
+});
+
 test('Codex resumes the requested thread, steers the expected turn, and uses the final answer', async () => {
   const connection = new FakeCodex();
   const executor = new CodexExecutor({ connect: () => connection });

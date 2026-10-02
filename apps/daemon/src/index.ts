@@ -467,6 +467,7 @@ async function main(): Promise<void> {
       config.repos.length || config.repoRoots.length
         ? (req, ctx) =>
             runConductTurn(req, {
+              runWorker: ctx.runWorker,
               onWorkerApproval: (requestId, approval) =>
                 controls.request(requestId, approval, ctx.signal, ctx.send),
               onEnd: (requestId) => controls.end(requestId),

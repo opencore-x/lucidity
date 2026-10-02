@@ -22,7 +22,7 @@ export interface CodexConnection {
   request<T>(method: string, params: unknown): Promise<T>;
   respond(id: number | string, result: unknown): void;
   onRequest?: (message: RpcMessage) => Promise<unknown>;
-  close(): void;
+  close(): void | Promise<void>;
 }
 
 export function codexSubscriptionEnv(): NodeJS.ProcessEnv {
@@ -37,6 +37,7 @@ export class CodexRpc implements CodexConnection {
   readonly events = new AsyncQueue<RpcMessage>();
   onRequest?: (message: RpcMessage) => Promise<unknown>;
   private child: ChildProcessWithoutNullStreams;
+  private readonly exited: Promise<void>;
   private sequence = 0;
   private closed = false;
   private pending = new Map<
@@ -70,6 +71,10 @@ export class CodexRpc implements CodexConnection {
         stdio: ['pipe', 'pipe', 'pipe'],
       },
     );
+    this.exited = new Promise((resolve) => {
+      this.child.once('close', () => resolve());
+      this.child.once('error', () => resolve());
+    });
     // Drain stderr without retaining potentially sensitive prompt/config diagnostics.
     this.child.stderr.on('data', () => {});
     this.child.stdin.on('error', () => {});
@@ -160,8 +165,9 @@ export class CodexRpc implements CodexConnection {
     kill.unref();
     this.child.once('close', () => clearTimeout(kill));
   }
-  close(): void {
+  async close(): Promise<void> {
     this.finish(new Error('Codex session closed.'));
+    await this.exited;
   }
 }
 

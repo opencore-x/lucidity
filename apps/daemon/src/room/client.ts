@@ -128,7 +128,7 @@ export type ConductHandler = (
     /** A quick incremental spawn: skip the dogfood task graph (no parent task, no subtask). */
     ephemeral?: boolean;
   },
-  ctx: { send: (obj: unknown) => void; signal?: AbortSignal },
+  ctx: { send: (obj: unknown) => void; signal?: AbortSignal; runWorker: NonNullable<import('../coding/conduct.js').RunConductTurnDeps['runWorker']> },
 ) => Promise<void>;
 
 /** One row of the phone's repo picker: which repo, what branch it sits on right now,
@@ -282,8 +282,16 @@ export async function dispatchRequest(
   }
   const req = parsed.data;
   const structured = req.kind === 'ask' && (req.dayPlan ? 'day-plan' : req.projectPlan ? 'project-plan' : undefined);
-  const send = (frame: unknown) => sendFrame(structured
-    ? { ...(frame as Record<string, unknown>), purpose: structured } : frame);
+  let deferTerminal = false;
+  let terminal: Record<string, unknown> | undefined;
+  const send = (frame: unknown) => {
+    const event = frame as Record<string, unknown>;
+    if (deferTerminal && event?.requestId === req.id && ['done', 'error', 'cancelled'].includes(String(event.type))) {
+      terminal ??= event;
+      return;
+    }
+    sendFrame(structured ? { ...event, purpose: structured } : frame);
+  };
   if (req.kind === 'voice-capture' || req.kind === 'voice-capture-status') {
     try {
       if (!deps.captures)
@@ -488,9 +496,7 @@ export async function dispatchRequest(
     const controller = inFlight?.get(req.targetId);
     if (controller) {
       controller.abort();
-      // Route through `send` so the terminal is logged (shares the turn's seq counter,
-      // landing at maxSeq+1) — a later pull then sees a settled turn.
-      send({ type: 'cancelled', requestId: req.targetId });
+      // The owner publishes cancellation after the provider and workspace are released.
     } else {
       // Conductor workers have provider-owned request IDs, separate from the parent lane.
       await deps.controls?.interrupt(req.targetId);
@@ -598,6 +604,7 @@ export async function dispatchRequest(
   const ownController = new AbortController();
   const signal = combineSignals(outerSignal, ownController.signal);
   inFlight?.set(req.id, ownController);
+  deferTerminal = true;
 
   // Wait for the lane INSIDE the try, and after `inFlight.set` above — a turn waiting its turn
   // must still be cancellable, and the `signal?.aborted` checks below mean a cancel that lands
@@ -826,25 +833,16 @@ export async function dispatchRequest(
       }
     } else if (req.kind === 'conduct') {
       if (deps.conductHandler) {
-        // The whole fleet holds the repo's lane: its workers write isolated worktrees, but
-        // integration resets and merges onto lucid/<repo>, so no other turn on this repo (a
-        // bare code turn, or a second fleet) may run meanwhile.
-        await onLane(`room:code:${req.repoId}`, () =>
-          deps.conductHandler!(
-            {
-              id: req.id,
-              repoId: req.repoId,
-              phase: req.phase,
-              prompt: req.prompt,
-              images: req.images,
-              plan: req.plan,
-              resume: req.resume,
-              // Forward it or a quick spawn silently mints a parent task + subtask anyway: the
-              // phone sends `ephemeral`, conduct honours it, and this hop used to drop it.
-              ephemeral: req.ephemeral,
-            },
-            { send, signal },
-          ),
+        await deps.conductHandler(
+          { id: req.id, repoId: req.repoId, phase: req.phase, prompt: req.prompt,
+            images: req.images, plan: req.plan, resume: req.resume, ephemeral: req.ephemeral },
+          {
+            send, signal,
+            runWorker: (worker, workerDeps) => dispatchRequest(
+              JSON.stringify({ ...worker, kind: 'code', stream: true, mode: 'worktree' }),
+              { ...deps, signal, send: workerDeps.send, recordAcceptance: true },
+            ),
+          },
         );
       } else {
         send({
@@ -888,13 +886,19 @@ export async function dispatchRequest(
   } catch (err) {
     // A deadline/cancel abort surfaces as an AbortError ("The operation was aborted").
     // Never forward that literal text to the phone — end the turn quietly instead.
-    if (isAbortError(err)) return;
+    if (isAbortError(err)) {
+      send({ type: 'cancelled', requestId: req.id });
+      return;
+    }
     const message = err instanceof Error ? err.message : String(err);
     deps.telemetry?.record('dispatch-error', message, req.id);
     send({ type: 'error', requestId: req.id, message });
   } finally {
     deps.controls?.end(req.id);
     inFlight?.delete(req.id);
+    deferTerminal = false;
+    if (signal?.aborted) send({ type: 'cancelled', requestId: req.id });
+    else if (terminal) send(terminal);
   }
 }
 
