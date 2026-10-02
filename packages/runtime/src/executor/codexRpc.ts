@@ -18,10 +18,13 @@ export interface RpcMessage {
   error?: { message: string };
 }
 export interface CodexConnection {
+  readonly isConnected?: boolean;
   events: AsyncIterable<RpcMessage>;
   request<T>(method: string, params: unknown): Promise<T>;
   respond(id: number | string, result: unknown): void;
   onRequest?: (message: RpcMessage) => Promise<unknown>;
+  /** Completed turns may retain the transport while discarding idle notifications. */
+  setIdle?(idle: boolean): void;
   close(): void | Promise<void>;
 }
 
@@ -40,6 +43,10 @@ export class CodexRpc implements CodexConnection {
   private readonly exited: Promise<void>;
   private sequence = 0;
   private closed = false;
+  private idle = false;
+  get isConnected(): boolean {
+    return !this.closed;
+  }
   private pending = new Map<
     number,
     {
@@ -113,13 +120,18 @@ export class CodexRpc implements CodexConnection {
         clearTimeout(pending.timer);
         if (message.error) pending.reject(new Error(message.error.message));
         else pending.resolve(message.result);
-      } else if (message.method && !this.closed) this.events.push(message);
+      } else if (message.method && !this.closed && !this.idle)
+        this.events.push(message);
     });
   }
 
   private write(value: unknown): void {
     if (this.closed) throw new Error('Codex is disconnected.');
     this.child.stdin.write(JSON.stringify(value) + '\n');
+  }
+  setIdle(idle: boolean): void {
+    this.idle = idle;
+    if (idle) this.events.discardPending();
   }
   notify(method: string, params?: unknown): void {
     this.write({ method, params });
