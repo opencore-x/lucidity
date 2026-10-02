@@ -74,7 +74,8 @@ export class WorkspaceRegistry {
         this.save(ready);
         return this.public(ready);
       } catch (error) {
-        this.save({ ...worker, state: 'setup_failed', error: error instanceof Error ? error.message : String(error) });
+        const reserved = this.store.get<SavedWorker>('workers', workerId) ?? worker;
+        this.save({ ...reserved, state: 'setup_failed', error: error instanceof Error ? error.message : String(error) });
         throw error;
       }
     });
@@ -135,6 +136,7 @@ export class WorkspaceRegistry {
           ...(page.length === 10 ? { nextBefore: page[0]!.request.id } : {}) };
       }
       if (action === 'archive') {
+        if (worker.state === 'creating') throw new Error('Wait for workspace setup to finish before archiving.');
         if (this.store.unfinished(worker.conversationId))
           throw new Error('Stop this worker and its queued messages before archiving it.');
         this.save({ ...worker, state: 'archived' });
