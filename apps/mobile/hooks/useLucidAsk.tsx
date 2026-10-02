@@ -1327,6 +1327,22 @@ function useLucidAskState() {
     }
   }, []);
 
+  const prepareMainCheckout = React.useCallback(async (repoId: string) => {
+    if (modeFor(repoId) === 'in-place') return;
+    const messages = sessionsRef.current[repoId] ?? [];
+    if (messages.some((m) => ['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? '')))
+      throw new Error('Wait for this checkout conversation to finish before switching to Main.');
+    const resume = sessionIdsRef.current[repoId];
+    if (resume) {
+      const client = clientRef.current;
+      if (!client) throw new Error('Reconnect to preserve this workspace conversation.');
+      await client.workspaces({ action: 'import', repoId, title: 'Previous workspace',
+        legacy: { messages: messages.map((m) => ({ ...m })), resume, sessionCheckout: true } });
+      forgetThread(repoId);
+    }
+    setModes((current) => ({ ...current, [repoId]: 'in-place' }));
+  }, [modeFor, forgetThread]);
+
   // For rendering: the provider a conversation's next turn goes to (see `providerFor`).
   const providerOf = React.useCallback(
     (key: string) => sessionProvider(sessionIds[key]) ?? pendingSwitch(sessions[key] ?? [])?.to,
@@ -1351,6 +1367,7 @@ function useLucidAskState() {
       modes,
       modeFor,
       setRepoMode,
+      prepareMainCheckout,
       turnBranches,
       activeRepo,
       setActiveRepo,
@@ -1394,6 +1411,7 @@ function useLucidAskState() {
       modes,
       modeFor,
       setRepoMode,
+      prepareMainCheckout,
       turnBranches,
       activeRepo,
       focusNonce,

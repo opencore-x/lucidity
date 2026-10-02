@@ -32,21 +32,25 @@ import {
   type Suggestion,
   type EmptyNote,
 } from '@/components/native/lucidChat';
-import { SessionActionsMenu, inPlaceSupportOf } from '@/components/native/SessionActionsMenu';
+import {
+  SessionActionsMenu,
+  inPlaceSupportOf,
+} from '@/components/native/SessionActionsMenu';
 import { PrListSheet } from '@/components/native/PrIndicator';
-import { FleetBoard, type LeadNote } from '@/components/native/FleetBoard';
-import { clampTitle, decideRoute } from '@/hooks/fleetLead';
 import { useFleetAttentionStore } from '@/stores/fleetAttentionStore';
 import { useRegisterChatStop } from '@/stores/chatStopStore';
 import { useFleetState } from '@/hooks/useFleetContext';
 import type { WorkerLane } from '@/hooks/useFleet';
-import { useGitHubMarkUri, usePullRequestMarkUri } from '@/components/native/GitHubMark';
+import {
+  useGitHubMarkUri,
+  usePullRequestMarkUri,
+} from '@/components/native/GitHubMark';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { useColorScheme, useThemeColors } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import type { ComposerImage } from '@/lib/imageAttachments';
 import { layout } from '@/lib/layout';
-import { hostLabelAtStart } from '@/lib/hostLabel';
+import { restoreRejectedDraft } from '@/stores/computerDraftStore';
 import { useChromeInsets } from '@/components/tabbar/chrome';
 import { useLucid, EMPTY_MESSAGES } from '@/hooks/useLucidAsk';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
@@ -81,6 +85,10 @@ function SessionMenu({
   scrim,
   onSwitch,
   onNew,
+  workers,
+  onWorker,
+  onNewWorker,
+  onRestore,
 }: {
   repos: string[];
   active: string;
@@ -89,6 +97,10 @@ function SessionMenu({
   scrim: string; // faint disc behind the glass so text stops bleeding through (see FAB_SCRIM)
   onSwitch: (id: string) => void;
   onNew: () => void;
+  workers: WorkerLane[];
+  onWorker: (id: string) => void;
+  onNewWorker: () => void;
+  onRestore: (id: string) => void;
 }) {
   return (
     <Menu
@@ -99,9 +111,10 @@ function SessionMenu({
           color={hasAttention ? YELLOW : ACCENT}
           modifiers={fabGlass(FAB_DIAMETER, scrim)}
         />
-      }>
+      }
+    >
       {/* Short names to fit the menu width; a dot marks state. */}
-      <Section title="Sessions">
+      <Section title="Main checkouts">
         {repos.map((r) => (
           <Button
             key={r}
@@ -111,7 +124,34 @@ function SessionMenu({
           />
         ))}
       </Section>
-      <Button label="New conversation" systemImage="plus" onPress={onNew} />
+      <Section title="Workers">
+        {workers
+          .filter((w) => !w.archived)
+          .map((w) => (
+            <Button
+              key={w.workerId}
+              label={w.title}
+              systemImage="arrow.triangle.branch"
+              onPress={() => onWorker(w.workerId)}
+            />
+          ))}
+        <Button label="New worker" systemImage="plus" onPress={onNewWorker} />
+      </Section>
+      {workers.some((w) => w.archived) ? (
+        <Section title="Archived">
+          {workers
+            .filter((w) => w.archived)
+            .map((w) => (
+              <Button
+                key={w.workerId}
+                label={`Restore ${w.title}`}
+                systemImage="arrow.uturn.backward"
+                onPress={() => onRestore(w.workerId)}
+              />
+            ))}
+        </Section>
+      ) : null}
+      <Button label="Choose repository" systemImage="folder" onPress={onNew} />
     </Menu>
   );
 }
@@ -141,7 +181,7 @@ export default function CodeScreen() {
     prs,
     refreshPrs,
     modeFor,
-    setRepoMode,
+    prepareMainCheckout,
     activeRepo,
     setActiveRepo,
     focusNonce,
@@ -167,12 +207,15 @@ export default function CodeScreen() {
   // Fleet state lifted here (from the ConductorPanel modal) so the worktree-mode composer can
   // spawn workers and the sheet drills into the same lanes. #121: fleet is worktree-only.
   const fleet = useFleetState();
-  const messages = activeRepo != null ? (sessions[activeRepo] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
+  const messages =
+    activeRepo != null
+      ? (sessions[activeRepo] ?? EMPTY_MESSAGES)
+      : EMPTY_MESSAGES;
   const sending = !!stoppableTurn(messages);
-  const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode, yielded));
+  const connState = useStableConnState(
+    connStateOf(status, daemonConnected, closeCode, yielded),
+  );
   const [diagOpen, setDiagOpen] = React.useState(false);
-  // What the Lead did with the last board message (see `routeFromBoard`).
-  const [lead, setLead] = React.useState<LeadNote | null>(null);
   const composerRef = React.useRef<LucidComposerHandle>(null);
 
   // Fleet pull-back (#344): the tab-bar accessory can ask us to reopen the board from another tab.
@@ -182,12 +225,6 @@ export default function CodeScreen() {
     // the board — so all that's left here is to clear the one-shot flag.
     if (fleetOpenRequested) useFleetAttentionStore.getState().consumeOpen();
   }, [fleetOpenRequested]);
-
-  // The Lead reads the roster when the message is sent, not when this screen last rendered.
-  const fleetRef = React.useRef(fleet.state);
-  fleetRef.current = fleet.state;
-  // A routing note belongs to the repo it was made in — switching repos shows another board.
-  React.useEffect(() => setLead(null), [activeRepo]);
 
   // The fleet holds every repo's lanes in one map; the board on screen is only this repo's. Filter
   // by repoId so one repo's workers never render on another's board (or count toward its badge).
@@ -203,10 +240,12 @@ export default function CodeScreen() {
   // Mirror "needs attention" counts into the store so the tab badge + tab-bar accessory pull-back
   // keep working now that the ConductorPanel effect that used to write them is gone.
   React.useEffect(() => {
-    const lanes = Object.values(boardWorkers);
+    const lanes = Object.values(boardWorkers).filter((w) => !w.archived);
     useFleetAttentionStore.getState().set({
       review: lanes.filter((w) => w.status === 'review').length,
-      blocked: lanes.filter((w) => w.status === 'blocked' || w.status === 'failed').length,
+      blocked: lanes.filter(
+        (w) => w.status === 'blocked' || w.status === 'failed',
+      ).length,
       done: fleet.state.phase === 'done',
     });
   }, [boardWorkers, fleet.state.phase]);
@@ -220,11 +259,11 @@ export default function CodeScreen() {
       ...repos.map((r) => ({ id: r.id, label: r.id })),
       { id: NEW_REPO, label: '＋ New repo…' },
     ],
-    [repos]
+    [repos],
   );
   const attentionList = React.useMemo(
     () => Array.from(needsAttention).filter((id) => id !== ''),
-    [needsAttention]
+    [needsAttention],
   );
   // Empty-chat hints for a coding session, scoped to the open repo.
   const codeSuggestions = React.useMemo<Suggestion[]>(
@@ -253,7 +292,7 @@ export default function CodeScreen() {
             },
           ]
         : [],
-    [activeRepo]
+    [activeRepo],
   );
   // Show the fan wheel when explicitly opened OR when no repo is open. Gated on `hydrated`
   // so a returning user's restored coding session doesn't flash the wheel.
@@ -269,13 +308,9 @@ export default function CodeScreen() {
 
   const activeRow = React.useMemo(
     () => repos.find((r) => r.id === activeRepo),
-    [repos, activeRepo]
+    [repos, activeRepo],
   );
-  const activeMode: WorkspaceMode = activeRepo ? modeFor(activeRepo) : 'worktree';
-  // Worktree mode = the radar board (its composer spawns workers, tapping one drills into that
-  // worker's own screen). In-place = the familiar single-agent chat inline.
-  const showBoard = activeMode !== 'in-place';
-  const stopWorker = fleet.stopWorker;
+  const activeMode: WorkspaceMode = 'in-place';
   const inPlace = React.useMemo(() => inPlaceSupportOf(activeRow), [activeRow]);
   const activePrs = activeRepo ? prs[activeRepo] : undefined;
   // GitHub's artwork for the actions menu's Repository and PR rows, resolved once per appearance.
@@ -285,8 +320,10 @@ export default function CodeScreen() {
   // actions fab goes yellow, the way the old branch-PR chip showed its #number in yellow.
   const activeBranchPr = React.useMemo(
     () =>
-      activePrs?.branch ? activePrs.prs.find((p) => p.headRefName === activePrs.branch) : undefined,
-    [activePrs]
+      activePrs?.branch
+        ? activePrs.prs.find((p) => p.headRefName === activePrs.branch)
+        : undefined,
+    [activePrs],
   );
 
   // Pull the repo's open PRs when the tab gains focus (or the active repo/mode changes while
@@ -294,203 +331,71 @@ export default function CodeScreen() {
   useFocusEffect(
     React.useCallback(() => {
       if (activeRepo) refreshPrs(activeRepo, activeMode);
-    }, [activeRepo, activeMode, refreshPrs])
+    }, [activeRepo, activeMode, refreshPrs]),
   );
   // And once a turn finishes — Lucid may have just opened a PR — refresh so the chip appears
   // without a manual re-focus. Fires only on the streaming → settled edge.
   const prevSending = React.useRef(sending);
   React.useEffect(() => {
-    if (prevSending.current && !sending && activeRepo) refreshPrs(activeRepo, activeMode);
+    if (prevSending.current && !sending && activeRepo)
+      refreshPrs(activeRepo, activeMode);
     prevSending.current = sending;
   }, [sending, activeRepo, activeMode, refreshPrs]);
 
-  // Confirm a workspace switch before it happens. Both directions end the thread (the resume
-  // handle is cwd-keyed and dead in the other workspace), though the transcript now survives
-  // the switch and picks up a marker saying Lucid no longer remembers it. Only one direction
-  // destroys anything: entering worktree mode resets `lucid/<repo>` to HEAD on the next turn,
-  // discarding commits Lucid made there in earlier worktree sessions. Leaving it destroys
-  // nothing, since the worktree and branch stay on disk.
-  const switchWorkspace = React.useCallback(
-    (next: WorkspaceMode) => {
-      if (!activeRepo || next === activeMode) return;
-      // An old daemon ignores `mode` entirely, so the turn would quietly run in a worktree while
-      // the phone insisted otherwise. Say what's wrong instead of switching to a lie.
-      if (next === 'in-place' && inPlace === 'unsupported') {
-        Alert.alert(
-          'Update the Lucid daemon',
-          `${hostLabelAtStart(machine)} is running a version of the Lucid daemon that can't code in a checkout. Rebuild it and restart the service, then try again.`
-        );
-        return;
-      }
-      // A turn in flight is already writing to the old workspace, and switching would clear
-      // the session out from under it — its commit would land somewhere the UI no longer shows.
-      if (sending) {
-        Alert.alert(
-          'Lucid is working',
-          'Wait for this turn to finish, or stop it, before switching workspace.'
-        );
-        return;
-      }
-      const branch = activeRow?.branch;
-      const [title, message] =
-        next === 'in-place'
-          ? [
-              'Switch to Solo?',
-              `Lucid will edit ${branch ?? 'the branch you have checked out'}${machine ? ` on ${machine}` : ''} directly, alongside your uncommitted changes, and leave what it touches uncommitted for you to review.\n\nThis conversation stays, but Lucid starts a new thread here and won’t remember it.`,
-            ]
-          : [
-              'Switch to Squad?',
-              `Each task you send becomes its own worker — its own branch, its own pull request, tracked on the board. Run several at once, and your checkout stays untouched.\n\nThis conversation stays, but Lucid starts a new thread and won’t remember it. Any commits from earlier Squad runs are discarded.`,
-            ];
-      Alert.alert(title, message, [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: next === 'in-place' ? 'Switch to Solo' : 'Switch to Squad',
-          style: next === 'in-place' ? 'default' : 'destructive',
-          onPress: () => setRepoMode(activeRepo, next),
-        },
-      ]);
-    },
-    [activeRepo, activeMode, activeRow, inPlace, machine, sending, setRepoMode]
-  );
-
-  // Whether the workspace is the user's to choose at all — same gate the session menu's radio
-  // section uses, so the empty state never offers a switch the menu won't honor.
-  const canSwitchWorkspace = inPlace !== 'denied' && inPlace !== 'unknown';
-
-  /**
-   * Which mode this session runs in, said out loud on an empty transcript (#353). The mode is the
-   * biggest thing about a coding session and it used to live only inside the ellipsis menu, spelled
-   * with words ("Solo") that the nav subtitle didn't use ("in place") — so a first-timer had no way
-   * to connect the two, or to know a choice existed. This says it where they're already looking,
-   * while there's nothing else to read, and gets out of the way the moment they send anything.
-   *
-   * Solo only. Squad's empty board teaches itself (see <FleetBoard>) and carries the mirror link.
-   */
-  const emptyNote = React.useMemo<EmptyNote | undefined>(() => {
-    if (!activeRepo || activeMode !== 'in-place') return undefined;
-    return {
-      title: `Solo · Lucid works in ${activeRow?.branch ?? 'your checkout'}`,
-      body: `It edits the files you have checked out${machine ? ` on ${machine}` : ''}, alongside your own changes, and leaves them uncommitted for you to review.`,
-      action: canSwitchWorkspace
-        ? {
-            label: 'Switch to Squad — every task gets its own worker, branch and PR',
-            onPress: () => switchWorkspace('worktree'),
-          }
-        : undefined,
+  const [mainError, setMainError] = React.useState<string>();
+  const mainReady = !!activeRepo && modeFor(activeRepo) === 'in-place';
+  React.useEffect(() => {
+    if (!activeRepo || !hydrated || sending || inPlace !== 'allowed') return;
+    let alive = true;
+    void prepareMainCheckout(activeRepo).then(
+      () => {
+        if (alive) setMainError(undefined);
+      },
+      (error) => {
+        if (alive) setMainError((error as Error).message);
+      },
+    );
+    return () => {
+      alive = false;
     };
-  }, [activeRepo, activeMode, activeRow?.branch, machine, canSwitchWorkspace, switchWorkspace]);
-
-  /**
-   * Send a coding turn. In-place, we pass the branch the composer is showing as `expectedBranch`,
-   * but we no longer stop to confirm when the Mac has moved off it: since #128 an in-place turn
-   * commits nothing (it leaves the checkout dirty for review), so a drifted branch is recoverable,
-   * not destructive — a blocking dialog was pure friction. The daemon runs on whatever's live and
-   * flags `movedFrom`, which the turn bubble surfaces as a quiet non-blocking notice.
-   */
-  const spawn = fleet.spawn;
-  const sendToWorker = fleet.sendToWorker;
-  const removeWorker = fleet.removeWorker;
-
-  /**
-   * The Lead. A message typed at the board used to have exactly one fate — become a worker — so
-   * asking "what did worker 1 say?" spawned a worker that had never met worker 1. Now Lucid reads
-   * it against the roster first and either spawns, steers the worker already on that thread, or
-   * just answers. It routes EAGERLY (the work starts without asking permission) and shows what it
-   * did as a line with a one-tap correction, rather than making every send a decision.
-   */
-  const routeFromBoard = React.useCallback(
-    (repoId: string, prompt: string) => {
-      const lanes = Object.values(fleetRef.current.workers);
-      // Workers spawned before the Lead existed carry their whole brief as a title, and the note
-      // is one line — name them short enough that the correction beside it stays readable.
-      const titleOf = (id: string) =>
-        clampTitle(fleetRef.current.workers[id]?.title ?? 'that worker');
-      // Nothing running → nothing to route between. Skip the round-trip entirely.
-      if (lanes.length === 0) {
-        setLead(null);
-        spawn(repoId, prompt);
-        return;
-      }
-      setLead({ state: 'thinking', text: 'Working out where this goes…' });
-      void decideRoute(
-        prompt,
-        lanes.map((w) => ({
-          workerId: w.workerId,
-          title: w.title,
-          status: w.status,
-          lastReply: [...w.messages].reverse().find((m) => m.role === 'lucid' && m.text)?.text,
-        }))
-      ).then((decision) => {
-        if (decision.action === 'answer') {
-          setLead({
-            state: 'done',
-            text: 'Answered — no worker started',
-            answer: decision.answer,
-            // It read the message as a question. If it misread, the work is one tap away.
-            correction: {
-              label: 'Make it a task',
-              onPress: () => {
-                setLead({ state: 'done', text: 'New worker' });
-                spawn(repoId, prompt);
-              },
-            },
-          });
-          return;
-        }
-        if (decision.action === 'steer') {
-          const { workerId } = decision;
-          sendToWorker(repoId, workerId, prompt);
-          setLead({
-            state: 'done',
-            text: `Sent to ${titleOf(workerId)}`,
-            correction: {
-              label: 'Make it a new worker',
-              onPress: () => {
-                stopWorker(workerId); // it's already acting on the wrong instruction
-                setLead({ state: 'done', text: 'New worker' });
-                spawn(repoId, prompt);
-              },
-            },
-          });
-          return;
-        }
-        const spawnedId = spawn(repoId, prompt, decision.title);
-        const alt = decision.alternativeWorkerId;
-        setLead({
-          state: 'done',
-          text: `New worker · ${decision.title ?? prompt.split('\n')[0] ?? 'task'}`,
-          ...(alt && spawnedId
-            ? {
-                correction: {
-                  label: `Put on ${titleOf(alt)}`,
-                  onPress: () => {
-                    removeWorker(spawnedId); // stops it too — no agent left running on a misroute
-                    sendToWorker(repoId, alt, prompt);
-                    setLead({ state: 'done', text: `Sent to ${titleOf(alt)}` });
-                  },
-                },
-              }
-            : {}),
-        });
-      });
+  }, [activeRepo, hydrated, sending, inPlace, prepareMainCheckout]);
+  const emptyNote: EmptyNote = {
+    title: 'Main checkout',
+    body:
+      mainError ??
+      (inPlace === 'denied'
+        ? 'This computer allows work in isolated workers. Create one from the workspace menu.'
+        : 'Continue work in your existing checkout, or create an independent worker from the workspace menu.'),
+  };
+  const openWorker = React.useCallback(
+    (id: string) => {
+      router.push({
+        pathname: '/worker/[id]',
+        params: { id },
+      } as unknown as Href);
     },
-    [spawn, sendToWorker, stopWorker, removeWorker]
+    [router],
   );
+  const newWorker = React.useCallback(async () => {
+    if (!activeRepo) return;
+    const id = await fleet.createWorker(activeRepo);
+    if (id) openWorker(id);
+  }, [activeRepo, fleet.createWorker, openWorker]);
   const submit = React.useCallback(
     (prompt: string, images?: ComposerImage[]) => {
       if (!activeRepo) return;
-      if (activeMode === 'in-place') {
-        // In-place = the familiar single-agent chat, inline (one shared checkout, no workers).
-        code(activeRepo, prompt, activeRow?.branch, images);
+      if (!mainReady || inPlace === 'denied') {
+        restoreRejectedDraft(`code:${activeRepo}`, { text: prompt, images });
+        Alert.alert(
+          'Main checkout',
+          mainError ??
+            'The main checkout is not ready. Use New worker or reconnect and retry.',
+        );
         return;
       }
-      // On the board → the Lead decides. New work spawns a worker, a refinement steers the worker
-      // already doing it, and a question about the fleet is just answered. Whatever it picks shows
-      // as a line you can overrule in one tap. (Images aren't carried into a spawn yet.)
-      routeFromBoard(activeRepo, prompt);
+      code(activeRepo, prompt, activeRow?.branch, images);
     },
-    [activeRepo, activeMode, activeRow, code, routeFromBoard]
+    [activeRepo, mainReady, inPlace, mainError, code, activeRow],
   );
 
   // Voice (#290/#291): mirror the Lucid tab — one mic in the composer, no mode toggle. Talk → the
@@ -505,7 +410,7 @@ export default function CodeScreen() {
     React.useCallback(() => {
       setFocused(true);
       return () => setFocused(false);
-    }, [])
+    }, []),
   );
   const speakNextRef = React.useRef(false);
   const speak = useSpeakReply({ messages, shouldSpeakRef: speakNextRef });
@@ -534,7 +439,7 @@ export default function CodeScreen() {
     React.useCallback(() => {
       setViewing(activeRepo);
       return () => setViewing(null);
-    }, [setViewing, activeRepo])
+    }, [setViewing, activeRepo]),
   );
 
   // Hand this turn's interrupt to the tab bar, which wears it in place of the Lucid mark for as
@@ -545,7 +450,9 @@ export default function CodeScreen() {
   });
 
   return (
-    <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
+    <View
+      style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}
+    >
       <Stack.Screen
         options={{
           title: activeRepo ? shortRepo(activeRepo) : 'Code',
@@ -558,7 +465,9 @@ export default function CodeScreen() {
             <HeaderTitle
               title={activeRepo ? shortRepo(activeRepo) : 'Code'}
               subtitle={
-                activeRepo ? workspaceLabel(activeRepo, activeMode, activeRow?.branch) : null
+                activeRepo
+                  ? `Main checkout${activeRow?.branch ? ` · ${activeRow.branch}` : ''}`
+                  : null
               }
               scheme={scheme}
             />
@@ -571,7 +480,12 @@ export default function CodeScreen() {
           headerTransparent: true,
           headerShadowVisible: false,
           headerStyle: { backgroundColor: 'transparent' },
-          headerLeft: () => <DiagDot onPress={() => setDiagOpen(true)} getSnapshot={getSnapshot} />,
+          headerLeft: () => (
+            <DiagDot
+              onPress={() => setDiagOpen(true)}
+              getSnapshot={getSnapshot}
+            />
+          ),
           // A simple + opens the repo picker (new session). Blur the SwiftUI composer first so
           // the wheel opens in full, not squeezed above the keyboard.
           headerRight: () => (
@@ -596,63 +510,45 @@ export default function CodeScreen() {
         // fades its own content out as it passes beneath the bar.
         <View style={{ flex: 1 }}>
           <ChatSurface
-            commandSessionId={activeRepo && !showBoard ? sessionIds[activeRepo] : undefined}
-            commandContext={activeRepo ? { repoId: activeRepo, mode: activeMode } : undefined}
+            commandSessionId={activeRepo ? sessionIds[activeRepo] : undefined}
+            commandContext={
+              activeRepo ? { repoId: activeRepo, mode: activeMode } : undefined
+            }
             draftKey={`code:${activeRepo ?? 'none'}`}
-            supportsImages={!showBoard}
-            feature={showBoard ? 'conduct' : 'code'}
-            provider={activeRepo && !showBoard ? providerOf(activeRepo) : undefined}
+            supportsImages
+            feature="code"
+            provider={activeRepo ? providerOf(activeRepo) : undefined}
             onContinueWith={
-              activeRepo && !showBoard ? (to) => continueWith(activeRepo, to) : undefined
+              activeRepo ? (to) => continueWith(activeRepo, to) : undefined
             }
             composerRole="code"
-            messages={showBoard ? EMPTY_MESSAGES : messages}
-            transcriptOverride={
-              showBoard ? (
-                <FleetBoard
-                  workers={boardWorkers}
-                  onSelect={(workerId) =>
-                    router.push({
-                      pathname: '/worker/[id]',
-                      params: { id: workerId },
-                    } as unknown as Href)
-                  }
-                  onDelete={removeWorker}
-                  scheme={scheme}
-                  repoLabel={activeRepo ? shortRepo(activeRepo) : 'this repo'}
-                  lead={lead}
-                  onSwitchSolo={canSwitchWorkspace ? () => switchWorkspace('in-place') : undefined}
-                />
-              ) : undefined
-            }
+            messages={messages}
             emptyHint={
-              activeRepo ? `Ask Lucid to work on ${activeRepo} — tap one, or just ask:` : ''
-            }
-            emptyNote={showBoard ? undefined : emptyNote}
-            placeholder={
               activeRepo
-                ? activeMode === 'in-place'
-                  ? 'Lucid works alongside you'
-                  : 'Describe a task — Lucid spins up a worker'
-                : 'Pick a repo…'
+                ? `Ask Lucid to work on ${activeRepo} — tap one, or just ask:`
+                : ''
+            }
+            emptyNote={emptyNote}
+            placeholder={
+              activeRepo ? 'Lucid works alongside you' : 'Pick a repo…'
             }
             onSubmit={submit}
-            onSteerQueued={activeRepo && !showBoard ? (id) => steerQueued(activeRepo, id) : undefined}
+            onSteerQueued={
+              activeRepo ? (id) => steerQueued(activeRepo, id) : undefined
+            }
             onStop={() => {
               if (activeRepo) stop(activeRepo);
             }}
             onResend={activeRepo ? (id) => resend(activeRepo, id) : undefined}
-            onDropQueued={activeRepo ? (id) => dropQueued(activeRepo, id) : undefined}
+            onDropQueued={
+              activeRepo ? (id) => dropQueued(activeRepo, id) : undefined
+            }
             sending={sending}
             composerRef={composerRef}
             scheme={scheme}
             dark={dark}
-            suggestions={showBoard ? undefined : codeSuggestions}
-            // The board reads top-down and is short, so sit it right under the header rather than
-            // stranding it mid-screen. The header already clears the safe area, so the board needs
-            // only a small gap below it — NOT another full `insets.top` (that left ~80px of dead
-            // space above the first pill). ChatSurface adds its own +16, so this is the extra.
-            topInset={showBoard ? 8 : headerHeight}
+            suggestions={codeSuggestions}
+            topInset={headerHeight}
             // Just the bar's height above the home indicator — ChatSurface's full-height Host
             // already insets its content by the home-indicator safe area, so the full clearance
             // would double-count it and float the composer a gap above the bar.
@@ -686,6 +582,10 @@ export default function CodeScreen() {
                 // composer or transcript.
                 <>
                   <SessionMenu
+                    workers={Object.values(boardWorkers)}
+                    onWorker={openWorker}
+                    onNewWorker={() => void newWorker()}
+                    onRestore={(id) => void fleet.restoreWorker(id)}
                     repos={openRepos}
                     active={activeRepo}
                     attention={attentionList}
@@ -707,12 +607,9 @@ export default function CodeScreen() {
                       number: activeBranchPr?.number,
                       onPress: () => setPrSheetOpen(true),
                     }}
-                    workspace={{
-                      mode: activeMode,
-                      inPlace,
-                      onSelect: switchWorkspace,
-                    }}
-                    onShare={() => void shareConversation(messages, shortRepo(activeRepo))}
+                    onShare={() =>
+                      void shareConversation(messages, shortRepo(activeRepo))
+                    }
                     onClear={() => {
                       clearSession(activeRepo);
                       composerRef.current?.setText('', { focus: false });

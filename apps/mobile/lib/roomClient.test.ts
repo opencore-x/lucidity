@@ -17,6 +17,19 @@ import type { FlightRecorderStore } from './flightRecorder';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
 
+test('workspace creation is a metadata request and never starts a conductor or code turn', async (t) => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const pending = client.workspaces({ action: 'create', repoId: 'repo', workerId: '01900000-0000-7000-8000-000000000099' });
+  const sent = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(sent.kind, 'workspaces');
+  assert.equal(sent.command.action, 'create');
+  socket().message({ requestId: sent.id, kind: 'workspaces', snapshot: { workers: [] } });
+  assert.deepEqual(await pending, { workers: [] });
+  assert.equal(socket().sent.some((raw) => ['conduct', 'code'].includes(JSON.parse(raw).kind)), false);
+});
+
 test('audio requests deliver validated transcripts and preserve errors without running Ask', async (t) => {
   const { client, socket } = await makeClient();
   t.after(() => client.close());
@@ -167,6 +180,7 @@ const presence = (socket: FakeSocket, daemonConnected: boolean) =>
       protocol: 1,
       features: [
         'turn-queue',
+        'workspaces',
         'project-plan',
         'day-plan',
         'queue-control',
