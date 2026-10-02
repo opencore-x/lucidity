@@ -107,6 +107,7 @@ test('the old single-worktree conversation becomes a worker at its original prov
     const workerId = first.workers[0]!.workerId;
     const request = { id: uuidv7(), repoId: 'repo', workerId, prompt: 'continue' };
     assert.equal(f.registry.resume(request), 'old-native-thread');
+    assert.equal(f.registry.resume({ ...request, provider: 'codex' }), undefined);
     const workspace = await f.registry.prepare(request);
     assert.equal(workspace.path, original.path);
     assert.equal(readFileSync(join(workspace.path, 'unfinished'), 'utf8'), 'keep');

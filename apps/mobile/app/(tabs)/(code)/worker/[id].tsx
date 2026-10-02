@@ -1,3 +1,4 @@
+import { pendingSwitch } from '@/lib/providerHandoff';
 import { sessionProvider } from '@lucidity/shared';
 import * as React from 'react';
 import { Alert, Linking, Pressable, Text, View } from 'react-native';
@@ -235,7 +236,8 @@ export default function WorkerScreen() {
           }
           draftKey={`worker:${id}`}
           supportsImages={false}
-          provider={sessionProvider(workerLane?.resume)}
+          provider={sessionProvider(workerLane?.resume) ?? pendingSwitch(messages)?.to}
+          onContinueWith={(to) => fleet.continueWith(workerId, to)}
           composerRole="code"
           messages={messages}
           emptyHint=""

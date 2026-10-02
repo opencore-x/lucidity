@@ -1,4 +1,5 @@
-import { sessionProvider } from '@lucidity/shared';
+import { pendingSwitch, switchFields, PROVIDER_NAMES, otherProvider } from '@/lib/providerHandoff';
+import { sessionProvider, type ComputerProvider } from '@lucidity/shared';
 import { interruptTurn } from '@/lib/chat-transcript';
 import { useComputerStore } from '@/stores/computerStore';
 import {
@@ -83,7 +84,7 @@ function workspaceLane(
     brief: worker.brief,
     messages: current?.messages ?? [],
     branch: worker.branch ?? current?.branch,
-    resume: worker.resume ?? current?.resume,
+    resume: current && pendingSwitch(current.messages) && !current.resume ? undefined : worker.resume ?? current?.resume,
     archived: worker.state === 'archived',
     registered: true,
     status:
@@ -372,7 +373,7 @@ export function useFleet() {
       }
       const available = client.availability(
         'code',
-        sessionProvider(lane.resume),
+        sessionProvider(lane.resume) ?? pendingSwitch(lane.messages)?.to,
       );
       if (!available.canSend || !client.availability('turn-queue').canSend) {
         restoreRejectedDraft(`worker:${workerId}`, { text: prompt });
@@ -417,6 +418,7 @@ export function useFleet() {
         undefined,
         workerId,
         afterRequestId,
+        pendingSwitch(lane.messages) ? switchFields(lane.messages, pendingSwitch(lane.messages)!, !!afterRequestId) : undefined,
       );
       submittedRef.current[workerId] = { requestId, messageId };
       setState((s) =>
@@ -448,6 +450,22 @@ export function useFleet() {
     },
     [workerTurnCallbacks],
   );
+
+  const continueWith = React.useCallback((workerId: string, to: ComputerProvider) => {
+    const lane = stateRef.current.workers[workerId];
+    if (!lane) return;
+    if (lane.messages.some((m) => ['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? ''))) {
+      Alert.alert('Worker is busy', 'Finish or stop its active and queued messages before switching providers.');
+      return;
+    }
+    if (!lane.resume && pendingSwitch(lane.messages)?.to === to) return;
+    const notice: AskMessage = { id: uuidv7(), role: 'notice',
+      text: `Continuing with ${PROVIDER_NAMES[to]}. The next message includes this conversation.`,
+      handoff: { to, from: sessionProvider(lane.resume) ?? otherProvider(to) } };
+    const worker = { ...lane, resume: undefined, messages: [...lane.messages, notice] };
+    stateRef.current = { ...stateRef.current, workers: { ...stateRef.current.workers, [workerId]: worker } };
+    setState(stateRef.current);
+  }, []);
 
   const dropQueued = React.useCallback(async (workerId: string, id: string) => {
     const message = stateRef.current.workers[workerId]?.messages.find(
@@ -710,6 +728,7 @@ export function useFleet() {
     loadWorker,
     dropQueued,
     sendToWorker,
+    continueWith,
     steerQueued,
     removeWorker,
     stopWorker,

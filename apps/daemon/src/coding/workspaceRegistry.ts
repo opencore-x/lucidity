@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import type { WorkspaceCommand, WorkspaceSnapshot, WorkerWorkspace } from '@lucidity/shared';
+import { sessionProvider, type WorkspaceCommand, type WorkspaceSnapshot, type WorkerWorkspace } from '@lucidity/shared';
 import { RuntimeStore, conversationKey } from '../runtimeStore.js';
 import type { RepoEntry } from '../config.js';
 import { LaneQueue } from '../queue.js';
@@ -42,9 +42,11 @@ export class WorkspaceRegistry {
     const runs = this.store.commands(worker.conversationId);
     for (const run of runs.reverse()) {
       const frame = [...run.state.frames].reverse().find((f) => typeof f.sessionId === 'string');
-      if (typeof frame?.sessionId === 'string') return frame.sessionId;
+      if (typeof frame?.sessionId === 'string')
+        return request.provider && sessionProvider(frame.sessionId) !== request.provider ? undefined : frame.sessionId;
     }
-    return worker.resume ?? request.resume;
+    const resume = worker.resume ?? request.resume;
+    return request.provider && sessionProvider(resume) !== request.provider ? undefined : resume;
   }
 
   async create(repoId: string, workerId: string, title?: string, brief = ''): Promise<WorkerWorkspace> {
@@ -136,7 +138,7 @@ export class WorkspaceRegistry {
         const resume = [...frames].reverse().find((f) => typeof f.sessionId === 'string')?.sessionId;
         return { workers: [{ ...this.public(worker), ...(typeof resume === 'string' ? { resume } : {}) }],
           legacyMessages: command.before ? [] : worker.legacyMessages,
-          runs: page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '', frames: state.frames, terminated: state.terminated })),
+          runs: page.map(({ request, state }) => ({ requestId: request.id, prompt: 'prompt' in request ? request.prompt : '', ...('handoff' in request && request.handoff && request.provider ? { handoff: { from: request.handoff.from, to: request.provider } } : {}), frames: state.frames, terminated: state.terminated })),
           ...(page.length === 10 ? { nextBefore: page[0]!.request.id } : {}) };
       }
       if (action === 'archive') {
