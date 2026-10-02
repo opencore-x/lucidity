@@ -3,7 +3,7 @@ import type { AgentExecutor, ExecutorRunInput } from './types.js';
 
 export function providerFailure(
   error: unknown,
-): Pick<ProviderHealth, 'auth' | 'allowance' | 'problem'> {
+): Pick<ProviderHealth, 'auth' | 'allowance' | 'problem'> | undefined {
   const message = error instanceof Error ? error.message : String(error);
   if (
     /quota|rate.?limit|usage.?limit|allowance|insufficient.*credit|limit.*reached/i.test(
@@ -21,7 +21,8 @@ export function providerFailure(
     )
   )
     return { auth: 'login_required', allowance: 'unknown', problem: 'login' };
-  return { auth: 'unknown', allowance: 'unknown', problem: 'unavailable' };
+  // A failed thread, command, model, or workspace says nothing about account readiness.
+  return undefined;
 }
 
 /** Observes the same adapter used by interactive and scheduled work. No probe inference. */
@@ -51,12 +52,15 @@ export class HealthAwareExecutor implements AgentExecutor {
     if (
       !signal?.aborted &&
       !(error instanceof Error && error.name === 'AbortError')
-    )
-      this.update(providerFailure(error));
+    ) {
+      const failure = providerFailure(error);
+      if (failure) this.update(failure);
+    }
   }
   async models() {
     if (this.check) return this.check;
-    this.update({ ...this.state, auth: 'checking' });
+    if (this.state.auth !== 'authenticated')
+      this.update({ ...this.state, auth: 'checking' });
     this.check = (async () => {
       try {
         if (!this.executor.models)
@@ -67,7 +71,10 @@ export class HealthAwareExecutor implements AgentExecutor {
         this.update({ auth: 'authenticated', allowance: 'unknown' });
         return models;
       } catch (error) {
-        this.failed(error);
+        const failure = providerFailure(error);
+        if (failure) this.update(failure);
+        else if (this.state.auth !== 'authenticated')
+          this.update({ auth: 'unknown', allowance: 'unknown', problem: 'unavailable' });
         throw error;
       } finally {
         this.check = undefined;
