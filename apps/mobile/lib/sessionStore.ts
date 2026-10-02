@@ -1,6 +1,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import type { WorkspaceMode } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
+import type { CheckoutContext } from './checkoutHistory';
 
 /**
  * Persists Lucid sessions to a JSON file in the app's document directory so they
@@ -15,6 +16,7 @@ const FILE = FileSystem.documentDirectory + 'lucid-sessions.json';
 const TMP = FILE + '.tmp';
 
 export interface PersistedSessions {
+  checkoutContexts?: Record<string, CheckoutContext>;
   sessions: Record<string, AskMessage[]>;
   sessionIds: Record<string, string>; // Lucid session key → Claude Code session id (for --resume)
   activeRepo: string | null; // the Code tab's last-open repo (null = the repo wheel is showing)
@@ -39,6 +41,7 @@ async function readIfValid(path: string): Promise<PersistedSessions | null> {
     openRepos: parsed.openRepos ?? [],
     modes: parsed.modes ?? {},
     turnBranches: parsed.turnBranches ?? {},
+    checkoutContexts: parsed.checkoutContexts ?? {},
   };
 }
 

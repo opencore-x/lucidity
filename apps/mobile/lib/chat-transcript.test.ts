@@ -1,7 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AskMessage } from '@/hooks/useLucidAsk';
-import { interruptTurn, isActiveTurn, stoppableTurn, transcriptMessages } from './chat-transcript.js';
+import { appendTurnDeltas, interruptTurn, isActiveTurn, stoppableTurn, transcriptMessages } from './chat-transcript.js';
+
+test('a snapshot arriving during a delta batch does not duplicate buffered text or reopen a terminal', () => {
+  const snapshot: AskMessage = { id: 'reply', role: 'lucid', text: 'one two', state: 'streaming', lastSeq: 2 };
+  const chunks = [{ text: 'one', seq: 1 }, { text: ' two', seq: 2 }, { text: ' three', seq: 3 }];
+  const live = appendTurnDeltas(snapshot, chunks);
+  assert.equal(live.text, 'one two three');
+  assert.equal(live.lastSeq, 3);
+  const done: AskMessage = { ...snapshot, text: 'Final answer', state: 'done', lastSeq: 4 };
+  assert.equal(appendTurnDeltas(done, chunks), done);
+});
 
 const active: AskMessage[] = [
   { id: 'active-user', role: 'user', text: 'First request' },

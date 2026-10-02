@@ -1,5 +1,14 @@
 import type { AskMessage } from '@/hooks/useLucidAsk';
 
+/** A history snapshot can arrive before the UI flushes its buffered live tokens. */
+export function appendTurnDeltas(message: AskMessage, chunks: { text: string; seq?: number }[], prepare = (value: AskMessage) => value): AskMessage {
+  const unseen = chunks.filter((chunk) => chunk.seq === undefined || chunk.seq > (message.lastSeq ?? 0));
+  if (!unseen.length) return message;
+  const current = prepare(message);
+  return { ...current, text: current.text + unseen.map((chunk) => chunk.text).join(''),
+    state: 'streaming', note: undefined, lastSeq: unseen.at(-1)?.seq ?? current.lastSeq };
+}
+
 /** A connection gap does not finish a turn. Keep activity and Stop available while recovering. */
 export function isActiveTurn(message: AskMessage): boolean {
   return (

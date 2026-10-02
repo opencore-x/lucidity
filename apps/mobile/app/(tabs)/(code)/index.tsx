@@ -8,6 +8,7 @@ import { Image, Menu, Section, Button } from '@expo/ui/swift-ui';
 import { ChatBeam } from '@/components/native/ChatBeam';
 import { ChatGlow } from '@/components/native/ChatGlow';
 import { useEnvStore } from '@/stores/envStore';
+import { useComputerStore } from '@/stores/computerStore';
 import { RepoWheel } from '@/components/native/RepoWheel';
 import {
   ConnectionToast,
@@ -165,10 +166,12 @@ export default function CodeScreen() {
   const chrome = useChromeInsets();
   const headerHeight = insets.top + 44; // standard (non-large) iOS nav bar
   const voiceMode = useEnvStore((s) => s.voiceMode);
+  const computerId = useComputerStore((state) => state.presence?.computer?.id);
   const router = useRouter();
 
   const {
     sessions,
+    checkoutContexts,
     status,
     closeCode,
     yielded,
@@ -208,7 +211,7 @@ export default function CodeScreen() {
   // spawn workers and the sheet drills into the same lanes. #121: fleet is worktree-only.
   const fleet = useFleetState();
   const messages =
-    activeRepo != null
+    activeRepo != null && (!computerId || !checkoutContexts[activeRepo] || checkoutContexts[activeRepo].computerId === computerId)
       ? (sessions[activeRepo] ?? EMPTY_MESSAGES)
       : EMPTY_MESSAGES;
   const sending = !!stoppableTurn(messages);
@@ -343,13 +346,19 @@ export default function CodeScreen() {
   }, [sending, activeRepo, activeMode, refreshPrs]);
 
   const [mainError, setMainError] = React.useState<string>();
-  const mainReady = !!activeRepo && modeFor(activeRepo) === 'in-place';
+  const [preparedMain, setPreparedMain] = React.useState<{ repoId: string; computerId?: string }>();
+  const mainReady = !!activeRepo && modeFor(activeRepo) === 'in-place' &&
+    preparedMain?.repoId === activeRepo && preparedMain.computerId === computerId;
   React.useEffect(() => {
-    if (!activeRepo || !hydrated || sending || inPlace !== 'allowed') return;
+    if (!activeRepo || !hydrated || (sending && modeFor(activeRepo) !== 'in-place') || inPlace !== 'allowed') return;
     let alive = true;
     void prepareMainCheckout(activeRepo).then(
       () => {
-        if (alive) { setMainError(undefined); void fleet.refreshWorkers(); }
+        if (alive) {
+          setPreparedMain({ repoId: activeRepo, computerId });
+          setMainError(undefined);
+          void fleet.refreshWorkers();
+        }
       },
       (error) => {
         if (alive) setMainError((error as Error).message);
@@ -358,14 +367,16 @@ export default function CodeScreen() {
     return () => {
       alive = false;
     };
-  }, [activeRepo, hydrated, sending, inPlace, prepareMainCheckout, fleet.refreshWorkers]);
+  }, [activeRepo, computerId, hydrated, sending, inPlace, daemonConnected, status, modeFor, prepareMainCheckout, fleet.refreshWorkers]);
   const emptyNote: EmptyNote = {
     title: 'Main checkout',
     body:
       mainError ??
       (inPlace === 'denied'
         ? 'This computer allows work in isolated workers. Create one from the workspace menu.'
-        : 'Continue work in your existing checkout, or create an independent worker from the workspace menu.'),
+        : !mainReady && daemonConnected
+          ? 'Loading your conversation from the computer…'
+          : 'Continue work in your existing checkout, or create an independent worker from the workspace menu.'),
   };
   const openWorker = React.useCallback(
     (id: string) => {

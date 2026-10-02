@@ -12,10 +12,10 @@ import { uuidv7 } from 'uuidv7';
 import type {
   WorkerStatus,
   WorkerWorkspace,
-  WorkspaceSnapshot,
 } from '@lucidity/shared';
 import { getSharedRoomClient, type AskCallbacks } from '@/lib/roomClient';
 import { workerHistory } from '@/lib/workerHistory';
+import { loadWorkspaceHistory } from '@/lib/checkoutHistory';
 import { healLanes } from '@/lib/fleetHeal';
 import { workingLogText } from '@/lib/workingLog';
 import { loadFleet, saveFleet } from '@/lib/fleetStore';
@@ -655,24 +655,11 @@ export function useFleet() {
       const lane = stateRef.current.workers[workerId];
       if (!lane || !client?.availability('workspaces').canSend) return;
       try {
-        let snapshot = await client.workspaces({
+        const complete = await loadWorkspaceHistory((command) => client.workspaces(command), {
           action: 'history',
           repoId: lane.repoId,
           workerId,
         });
-        const complete: WorkspaceSnapshot = {
-          ...snapshot,
-          runs: [...(snapshot.runs ?? [])],
-        };
-        while (snapshot.nextBefore) {
-          snapshot = await client.workspaces({
-            action: 'history',
-            repoId: lane.repoId,
-            workerId,
-            before: snapshot.nextBefore,
-          });
-          complete.runs = [...(snapshot.runs ?? []), ...(complete.runs ?? [])];
-        }
         setState((s) => {
           const current = s.workers[workerId];
           if (!current) return s;
