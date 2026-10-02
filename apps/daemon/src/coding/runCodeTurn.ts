@@ -309,7 +309,9 @@ export async function runCodeTurn(
     }
   };
   const prompt =
-    req.handoff && !req.resume ? handoffPrompt(req.prompt, req.handoff, { coding: true }) : req.prompt;
+    review
+      ? `Perform a read-only code review. Do not edit files or run commands that change the workspace. ${command?.arguments || 'Review the current uncommitted changes and report actionable findings.'}`
+      : req.handoff && !req.resume ? handoffPrompt(req.prompt, req.handoff, { coding: true }) : req.prompt;
   const run = (resume: string | undefined, sig: AbortSignal | undefined) =>
     // `timeoutMs` overrides the executor's default 120s wall-clock cap with a wide
     // backstop; a coding turn is idle-guarded here instead (see CODE_TURN_MAX_MS).

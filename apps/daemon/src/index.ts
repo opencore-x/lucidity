@@ -423,10 +423,14 @@ async function main(): Promise<void> {
     harness,
     controls,
     models: (provider) => providers[provider].models(),
-    commands: (provider, context) => providers[provider].commands({
-      ...commandContext(context, config),
-      mcp: context ? codingMcp : mcp,
-    }),
+    commands: async (provider, context) => {
+      const commands = await providers[provider].commands({
+        ...commandContext(context, config), mcp: context ? codingMcp : mcp,
+      });
+      return context ? [...commands.filter((command) => command.name !== 'review'), {
+        name: 'review', description: 'Read-only review without a workspace checkpoint', argumentHint: '[instructions]', acceptsArguments: true,
+      }] : commands;
+    },
     providerHealth: () => ({
       claude: providers.claude.health(),
       codex: providers.codex.health(),

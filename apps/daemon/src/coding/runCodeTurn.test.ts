@@ -795,6 +795,7 @@ test('/review skips an unreadable baseline and restricts tools to read-only work
       repos: [{ id: 'osm', path: repo }], executor, allowInPlace: true, send: (o) => sent.push(o),
     });
     assert.equal(executor.calls[0]?.permissionMode, 'plan');
+    assert.match(executor.calls[0]!.userPrompt, /^Perform a read-only code review/);
     assert.deepEqual(executor.calls[0]?.readTools, ['Read', 'Glob', 'Grep']);
     assert.equal(executor.calls[0]?.mcp, undefined);
     assert.equal(sent.at(-1)?.type, 'done');
