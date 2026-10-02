@@ -529,23 +529,6 @@ export async function dispatchRequest(
     // restores its controls instead of waiting forever for another model token.
     if (!state.terminated && inFlight?.has(req.targetId))
       deps.controls?.publishPending(req.targetId);
-    // Open log (no terminal) with no live run owning it → the subprocess died (the daemon
-    // restarted mid-turn). Settle it with a synthesized, persisted terminal so the phone
-    // stops waiting and a repeat pull is idempotent. If it's still in `inFlight`, live
-    // frames past maxSeq keep flowing on the current socket (deduped by seq) — leave it.
-    if (
-      !state.terminated &&
-      !inFlight?.has(req.targetId) &&
-      !deps.turnQueue?.owns(req.targetId)
-    ) {
-      sendRaw(
-        turnLogs.append(req.targetId, {
-          type: 'error',
-          requestId: req.targetId,
-          message: 'Lucid restarted before finishing this turn.',
-        }),
-      );
-    }
     return;
   }
 
@@ -570,33 +553,16 @@ export async function dispatchRequest(
       req.kind,
     )
   ) {
-    const previous = deps.turnLogs.read(req.id);
-    if (previous.exists || inFlight?.has(req.id)) {
-      for (const frame of previous.frames) deps.sendRaw(frame);
+    try {
+      deps.turnLogs.read(req.id); // Adopt legacy receipts before admission.
+      const receipt = deps.turnLogs.runtime.accept(req);
+      for (const frame of receipt.frames) deps.sendRaw(frame);
+      if (receipt.duplicate || inFlight?.has(req.id)) return;
+    } catch (error) {
+      deps.sendRaw({ type: 'error', requestId: req.id,
+        message: `Cannot accept this request safely: ${error instanceof Error ? error.message : String(error)}` });
       return;
     }
-    // Record intent before any model call or workspace change. A restart can recover output,
-    // but cannot mistake a previously accepted request for fresh work.
-    const accepted = deps.turnLogs.append(req.id, {
-      type: 'accepted',
-      requestId: req.id,
-      scope: {
-        kind: req.kind,
-        ...('repoId' in req ? { repoId: req.repoId } : {}),
-        ...('workerId' in req ? { workerId: req.workerId } : {}),
-        ...('mode' in req ? { mode: req.mode } : {}),
-      },
-    });
-    if (!deps.turnLogs.read(req.id).exists) {
-      send({
-        type: 'error',
-        requestId: req.id,
-        message:
-          'Cannot save the request safely on this computer. Check available disk space and retry.',
-      });
-      return;
-    }
-    deps.sendRaw(accepted);
   }
 
   // Own abort controller per request, combined with the daemon-shutdown signal, so a
@@ -1244,6 +1210,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       ? (targetId, prompt) => opts.controls!.steer(targetId, prompt)
       : undefined,
   });
+  turnLogs.reconcile((id) => durableQueue!.owns(id));
   durableQueue.wake();
 
   if (opts.speech) {

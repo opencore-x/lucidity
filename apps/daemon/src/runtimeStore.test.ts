@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { uuidv7 } from 'uuidv7';
+import type { HarnessRequest } from '@lucidity/shared';
+import { RuntimeStore, conversationKey } from './runtimeStore.js';
+
+function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), 'lucid-runtime-'));
+  const store = new RuntimeStore(join(dir, 'runtime.sqlite'));
+  const request: HarnessRequest = { id: uuidv7(), senderKind: 'human', kind: 'code', repoId: 'repo', workerId: uuidv7(), stream: true, prompt: 'work' };
+  return { store, request, dir, close: () => { store.close(); rmSync(dir, { recursive: true, force: true }); } };
+}
+
+test('commands and receipts survive restart and reject conflicting idempotency keys', () => {
+  const f = fixture();
+  try {
+    const accepted = f.store.accept(f.request);
+    assert.equal(accepted.duplicate, false);
+    const restarted = new RuntimeStore(join(f.dir, 'runtime.sqlite'));
+    try {
+      assert.deepEqual(restarted.accept(f.request), { duplicate: true, frames: accepted.frames });
+      assert.throws(() => restarted.accept({ ...f.request, prompt: 'different' } as HarnessRequest), /different input/);
+      assert.equal(restarted.commands(conversationKey(f.request)).length, 1);
+    } finally { restarted.close(); }
+  } finally { f.close(); }
+});
+
+test('queue acceptance rolls back command, queue entry and receipt together', () => {
+  const f = fixture();
+  try {
+    const cycle: any = {};
+    cycle.self = cycle;
+    assert.throws(() => f.store.accept(f.request, cycle));
+    assert.equal(f.store.read(f.request.id).exists, false);
+    assert.equal(f.store.get('queue', f.request.id), undefined);
+    const entry = { request: f.request, state: 'queued' };
+    const receipt = f.store.accept(f.request, entry);
+    assert.deepEqual(receipt.frames.map((e) => e.type), ['accepted', 'queue_state']);
+    assert.deepEqual(f.store.get('queue', f.request.id), entry);
+  } finally { f.close(); }
+});
+
+test('a committed terminal cannot be replaced or followed by ordinary output', () => {
+  const f = fixture();
+  try {
+    f.store.accept(f.request);
+    const terminal = f.store.append(f.request.id, { type: 'done', text: 'complete' });
+    assert.deepEqual(f.store.append(f.request.id, { type: 'delta', text: 'late' }), terminal);
+    assert.deepEqual(f.store.append(f.request.id, { type: 'error', message: 'late error' }), terminal);
+    assert.equal(f.store.read(f.request.id).frames.length, 2);
+    assert.ok(f.store.get('protocol-fault', f.request.id));
+  } finally { f.close(); }
+});
+
+test('recovery records unknown outcomes without replaying commands or failing queued work', () => {
+  const f = fixture();
+  try {
+    f.store.accept(f.request);
+    const queued = { ...f.request, id: uuidv7() };
+    f.store.accept(queued, { request: queued, state: 'queued' });
+    f.store.reconcile((id) => id === queued.id);
+    assert.equal(f.store.read(f.request.id).frames.at(-1)?.code, 'interrupted_unknown');
+    assert.equal(f.store.read(queued.id).terminated, false);
+    const state = f.store.read(f.request.id);
+    f.store.reconcile((id) => id === queued.id);
+    assert.deepEqual(f.store.read(f.request.id), state);
+  } finally { f.close(); }
+});
