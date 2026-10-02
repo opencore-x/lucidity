@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
 import { RuntimeStore } from '../runtimeStore.js';
 import { WorkspaceRegistry } from './workspaceRegistry.js';
-import { sessionWorktreePath } from './worktree.js';
+import { ensureWorkspace, sessionWorktreePath } from './worktree.js';
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 function fixture() {
@@ -91,5 +91,24 @@ test('an unavailable remote fails creation without silently using local HEAD', a
     await f.registry.create('repo', id);
     assert.equal(f.registry.list().length, 1);
     assert.equal(f.registry.list()[0]?.state, 'ready');
+  } finally { f.close(); }
+});
+
+test('the old single-worktree conversation becomes a worker at its original provider cwd', async () => {
+  const f = fixture();
+  try {
+    const original = await ensureWorkspace(f.repo, 'repo', { baseDir: f.base });
+    writeFileSync(join(original.path, 'unfinished'), 'keep');
+    const command = { action: 'import' as const, repoId: 'repo', title: 'Previous workspace',
+      legacy: { messages: [], resume: 'old-native-thread', sessionCheckout: true } };
+    const first = await f.registry.command(command);
+    const again = await f.registry.command(command);
+    assert.equal(again.workers.length, 1);
+    const workerId = first.workers[0]!.workerId;
+    const request = { id: uuidv7(), repoId: 'repo', workerId, prompt: 'continue' };
+    assert.equal(f.registry.resume(request), 'old-native-thread');
+    const workspace = await f.registry.prepare(request);
+    assert.equal(workspace.path, original.path);
+    assert.equal(readFileSync(join(workspace.path, 'unfinished'), 'utf8'), 'keep');
   } finally { f.close(); }
 });

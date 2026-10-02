@@ -451,7 +451,7 @@ async function main(): Promise<void> {
     codeHandler:
       config.repos.length || config.repoRoots.length
         ? (req, ctx) =>
-            runCodeTurn(req, {
+            runCodeTurn({ ...req, resume: workspaces.resume(req) }, {
               prepareWorkspace: (request) => workspaces.prepare(request),
               repos: listAllowlist(config),
               executor,
