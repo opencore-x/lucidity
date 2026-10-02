@@ -21,7 +21,6 @@ import {
   CloneRepoSheet,
   HeaderNewTabButton,
   HeaderTitle,
-  workspaceLabel,
   shareConversation,
   shortRepo,
   fabGlass,
@@ -38,7 +37,6 @@ import {
   inPlaceSupportOf,
 } from '@/components/native/SessionActionsMenu';
 import { PrListSheet } from '@/components/native/PrIndicator';
-import { useFleetAttentionStore } from '@/stores/fleetAttentionStore';
 import { useRegisterChatStop } from '@/stores/chatStopStore';
 import { useFleetState } from '@/hooks/useFleetContext';
 import type { WorkerLane } from '@/hooks/useFleet';
@@ -221,14 +219,6 @@ export default function CodeScreen() {
   const [diagOpen, setDiagOpen] = React.useState(false);
   const composerRef = React.useRef<LucidComposerHandle>(null);
 
-  // Fleet pull-back (#344): the tab-bar accessory can ask us to reopen the board from another tab.
-  const fleetOpenRequested = useFleetAttentionStore((s) => s.openRequested);
-  React.useEffect(() => {
-    // The Fleet accessory navigates to this tab first — which pops any open worker screen back to
-    // the board — so all that's left here is to clear the one-shot flag.
-    if (fleetOpenRequested) useFleetAttentionStore.getState().consumeOpen();
-  }, [fleetOpenRequested]);
-
   // The fleet holds every repo's lanes in one map; the board on screen is only this repo's. Filter
   // by repoId so one repo's workers never render on another's board (or count toward its badge).
   const boardWorkers = React.useMemo(() => {
@@ -240,18 +230,6 @@ export default function CodeScreen() {
     return scoped;
   }, [fleet.state.workers, activeRepo]);
 
-  // Mirror "needs attention" counts into the store so the tab badge + tab-bar accessory pull-back
-  // keep working now that the ConductorPanel effect that used to write them is gone.
-  React.useEffect(() => {
-    const lanes = Object.values(boardWorkers).filter((w) => !w.archived);
-    useFleetAttentionStore.getState().set({
-      review: lanes.filter((w) => w.status === 'review').length,
-      blocked: lanes.filter(
-        (w) => w.status === 'blocked' || w.status === 'failed',
-      ).length,
-      done: fleet.state.phase === 'done',
-    });
-  }, [boardWorkers, fleet.state.phase]);
   const [showWheel, setShowWheel] = React.useState(false);
   const [cloneOpen, setCloneOpen] = React.useState(false);
   const [prSheetOpen, setPrSheetOpen] = React.useState(false);

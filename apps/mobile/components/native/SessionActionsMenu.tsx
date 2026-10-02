@@ -10,7 +10,6 @@ import {
   YELLOW,
 } from '@/components/native/lucidChat';
 import { MARK_BOX } from '@/components/native/GitHubMark';
-import { hostLabelAtStart } from '@/lib/hostLabel';
 import type { SessionActionsProps } from './sessionActions';
 
 // The types and the `allowInPlace` reading live in `sessionActions.ts` so the Android twin can
@@ -20,7 +19,6 @@ export {
   inPlaceSupportOf,
   type InPlaceSupport,
   type PrTarget,
-  type WorkspaceChoice,
 } from './sessionActions';
 
 /**
@@ -48,7 +46,6 @@ export function SessionActionsMenu({
   githubMarkUri,
   prMarkUri,
   pr,
-  workspace,
   onShare,
   onClear,
   onClose,
@@ -56,7 +53,6 @@ export function SessionActionsMenu({
 }: SessionActionsProps) {
   const prNumber = pr?.number;
   const prOpen = prNumber != null;
-  const { mode, inPlace } = workspace ?? {};
   return (
     <Menu
       label={
@@ -145,42 +141,6 @@ export function SessionActionsMenu({
           onPress={() => githubBase && void Linking.openURL(`${githubBase}/issues`)}
         />
       </Section>
-      {/* Where this session works (#121). The nav subtitle spells out the branch, so these two
-          only have to name the choice. Switching lives here rather than on the subtitle because a
-          custom nav title view is never hit-tested. Hidden only when the Mac has actually refused.
-
-          The two rows are a radio pair: filled disc = live, empty ring = the other. A bare
-          `checkmark` on one row and a semantic icon on the other cannot work here — a Button's
-          systemImage renders on the menu's TRAILING edge, the same slot a real selection tick
-          would occupy, so the tick reads as just another icon and neither row looks chosen.
-
-          Titled with the machine name rather than "Workspace": these two are directories on the
-          Mac, and they now share a menu with a GitHub section that is emphatically not local.
-          Naming the host the sections differ on ("Mac Mini" over "GitHub") is more concrete than
-          "Local", and cheaper than making the reader infer it from the row labels. hostLabel's
-          fallback ("Your computer") covers the frames before the daemon introduces itself. */}
-      {workspace && inPlace !== 'denied' && inPlace !== 'unknown' ? (
-        <Section title={hostLabelAtStart(machine)}>
-          <Button
-            label="Squad"
-            systemImage={mode === 'worktree' ? 'largecircle.fill.circle' : 'circle'}
-            onPress={() => workspace.onSelect('worktree')}
-          />
-          <Button
-            label="Solo"
-            systemImage={
-              mode === 'in-place'
-                ? 'largecircle.fill.circle'
-                : // A mode the daemon would ignore isn't an option you can pick — say so instead
-                  // of offering an empty ring that never fills.
-                  inPlace === 'unsupported'
-                  ? 'exclamationmark.triangle'
-                  : 'circle'
-            }
-            onPress={() => workspace.onSelect('in-place')}
-          />
-        </Section>
-      ) : null}
       {/* SwiftUI ControlGroup caps the compact icon row at 3 — a 4th item would spill to its own
           full-width row. A session's Close · Clear · Share is exactly the budget; a worker drops
           Clear and rides on two. */}
