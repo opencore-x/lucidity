@@ -145,6 +145,7 @@ export function RoomDiagnostics({
   getDiagLog,
   getLedger,
   sendIncident,
+  focusRequestId,
   scheme,
   colors,
 }: RoomDiagnosticsProps) {
@@ -208,7 +209,7 @@ export function RoomDiagnostics({
         onError: () =>
           setSendState({ kind: 'err', text: 'Couldn’t reach the Mac — is the daemon running?' }),
       },
-      { reason: 'manual tap (diagnostics panel)' }
+      { reason: 'manual tap (diagnostics panel)', focusRequestId }
     );
   };
 

@@ -258,6 +258,7 @@ export type IncidentSend = (
 
 /** Props both platforms take. Split out so the two panels cannot drift in what they accept. */
 export interface RoomDiagnosticsProps {
+  focusRequestId?: string;
   visible: boolean;
   onClose: () => void;
   getSnapshot: () => RoomSnapshot | null;

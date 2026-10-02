@@ -632,6 +632,7 @@ export default function CodeScreen() {
         colorScheme={scheme}
       />
       <RoomDiagnostics
+        focusRequestId={messages.findLast((message) => message.requestId)?.requestId}
         visible={diagOpen}
         onClose={() => setDiagOpen(false)}
         getSnapshot={getSnapshot}

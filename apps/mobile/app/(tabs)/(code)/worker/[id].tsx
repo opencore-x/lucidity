@@ -314,6 +314,7 @@ export default function WorkerScreen() {
         colorScheme={scheme}
       />
       <RoomDiagnostics
+        focusRequestId={messages.findLast((message) => message.requestId)?.requestId}
         visible={diagOpen}
         onClose={() => setDiagOpen(false)}
         getSnapshot={getSnapshot}
