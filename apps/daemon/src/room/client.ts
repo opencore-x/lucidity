@@ -54,6 +54,7 @@ import { handoffPrompt } from '../handoff.js';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
+import type { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 
 /** Frame `type`s that carry recoverable turn output — the ones written to the durable
  *  turn log and stamped with a `seq`. Buffered responses (`kind` replies) and any other
@@ -143,6 +144,7 @@ export interface RepoInfo {
 }
 
 export interface DispatchDeps {
+  workspaces?: WorkspaceRegistry;
   speech?: Pick<SpeechService, 'transcribe'>;
   captures?: Pick<VoiceCaptureService, 'submit' | 'status'>;
   turnQueue?: DurableTurnQueue;
@@ -725,6 +727,9 @@ export async function dispatchRequest(
         entries: result.entries,
         nextBefore: result.nextBefore,
       });
+    } else if (req.kind === 'workspaces') {
+      if (!deps.workspaces) throw new Error('Update Lucidity on the computer to use persistent workers.');
+      send({ requestId: req.id, kind: 'workspaces', snapshot: await deps.workspaces.command(req.command) });
     } else if (req.kind === 'repos') {
       send({
         requestId: req.id,
@@ -869,6 +874,7 @@ export async function dispatchRequest(
 }
 
 export interface RoomClientOptions {
+  workspaces?: WorkspaceRegistry;
   speech?: SpeechService;
   capturesDir?: string;
   computerId?: string;
@@ -1166,6 +1172,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       send: turnSend,
       sendRaw,
       turnLogs,
+      workspaces: opts.workspaces,
       signal,
       codeHandler,
       conductHandler,

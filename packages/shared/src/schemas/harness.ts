@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { WorkspaceCommandSchema, WorkspaceSnapshotSchema } from '../workspaces.js';
 import {
   VoiceCaptureAudioSchema,
   VoiceCaptureReceiptSchema,
@@ -506,6 +507,7 @@ export const AttentionRequestSchema = HarnessRequestBase.extend({
 });
 
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
+  HarnessRequestBase.extend({ kind: z.literal('workspaces'), command: WorkspaceCommandSchema }),
   HarnessRequestBase.extend({
     kind: z.literal('voice-capture'),
     credentialId: z.uuid(),
@@ -796,6 +798,7 @@ export const CommandsResponseSchema = HarnessResponseBase.extend({
 });
 
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
+  HarnessResponseBase.extend({ kind: z.literal('workspaces'), snapshot: WorkspaceSnapshotSchema }),
   HarnessResponseBase.extend({
     kind: z.literal('voice-capture'),
     receipt: VoiceCaptureReceiptSchema.nullable(),

@@ -1,0 +1,41 @@
+import { z } from 'zod';
+
+export const SavedChatMessageSchema = z.object({
+  id: z.string().min(1), role: z.enum(['user', 'lucid', 'notice']), text: z.string(),
+}).passthrough();
+
+export const WorkerWorkspaceSchema = z.object({
+  workerId: z.uuidv7(), repoId: z.string().min(1), title: z.string().min(1).max(200),
+  brief: z.string().max(8000).default(''),
+  workspaceId: z.string(), conversationId: z.string(),
+  state: z.enum(['creating', 'ready', 'setup_failed', 'archived']),
+  branch: z.string().optional(), baseRef: z.string().optional(), baseSha: z.string().optional(),
+  resume: z.string().optional(), error: z.string().optional(),
+  createdAt: z.string(), updatedAt: z.string(),
+});
+export type WorkerWorkspace = z.infer<typeof WorkerWorkspaceSchema>;
+
+export const WorkspaceCommandSchema = z.object({
+  action: z.enum(['list', 'create', 'history', 'archive', 'restore', 'import']),
+  repoId: z.string().min(1).optional(), workerId: z.uuidv7().optional(),
+  title: z.string().trim().min(1).max(200).optional(),
+  brief: z.string().max(8000).optional(), before: z.string().optional(),
+  legacy: z.object({
+    messages: z.array(SavedChatMessageSchema).max(10_000), resume: z.string().optional(),
+  }).optional(),
+});
+export type WorkspaceCommand = z.infer<typeof WorkspaceCommandSchema>;
+
+export const WorkspaceRunSchema = z.object({
+  requestId: z.string(), prompt: z.string(),
+  frames: z.array(z.record(z.string(), z.unknown())),
+  terminated: z.boolean(),
+});
+export type WorkspaceRun = z.infer<typeof WorkspaceRunSchema>;
+export const WorkspaceSnapshotSchema = z.object({
+  workers: z.array(WorkerWorkspaceSchema),
+  runs: z.array(WorkspaceRunSchema).optional(),
+  legacyMessages: z.array(SavedChatMessageSchema).optional(),
+  nextBefore: z.string().optional(),
+});
+export type WorkspaceSnapshot = z.infer<typeof WorkspaceSnapshotSchema>;

@@ -70,6 +70,30 @@ export async function currentBranch(repoRoot: string): Promise<string> {
   return (await git(repoRoot, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
 }
 
+export async function workspaceBranchExists(repoRoot: string, repoId: string, workerId?: string): Promise<boolean> {
+  return git(repoRoot, ['show-ref', '--verify', `refs/heads/${sessionBranch(repoId, workerId)}`]).then(() => true, () => false);
+}
+
+/** Resolve the fetched remote base without changing the existing checkout. */
+export async function workspaceBase(repoRoot: string, configured?: string): Promise<{ ref: string; sha: string }> {
+  const remotes = (await git(repoRoot, ['remote'])).trim().split('\n');
+  if (!remotes.includes('origin')) {
+    if (configured) throw new Error('The configured workspace base requires an origin remote.');
+    return { ref: 'HEAD', sha: (await git(repoRoot, ['rev-parse', 'HEAD'])).trim() };
+  }
+  await git(repoRoot, ['fetch', 'origin']);
+  let ref = configured;
+  if (!ref) {
+    const remoteHead = await git(repoRoot, ['ls-remote', '--symref', 'origin', 'HEAD']);
+    const branch = /^ref: refs\/heads\/(.+)\s+HEAD$/m.exec(remoteHead)?.[1];
+    if (!branch) throw new Error('Could not resolve the remote default branch. Set this repository\'s baseRef.');
+    ref = `origin/${branch}`;
+  }
+  if (!ref.startsWith('origin/')) ref = `origin/${ref}`;
+  const sha = (await git(repoRoot, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`])).trim();
+  return { ref, sha };
+}
+
 /**
  * How many commits this worktree's HEAD carries that `base` doesn't.
  *
@@ -146,6 +170,7 @@ export async function ensureWorkspace(
     mode?: WorkspaceMode;
     /** Legacy callers may pass this; conversation resets never reset a workspace. */
     fresh?: boolean;
+    startPoint?: string;
     baseDir?: string;
     /** Conductor worker id (the fleet subtask's id). Present → an isolated per-worker
      *  worktree/branch so N workers run in parallel on one repo. Absent → the classic
@@ -171,7 +196,7 @@ export async function ensureWorkspace(
     .then(() => true, () => false);
   await git(repoRoot, existing
     ? ['worktree', 'add', path, branch]
-    : ['worktree', 'add', '-b', branch, path, 'HEAD']);
+    : ['worktree', 'add', '-b', branch, path, opts.startPoint ?? 'HEAD']);
   return { path, branch, mode };
 }
 

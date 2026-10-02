@@ -69,6 +69,7 @@ export interface CodeTurnRequest {
 }
 
 export interface RunCodeTurnDeps {
+  prepareWorkspace?: (request: CodeTurnRequest) => Promise<Workspace>;
   repos: RepoEntry[];
   executor: AgentExecutor;
   mcp?: import('@lucidity/runtime').ExecutorRunInput['mcp'];
@@ -170,7 +171,7 @@ export async function runCodeTurn(
 ): Promise<void> {
   const { repos, executor, send, signal, model, effort, baseDir } = deps;
   const idleMs = deps.idleMs ?? STREAM_IDLE_MS;
-  const mode: WorkspaceMode = req.mode ?? 'worktree';
+  const mode: WorkspaceMode = req.workerId ? 'worktree' : req.mode ?? 'worktree';
   const command = parseAgentCommand(req.prompt);
   // Skills are real coding turns. Only conversation controls skip file-result handling.
   const maintenance = command && [
@@ -217,7 +218,7 @@ export async function runCodeTurn(
   let ws: Workspace;
   let baseTree: string;
   try {
-    ws = await ensureWorkspace(repo.root, req.repoId, {
+    ws = deps.prepareWorkspace ? await deps.prepareWorkspace(req) : await ensureWorkspace(repo.root, req.repoId, {
       mode,
       baseDir,
       workerId: req.workerId,
