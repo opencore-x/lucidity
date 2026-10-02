@@ -349,7 +349,7 @@ export default function CodeScreen() {
     let alive = true;
     void prepareMainCheckout(activeRepo).then(
       () => {
-        if (alive) setMainError(undefined);
+        if (alive) { setMainError(undefined); void fleet.refreshWorkers(); }
       },
       (error) => {
         if (alive) setMainError((error as Error).message);
@@ -358,7 +358,7 @@ export default function CodeScreen() {
     return () => {
       alive = false;
     };
-  }, [activeRepo, hydrated, sending, inPlace, prepareMainCheckout]);
+  }, [activeRepo, hydrated, sending, inPlace, prepareMainCheckout, fleet.refreshWorkers]);
   const emptyNote: EmptyNote = {
     title: 'Main checkout',
     body:

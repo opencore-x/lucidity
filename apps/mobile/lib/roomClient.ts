@@ -1835,6 +1835,8 @@ export class LucidRoomClient {
    * same-session pull from a stale persisted `sinceSeq` can't double a delta the live socket
    * already showed. Never arms a first-token timeout (a pull has no model run to wait on).
    */
+  hasSubscription(requestId: string): boolean { return this.pending.has(requestId); }
+
   pull(targetId: string, sinceSeq: number, cb: AskCallbacks): void {
     if (!targetId || this.pulling.has(targetId)) return; // one pull per turn at a time
     this.pulling.add(targetId);
