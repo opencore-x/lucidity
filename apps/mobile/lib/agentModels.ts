@@ -96,7 +96,9 @@ export function agentModelChoices(
       efforts: recommended?.efforts ?? [],
       defaultEffort: recommended?.defaultEffort,
     },
-    ...models.filter((model) => model.id !== 'default'),
+    ...models.filter((model) => model.id !== 'default').map((model) => ({
+      ...model, label: agentModelName(models, model.id) ?? model.label,
+    })),
   ];
   if (current && !choices.some((model) => model.id === current)) {
     const resolved = findAgentModel(models, current);
