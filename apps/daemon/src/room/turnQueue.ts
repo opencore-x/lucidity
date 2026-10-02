@@ -16,6 +16,7 @@ type Entry = {
   state: 'queued' | 'running' | 'steering' | 'done' | 'failed' | 'skipped';
   action?: 'cancel' | 'steer';
   resume?: string;
+  failure?: { message: string; code?: string };
 };
 export function turnLane(req: Request): string {
   return req.kind === 'ask'
@@ -77,7 +78,8 @@ export class DurableTurnQueue {
         } else {
           this.fail(
             entry,
-            'Lucid restarted during this turn. It was not run again. Review the result before resending.',
+            'Lucid restarted during this turn. It was not run again. Review its work before continuing.',
+            'interrupted_unknown',
           );
         }
       } else if (entry.state === 'skipped' && !terminal) {
@@ -88,8 +90,8 @@ export class DurableTurnQueue {
       } else if (entry.state === 'failed' && !terminal) {
         this.publish(parsed.id, {
           type: 'error',
-          message:
-            'This queued turn could not finish. Review it before resending.',
+          ...(entry.failure ?? { message:
+            'This queued turn could not finish. Review it before resending.' }),
         });
       }
     }
@@ -137,10 +139,11 @@ export class DurableTurnQueue {
       .find((frame) => typeof frame.sessionId === 'string')?.sessionId;
     return typeof value === 'string' ? value : undefined;
   }
-  private fail(entry: Entry, message: string): void {
-    this.save({ ...entry, state: 'failed' });
+  private fail(entry: Entry, message: string, code?: string): void {
+    const failure = { message, ...(code ? { code } : {}) };
+    this.save({ ...entry, state: 'failed', failure });
     if (!this.deps.logs.read(entry.request.id).terminated)
-      this.publish(entry.request.id, { type: 'error', message });
+      this.publish(entry.request.id, { type: 'error', ...failure });
     this.wake();
   }
   owns(id: string): boolean {
