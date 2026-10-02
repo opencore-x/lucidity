@@ -11,7 +11,6 @@ import {
   ensureWorkspace,
   snapshotTree,
   turnChanges,
-  commitWorkspace,
   recordTurnSnapshot,
   type Workspace,
 } from './worktree.js';
@@ -37,7 +36,7 @@ const CODE_TURN_MAX_MS = 60 * 60_000;
  * bind their system prompt when a session starts, so a system-only instruction would
  * leave existing chats on the old behavior. Keep req.prompt itself unchanged for the
  * phone, recovery snapshots, and commit-message bodies. */
-const IN_PLACE_CODING_WORKFLOW = `Lucidity coding workflow for this checkout:
+const CODING_WORKFLOW = `Lucidity coding workflow for this checkout:
 Local git commits are authorized by default for requests that change code. As each coherent change is completed and relevant checks pass, proactively make a focused commit with a descriptive message. Commit regularly during multi-change conversations; do not wait for the conversation to end or ask whether to commit.
 The user's explicit instructions, including instructions from earlier turns to skip or delay commits, override this default. Questions, reviews, and planning alone do not call for a commit.
 Before editing, inspect the current branch, git status, and existing staged and unstaged changes. Preserve pre-existing work. Stage only your changes using specific paths or hunks; do not sweep unrelated edits or untracked files into a commit. If your edits overlap someone else's unfinished work and cannot be separated safely, leave those edits uncommitted and explain why.
@@ -149,22 +148,7 @@ export function codeCommitMessage(prompt: string, summary: string): string {
   return body ? `${subject}\n\n${body}\n` : `${subject}\n`;
 }
 
-/**
- * Run one coding turn (M7). Resolves the repo via the allowlist, then works in the
- * session's workspace — by default the PERSISTENT worktree on the stable
- * `lucid/<repoId>` branch at a stable path, where a fresh session (no `resume`)
- * resets to HEAD and a resumed one reuses it so prior turns' commits are present.
- * In `in-place` mode (#121) the workspace is the user's checkout itself, on its live
- * branch, so Lucid picks up their uncommitted work. Runs Claude Code in auto mode
- * (streaming narration + tool_call events) and returns the turn's diff.
- *
- * Continuity has two halves that must agree: `req.resume` threads the *conversation*
- * via `--resume`, and a stable cwd threads both the *files* and — critically — Claude
- * Code's session store, which is keyed by cwd, so `--resume` only resolves when every
- * turn runs in the same directory. Both modes have a stable cwd, but they are DIFFERENT
- * directories, so switching mode strands the old session id; the phone starts a fresh
- * conversation on a switch, and the first-output deadline below catches it if it doesn't.
- */
+/** Run a turn in an existing checkout or persistent worker without resetting its files. */
 export async function runCodeTurn(
   req: CodeTurnRequest,
   deps: RunCodeTurnDeps,
@@ -173,11 +157,12 @@ export async function runCodeTurn(
   const idleMs = deps.idleMs ?? STREAM_IDLE_MS;
   const mode: WorkspaceMode = req.workerId ? 'worktree' : req.mode ?? 'worktree';
   const command = parseAgentCommand(req.prompt);
+  const review = command?.name === 'review';
   // Skills are real coding turns. Only conversation controls skip file-result handling.
   const maintenance = command && [
     'compact', 'clear', 'reset', 'new', 'context', 'usage', 'cost', 'stats', 'status', 'rename', 'name',
   ].includes(command.name);
-  if (command && !req.resume) {
+  if (command && !review && !req.resume) {
     send({
       type: 'error',
       requestId: req.id,
@@ -216,7 +201,7 @@ export async function runCodeTurn(
   // snapshot is the user's tree, uncommitted work and all — diffing against it is
   // what keeps their work out of this turn's diff and out of its commit.
   let ws: Workspace;
-  let baseTree: string;
+  let baseTree: string | undefined;
   try {
     ws = deps.prepareWorkspace ? await deps.prepareWorkspace(req) : await ensureWorkspace(repo.root, req.repoId, {
       mode,
@@ -245,12 +230,12 @@ export async function runCodeTurn(
       : undefined;
 
   try {
-    baseTree = await snapshotTree(ws);
+    if (!review && !maintenance) baseTree = await snapshotTree(ws);
   } catch (err) {
     send({
       type: 'error',
       requestId: req.id,
-      message: `Could not read the workspace: ${msg(err)}`,
+      message: `Could not create a safe baseline for edits: ${msg(err)}. Use /review for a read-only review, or fix file access before editing.`,
     });
     return;
   }
@@ -285,33 +270,22 @@ export async function runCodeTurn(
         phase: ev.phase,
       });
     } else if (ev.type === 'done') {
-      if (maintenance) {
+      if (maintenance || review) {
         send({ ...ev, requestId: req.id });
         return;
       }
-      const { diff, paths, tree } = await turnChanges(ws, baseTree).catch(
-        () => ({ diff: '', paths: [] as string[], tree: '' }),
-      );
-      // In-place commits belong to the agent's workflow: it can group completed
-      // changes, separate existing edits, and honor requests to leave work uncommitted.
-      // Keep the recovery snapshot whether it committed or not. A daemon commit here
-      // would blindly include whole files and override those decisions.
-      // Worktrees retain their path-scoped fallback commit for session durability (#119).
-      if (diff.trim()) {
-        if (ws.mode === 'in-place') {
-          await recordTurnSnapshot(
-            ws,
-            req.repoId,
-            tree,
-            codeCommitMessage(req.prompt, ev.text),
-          ).catch(() => null);
-        } else {
-          await commitWorkspace(
-            ws,
-            codeCommitMessage(req.prompt, ev.text),
-            paths,
-          ).catch(() => false);
+      let diff = '';
+      let checkpointWarning: string | undefined;
+      try {
+        const changes = await turnChanges(ws, baseTree!);
+        diff = changes.diff;
+        if (diff.trim()) {
+          const scope = req.workerId ? `${req.repoId}/${req.workerId}` : req.repoId;
+          const snapshot = await recordTurnSnapshot(ws, scope, changes.tree, codeCommitMessage(req.prompt, ev.text));
+          if (!snapshot) throw new Error('Git could not retain the recovery snapshot.');
         }
+      } catch (error) {
+        checkpointWarning = `The answer completed, but its diff or recovery snapshot could not be saved: ${msg(error)}. Inspect the workspace before continuing.`;
       }
       send({
         type: 'code_result',
@@ -319,6 +293,7 @@ export async function runCodeTurn(
         branch: ws.branch,
         diff,
         summary: ev.text,
+        ...(checkpointWarning ? { checkpointWarning } : {}),
         mode: ws.mode,
         ...(movedFrom ? { movedFrom } : {}),
       });
@@ -339,16 +314,16 @@ export async function runCodeTurn(
     // backstop; a coding turn is idle-guarded here instead (see CODE_TURN_MAX_MS).
     runStream({
       userPrompt:
-        ws.mode === 'in-place' && !command
-          ? `${IN_PLACE_CODING_WORKFLOW}\n\nUser request:\n${prompt}`
+        !command
+          ? `${CODING_WORKFLOW}\n\nUser request:\n${prompt}`
           : prompt,
-      ...(command && ws.mode === 'in-place' ? { systemPrompt: IN_PLACE_CODING_WORKFLOW } : {}),
+      ...(command && !review ? { systemPrompt: CODING_WORKFLOW } : {}),
       requestId: req.id,
-      onApproval: deps.onApproval,
+      onApproval: review ? undefined : deps.onApproval,
       images: req.images,
       cwd: ws.path,
-      permissionMode: 'auto',
-      mcp: deps.mcp,
+      permissionMode: review ? 'plan' : 'auto',
+      ...(review ? { readTools: ['Read', 'Glob', 'Grep'] as Array<'Read' | 'Glob' | 'Grep'> } : { mcp: deps.mcp }),
       model,
       effort,
       resume,

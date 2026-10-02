@@ -104,6 +104,7 @@ export interface AskMessage {
    *  turn ran on `branch` instead of `movedFrom`. Surfaced as a quiet note on the bubble — the
    *  daemon no longer refuses the turn (nothing is committed in-place), it just says it moved. */
   movedFrom?: string;
+  checkpointWarning?: string;
   /** Coding progress retained for the working disclosure, excluding the final answer in `text`. */
   log?: string;
   /** Set on a settled cut-off/errored reply once the user has tapped Resend, so its Resend button
@@ -659,7 +660,7 @@ function useLucidAskState() {
             });
           }
         },
-        onCodeResult: (diff, branch, mode, movedFrom, seq) => {
+        onCodeResult: (diff, branch, mode, movedFrom, seq, checkpointWarning) => {
           flush();
           patch((m) => ({
             ...prep(m),
@@ -667,6 +668,7 @@ function useLucidAskState() {
             branch,
             mode,
             movedFrom,
+            checkpointWarning,
             state: 'streaming',
             ...(seq !== undefined ? { lastSeq: seq } : {}),
           }));

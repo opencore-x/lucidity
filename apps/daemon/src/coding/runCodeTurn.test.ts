@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentExecutor, ExecutorRunInput, ExecutorStreamEvent } from '@lucidity/runtime';
@@ -505,7 +505,7 @@ test('mode in-place: agent commits stay focused, retain the full turn diff, and 
   }
 });
 
-test('mode worktree: still commits the turn, since a fresh session would otherwise lose it', async () => {
+test('persistent workers preserve deliberately uncommitted files and save a recovery snapshot', async () => {
   const repo = initRepo();
   const baseDir = mkdtempSync(join(tmpdir(), 'lucid-wtbase-'));
   try {
@@ -522,8 +522,9 @@ test('mode worktree: still commits the turn, since a fresh session would otherwi
 
     const wt = join(baseDir, 'osm');
     const git = (args: string[]) => execFileSync('git', args, { cwd: wt, encoding: 'utf8' });
-    assert.equal(git(['status', '--porcelain']).trim(), '', 'worktree is clean — the turn committed');
-    assert.equal(git(['show', '--name-only', '--format=', 'HEAD']).trim(), 'lucid.txt');
+    assert.match(git(['status', '--porcelain']), /lucid.txt/);
+    assert.equal(git(['rev-list', '--count', 'HEAD']).trim(), '1', 'no automatic daemon commit');
+    assert.ok(git(['for-each-ref', '--format=%(refname)', 'refs/lucid']).trim());
     assert.equal(sent.find((m) => m.type === 'code_result')?.mode, 'worktree');
   } finally {
     rmSync(repo, { recursive: true, force: true });
@@ -780,4 +781,45 @@ test('a slash skill keeps code results and recovery snapshots while preserving d
     assert.match(sent.find(m => m.type === 'code_result')?.diff, /skill.txt/);
     assert.equal(execFileSync('git', ['show', 'refs/lucid/turns/osm:skill.txt'], { cwd: repo, encoding: 'utf8' }), 'from a skill\n');
   } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
+
+test('/review skips an unreadable baseline and restricts tools to read-only work', async () => {
+  const repo = initRepo();
+  const file = join(repo, 'unrelated.bin');
+  try {
+    writeFileSync(file, 'private'); chmodSync(file, 0);
+    const executor = fakeExecutor([[{ type: 'done', text: 'Review completed' }]]);
+    const sent: any[] = [];
+    await runCodeTurn({ id: UUID, repoId: 'osm', prompt: '/review', mode: 'in-place' }, {
+      repos: [{ id: 'osm', path: repo }], executor, allowInPlace: true, send: (o) => sent.push(o),
+    });
+    assert.equal(executor.calls[0]?.permissionMode, 'plan');
+    assert.deepEqual(executor.calls[0]?.readTools, ['Read', 'Glob', 'Grep']);
+    assert.equal(executor.calls[0]?.mcp, undefined);
+    assert.equal(sent.at(-1)?.type, 'done');
+    assert.equal(sent.some((m) => m.type === 'code_result'), false);
+  } finally { chmodSync(file, 0o600); rmSync(repo, { recursive: true, force: true }); }
+});
+
+test('an unreadable writable baseline refuses inference, and a failed final snapshot preserves the answer', async () => {
+  const repo = initRepo();
+  const file = join(repo, 'unrelated.bin');
+  try {
+    writeFileSync(file, 'private'); chmodSync(file, 0);
+    const executor = fakeExecutor([[{ type: 'done', text: 'Completed answer' }]]);
+    const sent: any[] = [];
+    const request = { id: UUID, repoId: 'osm', prompt: 'edit', mode: 'in-place' as const };
+    const deps = { repos: [{ id: 'osm', path: repo }], executor, allowInPlace: true, send: (o: unknown) => sent.push(o) };
+    await runCodeTurn(request, deps);
+    assert.equal(executor.calls.length, 0);
+    assert.match(sent.at(-1)?.message, /safe baseline/);
+    chmodSync(file, 0o600);
+    const run = executor.runStream!.bind(executor);
+    executor.runStream = async function* (input) { chmodSync(file, 0); yield* run(input); };
+    await runCodeTurn(request, deps);
+    assert.equal(sent.at(-1)?.text, 'Completed answer');
+    assert.equal(sent.at(-1)?.type, 'done');
+    assert.match(sent.find((m) => m.type === 'code_result')?.checkpointWarning, /could not be saved/);
+  } finally { chmodSync(file, 0o600); rmSync(repo, { recursive: true, force: true }); }
 });

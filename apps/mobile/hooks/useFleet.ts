@@ -254,7 +254,7 @@ export function useFleet() {
               tools: [...(m.tools ?? []), { name, afterChars: m.text.length }],
             }));
         },
-        onCodeResult: (diff, branch, mode, movedFrom, seq) => {
+        onCodeResult: (diff, branch, mode, movedFrom, seq, checkpointWarning) => {
           patchWorker(workerId, { diff, branch });
           patch((m) => ({
             ...m,
@@ -262,6 +262,7 @@ export function useFleet() {
             branch,
             mode,
             movedFrom,
+            checkpointWarning,
             lastSeq: seq ?? m.lastSeq,
           }));
         },

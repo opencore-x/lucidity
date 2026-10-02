@@ -898,6 +898,7 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     // ran — on `branch` — so the phone shows a quiet "checkout moved" notice on the bubble
     // instead of the old dead-end rejection that made the user re-send.
     movedFrom: z.string().optional(),
+    checkpointWarning: z.string().optional(),
   }),
   z.object({
     // The result of a `clone` turn (#78): the new repo's id, once cloned into the
