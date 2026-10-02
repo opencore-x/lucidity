@@ -855,6 +855,11 @@ const LucidBubble = React.memo(function LucidBubble({
             messages).
           </UIText>
         ) : null}
+        {msg.checkpointWarning ? (
+          <UIText modifiers={[foregroundStyle('#FF9F0A'), font({ size: 12 }), fullWidthLeading]}>
+            {msg.checkpointWarning}
+          </UIText>
+        ) : null}
         {msg.movedFrom ? (
           // The Mac's checkout had drifted off the branch the composer showed, so the turn ran
           // where the repo actually is now. A quiet heads-up — nothing was committed either way.

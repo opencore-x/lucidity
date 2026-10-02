@@ -51,6 +51,7 @@ export function workerRunMessages(
     if (frame.type === 'approval_resolved')
       message.approvals = message.approvals?.filter((a) => a.id !== frame.id);
     if (frame.type === 'code_result') {
+      if (typeof frame.checkpointWarning === 'string') message.checkpointWarning = frame.checkpointWarning;
       if (typeof frame.diff === 'string') message.diff = frame.diff;
       if (typeof frame.branch === 'string') message.branch = frame.branch;
       if (frame.mode === 'in-place' || frame.mode === 'worktree')

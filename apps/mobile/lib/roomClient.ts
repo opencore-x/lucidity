@@ -231,7 +231,8 @@ export interface AskCallbacks {
     branch: string,
     mode?: WorkspaceMode,
     movedFrom?: string,
-    seq?: number
+    seq?: number,
+    checkpointWarning?: string
   ) => void;
   /** The daemon's allowlisted repos (answer to a `repos` request). */
   onRepos?: (repos: RepoRow[]) => void;
@@ -1619,7 +1620,7 @@ export class LucidRoomClient {
       cb.onToolCall?.(ev.name, ev.phase, seq);
     } else if (ev.type === 'code_result') {
       this.clearTimeout(ev.requestId);
-      cb.onCodeResult?.(ev.diff, ev.branch, ev.mode, ev.movedFrom, seq);
+      cb.onCodeResult?.(ev.diff, ev.branch, ev.mode, ev.movedFrom, seq, ev.checkpointWarning);
     } else if (ev.type === 'clone_result') {
       this.clearTimeout(ev.requestId);
       cb.onCloneResult?.(ev.repoId);

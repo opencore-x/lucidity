@@ -48,7 +48,7 @@ test('the transcript keeps the words and summarises tools and changes, never the
   assert.match(text, /^User:\nfix the login/);
   assert.match(text, /Fixed the redirect\./);
   assert.match(text, /\(Tools used: Shell ×2, Edit\)/);
-  assert.match(text, /\(Changed, left uncommitted in the checkout: src\/login\.ts, src\/api\.ts\)/);
+  assert.match(text, /\(Changed, in the checkout: src\/login\.ts, src\/api\.ts\)/);
   assert.match(text, /\(This turn failed: Codex usage limit reached\)/);
   assert.doesNotMatch(text, /secret line/);
   assert.doesNotMatch(text, /not part of it/);
