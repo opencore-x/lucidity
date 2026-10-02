@@ -315,7 +315,7 @@ export function useFleet() {
     [patchWorker],
   );
 
-  const recoverWorkerTurns = React.useCallback(() => {
+  const recoverWorkerTurns = React.useCallback((onlyMissing = false) => {
     const client = getSharedRoomClient();
     if (!client?.availability('pull').canSend) return;
     for (const [workerId, lane] of Object.entries(stateRef.current.workers)) {
@@ -328,6 +328,7 @@ export function useFleet() {
         if (
           message.role !== 'lucid' ||
           !message.requestId ||
+          (onlyMissing && client.hasSubscription(message.requestId)) ||
           !['sending', 'queued', 'streaming', 'interrupted'].includes(
             message.state ?? '',
           )
@@ -344,6 +345,7 @@ export function useFleet() {
   React.useEffect(() => {
     recoverWorkerTurns();
   }, [computerPresence, roomStatus, hydrated, recoverWorkerTurns]);
+  React.useEffect(() => { recoverWorkerTurns(true); }, [receiptKey, recoverWorkerTurns]);
   React.useEffect(() => {
     const subscription = AppState.addEventListener('change', (status) => {
       if (status === 'active') recoverWorkerTurns();

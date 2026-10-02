@@ -24,7 +24,7 @@ export class WorkspaceRegistry {
   }
   private public(worker: SavedWorker): WorkerWorkspace {
     const { path: _, legacyMessages: __, sessionCheckout: ___, legacy: ____, ...row } = worker;
-    return row;
+    return { ...row, resume: this.store.latestSession(worker.conversationId) ?? row.resume };
   }
   list(repoId?: string): WorkerWorkspace[] {
     return this.store.list<SavedWorker>('workers')
