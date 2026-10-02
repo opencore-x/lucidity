@@ -791,6 +791,7 @@ export const CommandsResponseSchema = HarnessResponseBase.extend({
       description: z.string(),
       argumentHint: z.string(),
       acceptsArguments: z.boolean().optional(),
+      startsConversation: z.boolean().optional(),
       aliases: z.array(z.string()).optional(),
       clearsContext: z.boolean().optional(),
     }),

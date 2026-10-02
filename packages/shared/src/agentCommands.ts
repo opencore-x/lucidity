@@ -20,6 +20,7 @@ export interface AgentCommandOption {
   argumentHint: string;
   /** SDK commands can accept freeform arguments without publishing a hint. */
   acceptsArguments?: boolean;
+  startsConversation?: boolean;
   aliases?: string[];
   clearsContext?: boolean;
 }
