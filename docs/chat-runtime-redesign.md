@@ -27,13 +27,13 @@ The screenshot's permission error is not evidence of disk exhaustion. I separate
 
 The September SDK migration plan already called for distinct conversation, provider-session, turn, request, and workspace identities. The implementation has useful pieces, including provider-tagged resume handles, a durable queue, sequenced replay, and provider control methods. Their ownership is still split between the room dispatcher, fleet runner, queue, provider `LiveTurns`, and phone callbacks. Each path can decide a different answer to “is this turn running?”
 
-I would put an execution coordinator in the daemon. It owns admission, state transitions, queue dependencies, provider-session ownership, cancellation, and recovery for all callers. Fleet execution submits ordinary child runs through it. Scheduled jobs and personal chat use the same execution contract, with their own permissions and conversation scopes.
+I would put an execution coordinator in the daemon. It owns admission, state transitions, queue dependencies, provider-session ownership, cancellation, and recovery for all callers. The October 2 product direction replaces fleet orchestration with independent, persistent workers, described below. Workers, the existing checkout conversation, scheduled jobs, and personal chat use the same execution contract, with their own permissions and conversation scopes.
 
 ```mermaid
 flowchart TD
   UI[Phone or desktop conversation view] <-->|Commands and cursor-based events| Relay[Authenticated relay]
   Relay <--> Coordinator[Daemon execution coordinator]
-  Jobs[Automations and fleet planning] --> Coordinator
+  Jobs[Automations] --> Coordinator
   Coordinator <--> Ledger[Local durable conversation and run ledger]
   Coordinator --> Workspace[Workspace and checkpoint service]
   Coordinator --> Claude[Claude Agent SDK adapter]
@@ -51,13 +51,60 @@ I would give the coordinator a local SQLite ledger with transactions for accepte
 | --- | --- |
 | `conversationId` | Stable Lucidity conversation, independent of UI route, repository label, and provider. |
 | `commandId` | Idempotency key for send, cancel, steer, or approval. Repeating the same command returns its existing receipt; changed content under the same ID rejects. |
-| `runId` | One execution attempt, with optional `parentRunId` for fleet work. It is distinct from the worker identity. |
+| `runId` | One execution attempt. It is distinct from the worker identity; a worker has many runs over its lifetime. |
 | `workspaceId` | Registered checkout or worktree, resolved to a canonical path. Provider changes do not recreate it. |
+| `workerId` | Persistent user-visible stream of work, linked to a workspace and conversation. Neither a request ID nor a task-service subtask ID. |
 | Provider binding | Provider, native session/thread ID, effective model/effort, workspace, and permission/config revision. Native IDs stay in the adapter boundary and daemon ledger. |
 | `providerTurnId` / `itemId` | Native identifiers preserved for completion, tool correlation, steering, and debugging. |
 | `ownerEpoch` | The daemon supervisor generation holding execution ownership. A new generation reconciles abandoned runs before scheduling another writer. |
 
-One active writer is allowed per provider binding, with a separate lease for a writable workspace. Locking only a request ID is insufficient: two different requests can resume the same native thread. Integration into a shared branch takes its own repository lease for the integration phase. An entire fleet should not occupy the bare repository lane while its isolated workers run. Resources are acquired together in a consistent order, avoiding parent/child lock waits.
+One active writer is allowed per provider binding, with a separate lease for a writable workspace. Locking only a request ID is insufficient: two different requests can resume the same native thread. Independent worktrees can run concurrently without holding a repository-wide execution lane. Brief operations on shared Git metadata, such as worktree creation or removal, need coordination without blocking unrelated inference. Resources are acquired together in a consistent order. The coordinator serializes Lucidity's own work; it cannot prevent a separate editor or terminal from changing the main checkout.
+
+## Replace fleet orchestration with persistent workers
+
+The user wants the current visual structure and chat interaction preserved, with Conductor-style independent workspaces beneath them. Keep the word **worker**. Remove the Solo/Squad execution-mode split, automatic fleet planning and delivery, and the board's inferred spawn/steer/answer routing. Selecting a conversation determines where a message goes. Creating another worker is an explicit action in the existing FAB flow.
+
+Confirmed decisions on October 2:
+
+- Each added worker has its own persistent worktree, branch, and conversation. Multiple workers can develop independent features in the same repository at once.
+- New worktrees start from the repository's configured remote base, normally its remote default branch, rather than whichever branch happens to be checked out locally.
+- A worker remains available after its PR merges, until the user archives it.
+- Creating a worker or completing a turn does not push, open a placeholder/draft PR, or merge anything. PR creation and merging happen through the agent when requested in chat, including an already-authorized request to finish and publish the work. Dedicated PR buttons are deferred.
+- Keep both existing provider integrations. The worker redesign must not replace the Claude Agent SDK or Codex App Server.
+
+The main-checkout choice is still being discussed. My revised recommendation is to **keep the main checkout alongside isolated workers**. It is useful for continuing local work with existing dependencies, environment, and uncommitted edits. Requiring every chat to create another worktree adds setup and disk use without being necessary for consistent execution ownership. The main checkout and linked worktrees can use one workspace service and run coordinator. Permit one active Lucidity run per checkout. Isolation remains the right default for each additional independent feature.
+
+The proposed labels are **Main checkout**, **Workers**, and **New worker**. The main checkout's actual branch must remain visible: “Main” names the existing directory and does not promise it is on the `main` branch. Its current branch is not the base for new workers. Switching between Main and a worker selects an existing workspace/conversation; it must not clear context or change an execution mode. City names can be optional display names, while stable IDs own persistence. This is a proposal for naming, not an approved visual redesign.
+
+Conductor documents a repository containing multiple workspaces, each with its own worktree and branch. New workspaces fetch the configured remote base before branching, independently of the root checkout. This is the part to adopt. See [Conductor's workspace model](https://www.conductor.build/docs/concepts/workspaces-and-branches). Its [workflow](https://www.conductor.build/docs/concepts/workflow) treats review, PR creation, merge, and archive as separate steps. Lucidity should preserve that separation while exposing PR actions through chat.
+
+### Current behavior that must go
+
+These findings are from the inspected source, not an assumption about Conductor or a reproduction of the installed app's current UI:
+
+| Current path | Problem | Replacement |
+| --- | --- | --- |
+| `coding/conduct.ts:371,385` | A successful initial worker run automatically enters `deliverAndReport()`. That routine attempts a PR, emits `status: merged` even when only opening a PR or returning an error, and removes the worktree. | Completing a run leaves the worker idle or awaiting input. PR status is separate, and the worktree survives. |
+| `coding/openFleetPr.ts:99` | The helper force-pushes and invokes `gh pr create`. In this source it does not pass `--draft`; the established problem is automatic publication, irrespective of the draft appearance reported on the phone. | Remove automatic publication from the worker lifecycle. Requested PR operations use normal agent tools and the repository's instructions. |
+| `coding/worktree.ts:145` and `coding/runCodeTurn.ts:224` | Absence of a provider resume handle sets `fresh`, removes an existing worktree, and recreates its branch with `git worktree add -B ... HEAD`. | Workspace creation is explicit and independent of chat/session creation. Resume loss, clearing a chat, changing model/provider, and reconnecting never reset files or branches. |
+| `apps/mobile/hooks/useFleet.ts` and `lib/fleetStore.ts` | Initial turns and follow-ups use different command paths; phone-local fleet state owns a second copy of worker history. | One command path from the first turn onward, backed by the daemon's workspace/conversation registry and replayable events. Phone storage is a cache and holds unsent drafts. |
+| `apps/mobile/app/(tabs)/(code)/index.tsx:402` | A lead classifier guesses whether a board message should create or steer a worker. | The selected worker receives the message. The FAB creates/selects workers explicitly. |
+
+The normal delivery path already attempts one PR per worker. The old `fleetIntegrate.ts` combined-branch helper is not the normal path inspected here; remove obsolete fleet code based on its call graph, without assuming that helper explains the current incident. Task-service workers used for scheduling are a separate concept and are outside this replacement.
+
+### Workspace ownership and lifecycle
+
+The daemon stores repository ID, computer ID, workspace ID, canonical path, workspace kind (`checkout` or `worktree`), worker/conversation IDs, base ref and creation SHA, current branch, and lifecycle. Provider bindings reference that workspace; native session availability never determines whether it exists. Worker history must survive a phone restart or reinstall and a daemon restart. Start with one conversation per worker; creating a new conversation context in that worker can be supported without recreating its worktree.
+
+Creation is an idempotent command: reserve stable IDs and a unique path/branch, fetch the configured remote base, resolve its commit, create with `git worktree add -b` rather than resetting an existing branch, run configured setup, and mark ready. Track `creating`/`setup_failed`/`ready` durably so a crash or failed setup can be reconciled at the existing path. Do not silently substitute local HEAD when fetch or base resolution fails. Git worktrees share repository objects; they are separate working directories, not full independent clones. Dependencies and build outputs can still consume substantial space, so setup must be deliberate and errors visible.
+
+Creating another worker does not modify the main checkout. Updating a worker from its base is an explicit operation, with conflicts handled in that worker. Merging a sibling PR does not automatically rebase every open workspace. The configured base and creation SHA make the intended comparison clear even when the main checkout is on a feature branch.
+
+Keep workspace lifecycle (`creating`, `ready`, `archived`), run lifecycle, and observed PR status separate. A worker may have no PR, an open PR, or a merged PR while remaining ready. A merged PR does not make later turns invalid or silently reuse that merged PR for new work. The agent can discuss or inspect the existing feature, and establish the appropriate branch/PR when asked for further changes.
+
+Archive is explicit. Preserve conversation history and workspace metadata. Initially it can remove the worker from the active list while retaining its files; physical cleanup is a distinct operation that must preserve uncommitted/untracked work and must never remove the registered main checkout. If archive later reclaims clean worktree files, restoration must retain the branch/base association and recreate the stable provider working directory. Do not infer permission to discard changes from the fact that a PR merged. Active runs must finish or be cancelled and released before physical teardown.
+
+Migrate existing workers by discovering their recorded paths and Git worktree/branch registrations, importing history and native bindings, and retaining old IDs as lookup aliases. Existing `merged` status is not proof of a GitHub merge. A missing worktree after old automatic delivery requires reconciliation against its surviving branch and PR, not a fresh branch from today's base. Preserve old phone records until import is acknowledged; use protocol versioning so an old client cannot trigger removed auto-delivery or reset behavior. Adopt existing files rather than replaying prompts or deleting old worktrees.
 
 ## Turn and provider contracts
 
@@ -93,14 +140,18 @@ I would upgrade each provider separately, run the existing pin checks, regenerat
 
 ## How I would land it
 
-I would begin with the incident chain, in focused commits, then replace the competing ownership paths incrementally. Each step should build and be independently testable. The existing SDK adapters stay throughout.
+I would begin by stopping the unwanted worker side effects and fixing the incident chain, in focused commits, then replace the competing ownership paths incrementally. Each step should build and be independently testable. The existing SDK adapters stay throughout. These are implementation boundaries, not one large rewrite commit.
 
-1. Add one live-run registry used by fleet workers, ordinary chat, pull, approvals, and cancellation. Route worker starts and follow-ups through the same session/workspace admission path. Reproduce the sequence-40 false terminal and active-writer collision before the fix; require one terminal and one writer afterward.
-2. Separate thread/workspace errors from provider health, with regressions for busy threads, invalid commands, failed resume, login expiry, and quota. Upgrade the two provider packages in separate changes and validate Opus 5.5 access.
-3. Add the transactional ledger and stable conversation bindings. Import existing queue/log/session data without rerunning accepted work. Legacy files remain readable during transition; runs already terminal cannot become pending. Introduce protocol capability negotiation so an older phone cannot corrupt new state.
-4. Route fleet work, scheduled work, and ordinary chat through the coordinator. Remove lifecycle decisions from pull and phone callbacks. Preserve direct control delivery so approvals and Stop never wait behind the run they control. Add awaited provider teardown and startup reconciliation.
-5. Move the phone to the shared snapshot/event reducer, expose queue blockers and distinct connection/execution state, separate checkpoint outcomes, and replace diagnostic headline selection.
+1. Remove automatic worker push/PR creation and worktree teardown; stop treating delivery as a merge. Keep explicit chat-requested Git operations available. Verify that finishing a turn or merging a PR leaves the worker usable.
+2. Add one live-run registry used by existing worker paths, ordinary chat, pull, approvals, and cancellation. Route worker starts and follow-ups through the same session/workspace admission path. Reproduce the sequence-40 false terminal and active-writer collision before the fix; require one terminal and one writer afterward.
+3. Separate thread/workspace errors from provider health, with regressions for busy threads, invalid commands, failed resume, login expiry, and quota. Upgrade the two provider packages in separate changes and validate Opus 5.5 access.
+4. Add the durable workspace registry and explicit creation lifecycle. Decouple provider resume from worktree creation/reset. Resolve and fetch the configured remote base; register the main checkout and import existing worktrees without moving them or overwriting branches.
+5. Add the transactional run ledger and stable conversation bindings. Import existing queue/log/session data without rerunning accepted work. Legacy files remain readable during transition; runs already terminal cannot become pending. Introduce protocol capability negotiation so an older phone cannot corrupt new state.
+6. Route independent workers, scheduled work, and ordinary chat through the coordinator. Remove lifecycle decisions from pull and phone callbacks, then retire the fleet planner/lead/delivery paths and their unused code. Preserve direct control delivery so approvals and Stop never wait behind the run they control. Add awaited provider teardown and startup reconciliation.
+7. Move the phone to the shared snapshot/event reducer and workspace selection in the existing FAB. Remove Solo/Squad mode switching while preserving screen composition. Expose queue blockers and distinct connection/execution state, separate checkpoint outcomes, and replace diagnostic headline selection. Add explicit archive and restoration without automatic PR-related cleanup.
 
-The acceptance scenario is the real failure sequence: start a fleet review, disconnect/reconnect during a tool call, queue a follow-up, switch between the repo and worker screens, stop a queued message, and continue the same provider thread. Run it for Claude and Codex on a native phone. Also interrupt/restart the daemon during an approval and immediately after a tool side effect; neither case may silently rerun work. Inject a full disk at admission, during an event append, and at final checkpoint. Test an unreadable unrelated file in explicit review mode, a failed writable baseline, expired logs, duplicate commands/events, and a late terminal notification.
+The acceptance scenario is the real failure sequence: start a worker review, disconnect/reconnect during a tool call, queue a follow-up, switch between the repo and worker screens, stop a queued message, and continue the same provider thread. Run it for Claude and Codex on a native phone. Also interrupt/restart the daemon during an approval and immediately after a tool side effect; neither case may silently rerun work. Inject a full disk at admission, during an event append, and at final checkpoint. Test an unreadable unrelated file in explicit review mode, a failed writable baseline, expired logs, duplicate commands/events, and a late terminal notification.
+
+Workspace acceptance adds two workers plus the main checkout in one repository: run them concurrently, confirm each new worker starts at the fetched configured base even when the main checkout is on another branch, and prove that files and queued follow-ups stay in the selected workspace. Clear context and switch providers without changing the worker's files. Finish multiple turns without creating any PR; explicitly request one PR and merge it while the worker stays available. Reopen the phone and restart the daemon with the same histories and paths. Archive/restore without losing dirty files, and reconcile an old delivered worker whose worktree was removed. A failed setup or interrupted creation must not create duplicate worktrees on retry.
 
 The installed-code reproductions confirm the diagnosis, but they do not replace these acceptance checks. The redesign and upgrades remain unimplemented in this investigation commit.
