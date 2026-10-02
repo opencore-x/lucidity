@@ -1,3 +1,4 @@
+import { useAuth } from '@clerk/clerk-expo';
 import { pendingSwitch, switchFields, PROVIDER_NAMES, otherProvider } from '@/lib/providerHandoff';
 import { sessionProvider, type ComputerProvider } from '@lucidity/shared';
 import { useFleetAttentionStore } from '@/stores/fleetAttentionStore';
@@ -100,6 +101,7 @@ function workspaceLane(
 }
 
 export function useFleet() {
+  const { userId: accountId } = useAuth();
   const computerPresence = useComputerStore((s) => s.presence);
   const roomStatus = useComputerStore((s) => s.status);
   const [state, setState] = React.useState<FleetState>(INITIAL);
@@ -114,12 +116,10 @@ export function useFleet() {
   const [hydrated, setHydrated] = React.useState(false);
   const [viewingWorker, setViewingWorker] = React.useState<string | null>(null);
 
-  // Hydrate the saved lanes once on mount (#302). Only `workers` is restored: `phase` and
-  // `conductTurnId` describe a conduct turn that died with the process, and putting them back
-  // would leave Stop firing at a request id nobody holds.
+  // LucidProvider is keyed by account, so hydration captures one signed-in identity.
   React.useEffect(() => {
     let alive = true;
-    void loadFleet()
+    void loadFleet(accountId ?? '')
       .then((data) => {
         if (!alive || !data) return;
         const healed = healLanes(data.workers);
@@ -145,9 +145,9 @@ export function useFleet() {
   // empty initial state overwriting the file in the window before the read lands.
   React.useEffect(() => {
     if (!hydratedRef.current) return;
-    const t = setTimeout(() => void saveFleet({ workers: state.workers }), 100);
+    const t = setTimeout(() => void saveFleet({ workers: state.workers }, accountId ?? ''), 100);
     return () => clearTimeout(t);
-  }, [state.workers]);
+  }, [state.workers, accountId]);
 
   const receiptKey = Object.values(state.workers)
     .flatMap((lane) =>
@@ -158,8 +158,8 @@ export function useFleet() {
     .join('|');
   React.useEffect(() => {
     if (hydratedRef.current)
-      void saveFleet({ workers: stateRef.current.workers });
-  }, [receiptKey]);
+      void saveFleet({ workers: stateRef.current.workers }, accountId ?? '');
+  }, [receiptKey, accountId]);
 
   const patchWorker = React.useCallback(
     (id: string, patch: Partial<WorkerLane>) => {
@@ -356,10 +356,10 @@ export function useFleet() {
     const subscription = AppState.addEventListener('change', (status) => {
       if (status === 'active') recoverWorkerTurns();
       if (status === 'background' && hydratedRef.current)
-        void saveFleet({ workers: stateRef.current.workers });
+        void saveFleet({ workers: stateRef.current.workers }, accountId ?? '');
     });
     return () => subscription.remove();
-  }, [recoverWorkerTurns]);
+  }, [recoverWorkerTurns, accountId]);
 
   const sendToWorker = React.useCallback(
     (repoId: string, workerId: string, prompt: string, resendId?: string) => {

@@ -315,13 +315,6 @@ function useLucidAskState() {
   daemonConnectedRef.current = daemonConnected;
   const syncInflightTurnsRef = React.useRef<() => void>(() => {});
 
-  // The room is transport infra, decoupled from the Dev/Prod REST switch: it always
-  // dials the prod relay, where the Mac's daemon always lives — so chat works at home
-  // (while developing against a local API) and away, with no room mismatch. The
-  // developer-mode "room follows environment" override re-couples it for the rare
-  // case of developing the relay code itself; both inputs are subscribed so toggling
-  // either re-dials the socket live (no relaunch).
-
   // Settings lives outside LucidProvider, so the global default rides the env store rather
   // than this context — it's the one piece of coding state a non-Code screen has to write.
   const defaultWorkspaceMode = useEnvStore((s) => s.defaultWorkspaceMode);
@@ -329,19 +322,8 @@ function useLucidAskState() {
   // code default, not the user's — see the pinning effect below.
   const [envHydrated, setEnvHydrated] = React.useState(() => useEnvStore.persist.hasHydrated());
   React.useEffect(() => useEnvStore.persist.onFinishHydration(() => setEnvHydrated(true)), []);
-  // ALWAYS the prod relay, never the build's API host.
-  //
-  // I tried making this follow the build and it broke Lucid immediately — "Your computer
-  // is offline" on a dev build. The Mac's daemon dials api.lucidity.my unconditionally, so
-  // the room has to as well or the phone and the daemon sit in two different rooms and
-  // never meet. This is transport infra, like the Clerk key, not part of the REST target.
-  //
-  // The cost is real and worth knowing: on a dev build REST points at the local API while
-  // the socket points at prod, so server-pushed social frames (a live DM) are emitted by
-  // the local API into a relay the phone isn't listening to. To exercise live social
-  // updates, point the build's EXPO_PUBLIC_API_URL at prod. Repointing only the daemon
-  // to the local API disconnects Lucid: this room URL defaults to the hosted relay.
-  //
+  // Chat uses the hosted relay independently of the REST endpoint. Development
+  // builds can explicitly override ROOM_API_URL for an isolated daemon fixture.
   // The device id is read from the keychain, so the URL is null for the first frame or two and
   // the client below waits rather than dialing without one — an anonymous socket falls back to
   // last-writer-wins on the relay, which is the two-device storm (#221) we're avoiding.
@@ -373,7 +355,7 @@ function useLucidAskState() {
     const client = new LucidRoomClient({
       url,
       getToken: () => getTokenRef.current(),
-      recorderStore: fileFlightRecorderStore, // durable ledger (#314); the client stays expo-agnostic
+      recorderStore: fileFlightRecorderStore(accountId), // durable ledger (#314); the client stays expo-agnostic
       onObservedEvent: (event, seq) =>
         setSessions((previous) => ({
           ...previous,
@@ -471,7 +453,7 @@ function useLucidAskState() {
   // Hydrate persisted sessions once on mount…
   React.useEffect(() => {
     let alive = true;
-    void loadSessions().then((data) => {
+    void loadSessions(accountId ?? '').then((data) => {
       if (alive && data) {
         const healed = healOrphanedTurns(data.sessions);
         setSessions(healed);
@@ -504,9 +486,9 @@ function useLucidAskState() {
   React.useLayoutEffect(() => {
     persistRef.current = () => {
       if (hydratedRef.current)
-        void saveSessions({ sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts });
+        void saveSessions({ sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts }, accountId ?? '');
     };
-  }, [sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts]);
+  }, [sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts, accountId]);
   const receiptKey = Object.values(sessions)
     .flatMap((messages) =>
       messages
@@ -522,11 +504,11 @@ function useLucidAskState() {
   React.useEffect(() => {
     if (!hydratedRef.current) return;
     const t = setTimeout(
-      () => void saveSessions({ sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts }),
+      () => void saveSessions({ sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts }, accountId ?? ''),
       600
     );
     return () => clearTimeout(t);
-  }, [sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts]);
+  }, [sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts, accountId]);
 
   // Mark a session as the one being viewed (or null when nothing specific is). Opening
   // a session clears its attention dot. Called by each screen on focus / view change.
