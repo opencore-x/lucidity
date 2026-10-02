@@ -705,6 +705,13 @@ export function useFleet() {
     [patchWorker],
   );
 
+  const viewedWorkerRegistered = !!(viewingWorker && state.workers[viewingWorker]?.registered);
+  React.useEffect(() => {
+    // Focus can precede hydration or the room handshake on a cold launch.
+    // Re-read the selected history when either prerequisite becomes available.
+    if (hydrated && viewingWorker && viewedWorkerRegistered) void loadWorker(viewingWorker);
+  }, [viewingWorker, viewedWorkerRegistered, hydrated, roomStatus, computerPresence, loadWorker]);
+
   const reset = React.useCallback(() => {
     activeFollowups.current.clear();
     submittedRef.current = {};
