@@ -36,24 +36,24 @@ const daemon = (over: Partial<DaemonTurnView> = {}): DaemonTurnView => ({
 
 // ── classifyTurn — the join decides the class from requestId/seq/terminal, never the clock ──
 
-test('outbound-loss: no turn log + the phone gave up or sent via a dead outbox', () => {
+test('history-unavailable: no turn log + the phone gave up or sent via a dead outbox', () => {
   assert.equal(
     classifyTurn(
       phone({ requestId: rid(1), state: 'lost', staleSend: true }),
       daemon(),
     ),
-    'outbound-loss',
+    'history-unavailable',
   );
   assert.equal(
     classifyTurn(
       phone({ requestId: rid(1), state: 'lost', transport: 'outbox' }),
       daemon(),
     ),
-    'outbound-loss',
+    'history-unavailable',
   );
   assert.equal(
     classifyTurn(phone({ requestId: rid(1), state: 'timeout' }), daemon()),
-    'outbound-loss',
+    'history-unavailable',
   );
 });
 
@@ -86,7 +86,7 @@ test('session-reset overrides delivery — a memoryless answer is its own class'
   );
 });
 
-test('ok: a clean done, and a delivered daemon error, are not connection failures', () => {
+test('delivered execution errors remain distinct from completed answers', () => {
   assert.equal(
     classifyTurn(
       phone({ requestId: rid(1), state: 'done' }),
@@ -99,9 +99,9 @@ test('ok: a clean done, and a delivered daemon error, are not connection failure
       phone({ requestId: rid(1), state: 'error' }),
       daemon({ exists: true, terminated: true, maxSeq: 1, frameCount: 1 }),
     ),
-    'ok',
+    'execution-error',
   );
-  // A buffered ask completes with no turn log and no frames — must NOT read as outbound-loss.
+  // A buffered ask completes with no turn log and no frames — must NOT read as history-unavailable.
   assert.equal(
     classifyTurn(
       phone({ requestId: rid(1), state: 'done', frames: 0 }),
@@ -157,7 +157,7 @@ test('bundle headlines the most severe turn and states the offending requestId',
       state: 'lost',
       staleSend: true,
       transport: 'outbox',
-    }), // outbound-loss
+    }), // history-unavailable
     phone({ requestId: rid(3), state: 'done' }), // ok
   ];
   const bundle = buildIncidentBundle({
@@ -174,10 +174,10 @@ test('bundle headlines the most severe turn and states the offending requestId',
     machine: 'Mac mini',
     now: () => 1_700_000_000_000,
   });
-  assert.equal(bundle.class, 'outbound-loss'); // severity 4 wins over inbound-loss
-  assert.equal(bundle.requestId, rid(2));
-  assert.match(bundle.summary, /^outbound-loss: /);
-  assert.ok(bundle.summary.includes(rid(2)));
+  assert.equal(bundle.class, 'inbound-loss'); // known recoverable output takes priority over missing history
+  assert.equal(bundle.requestId, rid(1));
+  assert.match(bundle.summary, /^inbound-loss: /);
+  assert.ok(bundle.summary.includes(rid(1)));
   assert.equal(bundle.machine, 'Mac mini');
   assert.equal(bundle.turns.length, 3);
   assert.equal(
@@ -193,7 +193,7 @@ test('bundle headlines the most severe turn and states the offending requestId',
 test('focusRequestId overrides severity — the flagged turn is headlined', () => {
   const ledger: IncidentTurn[] = [
     phone({ requestId: rid(1), state: 'lost', seq: 1 }), // inbound-loss (flagged)
-    phone({ requestId: rid(2), state: 'lost', staleSend: true }), // outbound-loss (worse)
+    phone({ requestId: rid(2), state: 'lost', staleSend: true }), // history-unavailable (worse)
   ];
   const bundle = buildIncidentBundle({
     ledger,
@@ -230,7 +230,7 @@ test('a clean ledger yields a no-incident bundle', () => {
 
 test('detector findings flow into the bundle and tag the summary (#314 step 3)', () => {
   const bundle = buildIncidentBundle({
-    ledger: [phone({ requestId: rid(1), state: 'lost', staleSend: true })], // outbound-loss
+    ledger: [phone({ requestId: rid(1), state: 'lost', staleSend: true })], // history-unavailable
     turnLogs: stubLogs({}),
     timeline: [],
     machine: 'Mac',
@@ -239,7 +239,7 @@ test('detector findings flow into the bundle and tag the summary (#314 step 3)',
     diag: [{ at: 5, kind: 'stale-send', requestId: rid(1) }],
     now: () => 1,
   });
-  assert.equal(bundle.class, 'outbound-loss');
+  assert.equal(bundle.class, 'history-unavailable');
   assert.ok(bundle.findings.some((f) => f.invariant === 'WRONG_ROOM'));
   assert.match(bundle.summary, /\[WRONG_ROOM\]/);
   assert.equal(bundle.snapshot?.daemonConnected, false);
@@ -277,7 +277,7 @@ test('an error terminal is a dead turn, not a recoverable reply', () => {
   assert.equal(bundle.class, 'inbound-loss');
   assert.equal(bundle.verdict.terminalType, 'error');
   assert.equal(bundle.verdict.recoverable, false); // an error terminal is not "pullable"
-  assert.match(bundle.verdict.note, /died mid-flight|re-send/i);
+  assert.match(bundle.verdict.note, /Inspect workspace and provider state/);
   assert.equal(bundle.focus?.missed[0]?.seq, 10);
   assert.equal(bundle.focus?.missed[0]?.type, 'error');
   assert.match(bundle.focus?.missed[0]?.preview ?? '', /restarted/);
@@ -440,7 +440,7 @@ test('an incident request joins the turn log and writes a bundle', async () => {
         seq: 1,
         frames: 1,
       },
-      // Never reached the Mac (no log) and the send was stale → outbound-loss.
+      // Never reached the Mac (no log) and the send was stale → history-unavailable.
       {
         requestId: rid(2),
         kind: 'code',
@@ -459,7 +459,7 @@ test('an incident request joins the turn log and writes a bundle', async () => {
   assert.ok(ack, 'expected an incident ack');
   assert.equal(ack!.written, true);
   assert.equal(ack!.requestId, rid(99));
-  assert.match(String(ack!.summary), /outbound-loss/);
+  assert.match(String(ack!.summary), /inbound-loss/);
 
   // A bundle landed on disk with the correct join.
   const files = readdirSync(incidentsDir).filter((f) => f.endsWith('.json'));
@@ -467,8 +467,8 @@ test('an incident request joins the turn log and writes a bundle', async () => {
   const bundle = JSON.parse(
     readFileSync(join(incidentsDir, files[0]!), 'utf8'),
   );
-  assert.equal(bundle.class, 'outbound-loss');
-  assert.equal(bundle.requestId, rid(2));
+  assert.equal(bundle.class, 'inbound-loss');
+  assert.equal(bundle.requestId, rid(1));
   assert.equal(bundle.machine, 'Mac mini');
   assert.equal(bundle.reason, 'manual tap');
   const a = bundle.turns.find(
@@ -477,4 +477,18 @@ test('an incident request joins the turn log and writes a bundle', async () => {
   assert.equal(a.class, 'inbound-loss');
   assert.equal(a.daemon.maxSeq, 3);
   assert.equal(a.daemon.terminated, true);
+});
+
+
+test('current execution failures take priority over expired history', () => {
+  const bundle = buildIncidentBundle({
+    ledger: [phone({ requestId: rid(1), state: 'lost' }), phone({ requestId: rid(2), state: 'error', startedAt: 2000 })],
+    turnLogs: { read: (id) => ({ exists: id === rid(2), terminated: id === rid(2), maxSeq: id === rid(2) ? 1 : 0,
+      frames: id === rid(2) ? [{ seq: 1, type: 'error', message: 'Native thread already busy' }] : [] }) },
+    timeline: [], machine: 'Mac',
+  });
+  assert.equal(bundle.class, 'execution-error');
+  assert.equal(bundle.requestId, rid(2));
+  assert.match(bundle.verdict.note, /already busy/);
+  assert.equal(bundle.turns[0]?.class, 'history-unavailable');
 });

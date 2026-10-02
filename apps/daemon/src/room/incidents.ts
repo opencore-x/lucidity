@@ -31,7 +31,9 @@ import {
  */
 
 export type IncidentClass =
-  | 'ok' // delivered cleanly (a normal reply, or a delivered daemon error)
+  | 'ok' // delivered a completed answer
+  | 'execution-error' // delivery succeeded; execution failed
+  | 'history-unavailable' // no retained receipt; acceptance cannot be established
   | 'cancelled' // the user stopped it — not a failure
   | 'pending' // still plausibly in flight — too early to call a loss
   | 'outbound-loss'
@@ -154,7 +156,9 @@ export interface IncidentBundle {
 
 /** Severity for picking which turn a bundle headlines. Higher = worse. */
 const SEVERITY: Record<IncidentClass, number> = {
+  'execution-error': 4,
   'outbound-loss': 4,
+  'history-unavailable': 1,
   'session-reset': 3,
   'inbound-loss': 2,
   pending: 1,
@@ -175,7 +179,8 @@ export function classifyTurn(
   if (phone.sessionReset) return 'session-reset';
   // The phone got a terminal: a real reply, or a daemon error that reached it. Either way the
   // connection worked — an error the phone displayed is not a connection loss.
-  if (phone.state === 'done' || phone.state === 'error') return 'ok';
+  if (phone.state === 'error') return 'execution-error';
+  if (phone.state === 'done') return 'ok';
   if (phone.state === 'cancelled') return 'cancelled';
 
   const phoneSeq = phone.seq ?? 0;
@@ -187,15 +192,14 @@ export function classifyTurn(
     return 'pending'; // Mac still working, phone has caught up — no loss yet
   }
 
-  // No turn log for this id: the prompt either never arrived, or arrived and hasn't produced
-  // its first frame. The phone having GIVEN UP (or having routed the send to a frozen outbox)
-  // is what turns "no record" into a real outbound loss.
+  // Missing legacy logs may have expired. Even a settled phone request is not proof
+  // that the daemon never accepted it.
   const settled =
     phone.state === 'timeout' ||
     phone.state === 'lost' ||
     phone.endedAt != null;
   if (phone.staleSend || phone.transport === 'outbox' || settled)
-    return 'outbound-loss';
+    return 'history-unavailable';
   return 'pending';
 }
 
@@ -212,6 +216,10 @@ function noteFor(t: JoinedTurn): string {
   const id = requestId.slice(0, 8);
   const missed = Math.max(0, daemon.maxSeq - (phone.seq ?? 0));
   switch (t.class) {
+    case 'execution-error':
+      return `Turn ${id} delivered an execution error${daemon.terminalDetail ? `: ${daemon.terminalDetail}` : '.'} Inspect that failure before retrying; delivery and execution are separate outcomes.`;
+    case 'history-unavailable':
+      return `No retained receipt for turn ${id}. Its earlier history may have expired or it may never have been accepted. The outcome is unknown; do not rerun it automatically.`;
     case 'outbound-loss':
       return `Turn ${id} (${phone.kind}) left the phone ${
         phone.staleSend ? 'on a socket that only looked open' : 'via the outbox'
@@ -224,7 +232,7 @@ function noteFor(t: JoinedTurn): string {
           daemon.terminalDetail ? ` ("${daemon.terminalDetail}")` : ''
         } at seq ${daemon.maxSeq}; the phone settled '${phone.state}' at seq ${
           phone.seq ?? 0
-        } — the turn died mid-flight (a daemon restart or crash), so there's no reply to pull. Re-send it.`;
+        }. The recorded error is available by pull. Inspect workspace and provider state before choosing to retry.`;
       if (daemon.terminalType === 'done')
         return `The Mac ran turn ${id} to completion (done at seq ${daemon.maxSeq}) but the phone settled '${phone.state}' at seq ${
           phone.seq ?? 0
@@ -252,7 +260,7 @@ function pickOffender(
 ): JoinedTurn | null {
   if (focusRequestId) {
     const f = turns.find((t) => t.requestId === focusRequestId);
-    if (f && SEVERITY[f.class] >= 1) return f;
+    if (f) return f;
   }
   const candidates = turns.filter((t) => SEVERITY[t.class] >= 1);
   if (!candidates.length) return null;
