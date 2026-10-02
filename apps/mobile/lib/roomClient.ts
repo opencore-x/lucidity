@@ -212,7 +212,7 @@ export interface AskCallbacks {
     full: string,
     meta: { sessionId?: string; costUsd?: number; freshStart?: boolean; seq?: number }
   ) => void;
-  onError: (message: string, seq?: number) => void;
+  onError: (message: string, seq?: number, code?: string) => void;
   /** A drop/timeout interrupted the turn but it's kept recoverable for the grace window —
    *  the daemon may still be working and the room replays the turn on reconnect. Distinct
    *  from {@link onError}: the UI keeps the partial reply and shows a "reconnecting" spinner
@@ -1675,9 +1675,9 @@ export class LucidRoomClient {
         // An undeliverable or uncertain request is never replayed as fresh work.
         // Only pull retrieves already-produced output. The user can explicitly send again.
       }
-      // A pull that came back unrecoverable (no log / >24h) settles as a cut-off reply — keep
-      // the partial text and offer Resend — rather than flashing a red error.
-      if (isPull) {
+      // Unsequenced pull failures describe missing evidence. A sequenced error is
+      // the stored execution outcome and must retain its message and error code.
+      if (isPull && seq === undefined && !ev.code) {
         this.diag('lost', 'pull unrecoverable', ev.requestId);
         this.recorder.gaveUp(ev.requestId, 'pull unrecoverable');
         this.maybeAutoIncident(ev.requestId, 'turn cut off'); // #314 step 5
@@ -1688,7 +1688,7 @@ export class LucidRoomClient {
       this.diag('error', ev.message, ev.requestId);
       this.recorder.error(ev.requestId, ev.message, seq);
       this.finish(ev.requestId);
-      cb.onError(ev.message, seq);
+      cb.onError(ev.message, seq, ev.code);
     }
   }
 

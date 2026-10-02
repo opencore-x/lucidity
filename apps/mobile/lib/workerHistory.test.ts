@@ -102,3 +102,11 @@ test('approval recovery keeps tool details and deduplicates a reannounced reques
   assert.deepEqual(message?.approvals, [{ id: 'permission', requestId: 'run', toolName: 'Shell',
     toolInput: { command: 'git status' }, cwd: '/repo' }]);
 });
+
+test('history retains an uncertain execution outcome and its review instruction', () => {
+  const messages = workerRunMessages({ requestId: 'crashed', prompt: 'change a file', terminated: true,
+    frames: [{ type: 'error', seq: 3, code: 'interrupted_unknown', message: 'Review its work before continuing.' }] });
+  assert.equal(messages[1]?.state, 'error');
+  assert.equal(messages[1]?.errorCode, 'interrupted_unknown');
+  assert.equal(messages[1]?.note, 'Review its work before continuing.');
+});
