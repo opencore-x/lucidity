@@ -176,8 +176,9 @@ export function HeaderTitle({
    *  the repo header, so drilling into a worker doesn't shout the way the top-level chat does. */
   compact?: boolean;
 }) {
+  const { width } = useWindowDimensions();
   return (
-    <View style={styles.headerTitle}>
+    <View style={[styles.headerTitle, { maxWidth: Math.max(100, width - 176) }]}>
       <Text
         numberOfLines={1}
         style={{
