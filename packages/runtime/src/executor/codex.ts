@@ -175,7 +175,7 @@ export class CodexExecutor implements AgentExecutor {
     return this.turns.interrupt(requestId);
   }
   async dispose() {
-    this.turns.dispose();
+    await this.turns.dispose();
   }
 
   async models(): Promise<ExecutorModel[]> {
@@ -631,8 +631,8 @@ export class CodexExecutor implements AgentExecutor {
     } finally {
       ended = true;
       owner.controller.signal.removeEventListener('abort', abort);
-      await rpc.close();
-      owner.close();
+      try { await rpc.close(); }
+      finally { owner.close(); }
     }
   }
 }

@@ -10,12 +10,14 @@ export function abortError(): Error {
 
 /** Request-scoped ownership. Control calls never wait behind the work queue. */
 export class LiveTurns {
+  private disposed = false;
   private turns = new Map<
     string,
-    { abort: () => void; steer: (text: string) => Promise<void> }
+    { abort: () => void; steer: (text: string) => Promise<void>; settled: Promise<void> }
   >();
 
   open(input: ExecutorRunInput, steer: (text: string) => Promise<void>) {
+    if (this.disposed) throw new Error('The provider is shutting down.');
     const id = input.requestId ?? randomUUID();
     if (id && this.turns.has(id))
       throw new Error('This request is already running.');
@@ -28,7 +30,9 @@ export class LiveTurns {
       timedOut = true;
       abort();
     }, input.timeoutMs ?? 120_000);
-    if (id) this.turns.set(id, { abort, steer });
+    let settle!: () => void;
+    const settled = new Promise<void>((resolve) => { settle = resolve; });
+    this.turns.set(id, { abort, steer, settled });
     return {
       controller,
       check: () => {
@@ -40,6 +44,7 @@ export class LiveTurns {
         input.signal?.removeEventListener('abort', abort);
         if (id) this.turns.delete(id);
         abort();
+        settle();
       },
     };
   }
@@ -63,8 +68,10 @@ export class LiveTurns {
     return true;
   }
 
-  dispose(): void {
-    for (const turn of this.turns.values()) turn.abort();
-    this.turns.clear();
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    const active = [...this.turns.values()];
+    for (const turn of active) turn.abort();
+    await Promise.all(active.map((turn) => turn.settled));
   }
 }
