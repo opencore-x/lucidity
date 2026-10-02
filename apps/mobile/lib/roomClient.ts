@@ -186,6 +186,7 @@ export interface RoomSnapshot {
 }
 
 export interface AskCallbacks {
+  onWorkspaces?: (snapshot: import('@lucidity/shared').WorkspaceSnapshot) => void;
   onAutomations?: (snapshot: AutomationSnapshot) => void;
   onQueueState?: (state: 'queued' | 'running', seq?: number) => void;
   onControl?: (result: { accepted: boolean; message?: string }) => void;
@@ -398,6 +399,7 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
       k === 'config' ||
       k === 'transcription' ||
       k === 'automations' ||
+      k === 'workspaces' ||
       k === 'incident' ||
       k === 'attention')
   ) {
@@ -1250,6 +1252,17 @@ export class LucidRoomClient {
     return this.automationRequest({ kind: 'automation', command });
   }
 
+  workspaces(command: import('@lucidity/shared').WorkspaceCommand): Promise<import('@lucidity/shared').WorkspaceSnapshot> {
+    return new Promise((resolve, reject) => {
+      this.enqueue({ kind: 'workspaces', command }, {
+        onDelta: () => {}, onDone: () => {}, onError: (message) => reject(new Error(message)),
+        onInterrupted: (message) => reject(new Error(message)),
+        onGaveUp: () => reject(new Error('Could not read workspaces. Reconnect and retry.')),
+        onWorkspaces: resolve,
+      }, CODE_FIRST_TOKEN_TIMEOUT);
+    });
+  }
+
   private automationRequest(request: {
     kind: string;
     [key: string]: unknown;
@@ -1706,6 +1719,8 @@ export class LucidRoomClient {
       cb.onRepos?.(resp.repos);
     } else if (resp.kind === 'prs') {
       cb.onPrs?.({ branch: resp.branch, prs: resp.prs, error: resp.error });
+    } else if (resp.kind === 'workspaces') {
+      cb.onWorkspaces?.(resp.snapshot);
     } else if (resp.kind === 'automations') {
       cb.onAutomations?.(resp.snapshot);
     } else if (resp.kind === 'config') {

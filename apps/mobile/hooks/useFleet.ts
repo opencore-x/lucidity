@@ -1,32 +1,32 @@
 import { sessionProvider } from '@lucidity/shared';
 import { interruptTurn } from '@/lib/chat-transcript';
 import { useComputerStore } from '@/stores/computerStore';
-import { useComputerDraftStore, restoreRejectedDraft } from '@/stores/computerDraftStore';
+import {
+  useComputerDraftStore,
+  restoreRejectedDraft,
+} from '@/stores/computerDraftStore';
 import { Alert, AppState } from 'react-native';
 import * as React from 'react';
 import { uuidv7 } from 'uuidv7';
-import type { FleetPlan, WorkerStatus } from '@lucidity/shared';
+import type {
+  WorkerStatus,
+  WorkerWorkspace,
+  WorkspaceSnapshot,
+} from '@lucidity/shared';
 import { getSharedRoomClient, type AskCallbacks } from '@/lib/roomClient';
-import { clampTitle } from '@/hooks/fleetLead';
+import { workerHistory } from '@/lib/workerHistory';
 import { healLanes } from '@/lib/fleetHeal';
 import { workingLogText } from '@/lib/workingLog';
 import { loadFleet, saveFleet } from '@/lib/fleetStore';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 
-/**
- * The workers running on one repo. Kept OUT of the giant useLucidAsk provider — it borrows the
- * shared room client and drives the `conduct` protocol itself.
- *
- * Lanes accumulate: each message at the board `spawn()`s another worker (a one-worker `conduct
- * run` that delivers its own PR), and `sendToWorker()` steers one you've drilled into. A worker's
- * frames arrive two ways — a spawn streams under `requestId === workerId` (subscribed here), a
- * steer under its own `code` turn's id — and both land in the same lane.
- */
-
 export type FleetPhase = 'idle' | 'running' | 'done' | 'error';
 
 export interface WorkerLane {
   workerId: string;
+  archived?: boolean;
+  registered?: boolean;
+  computerId?: string;
   /** The repo this worker runs on. Lanes for every repo share one fleet state, so the board and
    *  attention counts filter on this — without it a repo's cards leak onto every other repo. */
   repoId: string;
@@ -71,30 +71,36 @@ const INITIAL: FleetState = {
   workers: {},
 };
 
-function toolVerb(name: string): string {
-  return name === 'Read'
-    ? 'Reading a file…'
-    : name === 'Edit' || name === 'Write' || name === 'MultiEdit'
-      ? 'Editing…'
-      : name === 'Bash'
-        ? 'Running a command…'
-        : name === 'Grep' || name === 'Glob'
-          ? 'Searching…'
-          : `${name}…`;
-}
-function lastLine(s: string): string | undefined {
-  return s
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .pop();
+function workspaceLane(
+  worker: WorkerWorkspace,
+  current?: WorkerLane,
+): WorkerLane {
+  return {
+    ...current,
+    workerId: worker.workerId,
+    repoId: worker.repoId,
+    title: worker.title,
+    brief: worker.brief,
+    messages: current?.messages ?? [],
+    branch: worker.branch ?? current?.branch,
+    resume: worker.resume ?? current?.resume,
+    archived: worker.state === 'archived',
+    registered: true,
+    status:
+      worker.state === 'setup_failed'
+        ? 'failed'
+        : (current?.status ?? 'review'),
+    detail: worker.error,
+  };
 }
 
 export function useFleet() {
   const computerPresence = useComputerStore((s) => s.presence);
   const roomStatus = useComputerStore((s) => s.status);
   const [state, setState] = React.useState<FleetState>(INITIAL);
-  const submittedRef = React.useRef<Record<string, { requestId: string; messageId: string }>>({});
+  const submittedRef = React.useRef<
+    Record<string, { requestId: string; messageId: string }>
+  >({});
   const steeringRef = React.useRef(new Map<string, string>());
   const activeFollowups = React.useRef(new Set<string>());
   const stateRef = React.useRef(state);
@@ -141,256 +147,56 @@ export function useFleet() {
     .flatMap((lane) =>
       lane.messages
         .filter((message) => message.requestId)
-        .map((message) => `${message.requestId}:${message.state}`)
+        .map((message) => `${message.requestId}:${message.state}`),
     )
     .join('|');
   React.useEffect(() => {
-    if (hydratedRef.current) void saveFleet({ workers: stateRef.current.workers });
+    if (hydratedRef.current)
+      void saveFleet({ workers: stateRef.current.workers });
   }, [receiptKey]);
 
-  const patchWorker = React.useCallback((id: string, patch: Partial<WorkerLane>) => {
-    setState((s) =>
-      s.workers[id] ? { ...s, workers: { ...s.workers, [id]: { ...s.workers[id]!, ...patch } } } : s
-    );
-  }, []);
-
-  // The conductor owns the first reply; later queued turns have their own message IDs.
-  const patchSpawnReply = React.useCallback((id: string, fn: (m: AskMessage) => AskMessage) => {
-    setState((s) => {
-      const lane = s.workers[id];
-      if (!lane) return s;
-      const msgs = lane.messages;
-      let li = -1;
-      for (let i = 0; i < msgs.length; i++) {
-        if (msgs[i]!.role === 'lucid') {
-          li = i;
-          break;
-        }
-      }
-      if (li < 0) return s;
-      const next = msgs.slice();
-      next[li] = fn(next[li]!);
-      return { ...s, workers: { ...s.workers, [id]: { ...lane, messages: next } } };
-    });
-  }, []);
-
-  const appendDelta = React.useCallback((id: string, t: string, seq?: number) => {
-    setState((s) => {
-      const lane = s.workers[id];
-      if (!lane) return s;
-      const msgs = lane.messages;
-      let li = -1;
-      for (let i = 0; i < msgs.length; i++) {
-        if (msgs[i]!.role === 'lucid') {
-          li = i;
-          break;
-        }
-      }
-      if (li < 0) return s;
-      const next = msgs.slice();
-      const text = next[li]!.text + t;
-      next[li] = {
-        ...next[li]!,
-        text,
-        state: 'streaming',
-        note: undefined,
-        lastSeq: seq ?? next[li]!.lastSeq,
-      };
-      return {
-        ...s,
-        workers: {
-          ...s.workers,
-          [id]: { ...lane, messages: next, detail: lastLine(text)?.slice(0, 90) ?? lane.detail },
-        },
-      };
-    });
-  }, []);
-
-  // Frames for a worker's OWN stream (requestId === workerId): deltas append to its first lucid
-  // message, a tool anchors to it, the result carries the diff (both on the message, for the chat
-  // bubble, and on the lane, for the board card's "scoped only" check).
-  const autoWorkerCb = React.useCallback(
-    (id: string): AskCallbacks => ({
-      onSession: (sessionId, seq) => {
-        patchWorker(id, { resume: sessionId });
-        patchSpawnReply(id, (m) => ({ ...m, lastSeq: seq ?? m.lastSeq }));
-      },
-      onApproval: (approval, seq) =>
-        patchSpawnReply(id, (m) => ({
-          ...m,
-          lastSeq: seq ?? m.lastSeq,
-          state: 'streaming',
-          note: undefined,
-          approvals: [...(m.approvals ?? []).filter((a) => a.id !== approval.id), approval],
-        })),
-      onApprovalResolved: (approvalId, seq) =>
-        patchSpawnReply(id, (m) => ({
-          ...m,
-          lastSeq: seq ?? m.lastSeq,
-          approvals: m.approvals?.filter((a) => a.id !== approvalId),
-        })),
-      onDelta: (t, seq) => appendDelta(id, t, seq),
-      onToolCall: (name, phase, seq) => {
-        if (phase === 'start') {
-          patchSpawnReply(id, (m) => ({
-            ...m,
-            lastSeq: seq ?? m.lastSeq,
-            tools: [...(m.tools ?? []), { name, afterChars: m.text.length }],
-          }));
-          patchWorker(id, { detail: toolVerb(name) });
-        }
-      },
-      onCodeResult: (diff, branch, mode, movedFrom, seq) => {
-        patchWorker(id, { diff, branch });
-        patchSpawnReply(id, (m) => ({
-          ...m,
-          diff,
-          branch,
-          mode,
-          movedFrom,
-          lastSeq: seq ?? m.lastSeq,
-        }));
-      },
-      // A spawn IS the worker's first turn, so its `done` carries the session id every later
-      // steer has to resume from. Dropping it here left `resume` undefined until a steer of its
-      // own had finished, which meant the first thing you ever said to a worker was answered by
-      // a fresh session that had never seen the brief it had just finished coding. Silent, too:
-      // nothing was resumed, so the daemon had no failed resume to report as `freshStart`.
-      onDone: (_full, meta) => {
-        if (meta.sessionId) patchWorker(id, { resume: meta.sessionId });
-      },
-      onCancelled: () =>
-        patchSpawnReply(id, (m) => ({ ...m, state: 'cancelled', approvals: undefined })),
-      onError: () => {},
-    }),
-    [appendDelta, patchSpawnReply, patchWorker]
-  );
-
-  // Incremental: add ONE more worker to the running fleet WITHOUT resetting the others — fires a
-  // one-worker auto run that delivers its own PR. This is "keep telling Lucid what you want": each
-  // call spins up another agent in parallel. Because per-feature delivery makes workers fully
-  // independent, a spawn is just a run with a single-worker plan; the lanes accumulate here.
-  const spawn = React.useCallback(
-    (repoId: string, brief: string, title?: string): string | null => {
-      const draftAccount = useComputerDraftStore.getState().account;
-      const client = getSharedRoomClient();
-      if (!client) {
-        setState((s) => ({ ...s, phase: 'error', error: 'Not connected to Lucid.' }));
-        return null;
-      }
-      const available = client.availability('conduct');
-      if (!available.canSend) {
-        restoreRejectedDraft(`code:${repoId}`, { text: brief });
-        Alert.alert(available.title, available.detail);
-        return null;
-      }
-      const trimmed = brief.trim();
-      if (!trimmed) return null;
-      const workerId = uuidv7();
-      const briefMsgId = uuidv7();
-      const replyMsgId = uuidv7();
-      // The Lead names a worker when it routed one, but the FIRST worker on a board skips routing
-      // (nothing to route between) — so without clamping here, worker 1 wears its whole brief on
-      // the card while every worker after it gets a short name.
-      const laneTitle = clampTitle(title?.trim() || trimmed.split('\n')[0] || 'New task');
-      const singlePlan: FleetPlan = {
-        goal: laneTitle,
-        workers: [
-          {
-            workerId,
-            title: laneTitle,
-            brief: trimmed,
-            ownedPaths: [],
-            mergeOrder: Object.keys(stateRef.current.workers).length + 1,
-          },
-        ],
-      };
-      setState((s) => ({
-        ...s,
-        phase: 'running',
-        flow: 'auto',
-        repoId,
-        workers: {
-          ...s.workers,
-          [workerId]: {
-            workerId,
-            repoId,
-            title: laneTitle,
-            brief: trimmed,
-            status: 'working',
-            messages: [
-              { id: briefMsgId, role: 'user', text: trimmed },
-              { id: replyMsgId, role: 'lucid', text: '', state: 'streaming', requestId: workerId },
-            ],
-          },
-        },
-        result: undefined,
-      }));
-      const cb: AskCallbacks = {
-        onDelta: () => {},
-        onDone: () => {},
-        onError: (m) => {
-          if (activeFollowups.current.has(workerId)) return;
-          restoreRejectedDraft(`code:${repoId}`, { text: brief }, draftAccount);
-          patchWorker(workerId, { status: 'failed', detail: m });
-          patchSpawnReply(workerId, (msg) => ({ ...msg, state: 'error', note: m }));
-        },
-        onFleetPlan: (p) => {
-          for (const pw of p.workers)
-            client.subscribeWorker(pw.workerId, autoWorkerCb(pw.workerId));
-        },
-        onWorkerStatus: (wid, status, meta) => {
-          patchWorker(wid, {
-            status,
-            ...(meta.detail ? { detail: meta.detail } : {}),
-            ...(meta.diffStat ? { diffStat: meta.diffStat } : {}),
-          });
-          // The spawned worker's turn settles via status (it has no onDone) — close its streaming
-          // lucid bubble when it leaves 'working'.
-          if (status !== 'working' && !activeFollowups.current.has(wid)) {
-            patchSpawnReply(wid, (msg) =>
-              msg.state === 'cancelled'
-                ? msg
-                : { ...msg, state: status === 'failed' ? 'error' : 'done' }
-            );
-          }
-        },
-        onWorkerPr: (wid, meta) =>
-          patchWorker(wid, {
-            ...(meta.url ? { prUrl: meta.url } : {}),
-            ...(meta.error ? { prError: meta.error } : {}),
-          }),
-        // One worker delivered; others may still be running or yet to be added — never end the fleet.
-        onFleetDone: () => {},
-      };
-      // ephemeral: a quick incremental spawn shouldn't create a parent task on the board.
-      const id = client.conduct(repoId, 'run', trimmed, cb, singlePlan, undefined, true);
-      setState((s) => ({ ...s, conductTurnId: id }));
-      patchWorker(workerId, { conductId: id });
-      return workerId;
+  const patchWorker = React.useCallback(
+    (id: string, patch: Partial<WorkerLane>) => {
+      setState((s) =>
+        s.workers[id]
+          ? {
+              ...s,
+              workers: { ...s.workers, [id]: { ...s.workers[id]!, ...patch } },
+            }
+          : s,
+      );
     },
-    [autoWorkerCb, patchWorker, patchSpawnReply]
+    [],
   );
 
   // Replies are keyed by message ID, so queued follow-ups cannot receive the active
   // worker's output. These same callbacks recover each receipt after a phone restart.
   const workerTurnCallbacks = React.useCallback(
     (workerId: string, messageId: string): AskCallbacks => {
-      const patch = (fn: (message: AskMessage) => AskMessage, remove?: 'cancel' | 'steer') => {
+      const patch = (
+        fn: (message: AskMessage) => AskMessage,
+        remove?: 'cancel' | 'steer',
+      ) => {
         setState((previous) => {
           const lane = previous.workers[workerId];
           if (!lane) return previous;
           const at = lane.messages.findIndex((m) => m.id === messageId);
           if (at < 0) return previous;
-          const from = remove === 'cancel' && lane.messages[at - 1]?.role === 'user' ? at - 1 : at;
+          const from =
+            remove === 'cancel' && lane.messages[at - 1]?.role === 'user'
+              ? at - 1
+              : at;
           const messages = remove
             ? [...lane.messages.slice(0, from), ...lane.messages.slice(at + 1)]
             : lane.messages.map((m) => (m.id === messageId ? fn(m) : m));
-          const running = messages.findLast((m) => m.role === 'lucid' && m.state === 'streaming');
-          const waiting = messages.some((m) =>
-            ['sending', 'queued', 'interrupted'].includes(m.state ?? '')
+          const running = messages.findLast(
+            (m) => m.role === 'lucid' && m.state === 'streaming',
           );
-          const failed = messages.findLast((m) => m.role === 'lucid')?.state === 'error';
+          const waiting = messages.some((m) =>
+            ['sending', 'queued', 'interrupted'].includes(m.state ?? ''),
+          );
+          const failed =
+            messages.findLast((m) => m.role === 'lucid')?.state === 'error';
           return {
             ...previous,
             workers: {
@@ -400,7 +206,13 @@ export function useFleet() {
                 messages,
                 sending: !!running,
                 turnId: running?.requestId,
-                status: running ? 'working' : waiting ? 'queued' : failed ? 'failed' : 'review',
+                status: running
+                  ? 'working'
+                  : waiting
+                    ? 'queued'
+                    : failed
+                      ? 'failed'
+                      : 'review',
               },
             },
           };
@@ -444,13 +256,23 @@ export function useFleet() {
         },
         onCodeResult: (diff, branch, mode, movedFrom, seq) => {
           patchWorker(workerId, { diff, branch });
-          patch((m) => ({ ...m, diff, branch, mode, movedFrom, lastSeq: seq ?? m.lastSeq }));
+          patch((m) => ({
+            ...m,
+            diff,
+            branch,
+            mode,
+            movedFrom,
+            lastSeq: seq ?? m.lastSeq,
+          }));
         },
         onApproval: (approval, seq) =>
           patch((m) => ({
             ...m,
             lastSeq: seq ?? m.lastSeq,
-            approvals: [...(m.approvals ?? []).filter((a) => a.id !== approval.id), approval],
+            approvals: [
+              ...(m.approvals ?? []).filter((a) => a.id !== approval.id),
+              approval,
+            ],
           })),
         onApprovalResolved: (id, seq) =>
           patch((m) => ({
@@ -472,7 +294,10 @@ export function useFleet() {
         },
         onCancelled: (action) => {
           settled();
-          patch((m) => ({ ...m, state: 'cancelled', approvals: undefined }), action);
+          patch(
+            (m) => ({ ...m, state: 'cancelled', approvals: undefined }),
+            action,
+          );
         },
         onInterrupted: (note) => patch((m) => interruptTurn(m, note)),
         onGaveUp: () => {
@@ -485,24 +310,31 @@ export function useFleet() {
         },
       };
     },
-    [patchWorker]
+    [patchWorker],
   );
 
   const recoverWorkerTurns = React.useCallback(() => {
     const client = getSharedRoomClient();
     if (!client?.availability('pull').canSend) return;
     for (const [workerId, lane] of Object.entries(stateRef.current.workers)) {
+      if (
+        lane.computerId &&
+        lane.computerId !== useComputerStore.getState().presence?.computer?.id
+      )
+        continue;
       for (const message of lane.messages) {
         if (
           message.role !== 'lucid' ||
           !message.requestId ||
-          !['sending', 'queued', 'streaming', 'interrupted'].includes(message.state ?? '')
+          !['sending', 'queued', 'streaming', 'interrupted'].includes(
+            message.state ?? '',
+          )
         )
           continue;
         client.pull(
           message.requestId,
           message.lastSeq ?? 0,
-          workerTurnCallbacks(workerId, message.id)
+          workerTurnCallbacks(workerId, message.id),
         );
       }
     }
@@ -524,14 +356,30 @@ export function useFleet() {
       const client = getSharedRoomClient();
       const lane = stateRef.current.workers[workerId];
       if (!client || !lane || !prompt.trim()) return;
-      const available = client.availability('code', sessionProvider(lane.resume));
+      if (
+        lane.archived ||
+        (lane.computerId &&
+          lane.computerId !==
+            useComputerStore.getState().presence?.computer?.id)
+      ) {
+        restoreRejectedDraft(`worker:${workerId}`, { text: prompt });
+        Alert.alert(
+          'Worker unavailable',
+          'Restore this worker on its paired computer before continuing.',
+        );
+        return;
+      }
+      const available = client.availability(
+        'code',
+        sessionProvider(lane.resume),
+      );
       if (!available.canSend || !client.availability('turn-queue').canSend) {
         restoreRejectedDraft(`worker:${workerId}`, { text: prompt });
         Alert.alert(
           available.canSend ? 'Computer update required' : available.title,
           available.canSend
             ? 'Update Lucidity on your computer to queue messages.'
-            : available.detail
+            : available.detail,
         );
         return;
       }
@@ -540,13 +388,12 @@ export function useFleet() {
         (m) =>
           m.role === 'lucid' &&
           m.requestId &&
-          ['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? '')
+          ['sending', 'queued', 'streaming', 'interrupted'].includes(
+            m.state ?? '',
+          ),
       );
-      // A spawned worker's parent owns integration too. Wait for it before touching that worktree.
       const afterRequestId =
-        submittedRef.current[workerId]?.requestId ??
-        (previous?.requestId === workerId ? lane.conductId : previous?.requestId) ??
-        (!lane.resume ? lane.conductId : undefined);
+        submittedRef.current[workerId]?.requestId ?? previous?.requestId;
       const cb = workerTurnCallbacks(workerId, messageId);
       const draftAccount = useComputerDraftStore.getState().account;
       const requestId = client.code(
@@ -555,7 +402,11 @@ export function useFleet() {
         {
           ...cb,
           onError: (error) => {
-            restoreRejectedDraft(`worker:${workerId}`, { text: prompt }, draftAccount);
+            restoreRejectedDraft(
+              `worker:${workerId}`,
+              { text: prompt },
+              draftAccount,
+            );
             cb.onError(error);
           },
         },
@@ -564,7 +415,7 @@ export function useFleet() {
         undefined,
         undefined,
         workerId,
-        afterRequestId
+        afterRequestId,
       );
       submittedRef.current[workerId] = { requestId, messageId };
       setState((s) =>
@@ -577,56 +428,56 @@ export function useFleet() {
                   ...s.workers[workerId],
                   messages: [
                     ...s.workers[workerId].messages.map((m) =>
-                      m.id === resendId ? { ...m, resent: true } : m
+                      m.id === resendId ? { ...m, resent: true } : m,
                     ),
                     { id: uuidv7(), role: 'user', text: prompt },
-                    { id: messageId, role: 'lucid', text: '', state: 'sending', requestId },
+                    {
+                      id: messageId,
+                      role: 'lucid',
+                      text: '',
+                      state: 'sending',
+                      requestId,
+                    },
                   ],
                 },
               },
             }
-          : s
+          : s,
       );
     },
-    [workerTurnCallbacks]
+    [workerTurnCallbacks],
   );
 
   const dropQueued = React.useCallback(async (workerId: string, id: string) => {
     const message = stateRef.current.workers[workerId]?.messages.find(
-      (m) => m.id === id && m.state === 'queued'
+      (m) => m.id === id && m.state === 'queued',
     );
     const client = getSharedRoomClient();
     if (!client || !message?.requestId)
-      throw new Error('This message is no longer queued or your computer is disconnected.');
+      throw new Error(
+        'This message is no longer queued or your computer is disconnected.',
+      );
     await client.controlQueued(message.requestId, 'cancel');
   }, []);
 
-  /**
-   * Take a worker off the board — the undo behind a misrouted message, and the long-press
-   * "Delete Worker" on its card. Stops whatever it has in flight first, so a worker deleted
-   * mid-run doesn't keep coding on the Mac after it's gone from the board. Both ids matter: a
-   * steered worker is stopped by its chat turn, a spawned one only by the conduct turn that runs
-   * it. Its branch/worktree are left for the daemon to reclaim.
-   */
-  const removeWorker = React.useCallback((workerId: string) => {
-    activeFollowups.current.delete(workerId);
-    delete submittedRef.current[workerId];
-    const client = getSharedRoomClient();
-    const lane = stateRef.current.workers[workerId];
-    for (const message of lane?.messages ?? []) {
-      if (message.requestId && ['sending', 'queued'].includes(message.state ?? ''))
-        void client?.controlQueued(message.requestId, 'cancel').catch(() => {});
-    }
-    if (lane?.turnId) client?.stop(lane.turnId);
-    if (lane?.conductId) client?.stop(lane.conductId);
-    client?.unsubscribeWorker(workerId);
-    setState((s) => {
-      if (!s.workers[workerId]) return s;
-      const workers = { ...s.workers };
-      delete workers[workerId];
-      return { ...s, workers };
-    });
-  }, []);
+  const removeWorker = React.useCallback(
+    async (workerId: string) => {
+      const client = getSharedRoomClient();
+      const lane = stateRef.current.workers[workerId];
+      if (!client || !lane) return;
+      try {
+        await client.workspaces({
+          action: 'archive',
+          repoId: lane.repoId,
+          workerId,
+        });
+        patchWorker(workerId, { archived: true });
+      } catch (error) {
+        Alert.alert('Could not archive worker', (error as Error).message);
+      }
+    },
+    [patchWorker],
+  );
 
   /** Stop a worker's in-flight chat turn (design-first). Its onCancelled settles the lane. */
   const stopWorker = React.useCallback((workerId: string) => {
@@ -643,35 +494,220 @@ export function useFleet() {
     const id = stateRef.current.conductTurnId;
     if (!client || !id) return;
     client.stop(id);
-    setState((s) => ({ ...s, phase: s.phase === 'running' ? 'done' : s.phase }));
+    setState((s) => ({
+      ...s,
+      phase: s.phase === 'running' ? 'done' : s.phase,
+    }));
   }, []);
 
-  const steerQueued = React.useCallback(async (workerId: string, id: string) => {
-    if (steeringRef.current.has(workerId)) return;
-    const lane = stateRef.current.workers[workerId];
-    const message = lane?.messages.find((m) => m.id === id && m.state === 'queued');
+  const steerQueued = React.useCallback(
+    async (workerId: string, id: string) => {
+      if (steeringRef.current.has(workerId)) return;
+      const lane = stateRef.current.workers[workerId];
+      const message = lane?.messages.find(
+        (m) => m.id === id && m.state === 'queued',
+      );
+      const client = getSharedRoomClient();
+      const active = lane?.messages.findLast(
+        (m) => m.role === 'lucid' && m.state === 'streaming',
+      );
+      if (!client || !message?.requestId || !active?.requestId)
+        throw new Error('This worker has no running turn.');
+      steeringRef.current.set(workerId, id);
+      try {
+        await client.controlQueued(
+          message.requestId,
+          'steer',
+          active.requestId,
+        );
+      } finally {
+        steeringRef.current.delete(workerId);
+      }
+    },
+    [],
+  );
+
+  const creating = React.useRef(false);
+  const createWorker = React.useCallback(
+    async (repoId: string): Promise<string | null> => {
+      const client = getSharedRoomClient();
+      if (!client || creating.current) return null;
+      const availability = client.availability('workspaces');
+      if (!availability.canSend) {
+        Alert.alert(availability.title, availability.detail);
+        return null;
+      }
+      const workerId = uuidv7();
+      creating.current = true;
+      try {
+        const snapshot = await client.workspaces({
+          action: 'create',
+          repoId,
+          workerId,
+        });
+        const worker = snapshot.workers.find((w) => w.workerId === workerId)!;
+        const lane = {
+          ...workspaceLane(worker),
+          computerId: useComputerStore.getState().presence?.computer?.id,
+        };
+        stateRef.current = {
+          ...stateRef.current,
+          workers: { ...stateRef.current.workers, [workerId]: lane },
+        };
+        setState(stateRef.current);
+        return workerId;
+      } catch (error) {
+        Alert.alert('Could not create worker', (error as Error).message);
+        return null;
+      } finally {
+        creating.current = false;
+      }
+    },
+    [],
+  );
+
+  const restoreWorker = React.useCallback(
+    async (workerId: string) => {
+      const lane = stateRef.current.workers[workerId];
+      const client = getSharedRoomClient();
+      if (!lane || !client) return;
+      try {
+        await client.workspaces({
+          action: 'restore',
+          repoId: lane.repoId,
+          workerId,
+        });
+        patchWorker(workerId, { archived: false });
+      } catch (error) {
+        Alert.alert('Could not restore worker', (error as Error).message);
+      }
+    },
+    [patchWorker],
+  );
+
+  const refreshWorkers = React.useCallback(async () => {
     const client = getSharedRoomClient();
-    const active = lane?.messages.findLast((m) => m.role === 'lucid' && m.state === 'streaming');
-    if (!client || !message?.requestId || !active?.requestId)
-      throw new Error('This worker has no running turn.');
-    steeringRef.current.set(workerId, id);
+    if (!hydratedRef.current || !client?.availability('workspaces').canSend)
+      return;
+    const computerId = useComputerStore.getState().presence?.computer?.id;
     try {
-      await client.controlQueued(message.requestId, 'steer', active.requestId);
-    } finally {
-      steeringRef.current.delete(workerId);
+      for (const lane of Object.values(stateRef.current.workers)) {
+        if (
+          lane.registered ||
+          (lane.computerId && lane.computerId !== computerId)
+        )
+          continue;
+        await client.workspaces({
+          action: 'import',
+          repoId: lane.repoId,
+          workerId: lane.workerId,
+          title: lane.title.slice(0, 200),
+          brief: lane.brief,
+          legacy: {
+            messages: lane.messages.map((m) => ({ ...m })),
+            resume: lane.resume,
+          },
+        });
+        patchWorker(lane.workerId, { registered: true, computerId });
+      }
+      const snapshot = await client.workspaces({ action: 'list' });
+      setState((current) => {
+        const workers = { ...current.workers };
+        for (const worker of snapshot.workers)
+          workers[worker.workerId] = {
+            ...workspaceLane(worker, workers[worker.workerId]),
+            computerId,
+          };
+        return { ...current, workers, error: undefined };
+      });
+    } catch (error) {
+      setState((s) => ({ ...s, error: (error as Error).message }));
     }
-  }, []);
+  }, [patchWorker]);
+  React.useEffect(() => {
+    void refreshWorkers();
+  }, [computerPresence, roomStatus, hydrated, refreshWorkers]);
+
+  const loadWorker = React.useCallback(
+    async (workerId: string) => {
+      const client = getSharedRoomClient();
+      const lane = stateRef.current.workers[workerId];
+      if (!lane || !client?.availability('workspaces').canSend) return;
+      try {
+        let snapshot = await client.workspaces({
+          action: 'history',
+          repoId: lane.repoId,
+          workerId,
+        });
+        const complete: WorkspaceSnapshot = {
+          ...snapshot,
+          runs: [...(snapshot.runs ?? [])],
+        };
+        while (snapshot.nextBefore) {
+          snapshot = await client.workspaces({
+            action: 'history',
+            repoId: lane.repoId,
+            workerId,
+            before: snapshot.nextBefore,
+          });
+          complete.runs = [...(snapshot.runs ?? []), ...(complete.runs ?? [])];
+        }
+        setState((s) => {
+          const current = s.workers[workerId];
+          if (!current) return s;
+          const messages = workerHistory(complete, current.messages);
+          const running = messages.findLast(
+            (m) => m.role === 'lucid' && m.state === 'streaming',
+          );
+          const queued = messages.some((m) =>
+            ['queued', 'sending', 'interrupted'].includes(m.state ?? ''),
+          );
+          return {
+            ...s,
+            workers: {
+              ...s.workers,
+              [workerId]: {
+                ...workspaceLane(complete.workers[0]!, current),
+                messages,
+                sending: !!running,
+                turnId: running?.requestId,
+                status: running
+                  ? 'working'
+                  : queued
+                    ? 'queued'
+                    : complete.workers[0]?.state === 'setup_failed'
+                      ? 'failed'
+                      : 'review',
+              },
+            },
+          };
+        });
+      } catch (error) {
+        patchWorker(workerId, { detail: (error as Error).message });
+      }
+    },
+    [patchWorker],
+  );
 
   const reset = React.useCallback(() => {
     activeFollowups.current.clear();
     submittedRef.current = {};
     setState(INITIAL);
   }, []);
-
+  const computerId = computerPresence?.computer?.id;
+  const visible = Object.fromEntries(
+    Object.entries(state.workers).filter(
+      ([, lane]) => !lane.computerId || lane.computerId === computerId,
+    ),
+  );
   return {
-    state,
+    state: { ...state, workers: visible },
+    hydrated,
+    refreshWorkers,
+    createWorker,
+    restoreWorker,
+    loadWorker,
     dropQueued,
-    spawn,
     sendToWorker,
     steerQueued,
     removeWorker,

@@ -1,0 +1,106 @@
+import type { WorkspaceRun, WorkspaceSnapshot } from '@lucidity/shared';
+import type { AskMessage } from '@/hooks/useLucidAsk';
+import { workingLogText } from './workingLog';
+
+/** Rebuild a turn from the same sequenced events used for live delivery. */
+export function workerRunMessages(
+  run: WorkspaceRun,
+  cached: AskMessage[] = [],
+): AskMessage[] {
+  const at = cached.findIndex(
+    (m) => m.role === 'lucid' && m.requestId === run.requestId,
+  );
+  const previous = cached[at];
+  const question =
+    at > 0 && cached[at - 1]?.role === 'user' ? cached[at - 1] : undefined;
+  let message: AskMessage = {
+    id: previous?.id ?? `${run.requestId}:reply`,
+    role: 'lucid',
+    requestId: run.requestId,
+    text: '',
+    state: 'queued',
+  };
+  for (const frame of run.frames) {
+    const seq = typeof frame.seq === 'number' ? frame.seq : 0;
+    if (seq <= (message.lastSeq ?? 0)) continue;
+    message.lastSeq = seq;
+    if (frame.type === 'queue_state')
+      message.state = frame.state === 'running' ? 'streaming' : 'queued';
+    if (frame.type === 'delta' && typeof frame.text === 'string') {
+      message.text += frame.text;
+      message.state = 'streaming';
+    }
+    if (
+      frame.type === 'tool_call' &&
+      frame.phase === 'start' &&
+      typeof frame.name === 'string'
+    )
+      message.tools = [
+        ...(message.tools ?? []),
+        { name: frame.name, afterChars: message.text.length },
+      ];
+    if (
+      frame.type === 'approval_request' &&
+      typeof frame.id === 'string' &&
+      typeof frame.toolName === 'string'
+    )
+      message.approvals = [
+        ...(message.approvals ?? []),
+        { id: frame.id, requestId: run.requestId, toolName: frame.toolName },
+      ];
+    if (frame.type === 'approval_resolved')
+      message.approvals = message.approvals?.filter((a) => a.id !== frame.id);
+    if (frame.type === 'code_result') {
+      if (typeof frame.diff === 'string') message.diff = frame.diff;
+      if (typeof frame.branch === 'string') message.branch = frame.branch;
+      if (frame.mode === 'in-place' || frame.mode === 'worktree')
+        message.mode = frame.mode;
+    }
+    if (frame.type === 'done') {
+      const text = typeof frame.text === 'string' ? frame.text : message.text;
+      message.log = workingLogText(message.text, text);
+      message.text = text;
+      message.state = 'done';
+      message.approvals = undefined;
+    }
+    if (frame.type === 'error' || frame.type === 'cancelled') {
+      message.state = frame.type === 'error' ? 'error' : 'cancelled';
+      message.note =
+        typeof frame.message === 'string' ? frame.message : undefined;
+      message.approvals = undefined;
+    }
+  }
+  if (previous && (previous.lastSeq ?? 0) > (message.lastSeq ?? 0))
+    message = previous;
+  return [
+    question ?? { id: `${run.requestId}:user`, role: 'user', text: run.prompt },
+    message,
+  ];
+}
+
+export function workerHistory(
+  snapshot: WorkspaceSnapshot,
+  cached: AskMessage[],
+): AskMessage[] {
+  const runs = snapshot.runs ?? [];
+  const covered = new Set(runs.map((run) => run.requestId));
+  const legacy = (snapshot.legacyMessages ?? []) as AskMessage[];
+  const messages = legacy.filter(
+    (m, i) =>
+      !covered.has(m.requestId ?? '') &&
+      !(m.role === 'user' && covered.has(legacy[i + 1]?.requestId ?? '')),
+  );
+  messages.push(...runs.flatMap((run) => workerRunMessages(run, cached)));
+  const known = new Set(messages.map((m) => m.id));
+  for (let i = 0; i < cached.length; i++) {
+    const m = cached[i]!;
+    if (
+      known.has(m.id) ||
+      covered.has(m.requestId ?? '') ||
+      (m.role === 'user' && covered.has(cached[i + 1]?.requestId ?? ''))
+    )
+      continue;
+    messages.push(m);
+  }
+  return messages;
+}

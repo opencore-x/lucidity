@@ -36,7 +36,6 @@ import {
   DELIVERY_CHANNELS,
   type DaemonConfigView,
   type DaemonConfigPatch,
-  type WorkspaceMode,
 } from '@lucidity/shared';
 import { getSharedRoomClient } from '@/lib/roomClient';
 import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
@@ -50,8 +49,6 @@ const DANGER_RED = '#FF3B30';
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
-const WORKSPACE_FOOTER =
-  'Where Lucid codes in a repo you haven’t chosen for yet. Solo continues the work you left uncommitted on your computer, on the branch you have checked out, and leaves its changes uncommitted for you to review. Squad puts every task on its own worker, on its own branch, away from your files. Change any single repo from the menu under its name on the Code tab; sessions already open keep the workspace they started in.';
 
 /** A plain-language read on the model+effort duo's character — the "hint line" under each card,
  *  so the pairing (fast/shallow vs slow/deep) is legible without knowing the internals. It
@@ -165,8 +162,6 @@ function LucidDaemonScreen() {
 
   // The default workspace for a not-yet-chosen repo is a phone-local pref (#121), but it
   // belongs with the rest of the coding config, so it's surfaced here beside Coding model/effort.
-  const defaultWorkspaceMode = useEnvStore((s) => s.defaultWorkspaceMode);
-  const setDefaultWorkspaceMode = useEnvStore((s) => s.setDefaultWorkspaceMode);
 
   const [config, setConfig] = React.useState<DaemonConfigView | null>(null);
   const [draft, setDraft] = React.useState<RestartDraft | null>(null);
@@ -468,22 +463,12 @@ function LucidDaemonScreen() {
                 </Button>
               </Section>
             )}
-            <Section title="New repo workspace" footer={<Text>{WORKSPACE_FOOTER}</Text>}>
-              <Picker
-                selection={defaultWorkspaceMode}
-                onSelectionChange={(v) => setDefaultWorkspaceMode(v as WorkspaceMode)}
-                modifiers={[pickerStyle('segmented')]}>
-                <Text modifiers={[tag('worktree')]}>Squad</Text>
-                <Text modifiers={[tag('in-place')]}>Solo</Text>
-              </Picker>
-            </Section>
 
             <Section
               footer={
                 <Text>
-                  Reflect lets Lucid update its long-term memory after each briefing. Solo lets a
-                  coding turn run in your live checkout instead of spinning up a Fleet. Both apply
-                  live.
+                  Reflect lets Lucid update its memory after each briefing. Checkout access lets
+                  Main edit your existing files. Additional workers use separate worktrees.
                 </Text>
               }>
               <HStack>
