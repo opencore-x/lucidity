@@ -17,7 +17,7 @@ The runtime just turns data into prompts and runs them through an executor.
 
 **Executor seam** — the boundary between prompt assembly and the model engine:
 - `AgentExecutor`: buffered/streamed runs, active-turn correction, model discovery, and disposal.
-- `ClaudeAgentExecutor`: pinned Agent SDK 0.3.267 and its bundled runtime, with subscription
+- `ClaudeAgentExecutor`: pinned Agent SDK 0.3.287 and its bundled runtime, with subscription
   authentication, streaming input, cancellation, and tool permissions.
 - `CodexExecutor`: pinned Codex 0.153.4 App Server over local stdio, with ChatGPT login,
   generated protocol types, thread resume, steering, interruption, and scoped MCP tools.
