@@ -1339,12 +1339,10 @@ export class LucidRoomClient {
    *  late daemon event for it, so a stopped turn stays stopped even if the daemon frees up
    *  and replies minutes later. */
   stop(requestId: string): void {
-    const cb = this.pending.get(requestId);
-    if (!cb) return;
-    this.cancel(requestId); // fire the abort while the request is still pending
-    this.recorder.cancelled(requestId);
-    this.finish(requestId); // forget locally — don't wait on a `cancelled` echo
-    cb.onCancelled?.(); // settle the UI via the same path a real `cancelled` would take
+    if (!this.pending.has(requestId)) return;
+    // The provider still owns its writer until the daemon acknowledges cancellation.
+    // Keep replay subscribed so disconnecting during Stop cannot lose the outcome.
+    this.cancel(requestId);
   }
 
   private enqueue(body: Record<string, unknown>, cb: AskCallbacks, timeoutMs?: number, id = uuidv7()): string {
