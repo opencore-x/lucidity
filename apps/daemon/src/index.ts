@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { HealthAwareExecutor, ExecutionOwnership, OwnedExecutor } from '@lucidity/runtime';
 import { AgentControls } from './agentControls.js';
+import { WorkspaceRegistry } from './coding/workspaceRegistry.js';
 import { join } from 'node:path';
 import {
   ClaudeAgentExecutor,
@@ -239,6 +240,7 @@ async function main(): Promise<void> {
   }
 
   const turnLogs = new TurnLogStore();
+  const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config));
   turnLogs.prune();
   const automationStore = new AutomationStore(join(CONFIG_DIR, 'automations'));
   const designer = createDeckDesigner({
@@ -438,6 +440,7 @@ async function main(): Promise<void> {
     vault,
     signal: roomController.signal,
     turnLogs,
+    workspaces,
     attention,
     // The same lane queue the scheduler and local chat use, so a phone turn can't run a second
     // `claude` on a session that a briefing (or another device) already has open.
@@ -449,6 +452,7 @@ async function main(): Promise<void> {
       config.repos.length || config.repoRoots.length
         ? (req, ctx) =>
             runCodeTurn(req, {
+              prepareWorkspace: (request) => workspaces.prepare(request),
               repos: listAllowlist(config),
               executor,
               mcp: codingMcp,

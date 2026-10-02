@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { uuidv7 } from 'uuidv7';
+import { RuntimeStore } from '../runtimeStore.js';
+import { WorkspaceRegistry } from './workspaceRegistry.js';
+import { sessionWorktreePath } from './worktree.js';
+
+const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'lucid-workspaces-'));
+  const remote = join(root, 'remote'), repo = join(root, 'repo'), base = join(root, 'workers');
+  mkdirSync(remote);
+  git(remote, 'init', '-q', '-b', 'main');
+  git(remote, 'config', 'user.name', 'test'); git(remote, 'config', 'user.email', 'test@example.com');
+  writeFileSync(join(remote, 'README'), 'base');
+  git(remote, 'add', '.'); git(remote, 'commit', '-qm', 'initial');
+  git(root, 'clone', remote, repo);
+  const store = new RuntimeStore(join(root, 'runtime.sqlite'));
+  const repos = () => [{ id: 'repo', path: repo }];
+  const registry = new WorkspaceRegistry(store, repos, base);
+  return { root, remote, repo, base, store, registry, repos,
+    close: () => { store.close(); rmSync(root, { recursive: true, force: true }); } };
+}
+
+test('new workers fetch the remote base without changing a dirty feature checkout', async () => {
+  const f = fixture();
+  try {
+    git(f.repo, 'checkout', '-qb', 'local-feature');
+    writeFileSync(join(f.repo, 'dirty.txt'), 'local changes');
+    writeFileSync(join(f.remote, 'new.txt'), 'remote update');
+    git(f.remote, 'add', '.'); git(f.remote, 'commit', '-qm', 'remote update');
+    const id = uuidv7();
+    const worker = await f.registry.create('repo', id, 'Delhi');
+    assert.equal(worker.baseRef, 'origin/main');
+    assert.equal(worker.baseSha, git(f.remote, 'rev-parse', 'HEAD'));
+    assert.equal(git(f.repo, 'branch', '--show-current'), 'local-feature');
+    assert.equal(readFileSync(join(f.repo, 'dirty.txt'), 'utf8'), 'local changes');
+    const path = sessionWorktreePath('repo', f.base, id);
+    assert.equal(readFileSync(join(path, 'new.txt'), 'utf8'), 'remote update');
+    writeFileSync(join(path, 'unfinished'), 'keep');
+    assert.equal((await f.registry.create('repo', id)).workerId, id);
+    assert.equal(readFileSync(join(path, 'unfinished'), 'utf8'), 'keep');
+  } finally { f.close(); }
+});
+
+test('archive and restart preserve worker files, history, and restoration', async () => {
+  const f = fixture();
+  try {
+    const id = uuidv7();
+    await f.registry.create('repo', id);
+    const path = sessionWorktreePath('repo', f.base, id);
+    writeFileSync(join(path, 'draft'), 'unfinished');
+    await f.registry.command({ action: 'archive', repoId: 'repo', workerId: id });
+    const restarted = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal(restarted.list()[0]?.state, 'archived');
+    assert.equal(readFileSync(join(path, 'draft'), 'utf8'), 'unfinished');
+    await assert.rejects(restarted.prepare({ id: uuidv7(), repoId: 'repo', workerId: id, prompt: 'work' }), /Restore/);
+    await restarted.command({ action: 'restore', repoId: 'repo', workerId: id });
+    assert.equal(restarted.list()[0]?.state, 'ready');
+    assert.equal(readFileSync(join(path, 'draft'), 'utf8'), 'unfinished');
+  } finally { f.close(); }
+});
+
+test('legacy import is idempotent and keeps the phone transcript and provider binding', async () => {
+  const f = fixture();
+  try {
+    const id = uuidv7();
+    const command = { action: 'import' as const, repoId: 'repo', workerId: id, title: 'Existing feature',
+      legacy: { resume: 'native-session', messages: [{ id: 'old-message', role: 'lucid' as const, text: 'Earlier result' }] } };
+    await f.registry.command(command);
+    await f.registry.command(command);
+    const snapshot = await f.registry.command({ action: 'history', repoId: 'repo', workerId: id });
+    assert.equal(snapshot.workers.length, 1);
+    assert.equal(snapshot.workers[0]?.resume, 'native-session');
+    assert.equal(snapshot.legacyMessages?.[0]?.text, 'Earlier result');
+  } finally { f.close(); }
+});
+
+test('an unavailable remote fails creation without silently using local HEAD', async () => {
+  const f = fixture();
+  try {
+    git(f.repo, 'remote', 'set-url', 'origin', join(f.root, 'missing'));
+    const id = uuidv7();
+    await assert.rejects(f.registry.create('repo', id));
+    assert.equal(f.registry.list()[0]?.state, 'setup_failed');
+    git(f.repo, 'remote', 'set-url', 'origin', f.remote);
+    await f.registry.create('repo', id);
+    assert.equal(f.registry.list().length, 1);
+    assert.equal(f.registry.list()[0]?.state, 'ready');
+  } finally { f.close(); }
+});
