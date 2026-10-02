@@ -39,13 +39,7 @@ export class WorkspaceRegistry {
     if (!request.workerId || request.handoff) return request.resume;
     const worker = this.store.get<SavedWorker>('workers', request.workerId);
     if (!worker || worker.repoId !== request.repoId) return request.resume;
-    const runs = this.store.commands(worker.conversationId);
-    for (const run of runs.reverse()) {
-      const frame = [...run.state.frames].reverse().find((f) => typeof f.sessionId === 'string');
-      if (typeof frame?.sessionId === 'string')
-        return request.provider && sessionProvider(frame.sessionId) !== request.provider ? undefined : frame.sessionId;
-    }
-    const resume = worker.resume ?? request.resume;
+    const resume = this.store.latestSession(worker.conversationId) ?? worker.resume ?? request.resume;
     return request.provider && sessionProvider(resume) !== request.provider ? undefined : resume;
   }
 
@@ -132,8 +126,7 @@ export class WorkspaceRegistry {
       const worker = this.store.get<SavedWorker>('workers', workerId);
       if (!worker || worker.repoId !== repoId) throw new Error('This worker is not registered in this repository.');
       if (action === 'history') {
-        const all = this.store.commands(worker.conversationId);
-        const page = all.filter((r) => !command.before || r.request.id < command.before).slice(-10);
+        const page = this.store.commands(worker.conversationId, { before: command.before, limit: 10 });
         const frames = page.flatMap((r) => r.state.frames);
         const resume = [...frames].reverse().find((f) => typeof f.sessionId === 'string')?.sessionId;
         return { workers: [{ ...this.public(worker), ...(typeof resume === 'string' ? { resume } : {}) }],
@@ -142,7 +135,7 @@ export class WorkspaceRegistry {
           ...(page.length === 10 ? { nextBefore: page[0]!.request.id } : {}) };
       }
       if (action === 'archive') {
-        if (this.store.commands(worker.conversationId).some((r) => !r.state.terminated))
+        if (this.store.unfinished(worker.conversationId))
           throw new Error('Stop this worker and its queued messages before archiving it.');
         this.save({ ...worker, state: 'archived' });
       } else if (action === 'restore') {
