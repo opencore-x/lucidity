@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
@@ -112,4 +112,22 @@ test('the old single-worktree conversation becomes a worker at its original prov
     assert.equal(workspace.path, original.path);
     assert.equal(readFileSync(join(workspace.path, 'unfinished'), 'utf8'), 'keep');
   } finally { f.close(); }
+});
+
+
+test('retrying failed setup retains its fetched base even when the remote advances', async () => {
+  const f = fixture();
+  try {
+    mkdirSync(f.base); chmodSync(f.base, 0o500);
+    const id = uuidv7();
+    await assert.rejects(f.registry.create('repo', id));
+    const pinned = f.registry.list()[0]!.baseSha;
+    assert.equal(pinned, git(f.remote, 'rev-parse', 'HEAD'));
+    writeFileSync(join(f.remote, 'later'), 'next change');
+    git(f.remote, 'add', '.'); git(f.remote, 'commit', '-qm', 'advance');
+    chmodSync(f.base, 0o700);
+    const worker = await f.registry.create('repo', id);
+    assert.equal(worker.baseSha, pinned);
+    assert.equal(existsSync(join(sessionWorktreePath('repo', f.base, id), 'later')), false);
+  } finally { chmodSync(f.base, 0o700); f.close(); }
 });
