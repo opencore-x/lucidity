@@ -396,11 +396,13 @@ test('a freshStart done is recorded as a session reset', async () => {
   client.close();
 });
 
-test('the stop button records a cancelled turn', async () => {
+test('Stop waits for the daemon to release the writer before recording cancellation', async () => {
   const { client, socket } = await makeClient();
   socket().open();
   const id = client.ask('hi', NOOP);
   client.stop(id);
+  assert.notEqual(turn(client, id)!.state, 'cancelled');
+  socket().message({ type: 'cancelled', requestId: id, seq: 1 });
   assert.equal(turn(client, id)!.state, 'cancelled');
   client.close();
 });
@@ -1063,6 +1065,8 @@ test('planning uses an isolated request and ignores late planning output after S
   assert.equal(payload.resume, undefined);
   assert.equal(payload.queue, undefined);
   client.stop(id);
+  assert.equal(stopped, false);
+  socket().message({ type: 'cancelled', requestId: id, seq: 1 });
   assert.ok(stopped);
   socket().message({ type: 'done', requestId: id, text: '{}', purpose: 'day-plan' });
   assert.equal(done, false);
