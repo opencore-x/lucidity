@@ -70,3 +70,15 @@ test('imported legacy history remains alongside subsequent durable runs', () => 
   assert.equal(messages[2]?.state, 'error');
   assert.equal(messages[2]?.note, 'Model unavailable');
 });
+
+
+test('a replayed handoff stays before its turn and does not switch providers again', async () => {
+  const { pendingSwitch } = await import('./providerHandoff');
+  const run = { requestId: 'switched', prompt: 'continue', terminated: true,
+    handoff: { from: 'codex' as const, to: 'claude' as const }, frames: [{ seq: 1, type: 'done', text: 'Continued' }] };
+  const cached = [{ id: 'pending', role: 'notice' as const, text: 'switch', handoff: run.handoff }, ...workerRunMessages(run).slice(1)];
+  const messages = workerHistory({ workers: [], runs: [run] }, cached);
+  assert.equal(messages.length, 3);
+  assert.equal(messages[0]?.role, 'notice');
+  assert.equal(pendingSwitch(messages), undefined);
+});

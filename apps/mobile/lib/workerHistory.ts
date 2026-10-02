@@ -1,5 +1,6 @@
 import type { WorkspaceRun, WorkspaceSnapshot } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
+import { PROVIDER_NAMES } from './providerHandoff';
 import { workingLogText } from './workingLog';
 
 /** Rebuild a turn from the same sequenced events used for live delivery. */
@@ -74,6 +75,7 @@ export function workerRunMessages(
   if (previous && (previous.lastSeq ?? 0) > (message.lastSeq ?? 0))
     message = previous;
   return [
+    ...(run.handoff ? [{ id: `${run.requestId}:handoff`, role: 'notice' as const, text: `Continuing with ${PROVIDER_NAMES[run.handoff.to]}.`, handoff: run.handoff }] : []),
     question ?? { id: `${run.requestId}:user`, role: 'user', text: run.prompt },
     message,
   ];
@@ -95,7 +97,8 @@ export function workerHistory(
   const known = new Set(messages.map((m) => m.id));
   for (let i = 0; i < cached.length; i++) {
     const m = cached[i]!;
-    if (
+    const nextRequest = m.role === 'notice' && m.handoff ? cached.slice(i + 1).find((next) => next.requestId)?.requestId : undefined;
+    if ((nextRequest && covered.has(nextRequest)) ||
       known.has(m.id) ||
       covered.has(m.requestId ?? '') ||
       (m.role === 'user' && covered.has(cached[i + 1]?.requestId ?? ''))

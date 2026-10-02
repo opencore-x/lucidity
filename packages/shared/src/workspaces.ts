@@ -29,6 +29,7 @@ export type WorkspaceCommand = z.infer<typeof WorkspaceCommandSchema>;
 
 export const WorkspaceRunSchema = z.object({
   requestId: z.string(), prompt: z.string(),
+  handoff: z.object({ from: z.enum(['claude', 'codex']), to: z.enum(['claude', 'codex']) }).optional(),
   frames: z.array(z.record(z.string(), z.unknown())),
   terminated: z.boolean(),
 });
