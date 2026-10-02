@@ -120,7 +120,7 @@ test('seq continues across a daemon restart (a fresh store re-seeds from disk)',
   }
 });
 
-test('byte cap stops persisting deltas but always keeps the terminal', () => {
+test('diagnostic export byte cap never creates gaps in durable replay', () => {
   // Tiny cap so the second delta is over it. The final `done` must still land.
   const { store, cleanup } = tmpStore({ maxBytes: 40 });
   try {
@@ -144,7 +144,7 @@ test('byte cap stops persisting deltas but always keeps the terminal', () => {
     store.append(rid(4), { type: 'done', requestId: rid(4), text: 'final' });
 
     const seqs = store.read(rid(4)).frames.map((f) => f.seq);
-    assert.ok(!seqs.includes(2), 'the over-cap delta was not written to disk');
+    assert.ok(seqs.includes(2), 'the over-cap delta remains durably replayable');
     assert.ok(seqs.includes(3), 'the terminal was written despite the cap');
     assert.equal(store.read(rid(4)).terminated, true);
   } finally {
@@ -176,8 +176,8 @@ test('read skips a torn/partial line without throwing', () => {
     const state = store.read(rid(5));
     assert.equal(state.frames.length, 1);
     assert.equal(state.maxSeq, 1);
-    // Appending after a torn tail still works and continues the seq.
-    writeFileSync(join(dir, `${rid(5)}.jsonl`), `${good1}\n${good2}\n`, 'utf8');
+    // Continue the imported turn through the ledger; the old source remains untouched.
+    store.append(rid(5), JSON.parse(good2));
     assert.equal(store.read(rid(5)).frames.length, 2);
   } finally {
     cleanup();
@@ -196,6 +196,7 @@ test('prune deletes logs older than maxAge and keeps fresh ones', () => {
     utimesSync(oldPath, oldSec, oldSec);
     store.prune(24 * 60 * 60 * 1000);
     assert.equal(existsSync(oldPath), false, 'stale log pruned');
+    assert.equal(store.read(rid(6)).frames.at(-1)?.text, 'old', 'conversation survives export retention');
     assert.equal(
       existsSync(join(dir, `${rid(7)}.jsonl`)),
       true,

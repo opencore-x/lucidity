@@ -94,6 +94,18 @@ test('cancel waits for the running owner to release before publishing its termin
   assert.deepEqual(sent, [{ type: 'cancelled', requestId: rid(984) }]);
 });
 
+test('failed durable admission never starts provider work', async () => {
+  const store = tmpStore();
+  store.close();
+  const { deps, sent } = harness({}, store);
+  deps.recordAcceptance = true;
+  let starts = 0;
+  deps.codeHandler = async () => { starts++; };
+  await dispatchRequest(JSON.stringify({ id: rid(986), kind: 'code', repoId: 'repo', prompt: 'work', stream: true }), deps);
+  assert.equal(starts, 0);
+  assert.match((sent[0] as { message: string }).message, /Cannot accept this request safely/);
+});
+
 async function* streamOf(
   events: ExecutorStreamEvent[],
 ): AsyncIterable<ExecutorStreamEvent> {
@@ -499,32 +511,17 @@ test('pull for a turn with no log → a "no longer available" error', async () =
   ]);
 });
 
-test('pull for an open turn with no live run settles it with a synthesized terminal', async () => {
+test('pull only observes an open log; startup recovery owns uncertain outcomes', async () => {
   const store = tmpStore();
   const target = rid(42);
   store.append(target, { type: 'delta', requestId: target, text: 'partial' });
-  // inFlight is empty → the run died (daemon restarted mid-turn).
   const { deps, sent } = harness({}, store);
-  await dispatchRequest(
-    JSON.stringify({
-      id: rid(43),
-      kind: 'pull',
-      targetId: target,
-      sinceSeq: 0,
-    }),
-    deps,
-  );
-  assert.deepEqual(sent, [
-    { type: 'delta', requestId: target, text: 'partial', seq: 1 },
-    {
-      type: 'error',
-      requestId: target,
-      message: 'Lucid restarted before finishing this turn.',
-      seq: 2,
-    },
-  ]);
-  // The synthesized terminal is persisted, so a repeat pull is idempotent.
+  await dispatchRequest(JSON.stringify({ id: rid(43), kind: 'pull', targetId: target, sinceSeq: 0 }), deps);
+  assert.deepEqual(sent, [{ type: 'delta', requestId: target, text: 'partial', seq: 1 }]);
+  assert.equal(store.read(target).terminated, false);
+  store.reconcile(() => false);
   assert.equal(store.read(target).terminated, true);
+  assert.equal(store.read(target).frames.at(-1)?.code, 'interrupted_unknown');
 });
 
 test('pull for an open turn that is still in-flight replays without a terminal', async () => {

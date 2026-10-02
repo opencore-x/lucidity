@@ -2,8 +2,6 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
-  renameSync,
-  writeFileSync,
   statSync,
   unlinkSync,
 } from 'node:fs';
@@ -43,6 +41,8 @@ export class DurableTurnQueue {
     },
   ) {
     mkdirSync(deps.dir, { recursive: true, mode: 0o700 });
+    for (const entry of deps.logs.runtime.list<Entry>('queue'))
+      this.entries.set(entry.request.id, entry);
     for (const name of readdirSync(deps.dir)
       .filter((name) => name.endsWith('.json'))
       .sort()) {
@@ -56,6 +56,11 @@ export class DurableTurnQueue {
         unlinkSync(join(deps.dir, name));
         continue;
       }
+      if (this.entries.has(entry.request.id)) continue;
+      this.deps.logs.runtime.set('queue', entry.request.id, entry);
+      this.entries.set(entry.request.id, entry);
+    }
+    for (const entry of this.entries.values()) {
       const parsed = HarnessRequestSchema.parse(entry.request);
       if (parsed.kind !== 'ask' && parsed.kind !== 'code')
         throw new Error('Invalid queued turn');
@@ -104,12 +109,7 @@ export class DurableTurnQueue {
   }
 
   private save(entry: Entry): void {
-    const path = join(this.deps.dir, `${entry.request.id}.json`);
-    writeFileSync(`${path}.tmp`, JSON.stringify(entry), {
-      mode: 0o600,
-      flush: true,
-    });
-    renameSync(`${path}.tmp`, path);
+    this.deps.logs.runtime.set('queue', entry.request.id, entry);
     this.entries.set(entry.request.id, entry);
   }
   private publish(id: string, event: Record<string, unknown>): void {
@@ -199,13 +199,9 @@ export class DurableTurnQueue {
         );
     }
     const entry: Entry = { request, state: 'queued' };
-    this.save(entry);
-    try {
-      this.publish(request.id, { type: 'queue_state', state: 'queued' });
-    } catch (error) {
-      this.save({ ...entry, state: 'failed' });
-      throw error;
-    }
+    const accepted = this.deps.logs.runtime.accept(request, entry);
+    this.entries.set(request.id, entry);
+    for (const frame of accepted.frames) this.deps.sendRaw(frame);
     this.wake();
   }
 
