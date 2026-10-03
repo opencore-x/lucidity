@@ -1330,3 +1330,5 @@ which client verifies a token does not exclude an already cached old signing key
 selected publishable key after authentication. Its RSA-signed regression test
 warms both caches, expires the legacy window, and verifies rejection of old
 Bearer tokens and cookies. Keep that check when removing cutover support.
+
+**EAS Android speech builds can fail looking for `android-37`.** The Parakeet module hard-coded compile SDK 37 although the Expo app and cloud image use SDK 36. Let `expo-module-gradle-plugin` inherit the app's SDK version. The pinned speech AAR contributes only JNI binaries, so it does not require the upstream Kotlin facade's compile SDK.

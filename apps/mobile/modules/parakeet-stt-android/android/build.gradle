@@ -8,7 +8,6 @@ version = '0.1.0'
 
 android {
   namespace "my.lucidity.parakeet"
-  compileSdkVersion 37
   defaultConfig {
     consumerProguardFiles "consumer-rules.pro"
     versionCode 1
