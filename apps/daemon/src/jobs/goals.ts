@@ -15,6 +15,7 @@ import {
   type GoalAnalysis,
 } from '@lucidity/shared';
 import type { GoalNotes } from '../goals/notes.js';
+import { goalAssessmentInput } from '../goals/assessment.js';
 import type { JobResult } from './runner.js';
 
 const DiscoverySchema = z.object({
@@ -227,18 +228,16 @@ export async function runGoalTracking(
           outputSchema: z.toJSONSchema(GoalAnalysisSchema, {
             target: 'draft-7',
           }),
-          systemPrompt: `${DATA_RULE} Quietly review progress toward the goal, using only the supplied dated evidence and current linked sources. Distinguish activity from progress. Reopened work is not finished. Missing checks, sources or an offline computer do not mean inactivity. Never invent a percentage. Write a short, specific summary and next step. For weekly, monthly and yearly periods reflect on that period, including uncertainty. Return links: [] because discovery is already complete. Offer help only when work needs attention and a useful text draft would unblock it; do not nag about work waiting on someone else. Help is ONLY drafting text for review, with a short title, exact instruction and source IDs. No publishing, sending, changing tasks, or executing code. Private note text is unavailable in this analysis; you may propose a draft using a linked note. The app requests approval before the executor reads it. Write the instruction as the actual drafting task, with no extra permission request or commentary about unavailable text. Put source IDs only in the references array, never UUIDs or storage paths in the title, summary or instruction. Otherwise help: null.`,
-          userPrompt: JSON.stringify({
-            goal: detail.goal,
-            period,
-            sources,
-            notes: links
-              .filter((link) => link.kind === 'note')
-              .map(({ kind, id }) => ({ kind, id })),
-            evidence: context.evidence,
-            priorChecks: detail.checks.slice(0, 14),
-            complete: context.complete,
-          }),
+          systemPrompt: `${DATA_RULE} Quietly review progress toward the goal, using only the supplied dated evidence and current linked sources. Distinguish activity from progress. Reopened work is not finished. Missing checks, sources or an offline computer do not mean inactivity. Never invent a percentage. Source descriptions are excerpts; coverage counts disclose omitted sources, evidence and history. Do not treat omitted context as inactivity or claim the supplied sample is a complete review. Write a short, specific summary and next step. For weekly, monthly and yearly periods reflect on that period, including uncertainty. Return links: [] because discovery is already complete. Offer help only when work needs attention and a useful text draft would unblock it; do not nag about work waiting on someone else. Help is ONLY drafting text for review, with a short title, exact instruction and source IDs. No publishing, sending, changing tasks, or executing code. Private note text is unavailable in this analysis; you may propose a draft using a linked note. The app requests approval before the executor reads it. Write the instruction as the actual drafting task, with no extra permission request or commentary about unavailable text. Put source IDs only in the references array, never UUIDs or storage paths in the title, summary or instruction. Otherwise help: null.`,
+          userPrompt: JSON.stringify(
+            goalAssessmentInput({
+              detail,
+              period,
+              sources,
+              evidence: context.evidence,
+              complete: context.complete,
+            }),
+          ),
         });
         costUsd += result.costUsd ?? 0;
         const analysis = parseReply(GoalAnalysisSchema, result.text);
@@ -256,10 +255,9 @@ export async function runGoalTracking(
             cadence: period.cadence,
             summary: analysis.summary,
             help,
-            notesAvailable:
-              noteLinks.every((link) =>
-                local.notes.some((note) => note.id === link.id),
-              ),
+            notesAvailable: noteLinks.every((link) =>
+              local.notes.some((note) => note.id === link.id),
+            ),
             noteObservations: local.notes
               .filter((note) => noteLinks.some((link) => link.id === note.id))
               .map((note) => ({ id: note.id, at: note.updatedAt })),
