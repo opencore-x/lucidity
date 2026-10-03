@@ -4,7 +4,7 @@ import {
   type AgentExecutor,
   type WeeklyReviewStats,
 } from '@lucidity/runtime';
-import type { Task, User } from '@lucidity/shared';
+import type { GoalsSnapshot, Task, User } from '@lucidity/shared';
 import type { DaemonConfig } from '../config.js';
 import type { Deliverer } from '../delivery/index.js';
 import { createVault } from '../vault.js';
@@ -23,10 +23,11 @@ export async function runWeeklyReview(
   deliverer: Deliverer,
 ): Promise<JobResult> {
   const api = createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey });
-  const [tasks, stats, user] = await Promise.all([
+  const [tasks, stats, user, goals] = await Promise.all([
     api.request<Task[]>('/api/tasks/week'),
     api.request<WeeklyReviewStats>('/api/tasks/stats'),
     api.request<User>('/api/users/me'),
+    api.request<GoalsSnapshot>('/api/goals').catch(() => null),
   ]);
 
   const vault = createVault(config.vaultPath);
@@ -47,7 +48,7 @@ export async function runWeeklyReview(
   });
   const result = await executor.run({
     systemPrompt,
-    userPrompt,
+    userPrompt: userPrompt + (goals ? '\n\nActive goals and dated observations (missing checks are not inactivity):\n' + JSON.stringify(goals.goals.filter((item) => item.goal.status === 'active').map(({ goal, checks }) => ({ goal, checks: checks.slice(0, 8) }))) : ''),
     model: config.codeModel,
     effort: config.codeEffort,
   });
