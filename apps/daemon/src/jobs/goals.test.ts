@@ -298,7 +298,12 @@ test('cancelling while the model runs aborts it and does not save a draft', asyn
   };
   // Keep one handle alive while the production poll is unref'ed.
   const keepAlive = setTimeout(() => {}, 1000);
-  await runGoalTracking({ ...f, executor, cancellationPollMs: 2 });
+  await runGoalTracking({
+    ...f,
+    executor,
+    signal: new AbortController().signal,
+    cancellationPollMs: 2,
+  });
   clearTimeout(keepAlive);
   assert.ok(!f.calls.some((call) => call.body?.markdown));
 });

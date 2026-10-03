@@ -287,7 +287,13 @@ async function main(): Promise<void> {
         else if (job.id === 'builtin:weekly-review')
           result = await runWeeklyReview(config, bounded, deliverer);
         else if (job.id === 'builtin:goals')
-          result = await runGoalTracking({ api: createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }), executor: bounded, notes: createGoalNotes(config.notesPath), signal });
+          // Goals composes this run's signal with each draft's cancellation signal.
+          result = await runGoalTracking({
+            api: createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
+            executor,
+            notes: createGoalNotes(config.notesPath),
+            signal,
+          });
         else if (job.id === 'builtin:extraction')
           result = await runExtraction(config, bounded);
         else if (job.id === 'builtin:voice-review')
