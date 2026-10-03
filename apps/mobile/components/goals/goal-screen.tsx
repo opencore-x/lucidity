@@ -30,6 +30,7 @@ import { tasksApi } from '@/api/tasks';
 import { useSheetStore } from '@/stores/sheetStore';
 import { FONTS } from '@/lib/fonts';
 import { monthTimeframe, goalDurationLabel } from '@/lib/goals';
+import { goalDiscussion } from '@/lib/goalDiscussion';
 import { GoalEditor } from './goal-editor';
 
 async function findNote(id: string) {
@@ -537,18 +538,8 @@ function ExistingGoalScreen({ id, initialSection }: { id: string; initialSection
                 label="Discuss with Lucid"
                 secondary
                 onPress={() => {
-                  lucid.ask(
-                    `Let’s discuss my goal “${detail.goal.title}” for ${check.start} to ${check.end}. What moved it forward, and what should I focus on next?`,
-                    {
-                      context: JSON.stringify({
-                        goal: detail.goal,
-                        review: check,
-                        links: detail.links,
-                        instruction:
-                          'Discuss this evidence. This is not approval to execute a proposal.',
-                      }),
-                    }
-                  );
+                  const discussion = goalDiscussion(detail.goal, check, detail.links);
+                  lucid.ask(discussion.prompt, { context: discussion.context });
                   router.push('/ask-lucid');
                 }}
               />
