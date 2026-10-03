@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { verifyClientMcp } from './client-mcp-npm.mjs';
@@ -17,6 +17,7 @@ const spec = published
   ? `${manifest.name}@${manifest.version}`
   : resolve(args.find((arg) => !arg.startsWith('--')) ?? join(root, `dist/npm/opencorelabs-lucidity-${manifest.version}.tgz`));
 const consumer = realpathSync(mkdtempSync(join(tmpdir(), 'lucidity-npm-smoke-')));
+let cache = join(consumer, '.npm-cache');
 const npm = process.env.npm_execpath;
 if (!npm?.endsWith('npm-cli.js')) throw new Error('Run this script with npm run verify:npm.');
 
@@ -25,7 +26,7 @@ async function publishedMetadata() {
   // publish can therefore precede public metadata by several minutes.
   for (let attempt = 0; ; attempt++) {
     try {
-      return JSON.parse(execFileSync(process.execPath, [npm, 'view', spec, '--json', '--registry=https://registry.npmjs.org/', '--cache', join(consumer, '.npm-cache'), '--prefer-online', '--fetch-retries=0', '--fetch-timeout=15000'], {
+      return JSON.parse(execFileSync(process.execPath, [npm, 'view', spec, '--json', '--registry=https://registry.npmjs.org/', '--cache', cache, '--prefer-online', '--fetch-retries=0', '--fetch-timeout=15000'], {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
       }));
@@ -40,6 +41,17 @@ async function publishedMetadata() {
 }
 
 try {
+  if (process.env.LUCIDITY_NPM_VERIFY_CACHE) {
+    const requested = resolve(process.env.LUCIDITY_NPM_VERIFY_CACHE);
+    let existing = requested;
+    while (!existsSync(existing)) existing = dirname(existing);
+    // Resolve existing ancestors too, so a symlink cannot hide a disposable cache.
+    cache = join(realpathSync(existing), relative(existing, requested));
+    const fromConsumer = relative(consumer, cache);
+    if (!fromConsumer || (!isAbsolute(fromConsumer) && fromConsumer !== '..' && !fromConsumer.startsWith(`..${sep}`))) {
+      throw new Error('LUCIDITY_NPM_VERIFY_CACHE must be outside the temporary installation.');
+    }
+  }
   if (published) {
     const metadata = await publishedMetadata();
     const expected = JSON.parse(readFileSync(join(root, 'dist/npm/pack-report.json'), 'utf8'));
@@ -48,7 +60,7 @@ try {
     assert.equal(metadata.dist.integrity, expected.integrity, 'Published archive must match the verified local archive');
     console.log(`Registry verified: ${metadata.name}@${metadata.version}; archive integrity matches.`);
   }
-  const registryOptions = ['--registry=https://registry.npmjs.org/', '--cache', join(consumer, '.npm-cache'), '--prefer-online'];
+  const registryOptions = ['--registry=https://registry.npmjs.org/', '--cache', cache, '--prefer-online'];
   execFileSync(process.execPath, [npm, 'install', ...(local ? [] : ['--global']), '--prefix', consumer, spec, ...registryOptions, '--ignore-scripts', '--package-lock=false', '--no-audit', '--no-fund'], { stdio: 'inherit' });
   const modules = join(consumer, !local && process.platform !== 'win32' ? 'lib/node_modules' : 'node_modules');
   const bin = local ? join(modules, '.bin') : process.platform === 'win32' ? consumer : join(consumer, 'bin');
