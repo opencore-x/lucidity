@@ -109,6 +109,39 @@ class FakeCodex implements CodexConnection {
   }
 }
 
+test('Codex keeps request ownership until connection teardown finishes', async () => {
+  const connection = new FakeCodex();
+  let release!: () => void;
+  const teardown = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let closing!: () => void;
+  const closed = new Promise<void>((resolve) => {
+    closing = resolve;
+  });
+  connection.close = async () => {
+    closing();
+    await teardown;
+    connection.events.end();
+  };
+  const executor = new CodexExecutor({ connect: () => connection });
+  let finished = false;
+  const run = (async () => {
+    for await (const event of executor.runStream({
+      requestId: 'owned',
+      userPrompt: 'test',
+    })) {
+      if (event.type === 'delta') await executor.steer('owned', 'finish');
+    }
+    finished = true;
+  })();
+  await closed;
+  assert.equal(finished, false);
+  release();
+  await run;
+  assert.equal(finished, true);
+});
+
 test('Codex resumes the requested thread, steers the expected turn, and uses the final answer', async () => {
   const connection = new FakeCodex();
   const executor = new CodexExecutor({ connect: () => connection });
@@ -755,15 +788,167 @@ test('a cancelled Codex clear cannot replace the current session', async () => {
 
 test('structured interpretation sends a per-turn schema with reasoning effort', async () => {
   const connection = new FakeCodex();
-  const schema = { type: 'object', properties: { title: { type: 'string' } }, required: ['title'], additionalProperties: false };
+  const schema = {
+    type: 'object',
+    properties: { title: { type: 'string' } },
+    required: ['title'],
+    additionalProperties: false,
+  };
   const executor = new CodexExecutor({ connect: () => connection });
-  const stream = executor.runStream({ requestId: 'schema-test', userPrompt: 'Plan my day', noTools: true, outputSchema: schema, effort: 'high' });
+  const stream = executor.runStream({
+    requestId: 'schema-test',
+    userPrompt: 'Plan my day',
+    noTools: true,
+    outputSchema: schema,
+    effort: 'high',
+  });
   for await (const event of stream) {
     if (event.type === 'delta') {
-      assert.deepEqual(connection.calls.find((call) => call.method === 'turn/start')?.params.outputSchema, schema);
-      assert.equal(connection.calls.find((call) => call.method === 'turn/start')?.params.effort, 'high');
+      assert.deepEqual(
+        connection.calls.find((call) => call.method === 'turn/start')?.params
+          .outputSchema,
+        schema,
+      );
+      assert.equal(
+        connection.calls.find((call) => call.method === 'turn/start')?.params
+          .effort,
+        'high',
+      );
       break;
     }
   }
   assert.ok(connection.closed);
+});
+
+class RetainedCodex extends FakeCodex {
+  setIdle(idle: boolean) {
+    if (idle) this.events.discardPending();
+  }
+  async request<T>(method: string, params: any): Promise<T> {
+    const result = await super.request<T>(method, params);
+    if (method === 'turn/start') {
+      this.events.push({
+        method: 'item/completed',
+        params: {
+          threadId: 'thread',
+          turnId: 'turn',
+          item: {
+            type: 'agentMessage',
+            phase: 'final_answer',
+            text: 'complete',
+          },
+        },
+      });
+      this.events.push({
+        method: 'turn/completed',
+        params: {
+          threadId: 'thread',
+          turn: { id: 'turn', status: 'completed' },
+        },
+      });
+    }
+    return result;
+  }
+}
+test('Codex keeps a completed native thread on one initialized connection across turns', async () => {
+  const connections: RetainedCodex[] = [];
+  const executor = new CodexExecutor({
+    connect: () => {
+      const rpc = new RetainedCodex();
+      connections.push(rpc);
+      return rpc;
+    },
+  });
+  try {
+    const first = await executor.run({
+      userPrompt: 'first',
+      cwd: '/fixture',
+      permissionMode: 'plan',
+    });
+    const next = await executor.run({
+      userPrompt: 'next',
+      cwd: '/fixture',
+      permissionMode: 'plan',
+      resume: first.sessionId,
+    });
+    assert.equal(next.text, 'complete');
+    assert.equal(connections.length, 1);
+    const methods = connections[0]!.calls.map((call) => call.method);
+    assert.equal(methods.filter((method) => method === 'initialize').length, 1);
+    assert.equal(
+      methods.filter((method) => method === 'thread/start').length,
+      1,
+    );
+    assert.equal(
+      methods.filter((method) => method === 'thread/resume').length,
+      0,
+    );
+    assert.equal(methods.filter((method) => method === 'turn/start').length, 2);
+    assert.equal(connections[0]!.closed, false);
+  } finally {
+    await executor.dispose();
+  }
+  assert.equal(connections[0]!.closed, true);
+});
+test('Codex disposes retained permissions before resuming with a different tool scope', async () => {
+  const connections: RetainedCodex[] = [];
+  const executor = new CodexExecutor({
+    connect: () => {
+      if (connections.length) assert.equal(connections.at(-1)!.closed, true);
+      const rpc = new RetainedCodex();
+      connections.push(rpc);
+      return rpc;
+    },
+  });
+  try {
+    const first = await executor.run({
+      userPrompt: 'write',
+      cwd: '/fixture',
+      permissionMode: 'auto',
+    });
+    await executor.run({
+      userPrompt: 'read',
+      cwd: '/fixture',
+      permissionMode: 'plan',
+      resume: first.sessionId,
+    });
+    assert.equal(connections.length, 2);
+    const resumed = connections[1]!.calls.find(
+      (call) => call.method === 'thread/resume',
+    );
+    assert.equal(resumed?.params.threadId, 'thread');
+    assert.equal(resumed?.params.sandbox, 'read-only');
+  } finally {
+    await executor.dispose();
+  }
+});
+test('cancelling a retained Codex conversation closes it before the next resume', async () => {
+  const connections: RetainedCodex[] = [];
+  const executor = new CodexExecutor({
+    connect: () => {
+      const rpc = new RetainedCodex();
+      connections.push(rpc);
+      return rpc;
+    },
+  });
+  try {
+    const first = await executor.run({ userPrompt: 'first' });
+    const abort = new AbortController();
+    await assert.rejects(
+      async () => {
+        for await (const event of executor.runStream({
+          userPrompt: 'cancel',
+          resume: first.sessionId,
+          signal: abort.signal,
+        }))
+          if (event.type === 'delta') abort.abort();
+      },
+      { name: 'AbortError' },
+    );
+    assert.equal(connections[0]!.closed, true);
+    await executor.run({ userPrompt: 'resume', resume: first.sessionId });
+    assert.equal(connections.length, 2);
+  } finally {
+    await executor.dispose();
+  }
 });

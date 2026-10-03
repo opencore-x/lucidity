@@ -9,23 +9,12 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { TURNS_DIR } from './config.js';
+import { RuntimeStore } from './runtimeStore.js';
 
 /**
- * Durable per-turn write-ahead log (WAL) so a dropped reply can be pulled back by the
- * phone instead of being lost. Each streamed turn gets one append-only file
- * `~/.lucidity/turns/<requestId>.jsonl`; every outgoing daemon→phone stream frame is
- * appended (with a monotonic `seq`) BEFORE it goes on the socket, so a frame produced
- * while the socket is down — or while the phone is away — survives on disk. The phone
- * recovers by sending a `pull` request; the daemon replays `readState().frames` after
- * the phone's `sinceSeq`.
- *
- * The daemon OWNS `seq` here (starting at 1, per requestId). This is the linchpin of the
- * whole recovery scheme: the same `seq` must appear on the live-forwarded frame, the
- * server's replay-on-rejoin, and a daemon pull, so the phone can de-dup across all three.
- * The relay forwards frames verbatim (it no longer stamps `seq`).
- *
- * Never throws — a logging or disk error must not take a turn down; it just makes that
- * turn unrecoverable (the live frame still goes out). Mirrors `runlog.ts`.
+ * SQLite owns command receipts and ordered run events. JSONL files remain bounded
+ * diagnostic exports and are imported once when opening an older installation.
+ * A storage failure rejects admission or propagates to the execution owner.
  */
 
 /** A logged frame: the exact wire frame plus its daemon-authored `seq`. */
@@ -114,59 +103,13 @@ function appendLine(path: string, line: string): boolean {
   }
 }
 
-/**
- * One turn's log. Owns the per-requestId `seq` counter (a shared handle, NOT a closure
- * local, so a concurrent `cancel`'s terminal frame gets the next `seq` on the same
- * counter). Seeds itself from any existing file so seq keeps climbing across a daemon
- * restart (a re-created handle resumes from the file's `maxSeq`).
- */
-export class TurnLog {
-  private readonly path: string;
-  private readonly maxBytes: number;
-  private nextSeq: number;
-  private bytes: number;
-  private terminatedFlag: boolean;
-
-  constructor(requestId: string, dir: string, maxBytes = MAX_TURN_LOG_BYTES) {
-    this.path = join(dir, `${requestId}.jsonl`);
-    this.maxBytes = maxBytes;
-    const st = scanTurnFile(this.path);
-    this.nextSeq = st.maxSeq + 1;
-    this.bytes = st.bytes;
-    this.terminatedFlag = st.terminated;
-  }
-
-  get terminated(): boolean {
-    return this.terminatedFlag;
-  }
-
-  /** Stamp the next `seq`, append the frame (unless a droppable delta past the byte cap),
-   *  and return the stamped frame to put on the wire. */
-  write(event: Record<string, unknown>): TurnFrame {
-    const seq = this.nextSeq++;
-    const frame: TurnFrame = { ...event, seq };
-    const type = typeof event.type === 'string' ? event.type : '';
-    const droppable = type === 'delta' && this.bytes >= this.maxBytes;
-    if (!droppable) {
-      const line = JSON.stringify(frame) + '\n';
-      if (appendLine(this.path, line))
-        this.bytes += Buffer.byteLength(line, 'utf8');
-    }
-    if (isTerminalType(type)) this.terminatedFlag = true;
-    return frame;
-  }
-}
-
-/**
- * All turn logs for this daemon. Keeps an in-memory {@link TurnLog} per in-flight turn
- * (the live seq counter), dropped once the turn terminates — the file lives on for 24h.
- * The file is the source of truth for replay ({@link read}).
- */
+/** Compatibility reader/exporter around the transactional local runtime ledger. */
 export class TurnLogStore {
   private readonly dir: string;
   private readonly clock: () => number;
   private readonly maxBytes: number;
-  private readonly logs = new Map<string, TurnLog>();
+  private readonly exportBytes = new Map<string, number>();
+  readonly runtime: RuntimeStore;
 
   queueDirectory(): string {
     return join(this.dir, 'queue');
@@ -178,6 +121,7 @@ export class TurnLogStore {
     this.dir = opts.dir ?? TURNS_DIR;
     this.clock = opts.now ?? Date.now;
     this.maxBytes = opts.maxBytes ?? MAX_TURN_LOG_BYTES;
+    this.runtime = new RuntimeStore(join(this.dir, 'runtime.sqlite'));
     try {
       mkdirSync(this.dir, { recursive: true });
     } catch {
@@ -187,23 +131,36 @@ export class TurnLogStore {
 
   /** Log + stamp one outgoing stream frame; returns the stamped frame to send. */
   append(requestId: string, event: Record<string, unknown>): TurnFrame {
-    let log = this.logs.get(requestId);
-    if (!log) {
-      log = new TurnLog(requestId, this.dir, this.maxBytes);
-      this.logs.set(requestId, log);
+    if (!this.runtime.status(requestId).exists) this.read(requestId);
+    const before = this.runtime.status(requestId);
+    const frame = this.runtime.append(requestId, event);
+    if (before.terminated) return frame;
+    // Bounded diagnostic exports are optional; a failed export never loses the SQLite event.
+    const path = join(this.dir, `${requestId}.jsonl`);
+    const bytes = this.exportBytes.get(requestId) ?? (existsSync(path) ? statSync(path).size : 0);
+    if (event.type !== 'delta' || bytes < this.maxBytes) {
+      const line = JSON.stringify(frame) + '\n';
+      if (appendLine(path, line)) this.exportBytes.set(requestId, bytes + Buffer.byteLength(line));
     }
-    const frame = log.write(event);
-    if (log.terminated) this.logs.delete(requestId); // free memory; file persists
+    if (TERMINAL_TYPES.has(String(event.type))) this.exportBytes.delete(requestId);
     return frame;
   }
 
-  /** The durable state of a turn, read from disk — for serving a `pull`. */
   read(requestId: string): TurnState {
-    const { exists, frames, maxSeq, terminated } = scanTurnFile(
-      join(this.dir, `${requestId}.jsonl`),
-    );
-    return { exists, frames, maxSeq, terminated };
+    const state = this.runtime.read(requestId);
+    if (state.exists) return state;
+    this.runtime.importLog(requestId, scanTurnFile(join(this.dir, `${requestId}.jsonl`)));
+    return this.runtime.read(requestId);
   }
+
+  /** Startup recovery is independent of whether a phone asks to replay a turn. */
+  reconcile(owns: (id: string) => boolean): void {
+    for (const name of readdirSync(this.dir))
+      if (name.endsWith('.jsonl')) this.read(name.slice(0, -6));
+    this.runtime.reconcile(owns);
+  }
+
+  close(): void { this.runtime.close(); }
 
   /** Delete turn logs whose file hasn't been touched in `maxAgeMs`. Never throws. */
   prune(maxAgeMs: number = TURN_LOG_MAX_AGE_MS): void {

@@ -17,6 +17,19 @@ import type { FlightRecorderStore } from './flightRecorder';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
 
+test('workspace creation is a metadata request and never starts a conductor or code turn', async (t) => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const pending = client.workspaces({ action: 'create', repoId: 'repo', workerId: '01900000-0000-7000-8000-000000000099' });
+  const sent = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(sent.kind, 'workspaces');
+  assert.equal(sent.command.action, 'create');
+  socket().message({ requestId: sent.id, kind: 'workspaces', snapshot: { workers: [] } });
+  assert.deepEqual(await pending, { workers: [] });
+  assert.equal(socket().sent.some((raw) => ['conduct', 'code'].includes(JSON.parse(raw).kind)), false);
+});
+
 test('audio requests deliver validated transcripts and preserve errors without running Ask', async (t) => {
   const { client, socket } = await makeClient();
   t.after(() => client.close());
@@ -167,6 +180,7 @@ const presence = (socket: FakeSocket, daemonConnected: boolean) =>
       protocol: 1,
       features: [
         'turn-queue',
+        'workspaces',
         'project-plan',
         'day-plan',
         'queue-control',
@@ -382,13 +396,33 @@ test('a freshStart done is recorded as a session reset', async () => {
   client.close();
 });
 
-test('the stop button records a cancelled turn', async () => {
+test('Stop waits for the daemon to release the writer before recording cancellation', async () => {
   const { client, socket } = await makeClient();
   socket().open();
   const id = client.ask('hi', NOOP);
   client.stop(id);
+  assert.notEqual(turn(client, id)!.state, 'cancelled');
+  socket().message({ type: 'cancelled', requestId: id, seq: 1 });
   assert.equal(turn(client, id)!.state, 'cancelled');
   client.close();
+});
+
+test('terminal callbacks carry the durable cursor for history reconciliation', async (t) => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const seen: unknown[] = [];
+  const callbacks: AskCallbacks = {
+    ...NOOP,
+    onDone: (text, meta) => seen.push(['done', text, meta.seq]),
+    onError: (message, seq) => seen.push(['error', message, seq]),
+    onCancelled: (_, seq) => seen.push(['cancelled', seq]),
+  };
+  for (const type of ['done', 'error', 'cancelled']) {
+    const requestId = client.ask('hi', callbacks);
+    socket().message({ type, requestId, seq: 8, text: 'answer', message: 'failed' });
+  }
+  assert.deepEqual(seen, [['done', 'answer', 8], ['error', 'failed', 8], ['cancelled', 8]]);
 });
 
 test('the ledger persists to the injected store on background', async () => {
@@ -1049,7 +1083,29 @@ test('planning uses an isolated request and ignores late planning output after S
   assert.equal(payload.resume, undefined);
   assert.equal(payload.queue, undefined);
   client.stop(id);
+  assert.equal(stopped, false);
+  socket().message({ type: 'cancelled', requestId: id, seq: 1 });
   assert.ok(stopped);
   socket().message({ type: 'done', requestId: id, text: '{}', purpose: 'day-plan' });
   assert.equal(done, false);
+});
+
+test('pull preserves a durable execution error instead of replacing it with a delivery failure', async (t) => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  presence(socket(), true);
+  const errors: unknown[] = [];
+  const callbacks: AskCallbacks = {
+    ...NOOP,
+    onInterrupted: () => {},
+    onGaveUp: () => assert.fail('Stored terminal errors are not missing history'),
+    onError: (...args) => errors.push(args),
+  };
+  const id = client.ask('change a file', callbacks);
+  client.pull(id, 0, callbacks);
+  socket().message({ type: 'error', requestId: id, seq: 3, code: 'interrupted_unknown', message: 'Review its work before continuing.' });
+  assert.deepEqual(errors, [['Review its work before continuing.', 3, 'interrupted_unknown']]);
+  assert.equal(turn(client, id)!.state, 'error');
+  assert.equal(socket().sent.filter((raw) => JSON.parse(raw).kind === 'ask').length, 1);
 });

@@ -1,7 +1,7 @@
 # Codex App Server protocol
 
-Generated from the pinned `@openai/codex` **0.153.4** runtime (OpenAI Codex,
-Apache-2.0). Source: https://github.com/openai/codex/tree/rust-v0.153.4
+Generated from the pinned `@openai/codex` **0.160.0** runtime (OpenAI Codex,
+Apache-2.0). Source: https://github.com/openai/codex/tree/rust-v0.160.0
 
 Run `node scripts/generate-codex-protocol.mjs` from `packages/runtime` after
 installing dependencies. The script keeps the adapter's transitive type subset

@@ -52,12 +52,17 @@ export function accountCacheFile(
 ): boolean {
   const globalFiles = [
     'lucid-sessions.json',
+    'lucid-fleet.json',
+    'lucid-chat-owner.json',
     'lucid-flight-recorder.json',
     'lucid-journal-queue.json',
   ];
   if (globalFiles.some((file) => name === file || name === file + '.tmp'))
     return true;
   for (const prefix of [
+    'lucid-sessions-',
+    'lucid-fleet-',
+    'lucid-flight-recorder-',
     'card-studio-',
     'github-contributions-',
     'automations-',

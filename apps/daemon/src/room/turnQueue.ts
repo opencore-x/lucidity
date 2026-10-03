@@ -2,8 +2,6 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
-  renameSync,
-  writeFileSync,
   statSync,
   unlinkSync,
 } from 'node:fs';
@@ -18,6 +16,7 @@ type Entry = {
   state: 'queued' | 'running' | 'steering' | 'done' | 'failed' | 'skipped';
   action?: 'cancel' | 'steer';
   resume?: string;
+  failure?: { message: string; code?: string };
 };
 export function turnLane(req: Request): string {
   return req.kind === 'ask'
@@ -43,6 +42,8 @@ export class DurableTurnQueue {
     },
   ) {
     mkdirSync(deps.dir, { recursive: true, mode: 0o700 });
+    for (const entry of deps.logs.runtime.list<Entry>('queue'))
+      this.entries.set(entry.request.id, entry);
     for (const name of readdirSync(deps.dir)
       .filter((name) => name.endsWith('.json'))
       .sort()) {
@@ -56,6 +57,11 @@ export class DurableTurnQueue {
         unlinkSync(join(deps.dir, name));
         continue;
       }
+      if (this.entries.has(entry.request.id)) continue;
+      this.deps.logs.runtime.set('queue', entry.request.id, entry);
+      this.entries.set(entry.request.id, entry);
+    }
+    for (const entry of this.entries.values()) {
       const parsed = HarnessRequestSchema.parse(entry.request);
       if (parsed.kind !== 'ask' && parsed.kind !== 'code')
         throw new Error('Invalid queued turn');
@@ -72,7 +78,8 @@ export class DurableTurnQueue {
         } else {
           this.fail(
             entry,
-            'Lucid restarted during this turn. It was not run again. Review the result before resending.',
+            'Lucid restarted during this turn. It was not run again. Review its work before continuing.',
+            'interrupted_unknown',
           );
         }
       } else if (entry.state === 'skipped' && !terminal) {
@@ -83,8 +90,8 @@ export class DurableTurnQueue {
       } else if (entry.state === 'failed' && !terminal) {
         this.publish(parsed.id, {
           type: 'error',
-          message:
-            'This queued turn could not finish. Review it before resending.',
+          ...(entry.failure ?? { message:
+            'This queued turn could not finish. Review it before resending.' }),
         });
       }
     }
@@ -104,12 +111,7 @@ export class DurableTurnQueue {
   }
 
   private save(entry: Entry): void {
-    const path = join(this.deps.dir, `${entry.request.id}.json`);
-    writeFileSync(`${path}.tmp`, JSON.stringify(entry), {
-      mode: 0o600,
-      flush: true,
-    });
-    renameSync(`${path}.tmp`, path);
+    this.deps.logs.runtime.set('queue', entry.request.id, entry);
     this.entries.set(entry.request.id, entry);
   }
   private publish(id: string, event: Record<string, unknown>): void {
@@ -137,10 +139,11 @@ export class DurableTurnQueue {
       .find((frame) => typeof frame.sessionId === 'string')?.sessionId;
     return typeof value === 'string' ? value : undefined;
   }
-  private fail(entry: Entry, message: string): void {
-    this.save({ ...entry, state: 'failed' });
+  private fail(entry: Entry, message: string, code?: string): void {
+    const failure = { message, ...(code ? { code } : {}) };
+    this.save({ ...entry, state: 'failed', failure });
     if (!this.deps.logs.read(entry.request.id).terminated)
-      this.publish(entry.request.id, { type: 'error', message });
+      this.publish(entry.request.id, { type: 'error', ...failure });
     this.wake();
   }
   owns(id: string): boolean {
@@ -199,13 +202,9 @@ export class DurableTurnQueue {
         );
     }
     const entry: Entry = { request, state: 'queued' };
-    this.save(entry);
-    try {
-      this.publish(request.id, { type: 'queue_state', state: 'queued' });
-    } catch (error) {
-      this.save({ ...entry, state: 'failed' });
-      throw error;
-    }
+    const accepted = this.deps.logs.runtime.accept(request, entry);
+    this.entries.set(request.id, entry);
+    for (const frame of accepted.frames) this.deps.sendRaw(frame);
     this.wake();
   }
 
@@ -254,11 +253,11 @@ export class DurableTurnQueue {
     return { ready: true, resume };
   }
   wake(): void {
-    if (this.stopped || this.pumping) return;
+    if (this.stopped || this.pumping || !this.deps.logs.runtime.writable) return;
     this.pumping = true;
     queueMicrotask(() => {
       this.pumping = false;
-      if (this.stopped) return;
+      if (this.stopped || !this.deps.logs.runtime.writable) return;
       const occupied = new Set<string>();
       for (const [id, entry] of this.entries) {
         const lane = turnLane(entry.request);
@@ -276,7 +275,7 @@ export class DurableTurnQueue {
         void this.deps.lanes
           .run(turnLane(entry.request), async () => {
             const current = this.entries.get(id)!;
-            if (this.stopped || current.state !== 'queued') return;
+            if (this.stopped || !this.deps.logs.runtime.writable || current.state !== 'queued') return;
             const previous = this.predecessor(current);
             if (!previous.ready) return;
             this.save({ ...current, state: 'running' });
@@ -299,9 +298,9 @@ export class DurableTurnQueue {
                 'The turn ended before completion. Review it before resending.',
               );
           })
-          .catch((error) =>
-            this.fail(this.entries.get(id)!, String(error.message)),
-          )
+          .catch((error) => {
+            if (this.deps.logs.runtime.writable) this.fail(this.entries.get(id)!, String(error.message));
+          })
           .finally(() => {
             this.scheduled.delete(id);
             this.wake();

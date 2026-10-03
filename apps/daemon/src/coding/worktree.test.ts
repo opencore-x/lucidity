@@ -88,16 +88,20 @@ test("session continuity: a resumed turn sees the prior turn's committed file at
   }
 });
 
-test('fresh session resets the worktree to HEAD even if a prior session left commits', async () => {
+test('fresh provider session preserves existing workspace commits and dirty files', async () => {
   const repo = initRepo();
   const baseDir = tmpBase();
   try {
     const t1 = await ensureWorkspace(repo, 'osm', { fresh: true, baseDir });
     await turn(t1, 'stale', () => writeFileSync(join(t1.path, 'stale.txt'), 'old session\n'));
 
+    writeFileSync(join(t1.path, 'draft.txt'), 'unfinished');
+    const head = git(t1.path, ['rev-parse', 'HEAD']);
     const t2 = await ensureWorkspace(repo, 'osm', { fresh: true, baseDir });
-    assert.equal(t2.path, t1.path, 'same stable path');
-    assert.ok(!existsSync(join(t2.path, 'stale.txt')), 'fresh session reset to HEAD, no stale file');
+    assert.equal(t2.path, t1.path);
+    assert.equal(git(t2.path, ['rev-parse', 'HEAD']), head);
+    assert.equal(readFileSync(join(t2.path, 'draft.txt'), 'utf8'), 'unfinished');
+    assert.ok(existsSync(join(t2.path, 'stale.txt')));
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(baseDir, { recursive: true, force: true });
@@ -422,4 +426,18 @@ test('repoWebUrl reads the origin remote, and is undefined without one', async (
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
+});
+
+test('a removed legacy worktree reopens its surviving branch without resetting commits', async () => {
+  const repo = initRepo();
+  const baseDir = tmpBase();
+  try {
+    const first = await ensureWorkspace(repo, 'osm', { baseDir, workerId: 'old-worker' });
+    await turn(first, 'work', () => writeFileSync(join(first.path, 'keep.txt'), 'saved'));
+    const head = git(first.path, ['rev-parse', 'HEAD']);
+    await removeWorktree(repo, first, { keepBranch: true });
+    const restored = await ensureWorkspace(repo, 'osm', { baseDir, workerId: 'old-worker', fresh: true });
+    assert.equal(git(restored.path, ['rev-parse', 'HEAD']), head);
+    assert.equal(readFileSync(join(restored.path, 'keep.txt'), 'utf8'), 'saved');
+  } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
 });

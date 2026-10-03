@@ -94,10 +94,7 @@ export function LucidAccessory() {
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const router = useRouter();
   const { sessions, openRepo, needsAttention } = useLucid();
-  const fleetReview = useFleetAttentionStore((s) => s.review);
-  const fleetBlocked = useFleetAttentionStore((s) => s.blocked);
-  const fleetDone = useFleetAttentionStore((s) => s.done);
-  const fleetNews = fleetReview > 0 || fleetBlocked > 0 || fleetDone;
+  const workerNews = useFleetAttentionStore((s) => s.lanes);
 
   // Streaming sessions, most-recent turn first. The general chat ('') is excluded throughout:
   // it has no screen to jump to any more (#326), and its replies come back spoken, so a
@@ -137,39 +134,24 @@ export function LucidAccessory() {
   const items: Item[] = [...working, ...done]; // live sessions first, then finished shortcuts
   const count = items.length;
   if (count === 0) {
-    // No Lucid session occupies the accessory — surface the fleet if it needs you (#344). Tap
-    // jumps to Code and asks it to reopen the full-screen Fleet.
-    if (fleetNews) {
+    if (workerNews.length) {
       return (
         <Host style={{ flex: 1 }} colorScheme={scheme}>
-          <HStack
-            spacing={9}
-            alignment="center"
-            modifiers={[
-              frame({ maxWidth: Infinity }),
-              padding({ horizontal: 14, vertical: 8 }),
-              contentShape(shapes.capsule()),
-              onTapGesture(() => {
-                router.navigate('/(tabs)/(code)');
-                useFleetAttentionStore.getState().requestOpen();
-              }),
-            ]}>
-            <Image
-              systemName={fleetBlocked > 0 ? 'exclamationmark.triangle.fill' : 'person.2.fill'}
-              size={16}
-              color={fleetBlocked > 0 ? ATTENTION_RED : DONE_GREEN}
-            />
-            <UIText
-              modifiers={[
-                foregroundStyle(MUTED),
-                font({ size: 14 }),
-                lineLimit(1),
-                frame({ maxWidth: Infinity, alignment: 'leading' }),
-              ]}>
-              {`Fleet · ${fleetNewsSummary({ review: fleetReview, blocked: fleetBlocked, done: fleetDone })}`}
-            </UIText>
-            <Image systemName="chevron.right" size={12} color={MUTED} />
-          </HStack>
+          <Menu label={
+            <HStack spacing={9} alignment="center" modifiers={[frame({ maxWidth: Infinity }), padding({ horizontal: 14, vertical: 8 })]}>
+              <Image systemName="arrow.triangle.branch" size={16} color={workerNews.some((lane) => lane.blocked) ? ATTENTION_RED : DONE_GREEN} />
+              <UIText modifiers={[foregroundStyle(MUTED), font({ size: 14 }), lineLimit(1), frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+                {`Workers · ${fleetNewsSummary(workerNews)}`}
+              </UIText>
+              <Image systemName="chevron.up" size={12} color={MUTED} />
+            </HStack>
+          }>
+            {workerNews.map((lane) => (
+              <Button key={lane.workerId} label={`${lane.title} · ${shortRepo(lane.repoId)}`}
+                systemImage={lane.blocked ? 'exclamationmark.circle' : 'checkmark.circle'}
+                onPress={() => { openRepo(lane.repoId); router.navigate(`/(tabs)/(code)/worker/${lane.workerId}`); }} />
+            ))}
+          </Menu>
         </Host>
       );
     }

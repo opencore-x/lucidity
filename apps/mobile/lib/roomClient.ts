@@ -186,6 +186,7 @@ export interface RoomSnapshot {
 }
 
 export interface AskCallbacks {
+  onWorkspaces?: (snapshot: import('@lucidity/shared').WorkspaceSnapshot) => void;
   onAutomations?: (snapshot: AutomationSnapshot) => void;
   onQueueState?: (state: 'queued' | 'running', seq?: number) => void;
   onControl?: (result: { accepted: boolean; message?: string }) => void;
@@ -209,9 +210,9 @@ export interface AskCallbacks {
   onDelta: (text: string, seq?: number) => void;
   onDone: (
     full: string,
-    meta: { sessionId?: string; costUsd?: number; freshStart?: boolean }
+    meta: { sessionId?: string; costUsd?: number; freshStart?: boolean; seq?: number }
   ) => void;
-  onError: (message: string) => void;
+  onError: (message: string, seq?: number, code?: string) => void;
   /** A drop/timeout interrupted the turn but it's kept recoverable for the grace window —
    *  the daemon may still be working and the room replays the turn on reconnect. Distinct
    *  from {@link onError}: the UI keeps the partial reply and shows a "reconnecting" spinner
@@ -230,7 +231,8 @@ export interface AskCallbacks {
     branch: string,
     mode?: WorkspaceMode,
     movedFrom?: string,
-    seq?: number
+    seq?: number,
+    checkpointWarning?: string
   ) => void;
   /** The daemon's allowlisted repos (answer to a `repos` request). */
   onRepos?: (repos: RepoRow[]) => void;
@@ -398,6 +400,7 @@ function asResponse(m: Record<string, unknown>): HarnessResponse | null {
       k === 'config' ||
       k === 'transcription' ||
       k === 'automations' ||
+      k === 'workspaces' ||
       k === 'incident' ||
       k === 'attention')
   ) {
@@ -1250,6 +1253,17 @@ export class LucidRoomClient {
     return this.automationRequest({ kind: 'automation', command });
   }
 
+  workspaces(command: import('@lucidity/shared').WorkspaceCommand): Promise<import('@lucidity/shared').WorkspaceSnapshot> {
+    return new Promise((resolve, reject) => {
+      this.enqueue({ kind: 'workspaces', command }, {
+        onDelta: () => {}, onDone: () => {}, onError: (message) => reject(new Error(message)),
+        onInterrupted: (message) => reject(new Error(message)),
+        onGaveUp: () => reject(new Error('Could not read workspaces. Reconnect and retry.')),
+        onWorkspaces: resolve,
+      }, CODE_FIRST_TOKEN_TIMEOUT);
+    });
+  }
+
   private automationRequest(request: {
     kind: string;
     [key: string]: unknown;
@@ -1326,12 +1340,10 @@ export class LucidRoomClient {
    *  late daemon event for it, so a stopped turn stays stopped even if the daemon frees up
    *  and replies minutes later. */
   stop(requestId: string): void {
-    const cb = this.pending.get(requestId);
-    if (!cb) return;
-    this.cancel(requestId); // fire the abort while the request is still pending
-    this.recorder.cancelled(requestId);
-    this.finish(requestId); // forget locally — don't wait on a `cancelled` echo
-    cb.onCancelled?.(); // settle the UI via the same path a real `cancelled` would take
+    if (!this.pending.has(requestId)) return;
+    // The provider still owns its writer until the daemon acknowledges cancellation.
+    // Keep replay subscribed so disconnecting during Stop cannot lose the outcome.
+    this.cancel(requestId);
   }
 
   private enqueue(body: Record<string, unknown>, cb: AskCallbacks, timeoutMs?: number, id = uuidv7()): string {
@@ -1608,7 +1620,7 @@ export class LucidRoomClient {
       cb.onToolCall?.(ev.name, ev.phase, seq);
     } else if (ev.type === 'code_result') {
       this.clearTimeout(ev.requestId);
-      cb.onCodeResult?.(ev.diff, ev.branch, ev.mode, ev.movedFrom, seq);
+      cb.onCodeResult?.(ev.diff, ev.branch, ev.mode, ev.movedFrom, seq, ev.checkpointWarning);
     } else if (ev.type === 'clone_result') {
       this.clearTimeout(ev.requestId);
       cb.onCloneResult?.(ev.repoId);
@@ -1642,7 +1654,7 @@ export class LucidRoomClient {
       this.recorder.done(ev.requestId, seq);
       if (freshStart) this.maybeAutoIncident(ev.requestId, 'session reset'); // #314 step 5
       this.finish(ev.requestId);
-      cb.onDone(full, { sessionId: ev.sessionId, costUsd: ev.costUsd, freshStart });
+      cb.onDone(full, { sessionId: ev.sessionId, costUsd: ev.costUsd, freshStart, ...(seq === undefined ? {} : { seq }) });
     } else if (ev.type === 'cancelled') {
       this.recorder.cancelled(ev.requestId, seq);
       this.finish(ev.requestId);
@@ -1663,9 +1675,9 @@ export class LucidRoomClient {
         // An undeliverable or uncertain request is never replayed as fresh work.
         // Only pull retrieves already-produced output. The user can explicitly send again.
       }
-      // A pull that came back unrecoverable (no log / >24h) settles as a cut-off reply — keep
-      // the partial text and offer Resend — rather than flashing a red error.
-      if (isPull) {
+      // Unsequenced pull failures describe missing evidence. A sequenced error is
+      // the stored execution outcome and must retain its message and error code.
+      if (isPull && seq === undefined && !ev.code) {
         this.diag('lost', 'pull unrecoverable', ev.requestId);
         this.recorder.gaveUp(ev.requestId, 'pull unrecoverable');
         this.maybeAutoIncident(ev.requestId, 'turn cut off'); // #314 step 5
@@ -1676,7 +1688,7 @@ export class LucidRoomClient {
       this.diag('error', ev.message, ev.requestId);
       this.recorder.error(ev.requestId, ev.message, seq);
       this.finish(ev.requestId);
-      cb.onError(ev.message);
+      cb.onError(ev.message, seq, ev.code);
     }
   }
 
@@ -1706,6 +1718,8 @@ export class LucidRoomClient {
       cb.onRepos?.(resp.repos);
     } else if (resp.kind === 'prs') {
       cb.onPrs?.({ branch: resp.branch, prs: resp.prs, error: resp.error });
+    } else if (resp.kind === 'workspaces') {
+      cb.onWorkspaces?.(resp.snapshot);
     } else if (resp.kind === 'automations') {
       cb.onAutomations?.(resp.snapshot);
     } else if (resp.kind === 'config') {
@@ -1821,6 +1835,8 @@ export class LucidRoomClient {
    * same-session pull from a stale persisted `sinceSeq` can't double a delta the live socket
    * already showed. Never arms a first-token timeout (a pull has no model run to wait on).
    */
+  hasSubscription(requestId: string): boolean { return this.pending.has(requestId); }
+
   pull(targetId: string, sinceSeq: number, cb: AskCallbacks): void {
     if (!targetId || this.pulling.has(targetId)) return; // one pull per turn at a time
     this.pulling.add(targetId);

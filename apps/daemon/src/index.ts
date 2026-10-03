@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { HealthAwareExecutor } from '@lucidity/runtime';
+import { HealthAwareExecutor, ExecutionOwnership, OwnedExecutor } from '@lucidity/runtime';
 import { AgentControls } from './agentControls.js';
+import { WorkspaceRegistry } from './coding/workspaceRegistry.js';
 import { join } from 'node:path';
 import {
   ClaudeAgentExecutor,
@@ -52,6 +53,7 @@ import { SpeechService } from './speech/service.js';
 import { FluidAudioEngine } from './speech/fluidAudio.js';
 import { createSessionJournalSource } from './room/journalSource.js';
 import { TurnLogStore } from './turnLog.js';
+import { DaemonLease } from './daemonLease.js';
 import { commandContext } from './coding/commandContext.js';
 import { runCodeTurn } from './coding/runCodeTurn.js';
 import { runConductTurn } from './coding/conduct.js';
@@ -158,11 +160,14 @@ async function main(): Promise<void> {
   // (ask/voice) passes the Chat pair explicitly, and coding turns pass the Coding pair
   // explicitly; this default catches only the batch jobs (briefing/weekly/attention),
   // which want depth, not speed. So nothing ever silently falls back to the fast model.
+  const lease = args.runNow === undefined ? new DaemonLease(CONFIG_DIR) : undefined;
+  process.once('exit', () => lease?.close());
+  const ownership = new ExecutionOwnership();
   const providers = {
     claude: new HealthAwareExecutor(
-      new ClaudeAgentExecutor({ oauthToken: config.oauthToken }),
+      new OwnedExecutor(new ClaudeAgentExecutor({ oauthToken: config.oauthToken }), 'claude', ownership),
     ),
-    codex: new HealthAwareExecutor(new CodexExecutor()),
+    codex: new HealthAwareExecutor(new OwnedExecutor(new CodexExecutor(), 'codex', ownership)),
   };
   const controls = new AgentControls(Object.values(providers));
   const executor = new ProviderRouter(providers, () => ({
@@ -240,6 +245,8 @@ async function main(): Promise<void> {
   }
 
   const turnLogs = new TurnLogStore();
+  turnLogs.runtime.set('supervisor', 'current', lease!.owner);
+  const workspaces = new WorkspaceRegistry(turnLogs.runtime, () => listAllowlist(config));
   turnLogs.prune();
   const automationStore = new AutomationStore(join(CONFIG_DIR, 'automations'));
   const designer = createDeckDesigner({
@@ -386,7 +393,9 @@ async function main(): Promise<void> {
   automations.start();
 
   // Interactive chat server (lite local gateway): loopback + token auth.
+  const roomController = new AbortController();
   const chatServer = createChatServer({
+    signal: roomController.signal,
     config,
     executor: chatExecutor,
     token: ensureChatToken(),
@@ -400,7 +409,6 @@ async function main(): Promise<void> {
   // Room client (free path): dial the hosted relay so the phone can reach Lucid,
   // serving ask/briefing/journal through the shared harness. Best-effort — it
   // reconnects on its own and never takes the daemon down.
-  const roomController = new AbortController();
   const vault = createVault(config.vaultPath);
   const harness = createLucidHarness({
     executor,
@@ -433,10 +441,14 @@ async function main(): Promise<void> {
     harness,
     controls,
     models: (provider) => providers[provider].models(),
-    commands: (provider, context) => providers[provider].commands({
-      ...commandContext(context, config),
-      mcp: context ? codingMcp : mcp,
-    }),
+    commands: async (provider, context) => {
+      const commands = await providers[provider].commands({
+        ...commandContext(context, config), mcp: context ? codingMcp : mcp,
+      });
+      return context ? [...commands.filter((command) => command.name !== 'review'), {
+        name: 'review', description: 'Read-only review without a workspace checkpoint', argumentHint: '[instructions]', acceptsArguments: true, startsConversation: true,
+      }] : commands;
+    },
     providerHealth: () => ({
       claude: providers.claude.health(),
       codex: providers.codex.health(),
@@ -450,6 +462,7 @@ async function main(): Promise<void> {
     vault,
     signal: roomController.signal,
     turnLogs,
+    workspaces,
     attention,
     // The same lane queue the scheduler and local chat use, so a phone turn can't run a second
     // `claude` on a session that a briefing (or another device) already has open.
@@ -460,7 +473,8 @@ async function main(): Promise<void> {
     codeHandler:
       config.repos.length || config.repoRoots.length
         ? (req, ctx) =>
-            runCodeTurn(req, {
+            runCodeTurn({ ...req, resume: workspaces.resume(req) }, {
+              prepareWorkspace: (request) => workspaces.prepare(request),
               repos: listAllowlist(config),
               executor,
               mcp: codingMcp,
@@ -480,6 +494,7 @@ async function main(): Promise<void> {
       config.repos.length || config.repoRoots.length
         ? (req, ctx) =>
             runConductTurn(req, {
+              runWorker: ctx.runWorker,
               onWorkerApproval: (requestId, approval) =>
                 controls.request(requestId, approval, ctx.signal, ctx.send),
               onEnd: (requestId) => controls.end(requestId),
@@ -529,8 +544,7 @@ async function main(): Promise<void> {
     requestRestart: () => {
       console.error('[daemon] restarting to apply a config change.');
       setTimeout(() => {
-        speech.dispose();
-        process.exit(0);
+        void shutdown();
       }, RESTART_ACK_FLUSH_MS);
     },
   });
@@ -579,19 +593,31 @@ async function main(): Promise<void> {
       `Room dialing ${config.apiUrl}. ${tools}.${shell} ${runtimeVersions}.`,
   );
 
-  const shutdown = () => {
+  let shuttingDown: Promise<void> | undefined;
+  const shutdown = (): Promise<void> => {
+    if (shuttingDown) return shuttingDown;
     console.error('[daemon] shutting down.');
     speech.dispose();
-    void automations.stop();
+    const stoppedAutomations = automations.stop();
     chatServer.close();
     branchWatcher?.stop();
     roomClient.stop();
     roomController.abort();
-    void Promise.all(
-      Object.values(providers).map((provider) => provider.dispose()),
-    );
-    // Give owned children time to interrupt and reach their kill fallback.
-    setTimeout(() => process.exit(0), 2500).unref();
+    shuttingDown = (async () => {
+      await Promise.all([
+        stoppedAutomations,
+        roomClient.drain(),
+        ...Object.values(providers).map((provider) => provider.dispose()),
+      ]);
+      await queue.drain();
+      turnLogs.close();
+      lease?.close();
+      process.exit(0);
+    })().catch((error) => {
+      console.error(`[daemon] shutdown failed: ${String(error)}`);
+      process.exit(1);
+    });
+    return shuttingDown;
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

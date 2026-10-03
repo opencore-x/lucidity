@@ -184,3 +184,11 @@ test('default descriptions do not repeat recommendations and advertised High/XHi
     assert.ok(choices.some((option) => option.value === 'xhigh' && option.label === 'XHigh'));
   }
 });
+
+
+test('the picker shows the resolved Opus generation while retaining its SDK alias', () => {
+  const catalog = [{ id: 'opus', label: 'Opus', resolvedId: 'claude-opus-5-5', efforts: ['high'] }];
+  const selected = agentModelChoices(catalog).find((m) => m.id === 'opus');
+  assert.equal(selected?.label, 'Opus 5.5');
+  assert.equal(selected?.id, 'opus');
+});

@@ -70,6 +70,30 @@ export async function currentBranch(repoRoot: string): Promise<string> {
   return (await git(repoRoot, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
 }
 
+export async function workspaceBranchExists(repoRoot: string, repoId: string, workerId?: string): Promise<boolean> {
+  return git(repoRoot, ['show-ref', '--verify', `refs/heads/${sessionBranch(repoId, workerId)}`]).then(() => true, () => false);
+}
+
+/** Resolve the fetched remote base without changing the existing checkout. */
+export async function workspaceBase(repoRoot: string, configured?: string): Promise<{ ref: string; sha: string }> {
+  const remotes = (await git(repoRoot, ['remote'])).trim().split('\n');
+  if (!remotes.includes('origin')) {
+    if (configured) throw new Error('The configured workspace base requires an origin remote.');
+    return { ref: 'HEAD', sha: (await git(repoRoot, ['rev-parse', 'HEAD'])).trim() };
+  }
+  await git(repoRoot, ['fetch', 'origin']);
+  let ref = configured;
+  if (!ref) {
+    const remoteHead = await git(repoRoot, ['ls-remote', '--symref', 'origin', 'HEAD']);
+    const branch = /^ref: refs\/heads\/(.+)\s+HEAD$/m.exec(remoteHead)?.[1];
+    if (!branch) throw new Error('Could not resolve the remote default branch. Set this repository\'s baseRef.');
+    ref = `origin/${branch}`;
+  }
+  if (!ref.startsWith('origin/')) ref = `origin/${ref}`;
+  const sha = (await git(repoRoot, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`])).trim();
+  return { ref, sha };
+}
+
 /**
  * How many commits this worktree's HEAD carries that `base` doesn't.
  *
@@ -138,26 +162,15 @@ export async function repoWebUrl(repoRoot: string): Promise<string | undefined> 
   return githubWebUrlFromRemote(raw);
 }
 
-/**
- * Prepare the workspace for a coding turn.
- *
- * `worktree` (default): ensure the persistent worktree for this repo's session exists
- * on its `lucid/<repoId>` branch, at a STABLE path so Claude Code's `--resume` resolves
- * across turns. `fresh: true` (a new session — no resume) resets the branch and worktree
- * to HEAD, discarding any prior session's state. Otherwise the existing worktree is
- * reused as-is so prior turns' commits (files) carry forward; if it's missing (first
- * turn, or pruned), it's created off HEAD.
- *
- * `in-place` (#121): the user's own checkout, on its live branch, uncommitted work and
- * all — the point of the mode is that Lucid continues from where the user left off, so
- * `fresh` resets NOTHING here. It would mean discarding their work.
- */
+/** Resolve a persistent workspace. Provider session changes never reset its files. */
 export async function ensureWorkspace(
   repoRoot: string,
   repoId: string,
   opts: {
     mode?: WorkspaceMode;
+    /** Legacy callers may pass this; conversation resets never reset a workspace. */
     fresh?: boolean;
+    startPoint?: string;
     baseDir?: string;
     /** Conductor worker id (the fleet subtask's id). Present → an isolated per-worker
      *  worktree/branch so N workers run in parallel on one repo. Absent → the classic
@@ -175,12 +188,15 @@ export async function ensureWorkspace(
   const path = sessionWorktreePath(repoId, baseDir, opts.workerId);
   mkdirSync(baseDir, { recursive: true });
 
-  const present = existsSync(path);
-  if (present && !opts.fresh) return { path, branch, mode }; // reuse (resume) — files carry forward
-
-  if (present) await removeWorktree(repoRoot, { path, branch, mode }, { keepBranch: false }); // fresh: wipe old session
-  // (Re)create the branch + worktree at the stable path off HEAD.
-  await git(repoRoot, ['worktree', 'add', '-B', branch, path, 'HEAD']);
+  if (existsSync(path)) {
+    return { path, branch: await currentBranch(path), mode };
+  }
+  // Recover branches left behind by the old automatic delivery path.
+  const existing = await git(repoRoot, ['show-ref', '--verify', `refs/heads/${branch}`])
+    .then(() => true, () => false);
+  await git(repoRoot, existing
+    ? ['worktree', 'add', path, branch]
+    : ['worktree', 'add', '-b', branch, path, opts.startPoint ?? 'HEAD']);
   return { path, branch, mode };
 }
 
@@ -303,4 +319,12 @@ export async function removeWorktree(
       // ignore — branch may not exist
     }
   }
+}
+
+
+/** A review can inspect tracked changes without staging or reading unrelated untracked files. */
+export async function reviewDiff(ws: Workspace): Promise<string> {
+  const diff = await git(ws.path, ['diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--']);
+  const limit = 80_000;
+  return diff.length > limit ? diff.slice(0, limit) + '\n[Diff truncated. Read the relevant files for the rest.]' : diff;
 }

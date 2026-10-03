@@ -1,5 +1,5 @@
 import { useQueuedMessageEditing } from '@/hooks/useQueuedMessageEditing';
-import { isActiveTurn, isPendingTurn, transcriptMessages } from '@/lib/chat-transcript';
+import { canResendTurn, isActiveTurn, isPendingTurn, transcriptMessages } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';
 import * as React from 'react';
 import {
@@ -176,8 +176,9 @@ export function HeaderTitle({
    *  the repo header, so drilling into a worker doesn't shout the way the top-level chat does. */
   compact?: boolean;
 }) {
+  const { width } = useWindowDimensions();
   return (
-    <View style={styles.headerTitle}>
+    <View style={[styles.headerTitle, { maxWidth: Math.max(100, width - 176) }]}>
       <Text
         numberOfLines={1}
         style={{
@@ -758,7 +759,7 @@ const LucidBubble = React.memo(function LucidBubble({
   // one-tap re-send of the prompt behind it. Not during 'interrupted' — that's still trying to
   // reconnect/recover on its own, so a manual resend would race it.
   const resendButton =
-    (msg.state === 'incomplete' || msg.state === 'error') && !msg.resent && onResend ? (
+    canResendTurn(msg) && onResend ? (
       <Pressable
         onPress={() => onResend(msg.id)}
         accessibilityRole="button"
@@ -825,6 +826,7 @@ const LucidBubble = React.memo(function LucidBubble({
             messages).
           </Text>
         ) : null}
+        {msg.checkpointWarning ? <Text style={styles.warnNote}>{msg.checkpointWarning}</Text> : null}
         {msg.movedFrom ? (
           // The Mac's checkout had drifted off the branch the composer showed, so the turn ran
           // where the repo actually is now. A quiet heads-up — nothing was committed either way.

@@ -9,7 +9,7 @@ const { version: lucidityVersion } = require('../../package.json') as {
   version: string;
 };
 
-export const CODEX_RUNTIME_VERSION = '0.153.4';
+export const CODEX_RUNTIME_VERSION = '0.160.0';
 export interface RpcMessage {
   id?: number | string;
   method?: string;
@@ -18,11 +18,14 @@ export interface RpcMessage {
   error?: { message: string };
 }
 export interface CodexConnection {
+  readonly isConnected?: boolean;
   events: AsyncIterable<RpcMessage>;
   request<T>(method: string, params: unknown): Promise<T>;
   respond(id: number | string, result: unknown): void;
   onRequest?: (message: RpcMessage) => Promise<unknown>;
-  close(): void;
+  /** Completed turns may retain the transport while discarding idle notifications. */
+  setIdle?(idle: boolean): void;
+  close(): void | Promise<void>;
 }
 
 export function codexSubscriptionEnv(): NodeJS.ProcessEnv {
@@ -37,8 +40,13 @@ export class CodexRpc implements CodexConnection {
   readonly events = new AsyncQueue<RpcMessage>();
   onRequest?: (message: RpcMessage) => Promise<unknown>;
   private child: ChildProcessWithoutNullStreams;
+  private readonly exited: Promise<void>;
   private sequence = 0;
   private closed = false;
+  private idle = false;
+  get isConnected(): boolean {
+    return !this.closed;
+  }
   private pending = new Map<
     number,
     {
@@ -70,6 +78,10 @@ export class CodexRpc implements CodexConnection {
         stdio: ['pipe', 'pipe', 'pipe'],
       },
     );
+    this.exited = new Promise((resolve) => {
+      this.child.once('close', () => resolve());
+      this.child.once('error', () => resolve());
+    });
     // Drain stderr without retaining potentially sensitive prompt/config diagnostics.
     this.child.stderr.on('data', () => {});
     this.child.stdin.on('error', () => {});
@@ -108,13 +120,18 @@ export class CodexRpc implements CodexConnection {
         clearTimeout(pending.timer);
         if (message.error) pending.reject(new Error(message.error.message));
         else pending.resolve(message.result);
-      } else if (message.method && !this.closed) this.events.push(message);
+      } else if (message.method && !this.closed && !this.idle)
+        this.events.push(message);
     });
   }
 
   private write(value: unknown): void {
     if (this.closed) throw new Error('Codex is disconnected.');
     this.child.stdin.write(JSON.stringify(value) + '\n');
+  }
+  setIdle(idle: boolean): void {
+    this.idle = idle;
+    if (idle) this.events.discardPending();
   }
   notify(method: string, params?: unknown): void {
     this.write({ method, params });
@@ -160,8 +177,9 @@ export class CodexRpc implements CodexConnection {
     kill.unref();
     this.child.once('close', () => clearTimeout(kill));
   }
-  close(): void {
+  async close(): Promise<void> {
     this.finish(new Error('Codex session closed.'));
+    await this.exited;
   }
 }
 

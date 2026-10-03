@@ -23,7 +23,7 @@ import type {
   ExecutorModel,
 } from './types.js';
 
-export const CLAUDE_AGENT_SDK_VERSION = '0.3.267';
+export const CLAUDE_AGENT_SDK_VERSION = '0.3.287';
 const INTERACTIVE_TOOLS = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode'];
 const WRITE_TOOLS = ['Bash', 'Write', 'Edit', 'NotebookEdit'];
 
@@ -213,7 +213,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     return this.turns.interrupt(requestId);
   }
   async dispose() {
-    this.turns.dispose();
+    await this.turns.dispose();
   }
 
   /** Start the SDK control channel without ever supplying an inference prompt. */
@@ -256,6 +256,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       incoming.end();
       abortController.abort();
       active.close();
+      await active.return();
     }
   }
 
@@ -288,6 +289,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       incoming.end();
       abortController.abort();
       active.close();
+      await active.return();
     }
   }
 
@@ -400,13 +402,16 @@ export class ClaudeAgentExecutor implements AgentExecutor {
               }
             }
         } else if (event.type === 'result') {
+          // A priority correction interrupts the old native loop before its own loop
+          // starts. The pinned SDK reports this intermediate result before echoing
+          // the queued correction. Drain it without turning it into a Lucidity terminal.
+          if (pending.size && event.subtype === 'error_during_execution' &&
+              event.errors.length === 1 &&
+              event.errors[0] === '[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null') continue;
           if (event.subtype !== 'success' || event.is_error) {
             throw new Error(
-              (command &&
-                (event.subtype === 'success'
-                  ? event.result
-                  : event.errors.join('\n'))) ||
-              `Claude could not complete the turn (${event.subtype}). Check subscription access and usage limits.`,
+              (event.subtype === 'success' ? event.result : event.errors.join('\n')) ||
+              `Claude turn ended with ${event.subtype}.`,
             );
           }
           // A late priority message may become a subsequent loop in this same SDK
@@ -446,8 +451,10 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     } finally {
       ended = true;
       incoming.end();
-      active?.close();
-      owner.close();
+      try {
+        active?.close();
+        await active?.return();
+      } finally { owner.close(); }
     }
   }
 }

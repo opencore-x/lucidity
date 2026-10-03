@@ -1,5 +1,5 @@
 import { observeTurn } from '@/lib/observedTurn';
-import { interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
+import { appendTurnDeltas, canResendTurn, interruptTurn, stoppableTurn } from '@/lib/chat-transcript';
 import { ProjectCaptureProvider } from '@/hooks/useProjectCapture';
 import { workingLogText } from '@/lib/workingLog';
 import { useComputerStore, useComputerAvailability } from '@/stores/computerStore';
@@ -11,7 +11,7 @@ import Constants from 'expo-constants';
 import { useAuth } from '@clerk/clerk-expo';
 import type { ComputerProvider, WorkspaceMode } from '@lucidity/shared';
 import { sessionProvider, withSpokenReplyNudge } from '@lucidity/shared';
-import { useEnvStore, PROD_API_URL } from '@/stores/envStore';
+import { useEnvStore, ROOM_API_URL } from '@/stores/envStore';
 import {
   LucidRoomClient,
   roomWsUrl,
@@ -25,6 +25,7 @@ import {
 } from '@/lib/roomClient';
 import { getDeviceId } from '@/lib/deviceId';
 import { loadSessions, saveSessions } from '@/lib/sessionStore';
+import { checkoutMessages, checkoutCacheMatches, loadWorkspaceHistory, type CheckoutContext } from '@/lib/checkoutHistory';
 import { fileFlightRecorderStore } from '@/lib/flightRecorderStore';
 import { useDaemonConfigStore } from '@/stores/daemonConfigStore';
 import { useAttentionStore } from '@/stores/attentionStore';
@@ -79,6 +80,8 @@ export interface AskMessage {
    *  disconnect/timeout hint. Kept separate from `text` (the real partial reply) so an
    *  error message never clobbers the content Lucid did stream. */
   note?: string;
+  /** Stable daemon outcome, retained through live delivery and history replay. */
+  errorCode?: string;
   /** The room request id backing a streaming turn, so the stop button can cancel it. */
   requestId?: string;
   /** Highest daemon-authored `seq` whose content is already committed to this turn's
@@ -104,6 +107,7 @@ export interface AskMessage {
    *  turn ran on `branch` instead of `movedFrom`. Surfaced as a quiet note on the bubble — the
    *  daemon no longer refuses the turn (nothing is committed in-place), it just says it moved. */
   movedFrom?: string;
+  checkpointWarning?: string;
   /** Coding progress retained for the working disclosure, excluding the final answer in `text`. */
   log?: string;
   /** Set on a settled cut-off/errored reply once the user has tapped Resend, so its Resend button
@@ -236,6 +240,12 @@ function useLucidAskState() {
   const sessionsRef = React.useRef(sessions);
   sessionsRef.current = sessions;
   const persistRef = React.useRef(() => {});
+  const [checkoutContexts, setCheckoutContexts] = React.useState<Record<string, CheckoutContext>>({});
+  const checkoutContextsRef = React.useRef(checkoutContexts);
+  checkoutContextsRef.current = checkoutContexts;
+  const mainLoads = React.useRef(new Map<string, Promise<void>>());
+  const mainVersions = React.useRef(new Map<string, number>());
+  const mainClearing = React.useRef(new Set<string>());
   // The Code tab's current repo (null = show the repo wheel). The Lucid pod is always
   // session '', so it needs no such pointer — this is purely the Code screen's view.
   const [activeRepo, setActiveRepo] = React.useState<string | null>(null);
@@ -307,13 +317,6 @@ function useLucidAskState() {
   daemonConnectedRef.current = daemonConnected;
   const syncInflightTurnsRef = React.useRef<() => void>(() => {});
 
-  // The room is transport infra, decoupled from the Dev/Prod REST switch: it always
-  // dials the prod relay, where the Mac's daemon always lives — so chat works at home
-  // (while developing against a local API) and away, with no room mismatch. The
-  // developer-mode "room follows environment" override re-couples it for the rare
-  // case of developing the relay code itself; both inputs are subscribed so toggling
-  // either re-dials the socket live (no relaunch).
-
   // Settings lives outside LucidProvider, so the global default rides the env store rather
   // than this context — it's the one piece of coding state a non-Code screen has to write.
   const defaultWorkspaceMode = useEnvStore((s) => s.defaultWorkspaceMode);
@@ -321,19 +324,8 @@ function useLucidAskState() {
   // code default, not the user's — see the pinning effect below.
   const [envHydrated, setEnvHydrated] = React.useState(() => useEnvStore.persist.hasHydrated());
   React.useEffect(() => useEnvStore.persist.onFinishHydration(() => setEnvHydrated(true)), []);
-  // ALWAYS the prod relay, never the build's API host.
-  //
-  // I tried making this follow the build and it broke Lucid immediately — "Your computer
-  // is offline" on a dev build. The Mac's daemon dials api.lucidity.my unconditionally, so
-  // the room has to as well or the phone and the daemon sit in two different rooms and
-  // never meet. This is transport infra, like the Clerk key, not part of the REST target.
-  //
-  // The cost is real and worth knowing: on a dev build REST points at the local API while
-  // the socket points at prod, so server-pushed social frames (a live DM) are emitted by
-  // the local API into a relay the phone isn't listening to. To exercise live social
-  // updates, point the build's EXPO_PUBLIC_API_URL at prod. Repointing only the daemon
-  // to the local API disconnects Lucid: this room URL still uses PROD_API_URL.
-  //
+  // Chat uses the hosted relay independently of the REST endpoint. Development
+  // builds can explicitly override ROOM_API_URL for an isolated daemon fixture.
   // The device id is read from the keychain, so the URL is null for the first frame or two and
   // the client below waits rather than dialing without one — an anonymous socket falls back to
   // last-writer-wins on the relay, which is the two-device storm (#221) we're avoiding.
@@ -348,7 +340,7 @@ function useLucidAskState() {
     };
   }, []);
   const url = React.useMemo(
-    () => (deviceId ? roomWsUrl(PROD_API_URL, deviceId) : null),
+    () => (deviceId ? roomWsUrl(ROOM_API_URL, deviceId) : null),
     [deviceId]
   );
 
@@ -365,7 +357,7 @@ function useLucidAskState() {
     const client = new LucidRoomClient({
       url,
       getToken: () => getTokenRef.current(),
-      recorderStore: fileFlightRecorderStore, // durable ledger (#314); the client stays expo-agnostic
+      recorderStore: fileFlightRecorderStore(accountId), // durable ledger (#314); the client stays expo-agnostic
       onObservedEvent: (event, seq) =>
         setSessions((previous) => ({
           ...previous,
@@ -463,7 +455,7 @@ function useLucidAskState() {
   // Hydrate persisted sessions once on mount…
   React.useEffect(() => {
     let alive = true;
-    void loadSessions().then((data) => {
+    void loadSessions(accountId ?? '').then((data) => {
       if (alive && data) {
         const healed = healOrphanedTurns(data.sessions);
         setSessions(healed);
@@ -481,6 +473,7 @@ function useLucidAskState() {
         setOpenRepos(withActive);
         setModes(data.modes ?? {});
         setTurnBranches(data.turnBranches ?? {});
+        setCheckoutContexts(data.checkoutContexts ?? {});
       }
       hydratedRef.current = true;
       if (alive) setHydrated(true);
@@ -495,9 +488,9 @@ function useLucidAskState() {
   React.useLayoutEffect(() => {
     persistRef.current = () => {
       if (hydratedRef.current)
-        void saveSessions({ sessions, sessionIds, activeRepo, openRepos, modes, turnBranches });
+        void saveSessions({ sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts }, accountId ?? '');
     };
-  }, [sessions, sessionIds, activeRepo, openRepos, modes, turnBranches]);
+  }, [sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts, accountId]);
   const receiptKey = Object.values(sessions)
     .flatMap((messages) =>
       messages
@@ -513,11 +506,11 @@ function useLucidAskState() {
   React.useEffect(() => {
     if (!hydratedRef.current) return;
     const t = setTimeout(
-      () => void saveSessions({ sessions, sessionIds, activeRepo, openRepos, modes, turnBranches }),
+      () => void saveSessions({ sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts }, accountId ?? ''),
       600
     );
     return () => clearTimeout(t);
-  }, [sessions, sessionIds, activeRepo, openRepos, modes, turnBranches]);
+  }, [sessions, sessionIds, activeRepo, openRepos, modes, turnBranches, checkoutContexts, accountId]);
 
   // Mark a session as the one being viewed (or null when nothing specific is). Opening
   // a session clears its attention dot. Called by each screen on focus / view change.
@@ -603,31 +596,20 @@ function useLucidAskState() {
       // setSessions. Buffer them and commit ~25×/sec instead. Every other callback flushes
       // first: `onToolCall` records `afterChars: text.length`, so a tool row would anchor at
       // the wrong offset if buffered text hadn't landed yet.
-      let buffered = '';
+      let buffered: { text: string; seq?: number }[] = [];
       // The seq of the last buffered delta, committed WITH its text in `flush` — so `lastSeq`
       // never runs ahead of the text on disk, and a kill mid-turn loses the frame and its seq
       // together (the pull then re-fetches exactly what was lost).
-      let bufferedSeq: number | undefined;
       let flushTimer: ReturnType<typeof setTimeout> | null = null;
       const flush = () => {
         if (flushTimer) {
           clearTimeout(flushTimer);
           flushTimer = null;
         }
-        if (!buffered) return;
-        const chunk = buffered;
-        buffered = '';
-        const seq = bufferedSeq;
-        bufferedSeq = undefined;
-        patch((m) => {
-          const r = prep(m);
-          return {
-            ...r,
-            text: r.text + chunk,
-            state: 'streaming',
-            ...(seq !== undefined ? { lastSeq: seq } : {}),
-          };
-        });
+        if (!buffered.length) return;
+        const chunks = buffered;
+        buffered = [];
+        patch((m) => appendTurnDeltas(m, chunks, prep));
       };
 
       return {
@@ -641,8 +623,7 @@ function useLucidAskState() {
           }));
         },
         onDelta: (t, seq) => {
-          buffered += t;
-          if (seq !== undefined) bufferedSeq = seq;
+          buffered.push({ text: t, seq });
           if (!flushTimer) flushTimer = setTimeout(flush, DELTA_FLUSH_MS);
         },
         onToolCall: (name, phase, seq) => {
@@ -659,7 +640,7 @@ function useLucidAskState() {
             });
           }
         },
-        onCodeResult: (diff, branch, mode, movedFrom, seq) => {
+        onCodeResult: (diff, branch, mode, movedFrom, seq, checkpointWarning) => {
           flush();
           patch((m) => ({
             ...prep(m),
@@ -667,6 +648,7 @@ function useLucidAskState() {
             branch,
             mode,
             movedFrom,
+            checkpointWarning,
             state: 'streaming',
             ...(seq !== undefined ? { lastSeq: seq } : {}),
           }));
@@ -696,6 +678,7 @@ function useLucidAskState() {
               text: summary,
               log,
               state: 'done',
+              lastSeq: meta.seq ?? m.lastSeq,
               approvals: undefined,
               freshStart: meta.freshStart || undefined,
             };
@@ -730,7 +713,7 @@ function useLucidAskState() {
             approvals: m.approvals?.filter((a) => a.id !== id),
           }));
         },
-        onCancelled: (queueAction) => {
+        onCancelled: (queueAction, seq) => {
           flush();
           if (queueAction) {
             setSessions((previous) => {
@@ -744,7 +727,7 @@ function useLucidAskState() {
                 [session]: [...messages.slice(0, from), ...messages.slice(at + 1)],
               };
             });
-          } else patch((m) => ({ ...prep(m), state: 'cancelled', approvals: undefined }));
+          } else patch((m) => ({ ...prep(m), state: 'cancelled', lastSeq: seq ?? m.lastSeq, approvals: undefined }));
           settleTurnRef.current(session, lucidId);
         },
         // A drop/timeout keeps waiting prompts in the queue and partial replies reconnecting;
@@ -761,9 +744,9 @@ function useLucidAskState() {
           settleTurnRef.current(session, lucidId);
         },
         // A genuine daemon error — keep any partial text, surface the message as a note.
-        onError: (msg) => {
+        onError: (msg, seq, errorCode) => {
           flush();
-          patch((m) => ({ ...m, state: 'error', note: msg, approvals: undefined }));
+          patch((m) => ({ ...m, state: 'error', lastSeq: seq ?? m.lastSeq, note: msg, errorCode, approvals: undefined }));
           settleTurnRef.current(session, lucidId);
         },
       };
@@ -811,6 +794,7 @@ function useLucidAskState() {
             id: userId,
             role: 'user',
             text: userLabel,
+            requestId,
             ...(handoffContext ? { handoffContext } : {}),
             ...(userImages?.length ? { images: userImages } : {}),
           },
@@ -838,14 +822,17 @@ function useLucidAskState() {
   // genuinely blank (an empty done, a deliberate stop) isn't re-pulled on every foreground. An
   // 'interrupted' turn is exempt: it's actively recovering and legitimately retries each trigger.
   const healedOnce = React.useRef<Set<string>>(new Set());
-  const syncInflightTurns = React.useCallback(() => {
+  const syncInflightTurns = React.useCallback((onlyMissing = false) => {
     const client = clientRef.current;
     if (!client) return;
     const now = Date.now();
     for (const [session, msgs] of Object.entries(sessionsRef.current)) {
+      const context = checkoutContextsRef.current[session];
+      if (context && context.computerId !== useComputerStore.getState().presence?.computer?.id) continue;
       for (const m of msgs) {
         if (m.observed) continue;
         if (m.role !== 'lucid' || !m.requestId) continue;
+        if (onlyMissing && client.hasSubscription(m.requestId)) continue;
         const hasBody = !!m.text || !!(m.tools && m.tools.length);
         // Ankit's principle — if the user can SEE a turn with no answer, so can the code, and it
         // should pull the reply without being asked. That's an 'interrupted' turn still recovering,
@@ -859,7 +846,8 @@ function useLucidAskState() {
         if (!blank) continue;
         // Only within the daemon's 24h log window (past it the tail is pruned — a pull can't help).
         const startedAt = Number(m.id.slice(2)); // `l-<ts>`
-        if (!(Number.isFinite(startedAt) && now - startedAt < RECOVER_MAX_AGE_MS)) continue;
+        if (!['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? '') &&
+            !(Number.isFinite(startedAt) && now - startedAt < RECOVER_MAX_AGE_MS)) continue;
         if (!['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? '')) {
           if (healedOnce.current.has(m.requestId)) continue;
           healedOnce.current.add(m.requestId);
@@ -886,6 +874,9 @@ function useLucidAskState() {
   React.useEffect(() => {
     if (hydrated && status === 'open' && daemonConnected) syncInflightTurns();
   }, [hydrated, status, daemonConnected, syncInflightTurns]);
+  React.useEffect(() => {
+    if (hydrated && status === 'open' && daemonConnected) syncInflightTurns(true);
+  }, [receiptKey, hydrated, status, daemonConnected, syncInflightTurns]);
 
   // The Lucid pod: ask the general Chat session, resuming its prior Claude session so
   // the thread has memory (continuity). In voice mode (#292) the SENT message carries a
@@ -929,9 +920,9 @@ function useLucidAskState() {
             sent,
             {
               ...cb,
-              onError: (message) => {
-                restoreRejectedDraft('chat', { text: p, images: options?.images }, accountId);
-                cb.onError(message);
+              onError: (message, seq, code) => {
+                if (code !== 'interrupted_unknown') restoreRejectedDraft('chat', { text: p, images: options?.images }, accountId);
+                cb.onError(message, seq, code);
               },
             },
             resume,
@@ -971,6 +962,11 @@ function useLucidAskState() {
       const p = prompt.trim();
       const { wire, echo } = splitImages(images);
       if (!client || (!p && !wire) || !repoId) return;
+      if (mainClearing.current.has(repoId)) {
+        restoreRejectedDraft(`code:${repoId}`, { text: p, images }, accountId);
+        Alert.alert('Clearing conversation', 'Wait for the computer to confirm before sending.');
+        return;
+      }
       const available = client.availability('code', providerFor(repoId));
       if (!available.canSend) {
         restoreRejectedDraft(`code:${repoId}`, { text: p, images }, accountId);
@@ -987,10 +983,10 @@ function useLucidAskState() {
             toSend,
             {
               ...cb,
-              onError: (m) => {
-                restoreRejectedDraft(`code:${repoId}`, { text: p, images }, accountId);
+              onError: (m, seq, errorCode) => {
+                if (errorCode !== 'interrupted_unknown') restoreRejectedDraft(`code:${repoId}`, { text: p, images }, accountId);
                 refreshRepos();
-                cb.onError(m);
+                cb.onError(m, seq, errorCode);
               },
             },
             // Resolved at dispatch. A queued coding turn that sent `undefined` here would make
@@ -1016,7 +1012,7 @@ function useLucidAskState() {
     (session: string, lucidId: string) => {
       const msgs = sessionsRef.current[session] ?? [];
       const idx = msgs.findIndex((m) => m.id === lucidId);
-      if (idx < 1) return;
+      if (idx < 1 || !canResendTurn(msgs[idx])) return;
       const userMessage = msgs
         .slice(0, idx)
         .reverse()
@@ -1137,6 +1133,8 @@ function useLucidAskState() {
   // dependencies and finishes before later work in the same checkout.
   const forgetThread = React.useCallback((key: string) => {
     delete submittedRef.current[key];
+    const { [key]: _ended, ...remaining } = sessionIdsRef.current;
+    sessionIdsRef.current = remaining;
     setSessionIds((prev) => {
       if (!(key in prev)) return prev;
       const next = { ...prev };
@@ -1164,16 +1162,35 @@ function useLucidAskState() {
   // what you just cleared). The tab (openRepos) stays. This is the one path that discards a
   // transcript, and it's a deliberate user action — the Clear row in the session actions menu.
   const clearSession = React.useCallback(
-    (key: string) => {
-      forgetThread(key);
-      setSessions((prev) => {
-        if (!(key in prev)) return prev;
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
+    async (key: string) => {
+      if (mainClearing.current.has(key)) return;
+      if ((sessionsRef.current[key] ?? []).some((message) => ['sending', 'queued', 'streaming', 'interrupted'].includes(message.state ?? ''))) {
+        Alert.alert('Conversation is busy', 'Finish or stop active and queued messages before clearing it.');
+        return;
+      }
+      mainClearing.current.add(key);
+      mainVersions.current.set(key, (mainVersions.current.get(key) ?? 0) + 1);
+      try {
+        const client = clientRef.current;
+        const presence = useComputerStore.getState().presence;
+        if (key && modeFor(key) === 'in-place') {
+          const computerId = presence?.computer?.id;
+          if (!client?.availability('checkout-history').canSend || !computerId) throw new Error('Reconnect to an updated computer to clear this conversation.');
+          const current = await client.workspaces({ action: 'history', checkout: true, repoId: key });
+          const result = await client.workspaces({ action: 'clear-history', checkout: true, repoId: key, revision: current.checkout!.revision });
+          if (client !== clientRef.current || computerId !== useComputerStore.getState().presence?.computer?.id) return;
+          const context = { computerId, revision: result.checkout!.revision };
+          checkoutContextsRef.current = { ...checkoutContextsRef.current, [key]: context };
+          setCheckoutContexts(checkoutContextsRef.current);
+        }
+        forgetThread(key);
+        sessionsRef.current = { ...sessionsRef.current, [key]: [] };
+        setSessions((prev) => ({ ...prev, [key]: [] }));
+      } catch (error) {
+        Alert.alert('Could not clear conversation', (error as Error).message);
+      } finally { mainClearing.current.delete(key); }
     },
-    [forgetThread]
+    [forgetThread, modeFor]
   );
 
   /**
@@ -1185,6 +1202,7 @@ function useLucidAskState() {
   const continueWith = React.useCallback(
     (key: string, to: ComputerProvider, options?: { retry?: boolean }) => {
       const msgs = sessionsRef.current[key] ?? [];
+      if (msgs.some((m) => m.role === 'lucid' && ['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? ''))) return;
       // A second tap before the first switch has a session of its own changes nothing.
       if (!sessionIdsRef.current[key] && pendingSwitch(msgs)?.to === to) return;
       const from = sessionProvider(sessionIdsRef.current[key]) ?? otherProvider(to);
@@ -1327,6 +1345,68 @@ function useLucidAskState() {
     }
   }, []);
 
+  const refreshMainHistory = React.useCallback(async (repoId: string, initialCache?: AskMessage[]) => {
+    const client = clientRef.current;
+    const computerId = useComputerStore.getState().presence?.computer?.id;
+    if (!client?.availability('checkout-history').canSend || !computerId || mainClearing.current.has(repoId)) return;
+    const key = `${computerId}:${repoId}`;
+    const pending = mainLoads.current.get(key);
+    if (pending) return pending;
+    const version = mainVersions.current.get(repoId) ?? 0;
+    const context = checkoutContextsRef.current[repoId];
+    const pendingLoad = (async () => {
+      const command = { action: 'history' as const, checkout: true, repoId };
+      let snapshot = await client.workspaces(command);
+      const cached = initialCache ?? sessionsRef.current[repoId] ?? [];
+      if (!context && cached.length && checkoutCacheMatches(snapshot, context, computerId)) {
+        snapshot = await client.workspaces({ action: 'import', checkout: true, repoId, revision: snapshot.checkout!.revision,
+          legacy: { messages: cached.map((message) => ({ ...message })), resume: sessionIdsRef.current[repoId] } });
+      }
+      snapshot = await loadWorkspaceHistory((command) => client.workspaces(command), command, snapshot);
+      if (client !== clientRef.current || computerId !== useComputerStore.getState().presence?.computer?.id ||
+          version !== (mainVersions.current.get(repoId) ?? 0) || mainClearing.current.has(repoId)) return;
+      const messages = checkoutMessages(snapshot, sessionsRef.current[repoId] ?? cached, context, computerId);
+      const resume = pendingSwitch(messages) ? undefined : snapshot.checkout?.resume;
+      const nextContext = { computerId, revision: snapshot.checkout!.revision };
+      checkoutContextsRef.current = { ...checkoutContextsRef.current, [repoId]: nextContext };
+      setCheckoutContexts(checkoutContextsRef.current);
+      setSessions((current) => {
+        const updated = { ...current, [repoId]: checkoutMessages(snapshot, current[repoId] ?? cached, context, computerId) };
+        sessionsRef.current = updated;
+        return updated;
+      });
+      const ids = { ...sessionIdsRef.current };
+      if (resume) ids[repoId] = resume; else delete ids[repoId];
+      sessionIdsRef.current = ids;
+      setSessionIds(ids);
+    })().finally(() => { mainLoads.current.delete(key); });
+    mainLoads.current.set(key, pendingLoad);
+    return pendingLoad;
+  }, []);
+
+  const prepareMainCheckout = React.useCallback(async (repoId: string) => {
+    if (modeFor(repoId) === 'in-place') return refreshMainHistory(repoId);
+    const messages = sessionsRef.current[repoId] ?? [];
+    if (messages.some((m) => ['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? '')))
+      throw new Error('Wait for this checkout conversation to finish before switching to Main.');
+    const resume = sessionIdsRef.current[repoId];
+    if (resume || messages.length) {
+      const client = clientRef.current;
+      if (!client) throw new Error('Reconnect to preserve this workspace conversation.');
+      await client.workspaces({ action: 'import', repoId, title: 'Previous workspace',
+        legacy: { messages: messages.map((m) => ({ ...m })), resume, sessionCheckout: true } });
+      forgetThread(repoId);
+      const notice: AskMessage = {
+        id: `n-${nextStamp()}`, role: 'notice',
+        text: 'Your previous workspace conversation is preserved under Workers. This is a new conversation in Main checkout.',
+      };
+      sessionsRef.current = { ...sessionsRef.current, [repoId]: [notice] };
+      setSessions((current) => ({ ...current, [repoId]: [notice] }));
+    }
+    setModes((current) => ({ ...current, [repoId]: 'in-place' }));
+    await refreshMainHistory(repoId, sessionsRef.current[repoId] ?? []);
+  }, [modeFor, forgetThread, refreshMainHistory]);
+
   // For rendering: the provider a conversation's next turn goes to (see `providerFor`).
   const providerOf = React.useCallback(
     (key: string) => sessionProvider(sessionIds[key]) ?? pendingSwitch(sessions[key] ?? [])?.to,
@@ -1339,6 +1419,7 @@ function useLucidAskState() {
   return React.useMemo(
     () => ({
       sessions,
+      checkoutContexts,
       sessionIds,
       status,
       closeCode,
@@ -1351,6 +1432,7 @@ function useLucidAskState() {
       modes,
       modeFor,
       setRepoMode,
+      prepareMainCheckout,
       turnBranches,
       activeRepo,
       setActiveRepo,
@@ -1382,6 +1464,7 @@ function useLucidAskState() {
     }),
     [
       sessions,
+      checkoutContexts,
       sessionIds,
       status,
       closeCode,
@@ -1394,6 +1477,7 @@ function useLucidAskState() {
       modes,
       modeFor,
       setRepoMode,
+      prepareMainCheckout,
       turnBranches,
       activeRepo,
       focusNonce,

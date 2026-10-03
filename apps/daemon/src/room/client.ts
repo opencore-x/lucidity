@@ -1,3 +1,4 @@
+import { publishDurably } from './durablePublish.js';
 import { computerId, computerRuntime } from './computer.js';
 import { DurableTurnQueue } from './turnQueue.js';
 import type { AgentControls } from '../agentControls.js';
@@ -54,6 +55,7 @@ import { handoffPrompt } from '../handoff.js';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
+import type { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 
 /** Frame `type`s that carry recoverable turn output — the ones written to the durable
  *  turn log and stamped with a `seq`. Buffered responses (`kind` replies) and any other
@@ -128,7 +130,7 @@ export type ConductHandler = (
     /** A quick incremental spawn: skip the dogfood task graph (no parent task, no subtask). */
     ephemeral?: boolean;
   },
-  ctx: { send: (obj: unknown) => void; signal?: AbortSignal },
+  ctx: { send: (obj: unknown) => void; signal?: AbortSignal; runWorker: NonNullable<import('../coding/conduct.js').RunConductTurnDeps['runWorker']> },
 ) => Promise<void>;
 
 /** One row of the phone's repo picker: which repo, what branch it sits on right now,
@@ -143,6 +145,7 @@ export interface RepoInfo {
 }
 
 export interface DispatchDeps {
+  workspaces?: WorkspaceRegistry;
   speech?: Pick<SpeechService, 'transcribe'>;
   captures?: Pick<VoiceCaptureService, 'submit' | 'status'>;
   turnQueue?: DurableTurnQueue;
@@ -282,8 +285,16 @@ export async function dispatchRequest(
   }
   const req = parsed.data;
   const structured = req.kind === 'ask' && (req.dayPlan ? 'day-plan' : req.projectPlan ? 'project-plan' : undefined);
-  const send = (frame: unknown) => sendFrame(structured
-    ? { ...(frame as Record<string, unknown>), purpose: structured } : frame);
+  let deferTerminal = false;
+  let terminal: Record<string, unknown> | undefined;
+  const send = (frame: unknown) => {
+    const event = frame as Record<string, unknown>;
+    if (deferTerminal && event?.requestId === req.id && (['done', 'error', 'cancelled'].includes(String(event.type)) || ['ask', 'briefing', 'attention'].includes(String(event.kind)))) {
+      terminal ??= event;
+      return;
+    }
+    sendFrame(structured ? { ...event, purpose: structured } : frame);
+  };
   if (req.kind === 'voice-capture' || req.kind === 'voice-capture-status') {
     try {
       if (!deps.captures)
@@ -488,12 +499,13 @@ export async function dispatchRequest(
     const controller = inFlight?.get(req.targetId);
     if (controller) {
       controller.abort();
-      // Route through `send` so the terminal is logged (shares the turn's seq counter,
-      // landing at maxSeq+1) — a later pull then sees a settled turn.
-      send({ type: 'cancelled', requestId: req.targetId });
+      // The owner publishes cancellation after the provider and workspace are released.
     } else {
-      // Conductor workers have provider-owned request IDs, separate from the parent lane.
       await deps.controls?.interrupt(req.targetId);
+      // Completion can beat Stop while its terminal frame is lost in transit. Replay
+      // the actual outcome so the phone settles without rewriting finished work.
+      const state = deps.turnLogs.read(req.targetId);
+      if (state.terminated) for (const frame of state.frames) deps.sendRaw(frame);
     }
     return;
   }
@@ -523,23 +535,6 @@ export async function dispatchRequest(
     // restores its controls instead of waiting forever for another model token.
     if (!state.terminated && inFlight?.has(req.targetId))
       deps.controls?.publishPending(req.targetId);
-    // Open log (no terminal) with no live run owning it → the subprocess died (the daemon
-    // restarted mid-turn). Settle it with a synthesized, persisted terminal so the phone
-    // stops waiting and a repeat pull is idempotent. If it's still in `inFlight`, live
-    // frames past maxSeq keep flowing on the current socket (deduped by seq) — leave it.
-    if (
-      !state.terminated &&
-      !inFlight?.has(req.targetId) &&
-      !deps.turnQueue?.owns(req.targetId)
-    ) {
-      sendRaw(
-        turnLogs.append(req.targetId, {
-          type: 'error',
-          requestId: req.targetId,
-          message: 'Lucid restarted before finishing this turn.',
-        }),
-      );
-    }
     return;
   }
 
@@ -564,33 +559,16 @@ export async function dispatchRequest(
       req.kind,
     )
   ) {
-    const previous = deps.turnLogs.read(req.id);
-    if (previous.exists || inFlight?.has(req.id)) {
-      for (const frame of previous.frames) deps.sendRaw(frame);
+    try {
+      deps.turnLogs.read(req.id); // Adopt legacy receipts before admission.
+      const receipt = deps.turnLogs.runtime.accept(req);
+      for (const frame of receipt.frames) deps.sendRaw(frame);
+      if (receipt.duplicate || inFlight?.has(req.id)) return;
+    } catch (error) {
+      deps.sendRaw({ type: 'error', requestId: req.id,
+        message: `Cannot accept this request safely: ${error instanceof Error ? error.message : String(error)}` });
       return;
     }
-    // Record intent before any model call or workspace change. A restart can recover output,
-    // but cannot mistake a previously accepted request for fresh work.
-    const accepted = deps.turnLogs.append(req.id, {
-      type: 'accepted',
-      requestId: req.id,
-      scope: {
-        kind: req.kind,
-        ...('repoId' in req ? { repoId: req.repoId } : {}),
-        ...('workerId' in req ? { workerId: req.workerId } : {}),
-        ...('mode' in req ? { mode: req.mode } : {}),
-      },
-    });
-    if (!deps.turnLogs.read(req.id).exists) {
-      send({
-        type: 'error',
-        requestId: req.id,
-        message:
-          'Cannot save the request safely on this computer. Check available disk space and retry.',
-      });
-      return;
-    }
-    deps.sendRaw(accepted);
   }
 
   // Own abort controller per request, combined with the daemon-shutdown signal, so a
@@ -598,6 +576,7 @@ export async function dispatchRequest(
   const ownController = new AbortController();
   const signal = combineSignals(outerSignal, ownController.signal);
   inFlight?.set(req.id, ownController);
+  deferTerminal = true;
 
   // Wait for the lane INSIDE the try, and after `inFlight.set` above — a turn waiting its turn
   // must still be cancellable, and the `signal?.aborted` checks below mean a cancel that lands
@@ -752,6 +731,9 @@ export async function dispatchRequest(
         entries: result.entries,
         nextBefore: result.nextBefore,
       });
+    } else if (req.kind === 'workspaces') {
+      if (!deps.workspaces) throw new Error('Update Lucidity on the computer to use persistent workers.');
+      send({ requestId: req.id, kind: 'workspaces', snapshot: await deps.workspaces.command(req.command, req.id) });
     } else if (req.kind === 'repos') {
       send({
         requestId: req.id,
@@ -826,25 +808,16 @@ export async function dispatchRequest(
       }
     } else if (req.kind === 'conduct') {
       if (deps.conductHandler) {
-        // The whole fleet holds the repo's lane: its workers write isolated worktrees, but
-        // integration resets and merges onto lucid/<repo>, so no other turn on this repo (a
-        // bare code turn, or a second fleet) may run meanwhile.
-        await onLane(`room:code:${req.repoId}`, () =>
-          deps.conductHandler!(
-            {
-              id: req.id,
-              repoId: req.repoId,
-              phase: req.phase,
-              prompt: req.prompt,
-              images: req.images,
-              plan: req.plan,
-              resume: req.resume,
-              // Forward it or a quick spawn silently mints a parent task + subtask anyway: the
-              // phone sends `ephemeral`, conduct honours it, and this hop used to drop it.
-              ephemeral: req.ephemeral,
-            },
-            { send, signal },
-          ),
+        await deps.conductHandler(
+          { id: req.id, repoId: req.repoId, phase: req.phase, prompt: req.prompt,
+            images: req.images, plan: req.plan, resume: req.resume, ephemeral: req.ephemeral },
+          {
+            send, signal,
+            runWorker: (worker, workerDeps) => dispatchRequest(
+              JSON.stringify({ ...worker, kind: 'code', stream: true, mode: 'worktree' }),
+              { ...deps, signal, send: workerDeps.send, recordAcceptance: true },
+            ),
+          },
         );
       } else {
         send({
@@ -888,17 +861,24 @@ export async function dispatchRequest(
   } catch (err) {
     // A deadline/cancel abort surfaces as an AbortError ("The operation was aborted").
     // Never forward that literal text to the phone — end the turn quietly instead.
-    if (isAbortError(err)) return;
+    if (isAbortError(err)) {
+      send({ type: 'cancelled', requestId: req.id });
+      return;
+    }
     const message = err instanceof Error ? err.message : String(err);
     deps.telemetry?.record('dispatch-error', message, req.id);
     send({ type: 'error', requestId: req.id, message });
   } finally {
     deps.controls?.end(req.id);
     inFlight?.delete(req.id);
+    deferTerminal = false;
+    if (signal?.aborted) send({ type: 'cancelled', requestId: req.id });
+    else if (terminal) send(terminal);
   }
 }
 
 export interface RoomClientOptions {
+  workspaces?: WorkspaceRegistry;
   speech?: SpeechService;
   capturesDir?: string;
   computerId?: string;
@@ -945,6 +925,7 @@ export interface RoomClientOptions {
 
 export interface RoomClientHandle {
   stop(): void;
+  drain(): Promise<void>;
   /**
    * Send an unsolicited frame to the phone (#320).
    *
@@ -1121,10 +1102,21 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         STREAM_EVENT_TYPES.has(rec.type) &&
         typeof rec.requestId === 'string'
       ) {
-        sendRaw(turnLogs.append(rec.requestId, rec));
+        publishDurably(turnLogs, { ...rec, requestId: rec.requestId }, inFlight, sendRaw);
         durableQueue?.wake();
         return;
       }
+    }
+    const buffered = obj as Record<string, unknown>;
+    if (buffered && typeof buffered.requestId === 'string' && ['ask', 'briefing', 'attention'].includes(String(buffered.kind))) {
+      publishDurably(turnLogs, { ...buffered, type: 'done', requestId: buffered.requestId }, inFlight,
+        (frame) => {
+          const saved = frame as Record<string, unknown>;
+          if (saved.type === 'error') sendRaw(frame);
+          else sendRaw({ ...buffered, seq: saved.seq });
+        });
+      durableQueue?.wake();
+      return;
     }
     sendRaw(obj);
   };
@@ -1183,8 +1175,10 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     reconnectTimer.unref?.();
   }
 
-  const dispatch = (raw: string, overrides: Partial<DispatchDeps> = {}) =>
-    dispatchRequest(raw, {
+  const pendingRequests = new Set<Promise<void>>();
+  const dispatch = (raw: string, overrides: Partial<DispatchDeps> = {}): Promise<void> => {
+    if (stopped) return Promise.resolve();
+    const pending = dispatchRequest(raw, {
       harness,
       recordAcceptance: true,
       runtime: opts.providerHealth ? () => computerRuntime(opts) : undefined,
@@ -1196,6 +1190,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       send: turnSend,
       sendRaw,
       turnLogs,
+      workspaces: opts.workspaces,
       signal,
       codeHandler,
       conductHandler,
@@ -1225,7 +1220,10 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
 
       turnQueue: durableQueue,
       ...overrides,
-    });
+    }).finally(() => { pendingRequests.delete(pending); });
+    pendingRequests.add(pending);
+    return pending;
+  };
   durableQueue = new DurableTurnQueue({
     dir: turnLogs.queueDirectory(),
     logs: turnLogs,
@@ -1240,6 +1238,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       ? (targetId, prompt) => opts.controls!.steer(targetId, prompt)
       : undefined,
   });
+  turnLogs.reconcile((id) => durableQueue!.owns(id));
   durableQueue.wake();
 
   if (opts.speech) {
@@ -1384,6 +1383,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     stopped = true;
     captures?.stop();
     durableQueue?.stop();
+    for (const controller of inFlight.values()) controller.abort();
     clearInterval(redialWatchdog);
     unsubscribeHealth?.();
     if (reconnectTimer) {
@@ -1400,5 +1400,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   }
   if (!stopped) connect();
 
-  return { stop, push: sendRaw, pushRepos };
+  return { stop, push: sendRaw, pushRepos, async drain() {
+    while (pendingRequests.size) await Promise.allSettled(pendingRequests);
+    await executionLanes.drain();
+  } };
 }

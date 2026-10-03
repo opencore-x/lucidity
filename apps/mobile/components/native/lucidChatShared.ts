@@ -74,27 +74,6 @@ export function shortRepo(repoId: string): string {
   return i >= 0 ? repoId.slice(i + 1) : repoId;
 }
 
-/** The branch a worktree-mode session commits onto. Mirrors the daemon's `sessionBranch()`
- *  (apps/daemon/src/coding/worktree.ts) — the two must agree or the subtitle lies. */
-export function sessionBranchName(repoId: string): string {
-  return `lucid/${repoId.replace(/[^A-Za-z0-9._-]/g, '-')}`;
-}
-
-/** How a repo's workspace reads in the nav subtitle: the branch Lucid commits onto, plus the name
- *  of the mode it runs in. The branch is unknown until the daemon answers `repos` (and on a
- *  detached HEAD it never arrives), so solo falls back to naming the checkout rather than
- *  guessing a branch.
- *
- *  The mode word here MUST be the same word the session menu puts on its radio rows — "solo" and
- *  "squad". This line used to say "in place" and "worktree" (the internal names for the same two
- *  modes), which left a first-time reader with two vocabularies and nothing connecting them. */
-export function workspaceLabel(repoId: string, mode: WorkspaceMode, branch?: string): string {
-  if (mode === 'in-place') return branch ? `${branch} · solo` : 'your checkout · solo';
-  // Squad reads as an OUTCOME, not a location: every task here becomes its own worker and its own
-  // PR. The per-worker branches are fleet/<repo>/<id>, so naming one branch would only mislead.
-  return 'squad · a PR per task';
-}
-
 /** Added/removed line counts for a unified diff, the way `git diff --stat` counts them: the `+++`
  *  and `---` file headers are markers, not content, so they don't count. Everything else — context
  *  lines, `diff --git`, `@@` hunks — is neither. Counted on the FULL diff, before the display cap.
@@ -111,13 +90,9 @@ export function diffStat(diff: string): { added: number; removed: number } {
   return { added, removed };
 }
 
-/** What a coding turn actually did with its diff. Worktree mode commits onto Lucid's own branch;
- *  in-place mode leaves the work uncommitted in the checkout for the user to commit deliberately
- *  (#128). Saying "committed" for both is the kind of lie that costs a `git reset` to discover. */
+/** The workspace containing the changes; commit choices belong to the agent and user. */
 export function turnOutcome(mode: WorkspaceMode | undefined, branch?: string): string {
-  if (mode === 'in-place')
-    return branch ? `Left uncommitted on ${branch}` : 'Left uncommitted in your checkout';
-  return branch ? `✓ committed to ${branch}` : '✓ committed';
+  return branch ? `Changes on ${branch}` : mode === 'in-place' ? 'Changes in your checkout' : 'Changes in this workspace';
 }
 
 /** The in-flight Lucid turn of a transcript, if any (drives both the composer's `sending`

@@ -122,7 +122,7 @@ export async function checkSetupProviders() {
           message: '',
         };
       } catch (e) {
-        const health = providerFailure(e);
+        const health = providerFailure(e) ?? { auth: 'unknown', problem: 'unavailable' };
         return {
           id,
           label: id === 'claude' ? 'Claude' : 'Codex',

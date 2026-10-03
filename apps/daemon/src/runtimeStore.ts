@@ -1,0 +1,190 @@
+// @ts-expect-error Node 22 runtime API; the repository's Node type baseline is 20.
+import { DatabaseSync } from 'node:sqlite';
+import { chmodSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import type { HarnessRequest } from '@lucidity/shared';
+import type { TurnFrame, TurnState } from './turnLog.js';
+
+const terminalTypes = new Set(['done', 'error', 'cancelled']);
+
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value && typeof value === 'object')
+    return `{${Object.entries(value).filter(([, v]) => v !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`;
+  return JSON.stringify(value);
+}
+
+export function conversationKey(request: { kind: string; repoId?: string; workerId?: string; mode?: string }): string {
+  return request.kind === 'code'
+    ? JSON.stringify(['code', request.repoId, request.workerId ?? request.mode ?? 'worktree'])
+    : request.kind;
+}
+
+/** Local execution authority. Transactions commit before their receipts reach the transport. */
+export class RuntimeStore {
+  private db: any;
+  private storageError?: Error;
+  get writable(): boolean { return !this.storageError; }
+  private write<T>(action: () => T): T {
+    if (this.storageError) throw new Error(`Runtime storage is unavailable until restart: ${this.storageError.message}`);
+    try { return action(); }
+    catch (error) {
+      const code = (error as { code?: string })?.code ?? '';
+      if (code.includes('SQLITE') || code === 'ERR_INVALID_STATE')
+        this.storageError = error instanceof Error ? error : new Error(String(error));
+      throw error;
+    }
+  }
+  constructor(path: string) {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    this.db = new DatabaseSync(path);
+    chmodSync(path, 0o600);
+    this.db.exec(`
+      PRAGMA journal_mode=WAL;
+      PRAGMA synchronous=FULL;
+      PRAGMA busy_timeout=5000;
+      CREATE TABLE IF NOT EXISTS runs (
+        id TEXT PRIMARY KEY, command TEXT, conversation TEXT,
+        state TEXT NOT NULL DEFAULT 'accepted', cursor INTEGER NOT NULL DEFAULT 0,
+        terminal TEXT, updated INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS runs_conversation ON runs(conversation, updated);
+      CREATE TABLE IF NOT EXISTS events (
+        run_id TEXT NOT NULL, seq INTEGER NOT NULL, frame TEXT NOT NULL,
+        PRIMARY KEY(run_id, seq)
+      );
+      CREATE TABLE IF NOT EXISTS records (
+        bucket TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
+        PRIMARY KEY(bucket, id)
+      );
+    `);
+  }
+
+  transaction<T>(action: () => T): T {
+    return this.write(() => {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        const result = action();
+        this.db.exec('COMMIT');
+        return result;
+      } catch (error) {
+        try { this.db.exec('ROLLBACK'); } catch { /* preserve the original storage failure */ }
+        throw error;
+      }
+    });
+  }
+
+  get<T>(bucket: string, id: string): T | undefined {
+    const row = this.db.prepare('SELECT value FROM records WHERE bucket=? AND id=?').get(bucket, id);
+    return row ? JSON.parse(row.value) as T : undefined;
+  }
+  set(bucket: string, id: string, value: unknown): void {
+    this.write(() => this.db.prepare('INSERT INTO records VALUES (?, ?, ?) ON CONFLICT(bucket,id) DO UPDATE SET value=excluded.value')
+      .run(bucket, id, JSON.stringify(value)));
+  }
+  list<T>(bucket: string): T[] {
+    return this.db.prepare('SELECT value FROM records WHERE bucket=? ORDER BY rowid').all(bucket)
+      .map((row: { value: string }) => JSON.parse(row.value) as T);
+  }
+
+  /** The command and its first replayable receipt are one durable operation. */
+  accept(request: HarnessRequest, queuedEntry?: unknown): { duplicate: boolean; frames: TurnFrame[] } {
+    return this.transaction(() => {
+      const payload = canonical(request);
+      const old = this.db.prepare('SELECT command, cursor FROM runs WHERE id=?').get(request.id);
+      if (old?.command && old.command !== payload)
+        throw new Error('This request ID already belongs to different input.');
+      if (old) return { duplicate: true, frames: this.read(request.id).frames };
+      this.db.prepare('INSERT INTO runs (id,command,conversation,updated) VALUES (?,?,?,?)')
+        .run(request.id, payload, conversationKey(request), Date.now());
+      const scope = {
+        kind: request.kind,
+        ...('repoId' in request ? { repoId: request.repoId } : {}),
+        ...('workerId' in request ? { workerId: request.workerId } : {}),
+        ...('mode' in request ? { mode: request.mode } : {}),
+      };
+      const frames = [this.appendInside(request.id, { type: 'accepted', requestId: request.id, scope })];
+      if (queuedEntry) {
+        this.set('queue', request.id, queuedEntry);
+        frames.push(this.appendInside(request.id, { type: 'queue_state', requestId: request.id, state: 'queued' }));
+      }
+      return { duplicate: false, frames };
+    });
+  }
+
+  private appendInside(id: string, event: Record<string, unknown>): TurnFrame {
+    this.db.prepare('INSERT OR IGNORE INTO runs (id,updated) VALUES (?,?)').run(id, Date.now());
+    const run = this.db.prepare('SELECT cursor, terminal FROM runs WHERE id=?').get(id);
+    if (run.terminal) {
+      // Reconfirm the committed outcome, never continue a completed attempt.
+      this.set('protocol-fault', id, { type: event.type, at: new Date().toISOString() });
+      return JSON.parse(run.terminal);
+    }
+    const frame = { ...event, seq: run.cursor + 1 };
+    const serialized = JSON.stringify(frame);
+    const terminal = terminalTypes.has(String(event.type));
+    const state = terminal ? String(event.type) : event.type === 'accepted' ? 'accepted' : event.type === 'queue_state' ? String(event.state) : 'running';
+    this.db.prepare('INSERT INTO events VALUES (?,?,?)').run(id, frame.seq, serialized);
+    this.db.prepare('UPDATE runs SET cursor=?, terminal=?, state=?, updated=? WHERE id=?')
+      .run(frame.seq, terminal ? serialized : null, state, Date.now(), id);
+    return frame;
+  }
+  append(id: string, event: Record<string, unknown>): TurnFrame {
+    return this.transaction(() => this.appendInside(id, event));
+  }
+
+  status(id: string): Omit<TurnState, 'frames'> {
+    const run = this.db.prepare('SELECT cursor, terminal FROM runs WHERE id=?').get(id);
+    return { exists: !!run, maxSeq: run?.cursor ?? 0, terminated: !!run?.terminal };
+  }
+  read(id: string): TurnState {
+    const status = this.status(id);
+    if (!status.exists) return { ...status, frames: [] };
+    const frames = this.db.prepare('SELECT frame FROM events WHERE run_id=? ORDER BY seq').all(id)
+      .map((row: { frame: string }) => JSON.parse(row.frame) as TurnFrame);
+    return { ...status, frames };
+  }
+
+  importLog(id: string, state: TurnState): void {
+    if (!state.exists || this.read(id).exists) return;
+    this.transaction(() => {
+      const last = [...state.frames].reverse().find((f) => terminalTypes.has(String(f.type)));
+      this.db.prepare('INSERT OR IGNORE INTO runs (id,cursor,terminal,state,updated) VALUES (?,?,?,?,?)')
+        .run(id, state.maxSeq, last ? JSON.stringify(last) : null, last ? String(last.type) : 'interrupted_unknown', Date.now());
+      for (const frame of state.frames)
+        this.db.prepare('INSERT OR IGNORE INTO events VALUES (?,?,?)').run(id, frame.seq, JSON.stringify(frame));
+    });
+  }
+
+  commands(conversation: string, page?: { before?: string; after?: string; limit: number }): { request: HarnessRequest; state: TurnState }[] {
+    const rows: { id: string; command: string }[] = page
+      ? this.db.prepare(`SELECT id,command FROM runs WHERE conversation=? AND command IS NOT NULL
+          AND rowid < COALESCE((SELECT rowid FROM runs WHERE id=?), 9223372036854775807)
+          AND rowid > COALESCE((SELECT rowid FROM runs WHERE id=?), 0)
+          ORDER BY rowid DESC LIMIT ?`).all(conversation, page.before ?? '', page.after ?? '', page.limit).reverse()
+      : this.db.prepare('SELECT id,command FROM runs WHERE conversation=? AND command IS NOT NULL ORDER BY rowid').all(conversation);
+    return rows.map((row) => ({ request: JSON.parse(row.command), state: this.read(row.id) }));
+  }
+  latestSession(conversation: string, after?: string): string | undefined {
+    return this.db.prepare(`SELECT json_extract(events.frame, '$.sessionId') AS session
+      FROM runs JOIN events ON events.run_id=runs.id WHERE runs.conversation=?
+      AND json_type(events.frame, '$.sessionId')='text'
+      AND runs.rowid > COALESCE((SELECT rowid FROM runs WHERE id=?), 0)
+      ORDER BY runs.rowid DESC, events.seq DESC LIMIT 1`).get(conversation, after ?? '')?.session;
+  }
+  lastCommand(conversation: string): string | undefined {
+    return this.db.prepare('SELECT id FROM runs WHERE conversation=? AND command IS NOT NULL ORDER BY rowid DESC LIMIT 1').get(conversation)?.id;
+  }
+  unfinished(conversation: string): boolean {
+    return !!this.db.prepare('SELECT id FROM runs WHERE conversation=? AND terminal IS NULL LIMIT 1').get(conversation);
+  }
+
+  reconcile(owns: (id: string) => boolean): void {
+    for (const row of this.db.prepare('SELECT id FROM runs WHERE terminal IS NULL').all() as { id: string }[]) {
+      if (owns(row.id)) continue;
+      this.append(row.id, { type: 'error', requestId: row.id, code: 'interrupted_unknown',
+        message: 'Lucid restarted before this turn settled. It was not run again. Review its work before continuing.' });
+    }
+  }
+  close(): void { this.db.close(); }
+}

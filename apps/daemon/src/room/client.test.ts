@@ -17,6 +17,7 @@ import { createAttentionPublisher } from '../attention.js';
 import { AgentControls } from '../agentControls.js';
 import { AutomationService } from '../automations/service.js';
 import { AutomationStore } from '../automations/store.js';
+import { LaneQueue } from '../queue.js';
 
 // A shared turn-log store on a throwaway dir. Most tests inject their own `send`, which
 // bypasses the WAL entirely, so this stays empty for them; the `pull` tests build their
@@ -34,6 +35,89 @@ function tmpStore() {
 // Valid uuidv7 ids (version nibble 7, variant nibble 8) so HarnessRequestSchema accepts them.
 const rid = (n: number) =>
   `0190bd5e-6c3f-7abc-8def-${String(n).padStart(12, '0')}`;
+
+test('legacy worker starts share ownership with pulls and follow-ups until teardown completes', async () => {
+  const store = tmpStore();
+  const { deps, sent } = harness({}, store);
+  deps.recordAcceptance = true;
+  deps.queue = new LaneQueue();
+  deps.send = (frame) => {
+    const event = frame as Record<string, unknown>;
+    sent.push(typeof event.requestId === 'string' ? store.append(event.requestId, event) : event);
+  };
+  let finish!: () => void;
+  let release!: () => void;
+  const working = new Promise<void>((resolve) => { finish = resolve; });
+  const teardown = new Promise<void>((resolve) => { release = resolve; });
+  let started!: () => void;
+  const firstStarted = new Promise<void>((resolve) => { started = resolve; });
+  const starts: string[] = [];
+  const worker = rid(980);
+  deps.codeHandler = async (req, ctx) => {
+    starts.push(req.id);
+    ctx.send({ type: 'delta', requestId: req.id, text: 'working' });
+    if (req.id === worker) { started(); await working; }
+    ctx.send({ type: 'done', requestId: req.id, text: 'finished', sessionId: 'session' });
+    if (req.id === worker) await teardown;
+  };
+  deps.conductHandler = async (req, ctx) => {
+    await ctx.runWorker({ id: worker, repoId: req.repoId, workerId: worker, prompt: req.prompt },
+      { send: ctx.send } as never);
+    ctx.send({ type: 'done', requestId: req.id, text: 'ready' });
+  };
+  const first = dispatchRequest(JSON.stringify({ id: rid(981), kind: 'conduct', repoId: 'repo', phase: 'run', prompt: 'review' }), deps);
+  await firstStarted;
+  await dispatchRequest(JSON.stringify({ id: rid(982), kind: 'pull', targetId: worker, sinceSeq: 0 }), deps);
+  assert.equal(store.read(worker).terminated, false, 'pull cannot end the live worker');
+  const next = dispatchRequest(JSON.stringify({ id: rid(983), kind: 'code', repoId: 'repo', workerId: worker, prompt: 'follow up', resume: 'session', stream: true }), deps);
+  finish();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(starts, [worker]);
+  assert.equal(store.read(worker).terminated, false, 'provider completion waits for teardown');
+  release();
+  await Promise.all([first, next]);
+  assert.deepEqual(starts, [worker, rid(983)]);
+  assert.equal(store.read(worker).frames.filter((f) => ['done', 'error', 'cancelled'].includes(String(f.type))).length, 1);
+});
+
+test('cancel waits for the running owner to release before publishing its terminal', async () => {
+  const { deps, sent } = harness();
+  let release!: () => void;
+  const teardown = new Promise<void>((resolve) => { release = resolve; });
+  deps.codeHandler = async (_, ctx) => { await teardown; assert.ok(ctx.signal?.aborted); };
+  const run = dispatchRequest(JSON.stringify({ id: rid(984), kind: 'code', repoId: 'repo', prompt: 'work', stream: true }), deps);
+  await dispatchRequest(JSON.stringify({ id: rid(985), kind: 'cancel', targetId: rid(984) }), deps);
+  assert.equal(sent.length, 0);
+  assert.ok(deps.inFlight!.has(rid(984)));
+  release();
+  await run;
+  assert.deepEqual(sent, [{ type: 'cancelled', requestId: rid(984) }]);
+});
+
+test('a late Stop replays completed work without appending another terminal', async () => {
+  const store = tmpStore();
+  const targetId = rid(987);
+  store.append(targetId, { type: 'delta', requestId: targetId, text: 'answer' });
+  store.append(targetId, { type: 'done', requestId: targetId, text: 'answer', sessionId: 'session' });
+  const before = store.read(targetId).frames;
+  const { deps, sent } = harness({}, store);
+  deps.codeHandler = async () => assert.fail('Stop must not start new inference');
+  await dispatchRequest(JSON.stringify({ id: rid(988), kind: 'cancel', targetId }), deps);
+  assert.deepEqual(sent, before);
+  assert.deepEqual(store.read(targetId).frames, before);
+});
+
+test('failed durable admission never starts provider work', async () => {
+  const store = tmpStore();
+  store.close();
+  const { deps, sent } = harness({}, store);
+  deps.recordAcceptance = true;
+  let starts = 0;
+  deps.codeHandler = async () => { starts++; };
+  await dispatchRequest(JSON.stringify({ id: rid(986), kind: 'code', repoId: 'repo', prompt: 'work', stream: true }), deps);
+  assert.equal(starts, 0);
+  assert.match((sent[0] as { message: string }).message, /Cannot accept this request safely/);
+});
 
 async function* streamOf(
   events: ExecutorStreamEvent[],
@@ -440,32 +524,17 @@ test('pull for a turn with no log → a "no longer available" error', async () =
   ]);
 });
 
-test('pull for an open turn with no live run settles it with a synthesized terminal', async () => {
+test('pull only observes an open log; startup recovery owns uncertain outcomes', async () => {
   const store = tmpStore();
   const target = rid(42);
   store.append(target, { type: 'delta', requestId: target, text: 'partial' });
-  // inFlight is empty → the run died (daemon restarted mid-turn).
   const { deps, sent } = harness({}, store);
-  await dispatchRequest(
-    JSON.stringify({
-      id: rid(43),
-      kind: 'pull',
-      targetId: target,
-      sinceSeq: 0,
-    }),
-    deps,
-  );
-  assert.deepEqual(sent, [
-    { type: 'delta', requestId: target, text: 'partial', seq: 1 },
-    {
-      type: 'error',
-      requestId: target,
-      message: 'Lucid restarted before finishing this turn.',
-      seq: 2,
-    },
-  ]);
-  // The synthesized terminal is persisted, so a repeat pull is idempotent.
+  await dispatchRequest(JSON.stringify({ id: rid(43), kind: 'pull', targetId: target, sinceSeq: 0 }), deps);
+  assert.deepEqual(sent, [{ type: 'delta', requestId: target, text: 'partial', seq: 1 }]);
+  assert.equal(store.read(target).terminated, false);
+  store.reconcile(() => false);
   assert.equal(store.read(target).terminated, true);
+  assert.equal(store.read(target).frames.at(-1)?.code, 'interrupted_unknown');
 });
 
 test('pull for an open turn that is still in-flight replays without a terminal', async () => {

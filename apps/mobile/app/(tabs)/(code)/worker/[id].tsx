@@ -1,7 +1,14 @@
+import { pendingSwitch } from '@/lib/providerHandoff';
+import { stoppableTurn } from '@/lib/chat-transcript';
 import { sessionProvider } from '@lucidity/shared';
 import * as React from 'react';
 import { Alert, Linking, Pressable, Text, View } from 'react-native';
-import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import {
+  Stack,
+  useFocusEffect,
+  useLocalSearchParams,
+  useRouter,
+} from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ChatBeam } from '@/components/native/ChatBeam';
@@ -19,7 +26,10 @@ import {
   promptFor,
 } from '@/components/native/lucidChat';
 import { SessionActionsMenu } from '@/components/native/SessionActionsMenu';
-import { useGitHubMarkUri, usePullRequestMarkUri } from '@/components/native/GitHubMark';
+import {
+  useGitHubMarkUri,
+  usePullRequestMarkUri,
+} from '@/components/native/GitHubMark';
 import { type LucidComposerHandle } from '@/components/native/LucidComposer';
 import { DiagDot, RoomDiagnostics } from '@/components/native/RoomDiagnostics';
 import { useChromeInsets } from '@/components/tabbar/chrome';
@@ -40,16 +50,7 @@ function prNumberOf(url: string): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
-/**
- * A single worker's own chat — its brief as the opening bubble, then a streaming reply per run.
- * Reached by tapping a card on the Fleet board (`(code)/index`), which `router.push`es here. It's a
- * real pushed stack screen now (not the old in-screen `setSelectedWorker` toggle), so the native
- * back button and the iOS edge-swipe-to-pop come for free — the whole reason it was promoted.
- *
- * Fleet state lives in `FleetProvider` (mounted in `(code)/_layout`) so this screen and the board
- * read the same lanes. Sends steer the worker in its own worktree; nothing here needs the Lead's
- * routing because you're already in the worker's room.
- */
+/** A persistent worker conversation, selected from the workspace menu. */
 export default function WorkerScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const workerId = id ?? '';
@@ -64,7 +65,7 @@ export default function WorkerScreen() {
   const voiceMode = useEnvStore((s) => s.voiceMode);
 
   const {
-    activeRepo,
+    activeRepo: selectedRepo,
     setViewing,
     status,
     daemonConnected,
@@ -81,6 +82,13 @@ export default function WorkerScreen() {
   const fleet = useFleetState();
 
   const workerLane = fleet.state.workers[workerId];
+  const activeRepo = workerLane?.repoId ?? selectedRepo;
+  useFocusEffect(
+    React.useCallback(() => {
+      fleet.setViewingWorker(workerId);
+      return () => fleet.setViewingWorker(null);
+    }, [workerId, fleet.setViewingWorker]),
+  );
   // "Worker 1", "Worker 2"… in spawn order, scoped to this worker's repo so the number matches the
   // board card (the board only shows one repo's lanes). Record keys keep insertion order for uuidv7.
   const workerIndex =
@@ -88,16 +96,23 @@ export default function WorkerScreen() {
       .filter((w) => w.repoId === workerLane?.repoId)
       .findIndex((w) => w.workerId === workerId) + 1;
   const messages = workerLane?.messages ?? EMPTY_MESSAGES;
-  const sending = !!workerLane?.sending || workerLane?.status === 'working';
+  const sending = !!stoppableTurn(messages) || !!workerLane?.sending;
   const composerRef = React.useRef<LucidComposerHandle>(null);
-  const connState = useStableConnState(connStateOf(status, daemonConnected, closeCode, yielded));
+  const connState = useStableConnState(
+    connStateOf(status, daemonConnected, closeCode, yielded),
+  );
   const [diagOpen, setDiagOpen] = React.useState(false);
 
   // The worker vanished (fleet reset, or it was removed under us) — there's nothing to steer, so
   // fall back to the board rather than stranding on a missing lane.
   React.useEffect(() => {
-    if (!workerLane && router.canGoBack()) router.back();
-  }, [workerLane, router]);
+    if (
+      fleet.hydrated &&
+      (!workerLane || workerLane.archived) &&
+      router.canGoBack()
+    )
+      router.back();
+  }, [workerLane, fleet.hydrated, router]);
 
   // Keep the repo marked "viewing" while its worker is open (clears the repo's attention dot), the
   // way the board does — the board blurs when we push here, so this screen owns it now.
@@ -105,14 +120,14 @@ export default function WorkerScreen() {
     React.useCallback(() => {
       setViewing(activeRepo);
       return () => setViewing(null);
-    }, [setViewing, activeRepo])
+    }, [setViewing, activeRepo]),
   );
 
   const submit = React.useCallback(
     (prompt: string) => {
       if (activeRepo) fleet.sendToWorker(activeRepo, workerId, prompt);
     },
-    [activeRepo, workerId, fleet]
+    [activeRepo, workerId, fleet],
   );
 
   // Voice parity with the board: talk → the worker's reply is spoken; type → silent. Gated on focus
@@ -122,7 +137,7 @@ export default function WorkerScreen() {
     React.useCallback(() => {
       setFocused(true);
       return () => setFocused(false);
-    }, [])
+    }, []),
   );
   // Same deal as the board: while this worker streams and this screen is focused, the tab bar's
   // capsule becomes its stop button.
@@ -154,44 +169,19 @@ export default function WorkerScreen() {
   const prUrl = workerLane?.prUrl;
 
   const closeWorker = React.useCallback(() => {
-    // Removing the lane pops this screen (the effect above), so nothing needs to navigate here.
-    const remove = () => fleet.removeWorker(workerId);
-    // Cheap when there's nothing to lose: a worker that only answered a question, or one whose PR
-    // is already open, is just clutter. Confirm only when closing would actually throw work away —
-    // a live run gets stopped mid-flight, and un-delivered commits are left on a branch nothing in
-    // the app can reach again.
-    const risky =
-      sending || (!prUrl && !!(workerLane?.diff || workerLane?.diffStat || workerLane?.branch));
-    if (!risky) return remove();
-    Alert.alert(
-      `Close Worker ${workerIndex}?`,
-      sending
-        ? 'It’s still working. Closing stops the run and takes it off the board.'
-        : 'It has changes that haven’t been delivered. Closing leaves them on its branch with no way back to them from here.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Close', style: 'destructive', onPress: remove },
-      ]
-    );
-  }, [
-    fleet,
-    workerId,
-    workerIndex,
-    sending,
-    prUrl,
-    workerLane?.diff,
-    workerLane?.diffStat,
-    workerLane?.branch,
-  ]);
+    void fleet.removeWorker(workerId);
+  }, [fleet.removeWorker, workerId]);
 
   return (
-    <View style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}>
+    <View
+      style={[layout.flex1, { backgroundColor: COLORS[scheme].background }]}
+    >
       <Stack.Screen
         options={{
           headerTitle: () => (
             <HeaderTitle
-              title={workerLane ? `Worker ${workerIndex}` : 'Worker'}
-              subtitle={workerLane?.status}
+              title={workerLane?.title ?? 'Worker'}
+              subtitle={workerLane?.branch ?? workerLane?.status}
               scheme={scheme}
               compact
             />
@@ -206,16 +196,30 @@ export default function WorkerScreen() {
           // dot rides on the right. A worker steer is a plain `code` turn on the same socket, so
           // it lands in the same ledger the panel reads — the diagnosis works from either screen.
           headerRight: () => (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <View
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+            >
               {workerLane?.prUrl ? (
                 <Pressable
                   onPress={() => Linking.openURL(workerLane.prUrl!)}
                   hitSlop={10}
-                  style={{ paddingHorizontal: 8 }}>
-                  <Text style={{ color: '#0a84ff', fontSize: 15, fontWeight: '600' }}>PR ↗</Text>
+                  style={{ paddingHorizontal: 8 }}
+                >
+                  <Text
+                    style={{
+                      color: '#0a84ff',
+                      fontSize: 15,
+                      fontWeight: '600',
+                    }}
+                  >
+                    PR ↗
+                  </Text>
                 </Pressable>
               ) : null}
-              <DiagDot onPress={() => setDiagOpen(true)} getSnapshot={getSnapshot} />
+              <DiagDot
+                onPress={() => setDiagOpen(true)}
+                getSnapshot={getSnapshot}
+              />
             </View>
           ),
         }}
@@ -227,19 +231,35 @@ export default function WorkerScreen() {
       <View style={{ flex: 1 }}>
         <ChatSurface
           commandSessionId={workerLane?.resume}
-          commandContext={activeRepo ? { repoId: activeRepo, workerId, mode: 'worktree' } : undefined}
+          commandContext={
+            activeRepo
+              ? { repoId: activeRepo, workerId, mode: 'worktree' }
+              : undefined
+          }
           draftKey={`worker:${id}`}
           supportsImages={false}
-          provider={sessionProvider(workerLane?.resume)}
+          provider={sessionProvider(workerLane?.resume) ?? pendingSwitch(messages)?.to}
+          onContinueWith={(to) => fleet.continueWith(workerId, to)}
           composerRole="code"
           messages={messages}
           emptyHint=""
-          placeholder="Steer this worker…"
+          emptyNote={
+            workerLane?.detail
+              ? { title: 'Worker', body: workerLane.detail }
+              : { title: workerLane?.title ?? 'Worker', body: 'Your independent workspace is ready. Tell Lucid what you want to work on.' }
+          }
+          placeholder={messages.length ? 'Continue with this worker…' : 'What would you like to work on?'}
           onSubmit={submit}
           onSteerQueued={(id) => fleet.steerQueued(workerId, id)}
           onDropQueued={(id) => fleet.dropQueued(workerId, id)}
           onResend={(id) => {
-            if (activeRepo) fleet.sendToWorker(activeRepo, workerId, promptFor(messages, id), id);
+            if (activeRepo)
+              fleet.sendToWorker(
+                activeRepo,
+                workerId,
+                promptFor(messages, id),
+                id,
+              );
           }}
           onStop={() => fleet.stopWorker(workerId)}
           sending={sending}
@@ -278,9 +298,11 @@ export default function WorkerScreen() {
                       }
                     : undefined
                 }
-                onShare={() => void shareConversation(messages, `worker-${workerIndex}`)}
+                onShare={() =>
+                  void shareConversation(messages, `worker-${workerIndex}`)
+                }
                 onClose={closeWorker}
-                closeLabel="Close worker"
+                closeLabel="Archive worker"
               />
             ) : null
           }
@@ -294,6 +316,7 @@ export default function WorkerScreen() {
         colorScheme={scheme}
       />
       <RoomDiagnostics
+        focusRequestId={messages.findLast((message) => message.requestId)?.requestId}
         visible={diagOpen}
         onClose={() => setDiagOpen(false)}
         getSnapshot={getSnapshot}

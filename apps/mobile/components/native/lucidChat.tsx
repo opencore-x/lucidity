@@ -1,5 +1,5 @@
 import { useQueuedMessageEditing } from '@/hooks/useQueuedMessageEditing';
-import { isActiveTurn, isPendingTurn, transcriptMessages } from '@/lib/chat-transcript';
+import { canResendTurn, isActiveTurn, isPendingTurn, transcriptMessages } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';
 import * as React from 'react';
 import {
@@ -191,8 +191,9 @@ export function HeaderTitle({
    *  the repo header, so drilling into a worker doesn't shout the way the top-level chat does. */
   compact?: boolean;
 }) {
+  const { width } = useWindowDimensions();
   return (
-    <View style={{ alignItems: 'center' }}>
+    <View style={{ alignItems: 'center', maxWidth: Math.max(100, width - 176) }}>
       <Text
         numberOfLines={1}
         style={{
@@ -789,7 +790,7 @@ const LucidBubble = React.memo(function LucidBubble({
   // one-tap re-send of the prompt behind it. Not during 'interrupted' — that's still trying to
   // reconnect/recover on its own, so a manual resend would race it.
   const resendButton =
-    (msg.state === 'incomplete' || msg.state === 'error') && !msg.resent && onResend ? (
+    canResendTurn(msg) && onResend ? (
       <Button
         systemImage="arrow.clockwise"
         label="Resend"
@@ -853,6 +854,11 @@ const LucidBubble = React.memo(function LucidBubble({
           <UIText modifiers={[foregroundStyle('#FF9F0A'), font({ size: 12 }), fullWidthLeading]}>
             ♻︎ Couldn’t resume the earlier thread — answered from a fresh start (no memory of earlier
             messages).
+          </UIText>
+        ) : null}
+        {msg.checkpointWarning ? (
+          <UIText modifiers={[foregroundStyle('#FF9F0A'), font({ size: 12 }), fullWidthLeading]}>
+            {msg.checkpointWarning}
           </UIText>
         ) : null}
         {msg.movedFrom ? (
@@ -1135,16 +1141,28 @@ export function ChatSurface({
   // flush above the keys while it's up (the keyboard covers the bar — see `bottomInset`). We watch
   // the keyboard ourselves because SwiftUI owns the avoidance and won't surface it to RN; the
   // `will` events lead the animation, so the lift eases out in step with the keys rising.
+  const { height: windowHeight } = useWindowDimensions();
   const [keyboardUp, setKeyboardUp] = React.useState(false);
   React.useEffect(() => {
-    if (!bottomInset) return; // only the bar-docked surfaces (the chat) care
-    const show = Keyboard.addListener('keyboardWillShow', () => setKeyboardUp(true));
+    if (!bottomInset) return;
+    // Sheet dismissal can emit willShow with a full keyboard height positioned
+    // below the screen (hardware keyboard). Only an occluding frame covers the
+    // dock; otherwise dropping its clearance puts Send under the global button.
+    const update = (frame: { screenY: number; height: number }) =>
+      setKeyboardUp(frame.height > 0 && frame.screenY < windowHeight - bottomInset &&
+        frame.screenY + frame.height >= windowHeight - 1);
+    const metrics = Keyboard.metrics();
+    if (metrics) update(metrics);
+    else setKeyboardUp(false);
+    const show = Keyboard.addListener('keyboardWillShow', (event) => update(event.endCoordinates));
+    const change = Keyboard.addListener('keyboardWillChangeFrame', (event) => update(event.endCoordinates));
     const hide = Keyboard.addListener('keyboardWillHide', () => setKeyboardUp(false));
     return () => {
       show.remove();
+      change.remove();
       hide.remove();
     };
-  }, [bottomInset]);
+  }, [bottomInset, windowHeight]);
   const liftInset = keyboardUp ? 0 : bottomInset;
 
   // With no composer or fabs docked there's nothing to reserve space for — keeping the 154pt

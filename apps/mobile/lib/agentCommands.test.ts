@@ -82,3 +82,12 @@ test('slash hints filter names and aliases without intercepting arguments or pat
     undefined
   );
 });
+
+
+test('a computer-advertised review can start a conversation without enabling native session commands', () => {
+  const state = { enabled: true, busy: false, images: 0, loading: false,
+    commands: [{ name: 'review', description: 'Review', argumentHint: '[instructions]', startsConversation: true },
+      { name: 'compact', description: 'Compact', argumentHint: '' }] };
+  assert.equal(commandDraftProblem('/review the current change', state), undefined);
+  assert.match(commandDraftProblem('/compact', state)!, /Start a conversation/);
+});

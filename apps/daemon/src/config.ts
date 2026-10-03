@@ -44,6 +44,8 @@ export const VOICE_DIAG_DIR = join(CONFIG_DIR, 'voice-diag');
 
 /** An allowlisted repo Lucid may code in (M7). The phone sends the `id`, never a path. */
 export interface RepoEntry {
+  /** Remote base for new workers, e.g. origin/main; defaults to origin's HEAD. */
+  baseRef?: string;
   /** Short name the phone selects, e.g. `"lucidity"`. */
   id: string;
   /** Absolute path to the repo on this machine. `~` expands. */

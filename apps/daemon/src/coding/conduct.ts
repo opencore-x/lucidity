@@ -3,33 +3,11 @@ import type { FleetPlan, HarnessImage, WorkerStatus } from '@lucidity/shared';
 import type { RepoEntry } from '../config.js';
 import { resolveRepo } from './repos.js';
 import { isAbortError } from '../streamDeadline.js';
-import {
-  commitSubjects,
-  commitsAhead,
-  currentBranch,
-  removeWorktree,
-  sessionBranch,
-  sessionWorktreePath,
-} from './worktree.js';
 import { buildConductPlanPrompt, parseFleetPlan } from './fleetPlan.js';
 import { createFleetTasks, syncWorkerStatus } from './fleetTasks.js';
-import { openFleetPr, workerPrSummary, type FleetPrResult } from './openFleetPr.js';
 import { runCodeTurn, type CodeTurnRequest, type RunCodeTurnDeps } from './runCodeTurn.js';
 
-/**
- * The conductor: one Lucid "lead" that decomposes a goal, fans it out to isolated worker
- * worktrees, and integrates them back onto lucid/<repo> in order. Daemon-side authority — the
- * daemon owns every worker's resume handle and its lane; the phone is a thin client that sees
- * a plan, approves it, then watches the fleet.
- *
- * Two phases over one turn. `plan` runs a read-only lead turn to produce a FleetPlan (streamed
- * back as a fleet_plan event; nothing is created, so a discarded plan leaves no trace). `run`
- * takes the approved plan and: creates the task graph (worker = subtask), dispatches the workers
- * in parallel up to a cap (isolated worktrees make that safe), then integrates sequentially in
- * merge order — the one place overlap can bite. Each worker's own code frames stream under
- * `requestId === workerId`, so a worker reuses the entire existing code-turn pipeline; this
- * layer only adds the fleet-level events (plan, worker_status, conflict, done).
- */
+/** Compatibility handler for older phones. Workers persist after every turn. */
 
 export interface ConductTurnRequest {
   id: string;
@@ -64,12 +42,7 @@ export interface RunConductTurnDeps {
   baseDir?: string;
   /** Seam: run one worker's coding turn. Defaults to {@link runCodeTurn}. */
   runWorker?: (req: CodeTurnRequest, deps: RunCodeTurnDeps) => Promise<void>;
-  /** Seam: open one worker's PR (push its branch + open/reuse a PR). Defaults to {@link openFleetPr}. */
-  openPr?: typeof openFleetPr;
-  /** Seam: how many commits a worker's branch carries. Defaults to {@link commitsAhead}. */
-  commitsAhead?: typeof commitsAhead;
-  /** Seam: the subjects of those commits, for the PR title. Defaults to {@link commitSubjects}. */
-  commitSubjects?: typeof commitSubjects;
+
 }
 
 const DEFAULT_MAX_PARALLEL = 2;
@@ -134,8 +107,11 @@ export async function runConductTurn(
 
   if (req.phase === 'plan') return planPhase(req, deps, repo.root);
   if (req.phase === 'setup') return setupPhase(req, deps);
-  if (req.phase === 'integrate') return integratePhase(req, deps, repo.root);
-  return runPhase(req, deps, repo.root);
+  if (req.phase === 'integrate') {
+    deps.send({ type: 'error', requestId: req.id, message: 'Open a worker chat and ask to create or merge its PR. Workers are kept until archived.' });
+    return;
+  }
+  return runPhase(req, deps);
 }
 
 /**
@@ -176,23 +152,6 @@ async function setupPhase(
     requestId: req.id,
     text: `Fleet set up: ${plan.workers.length} worker${plan.workers.length === 1 ? '' : 's'} ready to brief.`,
   });
-}
-
-/** Design-first flow: deliver the plan's workers as their own PRs on the user's "Deliver" tap.
- *  Same per-feature delivery + cleanup as the tail of `run`, run on demand instead. */
-async function integratePhase(
-  req: ConductTurnRequest,
-  deps: RunConductTurnDeps,
-  repoRoot: string,
-): Promise<void> {
-  const plan = req.plan;
-  if (!plan) {
-    deps.send({ type: 'error', requestId: req.id, message: 'Deliver needs the fleet plan.' });
-    return;
-  }
-  const sync = (workerId: string, status: WorkerStatus): Promise<void> =>
-    deps.api ? syncWorkerStatus(deps.api, workerId, status) : Promise.resolve();
-  await deliverAndReport(req, deps, repoRoot, plan, sync);
 }
 
 /** Read-only lead turn → a FleetPlan, streamed back as a fleet_plan event. Creates nothing. */
@@ -252,11 +211,10 @@ async function planPhase(
   deps.send({ type: 'done', requestId: req.id, text, sessionId });
 }
 
-/** Execute an approved plan: create tasks, run workers, integrate, report. */
+/** Run legacy worker requests without publication or workspace cleanup. */
 async function runPhase(
   req: ConductTurnRequest,
   deps: RunConductTurnDeps,
-  repoRoot: string,
 ): Promise<void> {
   const plan = req.plan;
   if (!plan) {
@@ -306,7 +264,6 @@ async function runPhase(
   const runWorker = deps.runWorker ?? runCodeTurn;
   const cap = plan.maxParallel ?? deps.maxParallel ?? DEFAULT_MAX_PARALLEL;
   const diffStats = new Map<string, { added: number; removed: number; files: number }>();
-  const failed = new Set<string>();
 
   await runWithCap(plan.workers, cap, async (w) => {
     // A cancel mid-fleet drops the workers still queued behind the cap — we don't spin up new
@@ -354,7 +311,6 @@ async function runPhase(
     } finally { deps.onEnd?.(w.workerId); }
 
     if (sawError) {
-      failed.add(w.workerId);
       emitStatus(w.workerId, 'failed', wasCancelled ? { detail: 'Stopped' } : undefined);
       await sync(w.workerId, 'failed');
     } else {
@@ -363,100 +319,7 @@ async function runPhase(
     }
   });
 
-  // A cancel during the worker phase must stop here — never mutate git or the backlog for a
-  // run the user halted. (Without this, integration would still reset lucid/<repo> and mark
-  // every subtask completed.)
   if (deps.signal?.aborted) return;
-
-  await deliverAndReport(req, deps, repoRoot, plan, sync, failed);
-}
-
-/**
- * Per-feature delivery: push each successful worker's OWN branch and open its OWN PR against the
- * base branch, then reclaim its worktree (keeping the branch — the PR points at it). Independent
- * features become independent, separately-reviewable PRs instead of one combined branch, which is
- * how you actually want a set of unrelated changes to land. No cross-worker merge, so nothing
- * conflicts locally (any overlap surfaces when the PRs are merged on GitHub, per-PR, the user's
- * call). Reports a `worker_pr` per delivered worker + `worker_status: merged`, then `fleet_done`
- * (delivered/total) + `done`. Shared by the auto `run` (with the run's `failed` set) and the
- * on-demand `integrate` phase. A failed/no-commit worker can't open a PR — it's skipped and its
- * `worker_pr` carries the reason.
- */
-async function deliverAndReport(
-  req: ConductTurnRequest,
-  deps: RunConductTurnDeps,
-  repoRoot: string,
-  plan: FleetPlan,
-  sync: (workerId: string, status: WorkerStatus) => Promise<void>,
-  failed?: Set<string>,
-): Promise<void> {
-  const openPr = deps.openPr ?? openFleetPr;
-  // Base = the branch each worker forked from (repo HEAD), so a worker's PR is only its own work,
-  // not everything the checkout is ahead of the remote default by.
-  const base = await currentBranch(repoRoot).then(
-    (b) => (b && b !== 'HEAD' ? b : undefined),
-    () => undefined,
-  );
-  const toDeliver = plan.workers.filter((w) => !failed?.has(w.workerId));
-  let delivered = 0;
-
-  for (const w of toDeliver) {
-    if (deps.signal?.aborted) return;
-    const worktree = sessionWorktreePath(req.repoId, deps.baseDir, w.workerId);
-    const branch = sessionBranch(req.repoId, w.workerId);
-    // A worker that stopped to ask you something never committed anything: its branch still sits
-    // on base. Delivering it opens an empty PR that fails, and parks it under DELIVERED wearing
-    // that error while it's actually waiting for an answer. Leave it in review, keep its worktree
-    // (a steer continues in it), and say nothing — it isn't done, so it isn't delivered.
-    if (base && (await (deps.commitsAhead ?? commitsAhead)(worktree, base)) === 0) {
-      deps.send({
-        type: 'worker_status',
-        requestId: req.id,
-        workerId: w.workerId,
-        status: 'review',
-        detail: 'Waiting on you — nothing committed yet.',
-      });
-      void sync(w.workerId, 'review');
-      continue;
-    }
-    // A worker's commit subjects are the only account of what it actually CHANGED, and they're
-    // on its branch in both delivery paths (#308): a spawn delivering itself at the tail of its
-    // own run, and a steered worker delivered later from the phone in a different turn, possibly
-    // a different daemon process. Nothing from the run survives that second path, git does.
-    const subjects = base ? await (deps.commitSubjects ?? commitSubjects)(worktree, base) : [];
-    const pr: FleetPrResult = await openPr(
-      worktree,
-      branch,
-      workerPrSummary(w.title, w.brief, subjects),
-      base,
-    ).catch((e) => ({ error: msg(e) }));
-    if (pr.url) delivered++;
-    deps.send({
-      type: 'worker_pr',
-      requestId: req.id,
-      workerId: w.workerId,
-      ...(pr.url ? { url: pr.url } : {}),
-      ...(pr.error ? { error: pr.error } : {}),
-    });
-    deps.send({ type: 'worker_status', requestId: req.id, workerId: w.workerId, status: 'merged' });
-    void sync(w.workerId, 'merged');
-    // Reclaim the worktree, KEEP the branch — the open PR points at it.
-    await removeWorktree(
-      repoRoot,
-      { path: worktree, branch, mode: 'worktree' },
-      { keepBranch: true },
-    ).catch(() => {});
-  }
-
-  deps.send({
-    type: 'fleet_done',
-    requestId: req.id,
-    delivered,
-    total: plan.workers.length,
-  });
-  deps.send({
-    type: 'done',
-    requestId: req.id,
-    text: `Fleet finished: ${delivered} of ${plan.workers.length} delivered as pull requests.`,
-  });
+  deps.send({ type: 'fleet_done', requestId: req.id, delivered: 0, total: plan.workers.length });
+  deps.send({ type: 'done', requestId: req.id, text: 'Workers are ready for follow-up in their chats.' });
 }

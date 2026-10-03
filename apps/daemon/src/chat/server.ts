@@ -23,6 +23,7 @@ import type { McpWiring } from '../mcp/config.js';
 import type { AutomationService } from '../automations/service.js';
 
 export interface ChatServerDeps {
+  signal?: AbortSignal;
   automations?: AutomationService;
   config: DaemonConfig;
   executor: AgentExecutor;
@@ -73,6 +74,11 @@ export function createChatServer(deps: ChatServerDeps): Server {
     req: IncomingMessage,
     res: ServerResponse,
   ): Promise<void> {
+    if (deps.signal?.aborted) {
+      res.writeHead(503);
+      res.end('Lucidity is restarting. Reconnect before sending.');
+      return;
+    }
     if (req.method === 'GET' && req.url === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true }));
@@ -170,7 +176,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
         const input = await buildChatInput();
         for await (const ev of executor.runStream!({
           ...input,
-          signal: ac.signal,
+          signal: deps.signal ? AbortSignal.any([ac.signal, deps.signal]) : ac.signal,
         })) {
           if (ev.type === 'session')
             send({ type: 'session', sessionId: ev.sessionId });

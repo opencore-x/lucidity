@@ -5,14 +5,16 @@ import Constants from 'expo-constants';
 import type { WorkspaceMode } from '@lucidity/shared';
 
 export const PROD_API_URL = 'https://api.lucidity.my';
+/** Isolated relay fixtures are opt-in for development bundles only. */
+export const ROOM_API_URL = (__DEV__ && process.env.EXPO_PUBLIC_ROOM_API_URL) || PROD_API_URL;
 const DEFAULT_DEV_URL = 'http://localhost:3001';
 
 /**
  * The REST API this build talks to, decided at build time and not switchable at runtime.
  *
  * A dev build carries the dev URL from `.env`; a production build carries the production
- * URL. The Lucid room is separate: useLucidAsk deliberately uses PROD_API_URL in both
- * builds. Keep the daemon on that hosted relay when testing against a local REST API.
+ * URL. The Lucid room defaults to the hosted relay in both builds. For an isolated
+ * development daemon, explicitly set EXPO_PUBLIC_ROOM_API_URL to its matching relay.
  */
 /**
  * `process.env` FIRST, and `extra.apiUrl` only as the fallback. Both are build-time, but they

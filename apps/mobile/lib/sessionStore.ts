@@ -1,20 +1,11 @@
-import * as FileSystem from 'expo-file-system/legacy';
 import type { WorkspaceMode } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
-
-/**
- * Persists Lucid sessions to a JSON file in the app's document directory so they
- * survive an app restart (SecureStore caps at ~2KB — too small for transcripts).
- *
- * We store the UI transcripts, the Code tab's open repo, AND the Claude Code session
- * id per session — the id is what powers continuity (`--resume`), per the OpenClaw
- * finding: resume the backend's own session, don't replay our message array.
- */
-
-const FILE = FileSystem.documentDirectory + 'lucid-sessions.json';
-const TMP = FILE + '.tmp';
+import type { CheckoutContext } from './checkoutHistory';
+import { nativeChatCache } from './nativeChatCache';
+export { flushChatWrites as flushSessionWrites } from './chatCache';
 
 export interface PersistedSessions {
+  checkoutContexts?: Record<string, CheckoutContext>;
   sessions: Record<string, AskMessage[]>;
   sessionIds: Record<string, string>; // Lucid session key → Claude Code session id (for --resume)
   activeRepo: string | null; // the Code tab's last-open repo (null = the repo wheel is showing)
@@ -27,11 +18,10 @@ export interface PersistedSessions {
   turnBranches: Record<string, string>;
 }
 
-async function readIfValid(path: string): Promise<PersistedSessions | null> {
-  const info = await FileSystem.getInfoAsync(path);
-  if (!info.exists) return null;
-  const parsed = JSON.parse(await FileSystem.readAsStringAsync(path)) as PersistedSessions;
-  if (!parsed || typeof parsed !== 'object' || !parsed.sessions) return null;
+function cache(accountId: string) {
+  return nativeChatCache(accountId, 'lucid-sessions', (value): PersistedSessions | null => {
+    const parsed = value as PersistedSessions;
+    if (!parsed || typeof parsed !== 'object' || !parsed.sessions) return null;
   return {
     sessions: parsed.sessions,
     sessionIds: parsed.sessionIds ?? {},
@@ -39,37 +29,9 @@ async function readIfValid(path: string): Promise<PersistedSessions | null> {
     openRepos: parsed.openRepos ?? [],
     modes: parsed.modes ?? {},
     turnBranches: parsed.turnBranches ?? {},
+    checkoutContexts: parsed.checkoutContexts ?? {},
   };
-}
-
-export async function loadSessions(): Promise<PersistedSessions | null> {
-  // The phone is the ONLY copy of a transcript, so a torn read falls back to the temp file
-  // rather than silently starting fresh: `moveAsync` removes the destination before moving
-  // the replacement in, so a crash in that window leaves the good data only in TMP.
-  for (const path of [FILE, TMP]) {
-    try {
-      const parsed = await readIfValid(path);
-      if (parsed) return parsed;
-    } catch {
-      // corrupt at this path — try the next one
-    }
-  }
-  return null; // genuinely missing/unreadable → start fresh, never throw into the UI
-}
-
-let saving = Promise.resolve();
-export const flushSessionWrites = () => saving;
-export function saveSessions(data: PersistedSessions): Promise<void> {
-  const snapshot = JSON.stringify(data);
-  saving = saving.then(async () => {
-    try {
-      // Write-then-rename. Writing straight onto FILE meant a crash or kill mid-write truncated
-      // it, and `loadSessions` read the truncated JSON as "no history" — wiping every transcript.
-      await FileSystem.writeAsStringAsync(TMP, snapshot);
-      await FileSystem.moveAsync({ from: TMP, to: FILE });
-    } catch {
-      // best-effort; a failed persist must not break the live session
-    }
   });
-  return saving;
 }
+export const loadSessions = (accountId: string) => cache(accountId).load();
+export const saveSessions = (data: PersistedSessions, accountId: string) => cache(accountId).save(data);

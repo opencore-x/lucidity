@@ -1,4 +1,3 @@
-import type { WorkspaceMode } from '@lucidity/shared';
 
 /**
  * The data behind the session actions fab, in a module with no platform twin.
@@ -36,13 +35,6 @@ export interface PrTarget {
   onPress: () => void;
 }
 
-/** The workspace radio pair (#121). Only a repo session can switch, so a worker omits this. */
-export interface WorkspaceChoice {
-  mode: WorkspaceMode;
-  inPlace: InPlaceSupport;
-  onSelect: (mode: WorkspaceMode) => void;
-}
-
 /** Props both platforms take. Split out so the two menus cannot drift apart in what they accept. */
 export interface SessionActionsProps {
   /** faint disc behind the glass so text stops bleeding through (see FAB_SCRIM) */
@@ -57,8 +49,6 @@ export interface SessionActionsProps {
   prMarkUri: string | null;
   /** The PR this chat's branch produced, if any — tints the fab yellow and names the number. */
   pr?: PrTarget;
-  /** Present only where the workspace can actually be switched (a repo session). */
-  workspace?: WorkspaceChoice;
   onShare: () => void;
   /** Present only where there's a thread to wipe — a worker's transcript is its run. */
   onClear?: () => void;

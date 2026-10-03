@@ -14,7 +14,6 @@ export {
   inPlaceSupportOf,
   type InPlaceSupport,
   type PrTarget,
-  type WorkspaceChoice,
 } from './sessionActions';
 
 /** Same footprint as the iOS glass circle, so the fab column measures the same on both. */
@@ -50,10 +49,8 @@ const FAB_ICON_SIZE = 24;
  * translucent glass for exactly that reason; with no glass to see through it has nothing to do.
  */
 export function SessionActionsMenu({
-  machine,
   githubBase,
   pr,
-  workspace,
   onShare,
   onClear,
   onClose,
@@ -63,7 +60,6 @@ export function SessionActionsMenu({
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const prNumber = pr?.number;
   const prOpen = prNumber != null;
-  const { mode, inPlace } = workspace ?? {};
 
   const actions = React.useMemo<MenuAction[]>(() => {
     const items: MenuAction[] = [];
@@ -85,27 +81,6 @@ export function SessionActionsMenu({
     github.push({ id: 'issues', title: 'Issues', attributes: { disabled: !githubBase } });
     items.push({ id: 'github', title: 'GitHub', displayInline: true, subactions: github });
 
-    // Where this session works (#121). The nav subtitle spells out the branch, so these two only
-    // have to name the choice. Hidden only when the Mac has actually refused.
-    if (workspace && inPlace !== 'denied' && inPlace !== 'unknown') {
-      items.push({
-        id: 'workspace',
-        title: machine ?? 'Workspace',
-        displayInline: true,
-        subactions: [
-          { id: 'worktree', title: 'Squad', state: mode === 'worktree' ? 'on' : 'off' },
-          {
-            id: 'in-place',
-            // A mode the daemon would ignore isn't an option you can pick — say so, rather than
-            // offering a row that ticks and then does nothing. Left enabled to match iOS, which
-            // also still fires `onSelect` here.
-            title: inPlace === 'unsupported' ? 'Solo (needs a newer daemon)' : 'Solo',
-            state: mode === 'in-place' ? 'on' : 'off',
-          },
-        ],
-      });
-    }
-
     const trailing: MenuAction[] = [];
     if (onClear) trailing.push({ id: 'clear', title: 'Clear' });
     trailing.push({ id: 'share', title: 'Share' });
@@ -113,7 +88,7 @@ export function SessionActionsMenu({
     items.push({ id: 'session', title: 'Session', displayInline: true, subactions: trailing });
 
     return items;
-  }, [githubBase, pr, prOpen, prNumber, workspace, inPlace, mode, machine, onClear, closeLabel]);
+  }, [githubBase, pr, prOpen, prNumber, onClear, closeLabel]);
 
   const onPressAction = React.useCallback(
     ({ nativeEvent }: { nativeEvent: { event: string } }) => {
@@ -127,12 +102,6 @@ export function SessionActionsMenu({
         case 'issues':
           if (githubBase) void Linking.openURL(`${githubBase}/issues`);
           return;
-        case 'worktree':
-          workspace?.onSelect('worktree');
-          return;
-        case 'in-place':
-          workspace?.onSelect('in-place');
-          return;
         case 'clear':
           onClear?.();
           return;
@@ -144,7 +113,7 @@ export function SessionActionsMenu({
           return;
       }
     },
-    [githubBase, pr, workspace, onClear, onShare, onClose]
+    [githubBase, pr, onClear, onShare, onClose]
   );
 
   return (

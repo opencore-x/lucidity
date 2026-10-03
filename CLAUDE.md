@@ -140,7 +140,8 @@ Lucid's phone↔Mac connection has a flight recorder. When a chat turn fails or 
 
 To diagnose a failure, read the newest file in that directory and reason about the join. Three failure classes:
 
-- **outbound-loss** — a `requestId` the phone marked `sent`/`stale-send` that the daemon's turn log never received. The prompt never reached the Mac (frozen socket / unflushed outbox).
+- **history-unavailable**: no retained daemon receipt. Older logs may have expired, so missing history alone cannot prove outbound loss. Do not automatically replay uncertain work.
+- **execution-error**: the phone received an error. Delivery succeeded, but execution failed; inspect the error and workspace before retrying.
 - **inbound-loss** — the daemon completed the turn (seq 1..N in its log) but the phone settled `timeout`/`lost`/"cut off". The reply exists and is recoverable via a `pull`.
 - **session-reset** — delivered, but the daemon answered from a fresh memoryless session (`freshStart`). The turn succeeded yet lost its thread memory.
 
@@ -270,14 +271,16 @@ and cast the other branch. Also note `packages/db` is `"type": "module"`, so a b
 for the conditional load typechecks (via `@types/node`) and is `undefined` at runtime — use
 `createRequire(import.meta.url)`.
 
-**The Lucid room ALWAYS dials `api.lucidity.my` — never the build's API host.** The Mac's
+**The Lucid room defaults to `api.lucidity.my`, independently of the build's API host.** The Mac's
 daemon dials prod unconditionally, so if the phone's room socket follows the build instead,
 the two land in different rooms and Lucid goes "Your computer is offline". `roomFollowsEnv`
 looked like dead config and was removed once; it wasn't. Consequence to accept, not fix: on
 a dev build REST points at the local API while the socket points at prod, so a
 server-pushed frame (a live DM) is emitted by the local API into a relay the phone isn't
 listening to. To exercise live push, make both ends agree — point `EXPO_PUBLIC_API_URL` at
-prod, or repoint the daemon at the local API.
+prod, or explicitly set `EXPO_PUBLIC_ROOM_API_URL` in a development bundle and point an
+isolated development daemon at that same relay. Release bundles ignore this override.
+Do not connect acceptance fixtures to the user's active computer room.
 
 **The REST API host is build-time only.** There is no runtime environment picker any more
 (no Development/Production toggle, no editable dev URL, no Developer Mode). `.env` decides.

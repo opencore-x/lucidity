@@ -60,7 +60,7 @@ export function handoffTranscript(messages: AskMessage[], max = MAX_TRANSCRIPT):
     if (m.text.trim()) lines.push(m.text.trim());
     if (m.tools?.length) lines.push(`(Tools used: ${toolSummary(m.tools)})`);
     if (m.diff?.trim()) {
-      const where = m.mode === 'in-place' ? 'left uncommitted in the checkout' : `committed on ${m.branch ?? 'its branch'}`;
+      const where = m.mode === 'in-place' ? 'in the checkout' : `on ${m.branch ?? 'its branch'}`;
       lines.push(`(Changed, ${where}: ${changedFiles(m.diff).join(', ')})`);
     }
     if (m.state === 'error') lines.push(`(This turn failed${m.note ? `: ${m.note}` : ''})`);

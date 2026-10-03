@@ -112,412 +112,81 @@ test('plan phase: emits a fleet_plan parsed from the lead, and creates nothing',
   }
 });
 
-test('run phase: dispatches workers, integrates cleanly, reports a full fleet_done', async () => {
-  const repo = initRepo();
-  const baseDir = tmpBase();
-  try {
-    const tasks: any[] = [];
-    const api = {
-      async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-        const body = options.body ? JSON.parse(String(options.body)) : undefined;
-        if (endpoint === '/api/tasks' && options.method === 'POST') {
-          tasks.push(body);
-          return { id: body?.id ?? 'parent-1' } as T;
-        }
-        return {} as T;
-      },
-    };
-    const events: any[] = [];
-    const prCalls: any[] = [];
-    await runConductTurn(
-      { id: '019f861a-abfe-71ed-bd9c-aec5eb795934', repoId: 'osm', phase: 'run', prompt: 'ship it', plan: plan() },
-      {
-        repos: [{ id: 'osm', path: repo }],
-        executor: fakeExecutor(''),
-        send: (o) => events.push(o),
-        api,
-        baseDir,
-        maxParallel: 2,
-        runWorker: fakeWorker((id) => ({ file: `${id}.txt`, content: `work ${id}\n` })),
-        openPr: async (wt, branch, summary, base) => {
-          prCalls.push({ wt, branch, summary, base });
-          return { url: `https://github.com/x/y/pull/${prCalls.length}` };
-        },
-      },
-    );
-
-    // Dogfood: a parent goal + two subtasks (worker = subtask, id = workerId).
-    assert.equal(tasks.length, 3);
-    assert.equal(tasks[0].title, 'ship it');
-    assert.ok(tasks.slice(1).every((t) => IDS.includes(t.id)));
-
-    // Each worker went working → review, then merged at integration.
-    for (const id of IDS) {
-      const statuses = events.filter((e) => e.type === 'worker_status' && e.workerId === id).map((e) => e.status);
-      assert.ok(statuses.includes('working'), `${id} working`);
-      assert.ok(statuses.includes('review'), `${id} review`);
-      assert.ok(statuses.includes('merged'), `${id} merged`);
-    }
-    const done = events.find((e) => e.type === 'fleet_done');
-    assert.deepEqual({ delivered: done.delivered, total: done.total }, { delivered: 2, total: 2 });
-    assert.ok(!events.some((e) => e.type === 'fleet_conflict'));
-
-    // Per-feature delivery: one PR PER worker, each from its OWN fleet/ branch, titled from the
-    // worker, targeting the fork-point base — not one combined PR.
-    assert.equal(prCalls.length, 2, 'one PR opened per worker');
-    assert.ok(prCalls.every((c) => c.branch.startsWith('fleet/osm/')), 'each PR from its own worker branch');
-    assert.equal(new Set(prCalls.map((c) => c.branch)).size, 2, 'two distinct worker branches');
-    // Titled from the worker's OWN commit subject, prefix stripped — not from the lane title
-    // ('w1'/'w2'), which is just the first line of the brief and names the request (#308).
-    assert.deepEqual(
-      prCalls.map((c) => c.summary.title).sort(),
-      IDS.map((id) => `added ${id}.txt`).sort(),
-      "each PR titled from its worker's commits",
-    );
-    assert.ok(prCalls.every((c) => typeof c.base === 'string' && c.base.length > 0), 'PRs target the fork-point branch');
-    // Each worker's PR URL arrives as its own worker_pr event.
-    const prEvents = events.filter((e) => e.type === 'worker_pr');
-    assert.equal(prEvents.length, 2, 'a worker_pr per worker');
-    assert.ok(prEvents.every((e) => typeof e.url === 'string'), 'each worker_pr carries a url');
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-    rmSync(baseDir, { recursive: true, force: true });
-  }
-});
-
-test('run phase: ephemeral skips the dogfood task graph', async () => {
-  const repo = initRepo();
-  const baseDir = tmpBase();
-  try {
-    const tasks: any[] = [];
-    const api = {
-      async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-        if (endpoint === '/api/tasks' && options.method === 'POST') {
-          tasks.push(JSON.parse(String(options.body)));
-          return { id: 'x' } as T;
-        }
-        return {} as T;
-      },
-    };
-    const events: any[] = [];
-    await runConductTurn(
-      { id: '019f861a-abfe-71ed-bd9c-aec5eb795934', repoId: 'osm', phase: 'run', prompt: 'quick', plan: plan(), ephemeral: true },
-      {
-        repos: [{ id: 'osm', path: repo }],
-        executor: fakeExecutor(''),
-        send: (o) => events.push(o),
-        api,
-        baseDir,
-        maxParallel: 2,
-        runWorker: fakeWorker((id) => ({ file: `${id}.txt`, content: `x ${id}\n` })),
-        openPr: async () => ({ url: 'https://github.com/x/y/pull/1' }),
-      },
-    );
-    assert.equal(tasks.length, 0, 'no board tasks created for an ephemeral run');
-    const done = events.find((e) => e.type === 'fleet_done');
-    assert.equal(done.delivered, 2, 'but the workers still deliver their PRs');
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-    rmSync(baseDir, { recursive: true, force: true });
-  }
-});
-
-test('run phase: overlapping workers each get their own PR (no local merge, no conflict)', async () => {
+test('completed workers keep committed and uncommitted files without publication', async () => {
   const repo = initRepo();
   const baseDir = tmpBase();
   try {
     const events: any[] = [];
-    const prBranches: string[] = [];
     await runConductTurn(
-      { id: '019f861a-abfe-71ed-bd9c-aec5eb795934', repoId: 'osm', phase: 'run', prompt: 'ship it', plan: plan() },
-      {
-        repos: [{ id: 'osm', path: repo }],
-        executor: fakeExecutor(''),
-        send: (o) => events.push(o),
-        baseDir,
-        maxParallel: 2,
-        // Both rewrite the SAME file — under the old combined-merge model the second conflicted.
-        // Per-feature delivery never merges them locally, so both still ship as independent PRs;
-        // any overlap is the user's to resolve when they merge the PRs on GitHub.
-        runWorker: fakeWorker((id) => ({ file: 'README.md', content: `# hi\nfrom ${id}\n` })),
-        openPr: async (_wt, branch) => {
-          prBranches.push(branch);
-          return { url: `https://github.com/x/y/pull/${prBranches.length}` };
-        },
-      },
-    );
-    assert.ok(!events.some((e) => e.type === 'fleet_conflict'), 'per-feature delivery never conflicts locally');
-    assert.equal(events.filter((e) => e.type === 'worker_pr' && e.url).length, 2, 'both workers delivered a PR');
-    assert.equal(new Set(prBranches).size, 2, 'two distinct worker branches, no shared merge target');
-    const done = events.find((e) => e.type === 'fleet_done');
-    assert.deepEqual({ delivered: done.delivered, total: done.total }, { delivered: 2, total: 2 });
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-    rmSync(baseDir, { recursive: true, force: true });
-  }
-});
-
-test('run phase: a failed worker is not delivered and never gets a PR', async () => {
-  const repo = initRepo();
-  const baseDir = tmpBase();
-  try {
-    const events: any[] = [];
-    const prCalls: any[] = [];
-    // IDS[1] errors mid-run; IDS[0] succeeds.
-    const runWorker = async (req: any, deps: RunConductTurnDeps) => {
-      if (req.workerId === IDS[1]) {
-        deps.send({ type: 'error', requestId: req.id, message: 'boom' });
-        return;
-      }
-      const entry = deps.repos.find((r) => r.id === req.repoId)!;
-      const ws = await ensureWorkspace(entry.path, req.repoId, {
-        fresh: true,
-        baseDir: deps.baseDir,
-        workerId: req.workerId,
-      });
-      writeFileSync(join(ws.path, `${req.workerId}.txt`), 'ok\n');
-      git(ws.path, ['add', '-A']);
-      git(ws.path, ['commit', '-qm', 'work']);
-      deps.send({ type: 'code_result', requestId: req.id, branch: ws.branch, diff: 'diff --git a/x b/x\n+x' });
-      deps.send({ type: 'done', requestId: req.id });
-    };
-    await runConductTurn(
-      { id: '019f861a-abfe-71ed-bd9c-aec5eb795934', repoId: 'osm', phase: 'run', prompt: 'ship it', plan: plan() },
-      {
-        repos: [{ id: 'osm', path: repo }],
-        executor: fakeExecutor(''),
-        send: (o) => events.push(o),
-        baseDir,
-        maxParallel: 2,
-        runWorker,
-        openPr: async (_wt, branch) => {
-          prCalls.push(branch);
-          return { url: 'https://github.com/x/y/pull/1' };
-        },
-      },
-    );
-    // The failed worker is 'failed', never delivered — and no PR is opened for it.
-    const failedStatuses = events.filter((e) => e.type === 'worker_status' && e.workerId === IDS[1]).map((e) => e.status);
-    assert.ok(failedStatuses.includes('failed'));
-    assert.ok(!failedStatuses.includes('merged'), 'a failed worker is never reported delivered');
-    assert.equal(prCalls.length, 1, 'only the healthy worker got a PR');
-    assert.ok(!events.some((e) => e.type === 'worker_pr' && e.workerId === IDS[1]), 'no worker_pr for the failed worker');
-    // Only the healthy worker delivered.
-    const done = events.find((e) => e.type === 'fleet_done');
-    assert.deepEqual({ delivered: done.delivered, total: done.total }, { delivered: 1, total: 2 });
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-    rmSync(baseDir, { recursive: true, force: true });
-  }
-});
-
-test('run phase: nothing to deliver opens no PR', async () => {
-  const repo = initRepo();
-  const baseDir = tmpBase();
-  try {
-    const events: any[] = [];
-    let prCalled = false;
-    // Every worker errors mid-run → nothing to deliver, so no PR is opened.
-    const runWorker = async (req: any, deps: RunConductTurnDeps) => {
-      deps.send({ type: 'error', requestId: req.id, message: 'boom' });
-    };
-    await runConductTurn(
-      { id: '019f861a-abfe-71ed-bd9c-aec5eb795934', repoId: 'osm', phase: 'run', prompt: 'ship it', plan: plan() },
-      {
-        repos: [{ id: 'osm', path: repo }],
-        executor: fakeExecutor(''),
-        send: (o) => events.push(o),
-        baseDir,
-        maxParallel: 2,
-        runWorker,
-        openPr: async () => {
-          prCalled = true;
-          return {};
-        },
-      },
-    );
-    const done = events.find((e) => e.type === 'fleet_done');
-    assert.equal(done.delivered, 0);
-    assert.equal(prCalled, false, 'no PR opened when nothing was delivered');
-    assert.ok(!events.some((e) => e.type === 'worker_pr'), 'no worker_pr events');
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-    rmSync(baseDir, { recursive: true, force: true });
-  }
-});
-
-test('run phase: a cancelled run skips integration entirely', async () => {
-  const repo = initRepo();
-  const baseDir = tmpBase();
-  try {
-    const ac = new AbortController();
-    ac.abort(); // cancelled before it starts
-    const events: any[] = [];
-    await runConductTurn(
-      { id: '019f861a-abfe-71ed-bd9c-aec5eb795934', repoId: 'osm', phase: 'run', prompt: 'ship it', plan: plan() },
-      {
-        repos: [{ id: 'osm', path: repo }],
-        executor: fakeExecutor(''),
-        send: (o) => events.push(o),
-        baseDir,
-        signal: ac.signal,
-        runWorker: fakeWorker((id) => ({ file: `${id}.txt`, content: `x\n` })),
-      },
-    );
-    assert.ok(!events.some((e) => e.type === 'fleet_done'), 'no integration on a cancelled run');
-    assert.ok(!events.some((e) => e.type === 'worker_status' && e.status === 'merged'), 'nothing merged');
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-    rmSync(baseDir, { recursive: true, force: true });
-  }
-});
-
-test('setup phase: creates the task graph + announces queued workers, runs no code', async () => {
-  const repo = initRepo();
-  const baseDir = tmpBase();
-  try {
-    const tasks: any[] = [];
-    const api = {
-      async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-        const body = options.body ? JSON.parse(String(options.body)) : undefined;
-        if (endpoint === '/api/tasks' && options.method === 'POST') {
-          tasks.push(body);
-          return { id: body?.id ?? 'parent-1' } as T;
-        }
-        return {} as T;
-      },
-    };
-    const events: any[] = [];
-    await runConductTurn(
-      { id: '019f861a-abfe-71ed-bd9c-aec5eb795934', repoId: 'osm', phase: 'setup', prompt: 'x', plan: plan() },
-      { repos: [{ id: 'osm', path: repo }], executor: fakeExecutor(''), send: (o) => events.push(o), api, baseDir },
-    );
-    assert.equal(tasks.length, 3, 'parent + two subtasks created');
-    for (const id of IDS) {
-      assert.ok(events.some((e) => e.type === 'worker_status' && e.workerId === id && e.status === 'queued'));
-    }
-    assert.ok(!events.some((e) => e.type === 'code_result'), 'setup writes no code');
-    assert.ok(!events.some((e) => e.type === 'fleet_done'), 'setup does not integrate');
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-    rmSync(baseDir, { recursive: true, force: true });
-  }
-});
-
-test('integrate phase: opens a PR per committed worker on demand', async () => {
-  const repo = initRepo();
-  const baseDir = tmpBase();
-  try {
-    // Simulate what the design-first chat leaves behind: each worker's branch with a commit.
-    for (const [i, id] of IDS.entries()) {
-      const ws = await ensureWorkspace(repo, 'osm', { fresh: true, baseDir, workerId: id });
-      writeFileSync(join(ws.path, `${i}.txt`), 'x\n');
-      git(ws.path, ['add', '-A']);
-      git(ws.path, ['commit', '-qm', 'chat work']);
-    }
-    const events: any[] = [];
-    await runConductTurn(
-      { id: '019f861a-abfe-71ed-bd9c-aec5eb795934', repoId: 'osm', phase: 'integrate', prompt: 'x', plan: plan() },
-      {
-        repos: [{ id: 'osm', path: repo }],
-        executor: fakeExecutor(''),
-        send: (o) => events.push(o),
-        baseDir,
-        openPr: async (_wt, branch) => ({ url: `https://github.com/x/y/pull/${branch}` }),
-      },
-    );
-    const done = events.find((e) => e.type === 'fleet_done');
-    assert.deepEqual({ delivered: done.delivered, total: done.total }, { delivered: 2, total: 2 });
-    assert.equal(events.filter((e) => e.type === 'worker_pr' && e.url).length, 2, 'a PR per worker');
-    assert.ok(IDS.every((id) => events.some((e) => e.type === 'worker_status' && e.workerId === id && e.status === 'merged')));
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-    rmSync(baseDir, { recursive: true, force: true });
-  }
-});
-
-test('run phase without a plan errors cleanly', async () => {
-  const repo = initRepo();
-  try {
-    const events: any[] = [];
-    await runConductTurn(
-      { id: IDS[0]!, repoId: 'osm', phase: 'run', prompt: 'ship it' },
-      { repos: [{ id: 'osm', path: repo }], executor: fakeExecutor(''), send: (o) => events.push(o) },
-    );
-    assert.ok(events.some((e) => e.type === 'error' && /needs an approved plan/.test(e.message)));
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-  }
-});
-
-test('an unknown repo errors', async () => {
-  const events: any[] = [];
-  await runConductTurn(
-    { id: IDS[0]!, repoId: 'nope', phase: 'plan', prompt: 'x' },
-    { repos: [], executor: fakeExecutor(''), send: (o) => events.push(o) },
-  );
-  assert.ok(events.some((e) => e.type === 'error' && /allowlist/.test(e.message)));
-});
-
-// A worker that stops to ASK you something never commits: its branch still sits on base. Delivery
-// used to run anyway, open an empty PR that fails, and file it under DELIVERED wearing that error
-// — while it was really waiting for an answer. It belongs in review, with its worktree intact so
-// a steer can continue in it.
-test('integrate phase: a worker that never committed is left waiting, not delivered', async () => {
-  const repo = initRepo();
-  const baseDir = tmpBase();
-  try {
-    // Worker 0 did the work; worker 1 only asked a question, so its worktree stays untouched.
-    const ws0 = await ensureWorkspace(repo, 'osm', { fresh: true, baseDir, workerId: IDS[0]! });
-    writeFileSync(join(ws0.path, 'done.txt'), 'x\n');
-    git(ws0.path, ['add', '-A']);
-    git(ws0.path, ['commit', '-qm', 'real work']);
-    await ensureWorkspace(repo, 'osm', { fresh: true, baseDir, workerId: IDS[1]! });
-
-    const events: any[] = [];
-    await runConductTurn(
-      { id: '019f861a-abfe-71ed-bd9c-aec5eb795935', repoId: 'osm', phase: 'integrate', prompt: 'x', plan: plan() },
-      {
-        repos: [{ id: 'osm', path: repo }],
-        executor: fakeExecutor(''),
-        send: (o) => events.push(o),
-        baseDir,
-        openPr: async (_wt, branch) => ({ url: `https://github.com/x/y/pull/${branch}` }),
-      },
-    );
-
-    const prs = events.filter((e) => e.type === 'worker_pr');
-    assert.deepEqual(prs.map((e) => e.workerId), [IDS[0]], 'only the worker with commits gets a PR');
-    const statusOf = (id: string) =>
-      events.filter((e) => e.type === 'worker_status' && e.workerId === id).at(-1)?.status;
-    assert.equal(statusOf(IDS[0]!), 'merged');
-    assert.equal(statusOf(IDS[1]!), 'review', 'the asking worker stays in review, not delivered');
-    const done = events.find((e) => e.type === 'fleet_done');
-    assert.deepEqual({ delivered: done.delivered, total: done.total }, { delivered: 1, total: 2 });
-    assert.ok(existsSync(sessionWorktreePath('osm', baseDir, IDS[1]!)), 'its worktree survives for a steer');
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-    rmSync(baseDir, { recursive: true, force: true });
-  }
-});
-
-test('an individually interrupted worker is never delivered as a completed PR', async () => {
-  const repo = initRepo();
-  const baseDir = tmpBase();
-  try {
-    const events: any[] = [];
-    let opened = false;
-    await runConductTurn(
-      { id: IDS[0]!, repoId: 'osm', phase: 'run', prompt: 'test', plan: plan(), ephemeral: true },
+      { id: 'run-1', repoId: 'osm', phase: 'run', prompt: 'work', plan: plan(), ephemeral: true },
       {
         repos: [{ id: 'osm', path: repo }], executor: fakeExecutor(''), baseDir,
-        send: (event) => events.push(event),
-        runWorker: async (req, deps) => { deps.send({ type: 'cancelled', requestId: req.id }); },
-        openPr: async () => { opened = true; return { url: 'unexpected' }; },
+        send: (o) => events.push(o),
+        runWorker: async (req, deps) => {
+          await fakeWorker((id) => ({ file: `${id}.txt`, content: 'committed\n' }))(req, deps);
+          writeFileSync(join(sessionWorktreePath('osm', baseDir, req.workerId), 'draft.txt'), 'keep me');
+        },
       },
     );
-    assert.equal(opened, false);
-    assert.equal(events.filter((event) => event.type === 'worker_status' && event.detail === 'Stopped').length, 2);
-    assert.equal(events.find((event) => event.type === 'fleet_done').delivered, 0);
+    for (const id of IDS) {
+      const path = sessionWorktreePath('osm', baseDir, id);
+      assert.ok(existsSync(join(path, `${id}.txt`)));
+      assert.ok(existsSync(join(path, 'draft.txt')));
+      assert.equal(git(path, ['rev-list', '--count', 'HEAD']).trim(), '2');
+      assert.equal(events.filter((e) => e.type === 'worker_status' && e.workerId === id).at(-1).status, 'review');
+    }
+    assert.equal(events.some((e) => e.type === 'worker_pr'), false);
+    assert.equal(events.some((e) => e.status === 'merged'), false);
+    assert.equal(events.find((e) => e.type === 'fleet_done').delivered, 0);
+    assert.equal(events.at(-1).type, 'done');
   } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
+});
+
+test('an old deliver command cannot publish or delete existing work', async () => {
+  const repo = initRepo();
+  const baseDir = tmpBase();
+  try {
+    const ws = await ensureWorkspace(repo, 'osm', { baseDir, workerId: IDS[0] });
+    writeFileSync(join(ws.path, 'draft.txt'), 'keep');
+    const events: any[] = [];
+    await runConductTurn(
+      { id: 'deliver-1', repoId: 'osm', phase: 'integrate', prompt: '', plan: plan() },
+      { repos: [{ id: 'osm', path: repo }], executor: fakeExecutor(''), baseDir, send: (o) => events.push(o) },
+    );
+    assert.equal(events.length, 1);
+    assert.equal(events[0].type, 'error');
+    assert.match(events[0].message, /worker chat/);
+    assert.ok(existsSync(join(ws.path, 'draft.txt')));
+  } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
+});
+
+test('failed and interrupted workers stay failed without reporting delivery', async () => {
+  const repo = initRepo();
+  try {
+    const events: any[] = [];
+    await runConductTurn(
+      { id: 'run-2', repoId: 'osm', phase: 'run', prompt: 'work', plan: plan(), ephemeral: true },
+      {
+        repos: [{ id: 'osm', path: repo }], executor: fakeExecutor(''), send: (o) => events.push(o),
+        runWorker: async (req, deps) => deps.send({ type: req.workerId === IDS[0] ? 'error' : 'cancelled', requestId: req.id }),
+      },
+    );
+    assert.equal(events.filter((e) => e.type === 'worker_status' && e.status === 'failed').length, 2);
+    assert.equal(events.some((e) => e.status === 'merged' || e.type === 'worker_pr'), false);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
+test('a cancelled parent starts no workers', async () => {
+  const repo = initRepo();
+  try {
+    const controller = new AbortController();
+    controller.abort();
+    let starts = 0;
+    await runConductTurn(
+      { id: 'run-3', repoId: 'osm', phase: 'run', prompt: 'work', plan: plan(), ephemeral: true },
+      { repos: [{ id: 'osm', path: repo }], executor: fakeExecutor(''), send: () => {}, signal: controller.signal,
+        runWorker: async () => { starts++; } },
+    );
+    assert.equal(starts, 0);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
 });

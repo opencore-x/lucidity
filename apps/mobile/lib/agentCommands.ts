@@ -35,7 +35,7 @@ export function commandDraftProblem(
   const command = parseAgentCommand(text);
   if (!command && text !== '/') return;
   if (!state.enabled) return 'Open a conversation to use commands.';
-  if (!state.sessionId) return 'Start a conversation before using commands.';
+  if (!state.sessionId && !(command && findAgentCommand(state.commands, command.name)?.startsConversation)) return 'Start a conversation before using commands.';
   if (state.busy) return 'Wait for the current response to finish before sending a command.';
   if (state.images) return 'Send commands without image attachments.';
   if (state.error) return state.error;

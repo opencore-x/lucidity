@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { WorkspaceCommandSchema, WorkspaceSnapshotSchema } from '../workspaces.js';
 import {
   VoiceCaptureAudioSchema,
   VoiceCaptureReceiptSchema,
@@ -506,6 +507,7 @@ export const AttentionRequestSchema = HarnessRequestBase.extend({
 });
 
 export const HarnessRequestSchema = z.discriminatedUnion('kind', [
+  HarnessRequestBase.extend({ kind: z.literal('workspaces'), command: WorkspaceCommandSchema }),
   HarnessRequestBase.extend({
     kind: z.literal('voice-capture'),
     credentialId: z.uuid(),
@@ -789,6 +791,7 @@ export const CommandsResponseSchema = HarnessResponseBase.extend({
       description: z.string(),
       argumentHint: z.string(),
       acceptsArguments: z.boolean().optional(),
+      startsConversation: z.boolean().optional(),
       aliases: z.array(z.string()).optional(),
       clearsContext: z.boolean().optional(),
     }),
@@ -796,6 +799,7 @@ export const CommandsResponseSchema = HarnessResponseBase.extend({
 });
 
 export const HarnessResponseSchema = z.discriminatedUnion('kind', [
+  HarnessResponseBase.extend({ kind: z.literal('workspaces'), snapshot: WorkspaceSnapshotSchema }),
   HarnessResponseBase.extend({
     kind: z.literal('voice-capture'),
     receipt: VoiceCaptureReceiptSchema.nullable(),
@@ -895,6 +899,7 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     // ran — on `branch` — so the phone shows a quiet "checkout moved" notice on the bubble
     // instead of the old dead-end rejection that made the user re-send.
     movedFrom: z.string().optional(),
+    checkpointWarning: z.string().optional(),
   }),
   z.object({
     // The result of a `clone` turn (#78): the new repo's id, once cloned into the
@@ -965,6 +970,7 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     type: z.literal('error'),
     requestId: z.uuidv7(),
     message: z.string(),
+    code: z.string().optional(),
   }),
   // A `cancel` request successfully stopped this in-flight turn.
   z.object({

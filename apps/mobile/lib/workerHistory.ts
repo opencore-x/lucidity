@@ -1,0 +1,121 @@
+import type { WorkspaceRun, WorkspaceSnapshot } from '@lucidity/shared';
+import type { AskMessage } from '@/hooks/useLucidAsk';
+import { PROVIDER_NAMES } from './providerHandoff';
+import { workingLogText } from './workingLog';
+
+/** Rebuild a turn from the same sequenced events used for live delivery. */
+export function workerRunMessages(
+  run: WorkspaceRun,
+  cached: AskMessage[] = [],
+): AskMessage[] {
+  const at = cached.findIndex(
+    (m) => m.role === 'lucid' && m.requestId === run.requestId,
+  );
+  const previous = cached[at];
+  const question = cached.find((m) => m.role === 'user' && m.requestId === run.requestId) ??
+    (at > 0 && cached[at - 1]?.role === 'user' ? cached[at - 1] : undefined) ??
+    { id: `${run.requestId}:user`, requestId: run.requestId, role: 'user' as const, text: run.prompt };
+  const terminal = run.frames.at(-1);
+  if (terminal?.type === 'cancelled' && terminal.queueAction === 'cancel') return [];
+  if (terminal?.type === 'cancelled' && terminal.queueAction === 'steer') return [question];
+  let message: AskMessage = {
+    id: previous?.id ?? `${run.requestId}:reply`,
+    role: 'lucid',
+    requestId: run.requestId,
+    text: '',
+    state: 'queued',
+  };
+  for (const frame of run.frames) {
+    const seq = typeof frame.seq === 'number' ? frame.seq : 0;
+    if (seq <= (message.lastSeq ?? 0)) continue;
+    message.lastSeq = seq;
+    if (frame.type === 'queue_state')
+      message.state = frame.state === 'running' ? 'streaming' : 'queued';
+    if (frame.type === 'delta' && typeof frame.text === 'string') {
+      message.text += frame.text;
+      message.state = 'streaming';
+    }
+    if (
+      frame.type === 'tool_call' &&
+      frame.phase === 'start' &&
+      typeof frame.name === 'string'
+    )
+      message.tools = [
+        ...(message.tools ?? []),
+        { name: frame.name, afterChars: message.text.length },
+      ];
+    if (
+      frame.type === 'approval_request' &&
+      typeof frame.id === 'string' &&
+      typeof frame.toolName === 'string'
+    )
+      message.approvals = [
+        ...(message.approvals ?? []).filter((approval) => approval.id !== frame.id),
+        { id: frame.id, requestId: run.requestId, toolName: frame.toolName,
+          ...(frame.toolInput && typeof frame.toolInput === 'object' && !Array.isArray(frame.toolInput)
+            ? { toolInput: frame.toolInput as Record<string, unknown> } : {}),
+          ...(typeof frame.cwd === 'string' ? { cwd: frame.cwd } : {}),
+        },
+      ];
+    if (frame.type === 'approval_resolved')
+      message.approvals = message.approvals?.filter((a) => a.id !== frame.id);
+    if (frame.type === 'code_result') {
+      if (typeof frame.checkpointWarning === 'string') message.checkpointWarning = frame.checkpointWarning;
+      if (typeof frame.diff === 'string') message.diff = frame.diff;
+      if (typeof frame.branch === 'string') message.branch = frame.branch;
+      if (typeof frame.movedFrom === 'string') message.movedFrom = frame.movedFrom;
+      if (frame.mode === 'in-place' || frame.mode === 'worktree')
+        message.mode = frame.mode;
+    }
+    if (frame.type === 'done') {
+      const text = typeof frame.text === 'string' ? frame.text : message.text;
+      message.log = workingLogText(message.text, text);
+      message.text = text;
+      message.state = 'done';
+      message.freshStart = frame.freshStart === true || undefined;
+      message.approvals = undefined;
+    }
+    if (frame.type === 'error' || frame.type === 'cancelled') {
+      message.state = frame.type === 'error' ? 'error' : 'cancelled';
+      message.errorCode = typeof frame.code === 'string' ? frame.code : undefined;
+      message.note =
+        typeof frame.message === 'string' ? frame.message : undefined;
+      message.approvals = undefined;
+    }
+  }
+  if (previous && (previous.lastSeq ?? 0) > (message.lastSeq ?? 0))
+    message = previous;
+  return [
+    ...(run.handoff ? [{ id: `${run.requestId}:handoff`, role: 'notice' as const, text: `Continuing with ${PROVIDER_NAMES[run.handoff.to]}.`, handoff: run.handoff }] : []),
+    question,
+    message,
+  ];
+}
+
+export function workerHistory(
+  snapshot: WorkspaceSnapshot,
+  cached: AskMessage[],
+): AskMessage[] {
+  const runs = snapshot.runs ?? [];
+  const covered = new Set(runs.map((run) => run.requestId));
+  const legacy = (snapshot.legacyMessages ?? []) as AskMessage[];
+  const messages = legacy.filter(
+    (m, i) =>
+      !covered.has(m.requestId ?? '') &&
+      !(m.role === 'user' && covered.has(legacy[i + 1]?.requestId ?? '')),
+  );
+  messages.push(...runs.flatMap((run) => workerRunMessages(run, cached)));
+  const known = new Set(messages.map((m) => m.id));
+  for (let i = 0; i < cached.length; i++) {
+    const m = cached[i]!;
+    const nextRequest = m.role === 'notice' && m.handoff ? cached.slice(i + 1).find((next) => next.requestId)?.requestId : undefined;
+    if ((nextRequest && covered.has(nextRequest)) ||
+      known.has(m.id) ||
+      covered.has(m.requestId ?? '') ||
+      (m.role === 'user' && covered.has(cached[i + 1]?.requestId ?? ''))
+    )
+      continue;
+    messages.push(m);
+  }
+  return messages;
+}
