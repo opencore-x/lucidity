@@ -126,6 +126,13 @@ and MCP server from isolated global and local installations. Publish that
 archive with `npm publish dist/npm/opencorelabs-lucidity-0.7.0.tgz --access public`.
 The private workspace packages do not need separate npm publications.
 
+Set `LUCIDITY_NPM_VERIFY_CACHE` to an absolute directory to reuse package downloads between verification runs. Each run still installs into a fresh temporary prefix, refreshes registry metadata and checks package integrity. The cache must be outside that temporary installation and is retained after verification. Without this variable, each run uses its own disposable cache.
+
+```sh
+LUCIDITY_NPM_VERIFY_CACHE="$PWD/.context/npm-verify-cache" npm run verify:npm
+LUCIDITY_NPM_VERIFY_CACHE="$PWD/.context/npm-verify-cache" npm run verify:npm -- --local
+```
+
 When the speech helper has been built, the archive includes its executable,
 corresponding Swift source, pinned FluidAudio dependency and third-party notices.
 The helper runs only on Apple Silicon macOS; other platforms retain the regular CLI
