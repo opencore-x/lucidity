@@ -1,6 +1,10 @@
 # Mobile tasks: session handoff
 
-## Current release, 28 September 2026
+## Current release, 4 October 2026
+
+Mobile 0.7.2 is available through TestFlight as build 1204 and Google Play internal testing as build 1203. Both were built on EAS from clean main `4ff4c462`; App Store Connect confirms `VALID` / `IN_BETA_TESTING`, and Google Play confirms the internal release is `completed`. Both signed artifacts and production configurations were verified. Daemon 0.8.0 and the Goals API were already published. See the [4 October release receipt](mobile-release-2026-10-04.md) and [Goals release](goals-release-2026-10-03.md) before starting another build. Physical store updates remain unverified.
+
+## Previous release, 28 September 2026
 
 Mobile 0.6.1 is published to both beta platforms and daemon 0.7.0 is public on npm. Dashboard remains the landing page; Today opens daily planning. The API includes the planning migrations and diagnostics. See the [28 September release receipt](mobile-release-2026-09-28.md) and [remaining session work](task-foundations-worklog.md) before repeating builds or treating the older checkpoints below as current. Fully closed-app server push and exact-occurrence opening passed on the physical iPhone in Lucidity Dev at 22:52 IST. Release-app and physical Android delivery remain unverified; production sending stays off. The paired iPhone passed the saved-toggle, automatic Codex handoff, follow-up, Stop and diagnostics checks through its typed-input handlers. Claude currently reports its weekly limit. The trial remains on; release defaults remain off.
 

@@ -1332,3 +1332,5 @@ warms both caches, expires the legacy window, and verifies rejection of old
 Bearer tokens and cookies. Keep that check when removing cutover support.
 
 **EAS Android speech builds can fail looking for `android-37`.** The Parakeet module hard-coded compile SDK 37 although the Expo app and cloud image use SDK 36. Let `expo-module-gradle-plugin` inherit the app's SDK version. The pinned speech AAR contributes only JNI binaries, so it does not require the upstream Kotlin facade's compile SDK.
+
+**EAS manual signing rejects Xcode-managed Watch profiles.** Uploading an existing Xcode App Store profile can pass EAS local validation and still fail the cloud archive with “signing settings require a manually managed profile.” Run `eas credentials:configure-build --platform ios --profile testflight` with the Apple ID session to create manual App Store profiles for the Watch app and complications, reusing the existing distribution certificate. The saved App Store Connect API key could not create these profiles; the Apple ID password already in Keychain renewed the expired session without another user login. Verify `IsXcodeManaged` is false before rebuilding.
