@@ -257,10 +257,16 @@ export async function goalTrackingContext(
         )
         .limit(2001)
     : [];
+  const rejected = new Set(
+    detail.links
+      .filter((ref) => ref.state === 'rejected')
+      .map(goalReferenceKey),
+  );
   const resolved = await resolveGoalReferences(
     userId,
     projectTasks
       .slice(0, 2000)
+      .filter((ref) => !rejected.has(`task:${ref.id}`))
       .map((ref) => ({ ...ref, kind: 'task' as const })),
   );
   for (const [key, candidate] of resolved) candidates.set(key, candidate);
@@ -280,6 +286,28 @@ export async function goalTrackingContext(
   const today = studioLocalDate(now, goal.timeframe.timeZone);
   const period = goalPeriod(cadence, today);
   const start = cadence === 'daily' ? shiftStudioDate(today, -6) : period.start;
+  const savedChecks =
+    cadence === 'daily'
+      ? []
+      : await db
+          .select()
+          .from(goalChecks)
+          .where(
+            and(
+              eq(goalChecks.goalId, goal.id),
+              sql`${goalChecks.key} like 'daily:%'`,
+              sql`${goalChecks.data}->>'end' >= ${start}`,
+              sql`${goalChecks.data}->>'start' <= ${period.end}`,
+            ),
+          )
+          .limit(367);
+  const history = savedChecks
+    .flatMap((row) => GoalCheckSchema.parse(row.data).evidence)
+    .filter((item) => !rejected.has(goalReferenceKey(item.reference)));
+  const historicalSources = await resolveGoalReferences(
+    userId,
+    history.map((item) => item.reference),
+  );
   const [events, checkIns] = await Promise.all([
     taskIds.length
       ? db
@@ -307,25 +335,15 @@ export async function goalTrackingContext(
           .limit(2001)
       : [],
   ]);
-  const evidence: GoalEvidence[] = [
-    ...events
-      .slice(0, 2000)
-      .map((event) => ({
-        key: `task:${event.id}`,
-        reference: { kind: 'task' as const, id: event.taskId },
-        at: event.createdAt.toISOString(),
-        kind:
-          event.type === 'completed' ||
-          (Array.isArray(event.changes) &&
-            event.changes.some(
-              (change: { field?: string; to?: unknown }) =>
-                change.field === 'status' && change.to === 'completed',
-            ))
-            ? ('task_completed' as const)
-            : ('task_changed' as const),
-        title: candidates.get(`task:${event.taskId}`)?.title ?? null,
-        available: true,
-      })),
+  const currentEvidence: GoalEvidence[] = [
+    ...events.slice(0, 2000).map((event) => ({
+      key: `task:${event.id}`,
+      reference: { kind: 'task' as const, id: event.taskId },
+      at: event.createdAt.toISOString(),
+      kind: taskEvidenceKind(event.type, event.changes),
+      title: candidates.get(`task:${event.taskId}`)?.title ?? null,
+      available: true,
+    })),
     ...checkIns
       .slice(0, 2000)
       .filter((entry) => entry.day <= period.end)
@@ -343,6 +361,27 @@ export async function goalTrackingContext(
       return day >= start && day <= period.end && day >= goal.timeframe.start;
     })
     .sort((a, b) => b.at.localeCompare(a.at));
+  const evidence = [
+    ...new Map(
+      [
+        ...history.map((item) => ({
+          ...item,
+          title:
+            historicalSources.get(goalReferenceKey(item.reference))?.title ??
+            null,
+          available:
+            item.reference.kind === 'note' ||
+            historicalSources.has(goalReferenceKey(item.reference)),
+        })),
+        ...currentEvidence,
+      ].map((item) => [item.key, item]),
+    ).values(),
+  ]
+    .filter((item) => {
+      const day = studioLocalDate(new Date(item.at), goal.timeframe.timeZone);
+      return day >= start && day <= period.end;
+    })
+    .sort((a, b) => b.at.localeCompare(a.at));
   return {
     detail,
     candidates: [...candidates.values()],
@@ -351,6 +390,7 @@ export async function goalTrackingContext(
       projectTasks.length <= 2000 &&
       events.length <= 2000 &&
       checkIns.length <= 2000 &&
+      evidence.every((item) => item.available) &&
       direct.every((ref) => ref.available),
   };
 }
@@ -360,4 +400,18 @@ export async function expireGoalActions(userId: string) {
   await db.execute(sql`UPDATE goal_actions SET status = 'failed', error = 'The computer stopped before finishing. Review and approve a retry.', updated_at = now()
     WHERE goal_id IN (SELECT id FROM goals WHERE user_id = ${userId}::uuid)
       AND status = 'running' AND claimed_at < now() - interval '15 minutes'`);
+}
+
+function taskEvidenceKind(
+  type: string,
+  changes: unknown,
+): GoalEvidence['kind'] {
+  const status = Array.isArray(changes)
+    ? changes.find((item) => item.field === 'status')
+    : undefined;
+  if (type === 'completed' || status?.to === 'completed')
+    return 'task_completed';
+  if (status?.from === 'completed') return 'task_reopened';
+  if (status?.to === 'in_progress') return 'task_started';
+  return 'task_changed';
 }

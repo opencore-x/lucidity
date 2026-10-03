@@ -214,20 +214,50 @@ router.post('/:id/checks', async (c) => {
       title: null,
       available: input.notesAvailable,
     }));
-  const evidence = [...context.evidence, ...noteEvidence];
+  const evidence = [
+    ...new Map(
+      [...context.evidence, ...noteEvidence].map((item) => [item.key, item]),
+    ).values(),
+  ];
   const complete =
     context.complete &&
     (!notes.length || input.notesAvailable) &&
     links.length > 0;
-  const moving = evidence.some(
-    (item) => item.kind === 'task_completed' || item.kind === 'habit_check_in',
+  // A reopened task cancels its earlier completion in this period's assessment.
+  const taskStates = new Map<string, string>();
+  for (const item of [...evidence].sort((a, b) => b.at.localeCompare(a.at))) {
+    if (
+      ['task_completed', 'task_started', 'task_reopened'].includes(item.kind) &&
+      !taskStates.has(item.reference.id)
+    )
+      taskStates.set(item.reference.id, item.kind);
+  }
+  const moving =
+    evidence.some((item) => item.kind === 'habit_check_in') ||
+    [...taskStates.values()].some(
+      (state) => state === 'task_completed' || state === 'task_started',
+    );
+  const projectIds = new Set(
+    links.filter((link) => link.kind === 'project').map((link) => link.id),
+  );
+  const rejected = new Set(
+    context.detail.links
+      .filter((link) => link.state === 'rejected')
+      .map(goalReferenceKey),
+  );
+  const projectSources = context.candidates.filter(
+    (candidate) =>
+      candidate.projectId &&
+      projectIds.has(candidate.projectId) &&
+      !rejected.has(goalReferenceKey(candidate)),
   );
   const references = [
     ...new Map(
-      [...links, ...evidence.map((item) => item.reference)].map((ref) => [
-        goalReferenceKey(ref),
-        { kind: ref.kind, id: ref.id },
-      ]),
+      [
+        ...links,
+        ...projectSources,
+        ...evidence.map((item) => item.reference),
+      ].map((ref) => [goalReferenceKey(ref), { kind: ref.kind, id: ref.id }]),
     ).values(),
   ];
   const data: GoalCheck = {
@@ -246,16 +276,14 @@ router.post('/:id/checks', async (c) => {
     complete && input.cadence === 'daily' && !moving ? input.help : null;
   if (
     help &&
-    !help.references.every(
-      (ref) =>
-        ref.kind !== 'note' &&
-        references.some(
-          (linked) => goalReferenceKey(linked) === goalReferenceKey(ref),
-        ),
+    !help.references.every((ref) =>
+      references.some(
+        (linked) => goalReferenceKey(linked) === goalReferenceKey(ref),
+      ),
     )
   )
     throw badRequestError(
-      'Draft help must use the goal’s available tasks, projects or habits.',
+      'Draft help must use the goal’s linked, available context.',
     );
   // One check and at most one proposed action per period, atomically. Two computers can race safely.
   const result = await db.execute(sql`WITH eligible AS (
@@ -302,7 +330,9 @@ router.post('/:id/actions/:actionId/decision', async (c) => {
     if (
       goal.status !== 'active' ||
       !goal.tracking ||
-      action.references.some((ref) => !readable.has(goalReferenceKey(ref)))
+      action.references.some(
+        (ref) => ref.kind !== 'note' && !readable.has(goalReferenceKey(ref)),
+      )
     )
       throw conflict();
   }
@@ -331,7 +361,11 @@ router.post('/:id/actions/:actionId/claim', async (c) => {
     .where(and(eq(goalActions.goalId, goal.id), eq(goalActions.id, id)));
   if (!action) throw badRequestError('Action not found.');
   const readable = await resolveGoalReferences(user.id, action.references);
-  if (action.references.some((ref) => !readable.has(goalReferenceKey(ref))))
+  if (
+    action.references.some(
+      (ref) => ref.kind !== 'note' && !readable.has(goalReferenceKey(ref)),
+    )
+  )
     throw conflict();
   const result =
     await db.execute(sql`WITH eligible AS (SELECT id FROM goals WHERE id = ${goal.id}::uuid AND user_id = ${user.id}::uuid FOR UPDATE) UPDATE goal_actions SET status = 'running', claim_token = ${input.token}::uuid,
@@ -354,23 +388,38 @@ router.post('/:id/actions/:actionId/finish', async (c) => {
     z.object({
       token: z.uuid(),
       markdown: z.string().trim().min(1).max(20_000).optional(),
+      noteId: z.uuid().optional(),
       failed: z.boolean().default(false),
     }),
     await c.req.json().catch(() => null),
   );
-  if (!input.failed && !input.markdown)
+  if (!input.failed && !input.markdown && !input.noteId)
     throw badRequestError('The draft is empty.');
   const [action] = await db
     .select()
     .from(goalActions)
     .where(and(eq(goalActions.goalId, goal.id), eq(goalActions.id, id)));
   if (!action) throw badRequestError('Action not found.');
+  const privateDraft = action.references.some((ref) => ref.kind === 'note');
+  if (
+    !input.failed &&
+    (privateDraft
+      ? input.noteId !== action.id || !!input.markdown
+      : !input.markdown || !!input.noteId)
+  )
+    throw badRequestError(
+      'A draft using private notes must stay in the vault.',
+    );
   const readable = await resolveGoalReferences(user.id, action.references);
-  if (action.references.some((ref) => !readable.has(goalReferenceKey(ref))))
+  if (
+    action.references.some(
+      (ref) => ref.kind !== 'note' && !readable.has(goalReferenceKey(ref)),
+    )
+  )
     throw conflict();
   const result =
     await db.execute(sql`WITH eligible AS (SELECT id FROM goals WHERE id = ${goal.id}::uuid AND user_id = ${user.id}::uuid FOR UPDATE) UPDATE goal_actions SET status = ${input.failed ? 'failed' : 'completed'},
-    result_markdown = ${input.failed ? null : input.markdown}, error = ${input.failed ? 'The draft could not be finished. Review and approve a retry.' : null}, updated_at = now()
+    result_markdown = ${input.failed ? null : (input.markdown ?? null)}, result_note_id = ${input.failed ? null : (input.noteId ?? null)}::uuid, error = ${input.failed ? 'The draft could not be finished. Review and approve a retry.' : null}, updated_at = now()
     WHERE id = ${id}::uuid AND goal_id IN (SELECT id FROM eligible) AND status = 'running' AND claim_token = ${input.token}::uuid
       AND claimed_at > now() - interval '15 minutes'
       AND EXISTS (SELECT 1 FROM goals WHERE id = ${goal.id}::uuid AND status = 'active' AND tracking) RETURNING id`);
@@ -380,7 +429,8 @@ router.post('/:id/actions/:actionId/finish', async (c) => {
       !(
         action.claimToken === input.token &&
         action.status === 'completed' &&
-        action.resultMarkdown === input.markdown &&
+        action.resultMarkdown === (input.markdown ?? null) &&
+        action.resultNoteId === (input.noteId ?? null) &&
         !input.failed
       )
     )

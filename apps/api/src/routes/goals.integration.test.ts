@@ -392,5 +392,118 @@ describe(
         409,
       );
     });
+
+    test('reopened tasks do not keep an earlier completion signal', async () => {
+      const { detail, task } = await linked();
+      await alice('PATCH', `/api/tasks/${task.id}`, { status: 'completed' });
+      await alice('PATCH', `/api/tasks/${task.id}`, { status: 'pending' });
+      const result = await alice(
+        'POST',
+        `/api/goals/${detail.goal.id}/checks`,
+        {
+          revision: detail.goal.revision,
+          cadence: 'daily',
+          summary: 'The task reopened.',
+          help: null,
+        },
+      );
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      assert.equal(result.body.checks[0].signal, 'quiet');
+      assert.ok(
+        result.body.checks[0].evidence.some(
+          (item: any) => item.kind === 'task_reopened',
+        ),
+      );
+    });
+    test('rejected task links also exclude evidence inherited through a project', async () => {
+      const detail = await create();
+      const project = (
+        await alice('POST', '/api/projects', { name: 'Lucidity' })
+      ).body;
+      const task = (
+        await alice('POST', '/api/tasks', {
+          title: 'Unrelated work',
+          projectId: project.id,
+        })
+      ).body;
+      const linked = await alice('PUT', `/api/goals/${detail.goal.id}/links`, {
+        revision: 1,
+        kind: 'project',
+        id: project.id,
+        reason: 'Launch project',
+      });
+      const rejected = await alice(
+        'PUT',
+        `/api/goals/${detail.goal.id}/links`,
+        {
+          revision: linked.body.goal.revision,
+          kind: 'task',
+          id: task.id,
+          reason: 'Not this task',
+          state: 'rejected',
+        },
+      );
+      await alice('PATCH', `/api/tasks/${task.id}`, { status: 'completed' });
+      const context = await alice(
+        'GET',
+        `/api/goals/${detail.goal.id}/context`,
+      );
+      assert.equal(context.body.evidence.length, 0);
+      assert.equal(rejected.status, 200);
+    });
+    test('private-note draft results accept only an opaque vault reference', async () => {
+      const detail = await create();
+      const noteId = uuidv7();
+      const linked = await alice('PUT', `/api/goals/${detail.goal.id}/links`, {
+        revision: 1,
+        kind: 'note',
+        id: noteId,
+        reason: 'A private name must not be stored',
+      });
+      assert.ok(!JSON.stringify(linked.body).includes('private name'));
+      const checked = await alice(
+        'POST',
+        `/api/goals/${detail.goal.id}/checks`,
+        {
+          revision: linked.body.goal.revision,
+          cadence: 'daily',
+          summary: 'Related context is ready.',
+          notesAvailable: true,
+          help: {
+            title: 'Draft copy',
+            instruction: 'Draft five captions from the linked note.',
+            references: [{ kind: 'note', id: noteId }],
+          },
+        },
+      );
+      assert.equal(checked.status, 200, JSON.stringify(checked.body));
+      const action = checked.body.actions[0];
+      const base = `/api/goals/${detail.goal.id}/actions/${action.id}`;
+      await alice('POST', base + '/decision', {
+        decision: 'approve',
+        expectedUpdatedAt: action.updatedAt,
+      });
+      const token = uuidv7();
+      assert.equal(
+        (await alice('POST', base + '/claim', { token })).status,
+        200,
+      );
+      assert.equal(
+        (
+          await alice('POST', base + '/finish', {
+            token,
+            markdown: 'Private note output',
+          })
+        ).status,
+        400,
+      );
+      const finished = await alice('POST', base + '/finish', {
+        token,
+        noteId: action.id,
+      });
+      assert.equal(finished.status, 200, JSON.stringify(finished.body));
+      assert.equal(finished.body.actions[0].resultMarkdown, null);
+      assert.equal(finished.body.actions[0].resultNoteId, action.id);
+    });
   },
 );

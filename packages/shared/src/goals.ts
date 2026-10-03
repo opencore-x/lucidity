@@ -82,6 +82,8 @@ export const GoalEvidenceSchema = z.object({
   at: z.iso.datetime(),
   kind: z.enum([
     'task_completed',
+    'task_started',
+    'task_reopened',
     'task_changed',
     'habit_check_in',
     'note_changed',
