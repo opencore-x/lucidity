@@ -8,6 +8,7 @@ export const CardIdSchema = z.enum([
   'habit-contributions',
   'focus',
   'weekly-review',
+  'goals',
 ]);
 export type CardId = z.infer<typeof CardIdSchema>;
 export const CardStyleSchema = z.enum(['glance', 'act']);
@@ -19,6 +20,13 @@ export const CARD_CATALOG: {
   source: string;
   styles: boolean;
 }[] = [
+  {
+    id: 'goals',
+    name: 'Goals',
+    description: 'Something you want to achieve, with a timeframe and quiet checks from Lucid.',
+    source: 'Linked tasks, projects, private notes and habits',
+    styles: true,
+  },
   {
     id: 'attention',
     name: 'Attention',
@@ -73,9 +81,10 @@ export const CARD_CATALOG: {
 export const CardPreferencesSchema = z.object({
   order: z
     .array(CardIdSchema)
-    .max(7)
+    .max(8)
     .refine((ids) => new Set(ids).size === ids.length),
   styles: z.object({
+    goals: CardStyleSchema.default('glance'),
     habits: CardStyleSchema,
     'habit-contributions': CardStyleSchema.default('glance'),
     focus: CardStyleSchema,
@@ -88,6 +97,7 @@ export type StyledCardId = keyof CardPreferences['styles'];
 export const DEFAULT_CARD_PREFERENCES: CardPreferences = {
   order: ['attention', 'today', 'github'],
   styles: {
+    goals: 'glance',
     habits: 'act',
     'habit-contributions': 'glance',
     focus: 'act',
@@ -99,7 +109,7 @@ export const CardPreferenceChangeSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('add'),
     id: CardIdSchema,
-    index: z.number().int().min(0).max(6).optional(),
+    index: z.number().int().min(0).max(7).optional(),
   }),
   z.object({ type: z.literal('remove'), id: CardIdSchema }),
   z.object({
@@ -109,7 +119,7 @@ export const CardPreferenceChangeSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('style'),
-    id: z.enum(['habits', 'habit-contributions', 'focus', 'weekly-review']),
+    id: z.enum(['habits', 'habit-contributions', 'focus', 'weekly-review', 'goals']),
     style: CardStyleSchema,
   }),
   z.object({ type: z.literal('dismiss'), key: z.string().min(1).max(240) }),

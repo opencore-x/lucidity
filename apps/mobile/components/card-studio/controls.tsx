@@ -35,6 +35,7 @@ export function StudioButton({
   style,
   accessibilityLabel,
   selected,
+  maxFontSizeMultiplier,
 }: {
   label?: string;
   onPress: () => void;
@@ -45,6 +46,7 @@ export function StudioButton({
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
   selected?: boolean;
+  maxFontSizeMultiplier?: number;
 }) {
   const colors = useCardColors();
   const reduceMotion = useReducedMotion();
@@ -77,6 +79,7 @@ export function StudioButton({
       )}
       {label && (
         <Text
+          maxFontSizeMultiplier={maxFontSizeMultiplier}
           style={{
             fontFamily: FONTS.semibold,
             fontSize: 15,
@@ -98,6 +101,7 @@ export function StudioText({
   bold = false,
   style,
   numberOfLines,
+  maxFontSizeMultiplier,
 }: {
   children: React.ReactNode;
   size?: number;
@@ -105,10 +109,12 @@ export function StudioText({
   bold?: boolean;
   style?: React.ComponentProps<typeof Text>['style'];
   numberOfLines?: number;
+  maxFontSizeMultiplier?: number;
 }) {
   const colors = useCardColors();
   return (
     <Text
+      maxFontSizeMultiplier={maxFontSizeMultiplier}
       numberOfLines={numberOfLines}
       style={[
         {

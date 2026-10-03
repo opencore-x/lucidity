@@ -45,6 +45,38 @@ describe(
     );
     const root = '/api/card-studio';
 
+    test('goals are hidden from older clients without changing canonical preferences', async () => {
+      const alice = as(app, ALICE);
+      const operation = {
+        version: 1,
+        id: uuidv7(),
+        command: {
+          type: 'preferences',
+          changes: [{ type: 'add', id: 'goals' }],
+        },
+      };
+      const current = await alice(
+        'POST',
+        root + '/sync?habitContributions=1&goals=1',
+        operation,
+      );
+      assert.ok(current.body.preferences.order.includes('goals'));
+      const old = await alice('GET', root + '?habitContributions=1');
+      assert.ok(!old.body.preferences.order.includes('goals'));
+      assert.ok(!('goals' in old.body.preferences.styles));
+      const retry = await alice('POST', root + '/sync', operation);
+      assert.ok(!retry.body.preferences.order.includes('goals'));
+      await alice('PATCH', root + '/preferences', {
+        type: 'add',
+        id: 'habits',
+      });
+      assert.ok(
+        (await alice('GET', root + '?goals=1')).body.preferences.order.includes(
+          'goals',
+        ),
+      );
+    });
+
     test('older mobile builds can read and sync without removing the new card from other devices', async () => {
       const alice = as(app, ALICE);
       const op = {

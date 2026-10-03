@@ -5,6 +5,7 @@ import { CARD_CATALOG, CardIdSchema, type CardId, type StyledCardId } from '@luc
 import { useCardStudio, useStudioMutation, useWeeklyReview } from '@/hooks/useCardStudio';
 import { useGitHubContributions } from '@/hooks/useGitHubContributions';
 import { useAttentionStore } from '@/stores/attentionStore';
+import { useGoals } from '@/hooks/useGoals';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   StudioButton,
@@ -25,6 +26,40 @@ function GitHubRefresh() {
   const github = useGitHubContributions();
   return <Timestamp at={github.data?.snapshot?.fetchedAt} />;
 }
+function GoalsInfo() {
+  const goals = useGoals();
+  const router = useRouter();
+  return (
+    <StudioPanel>
+      <StudioText bold>Quietly, over time</StudioText>
+      <StudioText muted>
+        Lucid checks linked work once a day on your connected computer. Weekly, monthly and yearly
+        reviews cover completed calendar periods in the goal’s timezone.
+      </StudioText>
+      <StudioText muted>
+        The timeline shows time remaining. There is no estimated completion percentage. A missed
+        check, missing source or quiet week is never proof you did nothing.
+      </StudioText>
+      <StudioText muted>
+        Flip to edit and save explicitly. Removing a link tells Lucid not to add it again. Proposed
+        work needs your approval, and you can stop a draft before it finishes.
+      </StudioText>
+      <StudioButton label="Create a goal" onPress={() => router.replace('/goal')} />
+      {goals.data?.goals.map(({ goal }) => (
+        <StudioButton
+          key={goal.id}
+          label={`${goal.title} · ${goal.status}`}
+          secondary
+          onPress={() => router.replace({ pathname: '/goal', params: { id: goal.id } })}
+        />
+      ))}
+    </StudioPanel>
+  );
+}
+function GoalsRefresh() {
+  const goals = useGoals();
+  return <Timestamp at={goals.data?.refreshedAt} />;
+}
 function WeeklyRefresh() {
   const weekly = useWeeklyReview();
   return <Timestamp at={weekly.data?.refreshedAt} />;
@@ -34,6 +69,7 @@ function RefreshDetails({ id }: { id: CardId }) {
   const writtenAt = useAttentionStore((state) => state.writtenAt);
   const client = useQueryClient();
   if (id === 'github') return <GitHubRefresh />;
+  if (id === 'goals') return <GoalsRefresh />;
   if (id === 'weekly-review') return <WeeklyRefresh />;
   if (id === 'attention') return <Timestamp at={writtenAt} />;
   if (id === 'today') {
@@ -82,6 +118,7 @@ export default function CardInfoScreen() {
         {card.name}
       </StudioText>
       <StudioText muted>{card.description}</StudioText>
+      {id === 'goals' && <GoalsInfo />}
       <StudioButton label="Explore Card Studio" onPress={() => router.replace('/card-studio')} />
       {!studio.data && (
         <StudioPanel>
