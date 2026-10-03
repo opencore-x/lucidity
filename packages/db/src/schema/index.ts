@@ -32,3 +32,5 @@ export * from './watchCapture.js';
 export * from './dayPlans.js';
 
 export * from './accountDeletions.js';
+
+export * from './goals.js';
