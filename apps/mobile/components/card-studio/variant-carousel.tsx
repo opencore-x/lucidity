@@ -13,10 +13,11 @@ import { StudioCard } from './StudioCard';
 import { HabitContributionPreview, useHabitContributionPreview } from './habit-contribution-card';
 import { StudioButton, StudioText, ui } from './controls';
 import { DeckMembership } from './deck-membership';
+import { GoalPreview } from '@/components/goals/goal-preview';
 
 export const STYLE_LABELS = { glance: 'Glance', act: 'Act' } as const;
 export const STUDIO_VARIANTS = (
-  ['habit-contributions', 'habits', 'focus', 'weekly-review'] as const
+  ['goals', 'habit-contributions', 'habits', 'focus', 'weekly-review'] as const
 ).flatMap((id) =>
   (['glance', 'act'] as const).map((style) => ({
     id,
@@ -142,7 +143,14 @@ export const VariantCarousel = React.forwardRef<
             accessibilityElementsHidden={i !== index}
             importantForAccessibility={i === index ? 'auto' : 'no-hide-descendants'}
             style={{ width: cardWidth, height }}>
-            {variant.id === 'habit-contributions' ? (
+            {variant.id === 'goals' ? (
+              <GoalPreview
+                variant={variant.style}
+                onFlip={() =>
+                  select(variantIndex('goals', variant.style === 'glance' ? 'act' : 'glance'))
+                }
+              />
+            ) : variant.id === 'habit-contributions' ? (
               <HabitContributionPreview
                 state={habitPreview}
                 variant={variant.style}

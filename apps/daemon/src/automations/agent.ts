@@ -31,6 +31,8 @@ const SOURCE_TOOLS: Partial<Record<AutomationSource, string[]>> = {
     'get_today',
     'get_week',
     'list_projects',
+    'list_goals',
+    'get_goal',
     'list_milestones',
     'get_milestone_progress',
     'get_task_stats',

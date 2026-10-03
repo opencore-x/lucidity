@@ -1,4 +1,5 @@
 import dayPlanningRouter from './routes/dayPlanning.js';
+import goalsRouter from './routes/goals.js';
 import { createNodeWebSocket } from '@hono/node-ws';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
@@ -129,6 +130,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/api/day-plans', dayPlanRouter);
   app.route('/api/github', githubRouter);
   app.route('/api/card-studio', cardStudioRouter);
+  app.route('/api/goals', goalsRouter);
   app.route('/api/quick-capture', quickCaptureRouter);
   app.route('/api/smart-capture', smartCaptureRouter);
   app.route('/api/commands', createCommandRouter({ client: options.commandClient }));

@@ -45,9 +45,16 @@ const router = new Hono();
 // Older mobile builds reject unknown card IDs. Preserve the canonical preferences
 // while sending only cards the requesting build can render, including retry receipts.
 function visiblePreferences(c: Context, config: CardPreferences) {
-  if (c.req.query('habitContributions') === '1') return config;
-  const { 'habit-contributions': _style, ...styles } = config.styles;
-  return { ...config, order: config.order.filter((id) => id !== 'habit-contributions'), styles };
+  const hidden = new Set<string>();
+  if (c.req.query('habitContributions') !== '1') hidden.add('habit-contributions');
+  if (c.req.query('goals') !== '1') hidden.add('goals');
+  return {
+    ...config,
+    order: config.order.filter((id) => !hidden.has(id)),
+    styles: Object.fromEntries(
+      Object.entries(config.styles).filter(([id]) => !hidden.has(id)),
+    ),
+  };
 }
 router.use('*', async (c, next) => {
   c.header('Cache-Control', 'private, no-store');

@@ -66,7 +66,7 @@ function useStudioProvider() {
       const generation = store.readGeneration;
       const snapshot = StudioSnapshotSchema.parse(
         await apiClient(
-          '/api/card-studio?habitContributions=1&timeZone=' + encodeURIComponent(timeZone),
+          '/api/card-studio?habitContributions=1&goals=1&timeZone=' + encodeURIComponent(timeZone),
           { signal }
         )
       );
@@ -95,7 +95,7 @@ function useStudioProvider() {
         if (!active.current || controller.signal.aborted) throw new Error('Sync paused');
         if (!token) throw new SyncFailure('Sign in again to sync your cards.', 401);
         // Capture this provider's token, never another account's global token getter.
-        const response = await fetch(getApiUrl() + '/api/card-studio/sync?habitContributions=1', {
+        const response = await fetch(getApiUrl() + '/api/card-studio/sync?habitContributions=1&goals=1', {
           method: 'POST',
           signal: controller.signal,
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },

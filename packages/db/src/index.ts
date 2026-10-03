@@ -92,3 +92,5 @@ export * from './schema/watchCapture.js';
 export * from './schema/dayPlans.js';
 
 export * from './schema/accountDeletions.js';
+
+export * from './schema/goals.js';

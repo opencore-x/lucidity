@@ -9,12 +9,15 @@ import { TodayCard } from './cards/TodayCard';
 import { GitHubCard } from './cards/GitHubCard';
 import { StudioCard } from './cards/StudioCard';
 import { HabitContributionCard } from './cards/HabitContributionCard';
+import { GoalCard } from './cards/GoalCard';
+import { useGoals } from '@/hooks/useGoals';
 
 /** Expand hooks unconditionally, then apply account preferences to their results. */
 export function useVisibleDeckPages(): DeckPage[] {
   const attention = useAttentionPages();
   const writtenAt = useAttentionStore((s) => s.writtenAt);
   const studio = useCardStudio();
+  const goals = useGoals();
   const router = useRouter();
   const preferences = studio.data?.preferences ?? DEFAULT_CARD_PREFERENCES;
   const contributionPages = (studio.data?.habits ?? [])
@@ -25,6 +28,15 @@ export function useVisibleDeckPages(): DeckPage[] {
       render: () => <HabitContributionCard habitId={habit.id} />,
     }));
   const pages: Record<CardId, DeckPage[]> = {
+    goals: goals.data?.goals.some((item) => item.goal.status !== 'archived')
+      ? goals.data.goals
+          .filter((item) => item.goal.status !== 'archived')
+          .map((item) => ({
+            id: `goals:${item.goal.id}`,
+            title: item.goal.title,
+            render: () => <GoalCard goalId={item.goal.id} />,
+          }))
+      : [{ id: 'goals', title: 'Goals', render: () => <GoalCard /> }],
     attention,
     today: [{ id: 'today', title: 'Today', render: () => <TodayCard /> }],
     github: [{ id: 'github', title: 'GitHub', render: () => <GitHubCard /> }],

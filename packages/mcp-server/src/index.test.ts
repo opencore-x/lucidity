@@ -152,11 +152,13 @@ test(
     assert.match(instructions, /complete_task sets a desired state/);
 
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 37);
+    assert.equal(tools.length, 39);
     assert.ok(!tools.some((tool) => tool.name === 'read_memory'));
     const reads = new Set([
       'get_task',
       'list_tasks',
+      'list_goals',
+      'get_goal',
       'list_projects',
       'list_milestones',
       'get_milestone_progress',
@@ -258,7 +260,7 @@ test(
   async (t) => {
     const { client, root } = await connect(t, { memory: true });
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 40);
+    assert.equal(tools.length, 42);
     for (const name of ['read_memory', 'remember', 'forget']) {
       const tool = tools.find((tool) => tool.name === name)!;
       assert.equal(tool.annotations?.openWorldHint, false, name);

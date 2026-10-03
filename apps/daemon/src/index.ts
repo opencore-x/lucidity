@@ -34,6 +34,8 @@ import { importJobHistory } from './automations/history.js';
 import { setupDesign } from './automations/setup.js';
 import { runJob } from './jobs/runner.js';
 import { runBriefing } from './jobs/briefing.js';
+import { runGoalTracking } from './jobs/goals.js';
+import { createGoalNotes } from './goals/notes.js';
 import { runWeeklyReview } from './jobs/weeklyReview.js';
 import { runExtraction } from './jobs/extraction.js';
 import { fileState, runVoiceReview } from './jobs/voiceReview.js';
@@ -291,6 +293,14 @@ async function main(): Promise<void> {
           result = await runBriefing(config, bounded, deliverer, attention);
         else if (job.id === 'builtin:weekly-review')
           result = await runWeeklyReview(config, bounded, deliverer);
+        else if (job.id === 'builtin:goals')
+          // Goals composes this run's signal with each draft's cancellation signal.
+          result = await runGoalTracking({
+            api: createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
+            executor,
+            notes: createGoalNotes(config.notesPath),
+            signal,
+          });
         else if (job.id === 'builtin:extraction')
           result = await runExtraction(config, bounded);
         else if (job.id === 'builtin:voice-review')
@@ -348,6 +358,9 @@ async function main(): Promise<void> {
     },
     config.weeklyReview,
   );
+  automations.registerBuiltin('builtin:goals', 'Goals', {
+    ...daily('00:00'), frequency: 'interval', everyHours: 1,
+  });
   automations.registerBuiltin('builtin:extraction', 'Journal extraction', {
     ...daily('00:00'),
     frequency: 'interval',

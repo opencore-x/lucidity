@@ -447,3 +447,6 @@ export * from './dayPlan.js';
 
 export { parseAgentCommand, findAgentCommand } from './agentCommands.js';
 export type { AgentCommandOption, AgentCommandContext } from './agentCommands.js';
+
+export * from './goals.js';
+export * from './goalNotes.js';
