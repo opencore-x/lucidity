@@ -73,6 +73,17 @@ export async function runGoalTracking(
   for (let detail of snapshot.goals) {
     if (deps.signal?.aborted) break;
     if (detail.goal.status !== 'active' || !detail.goal.tracking) continue;
+    // Approved work does not depend on a successful new daily assessment.
+    for (const action of detail.actions.filter(
+      (action) => action.status === 'approved',
+    )) {
+      if (deps.signal?.aborted) break;
+      try {
+        if (await runApprovedDraft(deps, detail, action)) drafts++;
+      } catch {
+        unavailable++;
+      }
+    }
     try {
       const now = deps.now?.() ?? new Date();
       const due = dueGoalPeriods(detail.goal, detail.checks, now);
@@ -246,7 +257,6 @@ export async function runGoalTracking(
             summary: analysis.summary,
             help,
             notesAvailable:
-              local.complete &&
               noteLinks.every((link) =>
                 local.notes.some((note) => note.id === link.id),
               ),
@@ -256,12 +266,6 @@ export async function runGoalTracking(
           }),
         );
         checked++;
-      }
-      // Approval always comes from the app. A pending proposal never reaches an executor.
-      for (const action of detail.actions.filter(
-        (action) => action.status === 'approved',
-      )) {
-        if (await runApprovedDraft(deps, detail, action)) drafts++;
       }
     } catch (error) {
       if (deps.signal?.aborted) break;

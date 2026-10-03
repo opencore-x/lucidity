@@ -192,6 +192,11 @@ describe(
       const check = responses[0]!.body.checks[0];
       assert.equal(check.signal, 'moving', JSON.stringify(check));
       assert.equal(
+        Date.parse(check.end) - Date.parse(check.start),
+        6 * 86_400_000,
+        'a daily assessment labels its seven-day evidence window',
+      );
+      assert.equal(
         check.evidence.filter((e: any) => e.kind === 'task_completed').length,
         1,
       );

@@ -227,6 +227,22 @@ test('a proposal never executes; approval allows only a tool-free draft and its 
     'completed work never executes twice',
   );
 });
+test('approved work can finish even when a new assessment fails', async () => {
+  const f = fixture();
+  f.detail.actions = [f.action('approved')];
+  let runs = 0;
+  const executor = {
+    async run() {
+      if (runs++ === 0) return { text: JSON.stringify({ markdown: '# Approved draft' }) };
+      throw new Error('Assessment temporarily unavailable');
+    },
+  };
+  const result = await runGoalTracking({ ...f, executor });
+  assert.match(result.text, /1 approved draft/);
+  assert.match(result.text, /1 waiting to retry/);
+  assert.equal(f.detail.actions[0]!.status, 'completed');
+  assert.equal(f.detail.checks.length, 0);
+});
 test('private note contents and draft outputs stay in the vault', async () => {
   const f = fixture();
   f.checked();

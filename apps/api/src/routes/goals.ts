@@ -262,6 +262,7 @@ router.post('/:id/checks', async (c) => {
   ];
   const data: GoalCheck = {
     ...period,
+    start: input.cadence === 'daily' ? start : period.start,
     cadence: input.cadence,
     checkedAt: now.toISOString(),
     signal: !complete ? 'unknown' : moving ? 'moving' : 'quiet',
