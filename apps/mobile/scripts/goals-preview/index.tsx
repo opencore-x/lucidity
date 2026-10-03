@@ -4,6 +4,7 @@ import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import {
   ActivityIndicator,
+  LogBox,
   Pressable,
   ScrollView,
   Text,
@@ -27,6 +28,8 @@ import CardInfo from '../../app/card-info';
 import CardStudio from '../../app/card-studio';
 import { getApiUrl } from './api';
 import { navigationRef, navigationChanged } from './router';
+// Standalone Metro has no Expo devtools websocket. Its warning covers Android's form footer.
+LogBox.ignoreLogs(['Failed to initialize devtools client']);
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const Stack = createNativeStackNavigator();
 function DeckPreview() {
