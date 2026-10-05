@@ -14,9 +14,11 @@ import * as React from 'react';
 import { uuidv7 } from 'uuidv7';
 import type {
   WorkerStatus,
-  WorkerWorkspace,
 } from '@lucidity/shared';
 import { getSharedRoomClient, type AskCallbacks } from '@/lib/roomClient';
+import { setupWorktree, workspaceLane } from '@/lib/worktree-setup';
+import { selectionKey, selectedWorktree } from '@/lib/worktree-selection';
+import type { ComposerImage } from '@/lib/imageAttachments';
 import { workerHistory } from '@/lib/workerHistory';
 import { loadWorkspaceHistory } from '@/lib/checkoutHistory';
 import { healLanes } from '@/lib/fleetHeal';
@@ -30,6 +32,7 @@ export interface WorkerLane {
   workerId: string;
   archived?: boolean;
   registered?: boolean;
+  setupState?: import('@lucidity/shared').WorkerWorkspace['state'];
   computerId?: string;
   /** The repo this worker runs on. Lanes for every repo share one fleet state, so the board and
    *  attention counts filter on this — without it a repo's cards leak onto every other repo. */
@@ -64,6 +67,7 @@ export interface WorkerLane {
 
 export interface FleetState {
   phase: FleetPhase;
+  selectedWorktrees?: Record<string, string | null>;
   /** The conduct turn's request id, so the whole fleet can be stopped. */
   conductTurnId?: string;
   repoId?: string;
@@ -76,29 +80,6 @@ const INITIAL: FleetState = {
   phase: 'idle',
   workers: {},
 };
-
-function workspaceLane(
-  worker: WorkerWorkspace,
-  current?: WorkerLane,
-): WorkerLane {
-  return {
-    ...current,
-    workerId: worker.workerId,
-    repoId: worker.repoId,
-    title: worker.title,
-    brief: worker.brief,
-    messages: current?.messages ?? [],
-    branch: worker.branch ?? current?.branch,
-    resume: current && pendingSwitch(current.messages) && !current.resume ? undefined : worker.resume ?? current?.resume,
-    archived: worker.state === 'archived',
-    registered: true,
-    status:
-      worker.state === 'setup_failed'
-        ? 'failed'
-        : (current?.status ?? 'review'),
-    detail: worker.error,
-  };
-}
 
 export function useFleet() {
   const { userId: accountId } = useAuth();
@@ -125,8 +106,8 @@ export function useFleet() {
         const healed = healLanes(data.workers);
         // A spawn can land while this read is still in flight, so restored lanes go UNDER
         // whatever is already live rather than over it.
-        if (Object.keys(healed).length) {
-          setState((s) => ({ ...s, workers: { ...healed, ...s.workers } }));
+        if (Object.keys(healed).length || data.selectedWorktrees) {
+          setState((s) => ({ ...s, workers: { ...healed, ...s.workers }, selectedWorktrees: { ...data.selectedWorktrees, ...s.selectedWorktrees } }));
         }
       })
       .catch(() => {})
@@ -145,9 +126,9 @@ export function useFleet() {
   // empty initial state overwriting the file in the window before the read lands.
   React.useEffect(() => {
     if (!hydratedRef.current) return;
-    const t = setTimeout(() => void saveFleet({ workers: state.workers }, accountId ?? ''), 100);
+    const t = setTimeout(() => void saveFleet({ workers: state.workers, selectedWorktrees: state.selectedWorktrees }, accountId ?? ''), 100);
     return () => clearTimeout(t);
-  }, [state.workers, accountId]);
+  }, [state.workers, state.selectedWorktrees, accountId]);
 
   const receiptKey = Object.values(state.workers)
     .flatMap((lane) =>
@@ -158,7 +139,7 @@ export function useFleet() {
     .join('|');
   React.useEffect(() => {
     if (hydratedRef.current)
-      void saveFleet({ workers: stateRef.current.workers }, accountId ?? '');
+      void saveFleet({ workers: stateRef.current.workers, selectedWorktrees: stateRef.current.selectedWorktrees }, accountId ?? '');
   }, [receiptKey, accountId]);
 
   const patchWorker = React.useCallback(
@@ -356,16 +337,16 @@ export function useFleet() {
     const subscription = AppState.addEventListener('change', (status) => {
       if (status === 'active') recoverWorkerTurns();
       if (status === 'background' && hydratedRef.current)
-        void saveFleet({ workers: stateRef.current.workers }, accountId ?? '');
+        void saveFleet({ workers: stateRef.current.workers, selectedWorktrees: stateRef.current.selectedWorktrees }, accountId ?? '');
     });
     return () => subscription.remove();
   }, [recoverWorkerTurns, accountId]);
 
   const sendToWorker = React.useCallback(
-    (repoId: string, workerId: string, prompt: string, resendId?: string) => {
+    (repoId: string, workerId: string, prompt: string, resendId?: string, images?: ComposerImage[]) => {
       const client = getSharedRoomClient();
       const lane = stateRef.current.workers[workerId];
-      if (!client || !lane || !prompt.trim()) return;
+      if (!client || !lane || (!prompt.trim() && !images?.length)) return;
       if (resendId && !canResendTurn(lane.messages.find((m) => m.id === resendId))) return;
       if (
         lane.archived ||
@@ -373,7 +354,7 @@ export function useFleet() {
           lane.computerId !==
             useComputerStore.getState().presence?.computer?.id)
       ) {
-        restoreRejectedDraft(`worker:${workerId}`, { text: prompt });
+        restoreRejectedDraft(`worker:${workerId}`, { text: prompt, images });
         Alert.alert(
           'Worker unavailable',
           'Restore this worker on its paired computer before continuing.',
@@ -385,7 +366,7 @@ export function useFleet() {
         sessionProvider(lane.resume) ?? pendingSwitch(lane.messages)?.to,
       );
       if (!available.canSend || !client.availability('turn-queue').canSend) {
-        restoreRejectedDraft(`worker:${workerId}`, { text: prompt });
+        restoreRejectedDraft(`worker:${workerId}`, { text: prompt, images });
         Alert.alert(
           available.canSend ? 'Computer update required' : available.title,
           available.canSend
@@ -409,13 +390,13 @@ export function useFleet() {
       const draftAccount = useComputerDraftStore.getState().account;
       const requestId = client.code(
         repoId,
-        prompt,
+        prompt.trim() ? prompt : 'Take a look at this screenshot.',
         {
           ...cb,
           onError: (error, seq, errorCode) => {
             if (errorCode !== 'interrupted_unknown') restoreRejectedDraft(
               `worker:${workerId}`,
-              { text: prompt },
+              { text: prompt, images },
               draftAccount,
             );
             cb.onError(error, seq, errorCode);
@@ -424,7 +405,7 @@ export function useFleet() {
         lane.resume,
         undefined,
         undefined,
-        undefined,
+        images,
         workerId,
         afterRequestId,
         pendingSwitch(lane.messages) ? switchFields(lane.messages, pendingSwitch(lane.messages)!, !!afterRequestId) : undefined,
@@ -442,7 +423,7 @@ export function useFleet() {
                     ...s.workers[workerId].messages.map((m) =>
                       m.id === resendId ? { ...m, resent: true } : m,
                     ),
-                    { id: uuidv7(), role: 'user', text: prompt, requestId },
+                    { id: uuidv7(), role: 'user', text: prompt, requestId, images: images?.map(({ uri }) => ({ uri })) },
                     {
                       id: messageId,
                       role: 'lucid',
@@ -556,44 +537,49 @@ export function useFleet() {
     [],
   );
 
-  const creating = React.useRef(false);
-  const createWorker = React.useCallback(
-    async (repoId: string): Promise<string | null> => {
-      const client = getSharedRoomClient();
-      if (!client || creating.current) return null;
-      const availability = client.availability('workspaces');
-      if (!availability.canSend) {
-        Alert.alert(availability.title, availability.detail);
-        return null;
-      }
-      const workerId = uuidv7();
-      creating.current = true;
-      try {
-        const snapshot = await client.workspaces({
-          action: 'create',
-          repoId,
-          workerId,
+  const creating = React.useRef(new Map<string, Promise<void>>());
+  const retrySetup = React.useCallback((workerId: string) => {
+    const lane = stateRef.current.workers[workerId];
+    const client = getSharedRoomClient();
+    if (!lane || !client || creating.current.has(workerId)) return;
+    const computerId = useComputerStore.getState().presence?.computer?.id;
+    if (lane.computerId && lane.computerId !== computerId) return;
+    const availability = client.availability('workspaces');
+    if (!availability.canSend) { Alert.alert(availability.title, availability.detail); return; }
+    const pending = setupWorktree({ repoId: lane.repoId, workerId, computerId }, {
+      read: () => stateRef.current.workers[workerId],
+      write: (update) => {
+        setState((current) => {
+          const next = { ...current, workers: { ...current.workers, [workerId]: update(current.workers[workerId]) } };
+          stateRef.current = next;
+          return next;
         });
-        const worker = snapshot.workers.find((w) => w.workerId === workerId)!;
-        const lane = {
-          ...workspaceLane(worker),
-          computerId: useComputerStore.getState().presence?.computer?.id,
-        };
-        stateRef.current = {
-          ...stateRef.current,
-          workers: { ...stateRef.current.workers, [workerId]: lane },
-        };
-        setState(stateRef.current);
-        return workerId;
-      } catch (error) {
-        Alert.alert('Could not create worker', (error as Error).message);
-        return null;
-      } finally {
-        creating.current = false;
-      }
-    },
-    [],
-  );
+      },
+      request: (command) => client.workspaces(command),
+    });
+    creating.current.set(workerId, pending);
+    void pending.finally(() => creating.current.delete(workerId));
+  }, []);
+  const selectWorktree = React.useCallback((repoId: string, workerId: string | null) => {
+    const computerId = useComputerStore.getState().presence?.computer?.id;
+    const key = selectionKey(computerId, repoId);
+    stateRef.current = { ...stateRef.current, selectedWorktrees: { ...stateRef.current.selectedWorktrees, [key]: workerId } };
+    setState((current) => ({ ...current, selectedWorktrees: { ...current.selectedWorktrees, [key]: workerId } }));
+  }, []);
+  const createWorker = React.useCallback((repoId: string): string | null => {
+    const client = getSharedRoomClient();
+    if (!client) return null;
+    const availability = client.availability('workspaces');
+    if (!availability.canSend) { Alert.alert(availability.title, availability.detail); return null; }
+    const workerId = uuidv7();
+    const lane: WorkerLane = { workerId, repoId, title: 'New worktree', brief: '', messages: [],
+      computerId: useComputerStore.getState().presence?.computer?.id, status: 'queued', setupState: 'creating' };
+    stateRef.current = { ...stateRef.current, workers: { ...stateRef.current.workers, [workerId]: lane } };
+    setState((current) => ({ ...current, workers: { ...current.workers, [workerId]: lane } }));
+    selectWorktree(repoId, workerId);
+    retrySetup(workerId);
+    return workerId;
+  }, [retrySetup, selectWorktree]);
 
   const restoreWorker = React.useCallback(
     async (workerId: string) => {
@@ -622,7 +608,7 @@ export function useFleet() {
     try {
       for (const lane of Object.values(stateRef.current.workers)) {
         if (
-          lane.registered ||
+          lane.registered || lane.setupState ||
           (lane.computerId && lane.computerId !== computerId)
         )
           continue;
@@ -657,11 +643,23 @@ export function useFleet() {
     void refreshWorkers();
   }, [computerPresence, roomStatus, hydrated, refreshWorkers]);
 
+  const preparing = Object.values(state.workers).some((lane) => lane.setupState === 'creating' && !lane.archived);
+  React.useEffect(() => {
+    if (!preparing || roomStatus !== 'open') return;
+    let busy = false;
+    const timer = setInterval(() => {
+      if (busy) return;
+      busy = true;
+      void refreshWorkers().finally(() => { busy = false; });
+    }, 2_000);
+    return () => clearInterval(timer);
+  }, [preparing, roomStatus, refreshWorkers]);
+
   const loadWorker = React.useCallback(
     async (workerId: string) => {
       const client = getSharedRoomClient();
       const lane = stateRef.current.workers[workerId];
-      if (!lane || !client?.availability('workspaces').canSend) return;
+      if (!lane || lane.setupState === 'creating' || !client?.availability('workspaces').canSend) return;
       try {
         const complete = await loadWorkspaceHistory((command) => client.workspaces(command), {
           action: 'history',
@@ -705,7 +703,7 @@ export function useFleet() {
     [patchWorker],
   );
 
-  const viewedWorkerRegistered = !!(viewingWorker && state.workers[viewingWorker]?.registered);
+  const viewedWorkerRegistered = !!(viewingWorker && state.workers[viewingWorker]?.registered && state.workers[viewingWorker]?.setupState !== 'creating');
   React.useEffect(() => {
     // Focus can precede hydration or the room handshake on a cold launch.
     // Re-read the selected history when either prerequisite becomes available.
@@ -741,6 +739,9 @@ export function useFleet() {
     setViewingWorker,
     refreshWorkers,
     createWorker,
+    retrySetup,
+    selectWorktree,
+    selectedWorker: (repoId: string) => selectedWorktree(state.selectedWorktrees, state.workers, computerId, repoId),
     restoreWorker,
     loadWorker,
     dropQueued,
