@@ -93,6 +93,12 @@ native fixture imports production schema/store/queries/connector and runs 26
 checks through SQLite and an HTTP receipt fixture across process restarts. This
 is distinct from actual signed-in Lucidity screen acceptance and from the real
 PowerSync replication test. Do not substitute one proof for another.
+A subsequent fixture extension (`32d5f4fe`) adds six checks that combine a dropped
+HTTP acknowledgment, process restart and an additive task-schema upgrade. Its
+desktop SQLite close/reopen run passes all 32 checks, and both Hermes exports pass.
+The expanded native execution remains pending; the recorded iOS native evidence
+below still proves the earlier 26 checks. This tests schema evolution with the
+same SDK, not an SDK binary upgrade.
 
 [Repository CI](https://github.com/opencore-x/lucidity/actions/runs/37364785120)
 passed on `55867e26`, attempt 2: 23 build/test tasks, including 451 mobile tests,
@@ -150,7 +156,11 @@ submission. The guarded `local-sync-acceptance` profile in `54911e20` targets on
 the development app and isolated API, embeds a Release bundle, disables updates,
 retains local Notes storage, and does not submit or increment a release version.
 Its [iOS Simulator build](https://expo.dev/accounts/ankitsejwal/projects/lucidity/builds/9b0e14b1-85f4-4a6b-90ad-e92a68559800)
-was accepted and is queued. The clean source archive was inspected: backend keys,
+was accepted, then canceled before provisioning to prioritize Android amid a long
+displayed free iOS queue. Android had already entered its queue before that
+cancellation, so no scheduling improvement was established. The public figures
+are not per-build ETAs. A [replacement iOS submission on `38f8054c`](https://expo.dev/accounts/ankitsejwal/projects/lucidity/builds/dbc71eea-ea7a-411f-8a7c-36df2442903c)
+is accepted; retain both queues without further rescheduling. The clean source archive was inspected: backend keys,
 local databases, account receipts and node_modules were excluded. The only
 checkout change beyond the recorded commit supplies the existing public Clerk
 key to that isolated profile; cloud development variables were empty.
@@ -163,6 +173,15 @@ and quoted JVM arguments. Both builds use the existing free allowance; no paymen
 cloud environment, store-submission or production setting was changed. The free
 account serializes builds and limits each to 45 minutes, so build completion and
 artifact inspection remain gates.
+The push to `080b3494` triggered fresh repository and native-build CI, but GitHub
+again refused jobs before steps with the same billing/spending annotation. No
+tests executed in those runs. Preserve the earlier passing evidence and verify
+the operational condition has changed before retrying. GitHub reported Actions
+operational at 21:54 UTC; repository CI attempt 2 was nevertheless refused at
+22:03 UTC with the same annotation and no steps. No billing settings changed.
+The disposable Android
+AVD configuration under local context uses the installed ARM64 system image and
+a smaller fresh data partition; existing device data remains untouched.
 Inspect current conclusions before
 claiming full native acceptance. Local bundle replacement records native and
 JavaScript source revisions separately and keeps the app's account data.
@@ -195,6 +214,14 @@ local context. Synthetic isolation and account-transition regressions already
 pass. The full native switch will warm both accounts, retain an A edit while task
 services are unavailable, switch to B through normal Clerk auth in the same app
 process, reconnect B, then return to A and verify its pending work drains only as A.
+For the additional in-flight switch, protected context now includes an optional
+upload-acknowledgment gate for one explicitly armed A fixture task. It observes
+the normal authenticated route and committed account-scoped receipt before
+holding its response, then records same-operation retries after release. Four
+control checks and a real Node HTTP abort/release check pass. The latter verifies
+the same server serves a subsequent request without an unhandled stream error.
+The gate remains disabled and needs a coordinated local API restart before use;
+it is test instrumentation, not production behavior or completed native proof.
 
 Canonical commands use repository pnpm 10.28.1:
 
