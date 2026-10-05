@@ -6,8 +6,8 @@ service is authoritative for current status. Notes/iCloud and Card Studio keep
 their own storage contracts.
 
 Work is on `ankitsejwal/offline-first-mobile-app` in
-[draft PR #437](https://github.com/opencore-x/lucidity/pull/437). Production Neon,
-paid hosting and the released mobile app have not changed. The native path is
+[draft PR #437](https://github.com/opencore-x/lucidity/pull/437). Production database
+schema/configuration, paid hosting and the released mobile app have not changed. The native path is
 opt-in with `EXPO_PUBLIC_TASK_SYNC_ENABLED=1`; do not enable a release cohort
 before its signed-in native acceptance and staged service setup pass.
 
@@ -21,7 +21,7 @@ before its signed-in native acceptance and staged service setup pass.
 | #481 Offline mutations | Atomic task/tree commands, project/milestone creation, order, completion, recurrence, Trash and captured-batch Undo | Native airplane-mode acceptance |
 | #482 Status/recovery | Native iOS/Android saved-tasks screens, pending count, retry/copy/export/discard | Native visual and interaction verification |
 | #483 Native acceptance | Production modules exercised by the expanded native fixture | CI runtime runs and the actual signed-in Lucidity UI flow |
-| #484 Hosted preparation | Pinned image, Compose, restricted replication role/publication, monitoring and staged runbook | CI image proof, host capacity/billing confirmation, explicit provisioning/release |
+| #484 Hosted preparation | Verified pinned image, Compose, configured replication role/publication, monitoring and staged runbook | Neon effective-permission review, host capacity/billing confirmation, explicit provisioning/release |
 
 ### Implemented behavior
 
@@ -68,7 +68,7 @@ before its signed-in native acceptance and staged service setup pass.
 
 ### Validation and next steps
 
-The merged implementation passes 451 mobile unit tests, 34 real SQLite integration
+The merged implementation passes 451 mobile unit tests, 35 real SQLite integration
 tests, 388 API tests against disposable PostgreSQL, and a cross-package
 SQLite-to-real-API lost-acknowledgment test. A subsequent account-switch regression
 also passes: completion Undo captures its original runtime and account transitions
@@ -78,8 +78,8 @@ SwiftUI/Android twin audit debt remains outside the new twinned recovery screen.
 Both complete-app Hermes/Metro exports passed with the final account/editor fixes.
 A subsequent real SQLite regression verifies that replay after archiving a
 rejected retry, but before completing its queue transaction, reuses the existing
-recovery. All seven recovery cases pass with that fix (`a58433d2`), which adds one
-case to the previously run 34-case SQLite suite. The native acceptance bundles
+recovery. All seven recovery cases pass with that fix (`a58433d2`), followed by a
+successful rerun of all 35 SQLite cases. The native acceptance bundles
 have been refreshed from this source. Storage bootstrap failures now reveal the
 retry screen instead of leaving it hidden behind the native splash.
 A 1,100-series / 11,036-occurrence desktop sample takes five SQL statements to
@@ -93,6 +93,20 @@ native fixture imports production schema/store/queries/connector and runs 26
 checks through SQLite and an HTTP receipt fixture across process restarts. This
 is distinct from actual signed-in Lucidity screen acceptance and from the real
 PowerSync replication test. Do not substitute one proof for another.
+
+[Repository CI](https://github.com/opencore-x/lucidity/actions/runs/37364785120)
+passed on `55867e26`, attempt 2: 23 build/test tasks, including 451 mobile tests,
+the then-current 34 SQLite cases, 388 API tests and the real upload cross-check.
+The final recovery fix is covered by the newer local 35-case run above.
+[Container acceptance](https://github.com/opencore-x/lucidity/actions/runs/37370481034)
+passed on `45511612` using an explicitly selected Ubuntu 22.04 fallback runner:
+the built PowerSync 1.27 image passed all 12 replication assertions. Artifact
+`11370575877` contains the build/test evidence. The image digest is
+`sha256:6aa37c14ccb628d62370b98833e7d67ecef9c3f30264232cde178eca876f85e1`.
+Its source-role assertion verifies ordinary SQL grants; replication credentials
+remain trusted infrastructure and are not a hard boundary on WAL access. The
+runbook now distinguishes generic PostgreSQL proof from Neon's role provisioning,
+project-wide replication setting, and remaining billing/capacity review.
 
 The installed simulator binaries predate the new native runtime. Full-app CI
 builds unsigned arm64 iOS Simulator and arm64-v8a/x86_64 Android development
@@ -140,9 +154,13 @@ when installing the new binary.
 
 The test API captures only its normal successful account-scoped sync-credential
 response into protected local files for an independent SDK observer. Clerk bearer
-credentials are not logged or extracted. A second real test-account email is
-pending user input for the full native account-switch flow; synthetic isolation
-and account-transition regressions already pass.
+credentials are not logged or extracted. The user supplied two existing accounts
+for the native switch test; exact-email lookups verified distinct, verified Clerk
+identities without creating remote accounts. Their mapping stays in protected
+local context. Synthetic isolation and account-transition regressions already
+pass. The full native switch will warm both accounts, retain an A edit while task
+services are unavailable, switch to B through normal Clerk auth in the same app
+process, reconnect B, then return to A and verify its pending work drains only as A.
 
 Canonical commands use repository pnpm 10.28.1:
 
