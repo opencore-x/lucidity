@@ -5,6 +5,9 @@ on:
     paths:
       - 'spikes/mobile-sync/**'
       - '.github/workflows/mobile-sync-pilot.yml'
+      - 'apps/mobile/lib/local-sync/**'
+      - 'apps/mobile/lib/request-timeout.ts'
+      - 'packages/shared/src/**'
   workflow_dispatch:
 
 permissions:
@@ -97,7 +100,7 @@ jobs:
       - run: npm ci --workspaces=false --no-audit --no-fund
       - run: npx --no-install expo prebuild --platform ios --no-install
       - run: pod install --project-directory=ios
-      - name: Build, launch, terminate and restore SQLite
+      - name: Build and exercise native task persistence across process restarts
         run: node ../../native-smoke.mjs ${{ matrix.candidate }} ios
       - uses: actions/upload-artifact@v4
         if: always()

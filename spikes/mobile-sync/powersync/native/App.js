@@ -1,34 +1,57 @@
 import React, { useEffect, useState } from 'react';
-import { Button, SafeAreaView, Text } from 'react-native';
+import { SafeAreaView, Text } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
-import { PowerSyncDatabase, Schema, Table, column } from '@powersync/react-native';
+import { PowerSyncDatabase } from '@powersync/react-native';
+import { taskSyncSchema } from '../../../../apps/mobile/lib/local-sync/task-schema';
+import { runAcceptance } from './acceptance';
 
-const schema = new Schema({ tasks: new Table({ title: column.text, completed: column.integer }) });
-const db = new PowerSyncDatabase({ schema, database: { dbFilename: 'pilot-local-owner.sqlite' } });
+async function open(account) {
+  const database = new PowerSyncDatabase({
+    schema: taskSyncSchema,
+    database: { dbFilename: `acceptance-${account}.sqlite` },
+  });
+  await database.init();
+  await database.execute('PRAGMA synchronous = FULL');
+  return database;
+}
 
 export default function App() {
-  const [state, setState] = useState('Opening native SQLite');
-  const [count, setCount] = useState(0);
-  async function refresh() {
-    const row = await db.get('SELECT count(*) AS n FROM tasks');
-    setCount(row.n);
-    const queue = await db.getCrudBatch();
-    setState(`NATIVE_SQLITE_PASS rows=${row.n} pending=${queue?.crud.length ?? 0}`);
-  }
+  const [state, setState] = useState('Opening native task database');
   useEffect(() => {
     (async () => {
-      await db.init();
-      const row = await db.getOptional('SELECT id FROM tasks WHERE id = ?', ['native-smoke']);
-      if (!row) await db.execute('INSERT INTO tasks(id,title,completed) VALUES(?,?,?)', ['native-smoke', 'Durable offline task', 0]);
-      await refresh();
-      const result = { restored: Boolean(row), markerId: 'native-smoke', rows: (await db.get('SELECT count(*) AS n FROM tasks')).n };
-      await FileSystem.writeAsStringAsync(FileSystem.documentDirectory + 'sync-pilot-native.json', JSON.stringify(result));
-      console.log('NATIVE_SQLITE_PASS ' + JSON.stringify(result));
-    })().catch(error => { setState(`NATIVE_SQLITE_FAIL ${error.message}`); console.error('NATIVE_SQLITE_FAIL ' + error.message); });
+      const config = JSON.parse(
+        await FileSystem.readAsStringAsync(
+          FileSystem.documentDirectory + 'sync-pilot-config.json',
+        ),
+      );
+      const db = await open('owner');
+      try {
+        const result = await runAcceptance(db, () => open('other'), config);
+        await FileSystem.writeAsStringAsync(
+          FileSystem.documentDirectory + 'sync-pilot-native.json',
+          JSON.stringify(result),
+        );
+        setState(
+          `NATIVE_TASK_SYNC_PASS ${result.phase}\n${result.checks.join('\n')}`,
+        );
+      } finally {
+        await db.close();
+      }
+    })().catch(async (error) => {
+      setState(`NATIVE_TASK_SYNC_FAIL ${error.message}`);
+      console.error(error);
+      await FileSystem.writeAsStringAsync(
+        FileSystem.documentDirectory + 'sync-pilot-native.json',
+        JSON.stringify({ error: error.stack || error.message }),
+      );
+    });
   }, []);
-  return <SafeAreaView style={{ padding: 24 }}>
-    <Text accessibilityLabel="native-smoke-result">{state}</Text>
-    <Text>{count} saved tasks. Force quit and relaunch to inspect durability.</Text>
-    <Button title="Add offline task" onPress={() => db.execute('INSERT INTO tasks(id,title,completed) VALUES(uuid(),?,0)', ['Saved offline']).then(refresh).catch(e => setState(e.message))} />
-  </SafeAreaView>;
+  return (
+    <SafeAreaView style={{ padding: 24 }}>
+      <Text accessibilityLabel="native-smoke-result">{state}</Text>
+      <Text>
+        Production task modules. Fixture authentication and upload server.
+      </Text>
+    </SafeAreaView>
+  );
 }

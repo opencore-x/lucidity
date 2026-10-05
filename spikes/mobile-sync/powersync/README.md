@@ -1,6 +1,6 @@
 # PowerSync pilot
 
-I ran the actual PowerSync service against isolated PostgreSQL 16, with two Node SDK clients backed by persistent SQLite. All 17 headless cases passed, including SIGKILL/reopen, a lost server response, SQLITE_FULL, and retained edits from an outdated client. The separate Expo app also compiled, launched, committed a record and restored it after termination on iOS and Android in CI. These native adapter checks do not exercise mobile network synchronization or Lucidity's task workflow.
+I ran the actual PowerSync service against isolated PostgreSQL 16, with two Node SDK clients backed by persistent SQLite. All 17 headless cases passed, including SIGKILL/reopen, a lost server response, SQLITE_FULL, and retained edits from an outdated client. The original Expo adapter probe compiled, launched, committed a record and restored it after termination on iOS and Android in CI. The expanded native fixture now imports Lucidity's task modules directly; its current CI artifacts, rather than those earlier adapter results, establish the coverage below.
 
 This is synthetic task/project code outside Lucidity's release app. It does not use production credentials, provision hosting, or change the app's database.
 
@@ -21,17 +21,11 @@ npm run performance
 
 Each runner seeds a fresh fixture, generates a local RSA test key, starts PowerSync on 55081 and the write API on 55083, waits for readiness, runs the checks, and stops its own child processes. It refuses occupied ports before seeding. Keep the service and API logs under `.runtime/`. Keys and SQLite files are gitignored. `npm test` runs only acceptance against an already-running service/API. The service is the published `@powersync/service-image` Node CLI, with PostgreSQL bucket storage; Docker and MongoDB are unnecessary for this pilot.
 
-For the separate native smoke app:
+The native acceptance fixture runs through `.github/workflows/mobile-sync-pilot.yml` on disposable iOS simulators and Android emulators. Its ID remains `my.lucidity.syncpilot.powersync`, with Expo 57.0.21, RN 0.86.3, PowerSync RN 2.3.1 and OP-SQLite 18.2.5. It imports the current `apps/mobile/lib/local-sync` schema, stores, recurrence, recovery, SQL queries and upload connector through Metro, rather than copying their implementation. The runner supplies each launch's config file; launching the fixture manually without that file reports an error.
 
-```sh
-cd native
-npm ci
-npx expo prebuild --platform ios
-npx expo run:ios
-# Or use --platform android, then expo run:android.
-```
+Four process launches cover offline project/milestone/task/subtask creation, reactive reads, edit and descendant dates, completion and captured recurring Undo, Trash and restore, search and reorder, preserved operation identities, separate account databases, HTTP reconnect, lost-response replay, expired authentication, rejected-write recovery, retry/export/copy/discard, and an account change during an upload. Android uses airplane mode with Wi-Fi off for the first two launches. iOS Simulator has no physical airplane-mode control, so both launches run before the local sync endpoint starts listening. The HTTP fixture verifies identical retries and receipts. It does not run Clerk or the PowerSync download service.
 
-The app ID is `my.lucidity.syncpilot.powersync`, Expo 57.0.21, RN 0.86.3, React 19.2.3, PowerSync RN 2.3.1, and OP-SQLite 18.2.5. The first launch writes `Documents/sync-pilot-native.json` with `restored:false`; after terminating and relaunching, it should have `restored:true` and the same marker. A console `NATIVE_SQLITE_PASS` marker accompanies the artifact. This is a compiled adapter/storage gate, not a native replication result. No local native build was attempted on this nearly full Mac. Parent CI owns those builds.
+The runner writes per-phase JSON, HTTP receipts, a screenshot and `result.json` under `native/.evidence/<platform>/`, including source revision, package versions and coverage limits. These tests establish native task-module behavior. Full Lucidity screens, real Clerk cached-session startup, source-to-device replication and physical phone performance remain separate acceptance checks. No local Xcode or Gradle build was attempted on the nearly full Mac; compilation and emulator execution belong to CI.
 
 ## What the engine supplies and what I added
 

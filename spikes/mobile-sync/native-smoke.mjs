@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { startNativeFixture } from './native-fixture.mjs';
 
 const [candidate, platform] = process.argv.slice(2);
 assert(['powersync', 'watermelondb'].includes(candidate), 'Specify candidate');
@@ -43,6 +44,7 @@ async function waitResult(read) {
         await delay(1000);
         continue;
       }
+      assert(!value.error, value.error);
       assert.equal(typeof value.restored, 'boolean');
       assert.equal(typeof value.markerId, 'string');
       assert(value.markerId.length > 0);
@@ -63,10 +65,13 @@ function artifactBytes(path) {
 let stop;
 let diagnostics;
 let artifact;
+let fixture;
 try {
   let launch;
   let read;
   let clearResult;
+  let configure;
+  let reconnect = () => {};
   if (platform === 'ios') {
     const devices = JSON.parse(command('xcrun', ['simctl', 'list', 'devices', 'available', '--json'], { capture: true }));
     const device = Object.entries(devices.devices).filter(([runtime]) => runtime.includes('iOS'))
@@ -89,6 +94,10 @@ try {
     command('xcrun', ['simctl', 'install', udid, artifact]);
     const container = command('xcrun', ['simctl', 'get_app_container', udid, appId, 'data'], { capture: true });
     const resultPath = join(container, 'Documents', resultName);
+    configure = phase => {
+      mkdirSync(join(container, 'Documents'), { recursive: true });
+      writeFileSync(join(container, 'Documents', 'sync-pilot-config.json'), JSON.stringify({ phase, endpoint: 'http://127.0.0.1:55387' }));
+    };
     launch = () => command('xcrun', ['simctl', 'launch', udid, appId]);
     stop = () => command('xcrun', ['simctl', 'terminate', udid, appId], { optional: true });
     read = () => existsSync(resultPath) ? readFileSync(resultPath, 'utf8') : undefined;
@@ -117,6 +126,20 @@ try {
     command('adb', ['-s', serial, 'uninstall', appId], { optional: true });
     adb(['install', artifact]);
     const resultPath = `/data/user/0/${appId}/files/${resultName}`;
+    configure = phase => {
+      const configFile = join(evidence, 'config.json');
+      writeFileSync(configFile, JSON.stringify({ phase, endpoint: 'http://127.0.0.1:55387' }));
+      adb(['shell', 'mkdir', '-p', `/data/user/0/${appId}/files`]);
+      adb(['push', configFile, `/data/user/0/${appId}/files/sync-pilot-config.json`]);
+      const uid = adb(['shell', 'stat', '-c', '%u', `/data/user/0/${appId}`]);
+      assert(/^\d+$/.test(uid), 'Could not read the fixture app UID');
+      adb(['shell', 'chown', '-R', `${uid}:${uid}`, `/data/user/0/${appId}/files`]);
+    };
+    reconnect = () => {
+      adb(['shell', 'cmd', 'connectivity', 'airplane-mode', 'disable']);
+      adb(['shell', 'svc', 'wifi', 'enable']);
+      adb(['reverse', 'tcp:55387', 'tcp:55387']);
+    };
     launch = () => adb(['shell', 'monkey', '-p', appId, '-c', 'android.intent.category.LAUNCHER', '1']);
     stop = () => adb(['shell', 'am', 'force-stop', appId]);
     read = () => command('adb', ['-s', serial, 'shell', 'cat', resultPath], { capture: true, optional: true });
@@ -132,22 +155,47 @@ try {
     assert.equal(adb(['shell', 'settings', 'get', 'global', 'airplane_mode_on']), '1');
   }
 
+  if (candidate === 'powersync') configure('offline-create');
   launch();
   const first = await waitResult(read);
   writeFileSync(join(evidence, 'first-launch.json'), JSON.stringify(first, null, 2));
   assert.equal(first.restored, false, 'First launch must perform a new durable write');
   stop();
   clearResult(); // Remove evidence only; leave the SQLite database and pending writes intact.
+  if (candidate === 'powersync') configure('offline-restart');
   launch();
   const second = await waitResult(read);
   writeFileSync(join(evidence, 'relaunch.json'), JSON.stringify(second, null, 2));
   assert.equal(second.restored, true, 'Relaunch must restore the SQLite record');
   assert.equal(second.markerId, first.markerId, 'Relaunch must read the same record');
+  const phases = [first, second];
+  if (candidate === 'powersync') {
+    // No server was listening during either offline launch.
+    fixture = await startNativeFixture();
+    reconnect();
+    for (const phase of ['reconnect', 'recovery-restart']) {
+      stop();
+      clearResult();
+      configure(phase);
+      launch();
+      const result = await waitResult(read);
+      assert.equal(result.markerId, first.markerId);
+      assert.equal(result.phase, phase);
+      phases.push(result);
+      writeFileSync(join(evidence, phase + '.json'), JSON.stringify(result, null, 2));
+    }
+    fixture.verify();
+    writeFileSync(join(evidence, 'http-receipts.json'), JSON.stringify({ receipts: [...fixture.receipts], events: fixture.events }, null, 2));
+  }
   writeFileSync(join(evidence, 'result.json'), JSON.stringify({
-    candidate, platform, status: 'passed', appId, artifact, first, second,
+    candidate, platform, status: 'passed', appId, artifact, first, second, phases,
+    sourceRevision: process.env.GITHUB_SHA ?? command('git', ['rev-parse', 'HEAD'], { capture: true }),
     nativeAppBytes: artifactBytes(artifact),
     sizeScope: platform === 'ios' ? 'Unsigned simulator .app contents, not App Store download size' : 'x86_64 emulator release APK, not Play Store download size',
-    scope: 'Native adapter local persistence only; network replication acceptance is separate',
+    scope: candidate === 'powersync'
+      ? 'Production task schema, stores, SQL queries and connector on native SQLite/Hermes. HTTP receipt fixture, no real Clerk session, full application UI or PowerSync download stream.'
+      : 'Native adapter local persistence only; network replication acceptance is separate',
+    offlineScope: platform === 'android' ? 'Emulator airplane mode with Wi-Fi disabled' : 'iOS Simulator with no sync endpoint listening; simulator has no physical airplane mode',
     versions: JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).dependencies,
   }, null, 2));
   console.log(`NATIVE_RESTART_PASS ${candidate} ${platform}`);
@@ -155,5 +203,8 @@ try {
   writeFileSync(join(evidence, 'result.json'), JSON.stringify({ candidate, platform, status: 'failed', error: error.stack }, null, 2));
   throw error;
 } finally {
-  try { diagnostics?.(); } finally { stop?.(); }
+  try { diagnostics?.(); } finally {
+    stop?.();
+    await fixture?.close();
+  }
 }
