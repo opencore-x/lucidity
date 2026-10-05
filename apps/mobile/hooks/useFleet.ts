@@ -356,8 +356,8 @@ export function useFleet() {
       ) {
         restoreRejectedDraft(`worker:${workerId}`, { text: prompt, images });
         Alert.alert(
-          'Worker unavailable',
-          'Restore this worker on its paired computer before continuing.',
+          'Worktree unavailable',
+          'Restore this worktree on its paired computer before continuing.',
         );
         return;
       }
@@ -482,7 +482,7 @@ export function useFleet() {
         });
         patchWorker(workerId, { archived: true });
       } catch (error) {
-        Alert.alert('Could not archive worker', (error as Error).message);
+        Alert.alert('Could not archive worktree', (error as Error).message);
       }
     },
     [patchWorker],
@@ -522,7 +522,7 @@ export function useFleet() {
         (m) => m.role === 'lucid' && m.state === 'streaming',
       );
       if (!client || !message?.requestId || !active?.requestId)
-        throw new Error('This worker has no running turn.');
+        throw new Error('This worktree has no running turn.');
       steeringRef.current.set(workerId, id);
       try {
         await client.controlQueued(
@@ -594,7 +594,7 @@ export function useFleet() {
         });
         patchWorker(workerId, { archived: false });
       } catch (error) {
-        Alert.alert('Could not restore worker', (error as Error).message);
+        Alert.alert('Could not restore worktree', (error as Error).message);
       }
     },
     [patchWorker],

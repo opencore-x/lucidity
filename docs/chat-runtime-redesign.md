@@ -1,5 +1,17 @@
 # Code chat runtime redesign
 
+## Current behavior (October 5)
+
+Main and persistent worktrees now share one Code chat screen, header, composer and both FABs. Switching changes the selected conversation without pushing a route or adding a back button. The workspace menu has New, Worktrees - <repo>, and Repositories sections. Main is first in Worktrees; Choose repo opens the existing repository picker. Each repository remembers its selection on this computer, with Main as the fallback for missing or archived worktrees. Drafts remain with their conversation.
+
+New worktree publishes and selects a local tab before waiting for the computer. Git setup continues in the background; the composer is available immediately. A failed or interrupted setup retains that tab and its draft, and Retry setup reuses its ID. Reconnect and history refresh reconcile it with the computer. Sending before setup finishes still waits for the daemon to prepare that workspace before inference.
+
+Ordinary coding turns no longer create baseline or completion snapshots, stage the repository into a temporary index, or write recovery refs. Focused model-authored commits and persistent worktree files retain the work. Explicit review remains available on demand. Existing recovery refs remain available for manual recovery. This supersedes the snapshot behavior recorded in the October 3 checkpoint below.
+
+Native iPhone acceptance used an isolated relay, real Git worktrees and the production mobile hooks. The new chat was visible within 0.6 seconds with setup deliberately delayed by 15 seconds. Main/Delhi draft separation, per-repository selection, cold restart and the native menu order were checked. The iOS menu uses a fixed-size, non-scrolling scroll host because iOS gives menus in scroll content fixed row order; the installed Expo UI does not expose menuOrder. This prevents Main moving to the bottom when the menu opens upward.
+
+The final checks passed 425 mobile tests, 332 daemon tests, both TypeScript checks, the daemon build and mobile lint (zero errors, existing warnings). Live Codex requests from Main and Delhi used their respective directories and separate transcripts; no automatic recovery refs were created. Archive returned to Main, and the menu was checked in dark and light appearances. The existing Android audit still reports unrelated missing twins and icons; Android native acceptance remains outstanding.
+
 ## Completed implementation checkpoint (October 3)
 
 The requested redesign and overnight hardening are implemented in Roseau on `ankitsejwal/claude/codex-sdk-issues`, based on `b77d3fb7`. Last implementation commit: `cf6145a2`. Main checkout remains alongside independent persistent workers, using the existing screen composition and FAB. Work is committed locally. Nothing has been published, deployed, merged, or installed into the user's running app/daemon. The installed global daemon remains `@opencorelabs/lucidity@0.7.0` with its previous runtimes.

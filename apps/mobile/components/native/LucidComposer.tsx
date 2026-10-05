@@ -420,7 +420,13 @@ export const LucidComposer = React.forwardRef<
   React.useImperativeHandle(
     ref,
     () => ({
-      dismissKeyboard: () => void fieldRef.current?.blur(),
+      dismissKeyboard: () => {
+        // Save the native field before a worktree switch unmounts this composer.
+        const text = textState.get();
+        valueRef.current = text;
+        onChangeTextRef.current?.(text);
+        void fieldRef.current?.blur();
+      },
       // Focus without touching the text — used when the collapsed compose button reveals
       // the composer, so the keyboard opens on an intact draft.
       focus: async (opts?: { atEnd?: boolean }) => {
