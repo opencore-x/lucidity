@@ -174,6 +174,7 @@ function Routes() {
             options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'Tab Bar' }}
           />
           <Stack.Screen name="voice" options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'Voice' }} />
+          <Stack.Screen name="task-sync" options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'Saved tasks' }} />
           <Stack.Screen name="trash" options={{ ...LARGE_TITLE_SCREEN_OPTIONS, title: 'Trash' }} />
           <Stack.Screen
             name="apple-watch"

@@ -1,3 +1,5 @@
+import { useTaskSync } from '@/lib/local-sync/TaskSyncProvider';
+import { taskSyncLabel } from '@/lib/local-sync/task-status';
 import * as React from 'react';
 import { Platform, useWindowDimensions } from 'react-native';
 import { version as packageVersion } from '../package.json';
@@ -130,6 +132,7 @@ function AccountRow({
  * screen stays simple and internally consistent.
  */
 export default function SettingsScreen() {
+  const taskSync = useTaskSync();
   // The row's own summary is the bar in its actual order — the one thing worth reading without
   // opening the editor, and it doubles as confirmation that a change stuck.
   const { destinations: barDestinations } = useTabSlots();
@@ -234,6 +237,7 @@ export default function SettingsScreen() {
         </Section>
 
         <Section title="Tasks">
+          {taskSync ? <NavRow systemImage="arrow.triangle.2.circlepath" label="Saved tasks" detail={taskSyncLabel(taskSync)} accent={accent} chevron={chevron} onPress={() => router.push('/task-sync' as Href)} /> : null}
           <NavRow systemImage="trash" label="Trash" accent={accent} chevron={chevron}
             onPress={() => router.push('/trash' as Href)} />
         </Section>

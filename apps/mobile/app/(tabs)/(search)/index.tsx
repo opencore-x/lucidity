@@ -1,3 +1,5 @@
+import { useTaskSync } from '@/lib/local-sync/TaskSyncProvider';
+import { taskSyncLabel } from '@/lib/local-sync/task-status';
 import { useBarReserve } from '@/components/tabbar/chrome';
 import * as React from 'react';
 import {
@@ -137,6 +139,7 @@ function ProjectResultRow({
  * (`hideWhenScrolling: false`) — it's still the fastest thing on the screen.
  */
 export default function TasksScreen() {
+  const taskSync = useTaskSync();
   const composerBottomInset = useBarReserve();
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
@@ -439,6 +442,15 @@ export default function TasksScreen() {
                 refreshable(onRefresh),
                 scrollDismissesKeyboard('interactively'),
               ]}>
+              {taskSync ? <Section>
+                <Button onPress={() => router.push('/task-sync')} modifiers={[buttonStyle('plain')]}>
+                  <HStack spacing={10}>
+                    <Image systemName={taskSync.recoveryCount ? 'exclamationmark.circle' : 'arrow.triangle.2.circlepath'} size={16} color={ICON_BLUE} />
+                    <UIText>{taskSyncLabel(taskSync)}</UIText><Spacer />
+                    <Image systemName="chevron.right" size={12} color="#8E8E93" />
+                  </HStack>
+                </Button>
+              </Section> : null}
               {hasQuery ? (
                 <>
                   {filteredOrgs.length > 0 ? (

@@ -29,6 +29,7 @@ const taskQueryRoots = new Set([
   'taskCounts',
   'task-trash',
   'task-occurrences',
+  'task-sync-recoveries',
   'projects',
   'milestones',
   'milestoneProgress',
