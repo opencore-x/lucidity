@@ -68,15 +68,17 @@ before its signed-in native acceptance and staged service setup pass.
 
 ### Validation and next steps
 
-Completed before the final review fixes: 422 mobile unit tests, 33 real SQLite
-integration tests, 382 API tests against disposable PostgreSQL, and a cross-package
-SQLite-to-real-API lost-acknowledgment test. Both complete-app Hermes/Metro exports
-pass with local sync enabled. Changed-file lint and type checks pass; existing
+The merged implementation passes 450 mobile unit tests, 34 real SQLite integration
+tests, 388 API tests against disposable PostgreSQL, and a cross-package
+SQLite-to-real-API lost-acknowledgment test. A subsequent account-switch regression
+also passes: completion Undo captures its original runtime and account transitions
+clear old toasts. iOS task text now waits for persistence acknowledgment and keeps
+its draft after rejection. Changed-file lint and type checks pass; existing
 SwiftUI/Android twin audit debt remains outside the new twinned recovery screen.
-The newest API concurrency regressions are being rerun before pushing.
-A 1,100-series / 11,036-occurrence desktop sample takes five SQL statements and
-8.7 ms to refresh its clock; its first 50 task rows take 75.6 ms. These are desktop
-measurements; native timings are still required.
+Both complete-app Hermes/Metro exports passed before these final JavaScript fixes.
+A 1,100-series / 11,036-occurrence desktop sample takes five SQL statements to
+refresh its clock. The native fixture now records query/clock timings, file size,
+runtime versions and production source hashes separately from desktop measurements.
 
 The real-service replication runner passes 12 scenarios including more than 1,100
 tasks, external writers, privacy/parent moves while disconnected, role changes,
@@ -86,11 +88,30 @@ checks through SQLite and an HTTP receipt fixture across process restarts. This
 is distinct from actual signed-in Lucidity screen acceptance and from the real
 PowerSync replication test. Do not substitute one proof for another.
 
-The installed simulator binaries predate the new native runtime and cannot load
-PowerSync. New unsigned full-app development build jobs are ready for CI;
-no store submission is involved. The public Clerk publishable key is configured
-as `MOBILE_SYNC_CLERK_PUBLISHABLE_KEY` for those builds. Backend credentials stay
-local. Use only a disposable local API database for acceptance, never production.
+The installed simulator binaries predate the new native runtime. Full-app CI
+builds unsigned arm64 iOS Simulator and arm64-v8a/x86_64 Android development
+artifacts with embedded bundles and local sync enabled. The first iOS preparation
+run exposed Skia's requirement for both iOS and macOS packages; this is fixed.
+Current build and acceptance runs are on `55867e26`; inspect their conclusions
+before claiming native acceptance. Default native fixture jobs now test PowerSync;
+manual `include_watermelon` retains the completed comparison workflow.
+
+The public Clerk publishable key is configured as
+`MOBILE_SYNC_CLERK_PUBLISHABLE_KEY`. Backend credentials stay local. A normal Clerk
+sign-in on the existing development simulator reached the isolated API, and a
+separate native Clerk resource-cache probe retained that account on restart with
+fetch forced offline. That probe uses an isolated entry point and is not the full
+Lucidity task UI or a device airplane-mode test.
+
+The actual acceptance API is on `127.0.0.1:58081`, PowerSync on `127.0.0.1:58080`,
+using disposable `lucidity_native_acceptance` and separate storage databases.
+Port 3001 belongs to another workspace and must not be stopped. Protected local
+launch scripts, health checks, seed receipts and screenshots live under
+`.context/native-acceptance/`. Nine seeded tasks include an unopened project,
+recurrence and parent/subtask data. Normal Clerk auth is required. Only the test
+account's local database handle was set to skip unrelated onboarding; no
+production account data was changed. Preserve its development app's keychain
+when installing the new binary.
 
 Canonical commands use repository pnpm 10.28.1:
 
@@ -115,6 +136,10 @@ See [infra/powersync/README.md](../infra/powersync/README.md) for local replicat
 service setup, capacity limits, Neon compute implications, monitoring and rollback.
 Background upload while the OS has terminated Lucidity is not guaranteed; saved
 work syncs when the app can run and its connection/authentication are available.
+This implementation has no scheduled background sync worker. PowerSync describes
+that extra integration and its OS scheduling limits in its
+[Expo background-task example](https://powersync.com/blog/keep-background-apps-fresh-with-expo-background-tasks-and-powersync).
+Simulator measurements cannot establish physical-device battery use.
 
 ## Task sync pilots, 5 October 2026
 
