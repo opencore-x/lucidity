@@ -1,3 +1,5 @@
+import { taskSyncEnabled } from '../lib/local-sync/task-config';
+import { localTasksApi } from '../lib/local-sync/task-client';
 import { apiClient, apiFetch } from './client';
 import type { Task, CreateTask, UpdateTask, TaskOccurrence, UpdateOccurrence } from '@lucidity/shared';
 
@@ -41,7 +43,7 @@ function scopeParams(filter: TaskFilter): string {
   return parts.length > 0 ? `&${parts.join('&')}` : '';
 }
 
-export const tasksApi = {
+const remoteTasksApi = {
   list: async (filter: TaskFilter): Promise<Task[]> => {
     const scope = scopeParams(filter);
     // A `limit` means the caller wants a top-N and one request answers it. Otherwise walk
@@ -122,3 +124,6 @@ export const tasksApi = {
       body: JSON.stringify({ taskIds }),
     }),
 };
+
+export const tasksApi: typeof remoteTasksApi = taskSyncEnabled ? localTasksApi : remoteTasksApi;
+export type TasksApi = typeof remoteTasksApi;

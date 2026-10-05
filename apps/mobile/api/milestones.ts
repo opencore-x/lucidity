@@ -1,3 +1,5 @@
+import { taskSyncEnabled } from '../lib/local-sync/task-config';
+import { localMilestonesApi } from '../lib/local-sync/task-client';
 import { apiClient } from './client';
 import type { Milestone, CreateMilestone, UpdateMilestone } from '@lucidity/shared';
 
@@ -12,7 +14,7 @@ export interface MilestoneProgress {
   percent: number;
 }
 
-export const milestonesApi = {
+const remoteMilestonesApi = {
   list: (projectId?: string) =>
     apiClient<Milestone[]>(
       projectId ? `/api/milestones?project_id=${projectId}` : '/api/milestones'
@@ -38,3 +40,6 @@ export const milestonesApi = {
   delete: (id: string) =>
     apiClient<void>(`/api/milestones/${id}`, { method: 'DELETE' }),
 };
+
+export const milestonesApi: typeof remoteMilestonesApi = taskSyncEnabled ? { ...remoteMilestonesApi, ...localMilestonesApi } : remoteMilestonesApi;
+export type MilestonesApi = typeof remoteMilestonesApi;

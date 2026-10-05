@@ -1,3 +1,4 @@
+import { refreshLocalRecurrenceClock } from './task-recurrence';
 import * as React from 'react';
 import { ActivityIndicator, AppState, Button, Text, View } from 'react-native';
 import type { AbstractPowerSyncDatabase, SyncStatus } from '@powersync/common';
@@ -80,6 +81,7 @@ function AccountTaskSync({
     async function start() {
       const database: AbstractPowerSyncDatabase = await lease.ready;
       assertActive();
+      await refreshLocalRecurrenceClock(database);
       let profile = await readTaskProfile(database);
       assertActive();
       if (!profile) {
@@ -188,10 +190,16 @@ function AccountTaskSync({
         }),
       );
       const foreground = AppState.addEventListener('change', (next) => {
-        if (next === 'active' && active)
+        if (next === 'active' && active) {
+          void refreshLocalRecurrenceClock(database).catch(report);
           void database.connect(session!.connector).catch(report);
+        }
       });
       disposers.push(() => foreground.remove());
+      const clock = setInterval(() => {
+        if (active && AppState.currentState === 'active') void refreshLocalRecurrenceClock(database).catch(report);
+      }, 60_000);
+      disposers.push(() => clearInterval(clock));
       await refreshCounts();
       assertActive();
       void database.connect(session.connector).catch(report);

@@ -1,3 +1,4 @@
+import { taskSyncEnabled } from '@/lib/local-sync/task-config';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { projectsApi } from '@/api/projects';
 import { cancelTaskFetches, invalidateTasks } from '@/hooks/taskCache';
@@ -30,7 +31,7 @@ export function useProjectAccess(projectId: string | null | undefined) {
   return projects?.find((p) => p.id === projectId)?.userAccess ?? null;
 }
 
-export function useCreateProject() {
+function useRemoteCreateProject() {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -89,6 +90,7 @@ export function useUpdateProject() {
     mutationFn: ({ id, data }: { id: string; data: UpdateProject }) =>
       projectsApi.update(id, data),
     onMutate: async ({ id, data }) => {
+      if (taskSyncEnabled) return;
       await queryClient.cancelQueries({ queryKey: ['projects'] });
       const previousProjects = queryClient.getQueryData<Project[]>(['projects']);
       const previousProject = queryClient.getQueryData<Project>(['projects', id]);
@@ -128,6 +130,7 @@ export function useDeleteProject() {
   return useMutation({
     mutationFn: (id: string) => projectsApi.delete(id),
     onMutate: async (id) => {
+      if (taskSyncEnabled) return;
       await queryClient.cancelQueries({ queryKey: ['projects'] });
       await cancelTaskFetches(queryClient);
 
@@ -151,3 +154,8 @@ export function useDeleteProject() {
     },
   });
 }
+
+function useLocalCreateProject() {
+  return useMutation({ networkMode: 'always', retry: false, mutationFn: (data: CreateProject) => projectsApi.create(data) });
+}
+export const useCreateProject = taskSyncEnabled ? useLocalCreateProject : useRemoteCreateProject;

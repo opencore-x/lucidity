@@ -1,7 +1,9 @@
+import { taskSyncEnabled } from '../lib/local-sync/task-config';
+import { localProjectsApi } from '../lib/local-sync/task-client';
 import { apiClient } from './client';
 import type { Project, CreateProject, UpdateProject } from '@lucidity/shared';
 
-export const projectsApi = {
+const remoteProjectsApi = {
   list: () => apiClient<Project[]>('/api/projects'),
 
   get: (id: string) => apiClient<Project>(`/api/projects/${id}`),
@@ -21,3 +23,6 @@ export const projectsApi = {
   delete: (id: string) =>
     apiClient<void>(`/api/projects/${id}`, { method: 'DELETE' }),
 };
+
+export const projectsApi: typeof remoteProjectsApi = taskSyncEnabled ? { ...remoteProjectsApi, ...localProjectsApi } : remoteProjectsApi;
+export type ProjectsApi = typeof remoteProjectsApi;

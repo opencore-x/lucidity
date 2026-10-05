@@ -1,3 +1,5 @@
+import { taskSyncEnabled } from '@/lib/local-sync/task-config';
+import { useTaskDetail } from '@/hooks/useLocalTasks';
 import { displayTaskDueDate } from '@lucidity/shared';
 import { TaskRecurrenceSection, TaskReminderRows } from './TaskRecurrenceSection';
 import { TaskOptionRow as MenuRow } from './TaskOptionRow';
@@ -614,8 +616,9 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   // Source data globally (replaces the per-screen props). Auto-close if the open
   // task disappears from the list (deleted elsewhere). Scoped to the open task's own
   // project, which is where its subtasks live too, and not fetched at all with no sheet up.
+  const detail = useTaskDetail(stackTask?.id, taskSyncEnabled);
   const taskList = useTasks(
-    { projectId: stackTask?.projectId ?? null },
+    { projectId: detail.data?.projectId ?? stackTask?.projectId ?? null },
     { enabled: !!stackTask },
   );
   const { data: allTasks = [] } = taskList;
@@ -627,8 +630,8 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   // flow through the cache (useUpdateTask.onMutate), so this stays immediate. Falls back to
   // the stack snapshot only while the task isn't in the list yet (or is mid-delete).
   const task = React.useMemo(
-    () => (stackTask ? (allTasks.find((t) => t.id === stackTask.id) ?? stackTask) : null),
-    [stackTask, allTasks]
+    () => (stackTask ? (detail.data ?? allTasks.find((t) => t.id === stackTask.id) ?? stackTask) : null),
+    [stackTask, allTasks, detail.data]
   );
 
   // After `task` above, not before — `.find` runs immediately, so reading `task`
@@ -652,7 +655,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
     [allTasks, task?.id]
   );
 
-  const taskRemoved = taskListConfirmsRemoval(task?.id, taskList);
+  const taskRemoved = taskSyncEnabled ? detail.isSuccess && detail.data === null : taskListConfirmsRemoval(task?.id, taskList);
   React.useEffect(() => {
     if (taskRemoved) {
       // The task at this level vanished (deleted here or elsewhere): pop this level
