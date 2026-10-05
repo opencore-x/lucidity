@@ -2,7 +2,7 @@ import type { Context } from 'hono';
 import { sql, type SQL } from '@lucidity/db';
 import { z } from 'zod';
 import { callerUsedApiKey } from './auth.js';
-import { db } from './db.js';
+import { db, inDatabaseTransaction } from './db.js';
 
 export type TaskActor = {
   userId: string | null;
@@ -58,6 +58,12 @@ export async function withTaskActorBatch<T extends [Mutation, ...Mutation[]]>(
   mutations: (database: typeof db) => T,
 ): Promise<MutationResults<T>> {
   const context = sql`SELECT set_config('lucidity.task_actor', ${JSON.stringify(actor)}, true)`;
+  if (inDatabaseTransaction()) {
+    await db.execute(context);
+    const results: unknown[] = [];
+    for (const mutation of mutations(db)) results.push(await mutation);
+    return results as MutationResults<T>;
+  }
   if (typeof db.batch === 'function') {
     type BatchItem = Parameters<typeof db.batch>[0][number];
     const results = await db.batch([

@@ -1,3 +1,30 @@
-import { createDb } from '@lucidity/db';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import WebSocket from 'ws';
+import { createDb, createTransactionDb } from '@lucidity/db';
 
-export const db = createDb(process.env.DATABASE_URL!);
+type Database = ReturnType<typeof createDb>;
+const primary = createDb(process.env.DATABASE_URL!);
+const transactions = new AsyncLocalStorage<Database>();
+let transactionDatabase: Database | undefined;
+
+// Existing domain helpers resolve the request's transaction at query creation.
+// Outside a transaction they keep the existing HTTP database connection.
+export const db = new Proxy(primary, {
+  get(_target, key) {
+    const current = transactions.getStore() ?? primary;
+    const value = Reflect.get(current, key, current);
+    return typeof value === 'function' ? value.bind(current) : value;
+  },
+});
+
+export function inDatabaseTransaction(): boolean {
+  return transactions.getStore() !== undefined;
+}
+
+export async function withDatabaseTransaction<T>(run: () => Promise<T>): Promise<T> {
+  if (inDatabaseTransaction()) return run();
+  transactionDatabase ??= createTransactionDb(process.env.DATABASE_URL!, WebSocket);
+  return transactionDatabase.transaction(transaction =>
+    transactions.run(transaction as unknown as Database, run),
+  );
+}
