@@ -62,7 +62,7 @@ const evidence = {
   'recurring-occurrence':
     'Custom captured-occurrence metadata and atomic operation receipts prevented a retry advancing a second day; stale occurrence was rejected. Daily recurrence only.',
   'expired-auth':
-    'An expired signed upload JWT returned401, retaining readable local edits and their queue; a fresh JWT resumed sending. Clerk was not involved.',
+    'An expired signed upload JWT returned 401, retaining readable local edits and their queue; a fresh JWT resumed sending. Clerk was not involved.',
   'account-isolation':
     'Separately instantiated account-keyed SQLite files plus per-account sync rules hid owner data/queue from an outsider. Mobile sign-out with in-flight work remains untested.',
   'permission-revoked':
@@ -70,9 +70,9 @@ const evidence = {
   'permanent-rejection':
     'An empty-title edit was durably archived before completing its queue transaction; an unrelated valid edit synchronized.',
   'disk-failure':
-    'SQLite max_page_count produced SQLITE_FULL on a1MiB insert; the failed row was absent and the previously saved queue survived. Physical device disk exhaustion remains untested.',
+    'SQLite max_page_count produced SQLITE_FULL on a 1 MiB insert; the failed row was absent and the previously saved queue survived. Physical device disk exhaustion remains untested.',
   'schema-upgrade':
-    'Added schema column preserved pending edits. A real pending old-version upload returned426 without queue loss; old-schema title patch preserved the newer notes column.',
+    'Added schema column preserved pending edits. A real pending old-version upload returned 426 without queue loss; old-schema title patch preserved the newer notes column.',
 };
 const measurements = {};
 const sql = new pg.Client({
@@ -102,7 +102,8 @@ async function check(id, fn) {
       status: 'passed',
       platform: 'Node 24 / macOS SQLite + real PowerSync service',
       command: 'npm test',
-      reason: 'Assertions passed; mobile acceptance still requires native run',
+      reason: evidence[id],
+      artifact: 'results/headless.json',
     };
     console.log('PASS', id);
   } catch (error) {

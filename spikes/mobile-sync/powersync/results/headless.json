@@ -24,103 +24,120 @@
       "status": "passed",
       "platform": "Node 24 / macOS SQLite + real PowerSync service",
       "command": "npm test",
-      "reason": "Assertions passed; mobile acceptance still requires native run"
+      "reason": "A subprocess committed an offline task, was SIGKILLed, then reopened the same SQLite file with task and queue intact.",
+      "artifact": "results/headless.json"
     },
     "offline-unvisited-project": {
       "status": "passed",
       "platform": "Node 24 / macOS SQLite + real PowerSync service",
       "command": "npm test",
-      "reason": "Assertions passed; mobile acceptance still requires native run"
+      "reason": "The auto-subscribed project was queried for the first time offline and contained all 500 fixture tasks. No mobile screen was involved.",
+      "artifact": "results/headless.json"
     },
     "reconnect-crud": {
       "status": "passed",
       "platform": "Node 24 / macOS SQLite + real PowerSync service",
       "command": "npm test",
-      "reason": "Assertions passed; mobile acceptance still requires native run"
+      "reason": "Offline insert/edit/completion, delete, and explicit restore reached PostgreSQL and the second SDK client. Restore is custom metadata handled by the pilot API.",
+      "artifact": "results/headless.json"
     },
     "lost-acknowledgment": {
       "status": "passed",
       "platform": "Node 24 / macOS SQLite + real PowerSync service",
       "command": "npm test",
-      "reason": "Assertions passed; mobile acceptance still requires native run"
+      "reason": "The API destroyed the socket after committing effect+receipt; queue remained, retry produced one row and original receipt.",
+      "artifact": "results/headless.json"
     },
     "dependent-creation": {
       "status": "passed",
       "platform": "Node 24 / macOS SQLite + real PowerSync service",
       "command": "npm test",
-      "reason": "Assertions passed; mobile acceptance still requires native run"
+      "reason": "Project, parent, and child in one local transaction arrived in queue order and passed server FK checks.",
+      "artifact": "results/headless.json"
     },
     "newer-local-edit": {
       "status": "passed",
       "platform": "Node 24 / macOS SQLite + real PowerSync service",
       "command": "npm test",
-      "reason": "Assertions passed; mobile acceptance still requires native run"
+      "reason": "A 700ms delayed upload response did not replace a newer local edit; the observer received the newer edit.",
+      "artifact": "results/headless.json"
     },
     "concurrent-fields": {
       "status": "passed",
       "platform": "Node 24 / macOS SQLite + real PowerSync service",
       "command": "npm test",
-      "reason": "Assertions passed; mobile acceptance still requires native run"
+      "reason": "SDK column patches preserved one device title and the other device priority.",
+      "artifact": "results/headless.json"
     },
     "same-field-conflict": {
       "status": "passed",
       "platform": "Node 24 / macOS SQLite + real PowerSync service",
       "command": "npm test",
-      "reason": "Assertions passed; mobile acceptance still requires native run"
+      "reason": "The last server-accepted title patch won on both clients. This policy belongs to the pilot API; device clocks are not consulted.",
+      "artifact": "results/headless.json"
     },
     "delete-edit-conflict": {
       "status": "passed",
       "platform": "Node 24 / macOS SQLite + real PowerSync service",
       "command": "npm test",
-      "reason": "Assertions passed; mobile acceptance still requires native run"
+      "reason": "Delete won; the rejected title patch was archived in the custom local-only rejected table and removed from the sending queue.",
+      "artifact": "results/headless.json"
     },
     "external-writer": {
       "status": "passed",
       "platform": "Node 24 / macOS SQLite + real PowerSync service",
       "command": "npm test",
-      "reason": "Assertions passed; mobile acceptance still requires native run"
+      "reason": "An API-style parent due-date patch and its recursive child cascade replicated to both clients. This did not call the shipped Hono API.",
+      "artifact": "results/headless.json"
     },
     "recurring-occurrence": {
       "status": "passed",
       "platform": "Node 24 / macOS SQLite + real PowerSync service",
       "command": "npm test",
-      "reason": "Assertions passed; mobile acceptance still requires native run"
+      "reason": "Custom captured-occurrence metadata and atomic operation receipts prevented a retry advancing a second day; stale occurrence was rejected. Daily recurrence only.",
+      "artifact": "results/headless.json"
     },
     "expired-auth": {
       "status": "passed",
       "platform": "Node 24 / macOS SQLite + real PowerSync service",
       "command": "npm test",
-      "reason": "Assertions passed; mobile acceptance still requires native run"
+      "reason": "An expired signed upload JWT returned 401, retaining readable local edits and their queue; a fresh JWT resumed sending. Clerk was not involved.",
+      "artifact": "results/headless.json"
     },
     "account-isolation": {
       "status": "passed",
       "platform": "Node 24 / macOS SQLite + real PowerSync service",
       "command": "npm test",
-      "reason": "Assertions passed; mobile acceptance still requires native run"
+      "reason": "Separately instantiated account-keyed SQLite files plus per-account sync rules hid owner data/queue from an outsider. Mobile sign-out with in-flight work remains untested.",
+      "artifact": "results/headless.json"
     },
     "permission-revoked": {
       "status": "passed",
       "platform": "Node 24 / macOS SQLite + real PowerSync service",
       "command": "npm test",
-      "reason": "Assertions passed; mobile acceptance still requires native run"
+      "reason": "Deleting membership while collaborator was offline rejected its saved edit, archived intent, and removed synchronized rows after reconnect.",
+      "artifact": "results/headless.json"
     },
     "permanent-rejection": {
       "status": "passed",
       "platform": "Node 24 / macOS SQLite + real PowerSync service",
       "command": "npm test",
-      "reason": "Assertions passed; mobile acceptance still requires native run"
+      "reason": "An empty-title edit was durably archived before completing its queue transaction; an unrelated valid edit synchronized.",
+      "artifact": "results/headless.json"
     },
     "disk-failure": {
       "status": "passed",
       "platform": "Node 24 / macOS SQLite + real PowerSync service",
       "command": "npm test",
-      "reason": "Assertions passed; mobile acceptance still requires native run"
+      "reason": "SQLite max_page_count produced SQLITE_FULL on a 1 MiB insert; the failed row was absent and the previously saved queue survived. Physical device disk exhaustion remains untested.",
+      "artifact": "results/headless.json"
     },
     "schema-upgrade": {
       "status": "passed",
       "platform": "Node 24 / macOS SQLite + real PowerSync service",
       "command": "npm test",
-      "reason": "Assertions passed; mobile acceptance still requires native run"
+      "reason": "Added schema column preserved pending edits. A real pending old-version upload returned 426 without queue loss; old-schema title patch preserved the newer notes column.",
+      "artifact": "results/headless.json"
     }
   },
   "measurements": {
