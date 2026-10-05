@@ -80,3 +80,20 @@ test('a stalled request times out using the native controller and success remove
   controller.abort();
   assert.equal(successfulSignal.aborted, false);
 });
+
+test('timeout also releases a request stalled before fetch or while decoding a response', async () => {
+  const session = new AbortController();
+  let requestSignal: AbortSignal | undefined;
+  await assert.rejects(withRequestTimeout(session.signal, (signal) => {
+    requestSignal = signal;
+    return new Promise<never>(() => {});
+  }, 5), {name: 'AbortError'});
+  assert.equal(requestSignal?.aborted, true);
+});
+
+test('account cancellation releases a stalled operation immediately', async () => {
+  const session = new AbortController();
+  const request = withRequestTimeout(session.signal, () => new Promise<never>(() => {}), 60_000);
+  session.abort();
+  await assert.rejects(request, {name: 'AbortError'});
+});

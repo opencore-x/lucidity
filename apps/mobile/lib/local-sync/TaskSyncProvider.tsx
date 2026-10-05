@@ -100,6 +100,7 @@ function AccountTaskSync({
               );
             const value: unknown = await response.json();
             assertActive();
+            if (signal.aborted) throw new Error('Opening saved tasks timed out. Try again.');
             return writeTaskProfile(database, value);
           },
         );
