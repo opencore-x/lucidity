@@ -1,0 +1,6 @@
+**/node_modules/
+**/.evidence/
+**/.derived/
+**/native/ios/
+**/native/android/
+**/native/.expo/

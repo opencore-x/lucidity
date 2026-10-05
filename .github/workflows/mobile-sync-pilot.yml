@@ -1,0 +1,98 @@
+name: Mobile sync pilot
+
+on:
+  pull_request:
+    paths:
+      - 'spikes/mobile-sync/**'
+      - '.github/workflows/mobile-sync-pilot.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-sync-pilot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    name: iOS SQLite / ${{ matrix.candidate }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        candidate: [powersync, watermelondb]
+    env:
+      CI: 'true'
+      EXPO_NO_TELEMETRY: '1'
+    defaults:
+      run:
+        working-directory: spikes/mobile-sync/${{ matrix.candidate }}/native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --workspaces=false --no-audit --no-fund
+      - run: npx --no-install expo prebuild --platform ios --no-install
+      - run: pod install --project-directory=ios
+      - name: Build, launch, terminate and restore SQLite
+        run: node ../../native-smoke.mjs ${{ matrix.candidate }} ios
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-ios-${{ matrix.candidate }}
+          path: spikes/mobile-sync/${{ matrix.candidate }}/native/.evidence
+          include-hidden-files: true
+          if-no-files-found: warn
+
+  android:
+    name: Android SQLite / ${{ matrix.candidate }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        candidate: [powersync, watermelondb]
+    env:
+      CI: 'true'
+      EXPO_NO_TELEMETRY: '1'
+    defaults:
+      run:
+        working-directory: spikes/mobile-sync/${{ matrix.candidate }}/native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: npm ci --workspaces=false --no-audit --no-fund
+      - run: npx --no-install expo prebuild --platform android --no-install
+      - name: Build embedded release bundle for the emulator
+        run: ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon --max-workers=2
+        working-directory: spikes/mobile-sync/${{ matrix.candidate }}/native/android
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: node spikes/mobile-sync/native-smoke.mjs ${{ matrix.candidate }} android
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-android-${{ matrix.candidate }}
+          path: spikes/mobile-sync/${{ matrix.candidate }}/native/.evidence
+          include-hidden-files: true
+          if-no-files-found: warn
