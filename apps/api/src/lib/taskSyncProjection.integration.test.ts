@@ -1,0 +1,219 @@
+import assert from 'node:assert/strict';
+import test, { beforeEach, describe } from 'node:test';
+import { uuidv7 } from 'uuidv7';
+import {
+  hasDb,
+  setTestEnv,
+  resetDatabase,
+  as,
+  ALICE,
+  BOB,
+  CAROL,
+  USERS,
+} from '../test/harness.js';
+
+describe(
+  'transactional task download permissions',
+  { skip: !hasDb && 'set TEST_DATABASE_URL' },
+  () => {
+    let app: ReturnType<typeof import('../app.js').createApp>['app'];
+    let db: typeof import('../lib/db.js').db;
+    let alice: ReturnType<typeof as>;
+    beforeEach(async () => {
+      setTestEnv();
+      db = (await import('../lib/db.js')).db;
+      await resetDatabase(
+        db as unknown as { execute: (q: string) => Promise<unknown> },
+      );
+      app = (await import('../app.js')).createApp().app;
+      alice = as(app, ALICE);
+    });
+    const matchesApi = async () => {
+      for (const user of USERS) {
+        const request = as(app, user);
+        const live = (await request('GET', '/api/tasks?limit=100')).body.tasks;
+        const trash = (await request('GET', '/api/tasks/trash?limit=100')).body
+          .tasks;
+        const expected = [...live, ...trash].map((row: any) => row.id).sort();
+        const actual = (
+          await db.execute(
+            `SELECT id FROM task_sync_tasks WHERE audience ? '${user.id}' ORDER BY id`,
+          )
+        ).rows.map((row) => row.id);
+        assert.deepEqual(actual, expected, `${user.name} task audience`);
+        const projects = (await request('GET', '/api/projects')).body
+          .map((row: any) => ({ id: row.id, access: row.userAccess }))
+          .sort((a: any, b: any) => a.id.localeCompare(b.id));
+        const grants = (
+          await db.execute(
+            `SELECT project_id AS id, user_access AS access FROM task_sync_project_access WHERE user_id = '${user.id}' ORDER BY project_id`,
+          )
+        ).rows;
+        assert.deepEqual(grants, projects, `${user.name} project access`);
+      }
+    };
+    test('ownership, membership, org roles, suspension and link-only public access match API enumeration', async () => {
+      const org = uuidv7(),
+        member = uuidv7();
+      await db.execute(`INSERT INTO organizations(id,name,handle,created_by,invite_token) VALUES ('${org}','Org','syncorg','${ALICE.id}','syncorg');
+      INSERT INTO organization_members(id,organization_id,user_id,role) VALUES ('${uuidv7()}','${org}','${ALICE.id}','owner'), ('${member}','${org}','${BOB.id}','member')`);
+      const project = (
+        await alice('POST', '/api/projects', {
+          name: 'Org tasks',
+          organizationId: org,
+        })
+      ).body.id;
+      await alice('POST', '/api/tasks', { title: 'Org', projectId: project });
+      await alice('POST', '/api/tasks', { title: 'Inbox' });
+      await alice('PATCH', `/api/projects/${project}/visibility`, {
+        visibility: 'public',
+      });
+      await matchesApi();
+      await db.execute(
+        `UPDATE organization_members SET suspended_at=now() WHERE id='${member}'`,
+      );
+      await matchesApi();
+      await alice('POST', `/api/projects/${project}/members`, {
+        identifier: '@bob',
+        access: 'view',
+      });
+      await matchesApi();
+      await db.execute(
+        `UPDATE organization_members SET suspended_at=NULL, role='admin' WHERE id='${member}'`,
+      );
+      await matchesApi();
+      await db.execute(
+        `UPDATE organization_members SET role='guest' WHERE id='${member}'`,
+      );
+      await matchesApi();
+    });
+    test('private request ancestors, reassignment, subtree moves, privacy changes and direct writers stay scoped', async () => {
+      const org = uuidv7();
+      await db.execute(`INSERT INTO organizations(id,name,handle,created_by,invite_token) VALUES ('${org}','Org','requestorg','${ALICE.id}','requestorg');
+      INSERT INTO organization_members(id,organization_id,user_id,role) VALUES ('${uuidv7()}','${org}','${ALICE.id}','owner'), ('${uuidv7()}','${org}','${BOB.id}','member')`);
+      const project = (
+        await alice('POST', '/api/projects', {
+          name: 'Private requests',
+          organizationId: org,
+        })
+      ).body.id;
+      const parent = (
+        await alice('POST', '/api/tasks', {
+          title: 'Request',
+          projectId: project,
+        })
+      ).body.id;
+      const child = (
+        await alice('POST', '/api/tasks', {
+          title: 'Child',
+          projectId: project,
+          parentTaskId: parent,
+        })
+      ).body.id;
+      await alice('POST', '/api/tasks', {
+        title: 'Grandchild',
+        projectId: project,
+        parentTaskId: child,
+      });
+      await db.execute(
+        `INSERT INTO requests(id,task_id,organization_id,is_private) VALUES ('${uuidv7()}','${parent}','${org}',true)`,
+      );
+      await matchesApi();
+      await db.execute(
+        `UPDATE tasks SET assignee_id='${BOB.id}' WHERE id='${parent}'`,
+      );
+      await matchesApi();
+      await db.execute(
+        `UPDATE tasks SET assignee_id=NULL WHERE id='${parent}'; UPDATE tasks SET parent_task_id=NULL WHERE id='${child}'`,
+      );
+      await matchesApi();
+      await db.execute(
+        `UPDATE tasks SET parent_task_id='${parent}' WHERE id='${child}'; UPDATE requests SET is_private=false WHERE task_id='${parent}'`,
+      );
+      await matchesApi();
+      await db.execute(
+        `UPDATE tasks SET title='External writer' WHERE id='${child}'`,
+      );
+      assert.equal(
+        (
+          await db.execute(
+            `SELECT payload->>'title' AS title FROM task_sync_tasks WHERE id='${child}'`,
+          )
+        ).rows[0]?.title,
+        'External writer',
+      );
+    });
+    test('recurrence trigger projections use the final stored task and updated assignee display', async () => {
+      const task = (
+        await alice('POST', '/api/tasks', {
+          title: 'Repeat',
+          dueDate: '2020-01-01',
+          recurringFrequency: 'daily',
+          assigneeId: ALICE.id,
+        })
+      ).body;
+      await alice('PATCH', `/api/tasks/${task.id}`, { dueDate: '2020-02-01' });
+      await db.execute(
+        `UPDATE users SET name='Alice renamed' WHERE id='${ALICE.id}'`,
+      );
+      const row = (
+        await db.execute(
+          `SELECT s.payload, to_jsonb(t) AS source FROM task_sync_tasks s JOIN tasks t ON t.id=s.id WHERE t.id='${task.id}'`,
+        )
+      ).rows[0] as any;
+      assert.deepEqual(row.payload, {
+        ...row.source,
+        assignee: {
+          id: ALICE.id,
+          name: 'Alice renamed',
+          handle: 'alice',
+          avatarUrl: null,
+        },
+      });
+    });
+    test('Trash hides from view members, revocation removes child records and rollbacks restore audiences', async () => {
+      const project = (
+        await alice('POST', '/api/projects', { name: 'Trash access' })
+      ).body.id;
+      await alice('POST', `/api/projects/${project}/members`, {
+        identifier: '@bob',
+        access: 'view',
+      });
+      const task = (
+        await alice('POST', '/api/tasks', {
+          title: 'Repeat',
+          projectId: project,
+          dueDate: '2030-01-01',
+          recurringFrequency: 'daily',
+        })
+      ).body;
+      await alice('POST', '/api/milestones', {
+        projectId: project,
+        name: 'Milestone',
+      });
+      await matchesApi();
+      await alice('DELETE', `/api/tasks/${task.id}`);
+      await matchesApi();
+      const occurrenceViewers = (
+        await db.execute(
+          `SELECT audience FROM task_sync_occurrences WHERE task_id='${task.id}' LIMIT 1`,
+        )
+      ).rows[0]?.audience;
+      assert.deepEqual(occurrenceViewers, [ALICE.id]);
+      await db.execute(
+        `BEGIN; DELETE FROM project_members WHERE project_id='${project}' AND user_id='${BOB.id}'; ROLLBACK;`,
+      );
+      await matchesApi();
+      await alice('DELETE', `/api/projects/${project}/members/${BOB.id}`);
+      assert.deepEqual(
+        (
+          await db.execute(
+            `SELECT audience FROM task_sync_milestones WHERE project_id='${project}'`,
+          )
+        ).rows[0]?.audience,
+        [ALICE.id],
+      );
+      await matchesApi();
+    });
+  },
+);

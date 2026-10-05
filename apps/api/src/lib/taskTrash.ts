@@ -22,6 +22,8 @@ export async function restoreTask(id: string, actor: TaskActor): Promise<string[
 }
 
 export async function purgeExpiredTasks(): Promise<number> {
+  // Expire download audiences even when the bounded physical purge has a backlog.
+  await db.execute(sql`SELECT task_sync_expire_trash()`);
   const result = await db.execute(sql`SELECT purge_expired_tasks(100) AS count`);
   return Number(result.rows[0]?.count ?? 0);
 }

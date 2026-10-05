@@ -428,6 +428,13 @@
       "when": 1791221844372,
       "tag": "0060_task_sync_receipts",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1791226209096,
+      "tag": "0061_task_sync_projection",
+      "breakpoints": true
     }
   ]
 }

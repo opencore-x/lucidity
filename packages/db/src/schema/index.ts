@@ -35,3 +35,5 @@ export * from './dayPlans.js';
 export * from './accountDeletions.js';
 
 export * from './goals.js';
+
+export * from './taskSyncProjection.js';
