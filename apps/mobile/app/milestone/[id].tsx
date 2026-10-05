@@ -178,12 +178,13 @@ export default function MilestoneScreen() {
   const handleSubmitTask = React.useCallback(
     (title: string, draft?: QuickAddDraft) => {
       if (milestone) {
-        // The milestone fixes the project, so only the date from quick add applies.
-        const { dueDate } = draftFields(draft);
+        // The milestone fixes the project; keep the description and recognised date.
+        const { dueDate, description } = draftFields(draft);
         createTask.mutate({
           title,
           projectId: milestone.projectId,
           milestoneId: milestone.id,
+          ...(description ? { description } : {}),
           ...(dueDate !== undefined ? { dueDate } : {}),
         });
       }

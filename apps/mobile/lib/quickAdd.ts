@@ -10,6 +10,7 @@ import {
   type QuickAddToken,
 } from '@lucidity/shared/quick-add';
 import { PROCUREMENT_PROJECT_KEY, spokenProject, type Project } from '@lucidity/shared';
+import { splitTaskInput, taskTitleInput } from './taskInput';
 
 /**
  * Platform-neutral half of the composer's quick add (Lucidity #459). Both TaskComposer twins
@@ -23,6 +24,7 @@ export type QuickAddChoice =
 
 export type QuickAddDraft = {
   title: string;
+  description?: string;
   dueDate?: Date;
   projectId?: string;
   /** A date was recognised and deliberately kept as text: record "no date" as a choice. */
@@ -100,12 +102,13 @@ export function rewriteForChoice(
   /** Words kept as text. New words matching one would be ignored too, so they can't be written. */
   ignore: readonly string[] = []
 ): string | null {
+  if (token.end > taskTitleInput(text).length) return null;
   const next = replaceToken(
     text,
     token,
     choice.kind === 'date' ? datePhrase(choice.date, choice.time, { now }) : `#${choice.name}`
   );
-  const again = parseQuickAdd(next, { now, projects: [...projects], ignore }).find((t) => t.kind === choice.kind);
+  const again = parseQuickAdd(taskTitleInput(next), { now, projects: [...projects], ignore }).find((t) => t.kind === choice.kind);
   if (!again) return null;
   if (again.kind === 'project') return choice.kind === 'project' && again.projectId === choice.projectId ? next : null;
   if (choice.kind !== 'date') return null;
@@ -115,18 +118,23 @@ export function rewriteForChoice(
   return same ? next : null;
 }
 
-/** Title with the recognised words removed, plus the fields they set. */
+/** First paragraph as the title, remaining text as description, plus recognised title fields. */
 export function quickAddDraft(
   text: string,
   tokens: readonly QuickAddToken[],
   keptAsText: readonly string[] = []
 ): QuickAddDraft {
-  const draft: QuickAddDraft = { title: stripQuickAdd(text, tokens) };
-  for (const token of tokens) {
+  const titleInput = taskTitleInput(text);
+  const titleTokens = tokens.filter((token) => token.end <= titleInput.length);
+  const draft: QuickAddDraft = {
+    ...splitTaskInput(text),
+    title: stripQuickAdd(titleInput, titleTokens),
+  };
+  for (const token of titleTokens) {
     if (token.kind === 'date') draft.dueDate = localDue(token.date, token.time);
     else draft.projectId = token.projectId;
   }
-  const lower = text.toLowerCase();
+  const lower = titleInput.toLowerCase();
   if (!draft.dueDate && keptAsText.some((key) => key.startsWith('date:') && lower.includes(key.slice(5))))
     draft.noDate = true;
   return draft;
@@ -139,8 +147,9 @@ export function quickAddDraft(
  */
 export function draftFields(
   draft: QuickAddDraft | undefined
-): { dueDate?: Date | null; projectId?: string } {
+): { description?: string; dueDate?: Date | null; projectId?: string } {
   return {
+    ...(draft?.description ? { description: draft.description } : {}),
     ...(draft?.dueDate ? { dueDate: draft.dueDate } : draft?.noDate ? { dueDate: null } : {}),
     ...(draft?.projectId ? { projectId: draft.projectId } : {}),
   };

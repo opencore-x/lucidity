@@ -1,4 +1,4 @@
-import type { Task, Project, Comment, TaskEvent, TaskOccurrence } from '@lucidity/shared';
+import type { Task, Project, Comment, TaskEvent, TaskOccurrence, GoalDetail } from '@lucidity/shared';
 
 // Synthetic, isolated data. The preview never connects to Lucidity or Clerk.
 export const me = {
@@ -8,6 +8,15 @@ export const me = {
   avatarUrl: null,
 };
 const now = new Date();
+const goals: GoalDetail[] = ['Launch Lucidity in October', 'Build a calmer daily routine'].map((title, index) => ({
+  goal: {
+    id: `01a00000-0000-7000-8000-00000000001${index}`,
+    title, status: 'active', tracking: true, reviews: ['weekly', 'monthly'], revision: 0,
+    timeframe: { start: '2026-10-01', end: '2026-10-31', precision: 'month', timeZone: 'Asia/Kolkata' },
+    createdAt: now.toISOString(), updatedAt: now.toISOString(),
+  },
+  links: [], checks: [], actions: [],
+}));
 export const projects: Project[] = [
   {
     id: 'preview-project',
@@ -251,7 +260,24 @@ export async function apiClient<T>(path: string, options?: RequestInit): Promise
   const url = new URL(path, 'https://preview.invalid');
   let result: unknown;
   if (url.pathname === '/api/users/me') result = me;
+  else if (url.pathname === '/api/goals') result = { goals, refreshedAt: new Date().toISOString() };
+  else if (/^\/api\/goals\/[^/]+\/links$/.test(url.pathname)) {
+    const detail = goals.find((item) => item.goal.id === url.pathname.split('/')[3]);
+    if (!detail) throw new Error('Goal not found');
+    if (body.revision !== detail.goal.revision) throw new Error('Goal changed. Try again.');
+    const task = tasks.find((item) => item.id === body.id);
+    if (!task) throw new Error('Task not found');
+    detail.links = [...detail.links.filter((item) => item.id !== body.id || item.kind !== body.kind), {
+      ...body, title: task.title, available: true, updatedAt: new Date().toISOString(),
+    }];
+    detail.goal.revision++;
+    result = detail;
+  }
   else if (url.pathname === '/api/projects') result = projects;
+  else if (/^\/api\/projects\/[^/]+$/.test(url.pathname)) {
+    result = projects.find((project) => project.id === url.pathname.split('/')[3]);
+    if (!result) throw new Error('Project not found');
+  }
   else if (/^\/api\/projects\/[^/]+\/members$/.test(url.pathname))
     result = [
       {
