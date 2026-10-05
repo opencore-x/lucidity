@@ -1,4 +1,5 @@
 import { refreshLocalRecurrenceClock } from './task-recurrence';
+import { pendingTaskCommandsQuery } from './task-queries';
 import * as React from 'react';
 import { ActivityIndicator, AppState, Button, Text, View } from 'react-native';
 import type { AbstractPowerSyncDatabase, SyncStatus } from '@powersync/common';
@@ -126,8 +127,9 @@ function AccountTaskSync({
       };
       setState(initial);
       const refreshCounts = async () => {
+        const pendingQuery = pendingTaskCommandsQuery();
         const [queue, recovery] = await Promise.all([
-          database.getUploadQueueStats(),
+          database.get<{count: number}>(pendingQuery.sql, pendingQuery.parameters),
           database.get<{ total: number }>(
             'SELECT COUNT(*) AS total FROM task_sync_recoveries',
           ),
@@ -150,6 +152,19 @@ function AccountTaskSync({
                 }
               : old,
           );
+      };
+      let clockWork: Promise<void> | undefined;
+      let clockAgain = false;
+      const refreshClock = () => {
+        clockAgain = true;
+        clockWork ??= (async () => {
+          do {
+            clockAgain = false;
+            assertActive();
+            await refreshLocalRecurrenceClock(database);
+          } while (clockAgain && active);
+        })().finally(() => { clockWork = undefined; });
+        return clockWork;
       };
       disposers.push(
         database.registerListener({
@@ -175,6 +190,9 @@ function AccountTaskSync({
           { throttleMs: 50 },
         ),
       );
+      disposers.push(database.onChange({onChange: () => {
+        if (active) void refreshClock().catch(report);
+      }}, {tables: ['tasks', 'task_occurrences'], throttleMs: 100}));
       disposers.push(
         cache.getQueryCache().subscribe((event) => {
           if (
@@ -192,13 +210,13 @@ function AccountTaskSync({
       );
       const foreground = AppState.addEventListener('change', (next) => {
         if (next === 'active' && active) {
-          void refreshLocalRecurrenceClock(database).catch(report);
+          void refreshClock().catch(report);
           void database.connect(session!.connector).catch(report);
         }
       });
       disposers.push(() => foreground.remove());
       const clock = setInterval(() => {
-        if (active && AppState.currentState === 'active') void refreshLocalRecurrenceClock(database).catch(report);
+        if (active && AppState.currentState === 'active') void refreshClock().catch(report);
       }, 60_000);
       disposers.push(() => clearInterval(clock));
       await refreshCounts();
