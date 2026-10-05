@@ -5,6 +5,7 @@ import * as React from 'react';
 import {
   View,
   ActivityIndicator,
+  Alert,
   useWindowDimensions,
   type NativeSyntheticEvent,
   type TextInputChangeEventData,
@@ -367,7 +368,7 @@ export default function TasksScreen() {
 
   const quickAddProjects = useQuickAddProjects();
   const handleSubmitTask = React.useCallback(
-    (title: string, draft?: QuickAddDraft) => createTask.mutate({ title, ...draftFields(draft) }),
+    async (title: string, draft?: QuickAddDraft) => { await createTask.mutateAsync({ title, ...draftFields(draft) }); },
     [createTask]
   );
 
@@ -376,7 +377,7 @@ export default function TasksScreen() {
   // uncontrolled search bar to clear it, and you get to see that it landed.
   const trimmedQuery = query.trim();
   const createFromQuery = React.useCallback(() => {
-    if (trimmedQuery) createTask.mutate({ title: trimmedQuery });
+    if (trimmedQuery) createTask.mutate({ title: trimmedQuery }, { onError: (error) => Alert.alert('Couldn’t save task', error.message) });
   }, [createTask, trimmedQuery]);
 
   const headerRight = React.useCallback(

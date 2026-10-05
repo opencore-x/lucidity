@@ -290,7 +290,7 @@ const SubtaskSection = React.memo(function SubtaskSection({
                 // Mirror SwiftUI's Array.move(fromOffsets:toOffset:) index semantics.
                 next.splice(src < to ? to - 1 : to, 0, moved);
                 setOrder(next);
-                reorderTasks.mutate(next.map((t) => t.id));
+                reorderTasks.mutate(next.map((t) => t.id), { onError: () => setOrder(order) });
               }}
               onDelete={(indices) => {
                 indices.forEach((i) => {
@@ -542,9 +542,9 @@ function Composer({
   const createTask = useCreateTask();
   const createComment = useCreateComment();
 
-  const handleSubmit = (v: string) => {
+  const handleSubmit = async (v: string) => {
     if (mode === 'subtask') {
-      createTask.mutate({
+      await createTask.mutateAsync({
         title: v,
         projectId: task.projectId,
         parentTaskId: task.id,
@@ -552,7 +552,7 @@ function Composer({
         priority: 500,
       });
     } else {
-      createComment.mutate({ taskId: task.id, content: v });
+      await createComment.mutateAsync({ taskId: task.id, content: v });
     }
   };
 

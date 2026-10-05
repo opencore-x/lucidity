@@ -144,7 +144,7 @@ export default function ProjectScreen() {
       const [moved] = next.splice(src, 1);
       next.splice(src < to ? to - 1 : to, 0, moved);
       setLocalTasks(next);
-      reorderTasks.mutate(next.map((t) => t.id));
+      reorderTasks.mutate(next.map((t) => t.id), { onError: () => setLocalTasks(localTasks) });
     },
     [localTasks, reorderTasks]
   );
@@ -154,8 +154,8 @@ export default function ProjectScreen() {
   const handleSubmitTask = React.useCallback(
     // Inbox is the default capture location; only an explicit placement locks it. A #project
     // typed into the composer is one, so it overrides the screen's own default.
-    (title: string, draft?: QuickAddDraft) =>
-      createTask.mutate({ title, projectId: isInbox ? undefined : id, ...draftFields(draft) }),
+    async (title: string, draft?: QuickAddDraft) =>
+      { await createTask.mutateAsync({ title, projectId: isInbox ? undefined : id, ...draftFields(draft) }); },
     [createTask, id, isInbox]
   );
 

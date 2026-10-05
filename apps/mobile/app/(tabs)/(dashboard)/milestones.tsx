@@ -164,8 +164,9 @@ export default function MilestonesScreen() {
   }, [projects, effectiveProjectId]);
 
   const handleSubmitMilestone = React.useCallback(
-    (name: string) => {
-      if (pendingProjectId) createMilestone.mutate({ projectId: pendingProjectId, name });
+    async (name: string) => {
+      if (!pendingProjectId) throw new Error('Choose a project first.');
+      await createMilestone.mutateAsync({ projectId: pendingProjectId, name });
     },
     [createMilestone, pendingProjectId]
   );

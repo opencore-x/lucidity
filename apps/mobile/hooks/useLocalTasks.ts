@@ -105,6 +105,7 @@ export function useLocalDeleteTask() {
   return useMutation({
     ...localOptions,
     mutationFn: tasksApi.delete,
+    onError: (error) => Alert.alert('Couldn’t delete task', error.message),
     onSuccess: (_data, id) => {
       void cancelTaskReminder(id).catch(() => {});
     },
@@ -116,6 +117,7 @@ export function useLocalReorderTasks() {
   return useMutation({
     ...localOptions,
     mutationFn: tasksApi.reorder,
+    onError: (error) => Alert.alert('Couldn’t reorder tasks', error.message),
     onSettled: refresh,
   });
 }

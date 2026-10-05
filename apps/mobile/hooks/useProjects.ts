@@ -1,3 +1,4 @@
+import { Alert } from 'react-native';
 import { taskSyncEnabled } from '@/lib/local-sync/task-config';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { projectsApi } from '@/api/projects';
@@ -35,6 +36,7 @@ function useRemoteCreateProject() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    networkMode: taskSyncEnabled ? 'always' : 'online',
     mutationFn: (data: CreateProject) => projectsApi.create(data),
     onMutate: async (newProject) => {
       // Cancel any outgoing refetches
@@ -87,6 +89,7 @@ export function useUpdateProject() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    networkMode: taskSyncEnabled ? 'always' : 'online',
     mutationFn: ({ id, data }: { id: string; data: UpdateProject }) =>
       projectsApi.update(id, data),
     onMutate: async ({ id, data }) => {
@@ -110,6 +113,7 @@ export function useUpdateProject() {
       return { previousProjects, previousProject };
     },
     onError: (_err, { id }, context) => {
+      if (taskSyncEnabled) Alert.alert('Couldn’t save project', 'Project settings need a connection. Please try again when connected.');
       if (context?.previousProjects) {
         queryClient.setQueryData(['projects'], context.previousProjects);
       }
@@ -128,6 +132,7 @@ export function useDeleteProject() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    networkMode: taskSyncEnabled ? 'always' : 'online',
     mutationFn: (id: string) => projectsApi.delete(id),
     onMutate: async (id) => {
       if (taskSyncEnabled) return;
@@ -144,6 +149,7 @@ export function useDeleteProject() {
       return { previousProjects };
     },
     onError: (_err, _id, context) => {
+      if (taskSyncEnabled) Alert.alert('Couldn’t delete', 'Deleting this item needs a connection. Please try again when connected.');
       if (context?.previousProjects) {
         queryClient.setQueryData(['projects'], context.previousProjects);
       }

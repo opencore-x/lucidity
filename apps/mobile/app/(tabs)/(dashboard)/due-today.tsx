@@ -118,11 +118,11 @@ export default function DueTasksScreen() {
   const handleCreateTask = React.useCallback(() => setComposing(true), []);
   const quickAddProjects = useQuickAddProjects();
   const handleSubmitTask = React.useCallback(
-    (title: string, draft?: QuickAddDraft) => {
+    async (title: string, draft?: QuickAddDraft) => {
       const today = new Date();
       today.setHours(0, 0, 0, 0);
       // A kept-as-text phrase still leaves the screen's own "due today" in place.
-      createTask.mutate({ title, ...draftFields(draft), dueDate: draft?.dueDate ?? today });
+      await createTask.mutateAsync({ title, ...draftFields(draft), dueDate: draft?.dueDate ?? today });
     },
     [createTask]
   );
