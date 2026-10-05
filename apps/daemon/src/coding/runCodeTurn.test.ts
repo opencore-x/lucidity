@@ -809,19 +809,42 @@ test('/review skips an unreadable baseline and restricts tools to read-only work
   } finally { chmodSync(file, 0o600); rmSync(repo, { recursive: true, force: true }); }
 });
 
-test('an unreadable writable baseline refuses inference, and a failed final snapshot preserves the answer', async () => {
+test('an unreadable unrelated file does not block coding or attribute pre-existing edits to the turn', async () => {
   const repo = initRepo();
   const file = join(repo, 'unrelated.bin');
   try {
+    writeFileSync(join(repo, 'user.txt'), 'staged user work\n');
+    execFileSync('git', ['add', 'user.txt'], { cwd: repo });
+    writeFileSync(join(repo, 'user.txt'), 'unstaged user work\n');
+    const index = execFileSync('git', ['diff', '--cached'], { cwd: repo, encoding: 'utf8' });
     writeFileSync(file, 'private'); chmodSync(file, 0);
+    const executor = writingExecutor('feature.txt', 'new feature\n');
+    const sent: any[] = [];
+    await runCodeTurn({ id: UUID, repoId: 'osm', prompt: 'edit', mode: 'in-place' }, {
+      repos: [{ id: 'osm', path: repo }], executor, allowInPlace: true, send: (o) => sent.push(o),
+    });
+    assert.equal(readFileSync(join(repo, 'feature.txt'), 'utf8'), 'new feature\n');
+    assert.equal(readFileSync(join(repo, 'user.txt'), 'utf8'), 'unstaged user work\n');
+    assert.equal(execFileSync('git', ['diff', '--cached'], { cwd: repo, encoding: 'utf8' }), index);
+    assert.equal(sent.some((m) => m.type === 'error'), false);
+    assert.equal(sent.at(-1)?.type, 'done');
+    const result = sent.find((m) => m.type === 'code_result');
+    assert.equal(result?.diff, '');
+    assert.match(result?.checkpointWarning, /preview and recovery snapshot are unavailable/);
+    assert.doesNotMatch(result?.checkpointWarning, /git add|unrelated.bin|Permission denied/);
+    assert.equal(execFileSync('git', ['for-each-ref', 'refs/lucid/turns'], { cwd: repo, encoding: 'utf8' }), '');
+  } finally { chmodSync(file, 0o600); rmSync(repo, { recursive: true, force: true }); }
+});
+
+test('a failed final snapshot preserves the completed answer', async () => {
+  const repo = initRepo();
+  const file = join(repo, 'unrelated.bin');
+  try {
+    writeFileSync(file, 'private');
     const executor = fakeExecutor([[{ type: 'done', text: 'Completed answer' }]]);
     const sent: any[] = [];
     const request = { id: UUID, repoId: 'osm', prompt: 'edit', mode: 'in-place' as const };
     const deps = { repos: [{ id: 'osm', path: repo }], executor, allowInPlace: true, send: (o: unknown) => sent.push(o) };
-    await runCodeTurn(request, deps);
-    assert.equal(executor.calls.length, 0);
-    assert.match(sent.at(-1)?.message, /safe baseline/);
-    chmodSync(file, 0o600);
     const run = executor.runStream!.bind(executor);
     executor.runStream = async function* (input) { chmodSync(file, 0); yield* run(input); };
     await runCodeTurn(request, deps);

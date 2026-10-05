@@ -42,7 +42,7 @@ Local git commits are authorized by default for requests that change code. As ea
 The user's explicit instructions, including instructions from earlier turns to skip or delay commits, override this default. Questions, reviews, and planning alone do not call for a commit.
 Before editing, inspect the current branch, git status, and existing staged and unstaged changes. Preserve pre-existing work. Stage only your changes using specific paths or hunks; do not sweep unrelated edits or untracked files into a commit. If your edits overlap someone else's unfinished work and cannot be separated safely, leave those edits uncommitted and explain why.
 Review the staged diff before committing. Keep unfinished or failing changes uncommitted and explain any blocked checks or commit failures. Verify the commit succeeded before reporting its hash. Do not push, amend existing commits, rewrite history, or switch branches unless the user requests it.
-The daemon saves a recovery snapshot after the turn; that snapshot does not replace your local commits.`;
+The daemon saves a recovery snapshot after the turn when available; that snapshot does not replace your local commits.`;
 
 export interface CodeTurnRequest {
   id: string;
@@ -198,9 +198,8 @@ export async function runCodeTurn(
     return;
   }
 
-  // Prepare the workspace, then snapshot it BEFORE the model runs. In-place that
-  // snapshot is the user's tree, uncommitted work and all — diffing against it is
-  // what keeps their work out of this turn's diff and out of its commit.
+  // Snapshot the user's tree before inference so the turn preview excludes
+  // pre-existing work. Snapshot failure disables the preview, not the conversation.
   let ws: Workspace;
   let baseTree: string | undefined;
   try {
@@ -234,12 +233,7 @@ export async function runCodeTurn(
   try {
     if (!review && !maintenance) baseTree = await snapshotTree(ws);
   } catch (err) {
-    send({
-      type: 'error',
-      requestId: req.id,
-      message: `Could not create a safe baseline for edits: ${msg(err)}. Use /review for a read-only review, or fix file access before editing.`,
-    });
-    return;
+    console.warn(`[code:${req.id}] Initial recovery snapshot unavailable: ${msg(err)}`);
   }
 
   // A resumed handle whose Claude Code session is present on disk is LIVE — a slow first
@@ -257,8 +251,8 @@ export async function runCodeTurn(
   // Set once we abandon the resume and restart fresh: the `done` we emit then came from a
   // memoryless session, so we flag it for the phone (see the fallback branch below).
   let fellBackToFresh = false;
-  // Route one run event to the phone. A `done` also snapshots the diff, and — in worktree
-  // mode only — commits it.
+  // A completed answer gets a preview and recovery snapshot when both snapshots
+  // are available. Never substitute HEAD: that would attribute existing edits to this turn.
   const handle = async (ev: ExecutorStreamEvent): Promise<void> => {
     if (ev.type === 'session') {
       deps.send({ type: 'session', requestId: req.id, sessionId: ev.sessionId });
@@ -277,17 +271,21 @@ export async function runCodeTurn(
         return;
       }
       let diff = '';
-      let checkpointWarning: string | undefined;
+      let checkpointWarning = baseTree ? undefined
+        : 'Changes preview and recovery snapshot are unavailable for this turn. Your files remain in the workspace.';
       try {
-        const changes = await turnChanges(ws, baseTree!);
-        diff = changes.diff;
-        if (diff.trim()) {
-          const scope = req.workerId ? `${req.repoId}/${req.workerId}` : req.repoId;
-          const snapshot = await recordTurnSnapshot(ws, scope, changes.tree, codeCommitMessage(req.prompt, ev.text));
-          if (!snapshot) throw new Error('Git could not retain the recovery snapshot.');
+        if (baseTree) {
+          const changes = await turnChanges(ws, baseTree);
+          diff = changes.diff;
+          if (diff.trim()) {
+            const scope = req.workerId ? `${req.repoId}/${req.workerId}` : req.repoId;
+            const snapshot = await recordTurnSnapshot(ws, scope, changes.tree, codeCommitMessage(req.prompt, ev.text));
+            if (!snapshot) throw new Error('Git could not retain the recovery snapshot.');
+          }
         }
       } catch (error) {
-        checkpointWarning = `The answer completed, but its diff or recovery snapshot could not be saved: ${msg(error)}. Inspect the workspace before continuing.`;
+        console.warn(`[code:${req.id}] Final recovery snapshot unavailable: ${msg(error)}`);
+        checkpointWarning = 'The recovery snapshot could not be saved. Your files remain in the workspace.';
       }
       send({
         type: 'code_result',
