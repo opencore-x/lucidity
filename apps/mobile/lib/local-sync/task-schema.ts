@@ -10,7 +10,7 @@ export const taskColumns = {
   description: column.text,
   status: column.text,
   priority: column.integer,
-  position: column.integer,
+  position: column.real,
   task_number: column.integer,
   previous_identifiers: column.text,
   due_date: column.text,
@@ -36,6 +36,44 @@ export const taskColumns = {
   updated_at: column.text,
 };
 
+export const projectColumns = {
+  user_id: column.text,
+  organization_id: column.text,
+  name: column.text,
+  key: column.text,
+  previous_keys: column.text,
+  color: column.text,
+  description: column.text,
+  is_archived: column.integer,
+  ai_review_depth: column.text,
+  visibility: column.text,
+  user_access: column.text,
+  created_at: column.text,
+  updated_at: column.text,
+};
+export const milestoneColumns = {
+  user_id: column.text,
+  project_id: column.text,
+  name: column.text,
+  description: column.text,
+  due_date: column.text,
+  created_at: column.text,
+  updated_at: column.text,
+};
+export const occurrenceColumns = {
+  task_id: column.text,
+  version: column.integer,
+  ordinal: column.integer,
+  scheduled_date: column.text,
+  due_date: column.text,
+  state: column.text,
+  reminder_at: column.text,
+  one_time_reminder_at: column.text,
+  reminder_updated_at: column.text,
+  completed_at: column.text,
+  created_at: column.text,
+};
+
 export const taskSyncSchema = new Schema({
   tasks: new Table(taskColumns, {
     trackMetadata: true,
@@ -43,8 +81,20 @@ export const taskSyncSchema = new Schema({
       project: ['project_id'],
       parent: ['parent_task_id'],
       milestone: ['milestone_id'],
+      due: ['due_date'],
     },
   }),
+  projects: new Table(projectColumns, { trackMetadata: true }),
+  milestones: new Table(milestoneColumns, {
+    trackMetadata: true,
+    indexes: { project: ['project_id'] },
+  }),
+  task_occurrences: new Table(occurrenceColumns, {
+    trackMetadata: true,
+    indexes: { task: ['task_id', 'version', 'ordinal'] },
+  }),
+  project_access: new Table({ user_access: column.text }),
+  task_sync_profile: new Table({ data: column.text }, { localOnly: true }),
   task_sync_recoveries: new Table(
     {
       command: column.text,
