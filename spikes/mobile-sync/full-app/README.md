@@ -1,0 +1,11 @@
+# Full Lucidity native builds
+
+`mobile-sync-app.yml` compiles the actual mobile application with local-first tasks enabled. It retains `com.lucidity.app.dev`, bundles JavaScript for cold launches, points REST at `http://localhost:3001`, and uses local Notes storage. These binaries never enter EAS, TestFlight, Play or an OTA channel. iOS is an unsigned arm64 Simulator app. Android is an x86_64 APK signed with the disposable debug key. The Android build's generated manifest permits the local HTTP API; the tracked application configuration is unchanged.
+
+`MOBILE_SYNC_CLERK_PUBLISHABLE_KEY` supplies the normal public Clerk client key. No backend secret is used or stored by this workflow. A missing variable produces a clearly labelled compile-only artifact with an `.invalid` placeholder. The optional workflow input overrides the public key. Real account acceptance requires a configured key and an authenticated session; the artifact does not bypass authentication.
+
+Artifacts include embedded-configuration checks, package versions, source revision and build logs. `compiled-and-inspected` proves the native modules and enabled sync configuration were packaged. It does not prove launch, account switching or signed-in offline behavior. The separate native task harness exercises the production task modules with fixture authentication.
+
+For actual app acceptance, install over the existing **development** app without uninstalling it, preserving its keychain and SQLite state. Run the normal API on port 3001 against a disposable local PostgreSQL database, with its local PowerSync service configured. Keep production database credentials out of that process. iOS Simulator reaches localhost directly; the Android client maps localhost to the emulator host at `10.0.2.2`. Confirm the embedded runtime and sync status before recording offline edits, process termination, reopening, reconnect and account-switch results. Save screenshots and receipts in `.context/`.
+
+A CI-only entry point can wrap real task screens in fixture account/profile providers for deterministic UI interaction tests, as the existing Goals preview does. It must be a separate Metro entry point and cannot turn into a bypass in the shipped auth provider. That would cover task UI behavior while leaving Clerk cached-session startup as a separate real-account check.
