@@ -35,3 +35,30 @@ test('a late result from the previous account cannot be returned after switching
   removeBob();
   assert.throws(captureTaskRuntime, /still opening/);
 });
+
+test('an Undo captured by one account cannot run in the next account even when the task is shared', async (t) => {
+  const database = {} as AbstractPowerSyncDatabase;
+  let aliceActive = true;
+  const alice = {
+    database,
+    userId: 'alice',
+    assertActive() {
+      if (!aliceActive) throw new Error('Alice session closed');
+    },
+  };
+  const removeAlice = registerTaskRuntime(alice);
+  t.after(removeAlice);
+  const requestRuntime = captureTaskRuntime();
+  const writes: string[] = [];
+  const undo = () => withTaskRuntime(async () => {
+    // The API facade resolves the runtime at invocation, just as completion Undo does.
+    writes.push(captureTaskRuntime().userId);
+  }, requestRuntime);
+  await undo();
+  assert.deepEqual(writes, ['alice']);
+  aliceActive = false;
+  const removeBob = registerTaskRuntime({ database, userId: 'bob', assertActive() {} });
+  t.after(removeBob);
+  await assert.rejects(undo(), /Alice session closed/);
+  assert.deepEqual(writes, ['alice']);
+});

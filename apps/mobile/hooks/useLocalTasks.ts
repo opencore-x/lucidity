@@ -9,6 +9,7 @@ import {
 } from '@/lib/notifications';
 import { useToastStore } from '@/stores/toastStore';
 import { trashLocalTask } from '@/lib/local-sync/task-client';
+import { captureTaskRuntime, withTaskRuntime, type TaskRuntime } from '@/lib/local-sync/task-runtime';
 import { findTask, invalidateTasks, taskKey, taskListKey } from './taskCache';
 
 const localOptions = { networkMode: 'always' as const, retry: false as const };
@@ -64,19 +65,24 @@ export function useLocalToggleTask() {
   const refresh = useRefreshLocalTasks();
   const mutation = useMutation({
     ...localOptions,
-    mutationFn: (request: TaskCompletion) => {
+    mutationFn: (request: TaskCompletion & { runtime: TaskRuntime }) => {
       if (request.needsRefresh)
         throw new Error('This task is still opening. Please try again.');
-      return tasksApi.complete(request.id, request.state, request.occurrenceId);
+      return withTaskRuntime(
+        () => tasksApi.complete(request.id, request.state, request.occurrenceId),
+        request.runtime,
+      );
     },
     onSuccess: (task, request) => {
       savedReminder(task);
       if (request.occurrenceId && request.state === 'completed') {
         useToastStore.getState().showToast('Occurrence completed', () => {
-          void tasksApi
-            .updateOccurrence(task.id, request.occurrenceId!, {
+          void withTaskRuntime(
+            () => tasksApi.updateOccurrence(task.id, request.occurrenceId!, {
               state: 'pending',
-            })
+            }),
+            request.runtime,
+          )
             .then(({ task: restored }) => {
               savedReminder(restored);
               refresh();
@@ -90,11 +96,13 @@ export function useLocalToggleTask() {
     onError: (error) => Alert.alert('Couldn’t update this task', error.message),
     onSettled: refresh,
   });
-  const selected = (id: string) =>
-    taskCompletion(
+  const selected = (id: string) => ({
+    ...taskCompletion(
       findTask(cache, id) ?? cache.getQueryData<Task>(taskKey(id)),
       id,
-    );
+    ),
+    runtime: captureTaskRuntime(),
+  });
   return {
     ...mutation,
     mutate: (id: string) => mutation.mutate(selected(id)),

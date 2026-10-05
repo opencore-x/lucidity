@@ -20,8 +20,9 @@ export function captureTaskRuntime() {
 }
 export async function withTaskRuntime<T>(
   read: (runtime: TaskRuntime) => Promise<T>,
+  runtime = captureTaskRuntime(),
 ): Promise<T> {
-  const runtime = captureTaskRuntime();
+  runtime.assertActive();
   const result = await read(runtime);
   runtime.assertActive();
   return result;
