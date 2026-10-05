@@ -259,6 +259,87 @@ test('invalid local persistence rolls back the task together with its upload', a
   assert.equal(await f.database.getNextCrudTransaction(), null);
 });
 
+test('SQLITE_FULL leaves no partial task or upload and a later retry persists once', async (t) => {
+  const f = await fixture(t);
+  const existing = await create(f.database, 'Previously saved');
+  const before = await f.database.getAll('SELECT * FROM ps_crud ORDER BY id');
+  const { page_size: pageSize } = await f.database.get<{ page_size: number }>(
+    'PRAGMA page_size',
+  );
+  const { page_count: pageCount } = await f.database.get<{
+    page_count: number;
+  }>('PRAGMA page_count');
+  const { max_page_count: originalLimit } = await f.database.get<{
+    max_page_count: number;
+  }>('PRAGMA max_page_count');
+  // Cap this disposable database at its current size. No host disk is filled;
+  // a description larger than the entire database forces a real SQLITE_FULL.
+  assert.ok(pageSize * pageCount < 2 * 1024 * 1024);
+  const description = 'x'.repeat(pageSize * (pageCount + 1));
+  const action = {
+    kind: 'create' as const,
+    data: {
+      id: uuidv7(),
+      title: 'Retry after space is restored',
+      description,
+      status: 'pending' as const,
+      priority: 500,
+    },
+  };
+  await f.database.execute(`PRAGMA max_page_count = ${pageCount}`);
+  try {
+    await assert.rejects(
+      saveTaskAction(f.database, userId, action),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /database or disk is full|SQLITE_FULL/);
+        t.diagnostic(`SQLite capacity error: ${error.name}: ${error.message}`);
+        return true;
+      },
+    );
+    assert.equal(
+      (
+        await f.database.getAll('SELECT id FROM tasks WHERE id = ?', [
+          action.data.id,
+        ])
+      ).length,
+      0,
+    );
+    assert.deepEqual(
+      await f.database.getAll('SELECT * FROM ps_crud ORDER BY id'),
+      before,
+    );
+    assert.equal(
+      (
+        await f.database.get<{ title: string }>(
+          'SELECT title FROM tasks WHERE id = ?',
+          [existing.task.id],
+        )
+      ).title,
+      'Previously saved',
+    );
+  } finally {
+    await f.database.execute(`PRAGMA max_page_count = ${originalLimit}`);
+  }
+  const saved = await saveTaskAction(f.database, userId, action);
+  await f.reopen();
+  const rows = await f.database.getAll<{ id: string; description: string }>(
+    'SELECT id, description FROM tasks WHERE id = ?',
+    [action.data.id],
+  );
+  assert.deepEqual(rows, [{ id: action.data.id, description }]);
+  const commands = await f.database.getAll<{ metadata: string }>(
+    "SELECT json_extract(data, '$.metadata') AS metadata FROM ps_crud ORDER BY id",
+  );
+  assert.equal(commands.length, before.length + 1);
+  assert.equal(
+    commands.filter(
+      (entry) => JSON.parse(entry.metadata).operationId === saved.operationId,
+    ).length,
+    1,
+  );
+});
+
 async function localProject(database: PowerSyncDatabase, key: string) {
   const id = uuidv7();
   await database.execute(
