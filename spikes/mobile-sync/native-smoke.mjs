@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -36,7 +36,13 @@ async function waitResult(read) {
   while (Date.now() < deadline) {
     const raw = read();
     if (raw) {
-      const value = JSON.parse(raw);
+      let value;
+      try { value = JSON.parse(raw); } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        // The native process may still be writing the evidence file.
+        await delay(1000);
+        continue;
+      }
       assert.equal(typeof value.restored, 'boolean');
       assert.equal(typeof value.markerId, 'string');
       assert(value.markerId.length > 0);
@@ -45,6 +51,13 @@ async function waitResult(read) {
     await delay(1000);
   }
   throw new Error('Native SQLite result did not arrive in 120 seconds');
+}
+
+function artifactBytes(path) {
+  const stat = statSync(path);
+  return stat.isDirectory()
+    ? readdirSync(path).reduce((sum, name) => sum + artifactBytes(join(path, name)), 0)
+    : stat.size;
 }
 
 let stop;
@@ -120,6 +133,8 @@ try {
   assert.equal(second.markerId, first.markerId, 'Relaunch must read the same record');
   writeFileSync(join(evidence, 'result.json'), JSON.stringify({
     candidate, platform, status: 'passed', appId, artifact, first, second,
+    nativeAppBytes: artifactBytes(artifact),
+    sizeScope: platform === 'ios' ? 'Unsigned simulator .app contents, not App Store download size' : 'x86_64 emulator release APK, not Play Store download size',
     scope: 'Native adapter local persistence only; network replication acceptance is separate',
     versions: JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).dependencies,
   }, null, 2));
