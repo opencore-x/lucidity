@@ -12,7 +12,7 @@ import {
 import { apiClient } from '@/api/client';
 import { API_URL } from '@/stores/envStore';
 
-export function useGoals() {
+export function useGoals(enabled = true) {
   const { userId } = useAuth();
   const client = useQueryClient();
   React.useEffect(() => {
@@ -24,7 +24,7 @@ export function useGoals() {
   }, [client, userId]);
   return useQuery({
     queryKey: ['goals', API_URL, userId],
-    enabled: !!userId,
+    enabled: !!userId && enabled,
     staleTime: 30_000,
     retry: false,
     queryFn: async ({ signal }) =>

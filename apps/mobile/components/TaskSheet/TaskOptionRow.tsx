@@ -8,6 +8,7 @@ import {
   contentShape,
   shapes,
   disabled,
+  accessibilityLabel,
 } from '@/lib/ui/modifiers';
 
 const ICON_BLUE = '#0A84FF';
@@ -29,7 +30,7 @@ export function TaskOptionRow({
   label: string;
   value: string;
   options: readonly MenuOption[];
-  selection: string;
+  selection: string | readonly string[];
   onSelect: (value: string) => void;
   readOnly?: boolean;
 }) {
@@ -43,33 +44,40 @@ export function TaskOptionRow({
       />
       <Text>{label}</Text>
       <Menu
-        modifiers={[disabled(readOnly)]}
+        modifiers={[disabled(readOnly), accessibilityLabel(`${label}: ${value}`)]}
         label={
           <HStack
             spacing={4}
             modifiers={[
               frame({ maxWidth: Infinity, alignment: 'trailing' }),
               contentShape(shapes.rectangle()),
-            ]}>
+            ]}
+          >
             <Text
               modifiers={[
                 foregroundStyle(MENU_VALUE_GRAY),
                 lineLimit(1),
                 truncationMode('tail'),
                 frame({ maxWidth: Infinity, alignment: 'trailing' }),
-              ]}>
+              ]}
+            >
               {value}
             </Text>
             <Image systemName="chevron.up.chevron.down" size={12} color={MENU_VALUE_GRAY} />
           </HStack>
-        }>
+        }
+      >
         {options.map((o) => (
           <Button
             key={o.value}
             label={o.label}
-            systemImage={o.value === selection ? 'checkmark' : undefined}
+            systemImage={
+              (typeof selection === 'string' ? o.value === selection : selection.includes(o.value))
+                ? 'checkmark'
+                : undefined
+            }
             onPress={() => {
-              if (o.value !== selection) onSelect(o.value);
+              if (typeof selection !== 'string' || o.value !== selection) onSelect(o.value);
             }}
           />
         ))}
