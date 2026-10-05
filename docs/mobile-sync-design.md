@@ -109,8 +109,9 @@ runbook now distinguishes generic PostgreSQL proof from Neon's role provisioning
 project-wide replication setting, and remaining billing/capacity review.
 
 The installed simulator binaries predate the new native runtime. Full-app CI
-builds unsigned arm64 iOS Simulator and arm64-v8a/x86_64 Android development
-artifacts with embedded bundles and local sync enabled. The first iOS preparation
+builds unsigned arm64 iOS Simulator and ARM64 Android development artifacts with
+embedded bundles and local sync enabled; manual Android builds can also include
+x86_64. The first iOS preparation
 run exposed Skia's requirement for both iOS and macOS packages; this is fixed.
 The iOS production-module fixture passed all 26 checks in
 [run 37364785187](https://github.com/opencore-x/lucidity/actions/runs/37364785187),
@@ -154,7 +155,14 @@ local databases, account receipts and node_modules were excluded. The only
 checkout change beyond the recorded commit supplies the existing public Clerk
 key to that isolated profile; cloud development variables were empty.
 Configuration guards, EAS schema validation, mobile types and changed-file lint
-pass. Android needs the Gradle resource correction before its EAS submission.
+pass. Commit `38f8054c` raises Android's Gradle heap/metaspace limits, bounds workers
+to two and defaults native acceptance to ARM64. Lint remains enabled. Its
+[Android APK build](https://expo.dev/accounts/ankitsejwal/projects/lucidity/builds/3f740564-a14c-44a2-b2bf-b1883ecd5a60)
+was accepted and is queued after validation of the actual merged EAS configuration
+and quoted JVM arguments. Both builds use the existing free allowance; no payment,
+cloud environment, store-submission or production setting was changed. The free
+account serializes builds and limits each to 45 minutes, so build completion and
+artifact inspection remain gates.
 Inspect current conclusions before
 claiming full native acceptance. Local bundle replacement records native and
 JavaScript source revisions separately and keeps the app's account data.
