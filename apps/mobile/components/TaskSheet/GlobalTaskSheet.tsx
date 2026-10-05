@@ -671,7 +671,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   // read-only display state; tapping swaps in the auto-focused field.
   const [editingTitle, setEditingTitle] = React.useState(false);
   // The description is likewise tap-to-edit: rendered markdown when read-only, raw markdown
-  // in a monospaced field while editing.
+  // in the same body font while editing.
   const [editingDesc, setEditingDesc] = React.useState(false);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   // Native state mirror of isRefreshing so the refresh SF Symbol spins (symbolEffect
@@ -944,7 +944,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
           <List modifiers={[listStyle('insetGrouped'), scrollDismissesKeyboard('interactively')]}>
             {/* Description lives in the scrollable list (not pinned) so a long note
                     scrolls away instead of hogging the top of the sheet. Tap-to-edit: the
-                    rendered markdown shows read-only; tapping swaps in a monospaced field
+                    rendered markdown shows read-only; tapping swaps in a body-text field
                     that edits the raw markdown source (saved via the top-bar Done). */}
             {editingDesc ? (
               <EditableField
@@ -960,7 +960,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
                 multiline
                 autoFocus
                 placeholder="Description…"
-                modifiers={[textFieldStyle('plain'), font({ design: 'monospaced', size: 14 })]}
+                modifiers={[textFieldStyle('plain'), font({ size: 17 })]}
               />
             ) : task.description ? (
               <VStack

@@ -689,7 +689,7 @@ function TextEditor({
         maxLines={8}
         maxLength={mode === 'title' || mode === 'subtask' ? 500 : undefined}
         keyboardOptions={{ capitalization: 'sentences', imeAction: 'default' }}
-        textStyle={mode === 'description' ? { fontFamily: 'monospace' } : undefined}
+        textStyle={{ fontFamily: FONTS.regular, fontSize: 17, lineHeight: 25 }}
         modifiers={[fillMaxWidth(), testID('task-text-editor')]}>
         <OutlinedTextField.Label>
           <Text>
