@@ -1,0 +1,135 @@
+{
+  "candidate": "PowerSync",
+  "timestamp": "2026-10-05T12:06:00.221Z",
+  "versions": {
+    "node": "v24.9.0",
+    "sdk": "1.1.1",
+    "common": "2.3.1",
+    "service": "1.27.0",
+    "sqliteAdapter": "better-sqlite3 13.0.3"
+  },
+  "fixtureSize": 1000,
+  "results": {
+    "native-ios": {
+      "status": "blocked",
+      "platform": "iOS",
+      "reason": "Native CI build and simulator launch pending. Node results do not establish native compatibility."
+    },
+    "native-android": {
+      "status": "blocked",
+      "platform": "Android",
+      "reason": "Native CI build and emulator launch pending. Node results do not establish native compatibility."
+    },
+    "offline-restart": {
+      "status": "passed",
+      "platform": "Node 24 / macOS SQLite + real PowerSync service",
+      "command": "npm test",
+      "reason": "Assertions passed; mobile acceptance still requires native run"
+    },
+    "offline-unvisited-project": {
+      "status": "passed",
+      "platform": "Node 24 / macOS SQLite + real PowerSync service",
+      "command": "npm test",
+      "reason": "Assertions passed; mobile acceptance still requires native run"
+    },
+    "reconnect-crud": {
+      "status": "passed",
+      "platform": "Node 24 / macOS SQLite + real PowerSync service",
+      "command": "npm test",
+      "reason": "Assertions passed; mobile acceptance still requires native run"
+    },
+    "lost-acknowledgment": {
+      "status": "passed",
+      "platform": "Node 24 / macOS SQLite + real PowerSync service",
+      "command": "npm test",
+      "reason": "Assertions passed; mobile acceptance still requires native run"
+    },
+    "dependent-creation": {
+      "status": "passed",
+      "platform": "Node 24 / macOS SQLite + real PowerSync service",
+      "command": "npm test",
+      "reason": "Assertions passed; mobile acceptance still requires native run"
+    },
+    "newer-local-edit": {
+      "status": "passed",
+      "platform": "Node 24 / macOS SQLite + real PowerSync service",
+      "command": "npm test",
+      "reason": "Assertions passed; mobile acceptance still requires native run"
+    },
+    "concurrent-fields": {
+      "status": "passed",
+      "platform": "Node 24 / macOS SQLite + real PowerSync service",
+      "command": "npm test",
+      "reason": "Assertions passed; mobile acceptance still requires native run"
+    },
+    "same-field-conflict": {
+      "status": "passed",
+      "platform": "Node 24 / macOS SQLite + real PowerSync service",
+      "command": "npm test",
+      "reason": "Assertions passed; mobile acceptance still requires native run"
+    },
+    "delete-edit-conflict": {
+      "status": "passed",
+      "platform": "Node 24 / macOS SQLite + real PowerSync service",
+      "command": "npm test",
+      "reason": "Assertions passed; mobile acceptance still requires native run"
+    },
+    "external-writer": {
+      "status": "passed",
+      "platform": "Node 24 / macOS SQLite + real PowerSync service",
+      "command": "npm test",
+      "reason": "Assertions passed; mobile acceptance still requires native run"
+    },
+    "recurring-occurrence": {
+      "status": "passed",
+      "platform": "Node 24 / macOS SQLite + real PowerSync service",
+      "command": "npm test",
+      "reason": "Assertions passed; mobile acceptance still requires native run"
+    },
+    "expired-auth": {
+      "status": "passed",
+      "platform": "Node 24 / macOS SQLite + real PowerSync service",
+      "command": "npm test",
+      "reason": "Assertions passed; mobile acceptance still requires native run"
+    },
+    "account-isolation": {
+      "status": "passed",
+      "platform": "Node 24 / macOS SQLite + real PowerSync service",
+      "command": "npm test",
+      "reason": "Assertions passed; mobile acceptance still requires native run"
+    },
+    "permission-revoked": {
+      "status": "passed",
+      "platform": "Node 24 / macOS SQLite + real PowerSync service",
+      "command": "npm test",
+      "reason": "Assertions passed; mobile acceptance still requires native run"
+    },
+    "permanent-rejection": {
+      "status": "passed",
+      "platform": "Node 24 / macOS SQLite + real PowerSync service",
+      "command": "npm test",
+      "reason": "Assertions passed; mobile acceptance still requires native run"
+    },
+    "disk-failure": {
+      "status": "passed",
+      "platform": "Node 24 / macOS SQLite + real PowerSync service",
+      "command": "npm test",
+      "reason": "Assertions passed; mobile acceptance still requires native run"
+    },
+    "schema-upgrade": {
+      "status": "passed",
+      "platform": "Node 24 / macOS SQLite + real PowerSync service",
+      "command": "npm test",
+      "reason": "Assertions passed; mobile acceptance still requires native run"
+    }
+  },
+  "measurements": {
+    "initialSyncMs": 81.41258399999998,
+    "warmLocalReadMs": 2.544749999999965,
+    "coldLocalReadMs": 84.46266700000001,
+    "localWriteMs": 0.3769999999999527,
+    "reconnectMs": 58.02545900000007,
+    "uploadPayloadBytes": 7327,
+    "localDatabaseBytes": 1355776
+  }
+}
