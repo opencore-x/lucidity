@@ -456,6 +456,7 @@ export function useFleet() {
             }
           : s,
       );
+      return requestId;
     },
     [workerTurnCallbacks],
   );
