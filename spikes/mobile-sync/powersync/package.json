@@ -4,9 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test": "node src/acceptance.mjs",
     "service": "powersync-service start -c .runtime/service.yaml",
     "setup": "node src/setup.mjs",
-    "api": "node src/api.mjs"
+    "api": "node src/api.mjs",
+    "pilot": "node src/run.mjs",
+    "performance": "node src/run.mjs --performance"
   },
   "dependencies": {
     "@powersync/node": "1.1.1",
