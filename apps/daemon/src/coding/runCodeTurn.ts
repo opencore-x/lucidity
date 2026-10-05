@@ -9,10 +9,7 @@ import type { RepoEntry } from '../config.js';
 import { resolveRepo } from './repos.js';
 import {
   ensureWorkspace,
-  snapshotTree,
   reviewDiff,
-  turnChanges,
-  recordTurnSnapshot,
   type Workspace,
 } from './worktree.js';
 import {
@@ -42,7 +39,7 @@ Local git commits are authorized by default for requests that change code. As ea
 The user's explicit instructions, including instructions from earlier turns to skip or delay commits, override this default. Questions, reviews, and planning alone do not call for a commit.
 Before editing, inspect the current branch, git status, and existing staged and unstaged changes. Preserve pre-existing work. Stage only your changes using specific paths or hunks; do not sweep unrelated edits or untracked files into a commit. If your edits overlap someone else's unfinished work and cannot be separated safely, leave those edits uncommitted and explain why.
 Review the staged diff before committing. Keep unfinished or failing changes uncommitted and explain any blocked checks or commit failures. Verify the commit succeeded before reporting its hash. Do not push, amend existing commits, rewrite history, or switch branches unless the user requests it.
-The daemon saves a recovery snapshot after the turn when available; that snapshot does not replace your local commits.`;
+Changes can be reviewed on request. Preserve unfinished work in the workspace and describe any edits you leave uncommitted.`;
 
 export interface CodeTurnRequest {
   id: string;
@@ -99,56 +96,6 @@ function msg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-/** Longest git subject we'll emit, prefix included — the usual 72-column convention. */
-const SUBJECT_MAX = 72;
-const SUBJECT_PREFIX = 'Lucid: ';
-
-/** First non-empty line, stripped of the markdown Lucid narrates in (heading hashes, bullet
- *  and quote markers, list numbering, bold/italic runs, backticks) and collapsed to one line. */
-function firstProseLine(text: string): string {
-  for (const raw of text.split('\n')) {
-    const line = raw
-      .replace(/^\s*(?:[#>]+|[-*+]|\d+[.)])\s*/, '')
-      .replace(/[*_`]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (line) return line;
-  }
-  return '';
-}
-
-/** Cap at `max` chars without splitting a word, and drop a trailing period. */
-function clampSubject(text: string, max: number): string {
-  let s =
-    text.length <= max
-      ? text
-      : text
-          .slice(0, max + 1)
-          .replace(/\s+\S*$/, '')
-          .slice(0, max);
-  s = s.replace(/[.,;:]+$/, '');
-  return s;
-}
-
-/**
- * The commit message for one coding turn. The subject is Lucid's own summary of what it
- * did; the body is the prompt that asked for it, so the commit still says why it exists.
- *
- * Deriving the subject from the prompt (as this once did) produced garbage: a raw slice cut
- * mid-word, and — because a prompt's own newline landed inside the slice — a stray second
- * line that git read as a body with no blank line before it. Anything reaching `git commit`
- * here must be subject / blank / body, in that order.
- */
-export function codeCommitMessage(prompt: string, summary: string): string {
-  const headline =
-    firstProseLine(summary) || firstProseLine(prompt) || 'coding turn';
-  const subject =
-    SUBJECT_PREFIX +
-    clampSubject(headline, SUBJECT_MAX - SUBJECT_PREFIX.length);
-  const body = prompt.trim();
-  return body ? `${subject}\n\n${body}\n` : `${subject}\n`;
-}
-
 /** Run a turn in an existing checkout or persistent worker without resetting its files. */
 export async function runCodeTurn(
   req: CodeTurnRequest,
@@ -198,10 +145,7 @@ export async function runCodeTurn(
     return;
   }
 
-  // Snapshot the user's tree before inference so the turn preview excludes
-  // pre-existing work. Snapshot failure disables the preview, not the conversation.
   let ws: Workspace;
-  let baseTree: string | undefined;
   try {
     ws = deps.prepareWorkspace ? await deps.prepareWorkspace(req) : await ensureWorkspace(repo.root, req.repoId, {
       mode,
@@ -230,12 +174,6 @@ export async function runCodeTurn(
       : undefined;
 
   const execute = async () => {
-  try {
-    if (!review && !maintenance) baseTree = await snapshotTree(ws);
-  } catch (err) {
-    console.warn(`[code:${req.id}] Initial recovery snapshot unavailable: ${msg(err)}`);
-  }
-
   // A resumed handle whose Claude Code session is present on disk is LIVE — a slow first
   // token is it planning, not a dead handle hanging — so give it a generous budget before
   // conceding a memoryless fresh restart (#107, monitored in #139); the phone keeps it recoverable for
@@ -251,8 +189,6 @@ export async function runCodeTurn(
   // Set once we abandon the resume and restart fresh: the `done` we emit then came from a
   // memoryless session, so we flag it for the phone (see the fallback branch below).
   let fellBackToFresh = false;
-  // A completed answer gets a preview and recovery snapshot when both snapshots
-  // are available. Never substitute HEAD: that would attribute existing edits to this turn.
   const handle = async (ev: ExecutorStreamEvent): Promise<void> => {
     if (ev.type === 'session') {
       deps.send({ type: 'session', requestId: req.id, sessionId: ev.sessionId });
@@ -270,30 +206,13 @@ export async function runCodeTurn(
         send({ ...ev, requestId: req.id });
         return;
       }
-      let diff = '';
-      let checkpointWarning = baseTree ? undefined
-        : 'Changes preview and recovery snapshot are unavailable for this turn. Your files remain in the workspace.';
-      try {
-        if (baseTree) {
-          const changes = await turnChanges(ws, baseTree);
-          diff = changes.diff;
-          if (diff.trim()) {
-            const scope = req.workerId ? `${req.repoId}/${req.workerId}` : req.repoId;
-            const snapshot = await recordTurnSnapshot(ws, scope, changes.tree, codeCommitMessage(req.prompt, ev.text));
-            if (!snapshot) throw new Error('Git could not retain the recovery snapshot.');
-          }
-        }
-      } catch (error) {
-        console.warn(`[code:${req.id}] Final recovery snapshot unavailable: ${msg(error)}`);
-        checkpointWarning = 'The recovery snapshot could not be saved. Your files remain in the workspace.';
-      }
       send({
         type: 'code_result',
         requestId: req.id,
         branch: ws.branch,
-        diff,
+        // Kept for older clients; an empty value carries no per-turn attribution.
+        diff: '',
         summary: ev.text,
-        ...(checkpointWarning ? { checkpointWarning } : {}),
         mode: ws.mode,
         ...(movedFrom ? { movedFrom } : {}),
       });
