@@ -63,6 +63,7 @@ import {
 import { useProjects } from '@/hooks/useProjects';
 import { useAssignees } from '@/hooks/useAssignees';
 import { useMilestones } from '@/hooks/useMilestones';
+import { useTaskGoals } from '@/hooks/useTaskGoals';
 import { useUndoableDeleteTask } from '@/hooks/useUndoableDeleteTask';
 import { useComments, useCreateComment, useUndoableDeleteComment } from '@/hooks/useComments';
 import { useTaskActivity } from '@/hooks/useTaskActivity';
@@ -76,7 +77,7 @@ import { EditableField } from '@/components/native/EditableField';
 import { MarkdownView } from '@/components/native/MarkdownView';
 import { TaskComposer } from '@/components/native/TaskComposer';
 import { findTask, invalidateTasks } from '@/hooks/taskCache';
-import { taskListConfirmsRemoval } from '@/lib/taskSheet';
+import { canEditSheetTask, taskListConfirmsRemoval } from '@/lib/taskSheet';
 import {
   INBOX_PROJECT_ID,
   getSubtasks,
@@ -641,9 +642,8 @@ function TaskSheetLevel({ depth }: { depth: number }) {
   // View-access projects are read-only: gate every edit affordance in the sheet.
   // Inbox / no-project tasks are your own, so never read-only. (The server also
   // 403s writes for viewers — this just keeps the UI honest.)
-  const readOnly =
-    !!task?.projectId &&
-    allProjects.find((p) => p.id === task.projectId)?.userAccess === 'view';
+  const readOnly = !!task && !canEditSheetTask(task, taskProject);
+  const goals = useTaskGoals(task?.id, readOnly);
 
   // Stable per (allTasks, task.id) so SubtaskSection's local order isn't resynced
   // (and a live drag clobbered) on unrelated re-renders.
@@ -1065,6 +1065,16 @@ function TaskSheetLevel({ depth }: { depth: number }) {
                   }}
                 />
               ) : null}
+
+              <MenuRow
+                icon="target"
+                label="Goal"
+                value={goals.value}
+                selection={goals.selection}
+                options={goals.options}
+                onSelect={goals.toggle}
+                readOnly={goals.disabled}
+              />
 
               {/* Parent task — native Menu (lists valid parents; None detaches) */}
               <MenuRow

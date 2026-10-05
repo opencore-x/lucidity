@@ -27,6 +27,7 @@ import {
   Plus,
   Repeat2,
   Sparkles,
+  Target,
   UserRound,
   X,
 } from './taskSheetIcons.android';
@@ -77,6 +78,7 @@ import {
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { SURFACES } from '@/lib/androidTheme';
 import { FONTS } from '@/lib/fonts';
+import { useTaskGoals } from '@/hooks/useTaskGoals';
 import { TASK_SHEET_COLORS } from './taskSheetTheme.android';
 import { commentAgentAsset } from './commentAgentAssets';
 import { commentAgent, commentAuthorLabel } from '@/lib/commentAttribution';
@@ -411,6 +413,7 @@ function ChoiceRow({
   icon = Circle,
   compact = false,
   displayValue,
+  selections,
 }: {
   label: string;
   value: string;
@@ -420,6 +423,7 @@ function ChoiceRow({
   icon?: ImageSourcePropType;
   compact?: boolean;
   displayValue?: string;
+  selections?: readonly string[];
 }) {
   const [expanded, setExpanded] = React.useState(false);
   const colors = useMaterialColors();
@@ -469,12 +473,12 @@ function ChoiceRow({
             key={option.value}
             onClick={() => {
               setExpanded(false);
-              if (option.value !== value) onSelect(option.value);
+              if (selections || option.value !== value) onSelect(option.value);
             }}>
             <DropdownMenuItem.Text>
               <Text>{option.label}</Text>
             </DropdownMenuItem.Text>
-            {option.value === value ? (
+            {(selections ? selections.includes(option.value) : option.value === value) ? (
               <DropdownMenuItem.TrailingIcon>
                 <TaskIcon icon={Check} />
               </DropdownMenuItem.TrailingIcon>
@@ -787,6 +791,7 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
     null
   );
   const editable = canEdit && !busy;
+  const goals = useTaskGoals(task.id, !editable);
   const project = props.projects.find((row) => row.id === task.projectId);
   const subtasks = allTasks.filter((row) => row.parentTaskId === task.id);
   const parents = taskParentCandidates(allTasks, task);
@@ -1075,6 +1080,17 @@ export function TaskSheetContent(props: TaskSheetContentProps) {
                 ]}
                 enabled={editable}
                 onSelect={(value) => void onUpdate(taskProjectMove(value || null))}
+              />
+              <Divider />
+              <ChoiceRow
+                label="Goal"
+                icon={Target}
+                value=""
+                displayValue={goals.value}
+                selections={goals.selection}
+                options={goals.options}
+                enabled={!goals.disabled}
+                onSelect={goals.toggle}
               />
               <Divider />
               <ChoiceRow

@@ -15,13 +15,15 @@ config.server.rewriteRequestUrl = (url) => {
 const resolve = config.resolver.resolveRequest;
 const apiClient = path.resolve(__dirname, '../../api/client.ts');
 config.resolver.resolveRequest = (context, name, platform) => {
+  if (name === '@react-native/assets-registry/registry')
+    return { type: 'sourceFile', filePath: require.resolve(name, { paths: [require.resolve('react-native')] }) };
   if (name === '@clerk/clerk-expo')
     return { type: 'sourceFile', filePath: path.join(__dirname, 'clerk.ts') };
   if (name === 'expo-router')
     return { type: 'sourceFile', filePath: path.join(__dirname, 'router.ts') };
   if (name === '@/lib/notifications')
     return { type: 'sourceFile', filePath: path.join(__dirname, 'notifications.ts') };
-  const result = resolve(context, name, platform);
+  const result = resolve(context, name.startsWith('@/') ? path.resolve(__dirname, '../..', name.slice(2)) : name, platform);
   return result.filePath === apiClient
     ? { type: 'sourceFile', filePath: path.join(__dirname, 'api.ts') }
     : result;
