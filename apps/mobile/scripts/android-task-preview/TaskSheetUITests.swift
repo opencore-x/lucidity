@@ -4,6 +4,39 @@ import XCTest
 final class TaskSheetUITests: XCTestCase {
   override func setUpWithError() throws { continueAfterFailure = false }
 
+  func testStatusMenu() {
+    let app = XCUIApplication(bundleIdentifier: "com.lucidity.app")
+    app.launchArguments = ["-RCT_jsLocation", "localhost:8099"]
+    app.launch()
+    var selected = "In Progress"
+    XCTAssertTrue(app.buttons["Status: \(selected)"].waitForExistence(timeout: 60))
+    let repeatMenu = app.buttons["Repeat: Weekly"]
+    for _ in 0..<10 { if repeatMenu.exists && repeatMenu.isHittable { break }; app.swipeUp() }
+    repeatMenu.tap()
+    app.buttons["Never"].tap()
+    XCTAssertTrue(app.buttons["Repeat: Never"].waitForExistence(timeout: 5))
+    let initialFrame = app.buttons["Status: \(selected)"].frame
+    capture(app, "task-status-dark")
+    for status in ["Pending", "Blocked", "Deferred", "Completed", "In Progress"] {
+      app.buttons["Status: \(selected)"].tap()
+      XCTAssertTrue(app.buttons[status].waitForExistence(timeout: 5))
+      if status == "Pending" { capture(app, "task-status-menu") }
+      app.buttons[status].tap()
+      selected = status
+      XCTAssertTrue(app.buttons["Status: \(selected)"].waitForExistence(timeout: 5))
+    }
+    XCTAssertEqual(app.buttons["Status: \(selected)"].frame.width, initialFrame.width, accuracy: 1)
+    app.buttons["Close task"].tap()
+    if app.buttons["Use light theme"].exists { app.buttons["Use light theme"].tap() }
+    app.buttons["Open task"].tap()
+    XCTAssertTrue(app.buttons["Status: In Progress"].waitForExistence(timeout: 10))
+    capture(app, "task-status-light")
+    app.buttons["Close task"].tap()
+    app.buttons["Read-only task"].tap()
+    XCTAssertTrue(app.staticTexts["Status: In Progress"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["Status: In Progress"].exists)
+  }
+
   func testGoalLinks() {
     let app = XCUIApplication(bundleIdentifier: "com.lucidity.app")
     app.launchArguments = ["-RCT_jsLocation", "localhost:8099"]
