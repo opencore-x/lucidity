@@ -4,7 +4,7 @@ Status: **first Card Studio slice implemented**, 17 September 2026. The broader
 application rollout remains under parent #25. See the implementation record below;
 subsequent sections retain the architecture and rollout direction.
 
-5 October 2026: the task pilot is authorized with two agents working in isolated Git worktrees. Both start from the shared acceptance contract in `spikes/mobile-sync/acceptance.json`; native builds are coordinated to avoid competing for disk. Neither candidate has passed acceptance yet. The Card Studio implementation remains the shipped baseline; its results are not evidence for either candidate.
+5 October 2026: two agents have implemented the task pilots in isolated Git worktrees. Both use the shared acceptance contract in `spikes/mobile-sync/acceptance.json`. Real SQLite/Postgres tests run locally; native adapter builds run in GitHub CI because this Mac has less than 1 GiB free. Neither candidate has completed mobile acceptance. The Card Studio implementation remains the shipped baseline; its results are not evidence for either candidate.
 
 Lucidity tracking: **#25 — Local sync: instant interactions and durable offline
 changes** is the existing parent, expanded with this design. **#449 — Card
@@ -42,6 +42,24 @@ Correctness and native compatibility are pass/fail requirements. Among candidate
 Use installed local Postgres for lightweight checks and existing CI for service containers and heavyweight build checks. The Mac was down to about 2.9 GiB free at planning time. Do not rebuild local Docker images under the current hosting preference; use a temporary remote test service if the PowerSync service cannot run within the available setup. Keep production database settings and paid provisioning outside this pilot setup.
 
 The deliverable is reproducible pilot code, a results table separating passed, failed and untested cases, and one recommendation with remaining risks. PowerSync is the initial hypothesis because more replication machinery is provided; WatermelonDB can win if its additional backend code is manageable and its deployment/cost advantages matter more. No winner is selected yet. Migration of tasks/projects and their Today, Week and search views follows the selection, with one durable sender owning each migrated write.
+
+### Current pilot checkpoint
+
+Work is in [draft PR #437](https://github.com/opencore-x/lucidity/pull/437), branch `ankitsejwal/offline-first-mobile-app`. Separate agent branches are `pilot/powersync` and `pilot/watermelondb`; their Git worktrees live under this workspace's ignored `.context/pilots/`. These are Git worktrees, not additional Conductor sidebar workspaces.
+
+- PowerSync uses its published service 1.27.0 with PostgreSQL storage, Node SDK 1.1.1 and real SQLite. Replication is real, not a mocked stream. Native adapter versions are RN SDK 2.3.1 and OP-SQLite 18.2.5.
+- WatermelonDB uses SDK 0.28.0 with its official Node SQLite adapter and a custom Postgres pull/push backend. Native checks use the asynchronous SQLite adapter (`jsi:false`) and a simdjson Podfile plugin.
+- Both headless suites exercise 1,000 tasks and separate 10,000-task measurements. PowerSync's adapted implementation passes the 17 functional cases. WatermelonDB's baseline passed 14; its missing recovery and identity-preserving Undo behavior required additional application code. Keep the baseline results when evaluating the adapted implementation.
+- The native apps are small adapter probes pinned to Expo 57.0.21 / RN 0.86.3. CI must build, launch, terminate and reopen the same committed SQLite record. Those checks do not prove native replication, the task editor, Clerk account switching or production API integration.
+- Next: collect native CI evidence, rerun both service suites in disposable CI Postgres, inspect the custom adaptations, and publish the final matrix. Do not migrate the release app based on headless pass counts alone.
+
+Candidate source and detailed evidence belong under `spikes/mobile-sync/{powersync,watermelondb}/`. `node spikes/mobile-sync/report.mjs` validates the shared result IDs and prints a comparison; optional downloaded native CI artifacts can fill the two native rows. The existing app's occurrence-specific completion and Trash/restore contracts should be reused during integration. The pilot backends intentionally implement only the synthetic subset needed to compare engines.
+
+### Hosting assumptions to verify before selection
+
+The existing account and hosting preferences remain in the shared hosting memory; no new service has been provisioned. PowerSync's persistent logical replication subscriber keeps a Neon compute active while connected, according to [Neon's scale-to-zero documentation](https://github.com/neondatabase/website/blob/main/content/docs/introduction/scale-to-zero.md). WatermelonDB can use request-driven synchronization through our API, though frequent polling can also prevent sleep. This is a deployment tradeoff, not a measured bill from the local tests.
+
+[PowerSync Cloud](https://powersync.com/pricing) currently offers a free tier (50 peak clients, 2 GB/month synced, 500 MB hosted, deactivation after a week of inactivity) and Pro from $49/month. As an illustrative paid deployment, continuous 0.25 CU Neon compute at the published [Launch rate](https://github.com/neondatabase/website/blob/main/content/docs/introduction/plans.md) of $0.106/CU-hour is about $19.35 for 730 hours, or about $68.35/month with PowerSync Pro before storage, traffic, API hosting and taxes. This does not establish our account's actual rate, workload or incremental bill. Self-hosting PowerSync removes that Cloud subscription but adds an operated sync process and storage; the local npm service proves feasibility, not production capacity. WatermelonDB avoids a separate replication service and shifts cursor correctness, tombstones, permission fan-out and change capture into code we maintain.
 
 ## Implementation record — 17 September 2026
 
