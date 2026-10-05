@@ -2,7 +2,7 @@ import pg from 'pg';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { columns } from './schema.cjs';
-const collections = Object.keys(columns);
+const collections = ['projects', 'tasks', 'completions'];
 export class PilotBackend {
   constructor(url = process.env.PILOT_DATABASE_URL || 'postgresql://sync_pilot@127.0.0.1:55085/pilot_watermelon') {
     const target = new URL(url);

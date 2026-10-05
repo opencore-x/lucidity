@@ -16,19 +16,55 @@ export function openClient(root, account = 'owner', device = 'a', version = 1) {
   const database = new Database({ adapter, modelClasses: classes });
   return { database, account, dbName, version, token: account, endpoint: 'http://127.0.0.1:55082', bytes: 0 };
 }
+async function archive(client, table, id, values, merge = false, reason = 'pending-local-intent') {
+  const collection = client.database.get('recoveries');
+  const key = `recovery-${table}-${id}`;
+  const existing = (await collection.query(Q.where('id', key)).fetch())[0];
+  const intent = JSON.stringify({ ...(merge && existing ? JSON.parse(existing.intent) : {}), ...values });
+  return existing ? existing.prepareUpdate(row => { row.intent = intent; row.reason = reason; }) : collection.prepareCreate(row => {
+    row._raw.id = key; row.entity_id = id; row.table_name = table; row.intent = intent; row.reason = reason;
+  });
+}
+export async function recoveries(client) {
+  return (await client.database.get('recoveries').query().fetch()).map(row => ({ id: row.entity_id, collection: row.table_name, intent: JSON.parse(row.intent), reason: row.reason }));
+}
 export async function create(client, table, values) {
-  return client.database.write(() => client.database.get(table).create(record => {
-    if (values.id) record._raw.id = values.id;
-    for (const [key, value] of Object.entries(values)) if (key !== 'id') record[key] = value;
-  }));
+  return client.database.write(async () => {
+    const record = client.database.get(table).prepareCreate(row => {
+      if (values.id) row._raw.id = values.id;
+      for (const [key, value] of Object.entries(values)) if (key !== 'id') row[key] = value;
+    });
+    await client.database.batch(record, await archive(client, table, record.id, values));
+    return record;
+  });
 }
 export async function edit(client, table, id, values) {
-  return client.database.write(async () => (await client.database.get(table).find(id)).update(record => {
-    for (const [key, value] of Object.entries(values)) record[key] = value;
-  }));
+  return client.database.write(async () => {
+    const record = await client.database.get(table).find(id);
+    const pending = record._raw._status !== 'synced';
+    await client.database.batch(record.prepareUpdate(row => {
+      for (const [key, value] of Object.entries(values)) row[key] = value;
+    }), await archive(client, table, id, values, pending));
+    return record;
+  });
 }
 export async function remove(client, table, id) {
-  return client.database.write(async () => (await client.database.get(table).find(id)).markAsDeleted());
+  return client.database.write(async () => {
+    const record = await client.database.get(table).find(id);
+    await client.database.batch(record.prepareMarkAsDeleted(), await archive(client, table, id, { deleted: true }, true));
+  });
+}
+async function tagDeletedIntents(client, changes) {
+  await client.database.write(async () => {
+    const updates = [];
+    for (const [table, delta] of Object.entries(changes)) {
+      for (const id of delta.deleted) {
+        const local = (await client.database.get(table).query(Q.where('id', id)).fetch())[0];
+        if (local && local._raw._status !== 'synced') updates.push(await archive(client, table, id, {}, true, 'remote-delete-or-access-revoked'));
+      }
+    }
+    await client.database.batch(updates);
+  });
 }
 export async function rows(client, table = 'tasks') {
   return (await client.database.get(table).query().fetch()).map(record => ({ ...record._raw }));
@@ -51,12 +87,14 @@ export async function sync(client, hooks = {}) {
     database: client.database, migrationsEnabledAtVersion: 1, sendCreatedAsUpdated: true,
     pullChanges: async args => {
       const result = await request('pull', args);
+      await tagDeletedIntents(client, result.changes);
       await hooks.afterPull?.(result);
       return result;
     },
     pushChanges: async args => {
       await hooks.beforePush?.(args);
-      const result = await request('push', { ...args, schemaVersion: client.version });
+      const changes = Object.fromEntries(Object.entries(args.changes).filter(([table]) => table !== 'recoveries'));
+      const result = await request('push', { ...args, changes, schemaVersion: client.version });
       await hooks.afterPush?.(result);
       return result;
     },

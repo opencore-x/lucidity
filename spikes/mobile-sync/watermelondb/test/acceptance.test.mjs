@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { performance } from 'node:perf_hooks';
 import { PilotBackend } from '../src/backend.mjs';
-import { openClient, create, edit, remove, rows, raw, sync, close } from '../src/client.mjs';
+import { openClient, create, edit, remove, rows, raw, sync, close, recoveries } from '../src/client.mjs';
 import { seed, task, taskId, projectId } from '../src/fixtures.mjs';
 const require = createRequire(import.meta.url);
 const contract = JSON.parse(readFileSync(new URL('../../acceptance.json', import.meta.url)));
@@ -106,8 +106,10 @@ test('WatermelonDB SDK observations (includes documented acceptance gaps)', asyn
     await scenario('delete-edit-conflict', async ({ open }) => {
       const a = open(), b = open('owner', 'b'); await sync(a); await sync(b);
       await edit(b, 'tasks', taskId(0), { title: 'Valuable unsynced edit' }); await remove(a, 'tasks', taskId(0));
-      await sync(a); await sync(b); await assert.rejects(raw(b, 'tasks', taskId(0)));
-      result('delete-edit-conflict', 'failed', 'Remote deletion won and SDK permanently removed the locally edited record on pull. Pending title was not recoverable. A durable conflict archive before applyRemoteChanges is required.');
+      await sync(a); await sync(b, { afterPull: () => edit(b, 'tasks', taskId(0), { title: 'Newest edit raced with delete pull' }) }); await assert.rejects(raw(b, 'tasks', taskId(0)));
+      close(b); const reopened = open('owner', 'b');
+      assert.equal((await recoveries(reopened)).find(row => row.id === taskId(0)).intent.title, 'Newest edit raced with delete pull');
+      return 'Remote deletion won. Custom local-only archive committed atomically with the edit retained even an edit racing after pull and before remote apply, including after database reopen. It is available for copy/export; does not automatically recreate deleted tasks.';
     });
     await scenario('external-writer', async ({ open }) => {
       const a = open(), b = open('owner', 'b'); await sync(a); await sync(b);
@@ -155,7 +157,10 @@ test('WatermelonDB SDK observations (includes documented acceptance gaps)', asyn
       await backend.permission(shared.project_id, 'collaborator', false); await sync(collaborator);
       assert.equal((await rows(collaborator)).length, 0);
       assert.notEqual((await backend.pool.query('SELECT raw FROM records WHERE id=$1', [shared.id])).rows[0].raw.title, 'Pending with revoked permission');
-      result('permission-revoked', 'failed', 'Revocation correctly sent project/task tombstones and prevented unauthorized server writes, but SDK deletion discarded the pending edit. Recovery/archive workflow is missing.');
+      close(collaborator); const reopened = open('collaborator');
+      assert.equal((await recoveries(reopened)).find(row => row.id === shared.id).intent.title, 'Pending with revoked permission');
+      assert.equal((await backend.pool.query("SELECT count(*)::int AS n FROM records WHERE collection='recoveries'")).rows[0].n, 0);
+      return 'Revocation removed accessible project/task rows and prevented server write; changed-field intent survived in account-scoped local-only archive after reopen. Export is explicit; no unauthorized restore/upload.';
     });
     await scenario('permanent-rejection', async ({ open }) => {
       const a = open(); await sync(a); await create(a, 'tasks', task('invalid', projectId, { title: '' })); await create(a, 'tasks', task('valid'));

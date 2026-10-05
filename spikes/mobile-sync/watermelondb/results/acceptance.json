@@ -1,5 +1,5 @@
 {
-  "measuredAt": "2026-10-05T12:00:02.515Z",
+  "measuredAt": "2026-10-05T12:03:13.438Z",
   "command": "npm test",
   "sdk": "@nozbe/watermelondb@0.28.0",
   "storage": "better-sqlite3@13.0.3; PostgreSQL16 localhost",
@@ -67,9 +67,9 @@
     },
     {
       "id": "delete-edit-conflict",
-      "state": "failed",
+      "state": "passed",
       "platform": "Node 24.9.0 on macOS arm64; SQLite via official Node adapter",
-      "detail": "Remote deletion won and SDK permanently removed the locally edited record on pull. Pending title was not recoverable. A durable conflict archive before applyRemoteChanges is required."
+      "detail": "Remote deletion won. Custom local-only archive committed atomically with the edit retained even an edit racing after pull and before remote apply, including after database reopen. It is available for copy/export; does not automatically recreate deleted tasks."
     },
     {
       "id": "external-writer",
@@ -97,9 +97,9 @@
     },
     {
       "id": "permission-revoked",
-      "state": "failed",
+      "state": "passed",
       "platform": "Node 24.9.0 on macOS arm64; SQLite via official Node adapter",
-      "detail": "Revocation correctly sent project/task tombstones and prevented unauthorized server writes, but SDK deletion discarded the pending edit. Recovery/archive workflow is missing."
+      "detail": "Revocation removed accessible project/task rows and prevented server write; changed-field intent survived in account-scoped local-only archive after reopen. Export is explicit; no unauthorized restore/upload."
     },
     {
       "id": "permanent-rejection",
@@ -123,26 +123,26 @@
   "measurements": [
     {
       "fixtureSize": 1000,
-      "initialSyncMs": 14.943707999999788,
-      "coldLocalReadMs": 1.1592079999991256,
-      "localWriteMs": 0.5977080000002388,
-      "reconnectMs": 4.104958999999326,
+      "initialSyncMs": 13.845166000000063,
+      "coldLocalReadMs": 1.274250000000393,
+      "localWriteMs": 0.6128749999998035,
+      "reconnectMs": 3.0063749999999345,
       "bytesTransferred": 747,
       "initialSyncBytes": 240467,
-      "localDatabaseBytes": 258048,
+      "localDatabaseBytes": 270336,
       "nativeAppBytes": null,
       "platform": "darwin-arm64",
       "note": "Single headless Node measurement, includes JS database setup/read; HTTP JSON body bytes only. Not comparable to phone/other engine runtime."
     },
     {
       "fixtureSize": 10000,
-      "initialSyncMs": 159.57983400000012,
-      "coldLocalReadMs": 13.569167000000562,
-      "localWriteMs": 1.167207999999846,
-      "reconnectMs": 18.48204100000021,
+      "initialSyncMs": 124.90729099999953,
+      "coldLocalReadMs": 9.104041999999936,
+      "localWriteMs": 0.795999999999367,
+      "reconnectMs": 11.390291000000616,
       "bytesTransferred": 751,
       "initialSyncBytes": 2400468,
-      "localDatabaseBytes": 2076672,
+      "localDatabaseBytes": 2088960,
       "nativeAppBytes": null,
       "platform": "darwin-arm64",
       "note": "Single headless Node measurement, includes JS database setup/read; HTTP JSON body bytes only. Not comparable to phone/other engine runtime."
