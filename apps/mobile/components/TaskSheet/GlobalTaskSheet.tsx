@@ -25,6 +25,7 @@ import {
   padding,
   presentationDetents,
   presentationDragIndicator,
+  interactiveDismissDisabled,
   buttonStyle,
   glassEffect,
   hidden,
@@ -704,20 +705,20 @@ function TaskSheetLevel({ depth }: { depth: number }) {
     ];
   }, [task, allTasks]);
 
-  // Optimistic field update; sync the server response back into the task stack
-  // so the open sheet stays fresh (matches the old per-screen TaskSheet flow).
   const updateTask = useUpdateTask();
   const handleUpdateField = React.useCallback(
-    (data: Partial<UpdateTask>) => {
-      if (!task || readOnly) return;
-      // Reflect the change in the open sheet immediately (optimistic) so the UI
-      // doesn't wait for the server round-trip; the mutation also updates the
-      // query cache and re-syncs the authoritative task on success.
-      updateTaskAt(depth, { ...task, ...data } as Task);
-      updateTask.mutate(
-        { id: task.id, data },
-        { onSuccess: (updatedTask) => updateTaskAt(depth, updatedTask) }
-      );
+    async (data: Partial<UpdateTask>): Promise<boolean> => {
+      if (!task || readOnly) return false;
+      if (!taskSyncEnabled) updateTaskAt(depth, { ...task, ...data } as Task);
+      try {
+        const updated = await updateTask.mutateAsync({ id: task.id, data });
+        if (useSheetStore.getState().taskStack[depth]?.id === updated.id)
+          updateTaskAt(depth, updated);
+        return true;
+      } catch {
+        // The mutation reports the error. Keep the native text draft available for retry.
+        return false;
+      }
     },
     [task, readOnly, depth, updateTask, updateTaskAt]
   );
@@ -793,6 +794,7 @@ function TaskSheetLevel({ depth }: { depth: number }) {
     padding({ top: 28, leading: 8, trailing: 8 }),
     presentationDetents(['medium', 'large']),
     presentationDragIndicator('visible'),
+    interactiveDismissDisabled(updateTask.isPending),
   ];
 
   // The full, interactive content for the top-of-stack task. It lives in the root sheet
