@@ -101,7 +101,10 @@
       "android": {
         "buildType": "apk",
         "withoutCredentials": true,
-        "resourceClass": "medium"
+        "resourceClass": "medium",
+        "env": {
+          "GRADLE_OPTS": "-Dorg.gradle.jvmargs=\"-Xmx3g -XX:MaxMetaspaceSize=1536m -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8\" -Dorg.gradle.workers.max=2 -Dorg.gradle.parallel=false -Dorg.gradle.daemon=false"
+        }
       }
     }
   },

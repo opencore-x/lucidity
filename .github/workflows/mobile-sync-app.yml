@@ -24,6 +24,11 @@ on:
         type: choice
         options: [macos-26-intel, macos-26]
         default: macos-26-intel
+      android_abis:
+        description: ARM64 for local acceptance; include x86_64 for Linux emulators when needed
+        type: choice
+        options: [arm64-v8a, 'arm64-v8a,x86_64']
+        default: arm64-v8a
 
 permissions:
   contents: read
@@ -125,7 +130,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      LUCIDITY_ANDROID_ABIS: arm64-v8a,x86_64
+      LUCIDITY_ANDROID_ABIS: ${{ inputs.android_abis || 'arm64-v8a' }}
+      # Override the generated project's 512 MiB metaspace cap without skipping lint.
+      GRADLE_OPTS: >-
+        -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1536m -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8"
+        -Dorg.gradle.workers.max=2 -Dorg.gradle.parallel=false -Dorg.gradle.daemon=false
     steps:
       - uses: actions/checkout@v4
       - name: Reserve space for full native dependencies
